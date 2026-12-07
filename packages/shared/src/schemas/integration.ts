@@ -289,9 +289,38 @@ export const IntegrationMcpStdioServer = named(
 );
 export type IntegrationMcpStdioServer = z.infer<typeof IntegrationMcpStdioServer>;
 
+/** Lifetime of a per-run token when the toggle names none (task VM-1205). */
+export const MCP_RUN_TOKEN_DEFAULT_TTL_MINUTES = 120;
+
+/**
+ * The exception (§17.44.6, task VM-1205): a server that must run inside the run container, as a stdio command there.
+ * It never gets the integration's credential: each run gets a short-lived token minted from the integration (scoped to
+ * the project's repos, read-only unless writes are on and allowed) in `token_env`, revoked at run end. Only for
+ * providers that can mint one, and only after the owner confirmed that a token enters runs.
+ */
+export const IntegrationMcpContainerServer = named(
+  'IntegrationMcpContainerServer',
+  z.strictObject({
+    transport: z.literal('container'),
+    command: z.string().trim().min(1).max(500),
+    args: z.array(z.string().max(1000)).max(64).optional(),
+    /** Plain env of the server (never a secret). */
+    env: z.record(McpEnvName, z.string().max(2000)).optional(),
+    /** Env variable that gets the per-run token; default `MCP_TOKEN` (stored filled in). */
+    token_env: McpEnvName.optional(),
+    /** Token lifetime in minutes (the run's end revokes it earlier); default 120 (stored filled in). */
+    ttl_minutes: z.number().int().min(10).max(1440).optional(),
+  }),
+);
+export type IntegrationMcpContainerServer = z.infer<typeof IntegrationMcpContainerServer>;
+
 export const IntegrationMcpServer = named(
   'IntegrationMcpServer',
-  z.discriminatedUnion('transport', [IntegrationMcpHttpServer, IntegrationMcpStdioServer]),
+  z.discriminatedUnion('transport', [
+    IntegrationMcpHttpServer,
+    IntegrationMcpStdioServer,
+    IntegrationMcpContainerServer,
+  ]),
 );
 export type IntegrationMcpServer = z.infer<typeof IntegrationMcpServer>;
 
@@ -304,6 +333,8 @@ export const IntegrationMcp = named(
       modes: z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).optional(),
       tool_allowlist: z.array(z.string().min(1).max(100)).max(200).optional(),
       write_tools: z.boolean().optional(),
+      /** The owner confirmed that per-run tokens enter run containers (the `container` form, VM-1205). */
+      token_in_runs: z.object({ confirmed_by: z.string(), confirmed_at: z.string() }).nullable().optional(),
     })
     .catchall(z.unknown()),
 );
@@ -318,6 +349,11 @@ export const IntegrationMcpInput = named(
     modes: z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).optional(),
     tool_allowlist: z.array(z.string().min(1).max(100)).max(200).optional(),
     write_tools: z.boolean().optional(),
+    /**
+     * The owner confirms the warning "a token enters runs" (VM-1205): required to switch on the `container` form;
+     * stored as `token_in_runs`, dropped when the form changes.
+     */
+    confirm_token_in_runs: z.boolean().optional(),
   }),
 );
 export type IntegrationMcpInput = z.infer<typeof IntegrationMcpInput>;

@@ -664,7 +664,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 auth {method token|basic|ssh_key|app|device_login|none, secret (vault secret name), username, extra {purpose: secret
 name}}, settings, capabilities {items[{name, ok, missing_scopes[], detail}], detected_at}, last_test, allowed_projects[]
 (project ids; empty = every project), enabled, mcp {enabled, server {transport http, url, auth_header, auth_prefix}|{transport stdio, command, args[], env, credential_env,
-memory_mb, node}|null,
+memory_mb, node}|{transport container, command, args[], env, token_env, ttl_minutes}|null, token_in_runs?,
 modes[], tool_allowlist[], write_tools} ("MCP for agents", below), health {state ok|degraded|failing|unknown, error,
 checked_at, since, failures}, source builtin|env|owner|migrated, migrated_from {table, key}|null, adapter (this master
 has an adapter for the provider), created_at, updated_at}`. `:ref` = id or name (case-insensitive); a former name
@@ -759,9 +759,21 @@ key}` → `{stopped}`. The node starts the sidecar on the first message, replace
 credential, memory) changed, stops it after 10 minutes without messages and on `mcp.sidecar_stop` (the master sends it
 after an integration write that disables the toggle, the integration or the stdio form), starts it again after an exit,
 and refuses requests the server sends to the client (sampling, roots: -32601). A restarted node removes its leftover
-sidecars. Per-run tokens for servers that need the credential in the container are not available yet. CLI: `vibem
-integration mcp <name> --enable (--server <url> | --command <cmd> [--arg a]… [--env K=V]… [--credential-env NAME]
-[--memory MB] [--node <node>]) [--modes dev,test] [--tools a,b] [--write-tools] | --disable`.
+sidecars. **Inside run containers** (the exception, task VM-1205): `server {transport: container, command, args?, env?
+(plain), token_env? (default `MCP_TOKEN`), ttl_minutes? (10–1440, default 120)}` — only for providers whose adapter
+mints per-run tokens (else 400 `run_tokens_unsupported`; core only: the fake adapter mints, GitLab/Gitea/GitHub App
+follow), and switching it on needs `confirm_token_in_runs: true` once (400 `confirmation_required`; stored as
+`mcp.token_in_runs {confirmed_by, confirmed_at}`, dropped when the form changes). The generated entry is then a stdio
+entry run in the run container with `env.<token_env> = ${VIBEM_MCP_TOKEN_<integration id>}`; when the run's node asks
+for the session secrets the master mints a token for that variable (scoped to the project's repos on the integration,
+read-only unless `write_tools` and the run's `integrations.ops_write`; a controller session as its project controller),
+records how to revoke it (`integration_run_tokens`, never the token) and revokes it at `run.ended`, and every 10 minutes
+for runs that ended or went idle (a revoke that keeps failing is closed once the token expired). A failed mint leaves the
+variable out (the node skips that server). Events `integration.token_minted | token_revoked | token_failed {run_id,
+integration, …}` (no values); `POST /integrations/:ref/mcp` answers 409 `mcp_in_container` for this form. Never the
+integration's own credential. CLI: `vibem integration mcp <name> --enable (--server <url> | --command <cmd> [--arg a]…
+[--env K=V]… ([--credential-env NAME] [--memory MB] [--node <node>] | --in-run [--token-env NAME] [--ttl-minutes N]
+--confirm-token-in-runs)) [--modes dev,test] [--tools a,b] [--write-tools] | --disable`.
 | GET | /projects/:id/integrations → `ProjectIntegrations {project_id, roles[{role, kind, multiple, value, source project\|global\|default, effective[{id, name, provider}], warnings[]}]}` (task VM-818): the project roles `repo_host`, `registry`, `issue_sources`, `notify`, `ai`, `deploy` = config `integrations.roles.*` (global default → project override, owner-only). A write that adds a name is checked: unknown → 400 `unknown_reference`, another kind → `wrong_kind`, disabled or (project layer) not allowed for the project → `not_allowed`. `effective` leaves out names that stopped qualifying (a disabled integration falls back as if unset), with a warning; a renamed integration's old name keeps resolving. Deleting an integration a role names, narrowing its kinds under a role, or its allowed projects away from a project whose own role names it → 409 `in_use` with `users[{project, role}]` | O C | `vibem integration roles -p p` · `vibem integration use <name> --role r [-p p \| --global] [--remove]` · `vibem config set integrations.roles.<r> …` |
 
 ## Global

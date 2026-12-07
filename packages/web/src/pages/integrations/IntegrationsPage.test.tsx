@@ -26,6 +26,7 @@ import {
   parseToolList,
   stdioCommandLine,
   stdioProblem,
+  ttlProblem,
   tabFor,
   toolListProblem,
   healthText,
@@ -360,6 +361,31 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(html).not.toContain('No MCP server set yet');
   });
 
+  it('a server inside run containers says a token enters runs (VM-1205)', () => {
+    const inRun: Integration = {
+      ...mcpRow,
+      mcp: {
+        enabled: true,
+        modes: ['dev'],
+        server: {
+          transport: 'container',
+          command: 'linear-mcp',
+          args: [],
+          env: {},
+          token_env: 'LINEAR_TOKEN',
+          ttl_minutes: 60,
+        },
+        token_in_runs: { confirmed_by: 'owner', confirmed_at: '2026-12-07T22:00:00Z' },
+      },
+    };
+    const html = render('/integrations/trackers', [inRun]);
+    expect(html).toContain('inside run containers · per-run token in LINEAR_TOKEN, 60 min, revoked at run end');
+    expect(html).toContain('A token enters runs');
+    expect(mcpView(inRun)).toMatchObject({ transport: 'container', tokenConfirmed: true, node: null });
+    expect(ttlProblem('5')).toMatch(/10–1440/);
+    expect(ttlProblem('60')).toBeNull();
+  });
+
   it('model: stdio view, command line, env lines and field checks (VM-1058)', () => {
     const v = mcpView({
       mcp: { enabled: true, server: { transport: 'stdio', command: 'srv', args: ['a b', 'c'], memory_mb: 128 } },
@@ -395,6 +421,9 @@ describe('MCP for agents on the card (VM-1057)', () => {
       credentialEnv: 'MCP_TOKEN',
       memoryMb: 256,
       node: null,
+      tokenEnv: 'MCP_TOKEN',
+      ttlMinutes: 120,
+      tokenConfirmed: false,
       authHeader: 'Authorization',
       authPrefix: 'Bearer ',
       modes: ['dev', 'test', 'chat', 'controller'],

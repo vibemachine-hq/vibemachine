@@ -530,7 +530,8 @@ export const integrationCommands: Command[] = [
     summary:
       '"MCP for agents" (owner): attach the integration\'s MCP server to runs of its allowed projects through the ' +
       'master (the credential stays there): --enable --server <url> | --command <cmd> [--arg a]… [--env K=V]… ' +
-      '[--credential-env NAME] [--memory MB] [--node <node>] (a stdio server in a node sidecar) ' +
+      '[--credential-env NAME] [--memory MB] [--node <node>] (a stdio server in a node sidecar; with --in-run inside ' +
+      'run containers with a per-run token: [--token-env NAME] [--ttl-minutes N] --confirm-token-in-runs) ' +
       '[--modes dev,test] [--tools a,b] [--write-tools] | --disable',
     args: [{ name: 'integration', required: true }],
     write: true,
@@ -559,6 +560,16 @@ export const integrationCommands: Command[] = [
       },
       memory: { type: 'string', value: '<MB>', description: 'memory cap of the sidecar (256)' },
       node: { type: 'string', value: '<node>', description: 'node that runs the sidecar (default: any connected one)' },
+      'in-run': {
+        type: 'boolean',
+        description: 'run --command inside run containers with a per-run token minted from the integration',
+      },
+      'token-env': { type: 'string', value: '<NAME>', description: 'env variable of the per-run token (MCP_TOKEN)' },
+      'ttl-minutes': { type: 'string', value: '<n>', description: 'per-run token lifetime (120; revoked at run end)' },
+      'confirm-token-in-runs': {
+        type: 'boolean',
+        description: 'confirm that a (short-lived, scoped) token enters run containers (needed to switch --in-run on)',
+      },
       modes: {
         type: 'string',
         value: '<mode,…>',
@@ -589,6 +600,9 @@ export const integrationCommands: Command[] = [
         env[kv.slice(0, eq)] = kv.slice(eq + 1);
       }
       const memory = ctx.str('memory');
+      const ttl = ctx.str('ttl-minutes');
+      if (ttl !== undefined && !/^\d+$/.test(ttl)) throw new UsageError('--ttl-minutes: minutes', ctx.command);
+      if (ctx.flag('in-run') && !command) throw new UsageError('--in-run needs --command', ctx.command);
       if (memory !== undefined && !/^\d+$/.test(memory)) throw new UsageError('--memory: megabytes', ctx.command);
       const server = url
         ? {
@@ -597,17 +611,26 @@ export const integrationCommands: Command[] = [
             ...(ctx.str('auth-header') ? { auth_header: ctx.str('auth-header') } : {}),
             ...(ctx.str('auth-prefix') !== undefined ? { auth_prefix: ctx.str('auth-prefix') } : {}),
           }
-        : command
+        : command && ctx.flag('in-run')
           ? {
-              transport: 'stdio' as const,
+              transport: 'container' as const,
               command,
               args: ctx.strs('arg'),
               env,
-              ...(ctx.str('credential-env') ? { credential_env: ctx.str('credential-env') } : {}),
-              ...(memory !== undefined ? { memory_mb: Number(memory) } : {}),
-              ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+              ...(ctx.str('token-env') ? { token_env: ctx.str('token-env') } : {}),
+              ...(ttl !== undefined ? { ttl_minutes: Number(ttl) } : {}),
             }
-          : undefined;
+          : command
+            ? {
+                transport: 'stdio' as const,
+                command,
+                args: ctx.strs('arg'),
+                env,
+                ...(ctx.str('credential-env') ? { credential_env: ctx.str('credential-env') } : {}),
+                ...(memory !== undefined ? { memory_mb: Number(memory) } : {}),
+                ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+              }
+            : undefined;
       const modes = split(ctx.str('modes'));
       const tools = split(ctx.str('tools'));
       const body = {
@@ -617,6 +640,7 @@ export const integrationCommands: Command[] = [
           ...(modes ? { modes } : {}),
           ...(tools ? { tool_allowlist: tools } : {}),
           ...(ctx.flag('write-tools') ? { write_tools: true } : ctx.flag('read-only') ? { write_tools: false } : {}),
+          ...(ctx.flag('confirm-token-in-runs') ? { confirm_token_in_runs: true } : {}),
         },
       };
       const i = await ctx.call('patchIntegration', { params: { ref: current.id }, body: body as never });
@@ -629,7 +653,9 @@ export const integrationCommands: Command[] = [
         ? '(catalog entry)'
         : m.server.transport === 'stdio'
           ? `${[m.server.command, ...(m.server.args ?? [])].join(' ')} in a sidecar on ${m.server.node ?? 'any connected node'}`
-          : m.server.url;
+          : m.server.transport === 'container'
+            ? `${[m.server.command, ...(m.server.args ?? [])].join(' ')} inside run containers with a per-run token`
+            : m.server.url;
       ctx.print(i.mcp, () => [
         m.enabled
           ? `MCP for agents on: ${where} for ${(m.modes ?? []).join(', ')} runs of its allowed projects`

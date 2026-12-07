@@ -6224,8 +6224,14 @@ memory_mb, node}` runs the server in the run image in a sidecar container on a n
 default 256 MB, removed when idle for 10 minutes, when the toggle goes off and when the node restarts) with the
 credential in `credential_env` as a session secret; the master forwards each message over the node channel (protocol 43
 `mcp.sidecar`) to the toggle's node or a connected one on a secure channel, and the sidecar holds one MCP session for
-every caller. Not yet: MCP tools generated from the op catalog in vibem-mcp and per-run tokens (follow-up tasks of
-VM-821).
+every caller. The exception's core (VM-1205): `mcp.server {transport: container, command, args, env, token_env,
+ttl_minutes}`, allowed only for adapters with a `runTokens` minter and switched on only with the owner's
+`confirm_token_in_runs` (kept as `mcp.token_in_runs`); the generated entry runs the command in the run container with
+`token_env` = `${VIBEM_MCP_TOKEN_<id>}`, a token the master mints with the run's session secrets (scoped to the
+project's repos, read-only unless writes are on and allowed), records in `integration_run_tokens` and revokes at run end
+or by the 10-minute sweep. Provider minters follow (GitLab project access tokens, Gitea/Forgejo scoped tokens, GitHub
+App installation tokens; subtasks of VM-1059). Not yet: MCP tools generated from the op catalog in vibem-mcp
+(follow-up of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,
   `ci.status`, `ci.logs`, `registry.tags`, `deploy.status`, `deploy.logs`, … with a JSON schema for args and result.

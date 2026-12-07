@@ -401,8 +401,11 @@ export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'co
 /** The toggle as the card reads it: the stored `mcp` object with the master's defaults filled in. */
 export interface McpToggleView {
   enabled: boolean;
-  /** The server's form: remote http, a stdio command in a node sidecar (VM-1058), null = none set yet. */
-  transport: 'http' | 'stdio' | null;
+  /**
+   * The server's form: remote http, a stdio command in a node sidecar (VM-1058), a command inside run containers with a
+   * per-run token (VM-1205), null = none set yet.
+   */
+  transport: 'http' | 'stdio' | 'container' | null;
   /** Remote Streamable HTTP endpoint; null = none (or a stdio server). */
   url: string | null;
   /** stdio: the command, its arguments and plain env, the credential's env name, the memory cap, the node. */
@@ -412,6 +415,10 @@ export interface McpToggleView {
   credentialEnv: string;
   memoryMb: number;
   node: string | null;
+  /** container: the per-run token's env name and lifetime; whether the owner confirmed that a token enters runs. */
+  tokenEnv: string;
+  ttlMinutes: number;
+  tokenConfirmed: boolean;
   authHeader: string;
   authPrefix: string;
   modes: RunMode[];
@@ -434,18 +441,24 @@ export function mcpView(i: Pick<Integration, 'mcp'>): McpToggleView {
     credential_env?: string;
     memory_mb?: number;
     node?: string | null;
+    token_env?: string;
+    ttl_minutes?: number;
   } | null;
-  const stdio = server?.transport === 'stdio' && typeof server.command === 'string';
+  const inRun = server?.transport === 'container' && typeof server.command === 'string';
+  const stdio = (server?.transport === 'stdio' || inRun) && typeof server?.command === 'string';
   return {
     enabled: m.enabled === true,
-    transport: stdio ? 'stdio' : server?.url ? 'http' : null,
+    transport: inRun ? 'container' : stdio ? 'stdio' : server?.url ? 'http' : null,
     url: stdio ? null : (server?.url ?? null),
     command: stdio ? server.command! : null,
     args: stdio && Array.isArray(server.args) ? server.args : [],
     env: stdio && server.env ? server.env : {},
     credentialEnv: (stdio && server.credential_env) || 'MCP_TOKEN',
     memoryMb: (stdio && server.memory_mb) || MCP_SIDECAR_MEMORY_MB,
-    node: stdio ? (server.node ?? null) : null,
+    node: stdio && !inRun ? (server.node ?? null) : null,
+    tokenEnv: (inRun && server.token_env) || 'MCP_TOKEN',
+    ttlMinutes: (inRun && server.ttl_minutes) || MCP_RUN_TOKEN_TTL_MINUTES,
+    tokenConfirmed: inRun && !!m.token_in_runs,
     authHeader: server?.auth_header ?? 'Authorization',
     authPrefix: server?.auth_prefix ?? 'Bearer ',
     modes: Array.isArray(m.modes) ? (m.modes as RunMode[]) : [...DEFAULT_MCP_MODES],
@@ -479,6 +492,9 @@ export function toolListProblem(tools: readonly string[]): string | null {
 
 /** Memory cap of a stdio sidecar when none is set (the master's `MCP_SIDECAR_DEFAULT_MEMORY_MB`). */
 export const MCP_SIDECAR_MEMORY_MB = 256;
+
+/** Per-run token lifetime when none is set (the master's `MCP_RUN_TOKEN_DEFAULT_TTL_MINUTES`). */
+export const MCP_RUN_TOKEN_TTL_MINUTES = 120;
 
 /** The command line of a stdio server as the card shows it. */
 export function stdioCommandLine(view: Pick<McpToggleView, 'command' | 'args'>): string {
@@ -518,6 +534,12 @@ export function stdioProblem(f: {
   const mb = Number(f.memoryMb);
   if (!/^\d+$/.test(f.memoryMb.trim()) || mb < 64 || mb > 4096) return 'Memory: 64–4096 MB.';
   return null;
+}
+
+/** What is wrong with a per-run token lifetime (null = fine); mirrors `IntegrationMcpContainerServer.ttl_minutes`. */
+export function ttlProblem(text: string): string | null {
+  const n = Number(text.trim());
+  return /^\d+$/.test(text.trim()) && n >= 10 && n <= 1440 ? null : 'Token lifetime: 10–1440 minutes.';
 }
 
 /** What is wrong with the MCP server URL (null = fine); mirrors `IntegrationMcpServer.url`. */

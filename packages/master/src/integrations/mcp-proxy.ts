@@ -76,6 +76,11 @@ export function toggleOf(row: Pick<IntegrationRow, 'mcp'>): McpToggle {
   };
 }
 
+/** The session env variable that carries an integration's per-run token (VM-1205). */
+export function runTokenEnv(integrationId: string): string {
+  return `VIBEM_MCP_TOKEN_${integrationId.toUpperCase().replace(/[^A-Z0-9_]/g, '_')}`;
+}
+
 /** The generated catalog name of an integration's MCP entry. */
 export function integrationMcpName(name: string): string {
   return `integration-${name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`.slice(0, 64);
@@ -144,27 +149,41 @@ export class IntegrationMcpProxy {
 
   private entry(row: IntegrationRow): McpServer {
     const t = toggleOf(row);
+    const inContainer = t.server?.transport === 'container' ? t.server : null;
     return {
       name: integrationMcpName(row.name),
       version: row.version,
-      transport: 'http',
-      command: null,
-      args: [],
-      // The node puts the master URL as the run reaches it in place of ${VIBEM_API} (urls take no other references).
-      url: `\${VIBEM_API}/api/v1/integrations/${row.id}/mcp`,
+      ...(inContainer
+        ? {
+            // The exception (VM-1205): the server runs in the run container with the run's own minted token.
+            transport: 'stdio' as const,
+            command: inContainer.command,
+            args: [...(inContainer.args ?? [])],
+            url: null,
+            env: { ...inContainer.env, [inContainer.token_env ?? 'MCP_TOKEN']: `\${${runTokenEnv(row.id)}}` },
+            headers: {},
+            description: `MCP server of integration ${row.name} (${row.provider}) in the run container with a per-run token revoked at run end`,
+          }
+        : {
+            transport: 'http' as const,
+            command: null,
+            args: [],
+            // The node puts the master URL as the run reaches it in place of ${VIBEM_API} (urls take no other references).
+            url: `\${VIBEM_API}/api/v1/integrations/${row.id}/mcp`,
+            env: {},
+            // The session's own token: the proxy knows the run (project, mode, permissions) from it.
+            headers: { Authorization: 'Bearer ${VIBEM_TOKEN}' },
+            description: `MCP server of integration ${row.name} (${row.provider}) through the master; the credential stays on the master`,
+          }),
       needs_secret: null,
       default_modes: t.modes.filter((m): m is McpServer['default_modes'][number] =>
         (WORK_MODES as readonly string[]).includes(m),
       ),
-      description: `MCP server of integration ${row.name} (${row.provider}) through the master; the credential stays on the master`,
       providers: ['claude', 'codex'],
-      env: {},
       builtin: false,
       scope: row.allowed_projects.length === 1 ? 'project' : 'global',
       project_id: row.allowed_projects.length === 1 ? row.allowed_projects[0]! : null,
       install: null,
-      // The session's own token: the proxy knows the run (project, mode, permissions) from it.
-      headers: { Authorization: 'Bearer ${VIBEM_TOKEN}' },
       enabled: true,
       tool_allowlist: [...t.tool_allowlist],
       resources: {},
@@ -214,6 +233,11 @@ export class IntegrationMcpProxy {
       });
     }
     const writes = toggleOf(row).write_tools && this.deps.ops.may(caller, true, projectId);
+    if (toggleOf(row).server?.transport === 'container') {
+      throw new HttpError(409, 'conflict', `the MCP server of ${row.name} runs inside the run container, not here`, {
+        reason: 'mcp_in_container',
+      });
+    }
     if (Array.isArray(body)) {
       const out: unknown[] = [];
       let session: string | null | undefined;
@@ -286,6 +310,8 @@ export class IntegrationMcpProxy {
       });
     }
     const scrub = (s: string) => this.deps.integrations.scrubFor(s, cfg, Number.MAX_SAFE_INTEGER);
+    if (server.transport === 'container')
+      throw new HttpError(409, 'conflict', 'not proxied', { reason: 'mcp_in_container' });
     const sent =
       server.transport === 'stdio'
         ? await this.viaSidecar(row, server, cfg.auth.secret ?? null, msg, scrub)

@@ -4050,3 +4050,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   node while it stays connected (one warm sidecar), with an optional `node` on the toggle; a credential needs a secure
   channel, like secrets. Idle sidecars stop after 10 minutes and the master stops them after integration writes that
   switch the form off; a master restart forgets where they run, so those idle out.
+- **2026-12-07 — Per-run MCP tokens are minted with the session secrets and revoked by the master (task VM-1205).** The
+  exception of §17.44.6 (a server that must run beside the agent) gets a token minted from the integration when the
+  run's node asks for its session secrets, not at dispatch: the token then lives only in the session env (registered
+  with the redactor) and is minted only for runs that really start; the run's MCP entry names it as
+  `${VIBEM_MCP_TOKEN_<id>}`, so a failed mint just skips the server. The master records only the provider's token id
+  (`integration_run_tokens`) and revokes at `run.ended` plus a 10-minute sweep (a master that was down at run end, idle
+  interactive sessions whose container is gone, failed revokes; an expired token is closed without a call). The owner's
+  confirmation is stored on the toggle and dropped when the form changes, so switching to another form and back asks
+  again. Scope: the project's repos on the integration, read-only unless the toggle's `write_tools` and the run's
+  `integrations.ops_write` (controller sessions count as their project controller). The provider minters are separate
+  tasks because each provider mints differently (GitLab by day expiry, Gitea needs basic auth or sudo, GitHub an App).
