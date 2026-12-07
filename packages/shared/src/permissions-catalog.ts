@@ -136,7 +136,11 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   inbox: {
     read_own: all('Read own inbox items and those of its tasks', { read: true }),
-    read_project: ctl('Read every inbox item of the project', { read: true }),
+    // VM-883: research, design and chat runs see the project inbox (secret answers stay owner-only).
+    read_project: ctl('Read every inbox item of the project', {
+      read: true,
+      roles: { research: A, design: A, chat: A, workshop_chat: A },
+    }),
     create: all('Ask the owner (questions, notes)'),
     answer: ctl('Answer, discuss and resolve inbox items'),
     acknowledge: gc('Acknowledge inbox items'),
@@ -156,14 +160,21 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
-    read: ctl('Read other runs, their logs and transcripts', { read: true }),
+    // VM-883: every role; the scope is the service's (dev, test and merge runs: related runs, sharing a task they hold;
+    // research, design and chat: the project). An explicit allow widens it to the project, a deny closes it.
+    read: all('List and read other runs, their logs and transcripts (dev, test, merge runs: related runs)', {
+      read: true,
+    }),
+    inspect: ctl('Run monitor, inputs, stats, scheduler state and jobs', { read: true }),
     start: ctl('Start runs of the project'),
     stop: ctl('Stop runs of the project'),
     steer: ctl('Steer running sessions'),
   },
   activity: {
-    search: ctl('Search the project (tasks, memory, runs)', { read: true }),
-    read: ctl('Read the project activity feed', { read: true }),
+    // VM-883: every role, confined to its project (runs: inbox and run hits only where they may read them).
+    search: all('Search the project (tasks, memory, runs)', { read: true }),
+    read: all('Read the project activity feed', { read: true }),
+    history: ctl('Read entity history, usage and memory stats', { read: true }),
   },
   lanes: {
     read: all('Read lanes', { read: true }),

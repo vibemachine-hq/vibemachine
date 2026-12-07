@@ -2794,8 +2794,8 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   `tasks.set_status` for reopen/unready and a status patch, `tasks.cancel` vs `tasks.cancel_duplicate`), task fields (`tasks.allow_tasks`,
   `tasks.priority`, `tasks.depends_on`; the other run-locked fields stay owner/controller-only), the inbox
   (`inbox.read_project` widens a run's view to every item of its project, `inbox.approve` lets a role answer gated
-  approvals — confirmations of destructive calls and blocked mirror pushes stay the owner's), sibling runs
-  (`runs.read`), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
+  approvals — confirmations of destructive calls and blocked mirror pushes stay the owner's), other runs
+  (`runs.read`: related runs for dev/test/merge, the project for research/design/chat, VM-883), other projects (`projects.read_other` for reads, `projects.write_other` for writes), Docker images and
   volumes of the run's project (`nodes.images_rm`, `nodes.volumes_rm`), the git read proxy (`git.clone`/`git.fetch`
   denied → 403) and the config security keys (`config.write_security`; `gates`/`gate_hooks` by
   `safety.gates_edit`): an explicit allow opens them, an explicit deny closes them even under the global controller's
@@ -2885,9 +2885,10 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 
 | capability | D | T | M | R | Ds | Ch | PC | GC | reason for a change |
 |---|---|---|---|---|---|---|---|---|---|
-| `runs.read_own` (its run and its system log) | run → run + log | same | same | same | same | same | proj | all | VM-883: a run debugging its own setup step cannot read its own log (`GET /runs/:id/log` is O/C). |
-| `runs.read` (show, transcript, log of other runs) | ✗ → related runs | ✗ → related runs | ✗ → related runs | ✗ → proj | ✗ → proj | ✗ → proj | proj | all | VM-883 (Q3): related runs = earlier runs of the tasks it holds. Transcripts are redacted on write; reads by another run are audited. |
-| `activity.search`, `activity.read` | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✗ → ✓ | ✓ | ✓ | VM-883: read-only; the chat MCP allowlist promises search (VM-801 F-P3). |
+| `runs.read_own` (its run, transcript and system log) | run + log | same | same | same | same | same | proj | all | VM-883 (done): a run debugging its own setup step could not read its own log. |
+| `runs.read` (list; show, transcript, log of other runs) | related runs | related runs | related runs | proj | proj | proj | proj | all | VM-883 (done, Q3): **related runs** = runs whose `task_ids` share a task the run holds (the dev run a test verifies, the branch a merge run merges, an earlier attempt); others 403 `details.reason: run_not_related`. The list shows only what the run may read. An explicit `allow` widens it to the project, a `deny` closes other runs (the own run stays readable). Transcripts are redacted on write; reads by another run are audited (`run.read`). |
+| `activity.search`, `activity.read` (`GET /search`, `GET /activity`) | proj | proj | proj | proj | proj | proj | ✓ | ✓ | VM-883 (done): read-only; the chat MCP allowlist promises search (VM-801 F-P3). Search drops what a direct read would refuse: inbox hits need `inbox.read_project`, run hits a project-wide `runs.read`. |
+| `runs.inspect` (monitor, inputs, stats, scheduler state, jobs), `activity.history` (entity history, usage, memory stats) | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | VM-883 split them from `runs.read` and `activity.read` so that the reads above open nothing else. |
 | scheduler `next` | own mode | own mode | own mode | own mode | own mode | own mode | any | any | — |
 | `runs.start` / `runs.stop` / `runs.steer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | The scheduler's and controllers' job. |
 | `lanes.read` / `lanes.edit` | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✗ | ✓ / ✓ | ✓ / ✓ | Subtasks join their lane automatically (VM-505). |
@@ -2899,7 +2900,7 @@ Keep. It never goes stale although its task is cancelled. The cancel's `task.upd
 | `memory.read` / `memory.write` (search, add) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
 | `memory.state` / `memory.edit` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | ✓ | ✓ | — |
 | `inbox.create` (question, decision, approval, proposal, blocked; an owner check only via `tasks.wait_owner` on its own task) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | — |
-| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | own + task-linked → proj | same as R | own + task-linked → proj | proj | all | VM-883: research could not see 46 of the 49 items it classified. Secret answers stay hidden. |
+| `inbox.read_own` / `inbox.read_project` | own + task-linked | same | same | proj | proj | proj | proj | all | VM-883 (done): research could not see 46 of the 49 items it classified. Secret answers stay owner-only (`GET /inbox/:id/secret`). |
 | `inbox.answer` | ✗ | ✗ | ✗ | ✗ | ✗ | ✗ | questions | questions | Approvals stay owner-only (decision 51). |
 | `notice.create` (non-blocking, nobody answers) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-882 (done): heads-ups are not requests (§4.5 "Notices"). |
 | `followup.create` (when merged / deployed / answered) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | VM-887 (done): "do X after Y" without a controller turn (§4.3 "Follow-ups"). |

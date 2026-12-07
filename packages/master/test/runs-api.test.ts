@@ -50,7 +50,7 @@ async function call<T = Run>(method: 'GET' | 'POST', url: string, bearer = owner
 }
 
 describe('/runs', () => {
-  it('lists and shows runs; run tokens see only their own run; controllers their project', async () => {
+  it('lists and shows runs; dev run tokens see their own and related runs; controllers their project', async () => {
     const a1 = mkRun(alpha);
     const a2 = mkRun(alpha, 'queued');
     const b1 = mkRun(beta);
@@ -71,7 +71,10 @@ describe('/runs', () => {
     expect((await call('GET', `/runs/${a1.id}`, runTok)).status).toBe(200);
     expect((await call('GET', `/runs/${a2.id}`, runTok)).status).toBe(403);
     expect((await call('GET', `/runs/${b1.id}`, runTok)).status).toBe(403);
-    expect((await call('GET', '/runs', runTok)).status).toBe(403);
+    // VM-883: a dev run lists its own run (and related runs: none here), never another project's.
+    const listed = await call<{ items: Run[] }>('GET', '/runs', runTok);
+    expect(listed.body.items.map((r) => r.id)).toEqual([a1.id]);
+    expect((await call('GET', '/runs?project=beta', runTok)).status).toBe(403);
     expect((await call('POST', `/runs/${a2.id}/stop`, runTok)).status).toBe(403);
 
     const ctl = tokens.create({ scope: `controller:${alpha.id}` }).secret;

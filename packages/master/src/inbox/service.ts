@@ -148,11 +148,15 @@ export class InboxService {
 
   /**
    * Whether a grant sees every item of its project (`inbox.read_project`): a config layer's explicit value, else the
-   * rule before VM-898 (runs see their own items and task-linked ones, everyone else all).
+   * shipped default: controllers and the owner all; research, design and chat runs too (VM-883); dev, test and merge
+   * runs their own items and task-linked ones.
    */
-  private seesProject(grant: Grant | null, projectId: string | null): boolean {
-    const hit = this.permissions.override(this.permissions.subjectOf(grant), 'inbox.read_project', projectId);
-    return hit?.allowed ?? grant?.kind !== 'run';
+  seesProject(grant: Grant | null, projectId: string | null): boolean {
+    const subject = this.permissions.subjectOf(grant);
+    const hit = this.permissions.override(subject, 'inbox.read_project', projectId);
+    if (hit) return hit.allowed;
+    if (grant?.kind !== 'run') return true;
+    return subject ? this.permissions.resolve(subject, 'inbox.read_project', projectId).value === 'allow' : false;
   }
 
   /** Starts the periodic auto-resolve sweep (SPEC §17.24). */

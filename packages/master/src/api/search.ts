@@ -5,6 +5,9 @@ import { ftsQuery, ftsTerms } from '../db/repositories/memory.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { registerRoute, type RegisterDeps } from './register.js';
+import type { Grant } from '../auth/tokens.js';
+import type { PermissionService } from '../auth/permissions.js';
+import { runReadScope } from '../runs/read-scope.js';
 
 const TASK_KEY = /^[A-Za-z][A-Za-z0-9]{0,9}-\d{1,9}$/;
 
@@ -26,7 +29,9 @@ export function registerSearchRoutes(
     } else if (own !== null) {
       projectId = own;
     }
-    const types = query.types && query.types.length > 0 ? query.types : [...SEARCH_TYPES];
+    const asked = query.types && query.types.length > 0 ? query.types : [...SEARCH_TYPES];
+    const types = searchableTypes(deps.repos, api.permissions, grant, asked);
+    if (types.length === 0) return { items: [], counts: {} };
     const limit = query.limit ?? 20;
     const offset = query.offset ?? 0;
     if (query.open && query.status !== undefined) {
@@ -95,4 +100,28 @@ export function registerSearchRoutes(
     });
     return { items, counts };
   });
+}
+
+/**
+ * The result types a caller may search (VM-883): run tokens search their project, but inbox hits only when they see
+ * the project inbox (`inbox.read_project`: research, design, chat) and run transcript hits only when they read every
+ * run of the project (`runs.read`: research, design, chat), so a search shows nothing a direct read would refuse.
+ */
+function searchableTypes(
+  repos: Pick<Repositories, 'runs'>,
+  permissions: PermissionService | undefined,
+  grant: Grant | null,
+  types: SearchType[],
+): SearchType[] {
+  if (grant?.kind !== 'run') return types;
+  if (!permissions) return types.filter((t) => t === 'task' || t === 'memory');
+  const subject = permissions.subjectOf(grant);
+  const inbox = subject !== null && permissions.resolve(subject, 'inbox.read_project').value === 'allow';
+  let runs = false;
+  try {
+    runs = runReadScope(repos, permissions, grant).kind === 'all';
+  } catch {
+    // An explicit deny (or an unapproved ask) of runs.read: no run hits.
+  }
+  return types.filter((t) => (t === 'inbox' ? inbox : t === 'run' ? runs : true));
 }
