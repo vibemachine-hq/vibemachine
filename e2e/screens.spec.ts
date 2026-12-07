@@ -1947,7 +1947,8 @@ test('diff window (VM-1000): config, prompt, lane and pipeline changes as a diff
   await settle(page);
   const cards = page.locator('[data-testid="chat-request"][data-kind="diff"]');
   await expect(cards).toHaveCount(4);
-  const config = cards.nth(0);
+  // By title: once answered a card becomes the compact done line, which has no data-kind.
+  const config = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Remove push_public from the gates' });
   await expect(config).toContainText('Apply makes PATCH /api/v1/projects/shop/config with your rights');
   await expect(config).toContainText('push_public: owner');
   await config.getByRole('radio', { name: 'side by side' }).click();
