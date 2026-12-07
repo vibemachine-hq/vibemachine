@@ -77,6 +77,8 @@ export function credentialFacet(
     namespace: string | null;
     username: () => string | null;
     secret: () => string | null;
+    /** Login name of the read-only credential (a Harbor pull robot); default `username`. */
+    pullUsername?: () => string | null;
   },
 ): RegistryFacet {
   const { host, origin } = registryAddress(cfg.url);
@@ -94,7 +96,9 @@ export function credentialFacet(
     login(use) {
       if (use.pullOnly) {
         const pull = pullSecret();
-        return pull ? { username: opts.username(), password: pull } : { username: null, password: null };
+        return pull
+          ? { username: (opts.pullUsername ?? opts.username)(), password: pull }
+          : { username: null, password: null };
       }
       if (cfg.auth.method === 'none') return { username: null, password: null };
       const secret = opts.secret();

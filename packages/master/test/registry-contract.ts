@@ -4,7 +4,7 @@
  * + manifest, through the distribution API's auth flow), then checks that the facet
  *  - names its address (`host` without scheme, `origin` http(s)) and a namespace;
  *  - lists the repository (`repositories(<ns>/)`), its tag, and the tag's manifest (the digest of the pushed bytes,
- *    config + layer size, the config's `created`); an unknown tag is null, an unknown repository has no tags;
+ *    config + layer size — or with the manifest's own bytes, as Harbor counts — and the config's `created`); an unknown tag is null, an unknown repository has no tags;
  *  - deletes the manifest by digest (the tag is gone afterwards) — or answers `unsupported` when the registry cannot;
  *  - fails with `unauthorized` under a rejected credential (when the provider has one);
  *  - never puts a credential in a result, an error or a console line.
@@ -149,9 +149,11 @@ export function describeRegistryFacetContract(
         const m = keep(await facet.manifest(name, 'c1'));
         expect(m).toEqual({
           digest: CONTRACT_IMAGE.digest,
-          size_bytes: CONTRACT_IMAGE.size,
+          size_bytes: expect.any(Number),
           created: CONTRACT_IMAGE.created,
         });
+        // Config + layers; Harbor's artifact size counts the manifest itself too (VM-835).
+        expect([CONTRACT_IMAGE.size, CONTRACT_IMAGE.size + CONTRACT_IMAGE.manifest.length]).toContain(m!.size_bytes);
         expect(keep(await facet.manifest(name, 'never-pushed'))).toBeNull();
         expect(keep(await facet.tags(`${ns}/vibem-contract-never`))).toEqual([]);
 

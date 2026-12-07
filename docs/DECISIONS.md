@@ -3900,3 +3900,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   per origin and scope only, so a second login on the same registry reused the first one's header. The cache key now
   includes a hash of the credential. `POST /registry/test` and `vibem registry test` are not deprecated: they push
   and pull through a node, which an integration Test (master-side HTTP) does not replace.
+- **2026-12-07 — Harbor adapter: robot accounts, the Harbor API for catalog and cleanup, a fake Harbor in the gate
+  (task VM-835).** Robot accounts are the intended login. They cannot list `/v2/_catalog`, so the facet lists and
+  deletes through `/api/v2.0` (project repositories, artifacts, delete by digest). Capabilities come from Harbor's
+  permission API; when Harbor refuses that call, a listing probe is the fallback. The project is checked, not created:
+  creating projects needs a Harbor admin, which a robot is not. Harbor's own tag retention is named in Test, not
+  managed. A real Harbor does not fit a run (multi-container, 2–4 GB against the run's 2 GB Docker budget) and is not
+  wired in the test kit yet (VM-1177). The gate therefore runs both contracts against a fake Harbor that serves
+  Harbor's API and `/v2/` over the master's real built-in registry, so pushes, digests and deletes are real. The live
+  suites run when `VIBEM_IT_HARBOR_*` is set. The registry contract accepts Harbor's artifact size, which counts the
+  manifest's own bytes.

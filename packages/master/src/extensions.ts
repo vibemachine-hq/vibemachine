@@ -22,6 +22,7 @@ import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import type { BuiltinRegistryDeps } from './registry/facet.js';
+import { HarborRegistryAdapter } from './registry/harbor-adapter.js';
 import { OciRegistryAdapter } from './registry/oci-adapter.js';
 import type { SecretVault } from './secrets/index.js';
 
@@ -70,6 +71,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new BitbucketIntegrationAdapter());
   // Any OCI registry (VM-834): an external registry setting whose host has no adapter of its own.
   registry.registerBuiltin('adapter', new OciRegistryAdapter());
+  // Harbor (VM-835): robot accounts, catalog and cleanup through the Harbor API.
+  registry.registerBuiltin('adapter', new HarborRegistryAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(

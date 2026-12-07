@@ -51,9 +51,17 @@ describe('git adapters in the master registry (VM-828)', () => {
     giteaTokenSecret: 'GITEA_TOKEN',
   };
 
-  it('registers gitea, forgejo, github, gitlab and bitbucket and oci (VM-834) always and vibemachine with the built-in server, whose facet is the registered provider', () => {
+  it('registers gitea, forgejo, github, gitlab and bitbucket, oci (VM-834) and harbor (VM-835) always and vibemachine with the built-in server, whose facet is the registered provider', () => {
     const none = registerMasterBuiltins({ env: { ...env, giteaUrl: undefined }, vault: undefined, processEnv: {} });
-    expect(none.names('adapter').sort()).toEqual(['bitbucket', 'forgejo', 'gitea', 'github', 'gitlab', 'oci']);
+    expect(none.names('adapter').sort()).toEqual([
+      'bitbucket',
+      'forgejo',
+      'gitea',
+      'github',
+      'gitlab',
+      'harbor',
+      'oci',
+    ]);
     const reg = registerMasterBuiltins({
       env: { ...env, dataDir: tempDir(), gitBaseUrl: 'http://127.0.0.1:3100' },
       vault: undefined,
@@ -65,6 +73,7 @@ describe('git adapters in the master registry (VM-828)', () => {
       'gitea',
       'github',
       'gitlab',
+      'harbor',
       'oci',
       'vibemachine',
     ]);
