@@ -6593,7 +6593,8 @@ the image's own health check (`images/vibemachine/healthcheck.sh`). Installation
 and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). Nodes keep their own update path
 (§17.12, the node page's Update node). Runbook: `docs/OPERATIONS.md` "Upgrade through a pipeline". Scenario:
 `packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
-update, unhealthy image, failed smoke check).
+update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
+images; runs inside runs).
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
