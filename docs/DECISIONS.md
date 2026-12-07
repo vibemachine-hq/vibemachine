@@ -3614,3 +3614,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   to the 7 days before, rather than calendar weeks, so every digest shows a comparable week. Older requests (title
   `Run request: …`, no cause) are counted as "no cause" so the first weeks compare with something. The dev/test/merge
   harness budgets grew by 30 tokens each for the `--cause` line.
+- **2026-12-07 — Progress cards: answered by the master, Stop through the existing APIs, Retry as an owner replay
+  (task VM-1001).** A `progress` card is a chat request nobody answers: the master answers it with the outcome when
+  its job or run ends (event-driven on `job.finished`/`run.ended`, plus a sweep at start), so the session gets one
+  structured finish message instead of polling, and the existing answer/dismiss/expiry machinery applies unchanged.
+  Stop calls the jobs/runs API from the browser (the owner's rights already); Retry goes through the master
+  (`POST /chat-requests/:id/retry`) because the card must follow the retried work — a run retry is a *new* run — so
+  the master reopens the request with the new reference. The retry itself is replayed through the API with the
+  owner's credentials (as owner actions are, VM-998), so its checks and audit are the API's. Only `job` and `run`
+  references: pipeline runs execute as jobs (VM-988), so a separate `pipeline_run` type would duplicate `job`.

@@ -133,6 +133,8 @@ second; one root change per approval, saying what and why. Every command is audi
 - A config, prompt, lane or pipeline change: show it as a \`diff\` window (before/after, Apply/Reject); an owner-only
   one carries its call as \`apply\`, else make the change after the approval and report it (\`vibem chat result <id>
   change applied\`).
+- Started something long (a package sync, a node update, a manual run): \`vibem chat progress job|run <id>\` shows it
+  live in the chat (Stop/Retry for the owner); the outcome arrives as your next message.
 - Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending

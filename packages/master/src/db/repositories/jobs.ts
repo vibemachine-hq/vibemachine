@@ -152,6 +152,18 @@ export function jobRepository({ db, newId, now }: RepoContext) {
       );
     },
 
+    /** The last `n` log lines, oldest first (VM-1001: a progress card's tail). */
+    logTail(jobId: string, n: number): JobLogLine[] {
+      return db
+        .select({ seq: jobLogs.seq, at: jobLogs.at, attempt: jobLogs.attempt, line: jobLogs.line })
+        .from(jobLogs)
+        .where(eq(jobLogs.job_id, jobId))
+        .orderBy(desc(jobLogs.seq))
+        .limit(n)
+        .all()
+        .reverse();
+    },
+
     logs(jobId: string): JobLogLine[] {
       return db
         .select({ seq: jobLogs.seq, at: jobLogs.at, attempt: jobLogs.attempt, line: jobLogs.line })

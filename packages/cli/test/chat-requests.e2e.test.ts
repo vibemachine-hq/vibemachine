@@ -131,3 +131,36 @@ describe('vibem chat result (VM-999)', () => {
     expect((await vibem(['chat', 'result', req.id, 'a', 'done'], env)).code).toBe(2);
   });
 });
+
+describe('vibem chat progress (VM-1001)', () => {
+  it('posts a live card of a job of the project; refuses other types', async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatprog', name: 'Chat progress' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const job = m.db.repos.jobs.create({
+      kind: 'package_sync',
+      scope: 'project',
+      project_id: project.id,
+      runs_on: 'node',
+      created_by: 'owner',
+    });
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const sent = await vibem(['chat', 'progress', 'job', job.id, '-m', 'Installing jq'], env);
+    expect(sent.code, sent.err.join('\n')).toBe(0);
+    expect(sent.out[0]).toMatch(/^\S{26} pending — the outcome arrives as a message in this session when it ends$/);
+    const [card] = m.db.repos.chatRequests.listByRun(run.id);
+    expect(card).toMatchObject({
+      kind: 'progress',
+      spec: { ref: { type: 'job', id: job.id }, title: 'Job package_sync', what: 'Installing jq' },
+    });
+    const bad = await vibem(['chat', 'progress', 'task', job.id], env);
+    expect(bad.code).not.toBe(0);
+    expect(bad.err.join('\n')).toMatch(/type: job or run/);
+  });
+});

@@ -175,6 +175,7 @@ import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegist
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatRequestRoutes } from './api/chat-requests.js';
+import { ChatProgress } from './runs/chat-progress.js';
 import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
 import { ChatOwnerActions } from './runs/chat-owner-actions.js';
@@ -4473,37 +4474,42 @@ export async function buildApp({
       if (db && runService) {
         const runs = runService;
         const global = globalController;
-        registerChatRequestRoutes(
-          api,
-          { repos: db.repos },
-          new ChatRequests({
-            repos: db.repos,
-            ...(bus ? { events: bus } : {}),
-            ...(secretVault
-              ? {
-                  secrets: new ChatSecrets({
-                    vault: secretVault,
-                    repos: db.repos,
-                    ...(bus ? { events: bus } : {}),
-                  }),
-                }
-              : {}),
-            forms: new ChatForms({ repos: db.repos, ...(secretVault ? { vault: secretVault } : {}) }),
-            ownerActions: new ChatOwnerActions(),
-            log: (msg, data) => app.log.warn(data, msg),
-            deliver: async (run, project, text, actor, attachments = []) => {
-              if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments);
-              if (run.mode === 'controller') {
-                return project.internal && global
-                  ? global.say(text, actor, attachments)
-                  : runs.controllerSay(project, text, actor, attachments);
+        const chatRequests = new ChatRequests({
+          repos: db.repos,
+          // Progress cards (VM-1001): a job or run of the session's project, answered when it ends.
+          progress: new ChatProgress({ repos: db.repos, ...(runLog ? { runLog } : {}) }),
+          ...(bus ? { events: bus } : {}),
+          ...(secretVault
+            ? {
+                secrets: new ChatSecrets({
+                  vault: secretVault,
+                  repos: db.repos,
+                  ...(bus ? { events: bus } : {}),
+                }),
               }
-              throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
-                reason: 'session_ended',
-              });
-            },
-          }),
-        );
+            : {}),
+          forms: new ChatForms({ repos: db.repos, ...(secretVault ? { vault: secretVault } : {}) }),
+          ownerActions: new ChatOwnerActions(),
+          log: (msg, data) => app.log.warn(data, msg),
+          deliver: async (run, project, text, actor, attachments = []) => {
+            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments);
+            if (run.mode === 'controller') {
+              return project.internal && global
+                ? global.say(text, actor, attachments)
+                : runs.controllerSay(project, text, actor, attachments);
+            }
+            throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
+              reason: 'session_ended',
+            });
+          },
+        });
+        registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        if (bus) {
+          const off = bus.subscribe((event) => chatRequests.onEvent(event));
+          app.addHook('onClose', async () => void off());
+          // Cards whose job or run ended while the master was down.
+          app.addHook('onReady', async () => void chatRequests.sweepProgress());
+        }
       }
       if (db && transcriptService)
         registerRunRoutes(

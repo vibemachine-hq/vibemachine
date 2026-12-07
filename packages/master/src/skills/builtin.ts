@@ -320,6 +320,8 @@ description: Inspect VibeMachine nodes and provider accounts - node health, reso
   it (catalog names or nixpkgs attributes; \`vibem tool search <text>\` finds them), never \`packages.*\` by hand.
   \`vibem tool ls --node <node>\` (claude, codex versions), \`vibem pkg ls\` (what every node has of the Nix
   packages), \`vibem job ls\` for failed tool/package jobs.
+- A job you started (package sync, node update, image build): in a chat, \`vibem chat progress job <id>\` shows it
+  live (status, log tail, Stop/Retry) and its outcome arrives as your next message; no polling.
 - Disk: \`vibem node gc <node>\` previews what it would free (\`--apply\` asks the owner
   to confirm; once they approved the inbox item, repeat it with \`--confirm <id>\`).
 - Runs waiting for placement: \`vibem run show <id>\` names the reason (no node with the labels, devices or free

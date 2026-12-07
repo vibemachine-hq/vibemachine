@@ -2503,6 +2503,23 @@ event's `data.placement`.
   `{decision: approved}`: the session makes the change with its own rights and reports it with `vibem chat result
   <id> change applied|failed [-m …]` (the results route, item `change`, the newest wins), shown on the window's line.
   Reject sends `{decision: rejected, reason}`. Controllers (prompts, the project-config skill) show changes this way.
+- **Progress cards** (owner 2026-12-06, task VM-1001): a controller or chat session that started something long — a
+  package sync, a node update, an image build, a manual run — follows it in its chat: `vibem chat progress job|run
+  <id> [--title t] [-m what]` (= `vibem chat request progress '{"ref": {"type": "job|run", "id": "…"}, "title"?,
+  "what"?}'`). The job or run must be of the session's project (the global controller: any; 400 `invalid_spec`
+  otherwise or when it does not exist); the title defaults to `Job <kind>` / `Run <mode>`. Pipeline runs execute as
+  jobs (VM-988), so a pipeline run is a `job` card. The card shows the type, the status, the elapsed time (ticking
+  while it goes), a job's percent and message, the last 12 log lines (the job log; a run's system log) and the error
+  of a failed one, refreshed every 2 s from `GET /chat-requests/:id/progress`; **Stop** cancels the job / stops the
+  run (the owner's own jobs/runs API), **Retry** (only after it ended without success) retries it with the owner's
+  rights — `POST /chat-requests/:id/retry`: the job again (`POST /jobs/:id/retry`), or a new run with the same mode,
+  task and lane (`POST /projects/:id/runs`), replayed through the API with the owner's credentials like an owner
+  action — and **Open** goes to the Jobs page or the run page. Nobody answers a card (the answer route: 409
+  `not_answerable`): when the job ends (`job.finished`) or the run ends (`run.ended`; also found at master start) the
+  master answers it with `{ref, status, ok, error, started_at, ended_at, duration_s, retries}` — stored first, then
+  delivered as `[chat request <id> finished] <title> → failed after 2m 5s: <error>` plus the JSON — so the session
+  never polls. A Retry reopens the card (pending again, `spec.ref` = the retried job or the new run, `spec.retries`
+  + 1) and the next outcome arrives the same way. Dismissing a card stops following it.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

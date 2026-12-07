@@ -61,18 +61,21 @@ export function RequestShell({
   request,
   title,
   icon,
+  state = 'pending',
   children,
 }: {
   request: ChatRequest;
   title: string;
   icon?: ReactNode;
+  /** A live card that stays open after it was answered (VM-1001 progress) passes its state. */
+  state?: ChatRequest['state'];
   children: ReactNode;
 }) {
   const titleId = `chat-request-${request.id}`;
   return (
     <section
       data-testid="chat-request"
-      data-state="pending"
+      data-state={state}
       data-kind={request.kind}
       aria-labelledby={titleId}
       className="max-w-[72ch] min-w-0 rounded-lg border border-l-[3px] border-ac bg-s1 px-3 py-2.5"

@@ -46,6 +46,7 @@ import {
   ChatRequestAnswerBody,
   ChatRequestCancelBody,
   ChatRequestResultsBody,
+  ChatProgressStatus,
   ChatRequestCreate,
   ChatRequestListQuery,
 } from '../schemas/chat-request.js';
@@ -2687,7 +2688,7 @@ export const routes = defineRoutes({
       '{title, method, path, body?, what, why?, risk?, diff?} the owner applies with their own rights or rejects, you ' +
       'get the result or the reason, never the right to make the call; kind plan: several items with checkboxes and ' +
       'editable fields, you get the approved ones and report results; kind diff: a before/after preview with ' +
-      "Apply/Reject, an owner-only change carries its call as apply); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      "Apply/Reject, an owner-only change carries its call as apply; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2758,6 +2759,30 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     body: ChatRequestResultsBody,
+    response: ChatRequest,
+  },
+  getChatRequestProgress: {
+    method: 'GET',
+    path: '/chat-requests/:id/progress',
+    summary:
+      'What a progress card shows now (task VM-1001): the job or run it follows with status, progress, times, the ' +
+      'last log lines and whether Stop and Retry apply. The session that sent it (run tokens: their own) or the owner',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: ChatProgressStatus,
+  },
+  retryChatRequest: {
+    method: 'POST',
+    path: '/chat-requests/:id/retry',
+    summary:
+      'Retry the job or run of a finished progress card that ended without success (task VM-1001), with the ' +
+      "owner's own rights: the job again (POST /jobs/:id/retry), or a new run with the same mode, task and lane " +
+      '(POST /projects/:id/runs). The card goes back to pending and follows it; the session gets the next outcome. ' +
+      '409 not_progress, not_retryable',
+    tags: ['runs'],
+    scopes: [O],
+    params: IdParams,
     response: ChatRequest,
   },
   getRunInputs: {

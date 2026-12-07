@@ -789,3 +789,71 @@ describe('diff previews (VM-1000)', () => {
     },
   );
 });
+
+describe('progress cards (VM-1001)', () => {
+  it(
+    'the controller follows a job in a card; when it ends the session gets the finish message with the outcome',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({ turns: [{ steps: ['Hello.'] }, { steps: ['P1: {{prompt}}'] }] });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Sync the packages.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // A job of the project (on a node, so the master's worker leaves it to the test).
+      const project = w.db.repos.projects.list().find((p) => p.slug === 'demo')!;
+      const job = w.db.repos.jobs.create({
+        kind: 'package_sync',
+        scope: 'project',
+        project_id: project.id,
+        runs_on: 'node',
+        created_by: 'owner',
+      });
+      w.db.repos.jobs.update(job.id, { status: 'running', started_at: new Date().toISOString() });
+      w.db.repos.jobs.appendLog(job.id, 1, 'installing jq');
+      const card = await w.api<ChatRequest>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { kind: 'progress', spec: { ref: { type: 'job', id: job.id }, what: 'jq for the deploy scripts' } },
+        token,
+      );
+      expect(card.status, JSON.stringify(card.body)).toBe(201);
+      const live = await w.api<{ status: string; log: string[]; can_stop: boolean }>(
+        'GET',
+        `/chat-requests/${card.body.id}/progress`,
+      );
+      expect(live.body).toMatchObject({ status: 'running', log: ['installing jq'], can_stop: true });
+
+      // Stop on the card (the jobs API): the job ends, the card is answered and the session hears the outcome.
+      expect((await w.api('POST', `/jobs/${job.id}/cancel`, {})).status).toBe(200);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some((t) =>
+            t.includes(`P1: [chat request ${card.body.id} finished] Job package_sync → cancelled`),
+          ),
+        30_000,
+        'the finish message as the next turn',
+      );
+      const done = (await w.api<ChatRequest>('GET', `/chat-requests/${card.body.id}`)).body;
+      expect(done).toMatchObject({
+        state: 'answered',
+        resolved_by: 'system',
+        delivered_to: id,
+        answer: { status: 'cancelled', ok: false, retries: 0 },
+      });
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});
