@@ -34,11 +34,26 @@ import type { IntegrationRow } from '../db/repositories/integrations.js';
 import type { EventBus } from '../events/index.js';
 import { BITBUCKET_API } from '../git/bitbucket.js';
 import { fetchFailure, type FetchLike } from '../git/fetch.js';
-import { githubApiBase } from '../git/github-adapter.js';
-import { gitlabApiBase } from '../git/gitlab-adapter.js';
 import { ownMergeShas, type RemoteHeads } from '../git/poll.js';
 import type { ProviderSync } from '../git/provider-sync.js';
 import { HealthItems } from '../inbox/health.js';
+
+/**
+ * REST bases (as the adapters compute them; core may not import concrete adapters): api.github.com for github.com,
+ * `<url>/api/v3` for GitHub Enterprise Server; `<url>/api/v4` for GitLab (gitlab.com by default).
+ */
+function githubApiBase(url: string | null): string {
+  const web = (url || 'https://github.com').replace(/\/+$/, '');
+  let host: string;
+  try {
+    host = new URL(web).hostname.toLowerCase();
+  } catch {
+    return `${web}/api/v3`;
+  }
+  if (host === 'github.com' || host === 'www.github.com') return 'https://api.github.com';
+  return host.startsWith('api.') ? web : `${web}/api/v3`;
+}
+const gitlabApiBase = (url: string | null) => `${(url || 'https://gitlab.com').replace(/\/+$/, '')}/api/v4`;
 
 /** A project counts as reached by webhooks for this long after its last authenticated delivery. */
 export const WEBHOOK_FRESH_MS = 24 * 3600_000;
