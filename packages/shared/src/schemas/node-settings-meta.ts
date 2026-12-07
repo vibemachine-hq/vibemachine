@@ -385,6 +385,21 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     applies: 'new runs',
   },
   {
+    key: 'runtime.run_image_ttl_hours',
+    group: 'runtime',
+    label: 'Kept run images',
+    description:
+      'Images a run built and labelled vibem.keep=true stay after the run; they are removed this many hours after ' +
+      'the run ended, once no container uses them (other images of a run go at its end).',
+    type: 'int',
+    unit: 'h',
+    min: 1,
+    max: 8760,
+    default: 72,
+    storage: 'settings',
+    applies: 'node',
+  },
+  {
     key: 'runtime.network_ceiling',
     group: 'runtime',
     label: 'Network ceiling',

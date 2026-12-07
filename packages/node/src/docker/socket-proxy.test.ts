@@ -13,9 +13,17 @@ const RUN_ID = '01M8PROXYTEST0000000000000';
 const RUN_CONTAINER = 'vibem-run-proxytest';
 const OWNED = Object.fromEntries(ownedLabelFilter(RUN_ID).map((l) => l.split('=') as [string, string]));
 
+interface FakeImage {
+  Id: string;
+  RepoTags: string[];
+  Labels: Record<string, string>;
+}
+
 interface FakeDaemon {
   server: Server;
   calls: string[];
+  /** Images by id (VM-884). */
+  images: Map<string, FakeImage>;
   /** Containers attached per network id. */
   attached: Map<string, Set<string>>;
   /** Releases the held body of a wait. */
@@ -38,13 +46,58 @@ function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
 async function fakeDaemon(socketPath: string): Promise<FakeDaemon> {
   const calls: string[] = [];
   const attached = new Map<string, Set<string>>([['net1', new Set([RUN_CONTAINER, 'abc123runcontainerid'])]]);
+  const images = new Map<string, FakeImage>([
+    // A shared base the node pulled, an image the run built, one it built and keeps, and another run's.
+    ['sha256:base', { Id: 'sha256:base', RepoTags: ['alpine:3.20'], Labels: {} }],
+    ['sha256:mine', { Id: 'sha256:mine', RepoTags: ['app:test', 'app:latest'], Labels: OWNED }],
+    ['sha256:kept', { Id: 'sha256:kept', RepoTags: ['app:keep'], Labels: { ...OWNED, 'vibem.keep': 'true' } }],
+    [
+      'sha256:other',
+      { Id: 'sha256:other', RepoTags: ['other:1'], Labels: { ...OWNED, 'vibem.run': '01M8OTHERRUN00000000000000' } },
+    ],
+  ]);
+  const norm = (r: string) => (r.includes(':') ? r : `${r}:latest`);
+  const findImage = (ref: string) =>
+    images.get(ref) ?? [...images.values()].find((i) => i.RepoTags.includes(norm(ref)));
   let release = () => undefined as void;
   const held = new Promise<void>((resolve) => (release = resolve));
   const server = createServer((req, res) => {
     void (async () => {
-      const path = (req.url ?? '/').replace(/^\/v\d+\.\d+/, '').replace(/\?.*$/, '');
-      calls.push(`${req.method} ${path}`);
+      const url = new URL(req.url ?? '/', 'http://docker');
+      const path = decodeURIComponent(url.pathname.replace(/^\/v\d+\.\d+/, ''));
+      calls.push(`${req.method} ${path}${url.search}`);
       let m: RegExpExecArray | null;
+      if (req.method === 'GET' && path === '/images/json') {
+        const want = (JSON.parse(url.searchParams.get('filters') ?? '{}') as { label?: string[] }).label ?? [];
+        const list = [...images.values()].filter((i) =>
+          want.every((l) => i.Labels[l.split('=')[0]!] === l.split('=')[1]),
+        );
+        return json(res, 200, list);
+      }
+      if ((m = /^\/images\/(.+)\/json$/.exec(path)) && req.method === 'GET') {
+        const i = findImage(m[1]!);
+        return i
+          ? json(res, 200, { Id: i.Id, RepoTags: i.RepoTags, Config: { Labels: i.Labels } })
+          : json(res, 404, {});
+      }
+      if ((m = /^\/images\/(.+)\/tag$/.exec(path)) && req.method === 'POST') {
+        const i = findImage(m[1]!);
+        if (!i) return json(res, 404, {});
+        const tag = `${url.searchParams.get('repo')}:${url.searchParams.get('tag') || 'latest'}`;
+        for (const o of images.values()) o.RepoTags = o.RepoTags.filter((t) => t !== tag);
+        i.RepoTags.push(tag);
+        res.writeHead(201);
+        return void res.end();
+      }
+      if ((m = /^\/images\/(.+)$/.exec(path)) && req.method === 'DELETE') {
+        const i = findImage(m[1]!);
+        if (!i) return json(res, 404, {});
+        const byTag = i.RepoTags.includes(norm(m[1]!));
+        if (byTag && i.RepoTags.length > 1 && url.searchParams.get('force') !== '1') {
+          i.RepoTags = i.RepoTags.filter((t) => t !== norm(m![1]!));
+        } else images.delete(i.Id);
+        return json(res, 200, [{ Untagged: m[1] }]);
+      }
       if (req.method === 'GET' && /^\/containers\/[^/]+\/json$/.test(path)) {
         return json(res, 200, { Id: 'c1', Config: { Labels: OWNED } });
       }
@@ -77,7 +130,7 @@ async function fakeDaemon(socketPath: string): Promise<FakeDaemon> {
     })();
   });
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return { server, calls, attached, releaseWait: () => release() };
+  return { server, calls, images, attached, releaseWait: () => release() };
 }
 
 /** A request through the proxy; resolves on the answer's headers. */
@@ -147,5 +200,53 @@ describe('RunDockerProxy (VM-109)', () => {
     const out = await proxy.cleanup();
     expect(out).toMatchObject({ networks: 1, errors: [] });
     expect(daemon.attached.has('net1')).toBe(false);
+  });
+
+  describe('images (VM-884)', () => {
+    it('removes images the run built, by tag or id, and refuses shared and other runs’ images', async () => {
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/app:test')).statusCode).toBe(200);
+      expect(daemon.images.get('sha256:mine')?.RepoTags).toEqual(['app:latest']);
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/sha256:mine?force=1')).statusCode).toBe(200);
+      expect(daemon.images.has('sha256:mine')).toBe(false);
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/alpine:3.20?force=1')).statusCode).toBe(403);
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/sha256:base')).statusCode).toBe(403);
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/other:1')).statusCode).toBe(403);
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/nope:1')).statusCode).toBe(404);
+      expect(daemon.images.has('sha256:base')).toBe(true);
+      expect(daemon.images.has('sha256:other')).toBe(true);
+    });
+
+    it('untags a tag it put on a shared image, never removes the image, and never moves a foreign tag', async () => {
+      expect((await call(proxy.socketPath, 'POST', '/v1.56/images/alpine:3.20/tag?repo=mybase&tag=1')).statusCode).toBe(
+        201,
+      );
+      expect([...proxy.createdTags]).toEqual(['mybase:1']);
+      // Moving the node's tag onto another image is refused; re-tagging its own tag is fine.
+      expect((await call(proxy.socketPath, 'POST', '/v1.56/images/app:test/tag?repo=alpine&tag=3.20')).statusCode).toBe(
+        403,
+      );
+      expect((await call(proxy.socketPath, 'POST', '/v1.56/images/alpine:3.20/tag?repo=mybase&tag=1')).statusCode).toBe(
+        201,
+      );
+      const res = await call(proxy.socketPath, 'DELETE', '/v1.56/images/mybase:1?force=1');
+      expect(res.statusCode).toBe(200);
+      expect(daemon.calls).toContain('DELETE /images/mybase:1?noprune=1');
+      expect(daemon.images.get('sha256:base')?.RepoTags).toEqual(['alpine:3.20']);
+      expect(proxy.createdTags.size).toBe(0);
+      // Its tag again, now as the image's only name (the node's tag was removed meanwhile): untagging would delete it.
+      await call(proxy.socketPath, 'POST', '/v1.56/images/alpine:3.20/tag?repo=mybase&tag=1');
+      daemon.images.get('sha256:base')!.RepoTags = ['mybase:1'];
+      expect((await call(proxy.socketPath, 'DELETE', '/v1.56/images/mybase:1')).statusCode).toBe(409);
+      expect(daemon.images.has('sha256:base')).toBe(true);
+    });
+
+    it('run end removes its images and tags, keeps vibem.keep=true and leaves shared images alone', async () => {
+      await call(proxy.socketPath, 'POST', '/v1.56/images/alpine:3.20/tag?repo=mybase');
+      expect(daemon.images.get('sha256:base')?.RepoTags).toEqual(['alpine:3.20', 'mybase:latest']);
+      const out = await proxy.cleanup();
+      expect(out).toMatchObject({ images: 1, tags: 1, kept: 1, errors: [] });
+      expect([...daemon.images.keys()].sort()).toEqual(['sha256:base', 'sha256:kept', 'sha256:other']);
+      expect(daemon.images.get('sha256:base')?.RepoTags).toEqual(['alpine:3.20']);
+    });
   });
 });

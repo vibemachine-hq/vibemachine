@@ -4,7 +4,8 @@
  * the run's label, and how a container/network/volume create is rewritten — the `vibem.*` labels injected (an attempt
  * to set them differently is refused), host escapes refused (privileged, host namespaces, bind mounts, devices,
  * capabilities, foreign volumes/networks, driver options), memory capped, published ports bound to loopback, the
- * run's network as the default.
+ * run's network as the default. Images (VM-884): a run removes the images labelled with it and the tags it created
+ * (untag only — a shared image is never removed), and never moves a tag that names someone else's image.
  */
 import { VIBEM_LABELS } from '@vibem/shared/node';
 
@@ -59,6 +60,12 @@ export function isOwned(labels: Record<string, string>, runId: string): boolean 
   return labels[VIBEM_LABELS.run] === runId && labels[VIBEM_LABELS.kind] === 'test_stack';
 }
 
+/**
+ * The one `vibem.*` label a run sets itself (VM-884): `vibem.keep=true` on an image keeps it past the run's end (the
+ * master removes it `runtime.run_image_ttl_hours` after the run ended, when no container uses it).
+ */
+export const KEEP_LABEL = 'vibem.keep';
+
 /** Labels of a create body with the run's injected; a different value for a `vibem.*` label is refused (task 181). */
 export function withRunLabels(given: unknown, run: ProxyRun): Record<string, string> {
   const labels: Record<string, string> = {};
@@ -67,6 +74,10 @@ export function withRunLabels(given: unknown, run: ProxyRun): Record<string, str
   }
   const ours = runLabels(run);
   for (const [k, v] of Object.entries(labels)) {
+    if (k === KEEP_LABEL) {
+      if (v !== 'true' && v !== 'false') throw new ProxyDenied(`label ${k} is true or false`);
+      continue;
+    }
     if (k.startsWith('vibem.') && ours[k] !== v) throw new ProxyDenied(`label ${k} is set by VibeMachine`);
   }
   return { ...labels, ...ours };
@@ -81,7 +92,30 @@ export type Route =
   | { kind: 'exec'; id: string }
   | { kind: 'network'; id: string; action: 'inspect' | 'remove' | 'connect' | 'disconnect' }
   | { kind: 'volume'; name: string; action: 'inspect' | 'remove' }
+  /** `DELETE /images/{name}` (VM-884): its own images and the tags it created only (the server checks). */
+  | { kind: 'image_remove'; ref: string }
+  /** `POST /images/{name}/tag`: recorded, so the run may untag it again (VM-884). */
+  | { kind: 'image_tag'; ref: string }
   | { kind: 'build' };
+
+/**
+ * An image reference as `RepoTags` shows it: `:latest` added to a bare name, Docker Hub's implicit prefixes dropped.
+ * Ids and digests stay as they are.
+ */
+export function normalizeImageRef(ref: string): string {
+  let r = ref.trim();
+  if (r.includes('@') || /^(sha256:)?[0-9a-f]{12,64}$/i.test(r)) return r;
+  r = r.replace(/^(?:docker\.io|index\.docker\.io)\/(?:library\/)?/, '');
+  const slash = r.lastIndexOf('/');
+  return r.slice(slash + 1).includes(':') ? r : `${r}:latest`;
+}
+
+/** The reference a `POST /images/{name}/tag?repo=&tag=` creates (normalized), or null without `repo`. */
+export function tagTarget(query: URLSearchParams): string | null {
+  const repo = query.get('repo');
+  if (!repo) return null;
+  return normalizeImageRef(`${repo}:${query.get('tag') || 'latest'}`);
+}
 
 /** Container sub-resources a run may use on its own containers. */
 const CONTAINER_ACTIONS = new Set([
@@ -132,8 +166,13 @@ export function classify(method: string, path: string): Route {
     case 'images':
       if (m === 'GET' && (p === '/images/json' || (seg.length >= 3 && seg.at(-1) === 'json'))) return { kind: 'pass' };
       if (m === 'POST' && p === '/images/create') return { kind: 'pass' };
-      if (m === 'POST' && seg.length >= 3 && seg.at(-1) === 'tag') return { kind: 'pass' };
-      return deny('images are shared by the node (pull and inspect only)');
+      if (m === 'POST' && seg.length >= 3 && seg.at(-1) === 'tag') {
+        return { kind: 'image_tag', ref: seg.slice(1, -1).join('/') };
+      }
+      if (m === 'DELETE' && seg.length >= 2 && seg[1] !== 'prune') {
+        return { kind: 'image_remove', ref: seg.slice(1).join('/') };
+      }
+      return deny('images are shared by the node (pull, inspect, tag; remove only those the run built or tagged)');
     case 'build':
       if (m === 'POST' && seg.length === 1) return { kind: 'build' };
       return deny();

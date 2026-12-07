@@ -8,7 +8,10 @@ import {
   rewriteNetworkCreate,
   rewriteVolumeCreate,
   isOwned,
+  normalizeImageRef,
   scopedFilters,
+  tagTarget,
+  withRunLabels,
   type ProxyRun,
 } from './proxy-policy.js';
 
@@ -53,7 +56,8 @@ describe('docker-in-run endpoints (task 97)', () => {
     for (const [m, p] of [
       ['POST', '/containers/prune'],
       ['POST', '/containers/abc/update'],
-      ['DELETE', '/images/redis'],
+      ['POST', '/images/prune'],
+      ['DELETE', '/images/prune'],
       ['POST', '/images/redis/push'],
       ['POST', '/session'],
       ['GET', '/swarm'],
@@ -63,6 +67,34 @@ describe('docker-in-run endpoints (task 97)', () => {
     ] as const) {
       expect(() => classify(m, p)).toThrow(ProxyDenied);
     }
+  });
+
+  it('routes image removes and tags to the ownership checks (VM-884)', () => {
+    expect(classify('DELETE', '/images/redis')).toEqual({ kind: 'image_remove', ref: 'redis' });
+    expect(classify('DELETE', '/images/localhost:5000/app:1')).toEqual({
+      kind: 'image_remove',
+      ref: 'localhost:5000/app:1',
+    });
+    expect(classify('POST', '/images/library/redis:7/tag')).toEqual({ kind: 'image_tag', ref: 'library/redis:7' });
+    expect(normalizeImageRef('redis')).toBe('redis:latest');
+    expect(normalizeImageRef('docker.io/library/redis:7')).toBe('redis:7');
+    expect(normalizeImageRef('localhost:5000/app')).toBe('localhost:5000/app:latest');
+    expect(normalizeImageRef('sha256:0123456789abcdef')).toBe('sha256:0123456789abcdef');
+    expect(normalizeImageRef('app@sha256:abc')).toBe('app@sha256:abc');
+    expect(tagTarget(new URLSearchParams('repo=app'))).toBe('app:latest');
+    expect(tagTarget(new URLSearchParams('repo=reg:5000/app&tag=2'))).toBe('reg:5000/app:2');
+    expect(tagTarget(new URLSearchParams(''))).toBeNull();
+  });
+
+  it('lets a run set vibem.keep and nothing else of vibem.* (VM-884)', () => {
+    expect(withRunLabels({ 'vibem.keep': 'true' }, RUN)).toMatchObject({
+      'vibem.keep': 'true',
+      'vibem.run': RUN.runId,
+    });
+    expect(() => withRunLabels({ 'vibem.keep': 'yes' }, RUN)).toThrow(ProxyDenied);
+    expect(() => withRunLabels({ 'vibem.run': 'other' }, RUN)).toThrow(ProxyDenied);
+    const q = rewriteBuildQuery(new URLSearchParams({ labels: JSON.stringify({ 'vibem.keep': 'true' }) }), RUN);
+    expect(JSON.parse(q.get('labels')!)).toMatchObject({ 'vibem.keep': 'true', 'vibem.kind': 'test_stack' });
   });
 
   it('scopes listings to the run label, keeping the caller’s filters', () => {

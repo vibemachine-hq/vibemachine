@@ -4,7 +4,10 @@
  * - owner and global controllers: managed objects; unmanaged ones read-only (logs, inspect) unless the node opts in
  *   with the label `vibem.allow-unmanaged-control=true`;
  * - project controllers: managed objects labelled with their project;
- * - run tokens: only containers of their own run (`vibem.run`), no images/volumes.
+ * - run tokens: containers of their own run (`vibem.run`); images and volumes its run built through its Docker proxy
+ *   (`vibem.kind=test_stack`) or that an ended run of its project left behind (VM-884) — never a running run's, never
+ *   unlabelled or another project's; chats only their own. An explicit `allow` of `nodes.images_rm`/`volumes_rm`
+ *   widens it to the project's managed objects, a `deny` closes it.
  * Changes are audited as `docker.action` events.
  */
 import type {
@@ -16,7 +19,9 @@ import type {
   NodeDockerActionMessage,
 } from '@vibem/shared';
 import type { Readable } from 'node:stream';
-import type { Grant } from '../auth/tokens.js';
+import { VIBEM_LABELS } from '@vibem/shared';
+import { TERMINAL_RUN_STATUSES, type Grant } from '../auth/tokens.js';
+import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from './service.js';
@@ -30,7 +35,7 @@ export const LOGS_FOLLOW_PROTOCOL = 10;
 /** Lines a follow starts with when the caller gives no `tail` (as the one-shot logs). */
 const DEFAULT_LOG_TAIL = 200;
 
-type Owned = { managed: boolean; project_id: string | null };
+type Owned = { managed: boolean; project_id: string | null; kind?: string | null; labels?: Record<string, string> };
 type Kind = 'container' | 'image' | 'volume';
 
 export interface DockerActionRequest {
@@ -92,6 +97,8 @@ export class DockerActionService {
     private readonly events?: EventBus,
     /** `permissions.<role>` (task VM-898): a layer may give runs image/volume removal in their project. */
     private readonly permissions?: PermissionService,
+    /** Runs, for a run token's image/volume removal (VM-884: its own run's or an ended run's); absent = own run only. */
+    private readonly runs?: Pick<Repositories['runs'], 'get'>,
   ) {}
 
   /**
@@ -217,14 +224,15 @@ export class DockerActionService {
     }
     if (grant.kind === 'run') {
       const cap = kind === 'image' ? 'nodes.images_rm' : kind === 'volume' ? 'nodes.volumes_rm' : null;
-      const p = this.permissions;
-      if (cap && p?.decide(p.subjectOf(grant), cap)) {
-        // Granted like a project controller's: managed objects of its own project.
-        if (!found?.managed || found.project_id !== grant.project) throw unknown();
+      if (cap) {
+        const p = this.permissions;
+        // An explicit allow: like a project controller's, managed objects of its own project; a deny throws its 403.
+        if (p?.overrideFor(p.subjectOf(grant), cap)) {
+          if (!found?.managed || found.project_id !== grant.project) throw unknown();
+          return false;
+        }
+        this.authorizeRunCleanup(grant, kind, found, unknown);
         return false;
-      }
-      if (kind !== 'container') {
-        throw new HttpError(403, 'forbidden', 'run tokens may only act on containers of their own run');
       }
       if (!found?.managed || found.project_id !== grant.project) throw unknown();
       if (found.run_id !== grant.run) {
@@ -233,5 +241,38 @@ export class DockerActionService {
       return false;
     }
     throw new HttpError(403, 'forbidden', `this endpoint is not available to ${grant.kind} tokens`);
+  }
+
+  /**
+   * The shipped scope of `nodes.images_rm`/`volumes_rm` for runs (VM-884, SPEC §12.1): an image or volume a run built
+   * through its Docker proxy (`vibem.kind=test_stack` + `vibem.run`), of its own run or of an ended run of its project;
+   * chats only their own.
+   */
+  private authorizeRunCleanup(
+    grant: Extract<Grant, { kind: 'run' }>,
+    kind: Kind,
+    found: (Owned & { run_id?: string | null }) | undefined,
+    unknown: () => HttpError,
+  ): void {
+    if (!found?.managed || found.project_id !== grant.project) throw unknown();
+    const owner = found.labels?.[VIBEM_LABELS.run] ?? found.run_id ?? null;
+    const what = `${kind}s`;
+    if (!owner || found.kind !== 'test_stack') {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `run tokens remove only ${what} a run built through its Docker proxy (labelled vibem.run, vibem.kind=test_stack)`,
+      );
+    }
+    if (owner === grant.run) return;
+    const self = this.runs?.get(grant.run);
+    if (!self || self.mode === 'chat') {
+      throw new HttpError(403, 'forbidden', `this session removes only the ${what} of its own run`);
+    }
+    const other = this.runs?.get(owner);
+    if (!other || other.project_id !== grant.project) throw unknown();
+    if (!TERMINAL_RUN_STATUSES.has(other.status)) {
+      throw new HttpError(403, 'forbidden', `the ${kind} belongs to run ${owner}, which is still running`);
+    }
   }
 }

@@ -218,8 +218,11 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     inspect: gc('Read node logs, history, inventory, devices and tools', { read: true }),
     containers_own: all('Manage containers it started (Docker in runs)'),
     test_machines: all('Create and use throwaway test machines of its run', { controllers: D }),
-    images_rm: ctl('Remove images and build caches on nodes'),
-    volumes_rm: ctl('Remove volumes on nodes'),
+    // VM-884: every role; the scope is the service's (runs: what their run or an ended run of the project built through
+    // its Docker proxy, chats their own run's only; controllers: their project's managed objects). An explicit allow
+    // widens a run's to the project's managed objects, a deny closes it.
+    images_rm: all('Remove images on nodes (runs: those its run or an ended run of the project built)'),
+    volumes_rm: all('Remove volumes on nodes (runs: those its run or an ended run of the project created)'),
     exec: gc('Run commands in node containers', { danger: true }),
     manage: gc('Cordon, drain, update and clean nodes; images, registry, join tokens', { danger: true }),
     host_exec: owner('Run commands on a node host'),

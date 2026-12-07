@@ -3444,16 +3444,19 @@ export class RunExecutor {
       }
       await lease?.release().catch(() => undefined);
       browser?.release();
-      // The run's test stack goes with it (task 97): containers, networks and volumes it created through the proxy.
+      // The run's test stack goes with it (task 97): containers, networks, volumes, images and tags it created through
+      // the proxy (images labelled vibem.keep=true stay for runtime.run_image_ttl_hours, VM-884).
       if (entry.dockerProxy) {
         const proxy = entry.dockerProxy;
         entry.dockerProxy = undefined;
         await proxy.close().catch(() => undefined);
         const removed = await proxy.cleanup();
-        if (removed.containers || removed.networks || removed.volumes || removed.errors.length) {
+        const { containers, networks, volumes, images, tags, kept, errors } = removed;
+        if (containers || networks || volumes || images || tags || kept || errors.length) {
           this.opts.log?.(
-            `run ${run.id}: removed its test stack (${removed.containers} containers, ${removed.networks} networks, ` +
-              `${removed.volumes} volumes)${removed.errors.length ? `; ${removed.errors.join('; ')}` : ''}`,
+            `run ${run.id}: removed its test stack (${containers} containers, ${networks} networks, ` +
+              `${volumes} volumes, ${images} images, ${tags} tags${kept ? `; kept ${kept} images labelled vibem.keep` : ''})` +
+              `${errors.length ? `; ${errors.join('; ')}` : ''}`,
           );
         }
       }

@@ -78,8 +78,41 @@ async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage)
     db.repos.runs.create({ project_id: project, mode: 'dev', provider: 'claude', model: 'haiku', effort: 'low' });
   const run1 = runOf(alpha.id);
   const run2 = runOf(alpha.id);
+  // VM-884: an ended run of alpha, a chat of alpha and a run of beta, each with a test stack image and volume.
+  const ended = runOf(alpha.id);
+  db.repos.runs.update(ended.id, { status: 'succeeded' });
+  const chat = db.repos.runs.create({
+    project_id: alpha.id,
+    mode: 'chat',
+    provider: 'claude',
+    model: 'haiku',
+    effort: 'low',
+  });
+  const betaRun = runOf(beta.id);
   const label = (project: string, run?: string) =>
     managedLabels({ kind: run ? 'run' : 'test_stack', createdBy: 'system', project, run });
+  const stack = (project: string, run: string) =>
+    managedLabels({ kind: 'test_stack', createdBy: 'agent', project, run });
+  const stackImage = (id: string, tag: string, project: string, run: string) => ({
+    id,
+    tags: [tag],
+    size_bytes: 1,
+    created_at: '2026-11-25T10:00:00.000Z',
+    containers: 0,
+    labels: stack(project, run),
+    managed: true,
+    project_id: project,
+    kind: 'test_stack',
+  });
+  const stackVolume = (name: string, project: string, run: string) => ({
+    name,
+    driver: 'local',
+    created_at: null,
+    labels: stack(project, run),
+    managed: true,
+    project_id: project,
+    kind: 'test_stack',
+  });
   const inventory: NodeInventory = {
     collected_at: '2026-11-25T10:00:00.000Z',
     containers: [
@@ -100,8 +133,18 @@ async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage)
         project_id: alpha.id,
         kind: 'image_build',
       },
+      stackImage('sha256:1111aaaa', 'stack:run1', alpha.id, run1.id),
+      stackImage('sha256:2222aaaa', 'stack:run2', alpha.id, run2.id),
+      stackImage('sha256:3333aaaa', 'stack:ended', alpha.id, ended.id),
+      stackImage('sha256:4444aaaa', 'stack:chat', alpha.id, chat.id),
+      stackImage('sha256:5555aaaa', 'stack:beta', beta.id, betaRun.id),
     ],
-    volumes: [],
+    volumes: [
+      stackVolume('vol-run1', alpha.id, run1.id),
+      stackVolume('vol-run2', alpha.id, run2.id),
+      stackVolume('vol-ended', alpha.id, ended.id),
+      stackVolume('vol-beta', beta.id, betaRun.id),
+    ],
     networks: [],
     truncated: false,
     error: null,
@@ -150,6 +193,9 @@ async function setup(opts: { proto?: number; gitMerge?: (m: NodeGitMergeMessage)
     alpha,
     beta,
     run1,
+    run2,
+    ended,
+    chat,
     reports: () => reports,
     token: (scope: string) => tokens.create({ scope }).secret,
   };
@@ -220,6 +266,53 @@ describe('docker actions over the node channel (task 233)', () => {
     expect((await t.call('POST', '/nodes/pi/containers/vibem-beta-db/stop', t.token('controller:global'))).status).toBe(
       200,
     );
+  });
+
+  it('run tokens remove images and volumes of their own run and of ended runs of their project (VM-884)', async () => {
+    const t = await setup();
+    const run = t.token(`run:${t.run1.id}`);
+    const rm = async (what: string, token: string) =>
+      (
+        await t.call(
+          'DELETE',
+          `/nodes/pi/${what.startsWith('vol-') ? 'volumes' : 'images'}/${encodeURIComponent(what)}`,
+          token,
+        )
+      ).status;
+    const n = t.seen.length;
+    // Its own run's and an ended run's: removed and audited.
+    expect(await rm('stack:run1', run)).toBe(200);
+    expect(await rm('stack:ended', run)).toBe(200);
+    expect(await rm('vol-run1', run)).toBe(200);
+    expect(await rm('vol-ended', run)).toBe(200);
+    // A running run's (403), another project's (404), unlabelled / not a test stack (403), unknown (404).
+    expect(await rm('stack:run2', run)).toBe(403);
+    expect(await rm('vol-run2', run)).toBe(403);
+    expect(await rm('stack:beta', run)).toBe(404);
+    expect(await rm('vol-beta', run)).toBe(404);
+    expect(await rm('vibem-project-alpha:v1', run)).toBe(403);
+    expect(await rm('nope:1', run)).toBe(404);
+    expect(t.seen.slice(n).map((m) => [m.action, m.target])).toEqual([
+      ['image.rm', 'sha256:1111aaaa'],
+      ['image.rm', 'sha256:3333aaaa'],
+      ['volume.rm', 'vol-run1'],
+      ['volume.rm', 'vol-ended'],
+    ]);
+    const audit = t.db.repos.events
+      .list({ limit: 50 })
+      .filter((e) => e.type === 'docker.action' && e.actor === `run:${t.run1.id}`);
+    expect(audit).toHaveLength(4);
+    expect(audit.every((e) => e.project_id === t.alpha.id)).toBe(true);
+    // A chat removes only its own run's.
+    const chat = t.token(`run:${t.chat.id}`);
+    expect(await rm('stack:chat', chat)).toBe(200);
+    expect(await rm('stack:ended', chat)).toBe(403);
+    // An explicit allow widens a run to the project's managed images; a deny closes even its own.
+    t.db.repos.config.put({ permissions: { dev: { nodes: { images_rm: 'allow' } } } } as never);
+    expect(await rm('vibem-project-alpha:v1', run)).toBe(200);
+    expect(await rm('stack:beta', run)).toBe(404);
+    t.db.repos.config.put({ permissions: { dev: { nodes: { images_rm: 'deny' } } } } as never);
+    expect(await rm('stack:run1', run)).toBe(403);
   });
 
   it('maps node errors and refuses offline or outdated nodes', async () => {

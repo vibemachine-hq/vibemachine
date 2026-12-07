@@ -3679,3 +3679,23 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   stats are pinned to its project; node history and account limits may be shown to the owner by any session (they
   are the owner's view) but are read back through the data route only by the owner and the global controller. The
   charts are the app's own SVG (like the node history and usage charts), not a chart library: no new dependency.
+- **2026-12-07 — Runs remove the images and volumes they built; kept images expire (task VM-884, VM-803 T-images,
+  Q4).** About 7.5 GB of test images were left on one node because the run's Docker proxy refused every image
+  delete and run end removed only containers, networks and volumes. The proposal's Q4 recommendation is applied (the
+  owner's answer was not readable from the run; the defaults are a node setting and `permissions.<role>`). Through
+  its proxy a run removes images labelled with it (by id or tag) and the tags it created on other images. The proxy
+  records those tags in memory, so a node restart forgets them and they stay. On an image the run did not build a
+  remove is only an untag: no force, no prune, and only while another tag still names the image (else 409). So a
+  shared base can never be removed through a run's tag. The proxy also refuses to move a tag that already names an
+  image the run neither built nor tagged. Before, a run could re-point the node's own tags, e.g. `vibemachine:dev`.
+  `vibem.keep=true|false` is the one `vibem.*` label a run may set. At run end the proxy untags its tags on other
+  images, then removes its images except kept ones. The TTL for kept images runs on the master, not the node. The
+  master already has every node's inventory (with each image's container count) and knows when each run ended, as
+  the orphan tracker does for containers. It sends `image.rm` through `docker.action` once the run ended
+  `runtime.run_image_ttl_hours` ago (a node setting, default 72), and only for test-stack images of that node. This
+  also catches images a crashed node never cleaned up. Through the API, run tokens may remove images and volumes of
+  kind `test_stack` that their own run or an ended run of their project created. Chats may remove only their own
+  run's. A running run's object gets 403 and another project's 404. Objects without a run label, or of another kind
+  (`image_build`, the run container's), get 403. `nodes.images_rm`/`volumes_rm` default to allow for every role, and
+  the service applies the scope. An explicit allow widens a run's scope to the project's managed objects, as before
+  (VM-898), and a deny closes it.
