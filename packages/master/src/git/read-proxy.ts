@@ -591,7 +591,10 @@ export function projectReadProxyUpstream(
     gitCredential?(): Promise<{ username: string; password: string } | null | undefined>;
   },
   vault?: { reveal(name: string): string },
-  /** SSH remotes (VM-960): the project's deploy key and the pinned host keys; absent = SSH repos are not served. */
+  /**
+   * SSH remotes (VM-960): the project's deploy key and the pinned host keys; absent = SSH repos are not served. A repo
+   * with its own `credential` uses that vault key instead (VM-833).
+   */
   ssh?: { key(projectId: string): string | null; knownHosts(remote: string): string },
 ): ReadProxyUpstream {
   const basic = (c: { username: string; password: string }) =>
@@ -608,7 +611,8 @@ export function projectReadProxyUpstream(
       const repo = list.find((r) => r.name === name) ?? list.find((r) => readProxyName(r.remote) === name);
       if (!repo || (write && (repo.readonly || repo.role === 'reference'))) return undefined;
       if (ssh && sshRemote(repo.remote)) {
-        const key = ssh.key(project.id);
+        // The repo's own key from the vault (VM-833), else the project's deploy key.
+        const key = repo.credential ? (vault ? revealOrNull(vault, repo.credential) : null) : ssh.key(project.id);
         if (!key) return undefined;
         return { ssh: { remote: repo.remote, key, knownHosts: ssh.knownHosts(repo.remote) }, project: project.slug };
       }
@@ -623,6 +627,14 @@ export function projectReadProxyUpstream(
       return { url: repo.remote, project: project.slug, ...(authorization ? { authorization } : {}) };
     },
   };
+}
+
+function revealOrNull(vault: { reveal(name: string): string }, name: string): string | null {
+  try {
+    return vault.reveal(name);
+  } catch {
+    return null;
+  }
 }
 
 /** The name a repo has under the proxy (`/git-proxy/<name>.git`): the last path segment of its remote, without `.git`. */

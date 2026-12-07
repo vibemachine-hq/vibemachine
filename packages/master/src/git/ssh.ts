@@ -44,6 +44,34 @@ export function hostPattern(r: Pick<SshRemote, 'host' | 'port'>): string {
   return r.port === 22 ? r.host.toLowerCase() : `[${r.host.toLowerCase()}]:${r.port}`;
 }
 
+const PRIVATE_KEY_BLOCK = /-----BEGIN ([A-Z0-9 ]*)PRIVATE KEY-----\s*([\s\S]*?)-----END \1PRIVATE KEY-----/;
+
+/** Whether a secret value is a PEM/OpenSSH private key block. */
+export function looksLikePrivateKey(value: string): boolean {
+  return PRIVATE_KEY_BLOCK.test(value);
+}
+
+/**
+ * Why a secret cannot be an SSH remote's key (VM-833), or undefined: it must be an unencrypted private key (OpenSSH,
+ * PKCS#8 or PKCS#1/SEC1 PEM): the master's ssh runs in batch mode and cannot ask for a passphrase.
+ */
+export function sshPrivateKeyProblem(value: string): string | undefined {
+  const m = PRIVATE_KEY_BLOCK.exec(value);
+  if (!m) return 'not an SSH private key (-----BEGIN … PRIVATE KEY-----)';
+  const kind = m[1]!.trim();
+  if (kind === 'ENCRYPTED' || /Proc-Type:\s*4,ENCRYPTED/i.test(m[2]!)) return 'the key has a passphrase';
+  if (kind === 'OPENSSH') {
+    // openssh-key-v1\0, then the cipher name as an SSH string: `none` = no passphrase.
+    const raw = Buffer.from(m[2]!.replace(/\s+/g, ''), 'base64');
+    const magic = 'openssh-key-v1\0';
+    if (raw.subarray(0, magic.length).toString('latin1') !== magic) return 'not a valid OpenSSH private key';
+    const len = raw.length >= magic.length + 4 ? raw.readUInt32BE(magic.length) : -1;
+    const cipher = len >= 0 ? raw.subarray(magic.length + 4, magic.length + 4 + len).toString('latin1') : '';
+    if (cipher !== 'none') return 'the key has a passphrase';
+  }
+  return undefined;
+}
+
 /** A fresh ed25519 private key (PKCS#8 PEM). */
 export function generateDeployKey(): string {
   const { privateKey } = generateKeyPairSync('ed25519');

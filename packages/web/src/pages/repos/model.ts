@@ -3,6 +3,7 @@
  * optional fields are left out so the master applies its defaults (path, branches, provider-hosted remote).
  */
 import type { Repo, RepoMirror, RepoRole } from '@vibem/shared';
+import { genericRemoteInfo, isSshRemoteUrl } from '@vibem/shared/light';
 
 export interface RepoForm {
   name: string;
@@ -74,7 +75,7 @@ export function repoHosting(
 ): RepoHosting {
   if (!r.remote)
     return { label: 'local only', features: 'No remote: runs cannot start until it has one.', generic: false };
-  const ssh = /^(ssh:\/\/|[\w.-]+@[\w.-]+:)/.test(r.remote);
+  const ssh = isSshRemoteUrl(r.remote);
   const polled = provider && provider.poll_minutes > 0 ? `polled every ${provider.poll_minutes} min` : 'not polled';
   const hosted =
     !ssh &&
@@ -91,9 +92,12 @@ export function repoHosting(
       generic: false,
     };
   }
+  // What a remote without a provider integration authenticates with and does not get (VM-833).
+  const info = genericRemoteInfo({ remote: r.remote, credential: r.credential, provider_access: false })!;
+  const polling = !ssh && r.credential ? `, ${polled}` : '';
   return {
     label: ssh ? 'generic · ssh' : 'generic',
-    features: `Generic remote: ${ssh ? 'deploy key' : r.credential ? `credential ${r.credential}` : 'anonymous'}, ${polled}, merged by the node, no pull requests.`,
+    features: `Generic remote: ${info.auth}${polling}, merged by the ${ssh ? 'master' : 'node'}. Missing: ${info.missing.join(', ')}.`,
     generic: true,
   };
 }

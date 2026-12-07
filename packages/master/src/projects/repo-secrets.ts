@@ -6,6 +6,7 @@
  */
 import type { Repo, RepoMirror, RepoMirrorInput, SecretInput } from '@vibem/shared';
 import { HttpError } from '../errors.js';
+import { looksLikePrivateKey, sshPrivateKeyProblem, sshRemote } from '../git/ssh.js';
 import { secretInputName, type InlineSecrets } from '../secrets/index.js';
 
 /** A repo write with every credential resolved to a secret name. */
@@ -40,19 +41,17 @@ export function resolveRepoSecrets<T extends RepoSecretInput>(
   const { credential, mirrors, ...rest } = body;
   const out = { ...rest } as ResolvedRepoInput<T>;
   if (credential !== undefined) {
-    // The service refuses credentials on ssh remotes: refuse before a pasted value is stored.
+    // An ssh remote's credential is a private key (VM-833): refuse anything else before a pasted value is stored.
     const remote = body.remote ?? ctx.current?.remote ?? '';
-    if (
-      credential !== null &&
-      typeof credential === 'object' &&
-      'value' in credential &&
-      !/^https?:\/\//i.test(remote)
-    ) {
-      throw new HttpError(
-        400,
-        'validation_failed',
-        'credentials apply to http(s) remotes; ssh remotes use deploy keys',
-      );
+    if (credential !== null && typeof credential === 'object' && 'value' in credential) {
+      const problem = sshRemote(remote)
+        ? sshPrivateKeyProblem(credential.value)
+        : /^https?:\/\//i.test(remote)
+          ? looksLikePrivateKey(credential.value)
+            ? 'an SSH private key is the credential of an ssh remote, not of an http(s) one'
+            : undefined
+          : 'credentials apply to http(s) and ssh remotes';
+      if (problem) throw new HttpError(400, 'validation_failed', problem);
     }
     out.credential = one(credential, {
       kind: 'repo',

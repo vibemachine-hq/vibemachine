@@ -14,6 +14,7 @@ import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from '../git/providers.js';
 import { resolveProviderRef, type RefProvider } from '../git/provider-ref.js';
 import type { RemoteInfo } from '../git/poll.js';
+import { sshRemote } from '../git/ssh.js';
 import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type GitProvider } from '../git/index.js';
 import {
   checkMirrorCredentials,
@@ -229,7 +230,11 @@ export class RepoService {
       checkRepoCredential(
         values.credential === undefined ? repo.credential : values.credential,
         values.remote ?? repo.remote,
-        values.credential === undefined ? undefined : this.opts.secrets,
+        // A kept credential is checked again when the remote changes between http(s) and ssh (VM-833).
+        values.credential !== undefined ||
+          (values.remote !== undefined && !sshRemote(values.remote) !== !sshRemote(repo.remote))
+          ? this.opts.secrets
+          : undefined,
       );
     }
     const fields = Object.keys(values).filter(

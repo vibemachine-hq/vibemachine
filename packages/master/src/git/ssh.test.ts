@@ -14,7 +14,9 @@ import {
   generateDeployKey,
   hostPattern,
   KnownHosts,
+  looksLikePrivateKey,
   publicKeyOf,
+  sshPrivateKeyProblem,
   sshRemote,
 } from './ssh.js';
 
@@ -141,5 +143,41 @@ describe('KnownHosts (task 323)', () => {
     await kh.ensure(['git@down.lan:o/r.git']);
     expect(mdb.repos.knownHosts.list()).toEqual([]);
     expect(logs[0]).toContain('down.lan could not be pinned: timeout');
+  });
+});
+
+describe('an owner key as an SSH remote credential (VM-833)', () => {
+  const keygen = (passphrase: string, format?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-keygen-'));
+    try {
+      const file = join(dir, 'k');
+      execFileSync('ssh-keygen', [
+        '-q',
+        '-t',
+        'ed25519',
+        '-N',
+        passphrase,
+        '-f',
+        file,
+        ...(format ? ['-m', format] : []),
+      ]);
+      return execFileSync('cat', [file]).toString();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('accepts unencrypted OpenSSH and PEM keys, refuses passphrases and other values', () => {
+    expect(sshPrivateKeyProblem(keygen(''))).toBeUndefined();
+    expect(sshPrivateKeyProblem(keygen('', 'PKCS8'))).toBeUndefined();
+    expect(sshPrivateKeyProblem(generateDeployKey())).toBeUndefined();
+    expect(sshPrivateKeyProblem(keygen('a passphrase'))).toBe('the key has a passphrase');
+    expect(sshPrivateKeyProblem(keygen('a passphrase', 'PKCS8'))).toBe('the key has a passphrase');
+    expect(sshPrivateKeyProblem('bot:password')).toMatch(/not an SSH private key/);
+    expect(sshPrivateKeyProblem('-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----')).toBe(
+      'not a valid OpenSSH private key',
+    );
+    expect(looksLikePrivateKey(keygen(''))).toBe(true);
+    expect(looksLikePrivateKey('ghp_token-not-real')).toBe(false);
   });
 });

@@ -4726,6 +4726,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   no read-only variant to give the run), and the node fetches and pushes the run branch with it, scoped to
   the remote's origin. Repos with a credential are never provisioned, protected or given provider tokens; post-run
   merges of them are node-side (task 333).
+  Owner keys (task VM-833): on an SSH remote `repo.credential` names a vault secret with the owner's own SSH private
+  key (unencrypted OpenSSH or PEM; checked on save), used instead of the project deploy key by the master's SSH bridge
+  and master-side merges; like the deploy key it never leaves the master. The Repos page card and `vibem repo show`
+  say what such a generic remote authenticates with and what it does not get (pull requests and issue sync, repo
+  creation, per-run tokens, branch protection, push events: polled only over http(s) with a credential).
 - **Merges without an API**: the node merges in a throwaway repo (fast-forward, else merge commit) and pushes `merge_to`
   with the remote's credential; conflicts → merge task as before.
   Implemented (task 333): node protocol 14 `git.merge` on the **run's node** (it has the credentials) for generic remotes

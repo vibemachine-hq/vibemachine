@@ -922,7 +922,8 @@ export class NodeRunDispatcher implements RunDispatcher {
     };
     const principals: { projectId: string; slug: string }[] = [];
     for (const { project, repos } of plan.projects) {
-      for (const { repo, spec } of repos.filter((x) => x.repo.credential)) {
+      // http(s) credentials only: an ssh remote's key (VM-833) never leaves the master.
+      for (const { repo, spec } of repos.filter((x) => x.repo.credential && /^https?:\/\//i.test(x.repo.remote))) {
         const cred = reveal(repo.credential!);
         if (cred) creds.push({ repo: spec.name, remote: spec.remote, ...cred });
       }
