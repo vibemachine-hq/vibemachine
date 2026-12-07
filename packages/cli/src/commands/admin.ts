@@ -1625,13 +1625,6 @@ export const adminCommands: Command[] = [
     options: {
       file: { type: 'string', value: '<path>', description: 'read the value from a file' },
       projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'projects allowed to use it' },
-      env: {
-        type: 'string',
-        multiple: true,
-        value: '<environment>',
-        description:
-          "scope it to an environment of the -p project (VM-259): only that environment's deployments get it, never runs",
-      },
     },
     async run(ctx) {
       const file = ctx.str('file');
@@ -1643,25 +1636,11 @@ export const adminCommands: Command[] = [
         .flatMap((p) => p.split(','))
         .map((p) => p.trim())
         .filter(Boolean);
-      // Environment names → ids in the project (VM-259).
-      const envNames = ctx.strs('env');
-      let environment_ids: string[] | undefined;
-      if (envNames.length) {
-        const project = projects[0];
-        if (!project) throw new UsageError('--env needs the project: -p <project>', ctx.command);
-        const page = await ctx.call('listEnvironments', { params: { id: project } });
-        environment_ids = envNames.map((n) => {
-          const e = page.items.find((x) => x.name === n);
-          if (!e) throw new UsageError(`no environment ${n} in ${project}`, ctx.command);
-          return e.id;
-        });
-      }
       const s = await ctx.call('putSecret', {
         body: {
           name: ctx.arg('name') as string,
           value,
           ...(projects.length ? { project_ids: projects } : {}),
-          ...(environment_ids ? { environment_ids } : {}),
         },
       });
       ctx.print(s, () => [`stored ${s.name} v${s.version}`]);

@@ -678,7 +678,8 @@ export const inboxCommands: Command[] = [
       when: {
         type: 'string',
         value: '<trigger>',
-        description: 'merged:<KEY> | deployed:<KEY>[@<env>] (@master = the master itself) | answered:<inbox id>',
+        description:
+          'merged:<KEY> | deployed:<KEY>[@<pipeline>] (a succeeded pipeline run; @master = the master itself) | answered:<inbox id>',
       },
       for: {
         type: 'string',
@@ -689,7 +690,10 @@ export const inboxCommands: Command[] = [
     async run(ctx) {
       const when = ctx.str('when');
       if (!when)
-        throw new UsageError('--when is required: merged:<KEY>, deployed:<KEY>[@<env>] or answered:<id>', ctx.command);
+        throw new UsageError(
+          '--when is required: merged:<KEY>, deployed:<KEY>[@<pipeline>] or answered:<id>',
+          ctx.command,
+        );
       const target = ctx.str('for');
       if (target !== undefined && target !== 'dev' && target !== 'controller') {
         throw new UsageError('--for must be dev or controller', ctx.command);
@@ -765,7 +769,7 @@ export const inboxCommands: Command[] = [
   {
     path: ['approve-request'],
     summary:
-      'ask the owner to approve a gated action (deploy, publish, …; config gates) and wait for the answer: exit 0 = approved',
+      'ask the owner to approve a gated action (publish, delete_data, …; config gates) and wait for the answer: exit 0 = approved',
     args: [
       { name: 'gate', required: true },
       { name: 'what', required: true },

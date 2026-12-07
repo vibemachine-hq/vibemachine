@@ -59,7 +59,7 @@ export const projectArchiveCommands: readonly Command[] = [
   {
     path: ['project', 'export'],
     summary:
-      'export a project as an archive (SPEC §17.16): tasks, milestones, memory, prompts with versions, config, skills, MCP, automations, environments, history; secret names only (owner)',
+      'export a project as an archive (SPEC §17.16): tasks, milestones, memory, prompts with versions, config, skills, MCP, automations, history; secret names only (owner)',
     args: [{ name: 'project', required: true }],
     options: {
       output: {

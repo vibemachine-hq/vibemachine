@@ -46,7 +46,7 @@ export async function idOrName(ctx: Context, kind: 'runbook' | 'schedule'): Prom
 export async function renamedFrom(
   ctx: Context,
   project: string,
-  kind: 'runbook' | 'schedule' | 'environment',
+  kind: 'runbook' | 'schedule',
   name: string,
 ): Promise<string | undefined> {
   try {

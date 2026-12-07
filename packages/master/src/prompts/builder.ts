@@ -50,7 +50,7 @@ it may be killed at any moment.
   or gap, decision, config, other). Subtasks join their parent's lane by themselves; \`vibem task show\` prints a
   task's lane: check it before a lane request.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
-  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish, delete_data); it waits for the owner and exits 0
+  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
 - No secrets in git, logs, tasks, memory or artifacts.

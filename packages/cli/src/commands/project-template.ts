@@ -12,7 +12,6 @@ export function templateSummary(t: ProjectTemplate): string {
     Object.keys(b.config).length ? `settings ${Object.keys(b.config).join(', ')}` : '',
     b.milestones.length ? `${b.milestones.length} milestones` : '',
     b.automations.length ? `${b.automations.length} automations` : '',
-    b.environments.length ? `${b.environments.length} environments` : '',
     b.skills.length ? `${b.skills.length} skills` : '',
     b.prompts.length ? `${b.prompts.length} prompts` : '',
   ].filter(Boolean);
@@ -28,7 +27,6 @@ export function templateLines(t: ProjectTemplate): string[] {
     ...(b.repos.length ? [`repos: ${b.repos.map((r) => `${r.name} (${r.role})`).join(', ')}`] : []),
     ...(Object.keys(b.config).length ? [`settings: ${JSON.stringify(b.config)}`] : []),
     ...b.milestones.map((m) => `milestone: ${m.title}${m.acceptance.length ? ` — ${m.acceptance.join('; ')}` : ''}`),
-    ...b.environments.map((e) => `environment: ${e.name}${e.url ? ` ${e.url}` : ''}`),
     ...b.automations.map((a) => `automation: ${a.name} (${a.when.events.join(', ')} → ${a.then.kind})`),
     ...(b.skills.length ? [`skills: ${b.skills.length}`] : []),
     ...(b.prompts.length ? [`prompts: ${b.prompts.map((p) => p.name).join(', ')}`] : []),
@@ -51,7 +49,7 @@ export const projectTemplateCommands: readonly Command[] = [
   },
   {
     path: ['template', 'show'],
-    summary: 'one project template: files, repos, settings, milestones, environments, automations, skills, prompts',
+    summary: 'one project template: files, repos, settings, milestones, automations, skills, prompts',
     args: [{ name: 'name', required: true }],
     async run(ctx) {
       const t = await ctx.call('getTemplate', { params: { name: ctx.arg('name') as string } });
@@ -61,7 +59,7 @@ export const projectTemplateCommands: readonly Command[] = [
   {
     path: ['template', 'save'],
     summary:
-      "save a project as a template: its settings, milestones, automations, environments, skills and prompts; workspace files from --from <checkout> or the project's workspace repo (owner)",
+      "save a project as a template: its settings, milestones, automations, skills and prompts; workspace files from --from <checkout> or the project's workspace repo (owner)",
     args: [
       { name: 'project', required: true },
       { name: 'name', required: true },

@@ -5,9 +5,8 @@ import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
 
-const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook', 'script', 'deploy'] as const;
+const ACTIONS = ['create_task', 'inbox', 'start_run', 'webhook'] as const;
 /** Built-in rule templates (VM-27; `AUTOMATION_TEMPLATES` in @vibem/shared, kept here so the CLI loads no zod). */
-const AUTOMATION_TEMPLATES = ['deploy-dev'] as const;
 
 function actionText(a: AutomationAction): string {
   switch (a.kind) {
@@ -19,10 +18,6 @@ function actionText(a: AutomationAction): string {
       return `start ${a.mode ?? 'a'} run`;
     case 'webhook':
       return `webhook ${a.url}`;
-    case 'script':
-      return `script \`${a.command}\``;
-    case 'deploy':
-      return `deploy to ${a.environment}`;
   }
 }
 
@@ -55,18 +50,6 @@ const RULE_OPTIONS: Record<string, OptionSpec> = {
   mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
   url: { type: 'string', value: '<url>', description: 'webhook: http(s) URL' },
   secret: { type: 'string', value: '<NAME>', description: 'webhook: vault secret signing the body (HMAC-SHA256)' },
-  command: {
-    type: 'string',
-    value: '<cmd>',
-    description: 'script: shell command run in a fresh checkout on a node (verbatim, no placeholders)',
-  },
-  timeout: {
-    type: 'string',
-    value: '<min>',
-    description: 'script: minutes before it is stopped (default 10, max 120)',
-  },
-  memory: { type: 'string', value: '<MB>', description: 'script: container memory limit (default 1024)' },
-  env: { type: 'string', value: '<name>', description: 'deploy: environment of the project (e.g. dev)' },
   'max-per-hour': { type: 'string', value: '<n>', description: 'executions per rolling hour (default 20)' },
 };
 
@@ -129,21 +112,6 @@ function action(ctx: Context, required: boolean): AutomationAction | undefined {
         throw new UsageError('--mode must be dev, test or merge', ctx.command);
       }
       return { kind, ...(mode ? { mode: mode as 'dev' } : {}) };
-    }
-    case 'deploy': {
-      const environment = ctx.str('env');
-      if (!environment) throw new UsageError('--do deploy needs --env', ctx.command);
-      return { kind, environment };
-    }
-    case 'script': {
-      const command = ctx.str('command');
-      if (!command?.trim()) throw new UsageError('--do script needs --command', ctx.command);
-      return {
-        kind,
-        command,
-        ...(ctx.str('timeout') !== undefined ? { timeout_minutes: ctx.int('timeout', { min: 1, max: 120 }) } : {}),
-        ...(ctx.str('memory') !== undefined ? { memory_mb: ctx.int('memory', { min: 128, max: 16_384 }) } : {}),
-      };
     }
     default: {
       const url = ctx.str('url');
@@ -211,45 +179,17 @@ export const automationCommands: Command[] = [
   },
   {
     path: ['automation', 'add'],
-    summary:
-      'add a rule: --on <event> [--if path=value] --do <action> [action options], or --template deploy-dev [--env dev]',
+    summary: 'add a rule: --on <event> [--if path=value] --do <action> [action options]',
     args: [{ name: 'name', required: false }],
     write: true,
     options: {
       project: { type: 'string', value: '<slug>', description: 'project (default: a global rule)' },
       disabled: { type: 'boolean', description: 'create it disabled' },
-      template: {
-        type: 'string',
-        value: '<template>',
-        description: `a built-in rule: ${AUTOMATION_TEMPLATES.join('|')} (deploy-dev: deploy --env after every merge)`,
-      },
-      env: { type: 'string', value: '<environment>', description: 'deploy-dev: the environment (default dev)' },
       ...RULE_OPTIONS,
     },
     async run(ctx) {
-      const template = ctx.str('template');
       const name = ctx.arg('name') as string | undefined;
-      if (template !== undefined) {
-        if (!(AUTOMATION_TEMPLATES as readonly string[]).includes(template)) {
-          throw new UsageError(`--template must be one of ${AUTOMATION_TEMPLATES.join('|')}`, ctx.command);
-        }
-        if (ctx.strs('on').length || ctx.str('do') !== undefined) {
-          throw new UsageError('--template sets the trigger and the action: no --on/--do with it', ctx.command);
-        }
-        const env = ctx.str('env');
-        const a = await ctx.call('createAutomationFromTemplate', {
-          body: {
-            template: template as (typeof AUTOMATION_TEMPLATES)[number],
-            project: ctx.project(),
-            ...(env ? { environment: env } : {}),
-            ...(name ? { name } : {}),
-            ...(ctx.flag('disabled') ? { enabled: false } : {}),
-          },
-        });
-        ctx.print(a, () => [`added ${a.id}  ${a.name}  (${whenText(a)} → ${actionText(a.then)})`]);
-        return;
-      }
-      if (!name) throw new UsageError('<name> is required (or use --template)', ctx.command);
+      if (!name) throw new UsageError('<name> is required', ctx.command);
       const events = ctx.strs('on');
       if (events.length === 0) throw new UsageError('--on is required (e.g. --on run.ended)', ctx.command);
       const cond = conditions(ctx);

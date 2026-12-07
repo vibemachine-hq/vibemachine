@@ -62,37 +62,9 @@ describe('vibem automation', () => {
     ]);
     expect(global.code, global.err.join('\n')).toBe(0);
     expect((await vibem(['automation', 'ls'])).out[1]).toContain('  global  run.ended → webhook https://ci.lan/h');
-    // A script action (task 356).
-    const script = await vibem([
-      'automation',
-      'add',
-      'deploy',
-      '--project',
-      'shop',
-      '--on',
-      'run.ended',
-      '--if',
-      'data.run.mode=dev',
-      '--do',
-      'script',
-      '--command',
-      'scripts/deploy.sh',
-      '--timeout',
-      '20',
-      '--memory',
-      '2048',
-    ]);
-    expect(script.code, script.err.join('\n')).toBe(0);
-    const scriptRule = m.db.repos.automations.list().find((a) => a.name === 'deploy')!;
-    expect(scriptRule.then).toEqual({
-      kind: 'script',
-      command: 'scripts/deploy.sh',
-      timeout_minutes: 20,
-      memory_mb: 2048,
-    });
-    expect((await vibem(['automation', 'show', scriptRule.id])).out.join('\n')).toContain('script `scripts/deploy.sh`');
+    // The script and deploy actions were removed (VM-991): pipelines run commands.
     expect((await vibem(['automation', 'add', 'x', '--on', 'run.ended', '--do', 'script'])).code).toBe(2);
-    await vibem(['automation', 'rm', scriptRule.id]);
+    expect((await vibem(['automation', 'add', 'x', '--on', 'run.ended', '--do', 'deploy'])).code).toBe(2);
     const set = await vibem(['automation', 'set', id, '--disable', '--do', 'start_run', '--mode', 'test']);
     expect(set.out).toEqual(['follow up: version 2 (disabled)']);
     expect(m.db.repos.automations.get(id)!.then).toEqual({ kind: 'start_run', mode: 'test' });
@@ -105,21 +77,10 @@ describe('vibem automation', () => {
     expect((await vibem(['automation', 'show', id])).code).toBe(1);
   });
 
-  it('add --template deploy-dev deploys an environment after every merge (VM-27)', async () => {
-    const project = m.db.repos.projects.create({ slug: 'tpl', name: 'Tpl' });
+  it('has no templates any more (VM-991: the deploy-dev template is gone)', async () => {
+    m.db.repos.projects.create({ slug: 'tpl', name: 'Tpl' });
     const env = { VIBEM_PROJECT: 'tpl' };
-    const noEnv = await vibem(['automation', 'add', '--template', 'deploy-dev'], env);
-    expect(noEnv.code).not.toBe(0);
-    expect(noEnv.err.join('\n')).toMatch(/dev/);
-    m.db.repos.environments.create({ project_id: project.id, name: 'dev', deploy: { kind: 'script', command: 'x' } });
-    const add = await vibem(['automation', 'add', '--template', 'deploy-dev'], env);
-    expect(add.code, add.err.join('\n')).toBe(0);
-    expect(add.out[0]).toMatch(/added \S+ {2}deploy dev after merges {2}\(run\.integrated → deploy to dev\)/);
-    m.db.repos.environments.create({ project_id: project.id, name: 'qa', deploy: { kind: 'script', command: 'x' } });
-    const named = await vibem(['automation', 'add', 'qa on merge', '--template', 'deploy-dev', '--env', 'qa'], env);
-    expect(named.out[0]).toMatch(/qa on merge {2}\(run\.integrated → deploy to qa\)/);
-    expect((await vibem(['automation', 'add', '--template', 'nope'], env)).code).toBe(2);
-    expect((await vibem(['automation', 'add', '--template', 'deploy-dev', '--on', 'x'], env)).code).toBe(2);
+    expect((await vibem(['automation', 'add', '--template', 'deploy-dev'], env)).code).toBe(2);
     expect((await vibem(['automation', 'add'], env)).code).toBe(2);
   });
 });
