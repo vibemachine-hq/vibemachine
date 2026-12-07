@@ -70,7 +70,8 @@ const listInbox = async (q = '') =>
 /** A task started by a run that records `text` as an assumption; returns the task, the item and the run. */
 async function assume(text = 'Used SQLite WAL mode for the sync cache\nWAL keeps readers off the writer.') {
   const run = runToken();
-  const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'sync cache' })).body;
+  const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'sync cache', allow_duplicate: true }))
+    .body;
   expect((await call('POST', `/tasks/${t.key}/start`, undefined, run.token)).status).toBe(200);
   const res = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text }, run.token);
   expect(res.status).toBe(200);
