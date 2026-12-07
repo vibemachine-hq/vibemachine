@@ -246,7 +246,8 @@ describe('confirmations execute on approval (task VM-1035)', () => {
     const tokens = new TokenService({ repos: mdb.repos });
     const project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
     const other = tokens.create({ scope: `controller:${project.id}` }).secret;
-    expect((await api('GET', `/confirmations/${id}`, undefined, other)).status).toBe(404);
+    // Another project's controller is stopped by the project confinement first, like `GET /inbox/:id`.
+    expect((await api('GET', `/confirmations/${id}`, undefined, other)).status).toBe(403);
     const forged = await api('POST', '/nodes/pi/exec', { command: 'id', as: 'host' }, null, {
       'x-vibem-replay': 'guess',
       'x-vibem-confirm': id,
