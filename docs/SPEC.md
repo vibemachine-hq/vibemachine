@@ -3954,6 +3954,12 @@ ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on
 nodes; retries with backoff; idempotent by key. Details (endpoints, backoff, restart behaviour, events): API.md
 "Jobs". The first job kind on the master is `gc` (`POST /system/gc`); job runners are registered per kind.
 
+*Queues (tasks VM-988, VM-1130):* master jobs run in the main queue, one at a time, except kinds with a queue of their
+own: `pipeline_run` (§17.45.5) and `node.update`, which waits idle for a node's drain (up to 6 h), its update offer
+(20 min) and its reconnect (10 min) and so must not hold gc, backups, image builds or tool jobs behind it (one update at
+a time in its queue). Registering a runner, queueing, cancelling and retrying through the main queue go to the queue
+that takes the kind.
+
 *Waits (task VM-809):* nothing waits in a shell loop. `vibem run wait <id> [--until ended|running|<status>]`, `vibem
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,

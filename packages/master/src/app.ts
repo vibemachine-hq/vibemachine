@@ -1175,8 +1175,8 @@ export async function buildApp({
         redact: (text) => redactor.redactString(text),
         ...(bus ? { events: bus } : {}),
         onError: (err, job) => app.log.error({ err, job_id: job.id }, 'job bookkeeping failed'),
-        // Pipeline runs have a queue of their own (VM-988).
-        kinds: { except: [PIPELINE_RUN_JOB] },
+        // Pipeline runs (VM-988) and node updates (VM-1130) have queues of their own.
+        kinds: { except: [PIPELINE_RUN_JOB, NODE_UPDATE_JOB] },
       })
     : undefined;
   // Pipeline runs (SPEC §17.45.5, task VM-988): `pipeline_run` jobs, at most `pipelines.max_parallel` at once.
@@ -1194,6 +1194,20 @@ export async function buildApp({
       })
     : undefined;
   if (jobs && pipelineJobs) jobs.addPeer(pipelineJobs);
+  // Node updates (task VM-1130): a `node.update` waits up to 6 h for the node's runs to drain, 20 min for its update
+  // offer and 10 min for its reconnect, all idle; in the main queue (one slot) gc, backups, image builds and tool jobs
+  // waited behind it. One update at a time, as before.
+  const nodeUpdateJobs = db
+    ? new JobService({
+        db,
+        now,
+        redact: (text) => redactor.redactString(text),
+        ...(bus ? { events: bus } : {}),
+        onError: (err, job) => app.log.error({ err, job_id: job.id }, 'node update job bookkeeping failed'),
+        kinds: { only: [NODE_UPDATE_JOB] },
+      })
+    : undefined;
+  if (jobs && nodeUpdateJobs) jobs.addPeer(nodeUpdateJobs);
   // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
   const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
   // The master's own memory (task VM-723): sampled every 15 s, also without an in-process node.
@@ -1274,6 +1288,10 @@ export async function buildApp({
     }
     app.addHook('onReady', async () => jobs.start());
     app.addHook('onClose', async () => jobs.stop());
+  }
+  if (nodeUpdateJobs) {
+    app.addHook('onReady', async () => nodeUpdateJobs.start());
+    app.addHook('onClose', async () => nodeUpdateJobs.stop());
   }
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
@@ -4326,6 +4344,7 @@ export async function buildApp({
             : {}),
           now,
         });
+        // Runs in the node update queue (VM-1130); `jobs` hands the registration and the enqueues to it.
         if (jobs) jobs.register(NODE_UPDATE_JOB, nodeUpdates.runner());
         let autoUpdateTimer: NodeJS.Timeout | undefined;
         const autoUpdateTick = () => {
