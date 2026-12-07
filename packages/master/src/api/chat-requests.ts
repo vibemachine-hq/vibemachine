@@ -59,6 +59,9 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
   registerRoute(api, routes.getChatRequestProgress, deps, ({ params, principal }) =>
     requests.progressStatus(params.id, principal?.grant),
   );
+  registerRoute(api, routes.getChatRequestData, deps, ({ params, principal }) =>
+    requests.tableData(params.id, principal?.grant),
+  );
   registerRoute(api, routes.retryChatRequest, deps, ({ params, principal, request }) =>
     requests.retry(params.id, actorOf(principal), ownerCallFor(api, request)),
   );

@@ -176,6 +176,7 @@ import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatRequestRoutes } from './api/chat-requests.js';
 import { ChatProgress } from './runs/chat-progress.js';
+import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
 import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
@@ -4481,6 +4482,16 @@ export async function buildApp({
           progress: new ChatProgress({ repos: db.repos, ...(runLog ? { runLog } : {}) }),
           // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
           followUps: new ChatFollowUps({ repos: db.repos }),
+          // Tables and charts (VM-1003): datasets read from usage, accounts, node history and run stats when shown.
+          data: new ChatData({
+            accounts: db.repos.accounts,
+            projects: db.repos.projects,
+            runStats: (query, restrictTo) => runs.stats(query, restrictTo),
+            ...(usageService ? { usage: usageService } : {}),
+            ...(nodeHistory ? { nodeHistory } : {}),
+            ...(nodeService ? { loadNode: (ref: string) => nodeService.load(ref) } : {}),
+            now,
+          }),
           ...(bus ? { events: bus } : {}),
           ...(secretVault
             ? {

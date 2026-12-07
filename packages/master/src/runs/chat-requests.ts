@@ -14,6 +14,11 @@ import {
   CHAT_REQUEST_KIND_RULES,
   CHAT_REQUEST_STATES,
   CHAT_REQUEST_UNANSWERABLE,
+  CHAT_REQUEST_DISPLAY,
+  chatData,
+  type ChatData as ChatDataView,
+  type ChatRequestChartSpec,
+  type ChatRequestTableSpec,
   chatRequestDismissedMessage,
   chatRequestMessage,
   type ChatRequestFollowUpAnswer,
@@ -62,6 +67,7 @@ import {
   type ProposedCall,
 } from './chat-owner-actions.js';
 import { endedRefOf, type ChatProgress } from './chat-progress.js';
+import type { ChatData } from './chat-data.js';
 import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
@@ -82,6 +88,8 @@ export interface ChatRequestDeps {
   ownerActions?: Pick<ChatOwnerActions, 'checkSpec' | 'apply'>;
   /** Progress cards (VM-1001); without it `progress` requests are refused. */
   progress?: Pick<ChatProgress, 'checkSpec' | 'status' | 'outcome' | 'retryCall'>;
+  /** Datasets of tables and charts (VM-1003); without it a `dataset` reference is refused (inline rows work). */
+  data?: Pick<ChatData, 'checkDataset' | 'resolve'>;
   /** Follow-ups (VM-1002); without it `follow_up` requests are refused. */
   followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt'>;
   /** Where a delivery that failed after an applied action is reported. */
@@ -135,6 +143,12 @@ export class ChatRequests {
       const { retries: _set_by_the_master, ...own } = specData as ChatRequestProgressSpec;
       specData = this.progress().checkSpec(own, run, this.project(run)) as Record<string, unknown>;
     }
+    if (body.kind === 'table' || body.kind === 'chart') {
+      const dataSpec = specData as ChatRequestTableSpec | ChatRequestChartSpec;
+      if (dataSpec.dataset) {
+        specData = { ...dataSpec, dataset: this.data().checkDataset(dataSpec.dataset, this.project(run)) };
+      }
+    }
     let expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     if (body.kind === 'follow_up') {
       const checked = this.followUps().checkSpec(specData as ChatRequestFollowUpSpec, run, this.project(run));
@@ -155,6 +169,21 @@ export class ChatRequests {
       created_at: new Date(this.now()).toISOString(),
       expires_at: new Date(this.now() + expiresIn * 1000).toISOString(),
     });
+    // A table or chart only shows something (VM-1003): answered at once, nothing goes back to the session.
+    if (CHAT_REQUEST_DISPLAY.includes(req.kind)) {
+      const answer = { shown: true };
+      const shown = this.deps.repos.chatRequests.resolve(req.id, {
+        state: 'answered',
+        answer,
+        summary: oneLine(rules.summary(answer, req.spec)),
+        resolved_by: 'system',
+        delivered_to: null,
+      });
+      if (shown) {
+        this.publish(shown, run, actor, `shows: ${rules.title(req.spec)}`);
+        return shown;
+      }
+    }
     this.publish(req, run, actor, `asks: ${rules.title(req.spec)}`);
     // Already over (a quick job): answered with its outcome right away, after the card exists.
     if (req.kind === 'progress') queueMicrotask(() => void this.finishProgress(req.id));
@@ -434,6 +463,27 @@ export class ChatRequests {
   }
 
   /**
+   * `GET /chat-requests/:id/data` (VM-1003): what a table or chart shows — its inline rows, or its dataset read now.
+   * Sessions of a project read only their project's datasets back (node history and account limits are the owner's).
+   */
+  tableData(id: string, grant: Grant | undefined): ChatDataView {
+    const { req, run } = this.load(id, grant);
+    if (req.kind !== 'table' && req.kind !== 'chart') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a table or chart`, {
+        reason: 'not_data',
+      });
+    }
+    const spec = req.spec as ChatRequestTableSpec | ChatRequestChartSpec;
+    if (!spec.dataset) return chatData(req.kind, spec);
+    const ownerOnly = spec.dataset.name === 'node_history' || spec.dataset.name === 'account_limits';
+    if (ownerOnly && grant && grant.kind !== 'owner' && !this.project(run).internal) {
+      throw new HttpError(403, 'forbidden', `${spec.dataset.name} is shown to the owner only`);
+    }
+    const resolved = this.data().resolve(spec.dataset);
+    return chatData(req.kind, spec, resolved, new Date(this.now()).toISOString());
+  }
+
+  /**
    * A job or run ended (`job.finished`, `run.ended`): the progress cards following it are answered with the outcome
    * and their sessions get the finish message.
    */
@@ -701,6 +751,11 @@ export class ChatRequests {
       throw HttpError.conflict('this master cannot apply owner actions', { reason: 'not_supported' });
     }
     return this.deps.ownerActions;
+  }
+
+  private data(): NonNullable<ChatRequestDeps['data']> {
+    if (!this.deps.data) throw HttpError.conflict('this master has no datasets', { reason: 'not_supported' });
+    return this.deps.data;
   }
 
   private followUps(): NonNullable<ChatRequestDeps['followUps']> {
