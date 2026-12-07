@@ -3623,3 +3623,21 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the master reopens the request with the new reference. The retry itself is replayed through the API with the
   owner's credentials (as owner actions are, VM-998), so its checks and audit are the API's. Only `job` and `run`
   references: pipeline runs execute as jobs (VM-988), so a separate `pipeline_run` type would duplicate `job`.
+- **2026-12-07 — Run reads: existing capability ids, related runs by shared task, two new controller-only ids (task
+  VM-883).** The proposal named `inbox.read`, `search.project` and `activity.project`; the catalog already had
+  `inbox.read_project`, `activity.search` and `activity.read` for exactly these reads (VM-897 renamed `search.project`
+  to `activity.search`), so they keep their ids and only their defaults change: `runs.read`, `activity.search` and
+  `activity.read` are allowed for every role, `inbox.read_project` for research, design and chat (also workshop
+  chats). Q3 follows the proposal's recommendation (the owner's answer was not readable from the run): dev, test and
+  merge runs read **related runs**, runs whose `task_ids` share a task the reading run holds now; research, design and
+  chat runs read every run of their project. The scope is the service's (`runs/read-scope.ts`), like `tasks.edit`: the
+  default reads related runs, an explicit `allow` widens to the project, a `deny` closes other runs. The own run's log
+  and transcript move to `runs.read_own` (route map) so a `deny` of `runs.read` never hides a run's own log. The list
+  is filtered to what the caller may read rather than refused. Because `runs.read` and `activity.read` also governed
+  the run monitor, inputs, stats, scheduler state, jobs, entity history, usage and memory stats, those routes move to
+  two new controller-only capabilities, `runs.inspect` and `activity.history`, so the new reads open nothing else (an
+  owner who had granted `runs.read` or `activity.read` for those must grant the new ids). Search confines run tokens to
+  their project and drops result types a direct read would refuse (inbox hits without `inbox.read_project`, run hits
+  without a project-wide `runs.read`) instead of filtering hits, so counts stay right. Transcript reads by another run
+  write one `run.read` event per reader/run pair (looked up in the events table, so polling a live transcript writes
+  one event); log and show reads are not audited, controllers' reads neither.

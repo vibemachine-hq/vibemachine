@@ -30,11 +30,24 @@ describe('capability catalog', () => {
 
   it('shipped defaults are today’s rights (VM-803 §2.2)', () => {
     const d = (role: (typeof PERMISSION_ROLES)[number], id: string) => value({}, role, id);
-    // Runs: no other runs, no bulk filing; controllers do.
-    for (const id of ['tasks.create_bulk', 'runs.read', 'activity.search']) {
+    // Runs: no bulk filing, no run monitor/jobs, no entity history; controllers do.
+    for (const id of ['tasks.create_bulk', 'runs.inspect', 'activity.history']) {
       expect(d('dev', id), id).toBe('deny');
       expect(d('research', id), id).toBe('deny');
       expect(d('project_controller', id), id).toBe('allow');
+    }
+    // VM-883: every role reads runs (dev/test/merge: related runs, scoped by the service), searches its project and
+    // reads its activity; research, design and chat runs read the project inbox.
+    for (const role of PERMISSION_ROLES) {
+      for (const id of ['runs.read', 'runs.read_own', 'activity.search', 'activity.read']) {
+        expect(d(role, id), `${role} ${id}`).toBe('allow');
+      }
+    }
+    for (const role of ['research', 'design', 'chat', 'workshop_chat'] as const) {
+      expect(d(role, 'inbox.read_project'), role).toBe('allow');
+    }
+    for (const role of ['dev', 'test', 'parallel_test', 'merge'] as const) {
+      expect(d(role, 'inbox.read_project'), role).toBe('deny');
     }
     // Notes on any task of the project: every role (VM-879, SPEC §12.1).
     for (const role of PERMISSION_ROLES) expect(d(role, 'tasks.note'), role).toBe('allow');
@@ -125,7 +138,7 @@ describe('presets', () => {
         expect(e.value, `${role} ${e.capability}`).toBe(cap.read && e.default === 'allow' ? 'allow' : 'deny');
       }
     }
-    expect(value({ global: { dev: presetDoc('read-only', 'dev')! } }, 'dev', 'runs.read')).toBe('deny');
+    expect(value({ global: { dev: presetDoc('read-only', 'dev')! } }, 'dev', 'runs.inspect')).toBe('deny');
     expect(value({ global: { dev: presetDoc('read-only', 'dev')! } }, 'dev', 'tasks.read')).toBe('allow');
   });
 

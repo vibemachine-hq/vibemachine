@@ -112,31 +112,34 @@ describe('expiry', () => {
     const run = newRun();
     const soon = new Date(Date.now() + 3_600_000).toISOString();
     const set = await call('PATCH', '/config', owner, {
-      permissions: { dev: { runs: { read: 'allow' } } },
-      permissions_until: { dev: { 'runs.read': soon } },
+      permissions: { dev: { runs: { inspect: 'allow' } } },
+      permissions_until: { dev: { 'runs.inspect': soon } },
     });
     expect(set.status, JSON.stringify(set.body)).toBe(200);
-    expect((await call('GET', `/runs?project=${project.id}`, run.token)).status).toBe(200);
+    expect((await call('GET', `/jobs?project=${project.id}`, run.token)).status).toBe(200);
     const view = await call('GET', '/permissions?role=dev', owner);
     const roles = view.body.roles as { entries: { capability: string; until?: string }[] }[];
-    expect(roles[0]!.entries.find((e) => e.capability === 'runs.read')).toMatchObject({ until: soon });
+    expect(roles[0]!.entries.find((e) => e.capability === 'runs.inspect')).toMatchObject({ until: soon });
 
     // Passed: it no longer counts, even before the sweep ran.
     const past = new Date(Date.now() - 1000).toISOString();
-    expect((await call('PATCH', '/config', owner, { permissions_until: { dev: { 'runs.read': past } } })).status).toBe(
-      200,
-    );
-    expect((await call('GET', `/runs?project=${project.id}`, run.token)).status).toBe(403);
+    expect(
+      (await call('PATCH', '/config', owner, { permissions_until: { dev: { 'runs.inspect': past } } })).status,
+    ).toBe(200);
+    expect((await call('GET', `/jobs?project=${project.id}`, run.token)).status).toBe(403);
     const config = new ConfigService({ db: mdb, events: new EventBus({ repos: mdb.repos }) });
     expect(config.revertExpiredPermissions()).toBe(1);
     const data = mdb.repos.config.get()!.data as { permissions?: unknown; permissions_until?: unknown };
     expect(data.permissions).toBeUndefined();
     expect(data.permissions_until).toBeUndefined();
-    expect(events('permissions.expired').at(-1)).toMatchObject({ actor: 'system', data: { keys: ['dev.runs.read'] } });
+    expect(events('permissions.expired').at(-1)).toMatchObject({
+      actor: 'system',
+      data: { keys: ['dev.runs.inspect'] },
+    });
 
     // Controllers cannot touch expiries (strict owner key).
     const gctl = tokens.create({ scope: 'controller:global' }).secret;
-    const res = await call('PATCH', '/config', gctl, { permissions_until: { dev: { 'runs.read': soon } } });
+    const res = await call('PATCH', '/config', gctl, { permissions_until: { dev: { 'runs.inspect': soon } } });
     expect(res.status).toBe(403);
     // A malformed key is refused.
     const bad = await call('PATCH', '/config', owner, { permissions_until: { dev: { 'runs.fly': soon } } });

@@ -278,7 +278,7 @@ describe('FileTranscriptStore', () => {
 });
 
 describe('GET /runs/:id/transcript', () => {
-  it('is served to the owner and the project controller, not to other projects, runs or nodes', async () => {
+  it('is served to the owner, the project controller and the run itself, not to other projects, unrelated runs or nodes', async () => {
     const { node, project, run } = fixture();
     const otherProject = db.repos.projects.create({ slug: 'other', name: 'Other' });
     const tokens = new TokenService({ repos: db.repos });
@@ -305,8 +305,16 @@ describe('GET /runs/:id/transcript', () => {
       ]);
       expect((await get(tokens.create({ scope: `controller:${project.id}` }).secret)).statusCode).toBe(200);
       expect((await get(tokens.create({ scope: `controller:${otherProject.id}` }).secret)).statusCode).toBe(403);
-      const runToken = tokens.create({ scope: `run:${run.id}` }).secret;
-      expect((await get(runToken)).statusCode).toBe(403);
+      // VM-883: the run reads its own transcript; an unrelated dev run of the project does not.
+      expect((await get(tokens.create({ scope: `run:${run.id}` }).secret)).statusCode).toBe(200);
+      const sibling = db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      });
+      expect((await get(tokens.create({ scope: `run:${sibling.id}` }).secret)).statusCode).toBe(403);
       const missing = await app.inject({
         method: 'GET',
         url: '/api/v1/runs/01JZZZZZZZZZZZZZZZZZZZZZZZ/transcript',

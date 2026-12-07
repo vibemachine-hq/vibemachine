@@ -16,12 +16,12 @@ import type { TranscriptService } from '../transcripts/index.js';
 import type { UsageService } from '../usage/index.js';
 import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
-import type { Principal } from '../auth/routes.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { runLogText, type RunLogService } from '../runs/run-log.js';
+import { assertReadsRun, auditTranscriptRead, inRunScope, runReadScope } from '../runs/read-scope.js';
 import { pauseState } from '../projects/pause-points.js';
 import { projectMemoryStats } from '../runs/memory-stats.js';
 
@@ -93,7 +93,7 @@ export async function runMonitor(
 export function registerRunRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & {
-    repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox'>;
+    repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events'>;
   },
   transcripts: TranscriptService,
   nodes?: NodeService,
@@ -121,13 +121,19 @@ export function registerRunRoutes(
     });
   }
   if (runs) {
-    registerRoute(api, routes.listRuns, deps, ({ query, principal }) =>
-      pageList(runs.list(query, principal ? projectRestriction(principal.grant) : null), query, principal, {
+    registerRoute(api, routes.listRuns, deps, ({ query, principal }) => {
+      // Run tokens (VM-883): research, design and chat runs list every run of their project; dev, test and merge
+      // runs their own run and related runs (sharing a task they hold).
+      const scope = runReadScope(deps.repos, api.permissions, principal?.grant);
+      const items = runs
+        .list(query, principal ? projectRestriction(principal.grant) : null)
+        .filter((r) => inRunScope(scope, r));
+      return pageList(items, query, principal, {
         filters: filtersOf(routes.listRuns),
         sort: (r) => [r.created_at, r.id],
         order: 'desc',
-      }),
-    );
+      });
+    });
     registerRoute(api, routes.getRunStats, deps, ({ query, principal }) =>
       runs.stats(query, principal ? projectRestriction(principal.grant) : null),
     );
@@ -140,18 +146,14 @@ export function registerRunRoutes(
       return projectMemoryStats(deps.repos.runs.list({ project_id: project.id }) as Run[], query.last);
     });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
-      // A run token reads only its own run (project confinement alone would show its siblings), unless a config
-      // layer grants its role `runs.read` (VM-898).
-      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id && !readsOtherRuns(api, principal)) {
-        throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
-      }
+      // A run token reads its own run and the runs its role may read (VM-883: related runs for dev/test/merge, the
+      // project for research/design/chat; a config layer's `runs.read` widens or closes it, VM-898).
+      assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
       return runs.load(params.id);
     });
     registerRoute(api, routes.getRunGit, deps, ({ params, principal }) => {
-      // Like GET /runs/:id: a run token reads its own run unless its role has `runs.read` (VM-898).
-      if (principal?.grant.kind === 'run' && principal.grant.run !== params.id && !readsOtherRuns(api, principal)) {
-        throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
-      }
+      // Like GET /runs/:id (VM-883).
+      assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
       return runs.gitStatus(runs.load(params.id));
     });
     registerRoute(api, routes.startRun, deps, ({ params, body, principal, request }) => {
@@ -283,10 +285,8 @@ export function registerRunRoutes(
     return guards.raise(params.id, body.key, body.to, body.reason.trim());
   });
   registerRoute(api, routes.getRunActivity, deps, ({ params, principal }) => {
-    // A run token reads only its own run (task VM-240), unless its role has `runs.read` (VM-898).
-    if (principal?.grant.kind === 'run' && principal.grant.run !== params.id && !readsOtherRuns(api, principal)) {
-      throw new HttpError(403, 'forbidden', 'a run token can only read its own run');
-    }
+    // Like GET /runs/:id (VM-240, VM-883).
+    assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
     const run = deps.repos.runs.get(params.id);
     if (!run) throw HttpError.notFound('run not found');
     return { run_id: run.id, status: run.status, ...transcripts.activity(run.id) };
@@ -295,27 +295,28 @@ export function registerRunRoutes(
     if (!nodes) throw new HttpError(503, 'unavailable', 'this master has no nodes');
     return runMonitor(deps.repos, nodes, transcripts, params.id, previewSuffix);
   });
-  registerRoute(api, routes.getRunLog, deps, ({ params, query }) => {
+  // Every run reads its own system log; other runs by `runs.read` (VM-883).
+  registerRoute(api, routes.getRunLog, deps, ({ params, query, principal }) => {
+    assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
     if (!deps.repos.runs.get(params.id)) throw HttpError.notFound('run not found');
     const items = runLog?.list(params.id) ?? [];
     return { run_id: params.id, items, ...(query.format === 'text' ? { text: runLogText(items) } : {}) };
   });
-  registerRoute(api, routes.getRunTranscript, deps, ({ params, query }) =>
-    transcripts.read(params.id, {
+  // Like the log; a read by another run is audited once per reader/run pair (VM-883).
+  registerRoute(api, routes.getRunTranscript, deps, ({ params, query, principal }) => {
+    assertReadsRun(deps.repos, api.permissions, principal?.grant, params.id);
+    const page = transcripts.read(params.id, {
       ...(query.format ? { format: query.format } : {}),
       ...(query.after_seq !== undefined ? { afterSeq: query.after_seq } : {}),
       ...(query.limit !== undefined ? { limit: query.limit } : {}),
-    }),
-  );
+    });
+    const run = deps.repos.runs.get(params.id);
+    if (run) auditTranscriptRead(deps.repos, principal?.grant, run);
+    return page;
+  });
 }
 
 /** `GET /usage` (SPEC §17.8, task 157). */
 export function registerUsageRoutes(api: FastifyInstance, deps: RegisterDeps, usage: UsageService): void {
   registerRoute(api, routes.getUsage, deps, ({ query }) => usage.report(query));
-}
-
-/** Whether a config layer explicitly grants the caller's role `runs.read` (other runs of the project; VM-898). */
-function readsOtherRuns(api: FastifyInstance, principal: Principal): boolean {
-  const p = api.permissions;
-  return p?.decide(p.subjectOf(principal.grant), 'runs.read') === true;
 }

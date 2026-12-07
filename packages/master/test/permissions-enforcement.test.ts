@@ -109,10 +109,14 @@ const RUN_ROLES: PermissionRole[] = [
 
 describe('routes follow permissions.<role> for every role', () => {
   for (const role of RUN_ROLES) {
-    it(`${role}: deny closes memory reads, allow opens the run list`, async () => {
+    it(`${role}: deny closes memory reads, allow opens other runs of the project`, async () => {
       const { token, project: p } = tokenOf(role);
+      const sibling = newRun(p, 'dev');
       expect((await call('GET', `/projects/${p.id}/memory`, token)).status).toBe(200);
-      expect((await call('GET', `/runs?project=${p.id}`, token)).status).toBe(403);
+      // VM-883: every role lists runs; research, design and chat read any run of the project, the others related ones.
+      expect((await call('GET', `/runs?project=${p.id}`, token)).status).toBe(200);
+      const projectReader = ['research', 'design', 'chat', 'workshop_chat'].includes(role);
+      expect((await call('GET', `/runs/${sibling.id}/log`, token)).status).toBe(projectReader ? 200 : 403);
       await setPermissions(role, { memory: { read: 'deny' }, runs: { read: 'allow' } });
       const denied = await call('GET', `/projects/${p.id}/memory`, token);
       expect(denied.status).toBe(403);
@@ -126,6 +130,8 @@ describe('routes follow permissions.<role> for every role', () => {
       expect(runs.status, JSON.stringify(runs.body)).toBe(200);
       // Still confined to its own project.
       expect((runs.body.items as { project_id: string }[]).every((r) => r.project_id === p.id)).toBe(true);
+      expect((runs.body.items as { id: string }[]).map((r) => r.id)).toContain(sibling.id);
+      expect((await call('GET', `/runs/${sibling.id}/log`, token)).status).toBe(200);
     });
   }
 

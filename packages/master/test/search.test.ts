@@ -122,7 +122,7 @@ describe('GET /search', () => {
     expect(await search(`q=${encodeURIComponent('"* OR NEAR(')}`)).toEqual([]);
   });
 
-  it('a project controller sees only its project; runs cannot search', async () => {
+  it('a project controller sees only its project; runs search their project without what they may not read', async () => {
     await seed();
     const items = await search('q=conflict', ctl);
     expect(items.every((i) => i.project_id === music.id)).toBe(true);
@@ -137,7 +137,22 @@ describe('GET /search', () => {
       status: 'running',
     });
     const dev = tokens.create({ scope: `run:${run.id}` }).secret;
-    expect((await call('GET', '/search?q=conflict', undefined, dev)).status).toBe(403);
+    // VM-883: confined to its project; inbox and run hits only for runs that read the whole project.
+    const devHits = await search('q=conflict', dev);
+    expect(devHits.length).toBeGreaterThan(0);
+    expect(devHits.every((i) => i.project_id === music.id && (i.type === 'task' || i.type === 'memory'))).toBe(true);
+    expect((await call('GET', '/search?q=conflict&project=other', undefined, dev)).status).toBe(403);
+    const research = mdb.repos.runs.create({
+      project_id: music.id,
+      mode: 'research',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const researchHits = await search('q=conflict', tokens.create({ scope: `run:${research.id}` }).secret);
+    expect(researchHits.some((i) => i.type === 'inbox')).toBe(true);
+    expect(researchHits.every((i) => i.project_id === music.id)).toBe(true);
     expect(other.slug).toBe('other');
   });
 
