@@ -5,21 +5,22 @@
   "metrics": {
     "cli_cold_ms": 62.8,
     "cli_warm_median_ms": 57.4,
-    "master_rss_idle_gc_mb": 158.9,
-    "master_heap_idle_gc_mb": 56.7,
+    "master_rss_idle_gc_mb": 180.2,
+    "master_heap_idle_gc_mb": 71.5,
     "api_health_p95_ms": 1.4,
     "api_tasks_list_p95_ms": 4.2,
     "api_tasks_next_p95_ms": 10.9,
-    "master_rss_load_gc_mb": 157.9,
-    "master_heap_load_gc_mb": 56.5,
-    "master_rss_load_peak_mb": 219.4,
+    "master_rss_load_gc_mb": 181.8,
+    "master_heap_load_gc_mb": 72.1,
+    "master_rss_load_peak_mb": 417.9,
     "node_rss_idle_mb": 100.5,
     "image_vibemachine_mb": 720.9,
     "image_vibemachine_run_mb": 1366.2
   },
   "notes": {
-    "master_*": "re-based 2026-12-05 on an amd64 node (steamdeck, --fast, median of 5-6 runs): load metrics VM-761, idle after a full GC VM-768 (the peak, info only, fell to ~219 MB once the idle GC compacts the heap before the load)",
+    "master_*": "re-based 2026-12-07 (VM-1127) on the amd64 node (steamdeck, --fast, median of 3 runs): +15 MB heap is code growth, not a leak. On this host the 2026-12-05 tree (6ab1bd11) still measures 56.6 MB, and an idle empty master shows the same +16 MB with no load. master/shared/node dist JS grew 6.3 -> 8.8 MB over 646 commits. In heap snapshots that is retained module sources +4 MB (two-byte strings, VM-1212), bytecode +3.8 MB and zod schema internals 12.4k -> 16.8k. Earlier: load metrics VM-761, idle after a full GC VM-768",
     "node_rss_idle_mb": "re-based 2026-12-05 on the same amd64 node after VM-762 (node loads @vibem/shared/node): 124 -> 100.5 MB",
-    "others": "earlier values (2026-11-28, arm64)"
+    "others": "earlier values (2026-11-28, arm64)",
+    "cli_*": "kept: VM-1127 split the CLI bundle (lazy command modules), cold 81 -> 64 ms on the amd64 node, back within the 2026-11-28 arm64 values"
   }
 }
