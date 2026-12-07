@@ -16,6 +16,7 @@ import {
   JOB_TERMINAL,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
+  SCRIPT_TOOLS_PROTOCOL,
   type JsonObject,
   type Node,
   type NodeHealthCheck,
@@ -94,6 +95,34 @@ interface ActiveScript {
   env: Record<string, string>;
   /** A deployment's environment (VM-259): which vault scope its container gets. */
   environment?: { id: string; gated: boolean };
+  /** A pipeline step (VM-848): the container gets only `env` (its step env), none of the project's vault secrets. */
+  isolated?: boolean;
+}
+
+/** What {@link AutomationScripts.dispatch} sends (a pipeline step, task VM-848, or an automation script). */
+export interface ScriptDispatch {
+  /** Script id (the session id the node asks `secrets.request` with). */
+  id: string;
+  project_id: string;
+  command: string;
+  timeout_s: number;
+  memory_mb: number;
+  deploy_target?: string;
+  checkout?: ScriptCheckout;
+  health_checks?: NodeHealthCheck[];
+  environment?: { id: string; gated: boolean; vars?: Record<string, string> };
+  /** Only these repos (names) are checked out; absent = all. */
+  repos?: readonly string[];
+  /** A node by name instead of the first ready one. */
+  node?: string;
+  /** Session env the container gets (node-delivered like secrets: never in the container config or a message). */
+  session_env?: Record<string, string>;
+  /** The container gets only `session_env` and the git credentials, no project vault secrets. */
+  isolated?: boolean;
+  /** The command as the log shows it (default `command`). */
+  display?: string;
+  /** The project's tools in the container (a pipeline docker step, VM-849; protocol 40). */
+  tools?: boolean;
 }
 
 export class AutomationScripts {
@@ -102,9 +131,13 @@ export class AutomationScripts {
   constructor(private readonly deps: AutomationScriptsDeps) {}
 
   /** The script a node may fetch the session env for (`secrets.request`), or null. */
-  sessionTarget(
-    id: string,
-  ): { id: string; project_id: string; node_id: string; environment?: { id: string; gated: boolean } } | null {
+  sessionTarget(id: string): {
+    id: string;
+    project_id: string;
+    node_id: string;
+    environment?: { id: string; gated: boolean };
+    isolated?: boolean;
+  } | null {
     const s = this.active.get(id);
     return s
       ? {
@@ -112,6 +145,7 @@ export class AutomationScripts {
           project_id: s.project_id,
           node_id: s.node_id,
           ...(s.environment ? { environment: s.environment } : {}),
+          ...(s.isolated ? { isolated: true } : {}),
         }
       : null;
   }
@@ -126,11 +160,18 @@ export class AutomationScripts {
    * (task VM-231) only a node that declares that target in its hello; none → an error that names the target and the
    * nodes it looked at.
    */
-  pickNode(what = 'automation scripts', target?: string, minProtocol = 17): Node {
-    const ready = this.deps.nodes
-      .connectedNodes()
+  pickNode(what = 'automation scripts', target?: string, minProtocol = 17, name?: string): Node {
+    const connected = this.deps.nodes.connectedNodes();
+    if (name !== undefined && !connected.some((n) => n.name === name)) {
+      throw new Error(`node ${name} is not connected`);
+    }
+    const ready = connected
+      .filter((n) => name === undefined || n.name === name)
       .filter((n) => n.status === 'ready' && (this.deps.nodes.protocolOf(n.id) ?? 0) >= minProtocol)
       .sort((a, b) => a.name.localeCompare(b.name));
+    if (name !== undefined && !ready.length) {
+      throw new Error(`node ${name} cannot run ${what} now (not ready or older than protocol ${minProtocol})`);
+    }
     if (target === undefined) {
       const node = ready[0];
       if (!node) throw new Error(`no connected node can run ${what} (needs a ready node of protocol ${minProtocol})`);
@@ -161,7 +202,7 @@ export class AutomationScripts {
    * {@link REGISTRY_AUTH_ENV} for a deployment's node (task VM-208): only a node that keeps it node-only (protocol 31)
    * gets it; kind none adds nothing and says nothing (behaviour unchanged).
    */
-  private registryEnv(ctx: JobContext, project: Project, node: Node): Record<string, string> {
+  private registryEnv(ctx: Pick<JobContext, 'log'>, project: Project, node: Node): Record<string, string> {
     const res = this.deps.registryAccess?.(project);
     if (!res) return {};
     if (!res.access) {
@@ -240,71 +281,7 @@ export class AutomationScripts {
     what = 'automation scripts',
     opts: ScriptExecuteOptions = {},
   ): Promise<Record<string, unknown> & { commits: Record<string, string> }> {
-    const project = this.deps.repos.projects.get(params.project_id);
-    if (!project) throw new Error(`project ${params.project_id} no longer exists`);
-    const repos = this.deps.repos.repos.list(project.id).map(runStartRepo);
-    const node = this.pickNode(what, params.deploy_target, params.checkout || params.health_checks ? 32 : 17);
-    const id = ctx.job.id;
-    const tokenName = scriptGitToken(id);
-    ctx.log(`$ ${params.command}`);
-    ctx.log(
-      `node ${node.name}${params.deploy_target ? ` · deploy target ${params.deploy_target}` : ''} · ` +
-        `${repos.length} repo(s) · ${params.memory_mb} MB · timeout ${params.timeout_s} s`,
-    );
-    ctx.progress(5, `checking out on ${node.name}`);
-    let env: Record<string, string> = {};
-    try {
-      env = (await this.deps.git?.issue(project.id, project.slug, repos, tokenName)) ?? {};
-    } catch (err) {
-      // Best effort like runs: public repos still clone; a private one fails visibly on the node.
-      this.deps.log?.('script git credentials could not be issued', {
-        job_id: id,
-        error: err instanceof Error ? err.message : String(err),
-      });
-    }
-    if (opts.registry) Object.assign(env, this.registryEnv(ctx, project, node));
-    // A read-only proxy token (VM-971), revoked below; kept apart from `env`, whose keys decide the git token revoke.
-    const proxyEnv = this.deps.readProxy ? sessionReadProxyEnv(this.deps.readProxy, id, project.id) : {};
-    this.active.set(id, {
-      id,
-      project_id: project.id,
-      node_id: node.id,
-      env: { ...env, ...proxyEnv },
-      ...(params.environment ? { environment: { id: params.environment.id, gated: params.environment.gated } } : {}),
-    });
-    let res: ScriptRunResult;
-    try {
-      res = await abortable(
-        this.deps.nodes.runScript(node.id, {
-          id,
-          project_id: project.id,
-          project_slug: project.slug,
-          command: params.command,
-          branch: `vibem/script-${id.toLowerCase()}`,
-          timeout_s: params.timeout_s,
-          resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
-          repos,
-          ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
-          ...(params.checkout ? { checkout: params.checkout } : {}),
-          ...(params.health_checks ? { health_checks: params.health_checks } : {}),
-          ...(params.environment?.vars && Object.keys(params.environment.vars).length
-            ? { env: params.environment.vars }
-            : {}),
-        }),
-        ctx.signal,
-      );
-    } finally {
-      this.active.delete(id);
-      this.deps.readProxy?.revoke(id);
-      if (Object.keys(env).length && this.deps.git) {
-        void this.deps.git.revoke(project.slug, tokenName).catch((err: unknown) =>
-          this.deps.log?.('script git token could not be revoked', {
-            job_id: id,
-            error: err instanceof Error ? err.message : String(err),
-          }),
-        );
-      }
-    }
+    const { res, node } = await this.dispatch(ctx, { ...params, id: ctx.job.id }, what, opts);
     const lines = res.output ? res.output.split('\n') : [];
     if (res.truncated) ctx.log('… (earlier output cut)');
     for (const line of lines) ctx.log(line);
@@ -329,6 +306,96 @@ export class AutomationScripts {
         : `exited with code ${res.exit_code ?? 'unknown'}`;
     const tail = lines.slice(-FAILURE_TAIL_LINES).join('\n');
     throw new Error(`the script ${why}${tail ? `:\n${tail}` : ''}`);
+  }
+
+  /**
+   * Sends `script.run` for a command in a fresh checkout on a node and waits for its end (git token, read proxy token
+   * and session env issued for the script id, revoked after it); resolves with the node's raw result whatever the exit.
+   * Rejects when nothing ran (no node, no project) or `ctx.signal` aborted (the node then ends it at its timeout).
+   */
+  async dispatch(
+    ctx: Pick<JobContext, 'log' | 'progress' | 'signal'>,
+    params: ScriptDispatch,
+    what = 'automation scripts',
+    opts: ScriptExecuteOptions = {},
+  ): Promise<{ res: ScriptRunResult; node: Node }> {
+    const project = this.deps.repos.projects.get(params.project_id);
+    if (!project) throw new Error(`project ${params.project_id} no longer exists`);
+    const all = this.deps.repos.repos.list(project.id);
+    const wanted = params.repos;
+    const missing = wanted?.filter((r) => !all.some((x) => x.name === r)) ?? [];
+    if (missing.length) throw new Error(`the project has no repo ${missing.join(', ')}`);
+    const repos = all.filter((r) => !wanted || wanted.includes(r.name)).map(runStartRepo);
+    const node = this.pickNode(
+      what,
+      params.deploy_target,
+      params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout || params.health_checks ? 32 : 17,
+      params.node,
+    );
+    const id = params.id;
+    const tokenName = scriptGitToken(id);
+    ctx.log(`$ ${params.display ?? params.command}`);
+    ctx.log(
+      `node ${node.name}${params.deploy_target ? ` · deploy target ${params.deploy_target}` : ''} · ` +
+        `${repos.length} repo(s) · ${params.memory_mb} MB · timeout ${params.timeout_s} s`,
+    );
+    ctx.progress(5, `checking out on ${node.name}`);
+    let env: Record<string, string> = {};
+    try {
+      env = (await this.deps.git?.issue(project.id, project.slug, repos, tokenName)) ?? {};
+    } catch (err) {
+      // Best effort like runs: public repos still clone; a private one fails visibly on the node.
+      this.deps.log?.('script git credentials could not be issued', {
+        job_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    if (opts.registry) Object.assign(env, this.registryEnv(ctx, project, node));
+    // A read-only proxy token (VM-971), revoked below; kept apart from `env`, whose keys decide the git token revoke.
+    const proxyEnv = this.deps.readProxy ? sessionReadProxyEnv(this.deps.readProxy, id, project.id) : {};
+    this.active.set(id, {
+      id,
+      project_id: project.id,
+      node_id: node.id,
+      env: { ...params.session_env, ...env, ...proxyEnv },
+      ...(params.isolated ? { isolated: true } : {}),
+      ...(params.environment ? { environment: { id: params.environment.id, gated: params.environment.gated } } : {}),
+    });
+    let res: ScriptRunResult;
+    try {
+      res = await abortable(
+        this.deps.nodes.runScript(node.id, {
+          id,
+          project_id: project.id,
+          project_slug: project.slug,
+          command: params.command,
+          branch: `vibem/script-${id.toLowerCase()}`,
+          timeout_s: params.timeout_s,
+          resources: { mem_limit_mb: params.memory_mb, cpus: SCRIPT_CPUS, pids: SCRIPT_PIDS },
+          repos,
+          ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
+          ...(params.checkout ? { checkout: params.checkout } : {}),
+          ...(params.health_checks ? { health_checks: params.health_checks } : {}),
+          ...(params.tools ? { tools: true } : {}),
+          ...(params.environment?.vars && Object.keys(params.environment.vars).length
+            ? { env: params.environment.vars }
+            : {}),
+        }),
+        ctx.signal,
+      );
+    } finally {
+      this.active.delete(id);
+      this.deps.readProxy?.revoke(id);
+      if (Object.keys(env).length && this.deps.git) {
+        void this.deps.git.revoke(project.slug, tokenName).catch((err: unknown) =>
+          this.deps.log?.('script git token could not be revoked', {
+            job_id: id,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
+    }
+    return { res, node };
   }
 }
 

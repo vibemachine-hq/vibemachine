@@ -1,0 +1,76 @@
+/** A {@link PipelineStepContext} for target unit tests (task VM-848): log collected, secrets from a map. */
+import type { PipelineRun, PipelineStep } from '@vibem/shared';
+import type { PipelineStepContext } from '../src/pipelines/targets.js';
+
+export interface TestStepContext extends PipelineStepContext {
+  /** Everything the target logged. */
+  logged(): string;
+  /** Secret names the target asked for. */
+  asked: string[];
+  abort(reason?: string): void;
+}
+
+export function stepContext(
+  step: PipelineStep,
+  opts: {
+    env?: Record<string, string>;
+    secrets?: Record<string, string>;
+    outputs?: Record<string, Record<string, string>>;
+    run?: Partial<PipelineRun>;
+  } = {},
+): TestStepContext {
+  const chunks: string[] = [];
+  const ac = new AbortController();
+  const asked: string[] = [];
+  const run = {
+    id: '01JRUN00000000000000000000',
+    version: 1,
+    pipeline_id: '01JPIPE0000000000000000000',
+    pipeline_name: 'deploy',
+    pipeline_version: 1,
+    project_id: '01JPROJ0000000000000000000',
+    trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+    vars: {},
+    status: 'running',
+    steps: [],
+    rerun_of: null,
+    from_step: null,
+    job_id: null,
+    error: null,
+    created_by: 'owner',
+    created_at: '2026-12-07T00:00:00.000Z',
+    started_at: null,
+    ended_at: null,
+    ...opts.run,
+  } as PipelineRun;
+  return {
+    run,
+    pipeline: {
+      id: run.pipeline_id,
+      version: 1,
+      project_id: run.project_id,
+      name: run.pipeline_name,
+      rules: {},
+      vars: {},
+      secrets: [],
+      steps: [step],
+      rollback_steps: [],
+    },
+    step,
+    phase: 'main',
+    attempt: 1,
+    env: opts.env ?? {},
+    outputs: opts.outputs ?? {},
+    secret: (name) => {
+      asked.push(name);
+      const v = opts.secrets?.[name];
+      if (v === undefined) throw new Error(`secret ${name} not found`);
+      return v;
+    },
+    signal: ac.signal,
+    log: (chunk) => chunks.push(chunk),
+    logged: () => chunks.join(''),
+    asked,
+    abort: (reason = 'cancel') => ac.abort(reason),
+  };
+}

@@ -1,0 +1,272 @@
+/**
+ * The `docker` pipeline target (SPEC §17.45.2, task VM-849): a step's command against a **remote Docker engine**, run
+ * like a node step (a run-image container on a node with a fresh checkout of the project's repos, so `docker compose
+ * -f deploy/compose.yml up -d` finds its file) with the project's tools mounted (the docker CLI and compose from the
+ * `docker-client` tool; `script.run.tools`, protocol 40) and `DOCKER_HOST` pointing at the engine. The node's own
+ * Docker is never reachable from it.
+ *
+ * - **TLS** (`url: tcp://host:2376`): `ca_secret`, `cert_secret` and `key_secret` are written to a private temp dir in
+ *   the container (`DOCKER_CERT_PATH`, `DOCKER_TLS_VERIFY=1`); plain tcp without TLS is refused.
+ * - **SSH** (`url: ssh://user@host[:port]`): `key_secret` (a PKCS#8 Ed25519 key is converted to OpenSSH's format) and
+ *   one known_hosts line with the **pinned** host key, as the ssh target pins it (a key exchange from the master; a
+ *   changed key fails the step before the container starts; the first use pins it on the pipeline). An `ssh` wrapper
+ *   first on PATH makes the docker CLI use only that key and that host key (`StrictHostKeyChecking=yes`).
+ * - **Rollback by the previous tag**: the wrapper lists the engine's running containers (`name=image`) before and
+ *   after the command. Containers whose image changed or that went away are output as `replaced_images` (`name=image
+ *   …`) and `previous_image_<name>`, and every later docker step of the same run (rollback steps too, also after a
+ *   failed step, whose outputs the executor drops) gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES`:
+ *   the first image each container had in this run, so a rollback step redeploys it.
+ * The credentials travel as session env (node-delivered like secrets) and are unset before the command runs.
+ */
+import { openSshPrivateKey } from '@vibem/node';
+import type { PipelineCheck, PipelineStep } from '@vibem/shared';
+import { hostPattern, sshKeyScan, type KeyScan } from '../../git/ssh.js';
+import type {
+  PipelineStepContext,
+  PipelineStepResult,
+  PipelineTargetPipeline,
+  PipelineTargetRunner,
+} from '../targets.js';
+import type { NodeTarget } from './node.js';
+import { parseOutputsText, shellQuote } from './shell.js';
+import { chooseHostKey, type SshHostKeyPins } from './ssh.js';
+
+export interface DockerTargetOptions {
+  /** The node transport (the node target's `script.run`). */
+  node: Pick<NodeTarget, 'runOnNode'>;
+  pins: SshHostKeyPins;
+  keyscan?: KeyScan;
+}
+
+type DockerSettings = NonNullable<PipelineStep['target']['docker']>;
+
+/** Env names the credentials reach the container under (unset before the command runs). */
+const ENV = {
+  ca: 'VIBEM_DOCKER_TLS_CA',
+  cert: 'VIBEM_DOCKER_TLS_CERT',
+  key: 'VIBEM_DOCKER_TLS_KEY',
+  sshKey: 'VIBEM_DOCKER_SSH_KEY',
+  knownHosts: 'VIBEM_DOCKER_KNOWN_HOSTS',
+} as const;
+
+export interface DockerEndpoint {
+  kind: 'tls' | 'ssh';
+  host: string;
+  port: number;
+  user: string | null;
+  /** `DOCKER_HOST` as the CLI gets it. */
+  dockerHost: string;
+}
+
+/** `tcp://host:port` or `ssh://[user@]host[:port]`, or why not. */
+export function dockerEndpoint(url: string): DockerEndpoint {
+  const m = /^(tcp|ssh):\/\/(?:([A-Za-z0-9._-]+)@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(?::(\d{1,5}))?\/?$/.exec(url);
+  if (!m) throw new Error('url: expected tcp://host:2376 or ssh://user@host[:port]');
+  const [, scheme, user, rawHost, rawPort] = m;
+  const host = rawHost!.replace(/^\[|\]$/g, '');
+  if (host.startsWith('-')) throw new Error('url: the host must not start with -');
+  if (scheme === 'tcp') {
+    if (user) throw new Error('url: tcp:// takes no user');
+    const port = Number(rawPort ?? 2376);
+    return { kind: 'tls', host, port, user: null, dockerHost: `tcp://${rawHost}:${port}` };
+  }
+  const port = Number(rawPort ?? 22);
+  if (!user) throw new Error('url: ssh:// needs a user (ssh://deploy@host)');
+  return { kind: 'ssh', host, port, user, dockerHost: `ssh://${user}@${rawHost}${rawPort ? `:${port}` : ''}` };
+}
+
+/** Env name part of a container name: `web-1` → `WEB_1`. */
+export const containerEnvName = (name: string) =>
+  name
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '_')
+    .slice(0, 40);
+
+/** Shell text before the command: credentials to files, `DOCKER_HOST`, the images before. */
+export function dockerPrelude(endpoint: DockerEndpoint): string {
+  // A private dir that allows executables (the ssh wrapper): /tmp is often mounted noexec, so HOME and the workspace
+  // come first.
+  const lines = [
+    "vibem_dd=''",
+    'for vibem_base in "$HOME" "$PWD" "${TMPDIR:-/tmp}"; do',
+    '  vibem_t="$(mktemp -d "$vibem_base/.vibem-docker.XXXXXX" 2>/dev/null)" || continue',
+    `  printf '#!/bin/sh\\nexit 0\\n' > "$vibem_t/x" && chmod 700 "$vibem_t" "$vibem_t/x"`,
+    '  if "$vibem_t/x" 2>/dev/null; then vibem_dd="$vibem_t"; rm -f "$vibem_t/x"; break; fi',
+    '  rm -rf "$vibem_t"',
+    'done',
+    '[ -n "$vibem_dd" ] || { echo "vibem: no writable directory that allows executables (HOME, the workspace, TMPDIR)" >&2; exit 1; }',
+    'trap \'rm -rf "$vibem_dd"\' EXIT',
+  ];
+  if (endpoint.kind === 'tls') {
+    lines.push(
+      `printf '%s\\n' "$${ENV.ca}" > "$vibem_dd/ca.pem"`,
+      `printf '%s\\n' "$${ENV.cert}" > "$vibem_dd/cert.pem"`,
+      `(umask 077; printf '%s\\n' "$${ENV.key}" > "$vibem_dd/key.pem")`,
+      `export DOCKER_TLS_VERIFY=1 DOCKER_CERT_PATH="$vibem_dd"`,
+    );
+  } else {
+    lines.push(
+      'vibem_ssh="$(command -v ssh)" || { echo "vibem: no ssh client in the step container" >&2; exit 1; }',
+      `(umask 077; printf '%s\\n' "$${ENV.sshKey}" > "$vibem_dd/id")`,
+      `printf '%s\\n' "$${ENV.knownHosts}" > "$vibem_dd/known_hosts"`,
+      'mkdir "$vibem_dd/bin"',
+      // The docker CLI runs `ssh` from PATH: this one trusts only the pinned key and logs in only with the step's key.
+      `printf '#!/bin/sh\\nexec "%s" -F /dev/null -i "%s" -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes ` +
+        `-o StrictHostKeyChecking=yes -o UserKnownHostsFile="%s" -o GlobalKnownHostsFile=/dev/null "$@"\\n' ` +
+        `"$vibem_ssh" "$vibem_dd/id" "$vibem_dd/known_hosts" > "$vibem_dd/bin/ssh"`,
+      'chmod 755 "$vibem_dd/bin/ssh"',
+      'PATH="$vibem_dd/bin:$PATH"; export PATH',
+    );
+  }
+  lines.push(
+    `unset ${Object.values(ENV).join(' ')}`,
+    `DOCKER_HOST=${shellQuote(endpoint.dockerHost)}; export DOCKER_HOST`,
+    'command -v docker >/dev/null || { echo "vibem: no docker CLI in the step container: add the docker-client tool to the project (vibem tool add docker-client)" >&2; exit 127; }',
+    `vibem_images() { docker ps --format '{{.Names}}={{.Image}}' 2>/dev/null; }`,
+    'vibem_before="$(vibem_images)"',
+  );
+  return lines.join('\n');
+}
+
+/** Shell text after the command: the containers whose image changed or that went away, as outputs. */
+export const DOCKER_EPILOGUE = [
+  'vibem_after="$(vibem_images)"',
+  "vibem_replaced=''",
+  'for vibem_l in $vibem_before; do',
+  '  vibem_n="${vibem_l%%=*}"; vibem_i="${vibem_l#*=}"',
+  `  vibem_a="$(printf '%s\\n' "$vibem_after" | awk -F= -v n="$vibem_n" '$1 == n { print substr($0, length(n) + 2); exit }')"`,
+  '  if [ "$vibem_a" != "$vibem_i" ]; then',
+  '    vibem_replaced="$vibem_replaced $vibem_n=$vibem_i"',
+  `    vibem_k="$(printf '%s' "$vibem_n" | tr -c 'A-Za-z0-9_' '_' | cut -c1-40)"`,
+  '    echo "previous_image_$vibem_k=$vibem_i" >> "$VIBEM_OUTPUT"',
+  '  fi',
+  'done',
+  'echo "replaced_images=${vibem_replaced# }" >> "$VIBEM_OUTPUT"',
+].join('\n');
+
+function settings(step: PipelineStep): DockerSettings {
+  const t = step.target.docker;
+  if (!t) throw new Error(`step ${step.name} is not a docker step`);
+  return t;
+}
+
+export class DockerTarget implements PipelineTargetRunner {
+  /** Run → container name → the first image it had in this run (before any docker step replaced it). */
+  private readonly previous = new Map<string, Map<string, string>>();
+  /** Pins an earlier step of a run recorded: `<run>|<host>|<port>`. */
+  private readonly runPins = new Map<string, string>();
+
+  constructor(private readonly opts: DockerTargetOptions) {}
+
+  validate(step: PipelineStep, pipeline: PipelineTargetPipeline): string[] {
+    const t = settings(step);
+    const out: string[] = [];
+    if (pipeline.project_id === null) out.push('a docker step needs a project to check out (it runs on a node)');
+    if (t.integration)
+      out.push('integration: Docker-host integrations are not supported yet (VM-1157); give url and secrets');
+    if (!t.url) return out;
+    let endpoint: DockerEndpoint;
+    try {
+      endpoint = dockerEndpoint(t.url);
+    } catch (err) {
+      return [...out, (err as Error).message];
+    }
+    if (endpoint.kind === 'tls') {
+      for (const f of ['ca_secret', 'cert_secret', 'key_secret'] as const) {
+        if (!t[f]) out.push(`${f}: tcp:// needs TLS (ca_secret, cert_secret and key_secret); plain tcp is refused`);
+      }
+      if (t.host_key) out.push('host_key: only for ssh://');
+    } else {
+      if (!t.key_secret) out.push('key_secret: ssh:// needs a key (keys only from secrets)');
+      if (t.ca_secret || t.cert_secret) out.push('ca_secret, cert_secret: only for tcp://');
+    }
+    return out;
+  }
+
+  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline): Promise<PipelineCheck[]> {
+    const t = settings(step);
+    if (!t.url) return [];
+    let endpoint: DockerEndpoint;
+    try {
+      endpoint = dockerEndpoint(t.url);
+    } catch (err) {
+      return [{ check: 'docker url', status: 'error', detail: (err as Error).message }];
+    }
+    if (endpoint.kind === 'tls') {
+      return [{ check: 'docker', status: 'ok', detail: `${endpoint.dockerHost} over TLS (client certificate)` }];
+    }
+    const pinned = t.host_key ?? (pipeline.id ? this.opts.pins.get(pipeline.id, endpoint.host, endpoint.port) : null);
+    try {
+      const keys = await (this.opts.keyscan ?? sshKeyScan)(endpoint.host, endpoint.port);
+      const chosen = chooseHostKey(endpoint.host, keys, pinned);
+      if (chosen.fresh && pipeline.id) {
+        this.opts.pins.pin(pipeline.id, endpoint.host, endpoint.port, chosen.fingerprint);
+        return [
+          { check: 'host key', status: 'ok', detail: `pinned ${chosen.fingerprint} of ${endpoint.host} (first use)` },
+        ];
+      }
+      return [{ check: 'host key', status: 'ok', detail: `${endpoint.host} offers the pinned ${chosen.fingerprint}` }];
+    } catch (err) {
+      return [{ check: 'host key', status: 'error', detail: err instanceof Error ? err.message : String(err) }];
+    }
+  }
+
+  async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
+    const t = settings(ctx.step);
+    const problems = this.validate(ctx.step, { id: ctx.run.pipeline_id, project_id: ctx.run.project_id, name: '' });
+    if (!t.url) problems.push('url is required');
+    if (problems.length) throw new Error(`docker: ${problems.join('; ')}`);
+    const endpoint = dockerEndpoint(t.url!);
+    const env: Record<string, string> = {};
+    if (endpoint.kind === 'tls') {
+      env[ENV.ca] = ctx.secret(t.ca_secret!).trim();
+      env[ENV.cert] = ctx.secret(t.cert_secret!).trim();
+      env[ENV.key] = ctx.secret(t.key_secret!).trim();
+    } else {
+      const runKey = `${ctx.run.id}|${endpoint.host.toLowerCase()}|${endpoint.port}`;
+      const pinned =
+        t.host_key ??
+        this.opts.pins.get(ctx.run.pipeline_id, endpoint.host, endpoint.port) ??
+        this.runPins.get(runKey) ??
+        null;
+      const keys = await (this.opts.keyscan ?? sshKeyScan)(endpoint.host, endpoint.port);
+      if (ctx.signal.aborted) throw new Error('aborted');
+      const chosen = chooseHostKey(endpoint.host, keys, pinned);
+      if (chosen.fresh) {
+        this.runPins.set(runKey, chosen.fingerprint);
+        this.opts.pins.pin(ctx.run.pipeline_id, endpoint.host, endpoint.port, chosen.fingerprint);
+        ctx.log(`vibem: pinned the host key of ${endpoint.host} on first use: ${chosen.fingerprint}\n`);
+      }
+      env[ENV.sshKey] = openSshPrivateKey(ctx.secret(t.key_secret!).trim());
+      env[ENV.knownHosts] = `${hostPattern(endpoint)} ${chosen.key}`;
+    }
+    // What earlier docker steps of this run replaced: the rollback's images.
+    const previous = this.previous.get(ctx.run.id) ?? new Map<string, string>();
+    for (const [name, image] of previous) env[`VIBEM_PREVIOUS_IMAGE_${containerEnvName(name)}`] = image;
+    if (previous.size) {
+      env.VIBEM_REPLACED_IMAGES = [...previous].map(([n, i]) => `${n}=${i}`).join(' ');
+    }
+    ctx.log(`vibem: docker engine ${endpoint.dockerHost}\n`);
+    const res = await this.opts.node.runOnNode(
+      ctx,
+      {},
+      { prelude: dockerPrelude(endpoint), epilogue: DOCKER_EPILOGUE, env, tools: true, what: 'docker' },
+    );
+    // Recorded whatever the exit: a failed deploy is when the rollback needs them.
+    const replaced = parseOutputsText(res.output ?? '').replaced_images ?? '';
+    for (const pair of replaced.split(' ').filter(Boolean)) {
+      const eq = pair.indexOf('=');
+      const name = pair.slice(0, eq);
+      if (eq > 0 && !previous.has(name)) previous.set(name, pair.slice(eq + 1));
+    }
+    if (previous.size) this.previous.set(ctx.run.id, previous);
+    if (replaced) ctx.log(`vibem: replaced ${replaced} (later docker steps of this run get VIBEM_PREVIOUS_IMAGE_*)\n`);
+    return res;
+  }
+
+  cleanup(runId: string): Promise<void> {
+    this.previous.delete(runId);
+    for (const key of [...this.runPins.keys()]) if (key.startsWith(`${runId}|`)) this.runPins.delete(key);
+    return Promise.resolve();
+  }
+}

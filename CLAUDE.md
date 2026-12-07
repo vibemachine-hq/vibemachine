@@ -78,7 +78,20 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   heavy (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run packages/master/test/gitlab.contract.test.ts`,
   nightly runbook VM-1149); `VIBEM_FIXTURES_RECORD=1` re-records.
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
-  `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts` against it and removes it.
+  `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts`, `packages/master/test/ssh-bridge.it.test.ts` and the pipeline ssh steps
+  (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it.
+- Pipeline docker steps (task VM-849): `VIBEM_IT_NODE=<node> scripts/docker-target-it.sh` (or
+  `VIBEM_IT_TEST_MACHINE=<id>`) needs a test machine (below): `docker:dind` (1 GiB) in it with TLS on 2376 and sshd on
+  2222, then `packages/master/test/pipeline-docker.it.test.ts` (deploy, failed deploy, rollback to the recorded image,
+  over TLS and SSH; a changed host key) runs the docker target's commands in the machine; dind is removed after it.
+- Pipeline portainer steps (task VM-850): `VIBEM_IT_NODE=<node> scripts/portainer-it.sh` (or `VIBEM_IT_TEST_MACHINE=<id>`)
+  starts Portainer CE 2.21.5 (512 MB) in a test machine with a throwaway admin and API token, then
+  `packages/master/test/pipeline-portainer.it.test.ts` (create + rollback removes it; update, failed update, rollback to
+  the previous stack file); Portainer is removed after it.
+- Pipeline kubernetes steps (task VM-851): `VIBEM_IT_NODE=<node> scripts/k8s-target-it.sh` (or `VIBEM_IT_TEST_MACHINE=<id>`)
+  downloads k3d/kubectl/helm into a test machine, starts a k3d cluster (one k3s server, 1200 MB) and runs
+  `packages/master/test/pipeline-kubernetes.it.test.ts` (manifests with a kubeconfig, Helm with a bearer token: deploy,
+  rollout wait, a rollout that never finishes, rollback); the cluster is deleted after it (~2 min of tests).
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd
   (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - Provisioning probe (tasks 420/503/504): `scripts/probe-it.sh` builds the probe for this arch and

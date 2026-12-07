@@ -45,7 +45,15 @@ describe('vibem pipeline (VM-987)', () => {
     const add = await vibem(['pipeline', 'add', '-p', 'shop', '-f', 'smoke.yaml'], { files: { 'smoke.yaml': YAML } });
     expect(add.code, add.err.join('\n')).toBe(0);
     expect(add.out[0]).toMatch(/^added \S+ {2}smoke {2}2 steps/);
-    const fromStdin = await vibem(['pipeline', 'add', '--global', '--name', 'nightly', '-f', '-'], { stdin: YAML });
+    // A global pipeline has no repos for a node step (VM-848): its build step is an http request here.
+    const globalYaml = YAML.replace(
+      'target: {node: {}}\n    run: make dist',
+      'target: {http: {url: "{{vars.SITE}}/build"}}',
+    );
+    expect(globalYaml).not.toContain('node');
+    const fromStdin = await vibem(['pipeline', 'add', '--global', '--name', 'nightly', '-f', '-'], {
+      stdin: globalYaml,
+    });
     expect(fromStdin.code, fromStdin.err.join('\n')).toBe(0);
 
     const ls = await vibem(['pipeline', 'ls']);

@@ -79,6 +79,10 @@ beforeEach(async () => {
     db,
     tokens,
     vault,
+    // No SSH server here (the dry-run's key exchange): the host is unreachable (VM-848).
+    pipelineSsh: {
+      keyscan: (host, port) => Promise.reject(new Error(`ssh-keyscan ${host}:${port} found no host keys`)),
+    },
   });
   await app.ready();
 });
@@ -284,7 +288,12 @@ describe('pipelines API (VM-987)', () => {
       { check: 'node', status: 'error', detail: 'no connected node fits (a ready node with deploy target web)' },
     ]);
     expect(steps[1]!.summary).toBe('ssh deploy@192.0.2.10: ./update.sh');
-    expect(steps[1]!.checks[0]).toMatchObject({ check: 'host key', status: 'warn' });
+    // The ssh target's key exchange (VM-848): the host is unreachable, so nothing is pinned.
+    expect(steps[1]!.checks[0]).toEqual({
+      check: 'host key',
+      status: 'error',
+      detail: 'ssh-keyscan 192.0.2.10:22 found no host keys',
+    });
     expect(steps[1]!.env).toContain('DEPLOY_KEY');
     expect(JSON.stringify(plan.body)).not.toContain('not-a-real-key');
     expect(steps[2]!.summary).toContain('GET {{vars.APP_URL}}/health');

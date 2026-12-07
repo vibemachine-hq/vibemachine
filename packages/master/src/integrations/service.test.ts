@@ -128,6 +128,27 @@ describe('integration health (VM-817)', () => {
     expect(openItems()).toHaveLength(0);
   });
 
+  it('forStep gives pipeline targets provider, url, token name and enabled, honouring allowed_projects (VM-850)', () => {
+    const shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const open = add('hub');
+    const secret = service.rowOf(open.id).auth.secret;
+    expect(secret).toMatch(/^INTEGRATION_/);
+    expect(service.forStep('hub', shop.id)).toEqual({
+      provider: 'fakehub',
+      url: 'https://hub.example.com',
+      secret,
+      extra: {},
+      enabled: true,
+    });
+    expect(service.forStep(open.id, null)).toMatchObject({ provider: 'fakehub' });
+    service.patch('hub', { allowed_projects: ['shop'] }, undefined, 'owner');
+    expect(service.forStep('hub', shop.id)).toMatchObject({ provider: 'fakehub' });
+    expect(service.forStep('hub', other.id)).toBeUndefined();
+    expect(service.forStep('hub', null)).toBeUndefined();
+    expect(service.forStep('nope', shop.id)).toBeUndefined();
+  });
+
   it('nextHealth keeps `since` while the state holds', () => {
     const start = { state: 'unknown' as const, error: null, checked_at: null, since: null, failures: 0 };
     const ok = nextHealth(start, { ok: true }, 't1');

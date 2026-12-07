@@ -233,6 +233,12 @@ import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './p
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
 import type { PipelineTargets } from './pipelines/targets.js';
+import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
+import { PortainerTarget } from './pipelines/targets/portainer.js';
+import { DockerTarget } from './pipelines/targets/docker.js';
+import { HttpTarget } from './pipelines/targets/http.js';
+import { NodeTarget } from './pipelines/targets/node.js';
+import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
@@ -479,8 +485,10 @@ export interface AppDeps {
   remoteInfo?: typeof gitRemoteInfo;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
-  /** Runners of pipeline step targets (VM-988; the real ones come with VM-848 and later); fakes in tests. */
+  /** Runners of pipeline step targets (VM-988); absent = the real node, ssh and http targets (VM-848); fakes in tests. */
   pipelineTargets?: PipelineTargets;
+  /** The real ssh target's key scan and `ssh` binary (VM-848): fakes in tests that have no SSH server. */
+  pipelineSsh?: Pick<SshTargetOptions, 'keyscan' | 'sshBin'>;
   /** Shorter timeout minutes, retry waits and abort grace for pipeline tests. */
   pipelineTiming?: {
     minuteMs?: number;
@@ -583,6 +591,7 @@ export async function buildApp({
   pushTransport,
   pipelineTargets,
   pipelineTiming,
+  pipelineSsh,
   telegramApi,
   ntfyTransport,
   nodeTls,
@@ -3910,8 +3919,11 @@ export async function buildApp({
         });
         registerScheduleRoutes(api, { repos: db.repos }, schedules);
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
+        // Step targets (VM-848): node (script.run on a node), ssh and http from the master; tests pass fakes.
+        let stepTargets: PipelineTargets = {};
         const pipelines = new PipelineService({
           repos: db.repos,
+          targets: () => stepTargets,
           now,
           timeZone: () =>
             ownerTimeZone(
@@ -3931,12 +3943,49 @@ export async function buildApp({
               }
             : {}),
         });
+        const hostKeyPins = {
+          get: (id: string, host: string, port: number) => pipelines.hostKeyPin(id, host, port),
+          pin: (id: string, host: string, port: number, fingerprint: string) =>
+            pipelines.pinHostKey(id, host, port, fingerprint),
+        };
+        // node, docker, portainer and kubernetes steps run on nodes (script.run) through the node target (VM-849/850/851).
+        const nodeTargets = (scripts: AutomationScripts): PipelineTargets => {
+          const node = new NodeTarget({ scripts });
+          return {
+            node,
+            docker: new DockerTarget({
+              node,
+              pins: hostKeyPins,
+              ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+            }),
+            ...(integrationService
+              ? {
+                  portainer: new PortainerTarget({
+                    node,
+                    integration: (ref, projectId) => integrationService.forStep(ref, projectId),
+                  }),
+                  kubernetes: new KubernetesTarget({
+                    node,
+                    integration: (ref, projectId) => integrationService.forStep(ref, projectId),
+                  }),
+                }
+              : {}),
+          };
+        };
+        stepTargets = pipelineTargets ?? {
+          ssh: new SshTarget({
+            ...pipelineSsh,
+            pins: hostKeyPins,
+          }),
+          http: new HttpTarget(),
+          ...(automationScripts ? nodeTargets(automationScripts) : {}),
+        };
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({
               repos: db.repos,
               pipelines,
               jobs: pipelineJobs,
-              targets: pipelineTargets ?? {},
+              targets: stepTargets,
               ...(secretVault ? { secrets: secretVault } : {}),
               redact: (text) => redactor.redactString(text),
               ...(bus ? { events: bus } : {}),

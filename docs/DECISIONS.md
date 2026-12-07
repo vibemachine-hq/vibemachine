@@ -3823,3 +3823,43 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   meant to verify (seen as flaky scenario tests under load). Now no test session starts while merges of the project's
   ended runs are in flight, in every mode; the scheduler status already said "test waits: merges of ended runs are in
   flight".
+- **2026-12-07 — Pipeline step targets: own checkout per node step, pins written into the pipeline, via_node later
+  (task VM-848).** (1) A node step is one `script.run` with its own checkout; later node steps of the run check out
+  the commits the first one got, so build and deploy see the same code. Files are not shared between steps yet, and
+  a cancel stops only the wait (the node ends the container at the step's timeout): both need node protocol (a kept
+  workspace, `script.stop`) and are VM-1152. (2) A node step's container gets only the step's env, none of the
+  project's other vault secrets (an isolated script session), so a pipeline secret list is the whole exposure.
+  (3) An SSH first-use pin (also by the dry-run) is written into every ssh step of the pipeline to that host and port
+  as a new version, so the owner sees it in the history and a revert unpins it. The run itself uses the pin at once.
+  (4) SSH and HTTP run from the master only: `via_node` and SSH-host integrations are refused at save until VM-1151
+  instead of being silently ignored. (5) Global pipelines cannot have node steps (no project repos to check out).
+- **2026-12-07 — Pipeline docker steps run on a node against the remote engine; rollback images kept per run (task
+  VM-849).** (1) A docker step is a node step (fresh checkout, so compose files are there) with the project's tools
+  mounted and `DOCKER_HOST` at the remote engine, not Engine API calls from the master: the master never runs step
+  commands, and compose needs the CLI. Mounting the tools without a deploy target needs node protocol 40
+  (`script.run.tools`). (2) Plain `tcp://` without TLS is refused; `ssh://` uses the ssh target's pins (one pin per
+  host and port per pipeline). (3) The images a docker step replaced are kept by the target for the rest of the run
+  and handed to later docker steps as `VIBEM_PREVIOUS_IMAGE_<NAME>`, because the executor drops the outputs of a
+  failed step, and a failed deploy is exactly when the rollback needs them. The first image a container had in the
+  run wins, so a retry or the rollback itself does not overwrite it. (4) The acceptance test runs against
+  docker-in-docker inside the run's test machine (the only place a run gets a privileged container); the test
+  machine is not reachable from the run's network, so the test executes the target's commands there
+  (`scripts/docker-target-it.sh`).
+- **2026-12-07 — Pipeline portainer steps call Portainer from a node; the rollback version is kept per run (task
+  VM-850).** (1) A portainer step runs on a node like a docker step (curl and jq in the run image), not from the
+  master: the compose file comes from the step's checkout and the master never runs step commands. The token reaches
+  curl through a header file. (2) The version a run replaced (the stack file before the first update, or "created")
+  is kept by the target, like the docker images, because the executor drops a failed step's outputs and a stack file
+  may be larger than an output. A rollback step of the same stack redeploys that file or removes the created stack.
+  (3) Updates keep the stack's env and prune removed services. (4) The acceptance test runs Portainer CE in the run's
+  test machine (`scripts/portainer-it.sh`), for the same reason as the docker IT.
+- **2026-12-07 — Pipeline kubernetes steps run kubectl/helm on a node; rollback by recorded revisions (task VM-851).**
+  (1) Like docker and portainer steps, on a node with the project's tools: the manifests and charts are in the
+  checkout, and the master runs no step commands. (2) The credential is a kubeconfig or a bearer token with the CA as
+  `auth.extra.ca` (no insecure TLS option). (3) Rollback restores the revisions recorded before the run's first change
+  (`rollout undo --to-revision`, `helm rollback <rev>`) instead of "one back", so a failed retry or several deploys in
+  one run still return to the state before the run. Objects the run created are deleted or uninstalled. Only
+  workloads are restored for manifests: ConfigMaps and Services have no revisions. (4) The rollout wait uses the
+  step's timeout less a 20 s margin, so the step reports a clear rollout timeout before the node kills it. (5) The
+  acceptance test runs k3d (k3s in Docker) in the run's test machine (`scripts/k8s-target-it.sh`). Its token scenario
+  uses a static API-server token: a service-account JWT read through `vibem test-machine exec` comes back redacted.
