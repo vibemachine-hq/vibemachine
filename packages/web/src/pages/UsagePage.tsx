@@ -29,10 +29,24 @@ import { EfficiencySection } from './usage/EfficiencySection.js';
 import { NodesSection } from './usage/NodesSection.js';
 import { SpendSection } from './usage/SpendSection.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
+import { CsvButton, csvName, type CsvCell } from '../ui/csv.js';
+import {
+  Delta,
+  PERIOD_LABEL,
+  USAGE_PERIODS,
+  dayKey,
+  historyQuery,
+  periodOf,
+  periodSlug,
+  previousLabel,
+  previousOf,
+  windowQuery,
+  type UsagePeriod,
+  type UsageWindow,
+} from './usage/period.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
-const RANGE_LABEL: Record<UsageRange, string> = { '24h': '24 hours', '7d': '7 days', '30d': '30 days' };
 const RANGE_MS: Record<UsageRange, number> = { '24h': 86_400_000, '7d': 7 * 86_400_000, '30d': 30 * 86_400_000 };
 
 export const USAGE_BREAKDOWNS = ['project', 'model', 'account', 'task'] as const;
@@ -177,40 +191,71 @@ function bucketLabel(at: number, by: UsageReport['by']): string {
 
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-function useUsageReport(range: UsageRange, project: string | null, byAccount: boolean) {
+/**
+ * Start of the chart's window: presets aligned to whole buckets ({@link rangeStart}), today and custom periods from
+ * their first day.
+ */
+export function chartStart(period: Pick<UsagePeriod, 'key' | 'since'>, now = Date.now()): string {
+  return period.key === '24h' || period.key === '7d' || period.key === '30d'
+    ? rangeStart(period.key, now)
+    : period.since;
+}
+
+/** The chart's window and the one of the same length before it (for its total's delta). */
+export function chartWindows(period: UsagePeriod, now = Date.now()): { cur: UsageWindow; prev: UsageWindow } {
+  const since = chartStart(period, now);
+  const start = Date.parse(since);
+  const end = period.until ? Date.parse(period.until) : Math.floor(now / 60_000) * 60_000;
+  return {
+    cur: { since, until: period.until },
+    prev: { since: new Date(start - (end - start)).toISOString(), until: since },
+  };
+}
+
+function useUsageReport(
+  win: UsageWindow,
+  by: UsagePeriod['by'],
+  project: string | null,
+  byAccount: boolean,
+  enabled = true,
+) {
   return useQuery({
-    queryKey: ['usage', 'page', range, project, byAccount],
+    queryKey: ['usage', 'page', win.since, win.until, by, project, byAccount],
     queryFn: async () =>
       (await api.ops.getUsage({
         query: {
-          since: rangeStart(range, Date.now()),
-          by: range === '24h' ? 'hour' : 'day',
+          ...windowQuery(win),
+          by,
           ...(project ? { project } : {}),
           ...(byAccount ? { group: 'account' } : {}),
         } as never,
       })) as UsageReport,
-    refetchInterval: 60_000,
+    refetchInterval: win.until ? false : 60_000,
+    enabled,
   });
 }
 
-function useStats(breakdown: UsageBreakdown, since: string, project: string | null) {
+function useStats(breakdown: UsageBreakdown, win: UsageWindow, project: string | null) {
   return useQuery({
-    queryKey: ['runs', 'stats', 'usage-page', breakdown, since, project],
+    queryKey: ['runs', 'stats', 'usage-page', breakdown, win.since, win.until, project],
     queryFn: async () =>
       (await api.ops.getRunStats({
-        query: { group_by: GROUP_BY[breakdown], since, ...(project ? { project } : {}) } as never,
+        query: { group_by: GROUP_BY[breakdown], ...windowQuery(win), ...(project ? { project } : {}) } as never,
       })) as RunStats,
-    refetchInterval: 60_000,
+    refetchInterval: win.until ? false : 60_000,
   });
 }
 
-function useRecentRuns(since: string, project: string | null) {
+function useRecentRuns(win: UsageWindow, project: string | null) {
   return useQuery({
-    queryKey: ['runs', 'usage-page', since, project],
+    queryKey: ['runs', 'usage-page', win.since, win.until, project],
     queryFn: async () =>
-      (await api.ops.listRuns({ query: { since, limit: 200, ...(project ? { project } : {}) } as never }))
-        .items as Run[],
-    refetchInterval: 60_000,
+      (
+        await api.ops.listRuns({
+          query: { ...windowQuery(win), limit: 200, ...(project ? { project } : {}) } as never,
+        })
+      ).items as Run[],
+    refetchInterval: win.until ? false : 60_000,
   });
 }
 
@@ -242,37 +287,74 @@ const ROWS = 15;
 
 export function UsagePage() {
   const [params, setParams] = useSearchParams();
-  const range = (USAGE_RANGES as readonly string[]).includes(params.get('range') ?? '')
-    ? (params.get('range') as UsageRange)
-    : '7d';
+  // One period for the whole page and the one of the same length before it (VM-1012).
+  const period = periodOf(params);
+  const prev = previousOf(period);
+  const vs = previousLabel(period);
   const breakdown = (USAGE_BREAKDOWNS as readonly string[]).includes(params.get('by') ?? '')
     ? (params.get('by') as UsageBreakdown)
     : 'project';
   const metric: Metric = params.get('metric') === 'tokens' ? 'tokens' : 'cost';
   const project = params.get('project');
   const split = params.get('split') === 'account';
-  const set = (k: string, v: string | null) => {
+  const set = (k: string, v: string | null, more: Record<string, string | null> = {}) => {
     const next = new URLSearchParams(params);
-    if (v === null) next.delete(k);
-    else next.set(k, v);
+    for (const [key, val] of Object.entries({ [k]: v, ...more })) {
+      if (val === null) next.delete(key);
+      else next.set(key, val);
+    }
     setParams(next, { replace: true });
   };
-  // One `since` per range and minute, so the queries share it and keys stay stable between renders.
-  const since = sinceFor(range);
   const projects = useProjects().data ?? [];
-  const totals = useStats('project', since, project);
+  const totals = useStats('project', period, project);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;
-  const report = useUsageReport(range, project, split);
+  const prevTotals = useStats('project', prev, project);
+  const prevSum = prevTotals.data ? sumGroups(prevTotals.data.groups) : null;
+  const chart = chartWindows(period);
+  const report = useUsageReport(chart.cur, period.by, project, split);
+  const prevReport = useUsageReport(chart.prev, period.by, project, false);
+  const avg = (g: typeof sum) => (g && g.timed ? g.duration_ms / g.timed : null);
+  const slug = periodSlug(period);
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto ${SCROLL_FADE}`} aria-label="Range">
-          {USAGE_RANGES.map((r) => (
-            <Chip key={r} active={range === r} onClick={() => set('range', r === '7d' ? null : r)}>
-              {RANGE_LABEL[r]}
+        <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto ${SCROLL_FADE}`} aria-label="Period">
+          {USAGE_PERIODS.map((r) => (
+            <Chip
+              key={r}
+              active={period.key === r}
+              onClick={() =>
+                r === 'custom'
+                  ? set('range', 'custom', { from: period.from, to: period.to })
+                  : set('range', r === '7d' ? null : r, { from: null, to: null })
+              }
+            >
+              {PERIOD_LABEL[r]}
             </Chip>
           ))}
         </div>
+        {period.key === 'custom' ? (
+          <div className="flex min-w-0 items-center gap-1.5 text-[12px] text-tx2">
+            <input
+              type="date"
+              aria-label="From"
+              value={period.from}
+              max={period.to}
+              onChange={(e) => e.target.value && set('from', e.target.value)}
+              className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] text-tx max-md:h-11"
+            />
+            <span aria-hidden="true">–</span>
+            <input
+              type="date"
+              aria-label="To"
+              value={period.to}
+              min={period.from}
+              max={dayKey(Date.now())}
+              onChange={(e) => e.target.value && set('to', e.target.value)}
+              className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 font-mono text-[12px] text-tx max-md:h-11"
+            />
+          </div>
+        ) : null}
         <select
           aria-label="Project"
           value={project ?? ''}
@@ -287,16 +369,28 @@ export function UsagePage() {
           ))}
         </select>
       </div>
+      <p className="-mt-1 text-[12px] text-tx3" data-testid="usage-period">
+        {`${period.key === 'today' ? 'Today' : period.key === 'custom' ? period.label : `Last ${period.label}`} · changes compared with ${vs}`}
+      </p>
       {totals.error ? <Note tone="red">{errorMessage(totals.error)}</Note> : null}
-      <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
+      <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2" data-testid="usage-kpis">
         <Kpi
           label="Cost"
           value={sum ? usd(sum.cost_usd) : '…'}
+          delta={<Delta cur={sum?.cost_usd} prev={prevSum?.cost_usd} format={usd} good="down" vs={vs} />}
           sub={report.data?.totals.unpriced ? `excl. ${report.data.totals.unpriced} unpriced` : 'priced usage'}
         />
         <Kpi
           label="Tokens"
           value={sum ? tokens(totalTokens(sum)) : '…'}
+          delta={
+            <Delta
+              cur={sum ? totalTokens(sum) : null}
+              prev={prevSum ? totalTokens(prevSum) : null}
+              format={tokens}
+              vs={vs}
+            />
+          }
           sub={
             sum ? (
               <span title={tokenParts(sum).join(' · ')}>
@@ -315,6 +409,7 @@ export function UsagePage() {
         <Kpi
           label="Runs"
           value={sum ? sum.runs : '…'}
+          delta={<Delta cur={sum?.runs} prev={prevSum?.runs} format={String} vs={vs} />}
           sub={
             sum ? (
               <span title="Ended dev, test, merge and research runs; chat and controller sessions are not counted">
@@ -334,7 +429,12 @@ export function UsagePage() {
         />
         <Kpi
           label="Average run"
-          value={sum ? shortDuration(sum.timed ? sum.duration_ms / sum.timed : null) : '…'}
+          value={sum ? shortDuration(avg(sum)) : '…'}
+          delta={
+            sum && prevSum && avg(sum) !== null && avg(prevSum) !== null ? (
+              <Delta cur={avg(sum)} prev={avg(prevSum)} format={shortDuration} vs={vs} />
+            ) : null
+          }
           sub={
             sum ? (
               <span title="Ended runs and sessions with a start and an end time">
@@ -346,31 +446,36 @@ export function UsagePage() {
       </div>
       <UsageChart
         report={report.data}
+        prevReport={prevReport.data}
         error={report.error}
         metric={metric}
         onMetric={(m) => set('metric', m === 'cost' ? null : m)}
         split={split}
         onSplit={(on) => set('split', on ? 'account' : null)}
-        range={range}
+        period={period}
+        vs={vs}
       />
       {/* Per account: limit windows, plan, capacity, forecast and their history (VM-1008). */}
-      <AccountsSection range={range} />
+      <AccountsSection query={historyQuery(period)} slug={slug} />
       {/* Per node: CPU, memory used vs reserved by runs, disk and runs, with the runs behind a bucket (VM-1011). */}
-      <NodesSection range={range} />
+      <NodesSection query={historyQuery(period)} slug={slug} />
       {/* Side by side on wide screens: a full 1240 px row left ~750 px between a name and its numbers (VM-433). */}
       <div className="grid min-w-0 items-start gap-3 min-[1600px]:grid-cols-2">
         <Breakdown
           breakdown={breakdown}
           onBreakdown={(b) => set('by', b === 'project' ? null : b)}
-          since={since}
+          win={period}
+          prev={prev}
+          vs={vs}
+          slug={slug}
           project={project}
         />
-        <TopRuns since={since} project={project} />
+        <TopRuns win={period} slug={slug} project={project} />
       </div>
       {/* Where the money goes: work vs sessions, by project/mode/lane/milestone, top tasks and runs (VM-1009). */}
-      <SpendSection since={since} project={project} />
+      <SpendSection win={period} prev={prev} vs={vs} slug={slug} project={project} />
       {/* Cache share and savings, wasted spend, cost per finished task and throughput (VM-1010). */}
-      <EfficiencySection since={since} project={project} />
+      <EfficiencySection win={period} prev={prev} vs={vs} slug={slug} project={project} />
     </div>
   );
 }
@@ -381,22 +486,46 @@ export function sinceFor(range: UsageRange, now = Date.now()): string {
   return new Date(minute - RANGE_MS[range]).toISOString();
 }
 
+/** The chart's buckets as CSV rows: time, cost, tokens, unpriced and — split — cost and tokens per account. */
+export function chartCsv(
+  buckets: readonly UsageBucket[],
+  series: readonly { key: string; label: string }[],
+): CsvCell[][] {
+  const header: CsvCell[] = ['bucket_start', 'cost_usd', 'tokens', 'unpriced'];
+  for (const s of series) header.push(`${s.label} cost_usd`, `${s.label} tokens`);
+  return [
+    header,
+    ...buckets.map((b) => {
+      const row: CsvCell[] = [new Date(b.at).toISOString(), round6(b.cost), b.tokens, b.unpriced];
+      for (const s of series) row.push(round6(b.byAccount[s.key]?.cost ?? 0), b.byAccount[s.key]?.tokens ?? 0);
+      return row;
+    }),
+  ];
+}
+
+/** Costs in CSV without float noise. */
+export const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
 function UsageChart({
   report,
+  prevReport,
   error,
   metric,
   onMetric,
   split,
   onSplit,
-  range,
+  period,
+  vs,
 }: {
   report: UsageReport | undefined;
+  prevReport: UsageReport | undefined;
   error: unknown;
   metric: Metric;
   onMetric: (m: Metric) => void;
   split: boolean;
   onSplit: (on: boolean) => void;
-  range: UsageRange;
+  period: UsagePeriod;
+  vs: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const accounts = useAccounts().data ?? [];
@@ -416,15 +545,21 @@ function UsageChart({
   const fmt = (n: number) => (metric === 'cost' ? usd(n) : tokens(n));
   const max = Math.max(0, ...buckets.map(value));
   const total = buckets.reduce((s, b) => s + value(b), 0);
+  const prevTotal = prevReport
+    ? metric === 'cost'
+      ? prevReport.totals.cost_usd
+      : totalTokens(prevReport.totals)
+    : null;
   const shown = hover !== null ? buckets.find((b) => b.at === hover) : undefined;
   const by = report?.by ?? 'hour';
   const unit = by === 'day' ? 'day' : 'hour';
   return (
     <Card>
       <CardHeader
-        title={`${metric === 'cost' ? 'Cost' : 'Tokens'} per ${unit} · ${RANGE_LABEL[range]}`}
+        title={`${metric === 'cost' ? 'Cost' : 'Tokens'} per ${unit} · ${period.label}`}
+        wrap
         right={
-          <span className="flex items-center gap-1.5">
+          <span className="flex flex-wrap items-center gap-1.5">
             <Chip active={metric === 'cost'} onClick={() => onMetric('cost')}>
               Cost
             </Chip>
@@ -435,6 +570,11 @@ function UsageChart({
             <Chip active={split} onClick={() => onSplit(!split)}>
               By account
             </Chip>
+            <CsvButton
+              what={`${metric === 'cost' ? 'cost' : 'tokens'} per ${unit}`}
+              name={csvName('usage', 'chart', 'per', unit, periodSlug(period))}
+              rows={report ? () => chartCsv(buckets, series) : null}
+            />
           </span>
         }
       />
@@ -463,8 +603,17 @@ function UsageChart({
                   : ''}
               </span>
             ) : (
-              <span className="truncate">
-                total <span className="text-tx">{fmt(total)}</span>
+              <span className="flex min-w-0 items-baseline gap-2 truncate">
+                <span>
+                  total <span className="text-tx">{fmt(total)}</span>
+                </span>
+                <Delta
+                  cur={total}
+                  prev={prevTotal}
+                  format={fmt}
+                  good={metric === 'cost' ? 'down' : undefined}
+                  vs={vs}
+                />
               </span>
             )}
             <span className="shrink-0 text-tx3">max {fmt(max)}</span>
@@ -472,7 +621,7 @@ function UsageChart({
           <div
             className="flex h-[160px] items-end gap-[2px] border-b border-bd"
             role="img"
-            aria-label={`${metric === 'cost' ? 'Cost' : 'Tokens'} per ${unit}, last ${RANGE_LABEL[range]}: ${fmt(total)} in total, at most ${fmt(max)} per ${unit}`}
+            aria-label={`${metric === 'cost' ? 'Cost' : 'Tokens'} per ${unit}, ${period.label}: ${fmt(total)} in total, at most ${fmt(max)} per ${unit}`}
             onMouseLeave={() => setHover(null)}
           >
             {buckets.map((b) => (
@@ -547,15 +696,26 @@ const NUM = 'text-right font-mono tabular-nums';
 function Breakdown({
   breakdown,
   onBreakdown,
-  since,
+  win,
+  prev,
+  vs,
+  slug,
   project,
 }: {
   breakdown: UsageBreakdown;
   onBreakdown: (b: UsageBreakdown) => void;
-  since: string;
+  win: UsageWindow;
+  prev: UsageWindow;
+  vs: string;
+  slug: string;
   project: string | null;
 }) {
-  const stats = useStats(breakdown, since, project);
+  const stats = useStats(breakdown, win, project);
+  const prevStats = useStats(breakdown, prev, project);
+  // The previous period's cost per group (VM-1012); a group it lacks cost nothing then.
+  const prevCost = prevStats.data
+    ? new Map(prevStats.data.groups.map((g) => [JSON.stringify(g.key), g.cost_usd]))
+    : null;
   const projectMap = useProjectMap();
   const accounts = useAccounts().data ?? [];
   const groups = [...(stats.data?.groups ?? [])].sort((a, b) => b.cost_usd - a.cost_usd || b.runs - a.runs);
@@ -607,9 +767,46 @@ function Breakdown({
       <CardHeader
         title="Breakdown"
         right={
-          <span className="text-tx3">
-            {stats.data ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''}
-          </span>
+          <>
+            <span className="text-tx3">
+              {stats.data ? `${groups.length} ${groups.length === 1 ? 'group' : 'groups'}` : ''}
+            </span>
+            <CsvButton
+              what={`the breakdown by ${breakdown}`}
+              name={csvName('usage', 'breakdown', breakdown, slug)}
+              rows={
+                stats.data
+                  ? () => [
+                      [
+                        BREAKDOWN_LABEL[breakdown].slice(0, -1).toLowerCase(),
+                        'id',
+                        'runs',
+                        'succeeded',
+                        'failed',
+                        'tokens',
+                        'cost_usd',
+                        'previous_cost_usd',
+                        'avg_duration_s',
+                      ],
+                      ...groups.map((g) => {
+                        const n = name(g);
+                        return [
+                          n.key ? `${n.key} ${n.text}` : n.text,
+                          Object.values(g.key).filter(Boolean).join('/'),
+                          g.runs,
+                          g.succeeded,
+                          g.failed,
+                          totalTokens(g),
+                          round6(g.cost_usd),
+                          prevCost ? round6(prevCost.get(JSON.stringify(g.key)) ?? 0) : null,
+                          g.timed ? Math.round(g.duration_ms / g.timed / 1000) : null,
+                        ];
+                      }),
+                    ]
+                  : null
+              }
+            />
+          </>
         }
       />
       <div className={`flex min-w-0 items-center gap-1.5 overflow-x-auto px-4 pt-3 ${SCROLL_FADE}`}>
@@ -635,6 +832,9 @@ function Breakdown({
                 <th className={`${TH} w-[84px] text-right max-md:hidden`}>Succeeded</th>
                 <th className={`${TH} w-[84px] text-right max-md:hidden`}>Tokens</th>
                 <th className={`${TH} w-[84px] text-right`}>Cost</th>
+                <th className={`${TH} w-[72px] text-right`} title={`Cost vs ${vs}`}>
+                  Change
+                </th>
                 <th className={`${TH} w-[92px] text-right max-md:hidden`}>Avg time</th>
               </tr>
             </thead>
@@ -664,6 +864,15 @@ function Breakdown({
                     <td className={`${TD} ${NUM} max-md:hidden`}>{successRate(g)}</td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(totalTokens(g))}</td>
                     <td className={`${TD} ${NUM}`}>{usd(g.cost_usd)}</td>
+                    <td className={`${TD} ${NUM}`}>
+                      <Delta
+                        cur={g.cost_usd}
+                        prev={prevCost ? (prevCost.get(JSON.stringify(g.key)) ?? 0) : null}
+                        format={usd}
+                        good="down"
+                        vs={vs}
+                      />
+                    </td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>
                       {shortDuration(g.timed ? g.duration_ms / g.timed : null)}
                     </td>
@@ -689,8 +898,8 @@ function runDuration(r: Pick<Run, 'started_at' | 'ended_at'>): number | null {
 }
 
 /** The most expensive runs of the range (of its newest 200). */
-function TopRuns({ since, project }: { since: string; project: string | null }) {
-  const runs = useRecentRuns(since, project);
+function TopRuns({ win, slug, project }: { win: UsageWindow; slug: string; project: string | null }) {
+  const runs = useRecentRuns(win, project);
   const projectMap = useProjectMap();
   const top = [...(runs.data ?? [])]
     .filter((r) => r.usage.cost_usd > 0 || totalTokens(r.usage) > 0)
@@ -700,7 +909,36 @@ function TopRuns({ since, project }: { since: string; project: string | null }) 
     <Card>
       <CardHeader
         title="Most expensive runs"
-        right={runs.data && runs.data.length >= 200 ? <span className="text-tx3">of the newest 200</span> : null}
+        right={
+          <>
+            {runs.data && runs.data.length >= 200 ? <span className="text-tx3">of the newest 200</span> : null}
+            <CsvButton
+              what="the most expensive runs"
+              name={csvName('usage', 'most-expensive-runs', slug)}
+              rows={
+                runs.data
+                  ? () => [
+                      ['run_id', 'project', 'mode', 'model', 'status', 'duration_s', 'tokens', 'cost_usd'],
+                      ...top.map((r) => {
+                        const p = projectMap.get(r.project_id);
+                        const d = runDuration(r);
+                        return [
+                          r.id,
+                          p ? (p.internal ? 'Global controller' : p.name) : r.project_id,
+                          r.mode,
+                          r.model,
+                          r.status,
+                          d === null ? null : Math.round(d / 1000),
+                          totalTokens(r.usage),
+                          round6(r.usage.cost_usd),
+                        ];
+                      }),
+                    ]
+                  : null
+              }
+            />
+          </>
+        }
       />
       {runs.error ? (
         <Note tone="red">{errorMessage(runs.error)}</Note>

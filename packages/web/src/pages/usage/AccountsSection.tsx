@@ -8,7 +8,7 @@ import { useQuery } from '@tanstack/react-query';
 import {
   planLabel,
   type AccountUsage,
-  type AccountUsageRange,
+  type AccountUsageQuery,
   type AccountUsageReport,
   type AccountUsageSample,
   type AccountUsageWindow,
@@ -17,9 +17,22 @@ import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { AccountDot } from '../../ui/accountColors.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { capacityLabel, resetLabel } from '../AccountsPage.js';
 
-export const accountUsageKey = (range: AccountUsageRange) => ['usage', 'accounts', range] as const;
+export const accountUsageKey = (q: AccountUsageQuery) =>
+  ['usage', 'accounts', q.range ?? null, q.since ?? null, q.until ?? null] as const;
+
+/** The history as CSV rows (VM-1012): one per account and bucket, use in percent. */
+export function accountsCsv(r: Pick<AccountUsageReport, 'accounts'>): CsvCell[][] {
+  const pctOf = (v: number | null) => (v === null ? null : Math.round(v * 1000) / 10);
+  return [
+    ['account', 'provider', 'plan', 'bucket_start', 'five_hour_pct', 'weekly_pct', 'limited_min'],
+    ...r.accounts.flatMap((a) =>
+      a.history.map((h) => [a.name, a.provider, a.plan, h.at, pctOf(h.five_hour), pctOf(h.weekly), h.limited_min]),
+    ),
+  ];
+}
 
 const WINDOW_LABEL: Record<AccountUsageWindow['key'], string> = { five_hour: '5 h window', weekly: 'Weekly window' };
 /** Series colours (validated pair: blue and the accent; the weekly line is also dashed). */
@@ -288,18 +301,27 @@ function AccountBlock({ a, stepS, now }: { a: AccountUsage; stepS: number; now: 
   );
 }
 
-export function AccountsSection({ range }: { range: AccountUsageRange }) {
+export function AccountsSection({ query, slug = '' }: { query: AccountUsageQuery; slug?: string }) {
   const q = useQuery({
-    queryKey: accountUsageKey(range),
-    queryFn: () => api.ops.getAccountUsage({ query: { range } }) as Promise<AccountUsageReport>,
-    refetchInterval: 60_000,
+    queryKey: accountUsageKey(query),
+    queryFn: () => api.ops.getAccountUsage({ query }) as Promise<AccountUsageReport>,
+    refetchInterval: query.until ? false : 60_000,
   });
   const now = Date.now();
   return (
     <Card>
       <CardHeader
         title="Accounts"
-        right={<span className="text-tx3">limit windows as the provider reports them</span>}
+        right={
+          <>
+            <span className="text-tx3 max-md:hidden">limit windows as the provider reports them</span>
+            <CsvButton
+              what="the account history"
+              name={csvName('usage', 'accounts', slug)}
+              rows={q.data ? () => accountsCsv(q.data) : null}
+            />
+          </>
+        }
         wrap
       />
       {q.error ? (

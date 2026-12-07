@@ -342,7 +342,12 @@ export type AccountUsageRange = (typeof ACCOUNT_USAGE_RANGES)[number];
 
 export const AccountUsageQuery = named(
   'AccountUsageQuery',
-  z.object({ range: z.enum(ACCOUNT_USAGE_RANGES).default('7d') }),
+  z.object({
+    range: z.enum(ACCOUNT_USAGE_RANGES).default('7d'),
+    /** A custom period instead of the range (VM-1012); `until` defaults to now. */
+    since: z.iso.datetime().optional(),
+    until: z.iso.datetime().optional(),
+  }),
 );
 export type AccountUsageQuery = z.input<typeof AccountUsageQuery>;
 
@@ -404,9 +409,11 @@ export type AccountUsage = z.infer<typeof AccountUsage>;
 export const AccountUsageReport = named(
   'AccountUsageReport',
   z.object({
-    range: z.enum(ACCOUNT_USAGE_RANGES),
+    /** `custom` = a `since`/`until` period (VM-1012). */
+    range: z.enum([...ACCOUNT_USAGE_RANGES, 'custom']),
     since: Timestamp,
-    /** History bucket length (s): 15 min for 24 h, 1 h for 7 d, 4 h for 30 d. */
+    until: Timestamp,
+    /** History bucket length (s): 15 min up to 2 days, 1 h up to 10, 4 h up to 45, else 1 day. */
     step_s: z.int(),
     accounts: z.array(AccountUsage),
   }),

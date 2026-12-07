@@ -8,7 +8,7 @@ import {
   type RunStatus,
   type Usage,
 } from '@vibem/shared';
-import { and, desc, eq, gte, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -56,6 +56,8 @@ export interface RunListFilter {
   mode?: RunMode;
   /** Created at or after this timestamp. */
   since?: string;
+  /** Created before this timestamp (VM-1012). */
+  until?: string;
   limit?: number;
 }
 
@@ -119,6 +121,7 @@ export function runRepository({ db, newId, now }: RepoContext) {
             filter.status ? eq(runs.status, filter.status) : undefined,
             filter.mode ? eq(runs.mode, filter.mode) : undefined,
             filter.since ? gte(runs.created_at, filter.since) : undefined,
+            filter.until ? lt(runs.created_at, filter.until) : undefined,
           ),
         )
         .orderBy(desc(runs.created_at), desc(runs.id));

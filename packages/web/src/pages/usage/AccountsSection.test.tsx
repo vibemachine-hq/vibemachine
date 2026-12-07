@@ -45,10 +45,10 @@ const account = (over: Partial<AccountUsage>): AccountUsage => ({
 
 function render(report: AccountUsageReport | undefined) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  if (report) qc.setQueryData(accountUsageKey('24h'), report);
+  if (report) qc.setQueryData(accountUsageKey({ range: '24h' }), report);
   return renderToString(
     <QueryClientProvider client={qc}>
-      <AccountsSection range="24h" />
+      <AccountsSection query={{ range: '24h' }} />
     </QueryClientProvider>,
   );
 }
@@ -58,6 +58,7 @@ describe('Usage page accounts (VM-1008)', () => {
     const html = render({
       range: '24h',
       since: iso(NOW - 86_400_000),
+      until: iso(NOW),
       step_s: 900,
       accounts: [
         account({}),
@@ -97,7 +98,9 @@ describe('Usage page accounts (VM-1008)', () => {
 
   it('loading and empty states', () => {
     expect(render(undefined)).toContain('Loading…');
-    expect(render({ range: '24h', since: iso(NOW), step_s: 900, accounts: [] })).toContain('No accounts yet.');
+    expect(render({ range: '24h', since: iso(NOW), until: iso(NOW), step_s: 900, accounts: [] })).toContain(
+      'No accounts yet.',
+    );
   });
 
   it('forecastText, linePaths, minutesLabel', () => {

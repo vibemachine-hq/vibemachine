@@ -9,12 +9,27 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
+import { CsvButton, csvName } from '../../ui/csv.js';
 import { Card, CardHeader, Kpi, ModePill, Note } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
-import { shareLabel } from './SpendSection.js';
+import { Delta, windowQuery, type UsageWindow } from './period.js';
+import { shareLabel, type PeriodProps } from './SpendSection.js';
 
-export const efficiencyKey = (since: string, project: string | null) =>
-  ['usage', 'efficiency', since, project] as const;
+export const efficiencyKey = (win: UsageWindow, project: string | null) =>
+  ['usage', 'efficiency', win.since, win.until, project] as const;
+
+function useEfficiency(win: UsageWindow, project: string | null) {
+  return useQuery({
+    queryKey: efficiencyKey(win, project),
+    queryFn: () =>
+      api.ops.getUsageEfficiency({
+        query: { ...windowQuery(win), ...(project ? { project } : {}) },
+      }) as Promise<UsageEfficiency>,
+  });
+}
+
+const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
+const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 const REASON_LABEL: Record<WasteReason, string> = {
   failed: 'Failed runs',
@@ -60,17 +75,14 @@ export function trendSegments(values: (number | null)[], max: number, w: number,
   return out;
 }
 
-export function EfficiencySection({ since, project }: { since: string; project: string | null }) {
-  const q = useQuery({
-    queryKey: efficiencyKey(since, project),
-    queryFn: () =>
-      api.ops.getUsageEfficiency({
-        query: { since, ...(project ? { project } : {}) },
-      }) as Promise<UsageEfficiency>,
-  });
+export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps) {
+  const q = useEfficiency(win, project);
+  // The previous period of the same length, for the deltas (VM-1012).
+  const before = useEfficiency(prev, project).data;
   const e = q.data;
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
-  const done = e ? e.throughput.reduce((a, d) => a + d.done, 0) : 0;
+  const doneOf = (x: UsageEfficiency | undefined) => (x ? x.throughput.reduce((a, d) => a + d.done, 0) : null);
+  const done = doneOf(e) ?? 0;
   const verified = e ? e.throughput.reduce((a, d) => a + d.verified, 0) : 0;
   const merged = e ? e.throughput.reduce((a, d) => a + d.merged, 0) : 0;
   return (
@@ -79,6 +91,7 @@ export function EfficiencySection({ since, project }: { since: string; project: 
         <Kpi
           label="Cache reads"
           value={e ? shareLabel(e.cache.share) : '…'}
+          delta={<Delta cur={e?.cache.share} prev={before?.cache.share} format={pct} good="up" vs={vs} />}
           sub={
             e ? (
               <span title={`${tokens(e.cache.cache_read)} cache-read tokens of all input`}>
@@ -92,6 +105,7 @@ export function EfficiencySection({ since, project }: { since: string; project: 
         <Kpi
           label="Wasted spend"
           value={e ? usd(e.wasted.cost_usd) : '…'}
+          delta={<Delta cur={e?.wasted.cost_usd} prev={before?.wasted.cost_usd} format={usd} good="down" vs={vs} />}
           sub={
             e
               ? `${shareLabel(e.wasted.share)} of work · ${e.wasted.failed.runs + e.wasted.returned.runs} ${e.wasted.failed.runs + e.wasted.returned.runs === 1 ? 'run' : 'runs'}`
@@ -102,6 +116,17 @@ export function EfficiencySection({ since, project }: { since: string; project: 
         <Kpi
           label="Cost per finished task"
           value={e ? (e.finished_tasks.count ? usd(e.finished_tasks.median_usd) : '—') : '…'}
+          delta={
+            e?.finished_tasks.count && before?.finished_tasks.count ? (
+              <Delta
+                cur={e.finished_tasks.median_usd}
+                prev={before.finished_tasks.median_usd}
+                format={usd}
+                good="down"
+                vs={vs}
+              />
+            ) : null
+          }
           sub={
             e
               ? e.finished_tasks.count
@@ -114,14 +139,15 @@ export function EfficiencySection({ since, project }: { since: string; project: 
         <Kpi
           label="Tasks done"
           value={e ? done : '…'}
+          delta={<Delta cur={e ? done : null} prev={doneOf(before)} format={String} good="up" vs={vs} />}
           sub={e ? `${verified} verified · ${merged} merged` : null}
           wrap
         />
       </div>
       {e ? (
         <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-          <Trend e={e} />
-          <Wasted e={e} />
+          <Trend e={e} slug={slug} />
+          <Wasted e={e} slug={slug} />
         </div>
       ) : null}
     </section>
@@ -131,7 +157,7 @@ export function EfficiencySection({ since, project }: { since: string; project: 
 const W = 600;
 const H = 96;
 
-function Trend({ e }: { e: UsageEfficiency }) {
+function Trend({ e, slug }: { e: UsageEfficiency; slug: string }) {
   const [hover, setHover] = useState<number | null>(null);
   const days = e.throughput;
   const perDone = days.map(costPerDone);
@@ -147,7 +173,43 @@ function Trend({ e }: { e: UsageEfficiency }) {
   };
   return (
     <Card>
-      <CardHeader title="Per day" right={<span className="text-tx3">UTC days</span>} />
+      <CardHeader
+        title="Per day"
+        right={
+          <>
+            <span className="text-tx3">UTC days</span>
+            <CsvButton
+              what="the cost and tasks per day"
+              name={csvName('usage', 'per-day', slug)}
+              rows={() => [
+                [
+                  'day',
+                  'work_cost_usd',
+                  'done',
+                  'verified',
+                  'merged',
+                  'cost_per_done_usd',
+                  'done_median_usd',
+                  'done_mean_usd',
+                ],
+                ...days.map((d) => {
+                  const per = costPerDone(d);
+                  return [
+                    d.day,
+                    r6(d.work_usd),
+                    d.done,
+                    d.verified,
+                    d.merged,
+                    per === null ? null : r6(per),
+                    d.done ? r6(d.done_median_usd) : null,
+                    d.done ? r6(d.done_mean_usd) : null,
+                  ];
+                }),
+              ]}
+            />
+          </>
+        }
+      />
       <div className="flex flex-col gap-3 px-4 py-3">
         <div className="min-h-5 font-mono text-[12px] text-tx2 tabular-nums" aria-live="polite">
           {h
@@ -282,7 +344,7 @@ function Trend({ e }: { e: UsageEfficiency }) {
   );
 }
 
-function Wasted({ e }: { e: UsageEfficiency }) {
+function Wasted({ e, slug }: { e: UsageEfficiency; slug: string }) {
   const projects = useProjectMap();
   const reasons = e.wasted.reasons.filter((r) => r.runs > 0);
   const max = Math.max(0, ...reasons.map((r) => r.cost_usd));
@@ -290,7 +352,27 @@ function Wasted({ e }: { e: UsageEfficiency }) {
     <Card>
       <CardHeader
         title="Wasted spend"
-        right={<span className="text-tx3">failed, stopped or lost runs; tasks returned from review</span>}
+        right={
+          <>
+            <span className="text-tx3 max-md:hidden">failed, stopped or lost runs; tasks returned from review</span>
+            <CsvButton
+              what="the wasted spend"
+              name={csvName('usage', 'wasted', slug)}
+              rows={() => [
+                ['run_id', 'project', 'mode', 'status', 'reason', 'task', 'cost_usd'],
+                ...e.wasted.runs.map((w) => [
+                  w.run_id,
+                  (w.project_id && projects.get(w.project_id)?.name) ?? null,
+                  w.mode,
+                  w.status,
+                  w.reason,
+                  w.task?.key ?? null,
+                  r6(w.cost_usd),
+                ]),
+              ]}
+            />
+          </>
+        }
         wrap
       />
       {reasons.length === 0 ? (

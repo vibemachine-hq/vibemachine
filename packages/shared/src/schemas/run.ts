@@ -680,6 +680,8 @@ export const RunListQuery = listQuery(
     status: RunStatus.optional(),
     mode: RunMode.optional(),
     since: z.iso.datetime().optional(),
+    /** Created before this time (VM-1012: the Usage page's custom and previous periods). */
+    until: z.iso.datetime().optional(),
   },
 );
 export type RunListQuery = z.input<typeof RunListQuery>;
@@ -718,6 +720,8 @@ export const RunStatsQuery = named(
     provider: Provider.optional(),
     model: z.string().optional(),
     since: z.iso.datetime().optional(),
+    /** Created before this time (VM-1012). */
+    until: z.iso.datetime().optional(),
     /** 1-4 comma-separated {@link RUN_GROUP_FIELDS}. */
     group_by: z
       .string()

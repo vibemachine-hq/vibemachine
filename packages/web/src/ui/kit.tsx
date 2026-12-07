@@ -203,17 +203,27 @@ export function Kpi({
   value,
   sub,
   wrap = false,
+  delta,
 }: {
   label: string;
   value: ReactNode;
   sub?: ReactNode;
   /** The sub line may wrap to two lines instead of being cut (a breakdown that must stay readable, VM-366). */
   wrap?: boolean;
+  /** The change vs a previous period, beside the value (Usage page, VM-1012). */
+  delta?: ReactNode;
 }) {
   return (
     <Card className="px-4 py-3">
       <div className="truncate text-[12px] text-tx2">{label}</div>
-      <div className="mt-0.5 font-mono text-[24px] leading-8 font-semibold">{value}</div>
+      {delta ? (
+        <div className="mt-0.5 flex min-w-0 flex-wrap items-baseline gap-x-2">
+          <span className="font-mono text-[24px] leading-8 font-semibold">{value}</span>
+          {delta}
+        </div>
+      ) : (
+        <div className="mt-0.5 font-mono text-[24px] leading-8 font-semibold">{value}</div>
+      )}
       {sub ? <div className={`${wrap ? 'line-clamp-2' : 'truncate'} text-[12px] text-tx3`}>{sub}</div> : null}
     </Card>
   );

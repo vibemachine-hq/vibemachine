@@ -5,14 +5,54 @@
  * four and lists the runs that were active in it.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { NodeUsage, NodeUsageRange, NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shared';
+import type { NodeUsage, NodeUsageQuery, NodeUsageReport, NodeUsageRun, NodeUsageSample } from '@vibem/shared';
 import { useState, type PointerEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { CsvButton, csvName, type CsvCell } from '../../ui/csv.js';
 import { Card, CardHeader, ModePill, Note, Pill } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 
-export const nodeUsageKey = (range: NodeUsageRange) => ['usage', 'nodes', range] as const;
+export const nodeUsageKey = (q: NodeUsageQuery) =>
+  ['usage', 'nodes', q.range ?? null, q.since ?? null, q.until ?? null] as const;
+
+/** The nodes' buckets as CSV rows (VM-1012). */
+export function nodesCsv(r: Pick<NodeUsageReport, 'nodes'>): CsvCell[][] {
+  return [
+    [
+      'node',
+      'bucket_start',
+      'cpu_pct',
+      'cpu_max_pct',
+      'memory_used_mb',
+      'memory_max_mb',
+      'memory_total_mb',
+      'reserved_mb',
+      'reserved_max_mb',
+      'disk_used_mb',
+      'disk_total_mb',
+      'runs',
+      'runs_max',
+    ],
+    ...r.nodes.flatMap((n) =>
+      n.samples.map((x) => [
+        n.name,
+        x.at,
+        x.cpu_pct,
+        x.cpu_max_pct,
+        x.memory_used_mb,
+        x.memory_max_mb,
+        x.memory_total_mb,
+        x.reserved_mb,
+        x.reserved_max_mb,
+        x.disk_used_mb,
+        x.disk_total_mb,
+        x.runs,
+        x.runs_max,
+      ]),
+    ),
+  ];
+}
 
 const W = 600;
 const H = 72;
@@ -421,17 +461,28 @@ function NodeBlock({ n, report }: { n: NodeUsage; report: NodeUsageReport }) {
   );
 }
 
-export function NodesSection({ range }: { range: NodeUsageRange }) {
+export function NodesSection({ query, slug = '' }: { query: NodeUsageQuery; slug?: string }) {
   const q = useQuery({
-    queryKey: nodeUsageKey(range),
-    queryFn: () => api.ops.getNodeUsage({ query: { range } }) as Promise<NodeUsageReport>,
-    refetchInterval: 60_000,
+    queryKey: nodeUsageKey(query),
+    queryFn: () => api.ops.getNodeUsage({ query }) as Promise<NodeUsageReport>,
+    refetchInterval: query.until ? false : 60_000,
   });
   return (
     <Card>
       <CardHeader
         title="Nodes"
-        right={<span className="text-tx3">CPU, memory used vs reserved by runs, disk and runs over the range</span>}
+        right={
+          <>
+            <span className="text-tx3 max-md:hidden">
+              CPU, memory used vs reserved by runs, disk and runs over the range
+            </span>
+            <CsvButton
+              what="the node history"
+              name={csvName('usage', 'nodes', slug)}
+              rows={q.data ? () => nodesCsv(q.data) : null}
+            />
+          </>
+        }
         wrap
       />
       {q.error ? (
