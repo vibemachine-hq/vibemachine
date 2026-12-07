@@ -5,7 +5,7 @@
  * CLI loads it through `@vibem/shared/light`.
  */
 
-export const WAIT_KINDS = ['run', 'node', 'provision', 'job', 'artifact'] as const;
+export const WAIT_KINDS = ['run', 'node', 'provision', 'job', 'artifact', 'pipeline_run'] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 /** Run states a run can be waited for: `ended` (any end state), `running`, or one status. */
@@ -14,6 +14,7 @@ const RUN_ENDED = new Set<string>(RUN_ENDED_STATUSES);
 const JOB_ENDED = new Set(['succeeded', 'failed', 'cancelled']);
 const PROVISION_ENDED = new Set(['done', 'failed', 'cancelled']);
 const STEP_FINISHED = new Set(['done', 'skipped']);
+const PIPELINE_RUN_ENDED = new Set(['succeeded', 'failed', 'cancelled', 'rejected', 'skipped']);
 
 /** What to wait for. `id`: run, provision or job id; node ULID or name. */
 export interface WaitSpec {
@@ -103,6 +104,7 @@ type Step = { id: string; title: string; status: string; note?: string | null };
 type Provision = { id: string; status: string; error?: string | null; plan?: { steps: Step[] } | null };
 type Job = { id: string; kind: string; status: string; error?: string | null };
 type Artifact = { id: string; name: string; kind: string; created_at: string };
+type PipelineRunView = { id: string; pipeline_name: string; status: string; error?: string | null };
 
 /** One check of `spec` (one or a few API reads). */
 export async function checkWait(spec: WaitSpec, fetch: WaitFetch): Promise<WaitCheck> {
@@ -159,6 +161,11 @@ export async function checkWait(spec: WaitSpec, fetch: WaitFetch): Promise<WaitC
       const job = (await fetch('getJob', { params: { id: spec.id } })) as Job;
       const state = `job ${job.kind} ${job.id} ${job.status}${job.status === 'failed' && job.error ? `: ${job.error}` : ''}`;
       return { outcome: JOB_ENDED.has(job.status) ? 'reached' : 'pending', state, item: job };
+    }
+    case 'pipeline_run': {
+      const r = (await fetch('getPipelineRun', { params: { id: spec.id } })) as PipelineRunView;
+      const state = `pipeline ${r.pipeline_name} run ${r.id} ${r.status}${r.error ? `: ${r.error}` : ''}`;
+      return { outcome: PIPELINE_RUN_ENDED.has(r.status) ? 'reached' : 'pending', state, item: r };
     }
     case 'artifact': {
       const glob = spec.name ?? '*';

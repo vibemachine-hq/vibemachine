@@ -83,6 +83,19 @@ beforeAll(async () => {
     rollback_steps: [],
     created_by: 'owner',
   }).id;
+  ids.pipelineRun = r.pipelineRuns.create({
+    pipeline_id: ids.pipeline,
+    pipeline_name: 'p',
+    pipeline_version: 1,
+    project_id: a.id,
+    trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+    vars: {},
+    status: 'failed',
+    steps: [],
+    rerun_of: null,
+    from_step: null,
+    created_by: 'owner',
+  }).id;
   ids.diagnosis = r.diagnoses.create({
     project_id: a.id,
     kind: 'run_failed',
@@ -162,6 +175,7 @@ const PARAM_BY_HEAD: Record<string, string> = {
   diagnoses: 'diagnosis',
   schedules: 'schedule',
   pipelines: 'pipeline',
+  'pipeline-runs': 'pipelineRun',
   runbooks: 'runbook',
   'chat-requests': 'chatRequest',
   nodes: 'node',
@@ -197,6 +211,7 @@ function namesProject(route: RouteDef): boolean {
       'deployments',
       'diagnoses',
       'pipelines',
+      'pipeline-runs',
       'skills',
       'schedules',
       'runbooks',

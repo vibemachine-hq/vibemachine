@@ -10,6 +10,7 @@ import type { MasterDatabase } from '../../master/src/db/index.js';
 import { loadEnv } from '../../master/src/env.js';
 import { createLogger } from '../../master/src/logger.js';
 import { Redactor } from '../../master/src/redact.js';
+import type { PipelineTargets } from '../../master/src/pipelines/targets.js';
 import { FakeGitProvider } from '../../master/src/git/index.js';
 import { memoryDb } from '../../master/test/db.js';
 import { listenOnTestPort } from '../../master/test/ports.js';
@@ -34,6 +35,8 @@ export async function startTestMaster(
     providers?: boolean;
     /** Integration adapters (fakes) the master knows (task VM-817). */
     adapters?: IntegrationAdapter[];
+    /** Pipeline step targets (fakes, task VM-988). */
+    pipelineTargets?: PipelineTargets;
   } = {},
 ): Promise<TestMaster> {
   const db = memoryDb();
@@ -53,6 +56,7 @@ export async function startTestMaster(
     tokens,
     // Database maintenance copies (task VM-461) into the throwaway data dir.
     dbMaintenanceDir: join(dataDir, 'backups'),
+    ...(opts.pipelineTargets ? { pipelineTargets: opts.pipelineTargets } : {}),
     ...(opts.providers
       ? {
           extensions: withAdapters(

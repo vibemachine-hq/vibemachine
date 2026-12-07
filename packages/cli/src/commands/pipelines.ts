@@ -1,10 +1,18 @@
 // Pipeline commands (SPEC §17.45, task VM-987): definitions are YAML files (`-f`, the controller's drafts; the master
 // parses them, so the CLI bundle stays small), per project (the default, `-p`/$VIBEM_PROJECT) or global (`--global`,
-// owner only). `test` is the dry-run; runs, logs and rerun come with the executor (VM-988).
-import type { Pipeline, PipelineCreate, PipelinePatch, PipelinePlan } from '@vibem/shared';
+// owner only). `test` is the dry-run; `run|runs|logs|cancel|rerun|wait` drive the executor (VM-988).
+import type {
+  Pipeline,
+  PipelineCreate,
+  PipelinePatch,
+  PipelinePlan,
+  PipelineRun,
+  PipelineRunDetail,
+} from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line } from '../output.js';
+import { timeout, wait } from './waits.js';
 
 const projectOpt: OptionSpec = {
   type: 'string',
@@ -69,6 +77,63 @@ function planLines(plan: PipelinePlan): string[] {
     plan.rollback_steps.forEach((s) => out.push(`   ${s.name} [${s.target}] ${s.summary}`));
   }
   return out;
+}
+
+function varsOf(ctx: Context): Record<string, string> {
+  const vars: Record<string, string> = {};
+  for (const v of ctx.strs('var')) {
+    const eq = v.indexOf('=');
+    if (eq <= 0) throw new UsageError(`--var: expected name=value, got ${v}`, ctx.command);
+    vars[v.slice(0, eq)] = v.slice(eq + 1);
+  }
+  return vars;
+}
+
+/** `--from-step build` or `--from-step 2`. */
+const fromStep = (ctx: Context): { from_step?: string | number } => {
+  const v = ctx.str('from-step');
+  if (v === undefined) return {};
+  return { from_step: /^\d+$/.test(v) ? Number(v) : v };
+};
+
+const secs = (ms: number | null) => (ms === null ? '' : `${(ms / 1000).toFixed(1)} s`);
+
+const runLine = (r: PipelineRun) =>
+  line(
+    r.id,
+    r.pipeline_name,
+    r.status,
+    r.trigger.type,
+    r.created_at,
+    r.rerun_of ? `rerun of ${r.rerun_of}${r.from_step ? ` from ${r.from_step}` : ''}` : '',
+    r.error ?? '',
+  );
+
+const stepLines = (r: PipelineRun) =>
+  r.steps.map(
+    (s, i) =>
+      `  ${s.phase === 'rollback' ? 'R' : String(i + 1)}. ${s.name} [${s.target}] ${s.status}` +
+      `${s.exit_code !== null ? ` exit ${s.exit_code}` : ''}${s.attempts > 1 ? ` after ${s.attempts} attempts` : ''}` +
+      `${s.duration_ms !== null ? ` ${secs(s.duration_ms)}` : ''}${s.error ? ` — ${s.error}` : ''}`,
+  );
+
+const runOpts = {
+  wait: { type: 'boolean', description: 'wait until the run ended; exit 0 only when it succeeded' },
+  timeout,
+} satisfies Record<string, OptionSpec>;
+
+/** Prints a started run; with --wait follows it to the end (exit 0 = succeeded). */
+async function started(ctx: Context, run: PipelineRun): Promise<number> {
+  if (!ctx.flag('wait')) {
+    ctx.print(run, () => [`${run.status} ${run.id}  ${run.pipeline_name}  (vibem pipeline logs ${run.id})`]);
+    return run.status === 'skipped' ? 1 : 0;
+  }
+  ctx.io.err(`${run.status} ${run.id}  ${run.pipeline_name}`);
+  const reached = await wait(ctx, { kind: 'pipeline_run', id: run.id });
+  if (reached !== 0) return reached;
+  const end = await ctx.call('getPipelineRun', { params: { id: run.id } });
+  if (!ctx.json) for (const l of stepLines(end)) ctx.io.out(l);
+  return end.status === 'succeeded' ? 0 : 1;
 }
 
 export const pipelineCommands: Command[] = [
@@ -196,12 +261,7 @@ export const pipelineCommands: Command[] = [
       var: { type: 'string', multiple: true, value: '<name=value>', description: 'a variable (repeatable)' },
     },
     async run(ctx) {
-      const vars: Record<string, string> = {};
-      for (const v of ctx.strs('var')) {
-        const eq = v.indexOf('=');
-        if (eq <= 0) throw new UsageError(`--var: expected name=value, got ${v}`, ctx.command);
-        vars[v.slice(0, eq)] = v.slice(eq + 1);
-      }
+      const vars = varsOf(ctx);
       const plan = await ctx.call('testPipeline', {
         params: { id: ctx.arg('name') as string },
         query: scope(ctx),
@@ -213,5 +273,100 @@ export const pipelineCommands: Command[] = [
       ctx.print(plan, () => planLines(plan));
       return plan.ok ? 0 : 1;
     },
+  },
+  {
+    path: ['pipeline', 'run'],
+    summary:
+      'start a run (a job; the pipeline’s concurrency rule applies): --var k=v, --from-step <name|n>, --wait (exit 0 = succeeded)',
+    args: [{ name: 'name', required: true }],
+    write: true,
+    options: {
+      project: projectOpt,
+      global: { type: 'boolean', description: 'a global pipeline' },
+      var: {
+        type: 'string',
+        multiple: true,
+        value: '<name=value>',
+        description: 'a variable for this run (repeatable)',
+      },
+      'from-step': { type: 'string', value: '<name|n>', description: 'start at this step (earlier ones are skipped)' },
+      ...runOpts,
+    },
+    async run(ctx) {
+      const vars = varsOf(ctx);
+      const run = await ctx.call('runPipeline', {
+        params: { id: ctx.arg('name') as string },
+        query: scope(ctx),
+        body: { ...(Object.keys(vars).length ? { vars } : {}), ...fromStep(ctx) },
+      });
+      return started(ctx, run);
+    },
+  },
+  {
+    path: ['pipeline', 'runs'],
+    summary: 'runs of a pipeline, newest first',
+    args: [{ name: 'name', required: true }],
+    list: true,
+    options: { project: projectOpt, global: { type: 'boolean', description: 'a global pipeline' } },
+    async run(ctx) {
+      const id = ctx.arg('name') as string;
+      await ctx.list(
+        (query) =>
+          ctx.call('listPipelineRuns', { params: { id }, query: { ...(query as object), ...scope(ctx) } as never }),
+        runLine,
+      );
+    },
+  },
+  {
+    path: ['pipeline', 'logs'],
+    summary: 'a run’s steps (status, exit code, duration) and their logs (secrets redacted); --step for one step',
+    args: [{ name: 'run', required: true }],
+    options: { step: { type: 'string', value: '<name>', description: 'only this step’s log' } },
+    async run(ctx) {
+      const r: PipelineRunDetail = await ctx.call('getPipelineRun', { params: { id: ctx.arg('run') as string } });
+      const only = ctx.str('step');
+      if (only !== undefined && !r.steps.some((s) => s.name === only)) {
+        throw new UsageError(`step ${only} is not a step of this run`, ctx.command);
+      }
+      ctx.print(r, () => [
+        `${r.pipeline_name} v${r.pipeline_version} run ${r.id}: ${r.status}${r.error ? ` — ${r.error}` : ''}`,
+        ...stepLines(r),
+        ...r.steps
+          .filter((s) => (only ? s.name === only : r.logs[s.name] !== undefined))
+          .flatMap((s) => [`── ${s.name} ──`, ...(r.logs[s.name] ?? '').replace(/\n$/, '').split('\n')]),
+      ]);
+    },
+  },
+  {
+    path: ['pipeline', 'cancel'],
+    summary: 'cancel a run: the current step stops, nothing else runs (no rollback)',
+    args: [{ name: 'run', required: true }],
+    write: true,
+    async run(ctx) {
+      const r = await ctx.call('cancelPipelineRun', { params: { id: ctx.arg('run') as string } });
+      ctx.print(r, () => [`${r.status === 'running' ? 'cancelling' : r.status} ${r.id}`]);
+    },
+  },
+  {
+    path: ['pipeline', 'rerun'],
+    summary:
+      'rerun a run from a step (default: the failed one) with the same version, trigger and vars; earlier outputs are copied',
+    args: [{ name: 'run', required: true }],
+    write: true,
+    options: {
+      'from-step': { type: 'string', value: '<name|n>', description: 'the step to start from' },
+      ...runOpts,
+    },
+    async run(ctx) {
+      const run = await ctx.call('rerunPipelineRun', { params: { id: ctx.arg('run') as string }, body: fromStep(ctx) });
+      return started(ctx, run);
+    },
+  },
+  {
+    path: ['pipeline', 'wait'],
+    summary: 'wait until a pipeline run ended; exit 1 on timeout',
+    args: [{ name: 'run', required: true }],
+    options: { timeout },
+    run: (ctx) => wait(ctx, { kind: 'pipeline_run', id: ctx.arg('run') as string }),
   },
 ];

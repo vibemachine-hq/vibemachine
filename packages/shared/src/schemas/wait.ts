@@ -9,7 +9,7 @@ export const WAIT_DEFAULT_S = 60;
 /** `POST /wait` (task VM-809): what to wait for and how long (see `WaitSpec` in wait.ts). */
 export const WaitRequest = z
   .object({
-    kind: described(z.enum(WAIT_KINDS), 'run | node | provision | job | artifact'),
+    kind: described(z.enum(WAIT_KINDS), 'run | node | provision | job | artifact | pipeline_run'),
     id: described(z.string().min(1).max(200).optional(), 'run, provision or job id; node ULID or name'),
     until: described(
       z.string().min(1).max(40).optional(),
