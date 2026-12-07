@@ -145,7 +145,7 @@ describe('defaults', () => {
       'add_inbox_message',
     ]);
     expect(c.vibem_mcp.tools.dev).toEqual(['tasks', 'memory', 'inbox', 'push_run']);
-    expect(c.gates).toEqual(['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write']);
+    expect(c.gates).toEqual(['publish', 'push_public', 'delete_data', 'hardware_write']);
     expect(c.schedule).toEqual({
       timezone: null,
       work_windows: [],

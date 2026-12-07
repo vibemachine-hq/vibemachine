@@ -6,7 +6,7 @@
  */
 import { z } from 'zod';
 import { Timestamp, Ulid, Version } from './common.js';
-import { DeployTargetName } from './environment.js';
+import { DeployTargetName } from './deploy-target.js';
 import { SecretName } from './misc.js';
 import { named } from './registry.js';
 

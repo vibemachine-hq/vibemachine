@@ -32,13 +32,13 @@ it may be killed at any moment.
   option, record it with \`vibem assume\` and go on.
 - Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. Heads-ups:
   \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. Do X once Y merged, deployed or was answered:
-  \`vibem followup "<X>" --when merged:<KEY>|deployed:<KEY>[@env]|answered:<id> [--for controller]\`. What you may
+  \`vibem followup "<X>" --when merged:<KEY>|deployed:<KEY>[@pipeline]|answered:<id> [--for controller]\`. What you may
   not do (others' plans, merges, settings, "needs you" points): \`vibem controller request "<what>" -d "<why>"
   --cause <c>\`, never only in your summary (c: missing_right = you should be able to, platform = a VibeMachine bug
   or gap, decision, config, other). Subtasks join their parent's lane by themselves; \`vibem task show\` prints a
   task's lane: check it before a lane request.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
-  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
+  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
 - No secrets in git, logs, tasks, memory or artifacts.

@@ -122,7 +122,7 @@ describe('project templates', () => {
     expect(db.repos.projects.getBySlug('bad')).toBeUndefined();
   });
 
-  it('save-as-template round-trips config, milestones, skills, MCP selection, automations, environments, prompts, files', async () => {
+  it('save-as-template round-trips config, milestones, skills, MCP selection, automations, prompts, files', async () => {
     const src = (await call<Project>('POST', '/projects', { name: 'Source', repos: [{ name: 'app', role: 'code' }] }))
       .body;
     expect((await call('POST', '/skills', { project: 'source', content: SKILL })).status).toBe(201);
@@ -147,20 +147,11 @@ describe('project templates', () => {
     );
     expect(
       (
-        await call('POST', '/projects/source/environments', {
-          name: 'prod',
-          url: 'https://source.example',
-          deploy: { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 },
-        })
-      ).status,
-    ).toBe(201);
-    expect(
-      (
         await call('POST', '/automations', {
           project: 'source',
           name: 'deploy after merge',
           when: { events: ['run.merged'] },
-          then: { kind: 'deploy', environment: 'prod' },
+          then: { kind: 'start_run', mode: 'test' },
         })
       ).status,
     ).toBe(201);
@@ -210,10 +201,7 @@ describe('project templates', () => {
         .list({ project_id: dst.body.id })
         .filter((a) => a.project_id === dst.body.id)
         .map((a) => [a.name, a.then]),
-    ).toEqual([['deploy after merge', { kind: 'deploy', environment: 'prod' }]]);
-    expect(db.repos.environments.list(dst.body.id).map((e) => [e.name, e.url, e.deploy])).toEqual([
-      ['prod', 'https://source.example', { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 }],
-    ]);
+    ).toEqual([['deploy after merge', { kind: 'start_run', mode: 'test' }]]);
     expect(db.repos.prompts.list(dst.body.id).map((p) => [p.name, p.body])).toEqual([['rules', 'Be brief.\n']]);
     expect(
       db.repos.repos
@@ -262,7 +250,8 @@ describe('project templates', () => {
     const orphan = await call('POST', '/templates', {
       name: 'orphan',
       bundle: {
-        automations: [{ name: 'd', when: { events: ['run.merged'] }, then: { kind: 'deploy', environment: 'prod' } }],
+        // Environments were removed (VM-991): a bundle that still carries some is refused.
+        environments: [{ name: 'prod', deploy: { kind: 'script', command: 'x' } }],
       },
     });
     expect(orphan.status).toBe(400);

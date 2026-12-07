@@ -97,7 +97,7 @@ test('inbox: one-click answers with a note, keys and the Failed reason of an own
     project_id: shop.id,
     type: 'approval',
     title: `Release checkout 2.4 (${tag})`,
-    gate: 'deploy',
+    gate: 'publish',
     options: [
       { key: 'approve', label: 'Approve' },
       { key: 'reject', label: 'Reject' },

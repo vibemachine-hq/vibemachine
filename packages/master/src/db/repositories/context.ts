@@ -15,7 +15,7 @@ export interface RepoContext {
 }
 
 export type HistoryRecorder = (input: {
-  entity: 'task' | 'project' | 'milestone' | 'config' | 'skill' | 'environment' | 'pipeline';
+  entity: 'task' | 'project' | 'milestone' | 'config' | 'skill' | 'pipeline';
   entity_id: string;
   project_id?: string | null;
   version: number;

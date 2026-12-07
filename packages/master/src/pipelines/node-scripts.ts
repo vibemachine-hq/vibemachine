@@ -1,23 +1,17 @@
 /**
- * Automation scripts (task 356): the `script` action of an automation runs a shell command in a fresh checkout of the
- * project's repos inside a run-image container on a node. The action enqueues a master job `automation_script`
- * (one attempt); its runner picks a connected node (protocol ≥ 17), gets a **read-scoped** git token of the project's
- * machine account under its own label (through the run dispatcher: same principal, same repo access as a run and the
- * same per-principal queue, so a script never downgrades or races a run's tokens), sends `script.run` and waits for
- * the exit. The node fetches the session env with `secrets.request` (the script id = the job id):
- * {@link AutomationScripts.sessionTarget} admits it for the node it was sent to while it runs, and
- * {@link AutomationScripts.sessionEnv} adds the git credentials. The output tail goes into the job log; a non-zero
- * exit, a timeout or an OOM kill fails the job. Every outcome is reported back to the automation (execution row,
- * `automation.executed|failed`, the rule's failure item) exactly once: a job aborted by cancel or shutdown reports a
- * failure, a requeued attempt whose execution already ended does nothing, and {@link AutomationScripts.recover} fails
- * executions whose job a master restart ended.
+ * Node scripts (task 356, kept for pipelines by VM-991): a shell command in a fresh checkout of the project's repos
+ * inside a run-image container on a node — the transport of the pipeline `node`, `docker`, `portainer` and `kubernetes`
+ * step targets (VM-848..851). {@link NodeScripts.dispatch} picks a connected node (by name, by deploy target or the
+ * first ready one), gets a **read-scoped** git token of the project's machine account under the script's own label
+ * (through the run dispatcher: same principal, same repo access as a run and the same per-principal queue, so a script
+ * never downgrades or races a run's tokens), sends `script.run` and waits for the exit. The node fetches the session
+ * env with `secrets.request` (the script id): {@link NodeScripts.sessionTarget} admits it for the node it was sent to
+ * while it runs, and {@link NodeScripts.sessionEnv} adds the git credentials and the step env.
  */
 import {
-  JOB_TERMINAL,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
   SCRIPT_TOOLS_PROTOCOL,
-  type JsonObject,
   type Node,
   type NodeHealthCheck,
   type Project,
@@ -27,30 +21,15 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { sessionReadProxyEnv, type GitReadProxy } from '../git/read-proxy.js';
-import type { JobContext, JobRunner } from '../jobs/index.js';
+import type { JobContext } from '../jobs/index.js';
 import type { NodeService } from '../nodes/service.js';
 import { runStartRepo } from '../runs/dispatch.js';
 
-export const AUTOMATION_SCRIPT_JOB = 'automation_script';
 /** Token label of a script's git token at the provider: one per script, so parallel scripts never revoke each other's. */
 export const scriptGitToken = (id: string) => `vibem-script-${id.toLowerCase()}`;
 /** CPU and PID limits of a script container (memory comes from the action). */
 const SCRIPT_CPUS = 1;
 const SCRIPT_PIDS = 512;
-/** Lines of the output tail repeated in a failure message. */
-const FAILURE_TAIL_LINES = 15;
-
-/** Parameters of an `automation_script` job. */
-export interface ScriptJobParams {
-  automation_id: string;
-  execution_id: string;
-  project_id: string;
-  command: string;
-  timeout_s: number;
-  memory_mb: number;
-}
-
-export type ScriptOutcome = { ok: true; result: Record<string, unknown> } | { ok: false; error: string };
 
 /** Git tokens of scripts (the run dispatcher in app.ts). */
 export interface ScriptGit {
@@ -63,28 +42,25 @@ export interface ScriptGit {
   revoke(slug: string, tokenName: string): Promise<void>;
 }
 
-export interface AutomationScriptsDeps {
-  repos: Pick<Repositories, 'projects' | 'repos' | 'jobs'>;
+export interface NodeScriptsDeps {
+  repos: Pick<Repositories, 'projects' | 'repos'>;
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
     Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo'>>;
   git?: ScriptGit;
   /** The master's git proxy (task VM-971): scripts clone their repos in their container through it. */
   readProxy?: Pick<GitReadProxy, 'issue' | 'revoke'>;
-  /** Whether the execution still waits for its script (a requeued attempt after it ended must not run again). */
-  pending?: (params: ScriptJobParams) => boolean;
-  /** Reports the script's end to the automation (wired to `AutomationService.scriptEnded`). */
-  onEnded?: (params: ScriptJobParams, jobId: string, outcome: ScriptOutcome) => void;
   log?: (msg: string, data?: Record<string, unknown>) => void;
   /**
-   * The project's registry access (task VM-208, `RegistryService.imageAccess`): deployments get it node-only, so the
-   * deploy-target socket can push and pull the project's images; null with the reason when there is none.
+   * The project's registry access (task VM-208, `RegistryService.imageAccess`): steps on a deploy target get it
+   * node-only, so the deploy-target socket can push and pull the project's images; null with the reason when there is
+   * none.
    */
   registryAccess?: (project: Project) => { access: RegistryAccess | null; reason: string | null } | null;
 }
 
-/** Options of {@link AutomationScripts.execute}. */
+/** Options of {@link NodeScripts.dispatch}. */
 export interface ScriptExecuteOptions {
-  /** Hand the project's registry access to the node (deployments, task VM-208). */
+  /** Hand the project's registry access to the node (steps on a deploy target, task VM-208). */
   registry?: boolean;
 }
 
@@ -93,13 +69,11 @@ interface ActiveScript {
   project_id: string;
   node_id: string;
   env: Record<string, string>;
-  /** A deployment's environment (VM-259): which vault scope its container gets. */
-  environment?: { id: string; gated: boolean };
   /** A pipeline step (VM-848): the container gets only `env` (its step env), none of the project's vault secrets. */
   isolated?: boolean;
 }
 
-/** What {@link AutomationScripts.dispatch} sends (a pipeline step, task VM-848, or an automation script). */
+/** What {@link NodeScripts.dispatch} sends (a pipeline step, task VM-848). */
 export interface ScriptDispatch {
   /** Script id (the session id the node asks `secrets.request` with). */
   id: string;
@@ -110,7 +84,6 @@ export interface ScriptDispatch {
   deploy_target?: string;
   checkout?: ScriptCheckout;
   health_checks?: NodeHealthCheck[];
-  environment?: { id: string; gated: boolean; vars?: Record<string, string> };
   /** Only these repos (names) are checked out; absent = all. */
   repos?: readonly string[];
   /** A node by name instead of the first ready one. */
@@ -125,17 +98,16 @@ export interface ScriptDispatch {
   tools?: boolean;
 }
 
-export class AutomationScripts {
+export class NodeScripts {
   private readonly active = new Map<string, ActiveScript>();
 
-  constructor(private readonly deps: AutomationScriptsDeps) {}
+  constructor(private readonly deps: NodeScriptsDeps) {}
 
   /** The script a node may fetch the session env for (`secrets.request`), or null. */
   sessionTarget(id: string): {
     id: string;
     project_id: string;
     node_id: string;
-    environment?: { id: string; gated: boolean };
     isolated?: boolean;
   } | null {
     const s = this.active.get(id);
@@ -144,7 +116,6 @@ export class AutomationScripts {
           id: s.id,
           project_id: s.project_id,
           node_id: s.node_id,
-          ...(s.environment ? { environment: s.environment } : {}),
           ...(s.isolated ? { isolated: true } : {}),
         }
       : null;
@@ -160,7 +131,7 @@ export class AutomationScripts {
    * (task VM-231) only a node that declares that target in its hello; none → an error that names the target and the
    * nodes it looked at.
    */
-  pickNode(what = 'automation scripts', target?: string, minProtocol = 17, name?: string): Node {
+  pickNode(what = 'scripts', target?: string, minProtocol = 17, name?: string): Node {
     const connected = this.deps.nodes.connectedNodes();
     if (name !== undefined && !connected.some((n) => n.name === name)) {
       throw new Error(`node ${name} is not connected`);
@@ -199,8 +170,8 @@ export class AutomationScripts {
   }
 
   /**
-   * {@link REGISTRY_AUTH_ENV} for a deployment's node (task VM-208): only a node that keeps it node-only (protocol 31)
-   * gets it; kind none adds nothing and says nothing (behaviour unchanged).
+   * {@link REGISTRY_AUTH_ENV} for a script's node (task VM-208): only a node that keeps it node-only (protocol 31)
+   * gets it; kind none adds nothing and says nothing.
    */
   private registryEnv(ctx: Pick<JobContext, 'log'>, project: Project, node: Node): Record<string, string> {
     const res = this.deps.registryAccess?.(project);
@@ -221,93 +192,6 @@ export class AutomationScripts {
     return { [REGISTRY_AUTH_ENV]: JSON.stringify(res.access) };
   }
 
-  /** The job runner; reports every end (also a throw or an abort) to `onEnded` once. */
-  runner(): JobRunner {
-    return async (ctx) => {
-      const params = ctx.params as unknown as ScriptJobParams;
-      // A shutdown requeues a running job; its first attempt already reported (the node may even have run it).
-      if (this.deps.pending && !this.deps.pending(params)) {
-        ctx.log('the automation execution already ended; not running the script again');
-        return { skipped: true };
-      }
-      try {
-        const result = await this.execute(ctx, params);
-        this.deps.onEnded?.(params, ctx.job.id, { ok: true, result });
-        return result as JsonObject;
-      } catch (err) {
-        const error = err instanceof Error ? err.message : String(err);
-        this.deps.onEnded?.(params, ctx.job.id, { ok: false, error });
-        throw err;
-      }
-    };
-  }
-
-  /**
-   * After a master restart: executions still `running` whose job ended (a restart fails a running one-attempt job
-   * without calling its runner) or is gone are reported as failed, and their git tokens revoked.
-   */
-  recover(executions: readonly { params: ScriptJobParams; jobId: string }[]): void {
-    for (const { params, jobId } of executions) {
-      const job = this.deps.repos.jobs.get(jobId);
-      if (job && !JOB_TERMINAL.includes(job.status)) continue;
-      const why = job?.error ?? 'the job is gone';
-      this.deps.onEnded?.(params, jobId, { ok: false, error: `the script did not report its end: ${why}` });
-      const project = this.deps.repos.projects.get(params.project_id);
-      if (project && this.deps.git)
-        void this.deps.git.revoke(project.slug, scriptGitToken(jobId)).catch(() => undefined);
-    }
-  }
-
-  /**
-   * Runs `params.command` in a fresh checkout on a node within the job `ctx` (also used by deployments, task 160);
-   * resolves with the result (exit, duration, node, `commits` per repo), rejects on a failed exit with the tail.
-   */
-  async execute(
-    ctx: JobContext,
-    params: Pick<ScriptJobParams, 'project_id' | 'command' | 'timeout_s' | 'memory_mb'> & {
-      /** A deployment's node deploy target (task VM-231): only a node that has it runs the command. */
-      deploy_target?: string;
-      /**
-       * What to check out instead of the merge branch heads (VM-255): needs a node of protocol 32 — an older one would
-       * ignore it and run on the heads.
-       */
-      checkout?: ScriptCheckout;
-      /** Health checks the node runs after the command (VM-258; protocol 32). */
-      health_checks?: NodeHealthCheck[];
-      /** A deployment's environment (VM-259): its secrets scope (gated = only its own) and vars. */
-      environment?: { id: string; gated: boolean; vars?: Record<string, string> };
-    },
-    /** What runs, for messages (`deployments` for deploy actions, task 431). */
-    what = 'automation scripts',
-    opts: ScriptExecuteOptions = {},
-  ): Promise<Record<string, unknown> & { commits: Record<string, string> }> {
-    const { res, node } = await this.dispatch(ctx, { ...params, id: ctx.job.id }, what, opts);
-    const lines = res.output ? res.output.split('\n') : [];
-    if (res.truncated) ctx.log('… (earlier output cut)');
-    for (const line of lines) ctx.log(line);
-    const seconds = Math.round(res.duration_ms / 100) / 10;
-    ctx.log(
-      `exit ${res.exit_code ?? '?'} after ${seconds} s${res.timed_out ? ' (timed out)' : ''}${res.oom ? ' (OOM)' : ''}`,
-    );
-    const result = {
-      node_id: node.id,
-      exit_code: res.exit_code,
-      duration_ms: res.duration_ms,
-      timed_out: res.timed_out,
-      oom: res.oom,
-      commits: res.commits ?? {},
-      ...(res.health ? { health: res.health } : {}),
-    };
-    if (res.exit_code === 0 && !res.timed_out && !res.oom) return result;
-    const why = res.timed_out
-      ? `timed out after ${params.timeout_s} s`
-      : res.oom
-        ? `was killed: out of memory (${params.memory_mb} MB)`
-        : `exited with code ${res.exit_code ?? 'unknown'}`;
-    const tail = lines.slice(-FAILURE_TAIL_LINES).join('\n');
-    throw new Error(`the script ${why}${tail ? `:\n${tail}` : ''}`);
-  }
-
   /**
    * Sends `script.run` for a command in a fresh checkout on a node and waits for its end (git token, read proxy token
    * and session env issued for the script id, revoked after it); resolves with the node's raw result whatever the exit.
@@ -316,7 +200,7 @@ export class AutomationScripts {
   async dispatch(
     ctx: Pick<JobContext, 'log' | 'progress' | 'signal'>,
     params: ScriptDispatch,
-    what = 'automation scripts',
+    what = 'scripts',
     opts: ScriptExecuteOptions = {},
   ): Promise<{ res: ScriptRunResult; node: Node }> {
     const project = this.deps.repos.projects.get(params.project_id);
@@ -359,7 +243,6 @@ export class AutomationScripts {
       node_id: node.id,
       env: { ...params.session_env, ...env, ...proxyEnv },
       ...(params.isolated ? { isolated: true } : {}),
-      ...(params.environment ? { environment: { id: params.environment.id, gated: params.environment.gated } } : {}),
     });
     let res: ScriptRunResult;
     try {
@@ -377,9 +260,6 @@ export class AutomationScripts {
           ...(params.checkout ? { checkout: params.checkout } : {}),
           ...(params.health_checks ? { health_checks: params.health_checks } : {}),
           ...(params.tools ? { tools: true } : {}),
-          ...(params.environment?.vars && Object.keys(params.environment.vars).length
-            ? { env: params.environment.vars }
-            : {}),
         }),
         ctx.signal,
       );

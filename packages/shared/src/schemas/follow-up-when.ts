@@ -29,7 +29,7 @@ export type FollowUpWhenInput =
   | { on: 'task_review' | 'task_merged' | 'task_verified' | 'task_done'; task: string; task_id?: string | undefined }
   | { on: 'inbox_answered'; item: string }
   | { on: 'job_finished'; job: string }
-  | { on: 'deployed'; env?: string | undefined };
+  | { on: 'deployed'; pipeline?: string | undefined };
 
 /** The condition in words: `VM-806 merged`, `at 2026-12-07 05:00 UTC`, `cron 0 9 * * *`. */
 export function followUpWhenText(w: FollowUpWhenInput): string {
@@ -55,7 +55,7 @@ export function followUpWhenText(w: FollowUpWhenInput): string {
     case 'job_finished':
       return `job ${w.job} finished`;
     case 'deployed':
-      return w.env ? `deployed to ${w.env}` : 'a deployment succeeded';
+      return w.pipeline ? `pipeline ${w.pipeline} succeeded` : 'a pipeline run succeeded';
   }
 }
 
@@ -70,7 +70,7 @@ const UNIT_S: Record<string, number> = { s: 1, m: 60, min: 60, h: 3600, d: 86400
 /**
  * `vibem chat follow-up --when` (VM-1002): `in:30m` · `at:<ISO time>` · `cron:<5 fields>[@<tz>]` · `pushed:<run>` ·
  * `ended:<run>` · `review:<KEY>` · `merged:<KEY>` · `verified:<KEY>` · `done:<KEY>` · `answered:<inbox id>` ·
- * `job:<id>` · `deployed[:<env>]`. Throws an Error naming the accepted forms.
+ * `job:<id>` · `deployed[:<pipeline>]`. Throws an Error naming the accepted forms.
  */
 export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
   const text = raw.trim();
@@ -112,11 +112,11 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
     case 'job':
       return { on: 'job_finished', job: need('job id') };
     case 'deployed':
-      return rest ? { on: 'deployed', env: rest } : { on: 'deployed' };
+      return rest ? { on: 'deployed', pipeline: rest } : { on: 'deployed' };
     default:
       throw new Error(
         `--when ${text}: one of in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>], pushed:<run>, ended:<run>, ` +
-          'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, deployed[:<env>]',
+          'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, deployed[:<pipeline>]',
       );
   }
 }

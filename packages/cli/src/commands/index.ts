@@ -10,7 +10,6 @@ import { laneCommands } from './lanes.js';
 import { diagnosisCommands } from './diagnoses.js';
 import { permissionCommands } from './permissions.js';
 import { runbookCommands } from './runbooks.js';
-import { environmentCommands } from './environments.js';
 import { skillCommands } from './skills.js';
 import { browserCommands } from './browsers.js';
 import { terminalCommands } from './terminals.js';
@@ -73,7 +72,6 @@ export const COMMANDS: readonly Command[] = [
   ...laneCommands,
   ...diagnosisCommands,
   ...runbookCommands,
-  ...environmentCommands,
   ...skillCommands,
   ...browserCommands,
   ...terminalCommands,

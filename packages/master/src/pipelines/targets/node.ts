@@ -16,7 +16,7 @@
  */
 import type { PipelineStep, ScriptCheckout } from '@vibem/shared';
 import { ulid } from 'ulid';
-import type { AutomationScripts } from '../../automations/scripts.js';
+import type { NodeScripts } from '../../pipelines/node-scripts.js';
 import type {
   PipelineStepContext,
   PipelineStepResult,
@@ -33,7 +33,7 @@ export const DEFAULT_TIMEOUT_MIN = 15;
 export const STEP_COMMAND_ENV = 'VIBEM_STEP_COMMAND';
 
 export interface NodeTargetOptions {
-  scripts: Pick<AutomationScripts, 'dispatch'>;
+  scripts: Pick<NodeScripts, 'dispatch'>;
   /** Script ids (tests pass fixed ones). */
   newId?: () => string;
 }

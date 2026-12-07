@@ -7,9 +7,10 @@
  * Triggers:
  * - `merged:<KEY>` — the task is `done`: a task reaches done only after a test run verified its work on the merge
  *   branch (VM-529), so its merge commit is on `merge_to`.
- * - `deployed:<KEY>[@<env>]` — merged, and a deployment that started after the task was done succeeded: of `<env>`, or
- *   of any environment of the project without one. `@master` (unless the project has an environment called `master`)
- *   is the platform itself: the running master was built after the task was done.
+ * - `deployed:<KEY>[@<pipeline>]` — merged, and a pipeline run that started after the task was done succeeded: of
+ *   `<pipeline>`, or of any pipeline of the project without one (VM-991: pipelines replace environments). `@master`
+ *   (unless the project has a pipeline called `master`) is the platform itself: the running master was built after the
+ *   task was done.
  * - `answered:<inbox id>` — the item has an answer (answered, auto-resolved or resolved with one); the answer is added
  *   to the follow-up as a task note.
  *
@@ -33,7 +34,8 @@ import type { TaskActor, TaskService } from './service.js';
 
 export interface FollowupServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & {
-    repos: Pick<Repositories, 'followups' | 'tasks' | 'inbox' | 'projects' | 'environments'>;
+    repos: Pick<Repositories, 'followups' | 'tasks' | 'inbox' | 'projects'> &
+      Partial<Pick<Repositories, 'pipelines' | 'pipelineRuns'>>;
   };
   tasks: TaskService;
   events?: EventBus;
@@ -98,14 +100,14 @@ export class FollowupService {
       throw new HttpError(
         400,
         'validation_failed',
-        `--when ${input.when}: expected merged:<KEY>, deployed:<KEY>[@<env>] or answered:<inbox id>`,
+        `--when ${input.when}: expected merged:<KEY>, deployed:<KEY>[@<pipeline>] or answered:<inbox id>`,
         { field: 'when' },
       );
     const kind = m[1] as FollowupKind;
     const ref = m[2]!;
     const env = m[3] ?? null;
     if (env && kind !== 'deployed') {
-      throw new HttpError(400, 'validation_failed', `--when ${input.when}: @<env> only with deployed:`, {
+      throw new HttpError(400, 'validation_failed', `--when ${input.when}: @<pipeline> only with deployed:`, {
         field: 'when',
       });
     }
@@ -131,9 +133,8 @@ export class FollowupService {
         });
       }
       if (kind === 'deployed' && env && !this.isMaster(projectId, env)) {
-        const exists = this.repos.environments?.getByName(projectId, env);
-        if (!exists)
-          throw new HttpError(400, 'validation_failed', `no environment ${env} in this project`, { field: 'when' });
+        if (!this.pipelineOf(projectId, env))
+          throw new HttpError(400, 'validation_failed', `no pipeline ${env} in this project`, { field: 'when' });
       }
       refId = task.id;
       refLabel = task.key;
@@ -186,8 +187,12 @@ export class FollowupService {
     return fired;
   }
 
+  private pipelineOf(projectId: string, name: string) {
+    return this.repos.pipelines?.getByName(projectId, name);
+  }
+
   private isMaster(projectId: string, env: string): boolean {
-    return env === MASTER_ENV && !this.repos.environments?.getByName(projectId, env);
+    return env === MASTER_ENV && !this.pipelineOf(projectId, env);
   }
 
   /** Why the trigger holds (a line for the note), or null. */
@@ -206,16 +211,10 @@ export class FollowupService {
       const built = this.opts.masterBuiltAt?.() ?? null;
       return built && built > doneAt ? { note: `${task.key} is in the running master (built ${built})` } : null;
     }
-    const envId = f.env ? this.repos.environments?.getByName(f.project_id, f.env)?.id : undefined;
-    if (f.env && !envId) return null;
-    const deployed = (
-      this.repos.environments?.deployments({
-        project_id: f.project_id,
-        ...(envId ? { environment_id: envId } : {}),
-        status: ['succeeded'],
-      }) ?? []
-    ).find((d) => (d.started_at ?? d.created_at) > doneAt);
-    return deployed ? { note: `${task.key} is deployed to ${deployed.environment} (deployment ${deployed.id})` } : null;
+    const pipelineId = f.env ? this.pipelineOf(f.project_id, f.env)?.id : undefined;
+    if (f.env && !pipelineId) return null;
+    const run = this.repos.pipelineRuns?.succeededSince(f.project_id, doneAt, pipelineId);
+    return run ? { note: `${task.key} is deployed: pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
   }
 
   private fire(f: Followup, why: { note: string; answer?: InboxItem }): Followup | undefined {
@@ -269,5 +268,5 @@ export class FollowupService {
 function triggerText(kind: FollowupKind, ref: string, env: string | null): string {
   if (kind === 'merged') return `${ref} is merged (done)`;
   if (kind === 'answered') return `${ref} is answered`;
-  return `${ref} is deployed${env ? ` to ${env === MASTER_ENV ? 'the master' : env}` : ''}`;
+  return `${ref} is deployed${env ? (env === MASTER_ENV ? ' to the master' : ` by pipeline ${env}`) : ''}`;
 }

@@ -22,8 +22,6 @@ export interface SecretWrite {
   value: string;
   /** Project ULIDs; kept on replace when undefined. */
   project_ids?: string[];
-  /** Environment ULIDs (VM-259); kept on replace when undefined. */
-  environment_ids?: string[];
   /** `<kind>:<id>` of the user a pasted value was stored for (set when the secret is created). */
   created_for?: string;
 }
@@ -79,7 +77,6 @@ export class SecretVault {
       name: input.name,
       value_enc: this.encrypt(input.name, input.value),
       ...(input.project_ids ? { project_ids: [...new Set(input.project_ids)] } : {}),
-      ...(input.environment_ids ? { environment_ids: [...new Set(input.environment_ids)] } : {}),
       ...(input.created_for ? { created_for: input.created_for } : {}),
     });
     this.register(input.name, input.value);
@@ -121,31 +118,12 @@ export class SecretVault {
     if (opts.projectId !== undefined && !meta.project_ids.includes(opts.projectId)) {
       throw new HttpError(403, 'forbidden', 'secret is not available to this project');
     }
-    // Environment-scoped secrets (VM-259) reach only their deployments, never a project's runs.
-    if (opts.projectId !== undefined && meta.environment_ids.length) {
-      throw new HttpError(403, 'forbidden', 'secret is scoped to environments: only their deployments get it');
-    }
     const value = this.tryDecrypt(name);
     if (value === undefined) {
       throw new HttpError(500, 'internal', 'secret cannot be decrypted (wrong master key or corrupted)');
     }
     this.register(name, value);
     return value;
-  }
-
-  /** Readable secrets scoped to an environment (VM-259), as `{NAME: value}`; unreadable ones are reported. */
-  valuesForEnvironment(environmentId: string): { values: Record<string, string>; unreadable: string[] } {
-    const values: Record<string, string> = {};
-    const unreadable: string[] = [];
-    for (const s of this.repos.secrets.listForEnvironment(environmentId)) {
-      const value = this.tryDecrypt(s.name);
-      if (value === undefined) unreadable.push(s.name);
-      else {
-        this.register(s.name, value);
-        values[s.name] = value;
-      }
-    }
-    return { values, unreadable };
   }
 
   /** All readable secrets scoped to a project, as `{NAME: value}` (unreadable ones are skipped and reported). */

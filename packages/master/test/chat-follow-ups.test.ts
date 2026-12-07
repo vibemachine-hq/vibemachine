@@ -374,7 +374,7 @@ describe('vibem chat follow-up --when (VM-1002)', () => {
       run: '01M97272K07QWVTYACY6P5VC43',
     });
     expect(parseFollowUpWhen('deployed', now)).toEqual({ on: 'deployed' });
-    expect(parseFollowUpWhen('deployed:prod', now)).toEqual({ on: 'deployed', env: 'prod' });
+    expect(parseFollowUpWhen('deployed:prod', now)).toEqual({ on: 'deployed', pipeline: 'prod' });
     expect(() => parseFollowUpWhen('soon', now)).toThrow(/one of in:/);
     expect(() => parseFollowUpWhen('in:soon', now)).toThrow(/a duration/);
     expect(() => parseFollowUpWhen('merged:', now)).toThrow(/needs task/);

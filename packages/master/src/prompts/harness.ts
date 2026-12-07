@@ -147,6 +147,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '2f85b70c0c1236d92adcf916b2bdcbea99757987afb19758eb028d06021a1538', // task VM-888 (controller requests carry a cause)
     'ebd4ed2e4f40a4803529e1aeee97bc06af2c2e559e22f68de22124948066c5b7', // task VM-1031 (verify only what changed; no gate, no e2e)
     '33cd97443afbf5229e702727353ed301196497bc768690c21620a236310c0a1b', // task VM-1046 (subtasks join the parent's lane; check task show before a lane request)
+    '1d33f2f9121196c80089802abb27b34d2f3412bd3ef65a6fdc2679f3178ebfc3', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -174,6 +175,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '7dbebb359254a873f32af91b7bdb585f7a8a9b89a459101b82dfed4fc8399fa7', // task VM-887 (deferred follow-ups)
     'c161e765af757eb8b42093496dbbbea093fce605f37f427f395d263c0c5e0402', // task VM-888 (controller requests carry a cause)
     'f4704cca3e1f19348f5668c00b603151f819c0c3745c42986c51b7460b2ef9e8', // task VM-1046 (subtasks join the parent's lane; check task show before a lane request)
+    '788923a90540366e8b062b7a0c3ea47055864ffe032880f3483eccf53413a74c', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -199,6 +201,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '5215b20621c645d053d3d83d28a406902ec34285695eef76e27a5e2bfc808d4a', // task VM-887 (deferred follow-ups)
     'aa0d12506bbad6e36d547270a0160b2ce96e8c3a18470054d2b5fdb0d2c40777', // task VM-888 (controller requests carry a cause)
     'af95633493e95468b016e8d84a5763b24f5a459848c7d86f05c87bfbbd53a78e', // task VM-1046 (subtasks join the parent's lane; check task show before a lane request)
+    '68ccf68e0f1fb07d45d838cb8ee5c9f86d1e4fe65b761016580d587eef44583c', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -215,6 +218,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f3fb12406fbf5273ea1b0c63310c3af8d1917d2afebe19d074570d2364e0e270', // task VM-888 (controller requests carry a cause)
     '612517c3fcfe27e09398d06f82e5e0a5138940c6558b8603a3bbf8bf9f8ba6ce', // task VM-880 (file any type as backlog, bulk)
     '38571e16be03d76a6437e4d3e03c68561fc2efabee630b275b151b6b496ed3b4', // task VM-1046 (subtasks join the parent's lane; check task show before a lane request)
+    '9399fd5bf8e2276d024387dda94a1a4b849fc951367f1e87a68407ac775b76b8', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -233,6 +237,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '033bd9aec10597d266b3eff02c88d658aa406a0e0caf9a5491a1866adbef8fe3', // task VM-888 (controller requests carry a cause)
     '9a69f303f0f89ce5b764773e54ff991eb41a4b6bba89daa3595bdd673f54651b', // task VM-880 (file any type as backlog, bulk)
     '9287f94826057eae3f3e6aba3a22501cc3da07e384d458d2dd0230328f62f953', // task VM-1046 (subtasks join the parent's lane; check task show before a lane request)
+    'dda4010e92c6d09b17b69d2149af814c26c5c2aa2733d694f0a4ebaa57812757', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

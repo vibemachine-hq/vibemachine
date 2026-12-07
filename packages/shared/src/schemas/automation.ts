@@ -39,7 +39,7 @@ export const AutomationWhen = named(
 export type AutomationWhen = z.infer<typeof AutomationWhen>;
 
 /**
- * What a rule does. Text fields (not a script's command) may hold `{{path}}` placeholders of the event context
+ * What a rule does (the `script` and `deploy` actions were removed by VM-991: pipelines run commands). Text fields may hold `{{path}}` placeholders of the event context
  * (`{{data.run.id}}`).
  * `create_task`/`start_run` act in the rule's project (or, for global rules, the event's project).
  */
@@ -83,25 +83,6 @@ const actionVariants = <S extends z.ZodType>(secret: S) =>
       secret: secret.optional(),
       timeout_seconds: z.int().min(1).max(120).optional(),
     }),
-    z.object({
-      /**
-       * A shell command (`sh -c`) in a fresh checkout of the project's repos inside a run-image container on a node
-       * (task 356): memory-capped, no provider credentials, nothing pushed. Runs as job `automation_script` (output in
-       * the job log); a non-zero exit fails the execution. The command is used verbatim: `{{path}}` placeholders are
-       * not filled in (event text is agent-written and would be shell injection).
-       */
-      kind: z.literal('script'),
-      command: z.string().trim().min(1).max(4000),
-      /** Default 10; the container is stopped after it. */
-      timeout_minutes: z.int().min(1).max(120).optional(),
-      /** Container memory limit, default 1024. */
-      memory_mb: z.int().min(128).max(16_384).optional(),
-    }),
-    z.object({
-      /** Deploy the rule's project (or the event's) to one of its environments (task 160; gated ones ask first). */
-      kind: z.literal('deploy'),
-      environment: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/),
-    }),
   ] as const;
 
 export const AutomationAction = named(
@@ -126,7 +107,7 @@ export const AutomationActionInput = named(
   z.discriminatedUnion('kind', actionVariants(SecretInput)),
 );
 export type AutomationActionInput = z.infer<typeof AutomationActionInput>;
-export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook', 'script', 'deploy'] as const;
+export const AUTOMATION_ACTION_KINDS = ['create_task', 'inbox', 'start_run', 'webhook'] as const;
 
 export const Automation = named(
   'Automation',
@@ -172,47 +153,6 @@ export const AutomationPatch = named(
   }),
 );
 export type AutomationPatch = z.infer<typeof AutomationPatch>;
-
-/**
- * Built-in rule templates (VM-27). `deploy-dev`: after every run or workspace terminal whose work was merged
- * (`run.integrated`, once per run however many repos), deploy the project to `environment` (default `dev`) — a gated
- * environment asks the owner each time.
- */
-export const AUTOMATION_TEMPLATES = ['deploy-dev'] as const;
-export const AutomationTemplateName = z.enum(AUTOMATION_TEMPLATES);
-export type AutomationTemplateName = z.infer<typeof AutomationTemplateName>;
-
-export const AutomationFromTemplate = named(
-  'AutomationFromTemplate',
-  z.object({
-    template: AutomationTemplateName,
-    /** Project id or slug (the rule deploys this project). */
-    project: z.string().min(1).max(200),
-    /** `deploy-dev`: the environment to deploy (default `dev`). */
-    environment: z
-      .string()
-      .regex(/^[a-z][a-z0-9-]{0,39}$/)
-      .optional(),
-    /** Default: the template's name (`deploy <environment> after merges`). */
-    name: NameText.optional(),
-    enabled: z.boolean().optional(),
-  }),
-);
-export type AutomationFromTemplate = z.infer<typeof AutomationFromTemplate>;
-
-/** The rule a template stands for (VM-27). */
-export function automationFromTemplate(t: AutomationFromTemplate): AutomationCreate {
-  const environment = t.environment ?? 'dev';
-  return {
-    project: t.project,
-    name: t.name ?? `deploy ${environment} after merges`,
-    ...(t.enabled !== undefined ? { enabled: t.enabled } : {}),
-    when: { events: ['run.integrated'] },
-    then: { kind: 'deploy', environment },
-    // A burst of merges must not queue a deploy per merge forever; the loop guard reports more.
-    max_per_hour: 12,
-  };
-}
 
 export const AUTOMATION_EXECUTION_STATUSES = ['running', 'succeeded', 'failed', 'skipped'] as const;
 

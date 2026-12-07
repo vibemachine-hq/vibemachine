@@ -1,5 +1,5 @@
 /**
- * The docker pipeline target (task VM-849) on the real AutomationScripts and NodeTarget with a fake node (its
+ * The docker pipeline target (task VM-849) on the real NodeScripts and NodeTarget with a fake node (its
  * `script.run` runs the command here with the session env) and a fake `docker` CLI (container state in a file:
  * `docker ps` lists it, `docker deploy <name> <image>` sets one). Covers TLS files and DOCKER_HOST, the ssh wrapper
  * with the pinned key, a changed host key, the replaced images as outputs and as VIBEM_PREVIOUS_IMAGE_* for a
@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Node, NodeScriptRunMessage, PipelineStep } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AutomationScripts } from '../src/automations/scripts.js';
+import { NodeScripts } from '../src/pipelines/node-scripts.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { keyFingerprint } from '../src/git/ssh.js';
 import { DockerTarget, dockerEndpoint } from '../src/pipelines/targets/docker.js';
@@ -74,7 +74,7 @@ function harness(offered: string[] = [hostKey()]) {
   } as never);
   const bin = fakeDocker();
   const sent: NodeScriptRunMessage['script'][] = [];
-  const scripts: AutomationScripts = new AutomationScripts({
+  const scripts: NodeScripts = new NodeScripts({
     repos: db.repos,
     nodes: {
       connectedNodes: () => [{ id: 'N1', name: 'pi', status: 'ready' } as Node],

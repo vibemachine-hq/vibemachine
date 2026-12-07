@@ -128,7 +128,7 @@ describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () =
 
   it('three failed jobs of one kind in a row raise one item; a success of that kind resolves it', () => {
     const h = new HealthEvents({ repos: db.repos, events });
-    const job = (status: string, kind = 'automation_script', id = 'J1') => ({
+    const job = (status: string, kind = 'backup', id = 'J1') => ({
       type: 'job.finished',
       data: { job: { id, kind, status, project_id: null, node_id: null, error: 'exit 1' } },
     });
@@ -136,10 +136,10 @@ describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () =
     expect(h.onEvent(job('failed', 'tool_update'))).toBeNull(); // another kind
     expect(h.onEvent(job('failed'))).toBeNull();
     expect(h.onEvent(job('cancelled'))).toBeNull(); // neither breaks nor counts
-    const item = h.onEvent(job('failed', 'automation_script', 'J3'));
+    const item = h.onEvent(job('failed', 'backup', 'J3'));
     expect(item).toMatchObject({
-      dedup_key: jobLoopKey('automation_script', null),
-      title: 'automation_script jobs keep failing',
+      dedup_key: jobLoopKey('backup', null),
+      title: 'backup jobs keep failing',
     });
     expect(item!.context).toContain('vibem job show J3');
     expect(h.onEvent(job('succeeded'))).toMatchObject({ id: item!.id, status: 'resolved' });

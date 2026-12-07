@@ -685,18 +685,19 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   controller; the run prompt says so.
 - **Follow-ups** (task VM-887, VM-803 T-followups): "do X once Y merged, was deployed or answered" without anyone being
   asked before. `POST /projects/:id/followups {title, description?, when, for?}` (`vibem followup "<X>" -d "<details>"
-  --when merged:<KEY> | deployed:<KEY>[@<env>] | answered:<inbox id> [--for dev|controller]`, MCP `add_followup`,
+  --when merged:<KEY> | deployed:<KEY>[@<pipeline>] | answered:<inbox id> [--for dev|controller]`, MCP `add_followup`,
   capability `followup.create`, every role) files a task in `backlog` (label `followup`, its description names the
   trigger; any type, also from research/design runs, because it is always backlog) and a `followups` row (`waiting`).
   Triggers: `merged` — the task is `done` (done only after a test run verified its merged work, VM-529);
-  `deployed` — merged and a deployment of `<env>` (no env: of any environment of the project) that started after the
-  task was done succeeded; `@master` (when the project has no environment of that name) is the platform itself: the
+  `deployed` — merged and a pipeline run (§17.45) of `<pipeline>` (none named: of any pipeline of the project) that
+  started after the task was done succeeded (VM-991: pipelines replaced environments); `@master` (when the project
+  has no pipeline of that name) is the platform itself: the
   running master was built after the task was done; `answered` — the inbox item has an answer, which is added to the
   follow-up as a task note. When it holds — checked at creation, on every event of the project and by a sweep every
   5 minutes (a master restart with a new build) — the row is `fired`, event `followup.fired`, and a `dev` follow-up
   goes `backlog` → `ready` (note "Follow-up fired: …"), while a `controller` one stays in the backlog with that note
   and the project controller gets a message (held for its usage limit like any) to do it and close the task. Unknown
-  tasks, items or environments, a cancelled task and `@env` without `deployed` → 400. Deferred requests are
+  tasks, items or pipelines, a cancelled task and `@<pipeline>` without `deployed` → 400. Deferred requests are
   follow-ups, not controller requests (run protocol, `vibem-protocol` skill).
 - **Next-task selection** (`GET tasks/next?mode=`): status `ready`, all deps `done` (dev and test: `done` or `review`,
   task 532 — so work goes on and one test run verifies both — but a dependency in `review` counts only once its work
@@ -1471,8 +1472,8 @@ tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: 
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
 vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message], chat: [create_task, update_task, add_task_attachments, create_memory, create_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854; chats hold a run token: only what it may call, VM-813)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
-gates: [deploy, publish, push_public, delete_data, hardware_write]   # need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
-gate_hooks: { deploy: { webhook: https://ci.lan/hooks/deploy, secret: DEPLOY_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
+gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
+gate_hooks: { publish: { webhook: https://ci.lan/hooks/publish, secret: PUBLISH_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
 controllers: { allow_approvals: false, allow_approvals_until: null, allow_security_changes: false, allow_security_changes_until: null, allow_all: false, allow_all_until: null, danger_mode: false, danger_mode_until: null, danger_mode_node: null, danger_repos: [], danger_companion_remote: null, danger_companion_credential: null, danger_companion_branch: main, danger_host_rules: null, danger_changelog_path: "~/CHANGELOG.md" }   # danger switches (decision 51, task 319; allow_all task VM-264): owner-only, on only via POST /config/danger with the owner password, auto-revert (default 60 min), audited, red UI banner while on; allow_all also opens parallel.* and owner-only routes/actions except a never-list (§10, VM-290; never controllers.*, host_root_setup); config changes a switch allowed are audited `(controller under <switch>)`, `data.under_switch`; danger_repos/danger_companion_* = the danger session's extra checkouts (VM-548, §17 Danger mode; not switches: the owner edits these four in Settings like any owner-only key, VM-561); danger_host_rules/danger_changelog_path = its Host admin block (VM-474)
 context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 }   # §6.3 dynamic prompt budget; §17.17 node-side providers (0 = off)
 ui: { send_with: enter }   # message composers: enter = Enter sends (Ctrl/Shift+Enter new line), ctrl_enter = Ctrl+Enter sends (task 529)
@@ -2334,14 +2335,14 @@ event's `data.placement`.
   gets the outcome as context with the owner's next message (`GET /confirmations/:id`). Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
-  automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58),
-  environments (their actions run scripts on the master) and deleting a project (65). Coverage matrix:
+  automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58)
+  and deleting a project (65). Coverage matrix:
   `packages/master/test/controller-settings.test.ts`.
   **Global controller standing rights** (task VM-346, owner 2026-12-02; extends decisions 51, 60, 61): the global
   controller manages nodes (every field and setting, devices, mounts, env with secret names, tools and the tool
   catalog, packages, updates; destructive node calls through the confirmation above) and server settings (the global
   config layer incl. the security keys, global prompts, MCP catalog, skills, account metadata, git provider name/
-  owner/default/test/delete, preview settings, automations without deploy rules or pasted secret values) without a
+  owner/default/test/delete, preview settings, automations without pasted secret values) without a
   switch. Still the owner's: secret and credential values, tokens, logins, the danger switches and `controllers.*`,
   `parallel.*` (decision 57), approvals and where they are answered (`gates`, `gate_hooks`, notification
   destinations, `allow_approvals`), `host_root_setup`, `full_access`, a node's `runtime.allow_full_access` and
@@ -2604,10 +2605,10 @@ event's `data.placement`.
   (a `run.pushed`, or a `run.agent_push` with result ok, after it was registered) / `run_ended`; `review:` /
   `verified:` / `done:<KEY>` → `task_review|task_verified|task_done` (the task is at that status or past it; review <
   verified < done); `merged:<KEY>` → `task_merged` (a `run.merged` after it was registered of a run working on the
-  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<env>]` (a
-  deployment of that environment, else any of the project, succeeded after it was registered). What it refers to must
+  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>]` (a
+  run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991). What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
-  master checks the stored state on every event that can make one hold (run/task/inbox/job/deployment events), at
+  master checks the stored state on every event that can make one hold (run/task/inbox/job/pipeline events), at
   start and every 30 s, and a time before the next sweep gets a timer of its own; so a follow-up whose event happened
   while the master was down or the session slept still fires. When the condition holds the master answers the request
   `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
@@ -3329,7 +3330,7 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
     "take control / hand back".
   - Agents attach to **the same browser** (Playwright MCP over its CDP endpoint), so the owner watches what the
     agent does in real time; test sessions can record their browser checks.
-  - Quick links: app previews of the run (§17.10), environment URLs (§17.12). Screenshots go to artifacts (§17.5).
+  - Screenshots go to artifacts (§17.5).
   - Implemented (task 165, API "Browser sessions"): node protocol 15 `browser.open|close|list`; the node runs a
     container `vibem-run-browser-<id>` (`vibem.kind=browser`, run image + the node's `playwright` tool, memory cap
     default 1024 MB, 2 CPUs) with headless Chromium on loopback and a forwarder exposing CDP on port 9222 of the
@@ -3780,83 +3781,31 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     router/dnsmasq, Pi-hole, AdGuard Home, Umbrel and VPN clients.
 
 ### 17.11 Automations (hooks)
-*The `deploy` and `script` actions and the `deploy-dev` template are replaced by Pipelines (§17.45) and removed by
-VM-991; the other actions stay.*
+*The `deploy` and `script` actions and the `deploy-dev` template were replaced by Pipelines (§17.45) and removed
+without aliases by VM-991 (§17.45.8): a deploy after a merge is a pipeline with a `merged` trigger.*
 Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.
 Events: run ended (mode, status), task status changed, milestone done, test session passed/failed, inbox answered,
-schedule tick, git push to a branch, node up/down. Actions: run a script in a run environment (e.g.
-`scripts/deploy.sh`), deploy to an environment (§17.12), create task/inbox item, start a run (mode), notify,
-call a webhook. Every execution is logged as an event (+ artifacts); failures create inbox items. The owner's
-"redeploy the dev instance after every session" becomes a built-in automation template — implemented as
-`deploy-dev` (VM-27: `POST /automations/from-template`, `vibem automation add --template deploy-dev [--env dev]`):
-`when run.integrated then deploy <environment>`. `run.integrated` is published once per run or workspace terminal
-after its post-run merges when at least one repo got new commits (`run.ended` comes before the merge; `run.merged`
-once per repo), so a run that changed two repos deploys once, with both merged.
+schedule tick, git push to a branch, node up/down. Actions: create task/inbox item, start a run (mode), call a
+webhook. Every execution is logged as an event; failures create inbox items. `run.integrated` is published once per
+run or workspace terminal after its post-run merges when at least one repo got new commits (`run.ended` comes before
+the merge; `run.merged` once per repo).
 Implemented (task 159, API.md "Automations"): owner-only rules in the `automations` table, evaluated by a durable
 outbox consumer (`automations`, starts at the newest event — rules never replay history). `when.events` are event
 types or prefixes; `when.if` holds conditions on the event context (`data.run.mode: dev`, `data.to: [done]`); text
-fields of actions take `{{path}}` placeholders. Actions so far: create task, inbox item, start run (mode or the
+fields of actions take `{{path}}` placeholders. Actions: create task, inbox item, start run (mode or the
 scheduler's choice), signed webhook. Each rule runs at most once per event (`automation_executions` is unique per
 rule and event seq), logs `automation.executed` / `automation.failed`, and failures keep one open, non-blocking inbox
 item per rule (later failures update its count, error and thread; the rule's next success resolves it; task 362). No rule can
 loop: events caused by automations (actor `automation:<id>`) and `automation.*` events never trigger rules, and
-`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). The **script** action (task 356)
-runs a shell command (`sh -c`, verbatim — no placeholders, event text is agent-written) as master job
-`automation_script`: a connected ready node of protocol ≥ 17 gets `script.run`, checks the project's repos out into a
-throwaway session (git credentials via `secrets.request` with the script id: a read-scoped token of the project's
-machine account under a per-script label, revoked afterwards; plus the project's vault secrets — never a run token),
-runs the command in the run image as a `vibem.kind=job` container (memory `memory_mb`, default 1024; 1 CPU; stopped
-after `timeout_minutes`, default 10), pushes nothing and removes the checkout. The output tail (64 KiB) goes into
-the job log; exit 0 succeeds, anything else (exit code, timeout, OOM) fails the execution with the tail in the error.
-The execution stays `running` with `{job_id}` until the job ends; the job has one attempt (cancel or a master
-shutdown fail the execution — the node stops the container at its timeout — and a restart fails executions whose job
-it ended). Master jobs run one at a time, so a long script delays other master jobs. The deploy-dev template needs Docker in the script container (task 402, after docker-in-run
-task 97); the deploy action (§17.12) and the settings UI are follow-up tasks.
+`max_per_hour` (default 20) skips executions beyond a rolling hour (reported once). Rules with a removed action are
+refused by the VM-991 migration (§17.45.8), never dropped silently.
 
-### 17.12 Environments and deployments
-*Replaced by Pipelines (§17.45, owner 2026-12-06): removed without aliases by VM-991 (§17.45.8); node deploy targets
-stay.*
-Project entity `environment {name (dev|staging|prod|…), target node(s), deploy action (script/compose/systemd),
-health check, url, gate (none|approval), secrets scope}`; `deployment {env, commit per repo, run/automation, status,
-logs, started/ended}`. Deploys are actions (automation, controller, owner button) — never free-form prompt text;
-gated environments require an approval inbox item. Environment URLs appear on the project page.
-Implemented (task 160, API.md "Environments"): tables `environments {name, url, gate none|approval, deploy {kind
-script, command, timeout_minutes (15), memory_mb (1024)}, health {url, expect_status (200), timeout_seconds (60)}}`
-and `deployments {environment, status pending_approval|queued|running|succeeded|failed|rejected, commits {repo:
-sha}, triggered_by, job_id, inbox_item_id, error}`. A deploy (owner or controller via `POST /environments/:id/deploy`,
-an automation action `deploy {environment}`) queues job `deployment` (one attempt), which runs the command like an
-automation script (§17.11: a fresh checkout on a node, memory-capped, nothing pushed), records the checked-out
-commit of every repo, then polls the health URL. A gated environment first opens an approval item (gate `deploy`;
-the gate-hook webhook of `deploy` is not called for it); the owner's approve queues the job, anything else ends it
-`rejected`. *Source (VM-255):* a deploy may name what to deploy — `{branch}`, `{tag}` (each repo that has it; the
-others their merge branch; none → failed), `{commit {repo: sha}}` (named repos pinned, others their merge branch) or
-`{deployment: id}` (exactly the commits a previous deployment of the project recorded: re-deploy, rollback,
-promotion); the deployment stores it as `source` (null = the merge branch heads) next to the `commits` it checked out.
-The node checks out the commits itself (`script.run.checkout`, protocol 32; tags fetched by name, an unknown full
-commit id fetched once). In the web UI (VM-316) Deploy opens a source choice (merge branch heads by default; branch,
-tag, commit per repo, or an earlier deployment of the environment — a deployment row's Redeploy preselects it), and
-deployment rows and the card's Last deploy show the source (`heads`, `branch …`, `tag …`, `commits …`, `redeploy of
-…`, `rollback to …`, `external …`). *Rollback (VM-256):* every environment version is kept in the entity history (§17.18) and a
-deployment records the version it ran with (`environment_version`); `POST /environments/:id/rollback {to?}` (`vibem
-rollback`) re-deploys a succeeded deployment (default the one before the newest succeeded) — its commits with the
-deploy action and health check of its version — as a new deployment with `rollback_of`; the gate applies, secrets
-are current. *External records (VM-261):* a deployment run outside VibeMachine (the owner's prod script, CI) is recorded
-with `POST /environments/:id/deployments/record` (owner token; `source {external}`, nothing executed) so history,
-rollback targets and the environment's state include it. *Health on the node (VM-258):* `health.checks` (http GETs from the deploying node, e.g. on 127.0.0.1;
-commands in a container like the deploy's) run after the deploy command, before the master's URL check; every result
-(`by`, kind, target, ok, detail, duration) is stored in the deployment's `health` and a failed one fails it
-(auto-rollback: the compose strategy, phase 2). *Runs deploy (VM-260):* `environment.runs_may_deploy` (null = the
-gate's default: on for gate `none`, off for `approval`) lets the project's runs call `POST /environments/:id/deploy`
-(`vibem deploy <env> --wait`, also the generated MCP tool); elsewhere a run token gets 403 `runs_may_not_deploy`. A
-gated environment still opens the approval item and `--wait` waits for it like `approve-request`. `--wait` prints the
-status, URL, commits and health results (exit 0 only on success), so the run verifies in the same session. A run's
-deployment gets only the environment's own vault secrets (as a gated one), since it may deploy the run's own branch.
-Dev and test run prompts list the environments the run may deploy (block `deploy`). *Variables and secrets (VM-259):* `environment.vars` (plain, versioned)
-reach the deploy container below the target's env; vault secrets scoped to environments (`environment_ids`) reach only
-those environments' deployments — a gated environment gets nothing else from the vault, an ungated one also the
-project's — and never runs. Failures end it `failed` with a non-blocking inbox item. One deployment per environment at a time
-(409). "compose"/"systemd" deploys are commands (`docker compose up -d`, `systemctl restart …`); they need Docker or
-host access in the container (task 97/140). Project-page UI: task 405.
+### 17.12 Node deploy targets
+*Environments and deployments (task 160 and its follow-ups: `environment`/`deployment` entities, `/environments*`,
+`vibem env|deploy|rollback`, the `deploy` gate default, the deploy block of run prompts, environment-scoped secrets,
+environment health in the self-test) were replaced by Pipelines (§17.45, owner 2026-12-06) and removed without aliases
+by VM-991 (§17.45.8, DECISIONS). What stays is the node side below: deploy targets and the registry access of a
+`script.run` session, now used by the pipeline `node` target (§17.45.2) with `docker_target`.*
 *Node deploy targets (VM-110/VM-230):* the host's Docker reaches a deploy only through a target the owner declares
 on the node, in `<node data dir>/deploy-targets.json` (never mounted into any container, so no run, script or master
 can widen it): `targets {<name>: {compose_project, ports, binds, volumes, image_repos, env}}`. A target whose compose
@@ -3870,33 +3819,33 @@ inspect; build `-t`, `tag` and `rmi` only onto tags of `image_repos` — an entr
 `<repository>:<tag prefix>*` (VM-232: dev's `vibemachine:deploy-*` never reaches prod's `vibemachine:prod-*`; Docker
 Hub's long form `docker.io/library/x` counts as `x`). Nothing is labelled or removed at the end (what a deploy starts
 keeps running). Limit: a target that binds the Docker socket (a VibeMachine dev instance needs it) hands the
-deployed service host Docker by design; the boundary is the owner's target file and the deploy gate.
-*Environments on deploy targets (VM-231):* an environment's `deploy.target` names a node deploy target (`vibem env
-add|set --target`). The node loads its targets at start and lists their names in its hello
-(`capabilities.deploy_targets`, protocol 31); the deployment job picks the first ready node (by name) that lists the
-target — none → the deployment fails with an error naming the target and every ready node's targets. `script.run`
-carries `deploy_target`; the node reads `deploy-targets.json` again (an edit applies to the next deployment; the hello
+deployed service host Docker by design; the boundary is the owner's target file and the pipeline's approval (§17.45).
+*Steps on deploy targets (VM-231, pipelines since VM-991):* a pipeline `node` step's `docker_target` names a node
+deploy target. The node loads its targets at start and lists their names in its hello
+(`capabilities.deploy_targets`, protocol 31); the step picks the first ready node (by name) that lists the
+target — none → the step fails with an error naming the target and every ready node's targets. `script.run`
+carries `deploy_target`; the node reads `deploy-targets.json` again (an edit applies to the next step; the hello
 after the next reconnect), refuses a target it does not declare before any checkout, starts the target's
 `DeployDockerProxy` (session dir `docker.sock`, else `<data>/sock/<id>.sock`) before the container and closes it after
 the container ended (also when it failed to start). The container gets it as `/var/run/docker.sock` with
 `DOCKER_HOST=unix:///var/run/docker.sock`, `DOCKER_BUILDKIT=0`, `COMPOSE_DOCKER_CLI_BUILD=0`, the target's `env` (never
 overriding those), `VIBEM_DEPLOY_TARGET`, and the project's run tools like a workspace terminal (data-dir tools, Nix
 profiles, vibem CLI, caches): the docker CLI and compose come from the project's Nix package `docker-client` (the run
-image ships no Docker client). Only the Docker runtime offers targets. Without a target a deployment runs on any ready
+image ships no Docker client). Only the Docker runtime offers targets. Without a target a step runs on any ready
 node and sees no Docker. The hello also lists the entries the node refused with why
 (`capabilities.deploy_targets_refused`, VM-257); `GET /nodes/:id` shows both as `deploy_targets` (null while not
 connected), the node page has a read-only Deploy targets card and `vibem node show` a `deploy targets` line, and the
-error of a deployment whose target no ready node lists includes a node's refusal of that target.
-*The dev instance from a job (VM-232):* the proxy forwards no BuildKit sessions, and the classic builder refuses
+error of a step whose target no ready node lists includes a node's refusal of that target.
+*The dev instance from a node step (VM-232):* the proxy forwards no BuildKit sessions, and the classic builder refuses
 `RUN --mount` and `COPY --chmod`, so a deploy script builds from classic copies of the Dockerfiles
 (`scripts/lib/classic-dockerfile.sh`: cache mounts dropped, `COPY --chmod` → `COPY` + `RUN chmod` as root, other
 BuildKit-only syntax refused) — `docker-compose.yml` takes `VIBEM_DOCKERFILE`, `run-image.sh` `RUN_IMAGE_DOCKERFILE`.
 One-off containers run detached (`compose_host_chown_data`: `compose run -d`, wait, logs, rm), since attach is
 refused. Host-specific values (the instance's URL as containers reach it, the node data dir's host path) come from
 the target's `env`: inside the container 127.0.0.1 and `hostname -I` are the container's.
-*Deploy images through the registry (task VM-208, §17.40):* with a registry configured for the project, the deployment
-job puts the project's registry access into the session env as the node-only `VIBEM_REGISTRY_AUTH` (only for nodes of
-protocol 31+, which strip it before any container starts; an older node deploys without it and the job log says so).
+*Deploy images through the registry (task VM-208, §17.40):* with a registry configured for the project, a `node` step
+with a docker target puts the project's registry access into the session env as the node-only `VIBEM_REGISTRY_AUTH` (only for nodes of
+protocol 31+, which strip it before any container starts; an older node deploys without it and the step log says so).
 The deploy container gets `VIBEM_REGISTRY` (host) and `VIBEM_IMAGE_PREFIX` (`<registry>/<namespace>/<project>-`), never
 the credential: the target's Docker socket lets it push `<prefix><image>:<tag>` (nothing else) and adds the login as
 `X-Registry-Auth` to those pushes and to pulls of `<prefix>…`. So a deploy builds once
@@ -3965,16 +3914,16 @@ Gitea delivers commit-status webhooks from 1.23 on; with 1.22 the hook carries t
 
 ### 17.14 Project templates
 Template = bundle {workspace files (rules.md, .vibemachine/Dockerfile, setup.sh), repos layout, config overrides,
-prompt-builder options, MCP + skills selection, automations, environments, starter milestones}. Built-ins: generic,
+prompt-builder options, MCP + skills selection, automations, starter milestones}. Built-ins: generic,
 node-ts, python-uv, rust, android, docs-only; custom templates can be saved from an existing project. Project
 creation by name optionally takes a template (controller picks one from the description).
 Implemented (task VM-777): `GET /templates` lists the built-ins (code, read-only) and custom templates (table
 `project_templates`, owner-only `POST /templates`, `DELETE /templates/:name`, save as template
-`POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides, automations and
-environments (the `.vibemachine/project.yaml` shapes of §17.25), starter milestones, project skills and prompts.
+`POST /projects/:id/template`). A bundle holds workspace files, extra repos, config overrides and automations
+(the `.vibemachine/project.yaml` shapes of §17.25), starter milestones, project skills and prompts.
 `POST /projects {template}` (default `generic`; `default` stays its alias) seeds the workspace with the generic files
 overlaid by the template's, uses its repos when the request lists none, and then creates its skills, prompts, config,
-milestones, environments and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
+milestones and automations as the owner's (a template is the owner's own); a part that fails (e.g. an MCP
 server or skill selected in the config that this master lacks) is skipped and noted in `project.template_applied`.
 Saving copies the project's entities except owner-only machine settings (danger switches, `full_access`,
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
@@ -3983,17 +3932,19 @@ global controller proposes a template with the project and creates it with `vibe
 Web UI (task VM-776): the New project dialog's `TemplatePicker` (built-ins in their canonical order, then custom ones,
 each with title and description; `generic` preselected), Settings › Templates (every template with its bundle summary,
 Show for the whole bundle, Delete for custom ones) and Project settings › General › Save as template (name proposed from
-the slug, title, description, Replace).
+the slug, title, description, Replace). Since VM-991 a bundle with environments is refused (400), as is a stored one at
+the migration (§17.45.8).
 
 ### 17.16 Project export / import
 `vibem project export <slug>` → archive (JSON per entity type with versions, memory, prompts, config, MCP/skills
-refs, automations, environments, artifacts manifest optional, transcripts optional; secrets never included — only
+refs, automations, artifacts manifest optional, transcripts optional; secrets never included — only
 their names) and `vibem project import <archive>` on another installation (repos re-linked to the target git
 provider). Same serialisation as the outbox payloads.
 Implemented (task VM-23): `GET /projects/:id/export` / `POST /projects/import` (owner only). The archive is one JSON
 document (`format: vibem-project-archive`, version 1; the CLI gzips it): the project row and one array of database rows
 per entity type — repos, milestones, tasks, lanes, memories, prompts + prompt versions, skills, project MCP servers,
-automations, environments, runbooks, schedules, pause points, entity history; `--artifacts` adds the artifact manifest
+automations, runbooks, schedules, pause points, entity history (an archive with environments is refused since
+VM-991); `--artifacts` adds the artifact manifest
 (metadata only; not imported), `--transcripts` the finished runs with their transcript entries. Column names are the API
 field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
 names the project uses, and the vault's redactor runs over every string. Import creates a new project with new ids
@@ -4001,7 +3952,7 @@ names the project uses, and the vault's redactor runs over every string. Import 
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
-blocked, inbox items, events, deployments and usage stay on the source, and an active project arrives paused.
+blocked, inbox items, events, pipeline runs and usage stay on the source, and an active project arrives paused.
 Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
@@ -4134,7 +4085,7 @@ auto-resolving one confirms it.
 
 ### 17.25 Config as code (optional)
 Per project, optional two-way sync between the DB and `.vibemachine/project.yaml` in the workspace repo (config
-overrides, prompt-builder options/free text, MCP/skills selection, automations, environments, milestones optional).
+overrides, prompt-builder options/free text, MCP/skills selection, automations, milestones optional).
 DB remains the source of truth; changes from git are applied as a new version (history + audit) after validation;
 DB changes are committed by the master to the workspace repo; conflicts → inbox item. Secrets never synced.
 Implementation (task VM-24): opt-in per project with `config_sync.enabled` (`config_sync.milestones` adds the
@@ -4142,7 +4093,7 @@ milestones; `config_sync` itself is never in the file). The file lives on the wo
 project's git provider (read with the provider's `readFile`, written with `commitFiles` as the master's identity) and
 holds `version: 1`, `config` (the project's config overrides — prompt-builder options, MCP/skills selection and every
 other project setting), `automations` (by name: `enabled`, `when`, `then`, `max_per_hour`; a webhook `secret` is a
-secret name), `environments` (by name: `url`, `gate`, `deploy`, `health`, `vars`, `runs_may_deploy`) and, with
+secret name) and, with
 milestones on, `milestones` (by key: `title`, `acceptance`, `order`; removing one from the file does not delete it, the
 next commit writes it back). The master keeps the last document both sides agreed on (`config_sync.base`, canonical
 JSON) and syncs every `git.poll_minutes`, a few seconds after a DB edit of these entities, after a run's merge and on
@@ -4150,7 +4101,7 @@ JSON) and syncs every `git.poll_minutes`, a few seconds after a DB edit of these
 applied in one transaction as new versions (config patch, entity changes; history and events with actor
 `config-sync`, plus `config.synced`), then the normalised document is committed back if it differs; only the DB changed
 → committed; both changed → a `decision` inbox item (keep VibeMachine's / apply the file / leave it). Runs commit to the
-workspace repo, so a file edit carries a project controller's rights: changes to automations, environments or owner-only
+workspace repo, so a file edit carries a project controller's rights: changes to automations or owner-only
 settings wait for an inbox item the **owner** answers (a controller's answer applies nothing owner-only). An invalid file
 raises an item and blocks both directions until it is fixed or overwritten. Secrets: a secret setting in the file must
 be a secret name (a value is refused), other fields use `{{secret:NAME}}`; a rendered file in which the vault's redactor
@@ -5344,7 +5295,7 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   node's next run ended, since that run resolved the image (task VM-666); MCP check failures (`mcp:<name>@<node>`, resolved by a passing
   check); Nix package install failures (`package:<attr>@<node>@<project id|shared>`, resolved when a sync installs or
   removes it); automation and schedule failures (`failure:<actor>`, still counting repeats, resolved by the next
-  success); failed deployments (`deploy:<environment id>`, resolved by the next good deployment there). Items that
+  success). Items that
   ask the owner a decision whose answer drives code keep their types: `limit` (provider limits and budgets — wait /
   fallback / continue), the project holds (`blocked` stall and setup-failure holds with Resume), task blockers
   (`blocked` with `task_ids`) and approvals; node join/provisioning results stay `node`. Health items push on their
@@ -5352,17 +5303,15 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   push) unless its urgency is `low` (then `inbox_question`).
   Older open items of the previous types are still found by their titles, so an upgrade makes no duplicates.
 - **Health watch** (task VM-142, part B): with the scheduler, the cheap checks — disk, backups, nodes (connection,
-  version, container runtime, clock), accounts, git providers, outbox lag, automations, environment health and the
+  version, container runtime, clock), accounts, git providers, outbox lag, automations and the
   job queue — run every
   `doctor.watch.tick_minutes` (default 2, 0 = off) and open / resolve health items within one tick, sharing the
   self-test's `doctor:` keys (one failure, one item). Flap damping: an item opens after `fail_after` (default 2) bad
   ticks in a row — fail = urgent, warn = normal, a warn turning into a fail becomes urgent — and resolves after
   `recover_after` (default 3) good ones; a check that no longer reports (node removed) counts as good. The expensive
   checks (database integrity, permissions, TLS, preview DNS, node tools) stay in the daily self-test, which no longer
-  resolves an item whose check still warns. Environment health (VM-164, `environment.<id>`): the health URL of every
-  environment that has one and has succeeded at least once, GET with a 5 s timeout from the master; another status
-  or no answer warns (fix: look, redeploy or `vibem rollback`); an environment with a queued or running deployment is
-  not probed (ok, "deployment in progress"). Job queue (`jobs`): runnable queued master jobs (backoff elapsed; node
+  resolves an item whose check still warns. Environment health (VM-164) left with environments (VM-991);
+  a pipeline checks its own deploy with an `http` step (§17.45.2). Job queue (`jobs`): runnable queued master jobs (backoff elapsed; node
   jobs wait for their node and do not count) older than 10 min with none running fail ("the job runner is stuck"),
   older than 60 min while others run warn.
 - **Master-down watchdog** (task VM-144, part D): the inbox cannot announce the master's own outage, so nodes do it.
@@ -5413,8 +5362,7 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   `@yearly`, evaluated in the owner's timezone (`schedule.timezone`, null = the master host's). A DST gap skips the
   missing minutes; a repeated hour fires once. A timezone change recomputes every next fire.
 - **Action** (one): `create_task {title, description?, priority?}`, `inbox {title, context?}`, `start_run {mode?}`,
-  `deploy {environment}` (one of the project's environments; removed by VM-991, a pipeline's `schedule` trigger
-  replaces it, §17.45), `runbook {runbook_id, inputs?}` (ask-first by default,
+  `runbook {runbook_id, inputs?}` (ask-first by default,
   §17.34) or `event` (nothing but the event). Project actions need a
   project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
   rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
@@ -5600,9 +5548,9 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   the **Node images** card (Build on <node> starts the VM-277 job); `vibem node image ls` prints it.
 - **Project images** (task VM-208): a project's images are `<registry>/<namespace>/<project slug>-<image>:<tag>` (lower
   case) with the `vibem.*` labels of their build: the run image is `<prefix>run:<cache key>` (§6.1 step 3), deploy
-  images are named by the deploy (§17.12). The master hands the project's access (`RegistryService.imageAccess`: host,
+  images are named by the deploying step (§17.12). The master hands the project's access (`RegistryService.imageAccess`: host,
   prefix, the base image `<registry>/<namespace>/vibemachine-run:<version>`, username and the write token) to a node
-  only inside the session env of a deployment, as the node-only `VIBEM_REGISTRY_AUTH` (JSON; protocol 31: such nodes
+  only inside the session env of a pipeline `node` step with a docker target, as the node-only `VIBEM_REGISTRY_AUTH` (JSON; protocol 31: such nodes
   strip it before any container starts and log in themselves with a throwaway Docker config, password on stdin). Kind
   `none`, an incomplete setting or a missing secret hand nothing over: every node keeps the images it builds.
 - **Cleanup and usage** (task VM-317, backend of VM-209): the master reads every project's effective registry over the
@@ -5887,7 +5835,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | `notify` | owner notifications and answers (§11) | `webpush` (built-in), `ntfy`, `telegram` (incl. two-way controller chat), `discord`, `slack`, `matrix`, `smtp`, `webhook` (signed) (M17) |
 | `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `gemini`, `openrouter`, `ollama` (local, on a node) (M14) |
 | `tracker` | issue intake and sync (§17.13) | `github`, `gitlab`, `gitea`/`forgejo` issues, `jira` (Cloud), `plane` (M18) |
-| `deploy` | environment targets (§17.12) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); the current node script deploy stays the default target |
+| `deploy` | pipeline step targets (§17.45.2) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); a pipeline's `node` step stays the built-in target |
 | `secrets` | secret backend for secret refs | built-in vault (always), `vault` (HashiCorp, M20) |
 | `mcp` | a third-party MCP server with credentials and no core adapter | `mcp` (e.g. Sentry, Atlassian before a Jira adapter) |
 AI harnesses (VM-823 decision; `HARNESS_OF` in `packages/agent-adapters`): a provider runs on the CLI that fits it —
@@ -6152,7 +6100,7 @@ like `notifications.*`: a controller that could re-point a role could route code
 | `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
 | `notify` | notify | list of names | `notifications.channels` (§11) |
 | `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; `limits.account_order` keeps the order (§9) |
-| `deploy` | deploy | name or null (= node script) | default target of new environments; an environment names its own (`environment.target`) |
+| `deploy` | deploy | name or null | the deploy integration offered to new pipeline steps (§17.45.2); environments are gone (VM-991) |
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
@@ -6284,7 +6232,6 @@ decision.
   colour and priority keyed by that id. Runs, usage history and `limits.*` config naming accounts stay valid.
 - **MCP catalog** stays `mcp_catalog` (its API is unchanged); only its UI moves. The built-in `gitea` entry becomes
   the Gitea integration's MCP toggle (on where it was enabled in any `mcp.<mode>`).
-- **Deploy**: existing environments keep the node-script target (`environment.target` null).
 - **Old API and CLI stay as aliases** (VM-819): `/git/provider(s)*`, `/accounts*`, `/registry/test`,
   `/notifications/{ntfy,telegram}/test` and the `registry.*` / `notifications.channels` config keys keep working,
   translated to integrations; alias answers carry `Deprecation: true` and a `Link: <…/integrations…>;
@@ -6409,13 +6356,13 @@ cancel}`, VM-848) serves the executor; every target has a fake for unit tests. *
 AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and answers `{exit_code, output}` (the
 `$VIBEM_OUTPUT` text); `cleanup(runId)` removes what a run's steps shared. VM-848 adds `validate`/`dryRun`.*
 - **`node`** (VM-848): a container on a node with a fresh checkout of the project's repos (all, or `repos`) at the
-  trigger's commits (`ref`: the trigger's ref and sha, or `branch`/`tag`/`commit`), like today's deployment job
-  (§17.12: `script.run`, the run image, `memory_mb` 1024, 1 CPU, a read-only git credential per pipeline run, revoked
+  trigger's commits (`ref`: the trigger's ref and sha, or `branch`/`tag`/`commit`), like the removed deployment job
+  (`script.run`, the run image, `memory_mb` 1024, 1 CPU, a read-only git credential per pipeline run, revoked
   after; nothing is pushed). Steps of one pipeline run that use the same node share the checkout (build, then deploy)
   and it is removed when the run ends. `node` picks a node by name, else the first ready one that has what the step
   needs. `docker_target` names a **node deploy target** the owner declared in the node's `deploy-targets.json`
   (§17.12, unchanged and still owner-only on the node): the container gets that target's filtered Docker socket, its
-  env and the registry access, as deployments do today. An instance never deploys itself through its own node (the
+  env and the registry access (§17.12). An instance never deploys itself through its own node (the
   node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
   (VM-1025).
 - **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
@@ -6603,7 +6550,7 @@ name from the vault (never a value); node and docker-target pickers come from th
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.
 
-#### 17.45.8 Removal of environments and deploy (VM-991)
+#### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
 - §17.12 environments and deployments: tables `environments`, `deployments` (and their history), `/environments*`
   and `/deployments*` endpoints, the generated MCP tools, `vibem env`, `vibem deploy`, `vibem rollback`, the project
@@ -6619,3 +6566,10 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
 - The DB migration drops the tables only when they are empty and no automation or schedule has a `deploy`/`script`
   action; otherwise it refuses to start the master with a message naming them and the manual conversion (write a
   pipeline, then delete them).
+- Implemented (VM-991): migration `0119_drop_environments` drops `deployments`, `environments`, their entity history
+  and `secrets.environment_ids`; its guard (`db/migration-guards.ts`, run before the migration, which then rolls back
+  the whole batch) also refuses on secrets scoped to an environment and custom project templates whose bundle has
+  environments. `project.yaml`, template bundles and project archives that still carry `environments` are refused
+  with a message (400), never dropped silently. A stored permission override of the retired `environments` group is
+  ignored. `deployed:<KEY>[@<pipeline>]` follow-ups (§4.3) and controller `deployed` requests wait for a succeeded
+  pipeline run. The browser pane's quick links (environment URLs) left too.

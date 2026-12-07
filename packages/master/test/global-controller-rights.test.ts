@@ -135,7 +135,7 @@ describe('global controller standing rights (task VM-346)', () => {
         { key: 'approve', label: 'Approve' },
         { key: 'reject', label: 'Reject' },
       ],
-      gate: 'deploy',
+      gate: 'publish',
       created_by: 'owner',
     } as never);
     expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, global)).status).toBe(403);

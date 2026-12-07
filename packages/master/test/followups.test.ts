@@ -214,41 +214,53 @@ describe('FollowupService triggers', () => {
     return mdb.repos.tasks.update(t.id, { done_at: doneAt })!;
   };
 
-  it('deployed:<KEY>@<env>: only a succeeded deployment of that environment started after the task was done', () => {
+  it('deployed:<KEY>@<pipeline>: only a succeeded run of that pipeline started after the task was done (VM-991)', () => {
     const base = doneTask('2026-12-07T10:00:00.000Z');
-    const prod = mdb.repos.environments.create({
-      project_id: projectId,
-      name: 'prod',
-      deploy: { kind: 'script', command: 'true' },
-    });
-    const stage = mdb.repos.environments.create({
-      project_id: projectId,
-      name: 'stage',
-      deploy: { kind: 'script', command: 'true' },
-    });
-    const deploy = (envId: string, env: string, startedAt: string, status: 'succeeded' | 'failed' = 'succeeded') => {
-      const d = mdb.repos.environments.createDeployment({
+    const pipeline = (name: string) =>
+      mdb.repos.pipelines.create({
         project_id: projectId,
-        environment_id: envId,
-        environment: env,
-        status: 'queued',
-        triggered_by: 'owner',
+        name,
+        triggers: [{ type: 'manual' }],
+        rules: {},
+        vars: {},
+        secrets: [],
+        steps: [{ name: 's', target: { http: { url: 'https://example.com/' } } }],
+        rollback_steps: [],
+        created_by: 'owner',
       });
-      mdb.repos.environments.updateDeployment(d.id, { status, started_at: startedAt } as never);
-    };
+    const prod = pipeline('prod');
+    const stage = pipeline('stage');
+    const run = (p: { id: string; name: string }, startedAt: string, status: 'succeeded' | 'failed' = 'succeeded') =>
+      mdb.repos.pipelineRuns.create({
+        pipeline_id: p.id,
+        pipeline_name: p.name,
+        pipeline_version: 1,
+        project_id: projectId,
+        trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+        vars: {},
+        status,
+        steps: [],
+        rerun_of: null,
+        from_step: null,
+        created_by: 'owner',
+        started_at: startedAt,
+      });
     const { followup } = service.create(
       projectId,
       { title: 'Turn the flag on', when: `deployed:${base.key}@prod` },
       who,
     );
     expect(followup.status).toBe('waiting');
-    deploy(prod.id, 'prod', '2026-12-07T09:00:00.000Z'); // before the task was done
-    deploy(stage.id, 'stage', '2026-12-07T11:00:00.000Z'); // another environment
-    deploy(prod.id, 'prod', '2026-12-07T11:00:00.000Z', 'failed');
+    run(prod, '2026-12-07T09:00:00.000Z'); // before the task was done
+    run(stage, '2026-12-07T11:00:00.000Z'); // another pipeline
+    run(prod, '2026-12-07T11:00:00.000Z', 'failed');
     expect(service.check(projectId)).toEqual([]);
-    deploy(prod.id, 'prod', '2026-12-07T12:00:00.000Z');
+    run(prod, '2026-12-07T12:00:00.000Z');
     expect(service.check(projectId).map((f) => f.id)).toEqual([followup.id]);
     expect(mdb.repos.tasks.get(followup.task_id)!.status).toBe('ready');
+    expect(() => service.create(projectId, { title: 'x', when: `deployed:${base.key}@nope` }, who)).toThrow(
+      /no pipeline nope/,
+    );
   });
 
   it('deployed:<KEY>@master waits for a master built after the task was done (the platform itself)', () => {

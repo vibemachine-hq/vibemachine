@@ -271,9 +271,9 @@ describe('service rules follow permissions.<role>', () => {
     const pctl = tokenOf('project_controller').token;
     const item = await call('POST', '/inbox', owner, {
       type: 'approval',
-      title: 'Deploy?',
+      title: 'Publish?',
       project_id: project.id,
-      gate: 'deploy',
+      gate: 'publish',
       options: [
         { key: 'approve', label: 'Approve' },
         { key: 'reject', label: 'Reject' },

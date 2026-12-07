@@ -27,7 +27,6 @@ export const PROJECT_ARCHIVE_ENTITIES = [
   'skills',
   'mcp_servers',
   'automations',
-  'environments',
   'runbooks',
   'schedules',
   'pause_points',
@@ -47,8 +46,8 @@ export const ProjectArchiveSecret = named(
   'ProjectArchiveSecret',
   z.object({
     name: z.string(),
-    /** Where it is used: `project` (scoped to the project), `environment` (to one of its environments), `reference`. */
-    used_as: z.array(z.enum(['project', 'environment', 'repo_credential', 'mirror_credential', 'reference'])),
+    /** Where it is used: `project` (scoped to the project), credentials, `reference`. */
+    used_as: z.array(z.enum(['project', 'repo_credential', 'mirror_credential', 'reference'])),
   }),
 );
 export type ProjectArchiveSecret = z.infer<typeof ProjectArchiveSecret>;
@@ -95,11 +94,19 @@ export const ProjectArchive = named(
     }),
     options: z.object({ artifacts: z.boolean(), transcripts: z.boolean(), repos: z.boolean().optional() }),
     project: Row,
-    entities: z.object(
-      Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, Rows.default([])])) as {
-        [K in ProjectArchiveEntity]: z.ZodDefault<typeof Rows>;
-      },
-    ),
+    entities: z
+      .object(
+        Object.fromEntries(PROJECT_ARCHIVE_ENTITIES.map((e) => [e, Rows.default([])])) as {
+          [K in ProjectArchiveEntity]: z.ZodDefault<typeof Rows>;
+        },
+      )
+      .extend({
+        /** Removed (VM-991): an archive with environments is refused instead of dropping them silently. */
+        environments: z
+          .array(Row)
+          .max(0, 'environments were removed (VM-991): import into the previous version and convert them to pipelines')
+          .optional(),
+      }),
     secrets: z.array(ProjectArchiveSecret),
     /** Global MCP servers and skills the project's config names (refs only; the target needs its own). */
     refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),

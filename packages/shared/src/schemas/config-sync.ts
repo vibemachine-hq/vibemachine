@@ -1,14 +1,13 @@
 import { z } from 'zod';
 import { AutomationAction, AutomationWhen } from './automation.js';
 import { BodyText, NameText, Timestamp, TitleText, Ulid } from './common.js';
-import { DeployAction, EnvironmentName, EnvironmentVars, HealthCheck } from './environment.js';
 import { MILESTONE_KEY_PATTERN } from './milestone.js';
 import { named } from './registry.js';
 
 /**
  * Config as code (SPEC §17.25, task VM-24): `.vibemachine/project.yaml` in the workspace repo mirrors the project's
  * config overrides (prompt-builder options, MCP/skills selection and every other project setting except
- * `config_sync` itself), its automations and environments and, with `config_sync.milestones`, its milestones. The DB
+ * `config_sync` itself), its automations and, with `config_sync.milestones`, its milestones. The DB
  * stays the source of truth: the master validates edits from git and applies them as new versions, and commits DB
  * changes to the file. Secrets are never in it: only secret names and `{{secret:NAME}}` references.
  */
@@ -27,24 +26,6 @@ export const ProjectYamlAutomation = z
   .strict();
 export type ProjectYamlAutomation = z.infer<typeof ProjectYamlAutomation>;
 
-/** An environment in the file (matched by name). */
-export const ProjectYamlEnvironment = z
-  .object({
-    name: EnvironmentName,
-    url: z
-      .url({ protocol: /^https?$/ })
-      .max(2000)
-      .nullable()
-      .default(null),
-    gate: z.enum(['none', 'approval']).default('none'),
-    deploy: DeployAction,
-    health: HealthCheck.nullable().default(null),
-    vars: EnvironmentVars.default({}),
-    runs_may_deploy: z.boolean().nullable().default(null),
-  })
-  .strict();
-export type ProjectYamlEnvironment = z.infer<typeof ProjectYamlEnvironment>;
-
 /** A milestone in the file (matched by key; removing one from the file does not delete it). */
 export const ProjectYamlMilestone = z
   .object({
@@ -62,7 +43,14 @@ export const ProjectYaml = z
     version: z.literal(CONFIG_SYNC_FORMAT_VERSION).default(CONFIG_SYNC_FORMAT_VERSION),
     config: z.record(z.string(), z.unknown()).default({}),
     automations: z.array(ProjectYamlAutomation).max(200).default([]),
-    environments: z.array(ProjectYamlEnvironment).max(50).default([]),
+    /**
+     * Removed with environments (VM-991, SPEC §17.45.8): only an empty list is accepted, so an old file with
+     * environments is refused with a pointer to pipelines instead of silently dropping them.
+     */
+    environments: z
+      .array(z.unknown())
+      .max(0, 'environments were removed (VM-991): describe deploys as pipelines (vibem pipeline add)')
+      .optional(),
     milestones: z.array(ProjectYamlMilestone).max(500).optional(),
   })
   .strict();

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { BodyText, NameText, NonEmptyString, Timestamp, TitleText } from './common.js';
-import { ProjectYamlAutomation, ProjectYamlEnvironment } from './config-sync.js';
+import { ProjectYamlAutomation } from './config-sync.js';
 import { PromptName } from './prompt.js';
 import { named } from './registry.js';
 import { SKILL_MAX_BYTES, SkillFiles } from './skill.js';
@@ -8,7 +8,7 @@ import { SKILL_MAX_BYTES, SkillFiles } from './skill.js';
 /**
  * Project templates (SPEC §17.14, task VM-777): a template is a bundle a new project starts from — workspace files
  * (`.vibemachine/rules.md`, `.vibemachine/Dockerfile`, `.vibemachine/setup.sh`, …), the repos layout, config overrides
- * (prompt-builder options, MCP/skills selection, …), automations, environments, project skills, prompts and starter
+ * (prompt-builder options, MCP/skills selection, …), automations, project skills, prompts and starter
  * milestones. Built-ins ship with the master (`generic` is the default); custom templates are saved from a project.
  * Sections use the shapes of `.vibemachine/project.yaml` (config as code, task VM-24). Secret values never: settings
  * hold secret names, other fields `{{secret:NAME}}` references.
@@ -67,7 +67,11 @@ export const ProjectTemplateBundle = named(
       repos: z.array(TemplateRepo).max(10).default([]),
       config: z.record(z.string(), z.unknown()).default({}),
       automations: z.array(ProjectYamlAutomation).max(100).default([]),
-      environments: z.array(ProjectYamlEnvironment).max(20).default([]),
+      /** Removed with environments (VM-991): only an empty list is accepted (old bundles carry `[]`). */
+      environments: z
+        .array(z.unknown())
+        .max(0, 'environments were removed (VM-991): add pipelines to the project instead')
+        .optional(),
       milestones: z.array(TemplateMilestone).max(50).default([]),
       skills: z.array(TemplateSkill).max(30).default([]),
       prompts: z.array(TemplatePrompt).max(30).default([]),
@@ -109,7 +113,7 @@ export const ProjectTemplateCreate = named(
 export type ProjectTemplateCreate = z.input<typeof ProjectTemplateCreate>;
 
 /**
- * `POST /projects/:id/template` (save as template): config, milestones, automations, environments, project skills and
+ * `POST /projects/:id/template` (save as template): config, milestones, automations, project skills and
  * prompts come from the project; workspace files from `files` (the CLI reads them from a local checkout), else the
  * master reads the standard ones from the workspace repo.
  */

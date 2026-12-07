@@ -25,7 +25,6 @@ function render(sessions: BrowserSession[], runs: Run[] = []) {
   const c = new QueryClient();
   c.setQueryData(browsersKey(project.id), sessions);
   c.setQueryData(['runs', 'live', project.id], runs);
-  c.setQueryData(['environments', project.id], []);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/projects/shop/workbench/browser">

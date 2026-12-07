@@ -1,5 +1,5 @@
 // Project export / import (SPEC §17.16, task VM-23): a project with tasks, memory, prompts, config, skills, MCP,
-// automations, environments, runbooks, schedules and transcripts goes from one master into a fresh one; counts and
+// automations, runbooks, schedules and transcripts goes from one master into a fresh one; counts and
 // contents match, ids and keys are new, secret values never appear in the archive.
 import type { Memory, Project, ProjectArchive, ProjectImportResult, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
@@ -127,12 +127,6 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
       })
     ).status,
   ).toBeLessThan(300);
-  const env = await call('POST', '/projects/sync-music/environments', {
-    name: 'prod',
-    url: 'https://music.example',
-    deploy: { kind: 'script', command: 'scripts/deploy.sh prod', timeout_minutes: 5 },
-  });
-  expect(env.status).toBe(201);
   expect(
     (
       await call('POST', '/automations', {
@@ -182,7 +176,6 @@ describe('project export / import', () => {
       skills: 1,
       mcp_servers: 1,
       automations: 1,
-      environments: 1,
       runs: 1,
       artifacts: 0,
     });
@@ -250,12 +243,11 @@ describe('project export / import', () => {
     const prompt = (await dst.call<{ body: string; version: number }>('GET', '/projects/sync-music/prompts/rules'))
       .body;
     expect(prompt).toMatchObject({ body: 'v2 rules\n', version: 2 });
-    // Skills, MCP, environments, automations.
+    // Skills, MCP, automations.
     expect(dst.db.repos.skills.byName(target.id, 'release-notes')?.content).toBe(
       src.db.repos.skills.byName(project.id, 'release-notes')?.content,
     );
     expect(dst.db.repos.mcpCatalog.get('music-docs')).toMatchObject({ scope: 'project', project_id: target.id });
-    expect(back.entities.environments[0]).toMatchObject({ name: 'prod', url: 'https://music.example' });
     expect(back.entities.automations[0]).toMatchObject({ name: 'follow up', project_id: target.id });
 
     // The run and its transcript, findable by search.

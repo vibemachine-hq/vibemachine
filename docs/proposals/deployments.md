@@ -1,7 +1,7 @@
 # Proposal: deployment model for VibeMachine-managed projects (VM-111)
 
-Status: **proposal for owner discussion** — nothing here is decided or built. No implementation tasks exist yet; the
-candidate tasks in §6 are filed only after the owner and the project controller agree on the model.
+Status: **superseded** — the owner chose Pipelines (SPEC §17.45, 2026-12-06) and VM-991 removed environments and
+deployments (SPEC §17.45.8). Kept for its research only.
 Research run 01M8RJ00G36PKMTYSDTTFKX5YE, 2026-12-01.
 
 ## 1. Question

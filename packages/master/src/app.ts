@@ -93,7 +93,6 @@ import { registerHistoryRoutes } from './api/history.js';
 import { registerDiagnosticsRoutes, registerDoctorRoutes, registerNodeUpdateRoute } from './api/doctor.js';
 import {
   automationFailures,
-  environmentHealthFacts,
   jobQueueFacts,
   checkGitProvider,
   DiagnosticsService,
@@ -255,9 +254,7 @@ import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
-import { AUTOMATION_SCRIPT_JOB, AutomationScripts, type ScriptJobParams } from './automations/scripts.js';
-import { DEPLOY_GATE, DEPLOYMENT_JOB, DeploymentService } from './environments/service.js';
-import { registerEnvironmentRoutes } from './api/environments.js';
+import { NodeScripts } from './pipelines/node-scripts.js';
 import { registerSkillRoutes } from './api/skills.js';
 import { SkillService } from './skills/service.js';
 import { fixedProjectGit, GitProviderService, type ProjectGit } from './git/providers.js';
@@ -1906,8 +1903,7 @@ export async function buildApp({
   }
   // Automation scripts (task 356): built once the node service exists; the session secrets and the automation service
   // reach them lazily.
-  let automationScripts: AutomationScripts | undefined;
-  let automationsRef: AutomationService | undefined;
+  let nodeScripts: NodeScripts | undefined;
   // Workspace terminals (task 481) fetch git credentials like scripts; the service is built with the routes.
   let terminalService: TerminalService | undefined;
   /** Salvage of lost runs by restarted nodes (task VM-155); built once the run dispatcher exists. */
@@ -1989,7 +1985,7 @@ export async function buildApp({
                     vault: secretVault,
                     scripts: () => ({
                       sessionTarget: (id: string) =>
-                        automationScripts?.sessionTarget(id) ?? terminalService?.sessionTarget(id) ?? null,
+                        nodeScripts?.sessionTarget(id) ?? terminalService?.sessionTarget(id) ?? null,
                     }),
                     ...(bus ? { events: bus } : {}),
                     allowInsecure: env.nodeSecretsInsecure === true,
@@ -2031,7 +2027,7 @@ export async function buildApp({
                       // An automation script (no run row, task 356) gets only its git credentials, no run token.
                       (run: { id: string; project_id: string; node_id: string }): Record<string, string> =>
                         !db.repos.runs.get(run.id)
-                          ? { ...automationScripts?.sessionEnv(run.id), ...terminalService?.sessionEnv(run.id) }
+                          ? { ...nodeScripts?.sessionEnv(run.id), ...terminalService?.sessionEnv(run.id) }
                           : runDispatcher
                             ? runDispatcher.sessionEnv(run)
                             : {},
@@ -2777,15 +2773,6 @@ export async function buildApp({
           outboxLag: () => app.outbox?.lag() ?? {},
           automationFailures: () =>
             automationFailures(db.repos.automations.list(), (id) => db.repos.automations.executions(id, 20)),
-          environmentHealth: () => {
-            const slugs = new Map(db.repos.projects.list().map((p) => [p.id, p.slug]));
-            const envs = [...slugs.keys()].flatMap((id) =>
-              db.repos.environments.list(id).map((e) => ({ ...e, project: slugs.get(id)! })),
-            );
-            return environmentHealthFacts(envs, (id) =>
-              db.repos.environments.deployments({ environment_id: id }).slice(0, 20),
-            );
-          },
           jobQueue: () =>
             jobQueueFacts(
               [...db.repos.jobs.list({ status: 'queued' }), ...db.repos.jobs.list({ status: 'running' })],
@@ -2943,8 +2930,8 @@ export async function buildApp({
       pruneTimer.unref();
     });
     app.addHook('onClose', async () => clearInterval(pruneTimer));
-    // Automation scripts (task 356): `script.run` on a node; the end goes back to the automation.
-    automationScripts = new AutomationScripts({
+    // Node scripts (task 356): `script.run` on a node, the transport of the pipeline node-based step targets.
+    nodeScripts = new NodeScripts({
       repos: db.repos,
       nodes: nodeService,
       // Tokens of the project's machine account through the run dispatcher's per-principal queue.
@@ -2954,23 +2941,9 @@ export async function buildApp({
         revoke: (slug, tokenName) => runDispatcher?.revokeScriptGit(slug, tokenName) ?? Promise.resolve(),
       },
       ...(gitReadProxy ? { readProxy: gitReadProxy } : {}),
-      pending: (params) => automationsRef?.scriptPending(params) ?? false,
-      onEnded: (params, jobId, outcome) => automationsRef?.scriptEnded(params, jobId, outcome),
       log: (msg, data) => app.log.warn(data ?? {}, msg),
-      // Deployments push and pull the project's images through its registry (task VM-208).
+      // Steps on a deploy target push and pull the project's images through its registry (task VM-208).
       registryAccess: (project) => registryServiceRef?.imageAccess(project) ?? null,
-    });
-    jobs.register(AUTOMATION_SCRIPT_JOB, automationScripts.runner());
-    // After `jobs.start()` (registered earlier) failed the jobs a restart interrupted: their executions end too.
-    app.addHook('onReady', async () => {
-      if (automationsRef && automationScripts) {
-        automationScripts.recover(
-          automationsRef.runningScripts().map((s) => ({
-            jobId: s.jobId,
-            params: { ...s.params, command: '', timeout_s: 0, memory_mb: 0 },
-          })),
-        );
-      }
     });
     // Scheduled tool updates on nodes (task 279): policy auto|notify|manual per tool, `tools.check_interval_hours`.
     jobs.register(
@@ -3780,57 +3753,6 @@ export async function buildApp({
         app.addHook('onClose', async () => diagnoses.stop());
         app.decorate('diagnoses', diagnoses);
         registerDiagnosisRoutes(api, { repos: db.repos }, diagnoses);
-        // Environments and deployments (SPEC §17.12, task 160): deploy actions run like automation scripts.
-        const deployments = jobs
-          ? new DeploymentService({
-              repos: db.repos,
-              transaction: db.transaction,
-              jobs,
-              now,
-              ...(automationScripts ? { executor: automationScripts } : {}),
-              ...(bus ? { events: bus } : {}),
-              askApproval: ({ project_id, title, context }) =>
-                inbox.create(
-                  {
-                    project_id,
-                    type: 'approval',
-                    gate: DEPLOY_GATE,
-                    title,
-                    context,
-                    options: [
-                      { key: 'approve', label: 'Approve (deploy)' },
-                      { key: 'reject', label: 'Reject' },
-                    ],
-                  },
-                  null,
-                  { kind: 'controller', actor: 'system' },
-                ).id,
-              closeApproval: (itemId, why, actor) => {
-                const item = db.repos.inbox.get(itemId);
-                if (!item || (item.status !== 'open' && item.status !== 'expired')) return;
-                inbox.message(item, `Closed: ${why}.`, 'system');
-                inbox.resolve(db.repos.inbox.get(itemId) ?? item, { kind: 'owner', actor });
-              },
-              // Failed deploys are health items (task VM-166), resolved by the environment's next good deployment.
-              reportFailure: ({ project_id, key, title, context }) =>
-                void new HealthItems({ repos: db.repos, events: bus, now }).raise({
-                  key,
-                  project_id,
-                  title,
-                  context: `${context}\n\nThis item resolves itself when a later deployment there succeeds.`,
-                }),
-              resolveFailure: (key, note) =>
-                void new HealthItems({ repos: db.repos, events: bus, now }).resolve(key, note),
-            })
-          : undefined;
-        if (deployments && jobs) {
-          jobs.register(DEPLOYMENT_JOB, deployments.runner());
-          registerEnvironmentRoutes(api, { repos: db.repos }, deployments);
-          if (bus) {
-            const off = bus.subscribe((event) => deployments.onEvent(event));
-            app.addHook('onClose', async () => void off());
-          }
-        }
         // Automations (SPEC §17.11, task 159): an outbox consumer acting through the same services as the API.
         const automationActions: AutomationActions = {
           createTask: (projectId, input, actor) => taskService.create(projectId, input, { kind: 'owner', actor }),
@@ -3880,32 +3802,6 @@ export async function buildApp({
             if (!runService) throw new Error('runs are not available on this master');
             return runService.start(project, input, actor);
           },
-          ...(deployments
-            ? {
-                deploy: (projectId: string, environment: string, actor: string) => {
-                  const d = deployments.deployByName(projectId, environment, actor);
-                  return { deployment_id: d.id, status: d.status };
-                },
-              }
-            : {}),
-          ...(jobs && automationScripts
-            ? {
-                runScript: (projectId: string, input: Omit<ScriptJobParams, 'project_id'>, actor: string) => {
-                  // Fails at once without a node that can run it, instead of a queued job that fails later.
-                  automationScripts!.pickNode();
-                  const { job } = jobs.enqueue({
-                    kind: AUTOMATION_SCRIPT_JOB,
-                    scope: 'project',
-                    project_id: projectId,
-                    runs_on: 'master',
-                    params: { ...input, project_id: projectId },
-                    max_attempts: 1,
-                    created_by: actor,
-                  });
-                  return { job_id: job.id };
-                },
-              }
-            : {}),
         };
         const automations = new AutomationService({
           repos: db.repos,
@@ -3915,7 +3811,6 @@ export async function buildApp({
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           actions: automationActions,
         });
-        automationsRef = automations;
         // Runbooks (task 456): run as a chat with the runbook prompt; the run's end is recorded on the runbook.
         const runbooks = new RunbookService({
           repos: db.repos,
@@ -4031,7 +3926,7 @@ export async function buildApp({
             pipelines.pinHostKey(id, host, port, fingerprint),
         };
         // node, docker, portainer and kubernetes steps run on nodes (script.run) through the node target (VM-849/850/851).
-        const nodeTargets = (scripts: AutomationScripts): PipelineTargets => {
+        const nodeTargets = (scripts: NodeScripts): PipelineTargets => {
           const node = new NodeTarget({ scripts });
           return {
             node,
@@ -4060,7 +3955,7 @@ export async function buildApp({
             pins: hostKeyPins,
           }),
           http: new HttpTarget(),
-          ...(automationScripts ? nodeTargets(automationScripts) : {}),
+          ...(nodeScripts ? nodeTargets(nodeScripts) : {}),
         };
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({
@@ -4329,7 +4224,6 @@ export async function buildApp({
             ...(bus ? { events: bus } : {}),
             config: configService,
             automations,
-            ...(deployments ? { environments: deployments } : {}),
             milestones,
             gitFor: (projectId) => projectGit.forProject(projectId),
             openItem: (item) =>
@@ -4362,7 +4256,6 @@ export async function buildApp({
               config: configService,
               milestones,
               automations,
-              ...(deployments ? { environments: deployments } : {}),
               ...(skillService ? { skills: skillService } : {}),
               prompts: promptService,
             });

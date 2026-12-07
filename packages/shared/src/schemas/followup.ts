@@ -19,7 +19,7 @@ export type FollowupFor = z.infer<typeof FollowupFor>;
 export const FollowupStatus = z.enum(['waiting', 'fired', 'cancelled']);
 export type FollowupStatus = z.infer<typeof FollowupStatus>;
 
-/** `merged:<KEY>` · `deployed:<KEY>[@<env>]` · `answered:<inbox id>`. */
+/** `merged:<KEY>` · `deployed:<KEY>[@<pipeline>]` · `answered:<inbox id>`. */
 export const FOLLOWUP_WHEN_PATTERN = /^(merged|deployed|answered):([A-Za-z0-9_-]{1,64})(?:@([A-Za-z0-9_.-]{1,64}))?$/;
 
 export const Followup = named(
@@ -32,7 +32,10 @@ export const Followup = named(
     kind: FollowupKind,
     /** The task (`merged`, `deployed`) or inbox item (`answered`) it waits for. */
     ref_id: Ulid,
-    /** `deployed`: the environment's name; null = any environment of the project (`master` = the master's own build). */
+    /**
+     * `deployed`: the pipeline's name (VM-991: a succeeded pipeline run counts as deployed); null = any pipeline of the
+     * project (`master` = the master's own build).
+     */
     env: z.string().nullable(),
     for: FollowupFor,
     status: FollowupStatus,
@@ -51,8 +54,8 @@ export const FollowupCreate = named(
   z.object({
     title: TitleText,
     description: BodyText.optional(),
-    /** `merged:<KEY>` · `deployed:<KEY>[@<env>]` · `answered:<inbox id>`. */
-    when: z.string().regex(FOLLOWUP_WHEN_PATTERN, 'merged:<KEY>, deployed:<KEY>[@<env>] or answered:<inbox id>'),
+    /** `merged:<KEY>` · `deployed:<KEY>[@<pipeline>]` · `answered:<inbox id>`. */
+    when: z.string().regex(FOLLOWUP_WHEN_PATTERN, 'merged:<KEY>, deployed:<KEY>[@<pipeline>] or answered:<inbox id>'),
     /** `dev` (default): the task becomes ready; `controller`: a message to the project controller. */
     for: FollowupFor.optional(),
   }),

@@ -1,7 +1,7 @@
 /**
  * Project templates (SPEC §17.14, task VM-777): the built-ins of `template-builtins.ts` and custom templates saved by
  * the owner (table `project_templates`). `ProjectService.create` asks this service for a template's workspace files
- * and repos layout, and has it apply the rest (skills, prompts, config, milestones, environments, automations) to the
+ * and repos layout, and has it apply the rest (skills, prompts, config, milestones, automations) to the
  * new project. A template is the owner's own, so it is applied with the owner's rights; a failing part is skipped
  * with a note (`project.template_applied`), the project stays.
  */
@@ -59,7 +59,6 @@ export interface TemplateAppliers {
   };
   milestones: { create(project: Project, input: never, actor: string): unknown };
   automations: { create(body: never, actor: string): unknown };
-  environments?: { create(projectRef: string, body: never, actor: string): unknown };
   skills?: { create(body: never, grant: null, actor: string): unknown };
   prompts?: { put(projectId: string, name: string, input: never, who: never): unknown };
 }
@@ -334,13 +333,6 @@ export class TemplateService {
         a.milestones.create(project, { title: m.title, acceptance: m.acceptance } as never, actor),
       );
     }
-    for (const e of b.environments) {
-      if (!a.environments) {
-        notes.push('environments skipped: unavailable');
-        break;
-      }
-      attempt(`environment ${e.name}`, () => a.environments!.create(project.id, e as never, actor));
-    }
     for (const rule of b.automations) {
       attempt(`automation ${rule.name}`, () => a.automations.create({ project: project.id, ...rule } as never, actor));
     }
@@ -355,18 +347,10 @@ export class TemplateService {
   }
 }
 
-/** Template checks beyond the schema: valid config without secret values, deploy rules naming its environments. */
+/** Template checks beyond the schema: valid config without secret values, no file listed twice. */
 export function checkBundle(bundle: Bundle): void {
   const problems = configProblems(bundle.config);
   if (Object.hasOwn(bundle.config, 'config_sync')) problems.push('config.config_sync: not part of a template');
-  const envs = new Set(bundle.environments.map((e) => e.name));
-  for (const rule of bundle.automations) {
-    if (rule.then.kind === 'deploy' && !envs.has(rule.then.environment)) {
-      problems.push(
-        `automations.${rule.name}: deploys to environment ${rule.then.environment}, which the template lacks`,
-      );
-    }
-  }
   const paths = new Set<string>();
   for (const f of bundle.files) {
     if (paths.has(f.path)) problems.push(`files: ${f.path} is listed twice`);
@@ -388,7 +372,6 @@ function counts(b: Bundle): Record<string, number> & { total: number } {
     repos: b.repos.length,
     config: Object.keys(b.config).length,
     automations: b.automations.length,
-    environments: b.environments.length,
     milestones: b.milestones.length,
     skills: b.skills.length,
     prompts: b.prompts.length,

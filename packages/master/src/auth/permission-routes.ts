@@ -126,12 +126,6 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   deleteRepo: 'repos.edit',
   syncGitLinks: 'repos.edit',
   pushRepoMirror: 'git.push_other',
-  // Environments
-  listEnvironments: 'environments.read',
-  listDeployments: 'environments.read',
-  getDeployment: 'environments.read',
-  deployEnvironment: 'environments.deploy',
-  rollbackEnvironment: 'environments.rollback',
   // Nodes
   listNodes: 'nodes.read',
   getNode: 'nodes.read',

@@ -9,7 +9,6 @@ import type {
   AutomationAction,
   AutomationActionInput,
   AutomationExecution,
-  Environment,
   Project,
   Secret,
   SecretInput,
@@ -26,7 +25,6 @@ import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
-import { envKey } from '../environments/EnvironmentsSection.js';
 import {
   ACTION_LABELS,
   actionSummary,
@@ -92,8 +90,9 @@ export function AutomationsPanel({ project }: { project: Project | null }) {
       ) : rules.length === 0 ? (
         <Card>
           <p className="px-4 py-5 text-[13px] text-tx2">
-            No rules yet. A rule reacts to events — <span className="text-tx">when a dev run succeeds, deploy dev</span>
-            ; <span className="text-tx">when a run fails, ask me</span> — and logs every execution below.
+            No rules yet. A rule reacts to events —{' '}
+            <span className="text-tx">when a dev run succeeds, start a test run</span>;{' '}
+            <span className="text-tx">when a run fails, ask me</span> — and logs every execution below.
           </p>
         </Card>
       ) : (
@@ -383,9 +382,7 @@ interface ActionFields {
   mode: string;
   url: string;
   secret: string;
-  command: string;
   timeout: string;
-  environment: string;
 }
 
 function fieldsOf(a: AutomationAction): ActionFields {
@@ -397,9 +394,7 @@ function fieldsOf(a: AutomationAction): ActionFields {
     mode: '',
     url: '',
     secret: '',
-    command: '',
     timeout: '',
-    environment: '',
   };
   switch (a.kind) {
     case 'create_task':
@@ -410,10 +405,6 @@ function fieldsOf(a: AutomationAction): ActionFields {
       return { ...f, mode: a.mode ?? '' };
     case 'webhook':
       return { ...f, url: a.url, secret: a.secret ?? '', timeout: a.timeout_seconds?.toString() ?? '' };
-    case 'script':
-      return { ...f, command: a.command, timeout: a.timeout_minutes?.toString() ?? '' };
-    case 'deploy':
-      return { ...f, environment: a.environment };
   }
 }
 
@@ -463,17 +454,6 @@ export function actionOf(
         },
         problem: null,
       };
-    case 'script':
-      if (!f.command.trim()) return { action: null, problem: 'The script needs a command.' };
-      return {
-        action: { kind, command: f.command.trim(), ...(num(f.timeout) ? { timeout_minutes: num(f.timeout)! } : {}) },
-        problem: null,
-      };
-    case 'deploy':
-      if (!/^[a-z][a-z0-9-]{0,39}$/.test(f.environment.trim())) {
-        return { action: null, problem: 'Pick the environment to deploy.' };
-      }
-      return { action: { kind, environment: f.environment.trim() }, problem: null };
   }
 }
 
@@ -504,35 +484,18 @@ function RuleDialog({
     .filter(Boolean);
   const cond = parseConditions(conditions);
   const act = actionOf(kind, fields);
-  // Deploy picks one of the project's environments; a global rule cannot deploy (task 436).
-  const envs = useQuery({
-    queryKey: envKey(project?.id ?? ''),
-    queryFn: async () =>
-      (await api.ops.listEnvironments({ params: { id: project!.id }, query: { limit: 100 } as never }))
-        .items as Environment[],
-    enabled: Boolean(project) && kind === 'deploy',
-  });
-  const envNames = project ? (envs.data?.map((e) => e.name) ?? null) : [];
   const perHourN = Number(perHour);
   const perHourProblem =
     !perHour || !Number.isInteger(perHourN) || perHourN < 1 || perHourN > 1000
       ? 'At most per hour: a whole number from 1 to 1000.'
       : null;
-  const deployProblem =
-    kind !== 'deploy'
-      ? null
-      : !project
-        ? 'Deploy rules belong to a project: add it in the project’s Automations.'
-        : envNames && envNames.length === 0
-          ? 'This project has no environments yet: add one under Environments first.'
-          : null;
   const problem = !name.trim()
     ? 'Give the rule a name.'
     : eventList.length === 0
       ? 'Name at least one event (run.ended, task.updated, …).'
       : eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e))
         ? `“${eventList.find((e) => !/^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$/.test(e))}” is not an event type.`
-        : (cond.error ?? deployProblem ?? act.problem ?? perHourProblem);
+        : (cond.error ?? act.problem ?? perHourProblem);
   const save = useMutation({
     mutationFn: async () => {
       const body = {
@@ -551,7 +514,7 @@ function RuleDialog({
       onClose();
     },
   });
-  const placeholders = kind !== 'script' && kind !== 'start_run' && kind !== 'deploy';
+  const placeholders = kind !== 'start_run';
   return (
     <Dialog
       title={rule ? `Edit “${rule.name}”` : 'New rule'}
@@ -606,7 +569,6 @@ function RuleDialog({
           kind={kind}
           fields={fields}
           set={set}
-          environments={envNames}
           pastedSecret={pastedSecret}
           onSecret={(v) => {
             // A pasted value is sent as {value} on save; a picked vault secret becomes the stored name.
@@ -648,7 +610,6 @@ function ActionEditor({
   kind,
   fields: f,
   set,
-  environments,
   pastedSecret,
   onSecret,
   onRemoveSecret,
@@ -656,8 +617,6 @@ function ActionEditor({
   kind: ActionKind;
   fields: ActionFields;
   set: (k: keyof ActionFields) => (v: string) => void;
-  /** The project's environment names (null while loading). */
-  environments: readonly string[] | null;
   /** The webhook's signing secret input (inline secrets, task VM-82): a pasted value, or null = keep / none. */
   pastedSecret: SecretInput | null;
   onSecret: (v: SecretInput | null) => void;
@@ -739,45 +698,6 @@ function ActionEditor({
           </div>
           {text('Timeout (seconds)', 'timeout', '10')}
         </>
-      );
-    case 'script':
-      return (
-        <>
-          <label className="flex flex-col gap-1">
-            Command
-            <textarea
-              value={f.command}
-              rows={2}
-              onChange={(e) => set('command')(e.target.value)}
-              placeholder="npm run e2e"
-              className={`${AREA} font-mono`}
-            />
-            <span className="text-tx3">
-              Runs with sh -c in a fresh checkout of the repos on a node; used verbatim (no placeholders).
-            </span>
-          </label>
-          {text('Timeout (minutes)', 'timeout', '10')}
-        </>
-      );
-    case 'deploy':
-      return (
-        <label className="flex max-w-[320px] flex-col gap-1">
-          Environment
-          <select
-            value={f.environment}
-            disabled={!environments?.length}
-            onChange={(e) => set('environment')(e.target.value)}
-            className={`${INPUT} font-mono`}
-          >
-            <option value="">{environments === null ? 'Loading…' : 'Pick an environment'}</option>
-            {(environments ?? []).map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-            {f.environment && environments && !environments.includes(f.environment) ? (
-              <option value={f.environment}>{`${f.environment} (missing)`}</option>
-            ) : null}
-          </select>
-        </label>
       );
   }
 }

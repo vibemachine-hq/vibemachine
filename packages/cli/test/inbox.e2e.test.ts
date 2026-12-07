@@ -181,20 +181,20 @@ describe('vibem propose / approve-request', () => {
 
     const appr = await vibem([
       'approve-request',
-      'deploy',
-      'Deploy v1.2 to prod',
+      'publish',
+      'Publish v1.2 to the registry',
       '-p',
       'inbox-proj',
       '--low',
       '--no-wait',
     ]);
     expect(appr.code).toBe(0);
-    expect(appr.out[0]).toMatch(/approval {2}open {2}low {2}gate:deploy {2}Deploy v1\.2 to prod$/);
+    expect(appr.out[0]).toMatch(/approval {2}open {2}low {2}gate:publish {2}Publish v1\.2 to the registry$/);
     const show = await vibem(['inbox', 'show', idOf(appr.out)]);
-    expect(show.out).toContain('gate: deploy');
+    expect(show.out).toContain('gate: publish');
     expect(show.out).toContain('  approve: Approve');
     expect(show.out).toContain('  reject: Reject');
-    expect((await vibem(['approve-request', 'deploy'])).code).toBe(2);
+    expect((await vibem(['approve-request', 'publish'])).code).toBe(2);
   });
 
   it('approve-request waits for the owner: exit 0 when approved, 1 when rejected or at the timeout (task 53)', async () => {
@@ -213,12 +213,12 @@ describe('vibem propose / approve-request', () => {
         }
         await sleep(ms);
       };
-      const code = await main(['approve-request', 'deploy', 'Ship it', '-p', 'inbox-proj', ...extra], io);
+      const code = await main(['approve-request', 'publish', 'Ship it', '-p', 'inbox-proj', ...extra], io);
       return { code, out: io.stdout, err: io.stderr };
     };
     const ok = await waitWith({ option: 'approve', text: 'go ahead' });
     expect(ok.code).toBe(0);
-    expect(ok.err[0]).toMatch(/^waiting for the owner to answer [0-9A-Z]{26} \(gate deploy\)…$/);
+    expect(ok.err[0]).toMatch(/^waiting for the owner to answer [0-9A-Z]{26} \(gate publish\)…$/);
     expect(ok.out.at(-1)).toBe('approved by owner: go ahead');
 
     const no = await waitWith({ option: 'reject', text: 'not now' });
@@ -371,7 +371,7 @@ describe('vibem inbox bulk (VM-933)', () => {
     const q1 = await ask('First?', '--default', 'a');
     const q2 = await ask('Second?', '--default', 'a', '--recommend', 'b');
     const q3 = await ask('Third?');
-    const gate = idOf((await vibem(['approve-request', 'deploy', 'Ship it?', '-p', 'bulk-proj', '--no-wait'])).out);
+    const gate = idOf((await vibem(['approve-request', 'publish', 'Ship it?', '-p', 'bulk-proj', '--no-wait'])).out);
     const dry = await vibem([
       'inbox',
       'bulk',

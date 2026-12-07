@@ -4,7 +4,7 @@
  * state, so a follow-up whose event happened while the master was down or the session slept still fires. ChatRequests
  * answers it when the condition holds and delivers the instruction to the session.
  *
- * Events that only count after the follow-up was registered (a push, a merge, a deployment) are read from the event
+ * Events that only count after the follow-up was registered (a push, a merge, a succeeded pipeline run) are read from the event
  * log since then; states (a run ended, a task's status, an answer, a job's end) are read as they are now, so a
  * condition that already holds fires at once.
  */
@@ -27,7 +27,7 @@ import { HttpError } from '../errors.js';
 
 export interface ChatFollowUpDeps {
   repos: Pick<Repositories, 'runs' | 'tasks' | 'inbox' | 'jobs' | 'events' | 'projects'> &
-    Partial<Pick<Repositories, 'environments'>>;
+    Partial<Pick<Repositories, 'pipelines' | 'pipelineRuns'>>;
   now?: () => number;
 }
 
@@ -62,7 +62,7 @@ export const FOLLOW_UP_TRIGGER_TYPES: ReadonlySet<string> = new Set([
   'inbox.answered',
   'inbox.resolved',
   'job.finished',
-  'deployment.succeeded',
+  'pipeline.succeeded',
 ]);
 
 /** The stored type of an event (activity envelopes carry the row). */
@@ -158,14 +158,12 @@ export class ChatFollowUps {
         return { met: true, note: `job ${job.id} (${job.kind}) ${job.status}${job.error ? `: ${job.error}` : ''}` };
       }
       case 'deployed': {
-        const envs = r.environments;
-        if (!envs) return null;
-        const envId = w.env ? envs.getByName(projectId, w.env)?.id : undefined;
-        if (w.env && !envId) return { met: false, note: `environment ${w.env} is gone` };
-        const d = envs
-          .deployments({ project_id: projectId, ...(envId ? { environment_id: envId } : {}), status: ['succeeded'] })
-          .find((x) => (x.started_at ?? x.created_at) >= createdAt);
-        return d ? { met: true, note: `deployed to ${d.environment} (deployment ${d.id})` } : null;
+        // VM-991: a succeeded pipeline run of the project (of `pipeline` when given) counts as deployed.
+        if (!r.pipelineRuns || !r.pipelines) return null;
+        const pipelineId = w.pipeline ? r.pipelines.getByName(projectId, w.pipeline)?.id : undefined;
+        if (w.pipeline && !pipelineId) return { met: false, note: `pipeline ${w.pipeline} is gone` };
+        const run = r.pipelineRuns.succeededSince(projectId, createdAt, pipelineId);
+        return run ? { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
       }
     }
   }
@@ -233,9 +231,9 @@ export class ChatFollowUps {
         return w;
       }
       case 'deployed':
-        if (!r.environments) throw HttpError.conflict('this master has no environments', { reason: 'not_supported' });
-        if (w.env && !r.environments.getByName(session.project_id, w.env)) {
-          throw bad(`no environment ${w.env} in this project`);
+        if (!r.pipelines) throw HttpError.conflict('this master has no pipelines', { reason: 'not_supported' });
+        if (w.pipeline && !r.pipelines.getByName(session.project_id, w.pipeline)) {
+          throw bad(`no pipeline ${w.pipeline} in this project`);
         }
         return w;
     }

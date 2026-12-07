@@ -30,7 +30,7 @@ export interface SessionSecretsOptions {
   allowInsecure?: boolean;
   sources?: SessionSecretSource[];
   /**
-   * Automation scripts (task 356) and workspace terminals (task 481): an id the node may ask for while it prepares. Its env is built
+   * Node scripts (pipeline steps, task 356) and workspace terminals (task 481): an id the node may ask for while it prepares. Its env is built
    * like a run's (project vault secrets + sources); sources tell scripts from runs by the missing run row.
    */
   scripts?: () =>
@@ -39,7 +39,6 @@ export interface SessionSecretsOptions {
           id: string;
           project_id: string;
           node_id: string;
-          environment?: { id: string; gated: boolean };
           /** A pipeline step (VM-848): none of the project's vault secrets, only what the sources add. */
           isolated?: boolean;
         } | null;
@@ -75,17 +74,11 @@ export class SessionSecrets {
     if (!DELIVERABLE.has(run.status)) {
       throw new HttpError(403, 'forbidden', `run ${runId} is ${run.status}; secrets are only delivered to active runs`);
     }
-    // A deployment (VM-259): a gated environment gets only its own secrets; an ungated one the project's and its own
-    // (its own win). Runs never get environment-scoped secrets (valuesForProject leaves them out).
-    const environment = script && 'environment' in script ? script.environment : undefined;
+    // A pipeline step (VM-848) gets none of the project's vault secrets, only what the sources add.
     const isolated = script !== null && 'isolated' in script && script.isolated === true;
-    const project =
-      environment?.gated === true || isolated
-        ? { values: {}, unreadable: [] }
-        : this.opts.vault.valuesForProject(run.project_id);
-    const own = environment ? this.opts.vault.valuesForEnvironment(environment.id) : { values: {}, unreadable: [] };
-    const values = { ...project.values, ...own.values };
-    const unreadable = [...project.unreadable, ...own.unreadable];
+    const { values, unreadable } = isolated
+      ? { values: {}, unreadable: [] as string[] }
+      : this.opts.vault.valuesForProject(run.project_id);
     const env: Record<string, string> = { ...values };
     for (const source of this.opts.sources ?? []) {
       const add = source({ id: run.id, project_id: run.project_id, node_id: nodeId });
@@ -106,7 +99,6 @@ export class SessionSecrets {
         names: Object.keys(env).sort(),
         unreadable,
         ...(script ? { script: true } : {}),
-        ...(environment ? { environment_id: environment.id, gated: environment.gated } : {}),
       },
     });
     return env;

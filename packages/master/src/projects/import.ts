@@ -64,7 +64,6 @@ const TABLES: Partial<Record<ProjectArchiveEntity, SQLiteTable>> = {
   skills: t.skills,
   mcp_servers: t.mcpCatalog,
   automations: t.automations,
-  environments: t.environments,
   runbooks: t.runbooks,
   schedules: t.schedules,
   pause_points: t.pausePoints,
@@ -80,7 +79,6 @@ const WITH_ID: readonly ProjectArchiveEntity[] = [
   'prompts',
   'skills',
   'automations',
-  'environments',
   'runbooks',
   'schedules',
   'pause_points',
@@ -342,7 +340,6 @@ export class ProjectImporter {
         .filter((r) => !mcpTaken.includes(r.name as string))
         .map((r) => ({ ...map(r), scope: 'project', project_id: project.id })),
       automations: e.automations.map((r) => ({ ...map(r), project_id: project.id })),
-      environments: e.environments.map((r) => ({ ...map(r), project_id: project.id })),
       runbooks: e.runbooks.map((r) => {
         const m = map(r);
         const run = known(m.last_run_id);
@@ -416,7 +413,6 @@ export class ProjectImporter {
       'skills',
       'mcp_servers',
       'automations',
-      'environments',
       'runbooks',
       'schedules',
       'pause_points',

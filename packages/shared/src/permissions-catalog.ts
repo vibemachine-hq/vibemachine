@@ -213,11 +213,6 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     read: ctl('Read the project repos, files, deploy key and git account through the API', { read: true }),
     edit: ctl('Add, change, sync and remove project repos'),
   },
-  environments: {
-    read: all('Read environments and deployments', { read: true }),
-    deploy: all('Deploy an environment (gates still apply)'),
-    rollback: ctl('Roll an environment back'),
-  },
   nodes: {
     read: all('Read nodes and their state', { read: true }),
     inspect: gc('Read node logs, history, inventory, devices and tools', { read: true }),
@@ -348,9 +343,16 @@ export function capability(id: string): Capability | undefined {
 export type PermissionRoleDoc = Record<string, PermissionValue | Record<string, PermissionValue>>;
 
 /** Problems of a role document's keys (unknown groups or capabilities, a group set to a bare value): `path` + message. */
+/**
+ * Groups that were removed (`environments`: VM-991, pipelines replace them): overrides stored for them stay valid and
+ * are ignored, so an old config layer still loads.
+ */
+export const RETIRED_CAPABILITY_GROUPS: ReadonlySet<string> = new Set(['environments']);
+
 export function permissionDocIssues(doc: Record<string, unknown>): { path: string[]; message: string }[] {
   const issues: { path: string[]; message: string }[] = [];
   for (const [group, v] of Object.entries(doc)) {
+    if (RETIRED_CAPABILITY_GROUPS.has(group)) continue;
     if (group === '*') {
       if (typeof v !== 'string') issues.push({ path: [group], message: 'expected allow, deny or ask' });
       continue;

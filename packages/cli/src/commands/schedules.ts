@@ -6,7 +6,7 @@ import type { Context } from '../context.js';
 import { idOrName } from './by-name.js';
 import { detail, line } from '../output.js';
 
-const KINDS = ['create_task', 'inbox', 'start_run', 'deploy', 'runbook', 'event', 'integration_smoke'] as const;
+const KINDS = ['create_task', 'inbox', 'start_run', 'runbook', 'event', 'integration_smoke'] as const;
 
 function actionText(a: ScheduleAction, runbooks: ReadonlyMap<string, string> = new Map()): string {
   switch (a.kind) {
@@ -16,8 +16,6 @@ function actionText(a: ScheduleAction, runbooks: ReadonlyMap<string, string> = n
       return `inbox "${a.title}"`;
     case 'start_run':
       return `start ${a.mode ?? 'a'} run`;
-    case 'deploy':
-      return `deploy to ${a.environment}`;
     case 'event':
       return 'event only';
     case 'integration_smoke':
@@ -43,7 +41,6 @@ const ACTION_OPTIONS: Record<string, OptionSpec> = {
   text: { type: 'string', value: '<text>', description: 'create_task: description; inbox: context' },
   priority: { type: 'string', value: '<0-3>', description: 'create_task: priority' },
   mode: { type: 'string', value: '<mode>', description: 'start_run: dev|test|merge (default: the scheduler choice)' },
-  env: { type: 'string', value: '<name>', description: 'deploy: environment of the project' },
   runbook: {
     type: 'string',
     value: '<id>',
@@ -87,11 +84,6 @@ function action(ctx: Context, required: boolean): ScheduleAction | undefined {
         throw new UsageError('--mode must be dev, test or merge', ctx.command);
       }
       return { kind, ...(mode ? { mode: mode as 'dev' } : {}) };
-    }
-    case 'deploy': {
-      const environment = ctx.str('env');
-      if (!environment) throw new UsageError('--do deploy needs --env', ctx.command);
-      return { kind, environment };
     }
     case 'runbook': {
       const runbook_id = ctx.str('runbook');

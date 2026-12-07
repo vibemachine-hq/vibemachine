@@ -13408,7 +13408,7 @@ test('inbox: agent decisions — filter, low urgency last, OK / Change / Discuss
   expect(w.problems).toEqual([]);
 });
 
-test('automations tab cosmetics: one button style, shared inputs, clause chips, whole names and commands (VM-426)', async ({
+test('automations tab cosmetics: one button style, shared inputs, clause chips, whole names (VM-426)', async ({
   page,
 }, info) => {
   test.setTimeout(120_000);
@@ -13433,19 +13433,15 @@ test('automations tab cosmetics: one button style, shared inputs, clause chips, 
     const s1 = await colorOf('var(--s1)');
     const rules = page.getByRole('region', { name: 'Automations' });
     const schedules = page.getByRole('region', { name: 'Schedules' });
-    const envs = page.getByRole('region', { name: 'Environments' });
     // The add actions share one (secondary) style; no orange button on the tab.
     const adds = [
       rules.getByRole('button', { name: 'Add rule' }),
       schedules.getByRole('button', { name: 'Add schedule' }),
-      envs.getByRole('button', { name: 'Add environment' }),
     ];
     const looks = await Promise.all(adds.map(bg));
     expect(new Set(looks).size, `add buttons ${looks.join(' | ')}`).toBe(1);
     const orange = await page
-      .locator(
-        '#main section[aria-label="Automations"] button, #main section[aria-label="Schedules"] button, #main section[aria-label="Environments"] button',
-      )
+      .locator('#main section[aria-label="Automations"] button, #main section[aria-label="Schedules"] button')
       .evaluateAll((els, ac) => els.filter((e) => getComputedStyle(e).backgroundColor === ac).length, accent);
     expect(orange, 'orange buttons on the Automations tab').toBe(0);
     await expect(schedules.getByText(/^\d+ schedules? · times in /)).toBeVisible();
@@ -13471,27 +13467,14 @@ test('automations tab cosmetics: one button style, shared inputs, clause chips, 
         expect(cut, `${name} cut`).toBe(false);
       }
     }
-    // Environment cards: one pending-approval label and tone; commands and checks wrap instead of being cut.
-    await expect(envs.getByText('pending approval', { exact: true })).toHaveCount(0);
-    expect(await envs.getByText('waits for approval', { exact: true }).count()).toBeGreaterThanOrEqual(2);
-    const check1 = envs.getByText('node $ docker compose -p shop-dev ps --status running');
-    await expect(check1).toBeVisible();
-    expect(await check1.evaluate((e) => e.scrollWidth > e.clientWidth + 1)).toBe(false);
     await check(page, w, info, `automations426-${theme}`);
 
     // Dialogs: the shared input (on s1) and the accent checkbox.
-    await envs.getByRole('button', { name: 'Edit prod' }).first().click();
-    const edit = page.getByRole('dialog', { name: 'Edit prod' });
-    const name = edit.getByLabel('Name', { exact: true });
-    expect(await bg(name)).toBe(s1);
-    expect((await name.boundingBox())!.height).toBe(phone ? 44 : 36);
-    const gate = edit.getByRole('checkbox', { name: /Ask for approval/ });
-    expect(await gate.evaluate((e) => getComputedStyle(e).accentColor)).toBe(accent);
-    await check(page, w, info, `automations426-env-dialog-${theme}`);
-    await edit.getByRole('button', { name: 'Cancel' }).click();
     await rules.getByRole('button', { name: 'Add rule' }).click();
     const rule = page.getByRole('dialog').last();
-    expect(await bg(rule.locator('input:not([type=checkbox])').first())).toBe(s1);
+    const ruleName = rule.locator('input:not([type=checkbox])').first();
+    expect(await bg(ruleName)).toBe(s1);
+    expect((await ruleName.boundingBox())!.height).toBe(phone ? 44 : 36);
     await check(page, w, info, `automations426-rule-dialog-${theme}`);
     await rule.getByRole('button', { name: 'Cancel' }).click();
     await schedules.getByRole('button', { name: 'Add schedule' }).click();
@@ -13500,227 +13483,6 @@ test('automations tab cosmetics: one button style, shared inputs, clause chips, 
     await check(page, w, info, `automations426-schedule-dialog-${theme}`);
     await sched.getByRole('button', { name: 'Cancel' }).click();
   }
-  // No environments: the example command stays on one line.
-  const shop = await api<Item>(page, '/projects/shop');
-  await page.route(`**/api/v1/projects/${shop.id}/environments?*`, (route) =>
-    route.fulfill({ json: { items: [], next_cursor: null } }),
-  );
-  await page.goto(`${base()}/projects/shop/automations`);
-  await settle(page);
-  const cmd = page.getByRole('region', { name: 'Environments' }).getByText('docker compose up -d --build');
-  await expect(cmd).toBeVisible();
-  expect((await cmd.boundingBox())!.height).toBeLessThan(24);
-  await check(page, w, info, 'automations426-env-empty');
-});
-
-test('rename an environment from its edit dialog; deploy rules follow (VM-103)', async ({ page }, info) => {
-  const w = watch(page);
-  const tag = info.project.name === 'phone' ? 'p' : 'd';
-  await page.goto(`${base()}/projects/shop/automations`);
-  await settle(page);
-  const rename = async (from: string, to: string, shot?: string) => {
-    await page
-      .getByRole('button', { name: `Edit ${from}` })
-      .first()
-      .click();
-    const dialog = page.getByRole('dialog', { name: `Edit ${from}` });
-    await expect(dialog).toBeVisible();
-    const input = dialog.getByLabel('Name', { exact: true });
-    await input.fill(to);
-    await expect(
-      dialog.getByText(`Automations and schedules that deploy to ${from} follow the new name`),
-    ).toBeVisible();
-    if (shot) await check(page, w, info, shot);
-    await dialog.getByRole('button', { name: 'Save' }).click();
-    await expect(dialog).toBeHidden();
-    await expect(page.getByRole('button', { name: `Edit ${to}` }).first()).toBeVisible();
-  };
-  await rename('dev', `dev-renamed-${tag}`, 'environment-rename');
-  await check(page, w, info, 'environment-renamed');
-  // A taken name is refused with the server's message.
-  await page
-    .getByRole('button', { name: `Edit dev-renamed-${tag}` })
-    .first()
-    .click();
-  const dialog = page.getByRole('dialog', { name: `Edit dev-renamed-${tag}` });
-  await dialog.getByLabel('Name', { exact: true }).fill('prod');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog.getByText(/exists|taken|already/i)).toBeVisible();
-  await check(page, w, info, 'environment-rename-taken');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  // Back to the seeded name (other screens use it).
-  await rename(`dev-renamed-${tag}`, 'dev');
-  expect(w.problems).toEqual([]);
-});
-
-test('deploy an environment from a chosen source; rows show each source (VM-316)', async ({ page }, info) => {
-  const w = watch(page);
-  await page.goto(`${base()}/projects/shop/automations`);
-  await settle(page);
-  const section = page.getByRole('region', { name: 'Environments' });
-  // Each deployment row and the Last deploy rows name their source; a long branch name is truncated, whole in the tooltip.
-  const long = 'branch feature/checkout-with-a-really-long-branch-name-for-the-new-payment-flow';
-  await expect(section.getByLabel(`Source: ${long}`).first()).toBeVisible();
-  await expect(section.getByLabel('Source: tag v1.4.0').first()).toBeVisible();
-  await expect(section.getByLabel('Source: heads').first()).toBeVisible();
-  await check(page, w, info, 'environment-sources');
-  // Deploy opens the source choice, merge branch heads by default.
-  await section.getByRole('button', { name: 'Deploy', exact: true }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Deploy dev' });
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('radio', { name: /Merge branch heads/ })).toBeChecked();
-  await dialog.getByRole('radio', { name: /^Branch/ }).check();
-  const branch = dialog.getByRole('textbox', { name: 'Branch' });
-  await branch.fill('feature/..bad');
-  await expect(dialog.getByText('Branch: not a valid branch name.')).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Deploy', exact: true })).toBeDisabled();
-  await branch.fill('feature/checkout-with-a-really-long-branch-name-for-the-new-payment-flow');
-  await expect(dialog.getByRole('button', { name: 'Deploy', exact: true })).toBeEnabled();
-  await check(page, w, info, 'environment-deploy-branch');
-  // The seeded shop has no repos: answer its repo list with two, one with a long name.
-  await page.route(/\/api\/v1\/projects\/[^/]+\/repos(\?|$)/, (route) =>
-    route.fulfill({
-      json: {
-        items: [
-          { id: '01M8REPO0000000000000000WS', name: 'workspace', merge_to: 'main' },
-          { id: '01M8REPO0000000000000000PA', name: 'payment-service-with-a-long-name', merge_to: 'release/2026' },
-        ],
-        next_cursor: null,
-      },
-    }),
-  );
-  await dialog.getByRole('radio', { name: /^Commits/ }).check();
-  await expect(dialog.getByRole('textbox', { name: 'Commit of workspace' })).toBeVisible();
-  await dialog.getByRole('textbox', { name: 'Commit of workspace' }).fill('xyz');
-  await expect(dialog.getByText('workspace: expected a commit id (7–64 hex digits).')).toBeVisible();
-  await dialog.getByRole('textbox', { name: 'Commit of workspace' }).fill('a3f9c2e');
-  await check(page, w, info, 'environment-deploy-commits');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog).toBeHidden();
-  // Redeploy on a past row preselects that deployment.
-  await section
-    .getByRole('button', { name: /^Redeploy dev/ })
-    .first()
-    .click();
-  await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('radio', { name: /Earlier deployment/ })).toBeChecked();
-  await expect(dialog.getByRole('combobox', { name: 'Deployment' })).toBeVisible();
-  await check(page, w, info, 'environment-redeploy');
-  await dialog.getByRole('button', { name: 'Cancel' }).click();
-  // A gated environment with a deployment waiting cannot be deployed again meanwhile.
-  await expect(section.getByRole('button', { name: 'Request deploy' })).toBeDisabled();
-  expect(w.problems).toEqual([]);
-});
-
-test('set and clear the node deploy target of an environment (VM-301)', async ({ page }, info) => {
-  const w = watch(page);
-  await page.goto(`${base()}/projects/shop/automations`);
-  await settle(page);
-  const open = async () => {
-    await page.getByRole('button', { name: 'Edit prod' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Edit prod' });
-    await expect(dialog).toBeVisible();
-    return dialog;
-  };
-  let dialog = await open();
-  const input = dialog.getByRole('textbox', { name: /^Target/ });
-  await expect(input).toHaveValue('');
-  await expect(dialog.getByText('deploy-targets.json')).toBeVisible();
-  await input.fill('web_prod');
-  await expect(dialog.getByText(/^Target: lower-case letters/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await check(page, w, info, 'environment-target-invalid');
-  await input.fill('web-prod');
-  await check(page, w, info, 'environment-target-edit');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText('target web-prod').first()).toBeVisible();
-  await check(page, w, info, 'environment-target-card');
-  // Cleared again: any node, no Docker (other screens use the seeded prod).
-  dialog = await open();
-  await expect(dialog.getByRole('textbox', { name: /^Target/ })).toHaveValue('web-prod');
-  await dialog.getByRole('textbox', { name: /^Target/ }).fill('');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(page.getByText('target web-prod')).toHaveCount(0);
-  expect(w.problems).toEqual([]);
-});
-
-test('environment cards say whether runs may deploy; the edit dialog switches it (VM-765)', async ({ page }, info) => {
-  const w = watch(page);
-  await page.goto(`${base()}/projects/shop/automations`);
-  await settle(page);
-  // The card (a section) of one environment.
-  const card = (name: string) =>
-    page
-      .locator('section')
-      .filter({ has: page.getByRole('button', { name: `Edit ${name}`, exact: true }) })
-      .last();
-  // Seeded: dev is ungated (runs may by default), prod gated (runs may not by default).
-  await expect(card('dev')).toContainText('may deploy (default)');
-  await expect(card('prod')).toContainText('may not deploy (default)');
-  await page.getByRole('button', { name: 'Edit prod' }).first().click();
-  let dialog = page.getByRole('dialog', { name: 'Edit prod' });
-  const select = dialog.getByRole('combobox', { name: /^Runs may deploy it/ });
-  await expect(select).toHaveValue('default');
-  await expect(select.locator('option').first()).toHaveText('Default for the gate (no)');
-  await select.selectOption('on');
-  await expect(dialog.getByText('each deploy still waits for your approval')).toBeVisible();
-  await check(page, w, info, 'environment-runs-deploy-edit');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(card('prod')).toContainText('may deploy, with your approval');
-  await expect(card('prod')).not.toContainText('(default)');
-  await check(page, w, info, 'environment-runs-deploy-card');
-  // Back to the gate's default (other screens use the seeded prod).
-  await page.getByRole('button', { name: 'Edit prod' }).first().click();
-  dialog = page.getByRole('dialog', { name: 'Edit prod' });
-  await expect(dialog.getByRole('combobox', { name: /^Runs may deploy it/ })).toHaveValue('on');
-  await dialog.getByRole('combobox', { name: /^Runs may deploy it/ }).selectOption('default');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(card('prod')).toContainText('may not deploy (default)');
-  expect(w.problems).toEqual([]);
-});
-
-test('environment card shows the health checks; the edit dialog edits node checks (VM-334)', async ({ page }, info) => {
-  const w = watch(page);
-  await page.goto(`${base()}/projects/shop/automations`);
-  await settle(page);
-  const section = page.getByRole('region', { name: 'Environments' });
-  // The seeded dev: the master's URL check and a node command check, the command under its own label.
-  await expect(section.getByText('http://10.0.1.140:8080/healthz → 200')).toBeVisible();
-  await expect(section.getByText('node $ docker compose -p shop-dev ps --status running')).toBeVisible();
-  await expect(section.getByText('Command', { exact: true }).first()).toBeVisible();
-  const open = async () => {
-    await page.getByRole('button', { name: 'Edit prod' }).first().click();
-    const dialog = page.getByRole('dialog', { name: 'Edit prod' });
-    await expect(dialog).toBeVisible();
-    return dialog;
-  };
-  let dialog = await open();
-  const input = dialog.getByRole('textbox', { name: /^Node checks/ });
-  await expect(input).toHaveValue('');
-  await input.fill('http://bad url');
-  await expect(dialog.getByText(/^Node checks, line 1/)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
-  await input.fill('http://127.0.0.1:8080/healthz\n./deploy/smoke.sh --quick');
-  await check(page, w, info, 'environment-checks-edit');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(section.getByText('node GET http://127.0.0.1:8080/healthz')).toBeVisible();
-  await expect(section.getByText('node $ ./deploy/smoke.sh --quick')).toBeVisible();
-  await check(page, w, info, 'environment-checks-card');
-  // Cleared again (other screens use the seeded prod): no health check at all.
-  dialog = await open();
-  await expect(dialog.getByRole('textbox', { name: /^Node checks/ })).toHaveValue(
-    'http://127.0.0.1:8080/healthz\n./deploy/smoke.sh --quick',
-  );
-  await dialog.getByRole('textbox', { name: /^Node checks/ }).fill('');
-  await dialog.getByRole('button', { name: 'Save' }).click();
-  await expect(dialog).toBeHidden();
-  await expect(section.getByText('node $ ./deploy/smoke.sh --quick')).toHaveCount(0);
-  expect(w.problems).toEqual([]);
 });
 
 test('settings small bugs: Check for updates says why it is off, phone Skills list scrolls with the page, MCP drawer (VM-422)', async ({
@@ -14323,21 +14085,6 @@ test('inbox context renders Markdown: code, bold, no backticks (VM-572)', async 
     await expect(context.locator('code').first()).toBeVisible();
     await expect(context).not.toContainText('`');
     await check(page, w, info, `vm572-inbox-context-${theme}`);
-  }
-});
-
-test('environments: a deploy waiting for approval gives its own disabled reason (VM-620)', async ({ page }, info) => {
-  const w = watch(page);
-  for (const theme of ['light', 'dark'] as const) {
-    await page.goto(`${base()}/`);
-    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
-    await page.goto(`${base()}/projects/shop/automations`);
-    await settle(page);
-    const request = page.getByRole('button', { name: 'Request deploy' }).first();
-    await request.scrollIntoViewIfNeeded();
-    await expect(request).toBeDisabled();
-    await expect(request).toHaveAttribute('title', /^A deploy of \S+ waits for your approval in the inbox\.$/);
-    await check(page, w, info, `vm620-environments-${theme}`);
   }
 });
 

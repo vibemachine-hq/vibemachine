@@ -119,23 +119,23 @@ async function jobsSettled(): Promise<Job[]> {
 
 describe('gated actions (task 53)', () => {
   it('approvals name a configured gate; internal gates are refused', async () => {
-    expect((await ask('deploy')).status).toBe(201);
+    expect((await ask('publish')).status).toBe(201);
     const unknown = await ask('launch_rockets');
     expect(unknown.status).toBe(400);
-    expect(JSON.stringify(unknown.body)).toMatch(/unknown gate launch_rockets; configured gates: deploy, publish/);
+    expect(JSON.stringify(unknown.body)).toMatch(/unknown gate launch_rockets; configured gates: publish, push_public/);
     expect((await ask('package_install')).status).toBe(400);
     // The owner adds a gate for the project: it becomes requestable there.
-    expect((await call('PATCH', '/projects/shop/config', { gates: ['deploy', 'launch_rockets'] })).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { gates: ['publish', 'launch_rockets'] })).status).toBe(200);
     expect((await ask('launch_rockets')).status).toBe(201);
   });
 
   it('owner approval runs the gate hook (signed webhook) once; the outcome lands in the thread', async () => {
-    const hooks = { deploy: { webhook: hookUrl, secret: 'DEPLOY_HOOK_KEY' } };
+    const hooks = { publish: { webhook: hookUrl, secret: 'DEPLOY_HOOK_KEY' } };
     // Hooks are owner-only config (task 306).
     expect((await call('PATCH', '/projects/shop/config', { gate_hooks: hooks }, ctl)).status).toBe(403);
     expect((await call('PATCH', '/projects/shop/config', { gate_hooks: hooks })).status).toBe(200);
 
-    const item = (await ask('deploy')).body;
+    const item = (await ask('publish')).body;
     // A controller cannot approve; the owner can.
     expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve' }, ctl)).status).toBe(403);
     expect((await call('POST', `/inbox/${item.id}/answer`, { option: 'approve', text: 'go' })).status).toBe(200);
@@ -145,10 +145,10 @@ describe('gated actions (task 53)', () => {
     const { headers, body } = received[0]!;
     const sig = createHmac('sha256', 'hook-signing-key-0123456789').update(body).digest('hex');
     expect(headers['x-vibemachine-signature']).toBe(`sha256=${sig}`);
-    expect(headers['x-vibemachine-gate']).toBe('deploy');
+    expect(headers['x-vibemachine-gate']).toBe('publish');
     expect(JSON.parse(body)).toMatchObject({
       event: 'gate.approved',
-      gate: 'deploy',
+      gate: 'publish',
       project: { slug: 'shop' },
       item: { id: item.id, title: 'Deploy v1.2 to prod', context: 'All tests green.' },
       approval: { option: 'approve', text: 'go' },
@@ -156,28 +156,12 @@ describe('gated actions (task 53)', () => {
     const after = (await call<InboxItem>('GET', `/inbox/${item.id}`)).body;
     expect(after.thread.at(-1)).toMatchObject({
       by: 'system',
-      text: 'Gate action deploy done: HTTP 200: deployed v1.2',
+      text: 'Gate action publish done: HTTP 200: deployed v1.2',
     });
-  });
-
-  it('the approval of a gated environment deployment does not call the deploy gate hook (task 160)', async () => {
-    const hooks = { deploy: { webhook: hookUrl, secret: 'DEPLOY_HOOK_KEY' } };
-    expect((await call('PATCH', '/projects/shop/config', { gate_hooks: hooks })).status).toBe(200);
-    const env = await call<{ id: string }>('POST', '/projects/shop/environments', {
-      name: 'prod',
-      gate: 'approval',
-      deploy: { kind: 'script', command: 'true' },
-    });
-    const d = await call<{ inbox_item_id: string }>('POST', `/environments/${env.body.id}/deploy`);
-    expect(d.status).toBe(202);
-    expect((await call('POST', `/inbox/${d.body.inbox_item_id}/answer`, { option: 'approve' })).status).toBe(200);
-    await new Promise((r) => setTimeout(r, 200));
-    expect(mdb.repos.jobs.list({ kind: 'gate_action' })).toEqual([]);
-    expect(received).toHaveLength(0);
   });
 
   it('an approval still open when the requesting run ends says nobody waits any more (task 314)', async () => {
-    const item = (await ask('deploy')).body;
+    const item = (await ask('publish')).body;
     const stopped = await call('POST', `/runs/${item.run_id}/stop`, { reason: 'done' });
     expect(stopped.status, JSON.stringify(stopped.body)).toBeLessThan(300);
     const end = Date.now() + 2000;
@@ -194,8 +178,8 @@ describe('gated actions (task 53)', () => {
   });
 
   it('rejection runs nothing; a failing hook fails the job and says so on the item', async () => {
-    await call('PATCH', '/projects/shop/config', { gate_hooks: { deploy: { webhook: hookUrl } } });
-    const rejected = (await ask('deploy')).body;
+    await call('PATCH', '/projects/shop/config', { gate_hooks: { publish: { webhook: hookUrl } } });
+    const rejected = (await ask('publish')).body;
     expect((await call('POST', `/inbox/${rejected.id}/answer`, { option: 'reject', text: 'not today' })).status).toBe(
       200,
     );
@@ -204,15 +188,15 @@ describe('gated actions (task 53)', () => {
     expect(received).toEqual([]);
 
     hookStatus = 500;
-    const failing = (await ask('deploy')).body;
+    const failing = (await ask('publish')).body;
     await call('POST', `/inbox/${failing.id}/answer`, { option: 'approve' });
     const [job] = await jobsSettled();
     expect(job).toMatchObject({ status: 'failed' });
-    expect(job!.error).toMatch(/gate hook deploy answered HTTP 500: boom/);
+    expect(job!.error).toMatch(/gate hook publish answered HTTP 500: boom/);
     // Unsigned without a secret.
     expect(received[0]!.headers['x-vibemachine-signature']).toBeUndefined();
     const after = (await call<InboxItem>('GET', `/inbox/${failing.id}`)).body;
-    expect(after.thread.at(-1)?.text).toMatch(/^Gate action deploy failed: gate hook deploy answered HTTP 500/);
+    expect(after.thread.at(-1)?.text).toMatch(/^Gate action publish failed: gate hook publish answered HTTP 500/);
   });
 
   // Task 312 (testing session 26): prompt_builder.<mode>.forbid network/sudo/system_packages feed the run's network

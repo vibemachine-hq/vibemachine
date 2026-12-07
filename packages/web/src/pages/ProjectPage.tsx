@@ -21,7 +21,6 @@ import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
 import { ChatsPage } from './chats/ChatsPage.js';
-import { EnvironmentsSection } from './environments/EnvironmentsSection.js';
 import { PipelinesPage } from './pipelines/PipelinesPage.js';
 import { AutomationsPanel } from './automations/AutomationsPanel.js';
 import { SchedulesSection } from './automations/SchedulesSection.js';
@@ -264,7 +263,6 @@ function ProjectView({
         <div className="flex min-w-0 flex-col gap-6">
           <AutomationsPanel project={project} />
           <SchedulesSection project={project} />
-          <EnvironmentsSection project={project} />
         </div>
       ) : tab.path === 'pipelines' ? (
         <PipelinesPage project={project} sub={rest.split('/').slice(1).join('/')} />

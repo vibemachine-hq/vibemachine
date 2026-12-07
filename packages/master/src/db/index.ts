@@ -2,7 +2,6 @@ import { automationRepository } from './repositories/automations.js';
 import { skillRepository } from './repositories/skills.js';
 import { gitProviderRepository } from './repositories/git-providers.js';
 import { integrationRepository } from './repositories/integrations.js';
-import { environmentRepository } from './repositories/environments.js';
 import { pipelineRunRepository } from './repositories/pipeline-runs.js';
 import { pipelineRepository } from './repositories/pipelines.js';
 import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
@@ -151,7 +150,6 @@ export function createRepositories(base: RepoContext) {
     mcpCatalog: mcpCatalogRepository(ctx),
     mcpChecks: mcpCheckRepository(ctx),
     automations: automationRepository(ctx),
-    environments: environmentRepository(ctx),
     pipelines: pipelineRepository(ctx),
     pipelineRuns: pipelineRunRepository(ctx),
     skills: skillRepository(ctx),

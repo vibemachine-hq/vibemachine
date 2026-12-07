@@ -44,13 +44,13 @@ it may be killed at any moment.
   option, record it with \`vibem assume\` and go on.
 - Notes on any task: \`vibem task note <KEY> "<text>"\`; edit only tasks you work on or filed. Heads-ups:
   \`vibem notice "<text>" [--lane <L>] [--task <KEY>]\`. Do X once Y merged, deployed or was answered:
-  \`vibem followup "<X>" --when merged:<KEY>|deployed:<KEY>[@env]|answered:<id> [--for controller]\`. What you may
+  \`vibem followup "<X>" --when merged:<KEY>|deployed:<KEY>[@pipeline]|answered:<id> [--for controller]\`. What you may
   not do (others' plans, merges, settings, "needs you" points): \`vibem controller request "<what>" -d "<why>"
   --cause <c>\`, never only in your summary (c: missing_right = you should be able to, platform = a VibeMachine bug
   or gap, decision, config, other). Subtasks join their parent's lane by themselves; \`vibem task show\` prints a
   task's lane: check it before a lane request.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
-  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. deploy, publish); it waits for the owner and exits 0
+  \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
 - No secrets in git, logs, tasks, memory or artifacts.
@@ -123,23 +123,6 @@ export interface HarnessInput {
   gateRunId?: string | null;
   /** The review-queue gate (`alternation.review_gate`, VM-305; default on): off = no "end the run" line for dev runs. */
   reviewGate?: boolean;
-  /** The project's environments runs may deploy (`runs_may_deploy`, VM-260): dev and test runs get a block on them. */
-  deployEnvironments?: readonly { name: string; url: string | null; gated: boolean }[];
-}
-
-/** The block on environments a run may deploy itself (VM-260). */
-export function deployBlock(envs: readonly { name: string; url: string | null; gated: boolean }[]): string {
-  const lines = envs.map(
-    (e) =>
-      `- \`${e.name}\`${e.url ? ` (${e.url})` : ''}: ${e.gated ? 'gated — the owner approves each deploy; the command waits for it' : 'automatic, no approval'}`,
-  );
-  return `## Deploying from this run
-This run may deploy these environments of the project itself:
-${lines.join('\n')}
-\`vibem deploy <env> --wait\` deploys the merge branch heads (\`--branch <this run's branch>\` your work: \`vibem run push\`
-first) and prints the status, the URL and every health check; it exits 0 only when the deployment succeeded. Then
-check the deployed app yourself (curl the URL, a browser check) and put the deployment id and what you saw in the
-handoff. Deploy only what your task needs to verify; never deploy an environment that is not listed here.`;
 }
 
 /** The block of a test run beside dev runs (task VM-183). */
@@ -386,9 +369,6 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
         options: ['parallel.max_test_sessions'],
       });
     }
-  }
-  if ((mode === 'dev' || mode === 'test') && input.deployEnvironments?.length) {
-    out.push({ id: 'deploy', text: deployBlock(input.deployEnvironments), options: [] });
   }
   if (forbid.length > 0) {
     out.push({

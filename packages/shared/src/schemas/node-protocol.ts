@@ -22,7 +22,7 @@ import { LINE_CONTROL_CHARS, PROVIDERS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid 
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
-import { HealthCheckResult, NodeHealthCheck } from './environment.js';
+import { HealthCheckResult, NodeHealthCheck } from './deploy-target.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
