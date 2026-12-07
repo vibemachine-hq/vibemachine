@@ -412,9 +412,10 @@ export const opsCommands: Command[] = [
       const shell = ctx.arg('shell') as string;
       if (shell !== 'bash' && shell !== 'zsh')
         throw new UsageError(`unsupported shell ${shell} (bash or zsh)`, ctx.command);
-      // Read lazily: the registry imports this module, so a static import would be a cycle.
-      const { COMMANDS } = await import('./index.js');
-      ctx.out(completionScript(shell, COMMANDS));
+      // Read lazily: the registry imports this module, so a static import would be a cycle. The lazy registry, not
+      // index.ts: importing index.ts here would put every command module in a shared chunk of the bundle (VM-1127).
+      const { loadAllCommands } = await import('./registry.js');
+      ctx.out(completionScript(shell, await loadAllCommands()));
     },
   },
 ];

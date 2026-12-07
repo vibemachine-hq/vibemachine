@@ -4081,3 +4081,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the App refuses the container form (400 `run_tokens_unsupported` naming what is missing) through the minter's new
   `unavailable(setup)` check. The add/edit dialog has no field for extra secrets yet: the App is set up with
   `vibem integration set <gh> --setting app_id=… --extra-secret app_private_key=<vault secret>`.
+- 2026-12-07 (VM-1127): the `vibem` bundle is split. `main.mjs` (~13 KB) loads only the command modules a line can
+  name: a lazy registry (`packages/cli/src/commands/registry.ts`) maps each module to the first words of its commands,
+  and esbuild code splitting puts the modules and their shared code in `dist/bundle/chunks/`. A unit test keeps the
+  registry and `COMMANDS` in step. On the amd64 node, compared with the 800 KB single file: `--version` 81 → 64 ms
+  cold, 68 → 56 ms warm; `next` −10 ms, `task show` and `node ls` −4 to −5 ms. Top-level `vibem --help`, `vibem help`
+  and unknown commands load every chunk and are ~30 ms slower (~120 ms cold). Nodes copy `chunks/` with the bundle
+  into the session CLI dir, and the chunks are part of its hash.

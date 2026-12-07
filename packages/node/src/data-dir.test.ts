@@ -422,6 +422,34 @@ describe('vibem CLI bundle for sessions (task 302)', () => {
     expect((await stat(join(data.path('cli'), hash!, 'vibem-mcp.mjs'))).mode & 0o777).toBe(0o755);
   });
 
+  it('copies the lazily loaded chunks of main.mjs; a changed chunk is a new bundle (VM-1127)', async () => {
+    const chunked = async (dir: string, text: string) => {
+      const src = await bundle(dir, 'unused');
+      await writeFile(
+        join(src, 'vibem.mjs'),
+        "#!/usr/bin/env node\nconst { main } = await import('./main.mjs');\nprocess.exitCode = await main(process.argv.slice(2));\n",
+      );
+      await mkdir(join(src, 'chunks'));
+      await writeFile(join(src, 'chunks', 'cmd-ABC.mjs'), `export const text = ${JSON.stringify(text)};\n`);
+      await writeFile(
+        join(src, 'main.mjs'),
+        "export const main = async (a) => { const { text } = await import('./chunks/cmd-ABC.mjs'); console.log(text, ...a); return 0; };\n",
+      );
+      return src;
+    };
+    const first = await data.installCli(await chunked(join(tmp, 'c1'), 'chunk v1'));
+    const out = execFileSync(join(data.path('cli'), first!, 'vibem'), ['next']).toString();
+    expect(out.trim()).toBe('chunk v1 next');
+    expect((await stat(join(data.path('cli'), first!, 'chunks', 'cmd-ABC.mjs'))).mode & 0o777).toBe(0o644);
+    const second = await data.installCli(await chunked(join(tmp, 'c2'), 'chunk v2'));
+    expect(second).not.toBe(first);
+    expect(
+      execFileSync(join(data.path('cli'), second!, 'vibem'), ['next'])
+        .toString()
+        .trim(),
+    ).toBe('chunk v2 next');
+  });
+
   it('a new bundle replaces the session CLI; only the newest 3 are kept; a missing source keeps the image CLI', async () => {
     const hashes: string[] = [];
     for (let i = 1; i <= 4; i++) {

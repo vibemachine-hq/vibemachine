@@ -163,8 +163,11 @@ export interface SessionData {
   cli?: string;
 }
 
+/** Subdirectory of the CLI bundle with the chunks `main.mjs` imports lazily (VM-1127, `packages/cli/build.mjs`). */
+const CLI_CHUNKS = 'chunks';
+
 /**
- * Directory with the node's own vibem CLI bundle (`vibem.mjs` + `main.mjs`, task 302; `vibem-mcp.mjs`, task 350): `$VIBEM_CLI_BUNDLE`, else the
+ * Directory with the node's own vibem CLI bundle (`vibem.mjs` + `main.mjs` + `chunks/`, task 302, VM-1127; `vibem-mcp.mjs`, task 350): `$VIBEM_CLI_BUNDLE`, else the
  * workspace build next to this package (`packages/cli/dist/bundle`) when it exists.
  */
 export function cliBundleSource(env: Readonly<Record<string, string | undefined>> = process.env): string | undefined {
@@ -290,12 +293,16 @@ export class NodeDataDir {
     if (!main || !bin) return undefined;
     // The stdio MCP server (task 350): a separate bundle, so sessions run the server matching this master too.
     const mcp = await readFile(join(source, 'vibem-mcp.mjs')).catch(() => null);
-    const hash = createHash('sha256')
+    // The lazily loaded chunks of main.mjs (VM-1127; absent in older bundles): part of the identity and copied along.
+    const chunkNames = (await readdir(join(source, CLI_CHUNKS)).catch(() => [] as string[]))
+      .filter((n) => n.endsWith('.mjs'))
+      .sort();
+    const hasher = createHash('sha256')
       .update(bin)
       .update(main)
-      .update(mcp ?? '')
-      .digest('hex')
-      .slice(0, 16);
+      .update(mcp ?? '');
+    for (const n of chunkNames) hasher.update(n).update(await readFile(join(source, CLI_CHUNKS, n)));
+    const hash = hasher.digest('hex').slice(0, 16);
     const root = this.path('cli');
     await mkdir(root, { recursive: true });
     const dir = join(root, hash);
@@ -307,6 +314,14 @@ export class NodeDataDir {
       // Readable by any run uid (the session user is rarely the node user).
       await chmod(join(tmp, 'main.mjs'), 0o644);
       await chmod(join(tmp, 'vibem.mjs'), 0o755);
+      if (chunkNames.length > 0) {
+        await mkdir(join(tmp, CLI_CHUNKS));
+        for (const n of chunkNames) {
+          await copyFile(join(source, CLI_CHUNKS, n), join(tmp, CLI_CHUNKS, n));
+          await chmod(join(tmp, CLI_CHUNKS, n), 0o644);
+        }
+        await chmod(join(tmp, CLI_CHUNKS), 0o755);
+      }
       await chmod(tmp, 0o755);
       await symlink('vibem.mjs', join(tmp, 'vibem'));
       if (mcp) {

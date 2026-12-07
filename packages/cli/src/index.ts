@@ -1,28 +1,26 @@
 import { ApiError } from '@vibem/shared/light';
 import { deprecationWarnings, helpOf, overview, parseCommand, UsageError, usageOf, type Command } from './command.js';
-import { COMMANDS } from './commands/index.js';
+import { loadAllCommands, loadCommandsFor } from './commands/registry.js';
 import { Context, describeError } from './context.js';
 import type { CliIO } from './io.js';
 import { closest, didYouMean, groupOf, resolveCommand } from './resolve.js';
 import { loadSettings } from './settings.js';
 
 export type { CliIO } from './io.js';
-export { COMMANDS } from './commands/index.js';
 
 /**
  * Runs one CLI invocation and returns the exit code: 0 ok, 1 error from the master or the network, 2 usage error.
- * Separated from bin.ts so tests can run it in-process with a fake IO.
+ * Separated from bin.ts so tests can run it in-process with a fake IO. Without `given` commands only the modules
+ * the line can name are loaded (VM-1127: `commands/registry.ts`); help and unknown commands load all of them.
  */
-export async function main(
-  argv: readonly string[],
-  io: CliIO,
-  commands: readonly Command[] = COMMANDS,
-): Promise<number> {
+export async function main(argv: readonly string[], io: CliIO, given?: readonly Command[]): Promise<number> {
+  const all = async (): Promise<readonly Command[]> => given ?? (await loadAllCommands());
   if (argv.length === 0 || argv[0] === '--help' || argv[0] === '-h') {
-    for (const l of overview(commands)) io.out(l);
+    for (const l of overview(await all())) io.out(l);
     return 0;
   }
   if (argv[0] === 'help') {
+    const commands = await all();
     // `vibem help <command>` = its help; `vibem help <group>` = the group's commands (task VM-807).
     const rest = argv.slice(1);
     const target = rest.length > 0 ? resolveCommand(commands, rest).command : undefined;
@@ -38,10 +36,15 @@ export async function main(
     return 0;
   }
   if (argv[0] === '--version' || argv[0] === '-V') argv = ['version', ...argv.slice(1)];
+  const commands = given ?? (await loadCommandsFor(argv));
   const resolved = resolveCommand(commands, argv);
   const command = resolved.command;
+  if (!command) {
+    // Suggestions and group listings look at every command.
+    const full = await all();
+    return unknownCommand(io, full, resolveCommand(full, argv).argv);
+  }
   argv = resolved.argv;
-  if (!command) return unknownCommand(io, commands, argv);
   try {
     const parsed = parseCommand(command, argv.slice(command.path.length));
     if (parsed.values.help === true) {

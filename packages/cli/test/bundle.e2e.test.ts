@@ -2,7 +2,7 @@
 // against a real test master. Start-up time is measured by `bench.mjs`, not asserted here (the Pi's load varies).
 import { VERSION } from '@vibem/shared';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -47,7 +47,15 @@ const vibem = (args: string[], env: Record<string, string> = {}) =>
 
 describe('bundled vibem CLI (task 227)', () => {
   it('is a small self-contained bundle without zod', async () => {
-    const main = await readFile(join(dir, 'bundle', 'main.mjs'), 'utf8');
+    // main.mjs plus the chunks it loads lazily (VM-1127): the entry stays small, the commands are chunks.
+    const entry = await readFile(join(dir, 'bundle', 'main.mjs'), 'utf8');
+    expect(entry.length).toBeLessThan(40_000);
+    const chunks = await readdir(join(dir, 'bundle', 'chunks'));
+    expect(chunks.length).toBeGreaterThan(10);
+    const main = [
+      entry,
+      ...(await Promise.all(chunks.map((c) => readFile(join(dir, 'bundle', 'chunks', c), 'utf8')))),
+    ].join('\n');
     expect(main).not.toMatch(/from ['"](zod|@vibem\/)/);
     expect(main).not.toContain('ZodError');
     // ~400 KB at task VM-95 (inbox mute, pause-point commands), ~451 KB at VM-206 (registry test, verify
@@ -57,7 +65,8 @@ describe('bundled vibem CLI (task 227)', () => {
     // command words, lanes; growth spread over the commands, the largest workspace input is the route manifest at
     // ~43 KB), ~666 KB more with VM-809's waits (run, node, provision, job, artifact wait), ~770 KB at VM-1095 (task
     // notes, duplicates, revert, chat requests, integrations, approval waits; CLI sources ~640 KB, shared ~125 KB, no
-    // dependency), ~800 KB at VM-1022/VM-985 (diagnosis commands; still zod-free); zod would add far more.
+    // dependency), ~800 KB at VM-1022/VM-985 (diagnosis commands; still zod-free), split into main.mjs + chunks at
+    // VM-1127 (same total); zod would add far more.
     expect(main.length).toBeLessThan(850_000);
   });
 
