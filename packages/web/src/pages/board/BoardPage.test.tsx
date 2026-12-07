@@ -10,7 +10,16 @@ import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage, modeNowhereIndex } from './BoardPage.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
 import { boardKey, taskKey } from './model.js';
-import { taskInboxKey, taskRunsKey } from './TaskDrawer.js';
+import {
+  clampDrawerWidth,
+  DRAWER_DEFAULT_WIDTH,
+  DRAWER_MIN_WIDTH,
+  parseDrawerWidth,
+  taskInboxKey,
+  taskPageHref,
+  taskRunsKey,
+} from './TaskDrawer.js';
+import { TaskPage } from './TaskPage.js';
 import { gitLinksKey } from '../repos/Reviews.js';
 import { TaskFormDialog } from './TaskForm.js';
 
@@ -310,8 +319,14 @@ describe('task board (task 63)', () => {
       }),
     );
     expect(html).toContain('aria-label="Task details"');
-    expect(html).toContain('w-[380px]');
+    // Resizable on desktop (VM-1017): the remembered width (none = 380 px) and the edge; a separate window link.
+    expect(html).toContain('w-[var(--drawer-w,380px)]');
+    expect(html).toContain('--drawer-w:380px');
+    expect(html).toContain('aria-label="Resize task panel"');
     expect(html).toContain('max-md:w-full');
+    expect(html).toMatch(
+      /href="\/projects\/shop\/tasks\/SH-2" target="_blank"[^>]*aria-label="Open in a separate window"/,
+    );
     // in_progress: To review, Mark done, Reopen, Block, Cancel task — no Start.
     for (const s of ['To review', 'Mark done', 'Reopen', 'Block', 'Cancel task']) expect(html).toContain(s);
     expect(html).not.toContain('>Start<');
@@ -452,5 +467,48 @@ describe('task form dialog (task 63)', () => {
     expect(html).toContain('>Save<');
     // Phone: the dialog fills the screen.
     expect(html).toContain('max-md:min-h-full');
+  });
+});
+
+describe('task drawer width and the standalone task page (VM-1017)', () => {
+  it('keeps the width between the minimum and the room the board needs; bad stored values fall back', () => {
+    expect(parseDrawerWidth(null)).toBe(DRAWER_DEFAULT_WIDTH);
+    expect(parseDrawerWidth('abc')).toBe(DRAWER_DEFAULT_WIDTH);
+    expect(parseDrawerWidth('-5')).toBe(DRAWER_DEFAULT_WIDTH);
+    expect(parseDrawerWidth('612')).toBe(612);
+    expect(clampDrawerWidth(612, 1280)).toBe(612);
+    expect(clampDrawerWidth(100, 1280)).toBe(DRAWER_MIN_WIDTH);
+    // 1280 px window: the board keeps 240 px.
+    expect(clampDrawerWidth(5000, 1280)).toBe(1040);
+    // Never above 1200 px, never below the minimum even in a narrow window.
+    expect(clampDrawerWidth(5000, 3000)).toBe(1200);
+    expect(clampDrawerWidth(500, 400)).toBe(DRAWER_MIN_WIDTH);
+    expect(taskPageHref(project, 'SH-2')).toBe('/projects/shop/tasks/SH-2');
+  });
+
+  it('the task page shows the drawer content in the page, with Board back link and Edit', () => {
+    const t2 = tasks[1]!;
+    const html = render(
+      '/projects/shop/tasks/SH-2',
+      client((c) => {
+        c.setQueryData(taskKey('SH-2'), t2);
+        c.setQueryData(taskRunsKey(t2.id), []);
+        c.setQueryData(taskInboxKey(t2.id), []);
+      }),
+      <TaskPage project={project} taskRef="SH-2" />,
+    );
+    expect(html).toContain('aria-label="Task page"');
+    expect(html).not.toContain('aria-label="Task details"');
+    expect(html).toContain('href="/projects/shop/board?task=SH-2"');
+    expect(html).toContain('aria-label="Edit task"');
+    for (const s of ['Checkout: apply VAT per country', 'VAT per EU country', 'Rates table added', 'To review']) {
+      expect(html).toContain(s);
+    }
+  });
+
+  it('an unknown task is an empty state with a way back to the board', () => {
+    const html = render('/projects/shop/tasks/SH-404', client(), <TaskPage project={project} taskRef="SH-404" />);
+    expect(html).toContain('SH-404');
+    expect(html).toContain('Loading…');
   });
 });

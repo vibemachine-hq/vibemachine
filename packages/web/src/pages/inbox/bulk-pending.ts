@@ -2,7 +2,7 @@
  * Held bulk actions (task VM-1055, design VM-928 artboard 10 and README "Undo"): after the confirmation the selected
  * cards show as answered with Undo, but `POST /inbox/bulk` goes out only after the bulk undo window (10 s). Undo sends
  * nothing (the whole batch from the toast, one card from its row). Leaving the page sends what is held at once
- * (`keepalive` on page hide, a plain request when the inbox unmounts) — like single answers (`pending.ts`).
+ * (`keepalive` on before-unload / page hide, a plain request when the inbox unmounts) — like single answers (`pending.ts`).
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { bulkStep, INBOX_BULK_LABELS, type InboxBulkAction, type InboxBulkResult, type InboxItem } from '@vibem/shared';
@@ -240,12 +240,17 @@ export function useHeldBulk(
           Promise.all([qc.invalidateQueries({ queryKey: ['inbox'] }), qc.invalidateQueries({ queryKey: ['tasks'] })]),
       }),
   );
-  // Leaving: the page goes away (tab closed, reload) → keepalive request; the inbox unmounts → plain request.
+  // Leaving: the page goes away (tab closed, reload, another URL) → keepalive request; the inbox unmounts → plain
+  // request. `beforeunload` comes first, before the next document's request: a keepalive fetch started only in
+  // `pagehide` was sometimes dropped by Chromium on a navigation (VM-1055). `pagehide` stays the fallback (phones may
+  // skip `beforeunload`); the second call finds the batch sending and does nothing.
   useEffect(() => {
     mounted.current = true;
     const hide = () => holder.pageHide();
+    window.addEventListener('beforeunload', hide);
     window.addEventListener('pagehide', hide);
     return () => {
+      window.removeEventListener('beforeunload', hide);
       window.removeEventListener('pagehide', hide);
       mounted.current = false;
       holder.unmount();

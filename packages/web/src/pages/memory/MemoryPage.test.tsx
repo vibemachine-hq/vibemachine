@@ -92,6 +92,26 @@ describe('memory tab (task 69)', () => {
   });
 });
 
+describe('memory kinds (VM-1018)', () => {
+  it('opens with state, decisions and facts; summaries and notes are off with a hint', () => {
+    const html = render('/projects/shop/memory');
+    for (const k of ['State', 'Decisions', 'Facts']) expect(html).toMatch(new RegExp(`aria-pressed="true"[^>]*>${k}<`));
+    for (const k of ['All', 'Summaries', 'Notes']) expect(html).toMatch(new RegExp(`aria-pressed="false"[^>]*>${k}<`));
+    expect(html).toContain('Run summaries and Notes are hidden');
+  });
+
+  it('a chosen kind is kept from the URL and drops the hint; a search lists every kind', () => {
+    const chosen = render('/projects/shop/memory?kinds=decision,run_summary');
+    expect(chosen).toMatch(/aria-pressed="true"[^>]*>Summaries</);
+    expect(chosen).toMatch(/aria-pressed="false"[^>]*>State</);
+    expect(chosen).not.toContain('Project state');
+    expect(chosen).not.toContain('are hidden');
+    const search = render('/projects/shop/memory?q=sqlite');
+    expect(search).toMatch(/aria-pressed="true"[^>]*>All</);
+    expect(search).toMatch(/aria-pressed="true"[^>]*>Notes</);
+  });
+});
+
 describe('memory tags (VM-428)', () => {
   it('a run tag uses the short run id of the runs list; other tags stay as they are', () => {
     expect(tagText('run:01m8xw8wgpwthcb1vy413x1spf')).toBe('#run 413x1spf');

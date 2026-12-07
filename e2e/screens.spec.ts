@@ -3377,7 +3377,7 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
 test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
   page,
 }, info) => {
-  // 14 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  // 15 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
   test.setTimeout(75_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
@@ -3399,6 +3399,7 @@ test('project tabs: the active tab is fully in view on every tab after the count
     'containers',
     'memory',
     'repos',
+    'pipelines',
     'automations',
     'runbooks',
     'settings',
@@ -3410,7 +3411,7 @@ test('project tabs: the active tab is fully in view on every tab after the count
     // The counts ("2", "1 live") arrive after the first render and widen their tabs.
     await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
     // The setup tabs sit behind More (VM-1144): their row is open while one of them is current.
-    const behindMore = ['containers', 'repos', 'automations', 'runbooks'].includes(tab);
+    const behindMore = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'].includes(tab);
     const moreRow = page.getByRole('navigation', { name: 'More project sections' });
     await expect(moreRow).toHaveCount(behindMore ? 1 : 0);
     await expect.poll(() => inView(behindMore ? moreRow : row), `${tab}: active tab in view`).toBe(true);
@@ -10396,7 +10397,7 @@ test("Git providers count only the owner's projects, not the internal global-con
   }
 });
 
-test('settings search: test cadence on the platform and in a project, jump with highlight (task 549)', async ({
+test('settings search: test cadence on the platform and in a project, jump with highlight; project search scoped (task 549, VM-1020)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -10417,10 +10418,25 @@ test('settings search: test cadence on the platform and in a project, jump with 
   await settle(page);
   await page.getByLabel('Search settings').fill('test at least');
   await expect(results).toContainText('Testing and merging cadence');
-  await results.getByRole('link', { name: 'Shop', exact: true }).first().click();
+  // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
+  await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
+  await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);
+  await results.getByRole('link', { name: 'Open', exact: true }).first().click();
   await expect(page).toHaveURL(/projects\/shop\/settings\?setting=alternation\.test_max_hours/);
   await expect(row).toBeInViewport();
   await expect(row).toHaveClass(/vm-flash/);
+  // A platform-only section is not found in a project; the link takes the query to the platform's search.
+  await page.getByLabel('Search settings').fill('telegram');
+  // The project's notification keys are found; the platform's Notifications section is not.
+  await expect(results).toContainText('notifications.telegram.chat_id');
+  await expect(results.getByText('Settings section')).toHaveCount(0);
+  await page.getByTestId('settings-search-platform').first().click();
+  await expect(page).toHaveURL(/\/settings\?q=telegram$/);
+  await expect(page.getByLabel('Search settings')).toHaveValue('telegram');
+  await expect(
+    results.getByRole('listitem').filter({ hasText: 'Settings section' }).filter({ hasText: 'Notifications' }),
+  ).toHaveCount(1);
+  await check(page, w, info, 'settings-search-platform-from-project');
 });
 
 test('project settings cosmetics: links blue, delete dialog copy, secret name error, empty memory card (VM-427)', async ({
@@ -10523,7 +10539,10 @@ test('memory cosmetics: decision tag not orange, kind chips wrap on phones, shor
     for (const name of ['All', 'State', 'Decisions', 'Facts', 'Summaries', 'Notes']) {
       await expect(page.getByRole('button', { name: new RegExp(`^${name}`) }).first()).toBeInViewport({ ratio: 1 });
     }
-    // Run tags: the short id of the runs list, never the raw lowercase ULID.
+    // Run tags: the short id of the runs list, never the raw lowercase ULID (on run summaries: their chip is off by
+    // default since VM-1018).
+    await page.getByRole('button', { name: 'Summaries', exact: true }).click();
+    await expect(page).toHaveURL(/kinds=state%2Cdecision%2Cfact%2Crun_summary|kinds=state,decision,fact,run_summary/);
     await expect(page.getByText(/#run:[0-9a-z]{26}/)).toHaveCount(0);
     await expect(page.getByText(/#run [0-9a-z]{8}/).first()).toBeVisible();
     await check(page, w, info, `memory428-${theme}`);

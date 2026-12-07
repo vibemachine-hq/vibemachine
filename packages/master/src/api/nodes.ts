@@ -82,6 +82,8 @@ export function registerNodeRoutes(
       images: body.images ?? true,
       volumes: body.volumes ?? false,
       dry_run: body.dry_run ?? true,
+      ...(body.older_than_days ? { older_than_days: body.older_than_days } : {}),
+      ...(body.only ? { only: body.only } : {}),
     };
     const { job } = jobs.enqueue({
       kind: 'docker.prune',

@@ -3,7 +3,8 @@
  * summaries, Notes), superseded toggle and the entry list (superseded entries greyed with a pill), the pinned project
  * state document; right the selected entry rendered as markdown with Edit / Supersede / Delete, tags and linked tasks;
  * "Export now" writes the docs into the workspace repo. Phones show the list, then the entry with a back button.
- * Filters and the selection live in the URL (`kind`, `q`, `superseded`, `entry`).
+ * Filters and the selection live in the URL (`kinds`, `q`, `superseded`, `entry`). VM-1018: the page opens with the
+ * project state, decisions and facts; run summaries and notes appear when their chip is on, a search covers every kind.
  */
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -19,15 +20,20 @@ import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
 import {
+  ALL_KINDS,
+  allKinds,
   formOf,
+  hiddenKinds,
   KIND_CHIPS,
   KIND_LABEL,
+  listedKinds,
   memoryListKey,
   memoryListQuery,
   parseMemoryFilter,
   parseTags,
   patchOf,
   projectStateKey,
+  toggleKind,
   WRITABLE_KINDS,
   type EntryForm,
   type MemoryFilter,
@@ -57,6 +63,14 @@ function useProjectState(projectId: string) {
 }
 
 // Orange is reserved for the primary action, the active tab and owner counters (DESIGN §1, VM-428): a decision is green.
+const KIND_PLURAL: Record<MemoryKindKey, string> = {
+  state: 'State entries',
+  decision: 'Decisions',
+  fact: 'Facts',
+  run_summary: 'Run summaries',
+  note: 'Notes',
+};
+
 const KIND_TONE = { decision: 'green', fact: 'blue', run_summary: 'teal', state: 'yellow', note: 'tx2' } as const;
 
 export function MemoryPage({ project }: { project: Project }) {
@@ -72,18 +86,26 @@ export function MemoryPage({ project }: { project: Project }) {
     else next.set(key, value);
     setParams(next, { replace: key !== 'entry' });
   };
+  // A chip writes `kinds` (and drops an older single `kind` link's parameter).
+  const setKinds = (value: string | null) => {
+    const next = new URLSearchParams(params);
+    next.delete('kind');
+    if (value === null) next.delete('kinds');
+    else next.set('kinds', value);
+    setParams(next, { replace: true });
+  };
   // Search as you type, debounced into the URL.
   useEffect(() => {
     if (q === filter.q) return;
     const t = setTimeout(() => set('q', q.trim() || null), 300);
     return () => clearTimeout(t);
   }, [q]);
-  // The current state entry is the pinned "Project state" row; the State chip lists its history.
-  const items = (list.data?.pages.flatMap((p) => p.items) ?? []).filter(
-    (m) => filter.kind !== null || m.kind !== 'state',
-  );
+  // The current state entry is the pinned "Project state" row; State alone lists its history.
+  const listed = listedKinds(filter) as string[];
+  const items = (list.data?.pages.flatMap((p) => p.items) ?? []).filter((m) => listed.includes(m.kind));
   const selected = entryId && entryId !== 'state' ? items.find((m) => m.id === entryId) : undefined;
-  const showState = !filter.q.trim() && (filter.kind === null || filter.kind === 'state');
+  const showState = !filter.q.trim() && filter.kinds.includes('state');
+  const hidden = hiddenKinds(filter);
   const detailOpen = entryId !== null;
 
   return (
@@ -101,12 +123,24 @@ export function MemoryPage({ project }: { project: Project }) {
         </label>
         {/* The kind chips wrap on phones too (VM-428): a sideways row hid 'Notes' off-screen with no cue. */}
         <div className="flex flex-wrap gap-1.5 pb-0.5">
+          <Chip active={filter.kinds.length === ALL_KINDS.length} onClick={() => setKinds(allKinds(filter))}>
+            All
+          </Chip>
           {KIND_CHIPS.map((c) => (
-            <Chip key={c.label} active={filter.kind === c.kind} onClick={() => set('kind', c.kind)}>
+            <Chip
+              key={c.kind}
+              active={filter.kinds.includes(c.kind)}
+              onClick={() => setKinds(toggleKind(filter, c.kind))}
+            >
               {c.label}
             </Chip>
           ))}
         </div>
+        {!filter.chosen && !filter.q.trim() && hidden.length ? (
+          <p className="text-[12px] text-tx3" data-testid="memory-hidden-kinds">
+            {`${hidden.map((k) => KIND_PLURAL[k]).join(' and ')} are hidden: turn on their chip to see them.`}
+          </p>
+        ) : null}
         {/* Superseded is a separate toggle, kept off the kind row so that row fits the column at 1280 (task 347). */}
         <div className="flex flex-wrap items-center gap-2">
           <Chip active={filter.superseded} onClick={() => set('superseded', filter.superseded ? null : '1')}>
@@ -146,10 +180,10 @@ export function MemoryPage({ project }: { project: Project }) {
             </li>
           ) : items.length === 0 ? (
             <li className="px-1 py-3 text-[13px] text-tx3">
-              {filter.q || filter.kind
+              {filter.q || filter.chosen
                 ? 'No entries match.'
                 : showState
-                  ? 'No other entries yet: decisions, facts and notes appear here.'
+                  ? 'No decisions or facts yet: they appear here.'
                   : 'No memory entries yet.'}
             </li>
           ) : (

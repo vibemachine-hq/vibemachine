@@ -4,6 +4,10 @@
  * progress bar by task status, acceptance, the last acceptance check, "Tasks →" to the Board filtered by the
  * milestone, move up / down. `?m=M1` opens the milestone drawer: progress, acceptance, check (passed / failed),
  * its tasks (each opens the Board's task drawer, `?task=KEY`), edit and delete. Every write carries If-Match.
+ * VM-1016: open milestones sort by share of done tasks (highest first; `?sort=order` = plan order, where the move
+ * arrows are), finished ones always last and hidden by a "Hide finished" switch remembered in this browser.
+ * VM-1023: each open card shows its pace, tasks left and expected finish range (`forecast.ts`); `?view=graph` swaps
+ * the cards for the dependency graph (`MilestoneGraph`).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
@@ -14,10 +18,12 @@ import { ApiError, errorMessage } from '../../lib/api.js';
 import { actorLabel, ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
-import { Button, Dialog } from '../controls.js';
+import { Button, Dialog, Segmented, Toggle } from '../controls.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
+import { forecastMilestone, forecastText } from './forecast.js';
+import { MilestoneGraph } from './MilestoneGraph.js';
 import { priorityTone } from '../board/model.js';
 import {
   breakdownByMilestone,
@@ -29,6 +35,8 @@ import {
   emptyBreakdown,
   EMPTY_MILESTONE_FORM,
   findMilestone,
+  isFinished,
+  listMilestones,
   milestoneFormOf,
   moveMilestone,
   progressOf,
@@ -40,7 +48,30 @@ import {
   validateMilestoneForm,
   type Breakdown,
   type MilestoneForm,
+  type MilestoneListSort,
 } from './model.js';
+
+/** "Hide finished" on the Milestones page (VM-1016), remembered per browser like the Board's view settings. */
+export const HIDE_FINISHED_KEY = 'vm-milestones-hide-finished';
+
+function useHideFinished(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => {
+    try {
+      return globalThis.localStorage?.getItem(HIDE_FINISHED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const set = (next: boolean) => {
+    setOn(next);
+    try {
+      globalThis.localStorage?.setItem(HIDE_FINISHED_KEY, next ? '1' : '0');
+    } catch {
+      // Private mode / storage full: the switch still works for this page.
+    }
+  };
+  return [on, set];
+}
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
@@ -54,6 +85,24 @@ export function MilestonesPage({ project }: { project: Project }) {
 
   const ms = sortMilestones(milestones.data ?? []);
   const empty = Boolean(milestones.data) && ms.length === 0;
+  const sort: MilestoneListSort = params.get('sort') === 'order' ? 'order' : 'progress';
+  const setSort = (v: MilestoneListSort) => {
+    const next = new URLSearchParams(params);
+    if (v === 'order') next.set('sort', 'order');
+    else next.delete('sort');
+    setParams(next, { replace: true });
+  };
+  const view: 'cards' | 'graph' = params.get('view') === 'graph' ? 'graph' : 'cards';
+  const setView = (v: 'cards' | 'graph') => {
+    const next = new URLSearchParams(params);
+    if (v === 'graph') next.set('view', 'graph');
+    else next.delete('view');
+    setParams(next, { replace: true });
+  };
+  const [now] = useState(() => Date.now());
+  const [hideFinished, setHideFinished] = useHideFinished();
+  const finished = ms.filter(isFinished).length;
+  const listed = listMilestones(ms, sort).filter((m) => !hideFinished || !isFinished(m));
   const breakdown = tasks.data ? breakdownByMilestone(tasks.data) : undefined;
   const current = currentOf(ms);
   const open = findMilestone(ms, openRef);
@@ -93,6 +142,32 @@ export function MilestonesPage({ project }: { project: Project }) {
           </button>
         )}
       </div>
+      {ms.length ? (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <Segmented<'cards' | 'graph'>
+            label="Milestones view"
+            value={view}
+            options={['cards', 'graph']}
+            labels={{ cards: 'Milestones', graph: 'Dependency graph' }}
+            onChange={setView}
+          />
+          {view === 'cards' ? (
+            <>
+              <Segmented<MilestoneListSort>
+                label="Sort milestones"
+                value={sort}
+                options={['progress', 'order']}
+                labels={{ progress: 'By progress', order: 'Plan order' }}
+                onChange={setSort}
+              />
+              <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-tx2">
+                <Toggle on={hideFinished} label="Hide finished milestones" onChange={setHideFinished} />
+                {`Hide finished${finished ? ` (${finished})` : ''}`}
+              </label>
+            </>
+          ) : null}
+        </div>
+      ) : null}
       {reorder.error ? (
         <p role="alert" className="text-[13px] text-red">
           {errorMessage(reorder.error)}
@@ -112,24 +187,47 @@ export function MilestonesPage({ project }: { project: Project }) {
             </Button>
           </div>
         </EmptyState>
+      ) : view === 'graph' ? (
+        <MilestoneGraph project={project} tasks={tasks.data} milestones={ms} />
       ) : (
-        <ol className="flex flex-col gap-3" aria-label="Milestones">
-          {ms.map((m, i) => (
-            <li key={m.id}>
-              <MilestoneCard
-                project={project}
-                m={m}
-                breakdown={breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined}
-                current={m.id === current?.id}
-                first={i === 0}
-                last={i === ms.length - 1}
-                busy={reorder.isPending}
-                onOpen={() => setOpen(m.key)}
-                onMove={(dir) => reorder.mutate({ id: m.id, dir })}
-              />
-            </li>
-          ))}
-        </ol>
+        <>
+          {listed.length ? (
+            <ol className="flex flex-col gap-3" aria-label="Milestones">
+              {listed.map((m, i) => {
+                // The arrows move within plan order and never across the open / finished boundary.
+                const prev = listed[i - 1];
+                const next = listed[i + 1];
+                return (
+                  <li key={m.id}>
+                    <MilestoneCard
+                      project={project}
+                      m={m}
+                      breakdown={breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined}
+                      forecast={
+                        tasks.data && !isFinished(m) ? forecastText(forecastMilestone(m, tasks.data, now)) : undefined
+                      }
+                      current={m.id === current?.id}
+                      first={!prev || isFinished(prev) !== isFinished(m)}
+                      last={!next || isFinished(next) !== isFinished(m)}
+                      movable={sort === 'order'}
+                      busy={reorder.isPending}
+                      onOpen={() => setOpen(m.key)}
+                      onMove={(dir) => reorder.mutate({ id: m.id, dir })}
+                    />
+                  </li>
+                );
+              })}
+            </ol>
+          ) : null}
+          {hideFinished && finished ? (
+            <p className="text-[12px] text-tx3" data-testid="milestones-hidden">
+              {`${finished} finished milestone${finished === 1 ? '' : 's'} hidden · `}
+              <button type="button" className="text-blue hover:underline" onClick={() => setHideFinished(false)}>
+                Show
+              </button>
+            </p>
+          ) : null}
+        </>
       )}
       {unassigned ? (
         <p className={`mt-2 text-[12px] text-tx3 ${ms.length === 0 ? 'text-center' : ''}`}>
@@ -252,9 +350,11 @@ function MilestoneCard({
   project,
   m,
   breakdown,
+  forecast,
   current,
   first,
   last,
+  movable,
   busy,
   onOpen,
   onMove,
@@ -263,9 +363,13 @@ function MilestoneCard({
   m: MilestoneView;
   /** Undefined while the tasks load (the bar then shows the master's done / to-do counts). */
   breakdown: Breakdown | undefined;
+  /** VM-1023: pace · left · expected finish; open milestones once the tasks loaded. */
+  forecast?: string | undefined;
   current: boolean;
   first: boolean;
   last: boolean;
+  /** Plan order (VM-1016): the move arrows show only there. */
+  movable: boolean;
   busy: boolean;
   onOpen: () => void;
   onMove: (dir: -1 | 1) => void;
@@ -308,6 +412,11 @@ function MilestoneCard({
           </span>
         </div>
         {rest ? <p className="mt-1 text-[12px] text-tx3">{rest}</p> : null}
+        {forecast ? (
+          <p className="mt-1 text-[12px] text-tx2" data-testid="milestone-forecast">
+            {forecast}
+          </p>
+        ) : null}
         {m.acceptance.length ? (
           <p className="mt-2 line-clamp-2 text-[13px] break-words text-tx2">
             <span className="text-tx3">Acceptance: </span>
@@ -333,26 +442,30 @@ function MilestoneCard({
               Details
             </button>
             <span className="max-md:ml-auto" />
-            <button
-              type="button"
-              aria-label={`Move ${m.key} up`}
-              title="Move up"
-              disabled={first || busy}
-              onClick={() => onMove(-1)}
-              className={iconBtn}
-            >
-              <ArrowUp size={14} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              aria-label={`Move ${m.key} down`}
-              title="Move down"
-              disabled={last || busy}
-              onClick={() => onMove(1)}
-              className={iconBtn}
-            >
-              <ArrowDown size={14} aria-hidden="true" />
-            </button>
+            {movable ? (
+              <>
+                <button
+                  type="button"
+                  aria-label={`Move ${m.key} up`}
+                  title="Move up"
+                  disabled={first || busy}
+                  onClick={() => onMove(-1)}
+                  className={iconBtn}
+                >
+                  <ArrowUp size={14} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Move ${m.key} down`}
+                  title="Move down"
+                  disabled={last || busy}
+                  onClick={() => onMove(1)}
+                  className={iconBtn}
+                >
+                  <ArrowDown size={14} aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
           </div>
         </div>
       </article>

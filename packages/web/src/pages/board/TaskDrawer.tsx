@@ -2,6 +2,8 @@
  * Task drawer (task 63, DESIGN §4 `TaskDrawer`): 380 px right panel (full screen on phones) with key + status, title,
  * the status actions the owner may take now, Start run (task VM-499), a fields grid, description, acceptance checklist, handoff (mono block),
  * notes (VM-879), assumptions, dependencies and subtasks, runs, commits and related inbox items. Deep link `?task=KEY`.
+ * VM-1017: the left edge resizes the panel on desktop (width remembered per browser) and "Open in a separate window"
+ * opens the standalone task page `/projects/<slug>/tasks/<KEY>` (`TaskPage.tsx`) with the same content.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,8 +16,8 @@ import {
   type ScheduledMode,
   type TaskAction,
 } from '@vibem/shared';
-import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { useContext, useEffect, useState, type ReactNode } from 'react';
+import { Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
+import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
@@ -64,6 +66,108 @@ export function useTaskRuns(taskId: string) {
   });
 }
 
+/** The standalone task page (VM-1017): same content as the drawer, deep-linkable, opens in its own window. */
+export const taskPageHref = (project: Pick<Project, 'slug'>, key: string) =>
+  `/projects/${encodeURIComponent(project.slug)}/tasks/${encodeURIComponent(key)}`;
+
+/** Drawer width on desktop (VM-1017): remembered per browser; 380 px is DESIGN's default. */
+export const DRAWER_WIDTH_KEY = 'vm-task-drawer-width';
+export const DRAWER_DEFAULT_WIDTH = 380;
+export const DRAWER_MIN_WIDTH = 320;
+/** The board keeps at least this much room beside the panel. */
+const DRAWER_ROOM = 240;
+
+/** `w` clamped to the panel's range for a window `viewport` px wide (never below the minimum). */
+export function clampDrawerWidth(w: number, viewport: number): number {
+  const max = Math.max(DRAWER_MIN_WIDTH, Math.min(1200, viewport - DRAWER_ROOM));
+  return Math.round(Math.min(max, Math.max(DRAWER_MIN_WIDTH, w)));
+}
+
+export function parseDrawerWidth(raw: string | null | undefined): number {
+  const n = Number(raw);
+  return raw && Number.isFinite(n) && n > 0 ? n : DRAWER_DEFAULT_WIDTH;
+}
+
+const viewportWidth = () => (typeof window === 'undefined' ? 1280 : window.innerWidth);
+
+function useDrawerWidth(): [number, (w: number, save?: boolean) => void] {
+  const [width, setWidth] = useState(() => {
+    let raw: string | null = null;
+    try {
+      raw = globalThis.localStorage?.getItem(DRAWER_WIDTH_KEY) ?? null;
+    } catch {
+      // Storage disabled: the default width.
+    }
+    return clampDrawerWidth(parseDrawerWidth(raw), viewportWidth());
+  });
+  const set = (w: number, save = true) => {
+    const next = clampDrawerWidth(w, viewportWidth());
+    setWidth(next);
+    if (!save) return;
+    try {
+      globalThis.localStorage?.setItem(DRAWER_WIDTH_KEY, String(next));
+    } catch {
+      // Storage full or disabled: the width lasts for this visit.
+    }
+  };
+  return [width, set];
+}
+
+/**
+ * The drawer's left edge (VM-1017): drag to resize, arrow keys by 16 px (Shift: 64), Home = default width, double
+ * click resets. Desktop only (phones show the drawer full screen).
+ */
+function ResizeEdge({ width, onResize }: { width: number; onResize: (w: number, save?: boolean) => void }) {
+  const drag = useRef<{ id: number } | null>(null);
+  const step = (e: React.KeyboardEvent) => (e.shiftKey ? 64 : 16);
+  return (
+    <div
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize task panel"
+      aria-valuenow={width}
+      aria-valuemin={DRAWER_MIN_WIDTH}
+      aria-valuemax={clampDrawerWidth(Number.MAX_SAFE_INTEGER, viewportWidth())}
+      tabIndex={0}
+      title="Drag to resize · double-click resets"
+      data-testid="task-drawer-resize"
+      className="group absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none outline-none max-md:hidden"
+      onPointerDown={(e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.currentTarget.setPointerCapture?.(e.pointerId);
+        drag.current = { id: e.pointerId };
+      }}
+      onPointerMove={(e) => {
+        if (drag.current?.id !== e.pointerId) return;
+        onResize(window.innerWidth - e.clientX, false);
+      }}
+      onPointerUp={(e) => {
+        if (drag.current?.id !== e.pointerId) return;
+        drag.current = null;
+        onResize(window.innerWidth - e.clientX);
+      }}
+      onPointerCancel={() => {
+        drag.current = null;
+        onResize(width);
+      }}
+      onDoubleClick={() => onResize(DRAWER_DEFAULT_WIDTH)}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowLeft') onResize(width + step(e));
+        else if (e.key === 'ArrowRight') onResize(width - step(e));
+        else if (e.key === 'Home') onResize(DRAWER_DEFAULT_WIDTH);
+        else return;
+        e.preventDefault();
+      }}
+    >
+      <span
+        aria-hidden="true"
+        className="absolute inset-y-0 left-[3px] w-0.5 bg-transparent group-hover:bg-ac/60 group-focus-visible:bg-ac"
+      />
+    </div>
+  );
+}
+
 export function TaskDrawer({
   project,
   taskRef,
@@ -97,12 +201,21 @@ export function TaskDrawer({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  const [width, setWidth] = useDrawerWidth();
+  // A narrower window keeps the remembered width within reach of the board.
+  useEffect(() => {
+    const fit = () => setWidth(width, false);
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  });
 
   return (
     <aside
       aria-label="Task details"
-      className="fixed inset-y-0 right-0 z-40 flex w-[380px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
+      style={{ '--drawer-w': `${width}px` } as React.CSSProperties}
+      className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
     >
+      <ResizeEdge width={width} onResize={setWidth} />
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
         {task ? (
           <>
@@ -113,6 +226,16 @@ export function TaskDrawer({
           <span className="font-mono text-[12px] text-tx2">{taskRef}</span>
         )}
         <div className="ml-auto flex items-center gap-1">
+          <a
+            href={taskPageHref(project, task?.key ?? taskRef)}
+            target="_blank"
+            rel="noopener"
+            aria-label="Open in a separate window"
+            title="Open in a separate window"
+            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+          >
+            <ExternalLink size={14} aria-hidden="true" />
+          </a>
           {task ? (
             <button
               type="button"
@@ -193,7 +316,7 @@ function Section({ title, children, right }: { title: string; children: ReactNod
   );
 }
 
-function DrawerBody({
+export function DrawerBody({
   task,
   project,
   all,

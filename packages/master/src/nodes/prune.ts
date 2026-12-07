@@ -2,7 +2,8 @@
  * Docker prune with preview (SPEC §17.28, task 247): a `docker.prune` job removes the managed objects nobody needs any
  * more from a node's last inventory — stopped containers (not of active runs), images without containers (the
  * newest image of each project stays), and volumes of throwaway kinds (test stacks, environments, MCP installs, jobs,
- * browsers). Unmanaged objects and data volumes (unlabelled, e.g. `vibem-dev-data`) are never touched. `dry_run`
+ * browsers). Unmanaged objects, data volumes (unlabelled, e.g. `vibem-dev-data`) and objects a run labelled
+ * `vibem.keep=true` (VM-1019: the node removes kept run images after their TTL) are never touched. `dry_run`
  * (the default) only lists them in the job log and result. Removal goes through {@link DockerActionService}, so each
  * removal is authorised and audited like a manual `vibem container rm`.
  */
@@ -35,7 +36,14 @@ export interface PruneParams {
   images: boolean;
   volumes: boolean;
   dry_run: boolean;
+  /** Only objects created more than this many days ago (VM-1019). */
+  older_than_days?: number;
+  /** Only these targets of the plan (the owner's selection from a preview, VM-1019). */
+  only?: string[];
 }
+
+/** The label a run sets on what must stay (node `proxy-policy` KEEP_LABEL, VM-884). */
+export const KEEP_LABEL = 'vibem.keep';
 
 export interface PruneItem {
   kind: 'container' | 'image' | 'volume';
@@ -45,20 +53,28 @@ export interface PruneItem {
   reason: string;
 }
 
-/** What a prune would remove from `inv` (pure). */
-export function planPrune(inv: NodeInventory, p: PruneParams, activeRuns: ReadonlySet<string>): PruneItem[] {
-  const mine = (o: { managed: boolean; project_id: string | null }) =>
-    o.managed && (p.project_id === null || o.project_id === p.project_id);
+/** What a prune would remove from `inv` (pure; `now` for the age option). */
+export function planPrune(
+  inv: NodeInventory,
+  p: PruneParams,
+  activeRuns: ReadonlySet<string>,
+  now = Date.now(),
+): PruneItem[] {
+  const cutoff = p.older_than_days ? now - p.older_than_days * 86_400_000 : null;
+  const oldEnough = (created: string | null) => cutoff === null || (created !== null && Date.parse(created) <= cutoff);
+  const mine = (o: { managed: boolean; project_id: string | null; labels: Record<string, string> }) =>
+    o.managed && (p.project_id === null || o.project_id === p.project_id) && o.labels[KEEP_LABEL] !== 'true';
   const out: PruneItem[] = [];
   if (p.containers) {
     for (const c of inv.containers as InventoryContainer[]) {
       if (!mine(c) || !STOPPED.has(c.state) || (c.run_id && activeRuns.has(c.run_id))) continue;
+      if (!oldEnough(c.created_at)) continue;
       out.push({ kind: 'container', target: c.id, name: c.name, reason: `${c.kind ?? 'container'} ${c.state}` });
     }
   }
   if (p.images) {
-    // Containers removed by this prune (they go first) no longer hold their image.
-    const removed = new Set(out.map((i) => i.target));
+    // Containers removed by this prune (they go first) no longer hold their image; with a selection only the selected.
+    const removed = new Set(out.map((i) => i.target).filter((t) => !p.only || p.only.includes(t)));
     const held = (i: InventoryImage) =>
       inv.containers.some((c) => !removed.has(c.id) && (c.image === i.id || i.tags.includes(c.image))) ||
       (inv.truncated && i.containers > 0);
@@ -69,7 +85,7 @@ export function planPrune(inv: NodeInventory, p: PruneParams, activeRuns: Readon
       if (!cur || i.created_at > cur.created_at) newest.set(i.project_id, i);
     }
     for (const i of inv.images as InventoryImage[]) {
-      if (!mine(i) || held(i)) continue;
+      if (!mine(i) || held(i) || !oldEnough(i.created_at)) continue;
       if (i.project_id && newest.get(i.project_id)?.id === i.id) continue;
       out.push({
         kind: 'image',
@@ -81,9 +97,13 @@ export function planPrune(inv: NodeInventory, p: PruneParams, activeRuns: Readon
   }
   if (p.volumes) {
     for (const v of inv.volumes as InventoryVolume[]) {
-      if (!mine(v) || !v.kind || !PRUNABLE_VOLUME_KINDS.has(v.kind)) continue;
+      if (!mine(v) || !v.kind || !PRUNABLE_VOLUME_KINDS.has(v.kind) || !oldEnough(v.created_at)) continue;
       out.push({ kind: 'volume', target: v.name, name: v.name, reason: `${v.kind} volume` });
     }
+  }
+  if (p.only) {
+    const only = new Set(p.only);
+    return out.filter((i) => only.has(i.target));
   }
   return out;
 }

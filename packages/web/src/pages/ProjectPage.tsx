@@ -17,6 +17,7 @@ import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../u
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
 import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
+import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
 import { ChatsPage } from './chats/ChatsPage.js';
@@ -128,12 +129,20 @@ export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
 
 /** The tab item a project path (`rest` after the slug) shows; the first tab for an empty or unknown path. */
 export function currentTab(items: readonly ProjectTabItem[], rest: string): ProjectTabItem {
-  const [head, sub] = rest.split('/');
+  const [path, sub] = rest.split('/');
+  // A task's own page (VM-1017) belongs to the Board.
+  const head = path === 'tasks' && sub ? 'board' : path;
   if (head === 'workbench' && sub === 'terminal') {
     const terminal = items.find((t) => t.key === 'terminal');
     if (terminal) return terminal;
   }
   return items.find((t) => t.tab.path === head && t.key !== 'terminal') ?? items[0]!;
+}
+
+/** The task of a standalone task page path (`tasks/<KEY>`, VM-1017), else null. */
+export function taskPageRef(rest: string): string | null {
+  const [head, ref] = rest.split('/');
+  return head === 'tasks' && ref ? decodeURIComponent(ref) : null;
 }
 
 /** Run now ▾ items (VM-956: every mode, research and design too). */
@@ -186,7 +195,8 @@ export function ProjectPage() {
   const current = currentTab(tabs, rest);
   const tab = current.tab;
   const runId = tab.path === 'runs' || tab.path === 'chats' ? rest.split('/')[1] : undefined;
-  useDocumentTitle(q.data ? `${q.data.name} · ${current.label}` : null);
+  const taskRef = taskPageRef(rest);
+  useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
   if (q.error || q.data === null) {
@@ -231,7 +241,11 @@ function ProjectView({
         nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
       />
       {tab.path === 'board' ? (
-        <BoardPage project={project} />
+        taskPageRef(rest) ? (
+          <TaskPage project={project} taskRef={taskPageRef(rest)!} />
+        ) : (
+          <BoardPage project={project} />
+        )
       ) : tab.path === 'milestones' ? (
         <MilestonesPage project={project} />
       ) : tab.path === 'lanes' ? (
@@ -302,6 +316,8 @@ function ProjectTabsNav({
   useEffect(() => {
     if (current.more) setMoreOpen(true);
   }, [current.more]);
+  // The More row scrolls sideways on phones too: its active tab stays in view like the main row's (VM-1144, VM-353).
+  const moreRef = useActiveInView<HTMLElement>(`${current.key}|${moreOpen}`);
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   // Plain links with our own aria-current: NavLink drops it unless the URL matches its route, so the default tab at
   // the bare project URL was never marked current.
@@ -365,6 +381,7 @@ function ProjectTabsNav({
       </nav>
       {more.length && moreOpen ? (
         <nav
+          ref={moreRef}
           id="project-more-tabs"
           aria-label="More project sections"
           className={`-mx-6 flex gap-1.5 overflow-x-auto px-6 pt-2 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}

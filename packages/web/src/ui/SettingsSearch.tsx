@@ -1,27 +1,57 @@
 /**
  * The search box of the Settings pages (task 549): matches setting labels, keys, descriptions and values plus the
- * settings sections; each result says where it lives and links there — on a project page both "This project" and
- * "Platform". Following a result clears the box; the page jumps to the key (`?setting=`), opening Advanced if needed.
+ * settings sections; each result says where it lives and links there. Following a result clears the box; the page
+ * jumps to the key (`?setting=`), opening Advanced if needed. On a project's Settings page (VM-1020) it finds only
+ * what the project can set — each key marked "set here" or "inherited" — and "Search in platform settings" takes the
+ * query to the platform's Settings page (`/settings?q=`), whose box starts with it.
  */
+import type { ConfigLayer } from '@vibem/shared';
 import { Search, X } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { Card } from './kit.js';
-import { platformHref, projectHref, searchSettings } from './settingsSearch.js';
+import { platformHref, platformSearchHref, projectHref, searchSettings } from './settingsSearch.js';
 
 export function SettingsSearch({
   project,
   valueOf,
+  sourceOf,
 }: {
   /** On a project's Settings page: its slug and name. */
   project?: { slug: string; name: string } | undefined;
   valueOf?: ((path: string) => unknown) | undefined;
+  /**
+   * On a project's page: the layer a key's value comes from (`project` = set here), undefined for keys its config
+   * does not list. Without it every key a project may set is searched.
+   */
+  sourceOf?: ((path: string) => ConfigLayer | undefined) | undefined;
 }) {
-  const [q, setQ] = useState('');
-  const hits = searchSettings(q, valueOf);
+  const [params] = useSearchParams();
+  // The platform page starts with the query a project page handed over (`?q=`).
+  const [q, setQ] = useState(() => (project ? '' : (params.get('q') ?? '')));
+  const hits = searchSettings(
+    q,
+    valueOf,
+    20,
+    project
+      ? {
+          project: true,
+          ...(sourceOf ? { listed: (p: string) => sourceOf(p) !== undefined } : {}),
+        }
+      : {},
+  );
   const done = () => setQ('');
   const link =
     'inline-flex h-7 items-center rounded-md border border-bd px-2 text-[12px] text-tx hover:bg-s2 max-md:h-9';
+  const toPlatform = project ? (
+    <Link
+      to={platformSearchHref(q)}
+      className="text-[12px] text-blue hover:underline"
+      data-testid="settings-search-platform"
+    >
+      Search in platform settings
+    </Link>
+  ) : null;
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <label className="relative flex min-w-0 items-center">
@@ -50,46 +80,58 @@ export function SettingsSearch({
       {q.trim().length >= 2 ? (
         <Card>
           {hits.length === 0 ? (
-            <p className="px-4 py-3 text-[13px] text-tx3">{`No settings match “${q.trim()}”.`}</p>
+            <p className="px-4 py-3 text-[13px] text-tx3">
+              {project ? `No settings of this project match “${q.trim()}”. ` : `No settings match “${q.trim()}”.`}
+              {toPlatform}
+            </p>
           ) : (
-            <ul aria-label="Settings search results" className="divide-y divide-bd">
-              {hits.map((h) => {
-                const here = project ? projectHref(h, project.slug) : platformHref(h);
-                return (
-                  <li
-                    key={`${h.kind}:${h.id}`}
-                    className="flex min-w-0 flex-col gap-1 px-4 py-2 md:flex-row md:items-center md:gap-3"
-                  >
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="text-[13px] text-tx">
-                        {h.label}
-                        <span className="ml-2 text-[11px] text-tx3">
-                          {h.where}
-                          {/* No 'Advanced · Advanced' for keys of the Advanced group (VM-731). */}
-                          {h.advanced && h.kind === 'setting' && h.where !== 'Advanced' ? ' · Advanced' : ''}
+            <>
+              <ul aria-label="Settings search results" className="divide-y divide-bd">
+                {hits.map((h) => {
+                  const here = project ? projectHref(h, project.slug) : platformHref(h);
+                  const source = project && h.kind === 'setting' ? sourceOf?.(h.id) : undefined;
+                  return (
+                    <li
+                      key={`${h.kind}:${h.id}`}
+                      className="flex min-w-0 flex-col gap-1 px-4 py-2 md:flex-row md:items-center md:gap-3"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="text-[13px] text-tx">
+                          {h.label}
+                          <span className="ml-2 text-[11px] text-tx3">
+                            {h.where}
+                            {/* No 'Advanced · Advanced' for keys of the Advanced group (VM-731). */}
+                            {h.advanced && h.kind === 'setting' && h.where !== 'Advanced' ? ' · Advanced' : ''}
+                          </span>
+                          {source ? (
+                            <span
+                              data-testid="settings-search-source"
+                              className={`ml-2 text-[11px] ${source === 'project' ? 'text-blue' : 'text-tx3'}`}
+                            >
+                              {source === 'project' ? 'set here' : 'inherited'}
+                            </span>
+                          ) : null}
                         </span>
-                      </span>
-                      {h.kind === 'setting' ? (
-                        <span className="truncate font-mono text-[11px] text-tx3">{h.id}</span>
+                        {h.kind === 'setting' ? (
+                          <span className="truncate font-mono text-[11px] text-tx3">{h.id}</span>
+                        ) : null}
+                        {h.kind === 'setting' && h.description ? (
+                          <span className="line-clamp-2 text-[12px] text-tx3">{h.description}</span>
+                        ) : null}
+                      </div>
+                      {here ? (
+                        <span className="flex shrink-0 flex-wrap gap-1.5">
+                          <Link to={here} onClick={done} className={link}>
+                            Open
+                          </Link>
+                        </span>
                       ) : null}
-                      {h.kind === 'setting' && h.description ? (
-                        <span className="line-clamp-2 text-[12px] text-tx3">{h.description}</span>
-                      ) : null}
-                    </div>
-                    <span className="flex shrink-0 flex-wrap gap-1.5">
-                      {project && here ? (
-                        <Link to={here} onClick={done} className={link}>
-                          {project.name}
-                        </Link>
-                      ) : null}
-                      <Link to={platformHref(h)} onClick={done} className={link}>
-                        {project ? 'Platform' : 'Open'}
-                      </Link>
-                    </span>
-                  </li>
-                );
-              })}
-            </ul>
+                    </li>
+                  );
+                })}
+              </ul>
+              {toPlatform ? <p className="border-t border-bd px-4 py-2">{toPlatform}</p> : null}
+            </>
           )}
         </Card>
       ) : null}

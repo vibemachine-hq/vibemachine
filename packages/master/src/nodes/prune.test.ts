@@ -111,6 +111,56 @@ describe('docker prune (task 247)', () => {
     ]);
   });
 
+  it('never plans kept objects or the containers of an active run; older-than and a selection narrow the plan (VM-1019)', () => {
+    const kept: NodeInventory = {
+      ...inv,
+      images: [
+        ...inv.images,
+        {
+          ...image('sha256:kp', ['app:keep'], '2026-11-01T00:00:00.000Z', own('P1', 'test_stack')),
+          labels: { 'vibem.keep': 'true' },
+        },
+      ],
+      containers: [
+        ...inv.containers,
+        {
+          ...container('c6', 'vibem-kept', 'exited', 'app:keep', own('P1', 'test_stack')),
+          labels: { 'vibem.keep': 'true' },
+        },
+      ],
+    };
+    const plan = planPrune(kept, params({ volumes: true }), new Set(['R_ACTIVE']));
+    expect(plan.map((i) => i.target)).not.toContain('sha256:kp');
+    expect(plan.map((i) => i.target)).not.toContain('c6');
+    // The stopped container of the active run R_ACTIVE stays, whatever is selected.
+    expect(plan.map((i) => i.target)).not.toContain('c2');
+    expect(planPrune(kept, params({ only: ['c2', 'c1'] }), new Set(['R_ACTIVE'])).map((i) => i.target)).toEqual(['c1']);
+    // Older than 7 days on 2026-11-25: images from 11-10 and 11-01; containers and volumes (11-25) are too new.
+    const now = Date.parse(T);
+    expect(
+      planPrune(inv, params({ volumes: true, older_than_days: 7 }), new Set(['R_ACTIVE']), now).map((i) => i.name),
+    ).toEqual(['vibem-project-shop:k0', 'dd']);
+    // A volume without a creation time is never "old enough".
+    const undated: NodeInventory = {
+      ...inv,
+      volumes: [{ ...volume('vibem-test-x', own('P1', 'test_stack')), created_at: null }],
+    };
+    expect(
+      planPrune(
+        undated,
+        params({ containers: false, images: false, volumes: true, older_than_days: 1 }),
+        new Set(),
+        now,
+      ),
+    ).toEqual([]);
+    // An image whose container is not selected is still held by it.
+    expect(planPrune(inv, params({ only: ['sha256:k1'] }), new Set(['R_ACTIVE'])).map((i) => i.target)).toEqual([]);
+    expect(planPrune(inv, params({ only: ['c1', 'sha256:k1'] }), new Set(['R_ACTIVE'])).map((i) => i.target)).toEqual([
+      'c1',
+      'sha256:k1',
+    ]);
+  });
+
   describe('runner', () => {
     const dbs: ReturnType<typeof memoryDb>[] = [];
     afterEach(() => dbs.splice(0).forEach((d) => d.close()));

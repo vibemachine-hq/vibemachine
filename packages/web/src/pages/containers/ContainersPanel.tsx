@@ -1,6 +1,6 @@
 /**
  * Containers tab (project) and Docker section (node page) — task 182, SPEC §17.28, DESIGN `Containers tab`:
- * summary line, node filter chips, Prune… (preview job, then apply), containers grouped by kind with state, uptime,
+ * summary line, node filter chips, Clean up… (preview job with an age limit and a selection, then apply; VM-1019), containers grouped by kind with state, uptime,
  * ports, created_by, orphan flag and row actions (logs, stop, restart, remove), images (current pill, size, use count,
  * delete) and volumes (kind, driver, delete). The node variant adds an "Unmanaged" read-only group (no actions).
  * Terminals into containers come with task 169.
@@ -90,7 +90,7 @@ function silentText(n: SilentNode): string {
 export function ContainersPanel(
   props: ({ project: Project } | { nodeId: string }) & {
     /**
-     * A card title (the node page's "Docker", VM-705): the summary, Prune and the empty text sit in a card with this
+     * A card title (the node page's "Docker", VM-705): the summary, Clean up and the empty text sit in a card with this
      * header like the cards around it; the object tables follow as their own cards.
      */
     card?: string;
@@ -170,14 +170,14 @@ export function ContainersPanel(
       {/* Nothing reported on any node → nothing to prune (task 73 review). */}
       {nodes.length === 0 ? null : (
         <>
-          {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to prune</span>}
+          {pruneNode ? null : <span className="text-[12px] text-tx3">Pick a node below to clean up</span>}
           <Button
             kind="primary"
             onClick={() => setPruning(true)}
             disabled={!pruneNode}
             title={pruneNode ? undefined : 'Pick a node first: the objects live on several nodes'}
           >
-            Prune…
+            Clean up…
           </Button>
         </>
       )}
@@ -956,7 +956,7 @@ function ImageRow({ i, scope, current }: { i: CImage; scope: Scope; current: boo
       </span>
       <span className="flex w-[150px] flex-wrap items-center justify-end gap-1 max-md:w-auto max-md:justify-start">
         {current ? (
-          <Pill tone="green" title="Newest image of the project on this node: prune keeps it">
+          <Pill tone="green" title="Newest image of the project on this node: Clean up keeps it">
             current
           </Pill>
         ) : null}
@@ -1066,9 +1066,20 @@ function VolumeRow({ v, scope }: { v: CVolume; scope: Scope }) {
 
 const DONE = new Set(['succeeded', 'failed', 'cancelled']);
 
+/** Age limits of Clean up (VM-1019): `older_than_days`, '' = any age. */
+const AGE_OPTIONS: readonly [string, string][] = [
+  ['', 'Any age'],
+  ['1', 'Older than 1 day'],
+  ['7', 'Older than 7 days'],
+  ['30', 'Older than 30 days'],
+  ['90', 'Older than 90 days'],
+];
+
 /**
- * Prune: options → a dry-run job (preview list with reasons, "frees ≈ X") → "Prune n items" runs the real job and
- * shows what was removed or failed (DESIGN `PrunePreview`).
+ * Clean up (task 247 prune; VM-1019): options (kinds, age) → a dry-run job (preview list with reasons and sizes, each
+ * selected, "frees ≈ X") → "Remove n selected" runs the real job for the selected objects only (`only`, planned again
+ * on a fresh inventory: running runs' containers and `vibem.keep` objects are never in it) and shows what was removed
+ * or failed (DESIGN `PrunePreview`).
  */
 function PruneDialog({
   scope,
@@ -1083,10 +1094,18 @@ function PruneDialog({
 }) {
   const qc = useQueryClient();
   const [opts, setOpts] = useState({ containers: true, images: true, volumes: false });
+  const [age, setAge] = useState('');
   const [jobId, setJobId] = useState<string | null>(null);
+  // Targets the owner leaves selected in the preview (all of them at first).
+  const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const start = useMutation({
     mutationFn: (dry_run: boolean) => {
-      const body = { ...opts, dry_run };
+      const body = {
+        ...opts,
+        dry_run,
+        ...(age ? { older_than_days: Number(age) } : {}),
+        ...(dry_run ? {} : { only: [...selected] }),
+      };
       const res = scope.project
         ? api.ops.pruneProject({ params: { id: scope.project.id }, body: { ...body, node: nodeId } })
         : api.ops.pruneNode({ params: { id: nodeId }, body });
@@ -1107,15 +1126,20 @@ function PruneDialog({
   const applied = result && !result.dry_run ? result : null;
   useEffect(() => {
     if (!result) return;
-    if (result.dry_run) setPreview(result.would_remove ?? []);
-    else void qc.invalidateQueries({ queryKey: containersKey(scope) });
+    if (result.dry_run) {
+      const items = result.would_remove ?? [];
+      setPreview(items);
+      setSelected(new Set(items.map((i) => i.target)));
+    } else void qc.invalidateQueries({ queryKey: containersKey(scope) });
   }, [result]);
   const running = start.isPending || (jobId !== null && !done);
   const nodeName = nodesOf(data).find((n) => n.id === nodeId)?.name ?? 'the node';
+  const chosen = preview?.filter((i) => selected.has(i.target)) ?? [];
+  const frees = pruneFrees(chosen, data);
   return (
     <Dialog
       wide
-      title={`Prune on ${nodeName}`}
+      title={`Clean up on ${nodeName}`}
       onClose={onClose}
       actions={
         <>
@@ -1126,17 +1150,20 @@ function PruneDialog({
             </Button>
           ) : null}
           {preview && preview.length > 0 && !applied ? (
-            <Button kind="danger" disabled={running} onClick={() => start.mutate(false)}>
-              {running ? 'Pruning…' : `Prune ${plural(preview.length, 'item')}`}
+            <Button kind="danger" disabled={running || chosen.length === 0} onClick={() => start.mutate(false)}>
+              {running ? 'Removing…' : `Remove ${plural(chosen.length, 'selected item')}`}
             </Button>
           ) : null}
         </>
       }
     >
       <div className="flex flex-col gap-3">
-        <p>Removes only VibeMachine-managed objects nothing uses; unmanaged objects and data volumes stay.</p>
-        <fieldset className="flex flex-wrap gap-4" disabled={running || preview !== null}>
-          <legend className="sr-only">What to prune</legend>
+        <p>
+          Removes only VibeMachine-managed objects nothing uses. Unmanaged objects, data volumes, containers of running
+          runs and images a run keeps stay.
+        </p>
+        <fieldset className="flex flex-wrap items-center gap-x-4 gap-y-2" disabled={running || preview !== null}>
+          <legend className="sr-only">What to clean up</legend>
           {(
             [
               ['containers', 'Stopped containers'],
@@ -1144,7 +1171,7 @@ function PruneDialog({
               ['volumes', 'Throwaway volumes'],
             ] as const
           ).map(([k, label]) => (
-            <label key={k} className="flex items-center gap-2 text-[13px] text-tx">
+            <label key={k} className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
               <input
                 type="checkbox"
                 checked={opts[k]}
@@ -1153,6 +1180,18 @@ function PruneDialog({
               {label}
             </label>
           ))}
+          <select
+            aria-label="Age"
+            value={age}
+            onChange={(e) => setAge(e.target.value)}
+            className="h-8 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11"
+          >
+            {AGE_OPTIONS.map(([v, label]) => (
+              <option key={v} value={v}>
+                {label}
+              </option>
+            ))}
+          </select>
         </fieldset>
         {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
         {done && done.status !== 'succeeded' ? (
@@ -1161,14 +1200,39 @@ function PruneDialog({
         {running && jobId ? <p className="text-tx3">{job.data?.progress.message || 'Waiting for the node…'}</p> : null}
         {preview && !applied ? (
           preview.length === 0 ? (
-            <p className="text-tx2">Nothing to prune.</p>
+            <p className="text-tx2">Nothing to clean up.</p>
           ) : (
             <>
-              <p className="text-tx2">
-                {`${plural(preview.length, 'item')} would be removed`}
-                {pruneFrees(preview, data) ? `, frees ≈ ${bytes(pruneFrees(preview, data))}` : ''}:
-              </p>
-              <PruneList items={preview} />
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                <p className="text-tx2" data-testid="prune-summary">
+                  {`${chosen.length} of ${plural(preview.length, 'item')} selected`}
+                  {frees ? `, frees ≈ ${bytes(frees)}` : ''}
+                </p>
+                <button
+                  type="button"
+                  disabled={running}
+                  className="text-[12px] text-blue hover:underline"
+                  onClick={() =>
+                    setSelected(chosen.length === preview.length ? new Set() : new Set(preview.map((i) => i.target)))
+                  }
+                >
+                  {chosen.length === preview.length ? 'Select none' : 'Select all'}
+                </button>
+              </div>
+              <PruneList
+                items={preview}
+                data={data}
+                selected={selected}
+                disabled={running}
+                onToggle={(t) =>
+                  setSelected((cur) => {
+                    const next = new Set(cur);
+                    if (next.has(t)) next.delete(t);
+                    else next.add(t);
+                    return next;
+                  })
+                }
+              />
             </>
           )
         ) : null}
@@ -1178,7 +1242,7 @@ function PruneDialog({
               {`Removed ${plural(applied.removed?.length ?? 0, 'item')}`}
               {applied.failed?.length ? `, ${applied.failed.length} failed` : ''}.
             </p>
-            <PruneList items={[...(applied.failed ?? []), ...(applied.removed ?? [])]} />
+            <PruneList items={[...(applied.failed ?? []), ...(applied.removed ?? [])]} data={data} />
           </>
         ) : null}
       </div>
@@ -1186,25 +1250,65 @@ function PruneDialog({
   );
 }
 
-function PruneList({ items }: { items: PruneItem[] }) {
+function PruneList({
+  items,
+  data,
+  selected,
+  disabled = false,
+  onToggle,
+}: {
+  items: PruneItem[];
+  data: ContainersData;
+  /** With a selection (the preview): a checkbox per item. */
+  selected?: ReadonlySet<string>;
+  disabled?: boolean;
+  onToggle?: (target: string) => void;
+}) {
+  const size = new Map(data.images.map((i) => [i.id, i.size_bytes]));
   return (
     <ul
-      aria-label="Prune items"
+      aria-label="Clean up items"
       className="max-h-[40vh] divide-y divide-bd overflow-y-auto rounded-md border border-bd"
     >
-      {items.map((i) => (
-        <li key={`${i.kind}|${i.target}`} className="flex min-w-0 flex-wrap items-center gap-2 px-2.5 py-1.5">
-          <Pill tone="tx3">{i.kind}</Pill>
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx" title={i.name}>
-            {i.name}
-          </span>
-          {i.error ? (
-            <span className="text-[12px] text-red">{i.error}</span>
-          ) : (
-            <span className="text-[12px] text-tx3">{i.reason}</span>
-          )}
-        </li>
-      ))}
+      {items.map((i) => {
+        const bytesOf = i.kind === 'image' ? size.get(i.target) : undefined;
+        const body = (
+          <>
+            {selected && onToggle ? (
+              <input
+                type="checkbox"
+                aria-label={`Remove ${i.kind} ${i.name}`}
+                checked={selected.has(i.target)}
+                disabled={disabled}
+                onChange={() => onToggle(i.target)}
+              />
+            ) : null}
+            <Pill tone="tx3">{i.kind}</Pill>
+            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-tx" title={i.name}>
+              {i.name}
+            </span>
+            {bytesOf !== undefined ? (
+              <span className="font-mono text-[12px] text-tx2 tabular-nums">{bytes(bytesOf)}</span>
+            ) : null}
+            {i.error ? (
+              <span className="text-[12px] text-red">{i.error}</span>
+            ) : (
+              <span className="text-[12px] text-tx3">{i.reason}</span>
+            )}
+          </>
+        );
+        return (
+          <li key={`${i.kind}|${i.target}`}>
+            {selected ? (
+              <label className="flex min-w-0 cursor-pointer flex-wrap items-center gap-2 px-2.5 py-1.5 hover:bg-s2 max-md:min-h-11">
+                {body}
+              </label>
+            ) : (
+              <div className="flex min-w-0 flex-wrap items-center gap-2 px-2.5 py-1.5">{body}</div>
+            )}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -18,6 +18,7 @@ import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../
 import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { configValue } from './GeneralSettings.js';
+import type { ConfigRow } from '../../ui/config.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
 import { DeleteProjectCard } from './DeleteProject.js';
@@ -57,6 +58,12 @@ type SectionKey =
   | 'secrets'
   | 'permissions'
   | 'danger';
+
+/** Where each key's project value comes from (VM-1020: "set here" / "inherited" in the search). */
+function sourcesOf(rows: readonly ConfigRow[]): (path: string) => ConfigRow['source'] | undefined {
+  const by = new Map(rows.map((r) => [r.path, r.source]));
+  return (path) => by.get(path);
+}
 
 const NAV: { key: SectionKey; label: string }[] = [
   { key: 'general', label: 'General' },
@@ -155,7 +162,11 @@ export function ProjectSettings({ project }: { project: Project }) {
           }))}
         />
         <div className="flex min-w-0 flex-1 flex-col gap-3">
-          <SettingsSearch project={project} valueOf={(p) => configValue(rows, editing, p)} />
+          <SettingsSearch
+            project={project}
+            valueOf={(p) => configValue(rows, editing, p)}
+            sourceOf={rows.length ? sourcesOf(rows) : undefined}
+          />
           <UnknownSectionNote shown={NAV.find((n) => n.key === section)!.label} />
           {section === 'general' ? (
             <>
