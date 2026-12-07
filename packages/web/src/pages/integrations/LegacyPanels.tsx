@@ -35,7 +35,7 @@ function ConfigPanel({ children }: { children: (rows: readonly ConfigRow[], edit
 }
 
 /** The panel of a tab, or null when the tab has none (Trackers, Deploy, Secrets). */
-export function LegacyPanel({ tab }: { tab: string }) {
+export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void }) {
   switch (tab) {
     case 'git':
       return (
@@ -66,7 +66,7 @@ export function LegacyPanel({ tab }: { tab: string }) {
     case 'ai':
       return <AccountsPage />;
     case 'mcp':
-      return <McpSettings />;
+      return <McpSettings {...(onAdd ? { onAddIntegration: onAdd } : {})} />;
     default:
       return null;
   }

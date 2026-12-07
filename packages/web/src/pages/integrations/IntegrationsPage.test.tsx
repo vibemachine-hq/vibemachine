@@ -148,6 +148,17 @@ function render(path: string, data: Integration[] | null = list, scope: string |
 }
 
 describe('integrations page (VM-1037)', () => {
+  it('the MCP tab has one header: the catalog’s, with Add integration beside Add server (VM-1087)', () => {
+    const html = render('/integrations/mcp');
+    expect(html).not.toContain('MCP servers that agents can use.');
+    expect(html.match(/MCP servers that runs and controllers can use\./g)).toHaveLength(1);
+    expect(html).toContain('Add integration');
+    expect(html.match(/Add server/g)).toHaveLength(1);
+    expect(html).not.toMatch(/<\/svg> ?Add<\/button>/);
+    // Other tabs keep their own header.
+    expect(render('/integrations/trackers')).toMatch(/<\/svg> ?Add<\/button>/);
+  });
+
   it('lists the tab kind as cards with health, capabilities, missing scopes, roles and Test', () => {
     const html = render('/integrations/trackers');
     expect(html).toContain('aria-label="Integration kinds"');

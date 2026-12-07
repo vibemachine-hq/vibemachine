@@ -128,13 +128,16 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   return (
     <div className="mx-auto flex max-w-[1240px] min-w-0 flex-col gap-3">
       <IntegrationTabs tab={tab} counts={q.data ? counts : null} />
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
-        <Button kind="primary" onClick={() => setEditing({ entry: null })}>
-          <Plus size={14} aria-hidden="true" /> Add
-        </Button>
-      </div>
-      {panel ? <LegacyPanel tab={tab.path} /> : null}
+      {/* The MCP catalog brings its own header; the tab's Add joins it there (one header, VM-1087). */}
+      {tab.path === 'mcp' ? null : (
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
+          <Button kind="primary" onClick={() => setEditing({ entry: null })}>
+            <Plus size={14} aria-hidden="true" /> Add
+          </Button>
+        </div>
+      )}
+      {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
       {tab.kind === 'git' && q.data ? (
         <MirroredEvents
           rows={all.filter((i) => i.events && i.enabled && i.migrated_from !== null && i.kinds.includes('git'))}
