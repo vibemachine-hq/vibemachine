@@ -14,6 +14,7 @@ import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import type { MasterEnv } from './env.js';
 import { join } from 'node:path';
 import { BuiltinGitProvider } from './git/builtin.js';
+import { BitbucketIntegrationAdapter } from './git/bitbucket-adapter.js';
 import { BuiltinGitIntegrationAdapter } from './git/builtin-adapter.js';
 import { ForgejoIntegrationAdapter } from './git/forgejo-adapter.js';
 import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
@@ -43,7 +44,7 @@ export function fakeIntegrationsEnabled(processEnv: NodeJS.ProcessEnv): boolean 
 
 /**
  * Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured) and the git
- * integration adapters (task VM-828): `gitea`, `forgejo` (VM-829), `github` (VM-830) and `gitlab` (VM-831) always (the owner may add
+ * integration adapters (task VM-828): `gitea`, `forgejo` (VM-829), `github` (VM-830), `gitlab` (VM-831) and `bitbucket` (VM-1160) always (the owner may add
  * instances) and `vibemachine` with the built-in server. The env Gitea is built through the `gitea` adapter's git facet, like every added one.
  */
 export function registerMasterBuiltins({
@@ -60,6 +61,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new GitHubIntegrationAdapter());
   // GitLab (VM-831): gitlab.com and self-managed, built the same way.
   registry.registerBuiltin('adapter', new GitLabIntegrationAdapter());
+  // Bitbucket Cloud (VM-1160): reachable as an integration (ops, Test, health); not a legacy git provider kind.
+  registry.registerBuiltin('adapter', new BitbucketIntegrationAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(

@@ -115,6 +115,7 @@ const CONCRETE: Record<string, readonly string[]> = {
   'git/forgejo-adapter.js': ['extensions.ts'],
   'git/github-adapter.js': ['extensions.ts'],
   'git/gitlab-adapter.js': ['extensions.ts'],
+  'git/bitbucket-adapter.js': ['extensions.ts'],
   'git/builtin-adapter.js': ['extensions.ts'],
   'git/fake.js': ['git/index.ts'],
   'git/factory.js': ['extensions.ts', 'git/index.ts'],

@@ -5862,6 +5862,20 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   GitLab CE (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run
   packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — nightly through the
   heavy runbook (VM-1149), never in the gate.
+- **Bitbucket Cloud (task VM-1160)**: the `bitbucket` adapter (kind git; no URL: api.bitbucket.org/2.0 only, Data
+  Center is not supported; setting `owner` = the workspace slug, required). Auth `basic` = the account name (or the
+  e-mail of an Atlassian API token) + the app password / API token; auth `token` = a workspace, project or repository
+  access token (Bearer). Its git facet is a new Bitbucket provider: repos in the workspace (create, read, delete,
+  emptiness), commits through `POST /src` (one multipart request per commit, unchanged files skipped), file reads,
+  branch heads, pull requests (open or update, read, list) and their comments plus the participants' verdicts as
+  reviews; git over HTTPS as `x-token-auth` (access token), `x-bitbucket-api-token-auth` (an e-mail user) or the
+  account name. `detect` changes nothing: a user credential is named by `/user`, an access token (no account) by the
+  workspace; when Bitbucket names the scopes (`X-OAuth-Scopes`, classic `repository:write` or API-token
+  `write:repository:bitbucket` spelling; admin ⊃ write ⊃ read) the capabilities follow from them, otherwise they are
+  reported available, checked on use. Branch restrictions and server-side merges (VM-1161) and webhooks (VM-1162)
+  are not supported yet — pull requests are polled, merges run on the node; per-run tokens and machine accounts never.
+  Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
+  (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker

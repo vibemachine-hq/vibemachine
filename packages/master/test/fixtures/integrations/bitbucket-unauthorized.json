@@ -1,0 +1,49 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from Bitbucket Cloud REST API 2.0 answers (developer.atlassian.com) without a test workspace (VM-1160); re-record with VIBEM_FIXTURES_RECORD=1 and VIBEM_IT_BITBUCKET_*",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"type\":\"error\",\"error\":{\"message\":\"Unauthorized\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"type\":\"error\",\"error\":{\"message\":\"Unauthorized\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/user",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"type\":\"error\",\"error\":{\"message\":\"Unauthorized\"}}"
+      }
+    }
+  ]
+}
