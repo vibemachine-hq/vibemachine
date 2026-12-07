@@ -9,7 +9,7 @@
  * is deleted (`DELETE /projects/:id/prompts/:name`) and the project follows the global prompt again.
  */
 import { STICKY_SAVE_BAR } from '../../ui/phoneBars.js';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useIsFetching, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, ConfigLayer, HistoryEntry, Project, PromptPreview } from '@vibem/shared';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
@@ -83,6 +83,9 @@ export function PromptBuilder({
       ).items as HistoryEntry[],
   });
   const versions = useMemo(() => builderVersions(history.data ?? [], layer), [history.data, layer]);
+  // A Revert right after a save must wait for the refreshed document and history: with the old ones it would revert
+  // to the wrong version and patch against stale options (VM-1140).
+  const docFetching = useIsFetching({ queryKey: configKey }) > 0;
 
   const preview = useQuery({
     queryKey: ['harness', 'preview', project?.id ?? 'global', mode, JSON.stringify(draft)],
@@ -322,7 +325,7 @@ export function PromptBuilder({
             loading={!history.data}
             error={history.error ? errorMessage(history.error) : null}
             onRevert={(v) => save.mutate(v.builder)}
-            reverting={save.isPending}
+            reverting={save.isPending || history.isFetching || docFetching}
           />
         </div>
       </div>
