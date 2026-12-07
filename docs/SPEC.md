@@ -6017,7 +6017,10 @@ step names and placeholders that name no earlier step.
 #### 17.45.2 Targets
 A target says where a step runs; targets reuse integrations (§17.44, kind `deploy`, facet `DeployTarget`) where one
 exists, else take inline settings with secret references. One interface (`PipelineTarget {validate, dryRun, run,
-cancel}`, VM-848) serves the executor; every target has a fake for unit tests.
+cancel}`, VM-848) serves the executor; every target has a fake for unit tests. *The executor's side (VM-988,
+`pipelines/targets.ts`): `run(ctx)` gets the step, its env (values), earlier outputs, `secret(name)` and an
+AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and answers `{exit_code, output}` (the
+`$VIBEM_OUTPUT` text); `cleanup(runId)` removes what a run's steps shared. VM-848 adds `validate`/`dryRun`.*
 - **`node`** (VM-848): a container on a node with a fresh checkout of the project's repos (all, or `repos`) at the
   trigger's commits (`ref`: the trigger's ref and sha, or `branch`/`tag`/`commit`), like today's deployment job
   (§17.12: `script.run`, the run image, `memory_mb` 1024, 1 CPU, a read-only git credential per pipeline run, revoked
@@ -6100,6 +6103,19 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   name) and placeholders and shows the plan; nothing runs, nothing is sent.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
+
+*Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
+`JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel
+and retry to it); `pipelines.max_parallel` is read on every tick. A pipeline holds one job at a time: the next queued
+run gets its job when the running one ends. A `pipeline_run` job has one attempt: a run that a master shutdown or
+restart interrupts **fails** ("rerun it from the step") and is never repeated on its own, since a deploy step must not
+run twice unasked. A step without a target runner (until VM-848 and later add them) fails with "no <kind> target on
+this master yet". Logs are redacted line by line (a value split across output chunks is still caught; multi-line
+secrets also line by line) and stored per step at most once a second. Step outputs are stored redacted; later steps
+of the same run get them as written, and a rerun copies the stored ones. A failed rollback step stops the rollback
+unless it says `continue`. Until the approval card (VM-989), only the owner starts a pipeline that has `approval` on
+(starting it is the approval). Also `pipeline.skipped` (a run the `skip` rule refused) and the wait kind
+`pipeline_run` (`vibem pipeline wait`, `run --wait`, `POST /wait`).
 
 #### 17.45.6 Security
 - **Keys only from secrets**: SSH keys and passwords, TLS client keys, kubeconfigs, Portainer and HTTP tokens are vault

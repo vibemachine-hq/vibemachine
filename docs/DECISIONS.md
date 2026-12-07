@@ -3761,3 +3761,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (6) Removal (§17.45.8) also covers `vibem rollback`, the schedule action `deploy`, `gate_hooks.deploy` and the
   `deploy` prompt block. The migration refuses to drop non-empty tables.
   Each M19 task got a "Spec check" note in its description.
+- **2026-12-07 — Pipeline executor: interrupted runs fail, one job per pipeline, outputs stored redacted (task
+  VM-988).** (1) A `pipeline_run` job has one attempt. A master shutdown or restart fails the run instead of queueing
+  it again, because steps deploy and must not run twice unasked; the owner reruns it from the step. (2) Runs of one
+  pipeline get their job one at a time (the next when the previous ends), so the `queue` rule needs no lock and
+  `replace` only cancels. The pipelines' own queue is a second job service filtered by kind, with
+  `pipelines.max_parallel` (new setting, default 2) read live. (3) Step outputs are stored redacted. Later steps of
+  the same run get the values as written, and a rerun gets the stored (redacted) ones, so a secret never lands in the
+  database through an output. (4) Until VM-989 adds the approval card, only the owner starts a pipeline with
+  `approval` on: their start is the approval. Controllers get 409, so the approval can't be bypassed. (5) The target
+  interface cancels through the step's AbortSignal (timeout, cancel, shutdown), not a `cancel` method. A target that
+  ignores the signal is left behind after a 10 s grace, and the step fails.
