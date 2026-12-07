@@ -56,6 +56,23 @@ export interface TaskRun {
   created_at: string;
 }
 
+/** A run placed on a node (task VM-1011). */
+export interface NodeRunRow {
+  id: string;
+  node_id: string;
+  project_id: string;
+  mode: RunMode;
+  status: RunStatus;
+  started_at: string;
+  ended_at: string | null;
+  memory_mb: number | null;
+  task_count: number;
+  task_key: string | null;
+}
+
+/** Run statuses after which a run holds no resources; `idle` sessions are let go too. */
+const ENDED: readonly RunStatus[] = ['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited', 'idle'];
+
 const parseIds = (v: unknown): string[] => {
   if (typeof v !== 'string') return [];
   try {
@@ -68,6 +85,27 @@ const parseIds = (v: unknown): string[] => {
 
 export function usageInsightsRepository({ db }: RepoContext) {
   return {
+    /**
+     * Runs placed on a node that were active in `[since, until)` (started before `until`, not ended before `since`),
+     * with their memory request and first task's key (task VM-1011, the Usage page's node section). A run that ended
+     * without an end time counts until it started.
+     */
+    nodeRuns(since: string, until: string): NodeRunRow[] {
+      return db.all<NodeRunRow>(sql`
+        SELECT r.id, r.node_id, r.project_id, r.mode, r.status, r.started_at,
+          CASE WHEN r.ended_at IS NULL AND r.status IN (${sql.join(
+            ENDED.map((st) => sql`${st}`),
+            sql`, `,
+          )}) THEN r.started_at ELSE r.ended_at END AS ended_at,
+          json_extract(r.resources, '$.requests.memory_mb') AS memory_mb,
+          json_array_length(r.task_ids) AS task_count,
+          (SELECT t.key FROM tasks t WHERE t.id = json_extract(r.task_ids, '$[0]')) AS task_key
+        FROM runs r
+        WHERE r.node_id IS NOT NULL AND r.started_at IS NOT NULL AND r.started_at < ${until}
+          AND (r.ended_at IS NULL OR r.ended_at >= ${since})
+        ORDER BY r.started_at DESC`);
+    },
+
     /** Usage per run and model in the hours of `[since, until)`, joined with its run. */
     runUsage(since: string, until: string, projectId?: string): RunUsageJoined[] {
       const rows = db.all<Omit<RunUsageJoined, 'task_ids'> & { task_ids: string | null }>(sql`

@@ -13936,6 +13936,46 @@ test('usage: efficiency - cache, wasted spend with its runs, cost per finished t
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('usage: nodes - CPU, memory used vs reserved, disk and run charts per node, runs of a hovered bucket (VM-1011)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type R = { nodes: { name: string; samples: unknown[] }[]; runs: unknown[] };
+  for (const range of ['24h', '7d', '30d'] as const) {
+    const r = await api<R>(page, `/usage/nodes?range=${range}`);
+    await page.goto(`${base()}/usage?range=${range}`);
+    await settle(page);
+    const blocks = page.getByTestId('usage-node');
+    await expect(blocks).toHaveCount(r.nodes.length);
+    const withData = r.nodes.findIndex((n) => n.samples.length > 0);
+    if (withData < 0) continue;
+    const block = blocks.nth(withData);
+    for (const label of ['CPU', 'Memory', 'Disk', 'Runs'])
+      await expect(block.locator(`span:text-is("${label}")`)).toBeVisible();
+    await expect(block.locator('svg[role="img"]')).toHaveCount(4);
+    await expect(block.getByText('reserved by runs')).toBeVisible();
+    if (range !== '7d') continue;
+    // Hovering a chart's right end shows that bucket in every chart and the runs active in it.
+    await block.scrollIntoViewIfNeeded();
+    const chart = block.locator('svg[role="img"]').first();
+    const box = (await chart.boundingBox())!;
+    await page.mouse.move(box.x + box.width - 2, box.y + box.height / 2);
+    await expect(block.getByText(/^Runs active /)).toBeVisible();
+    await expect(block.getByLabel('Active runs').or(block.getByText(/^No runs on /))).toBeVisible();
+    await check(page, w, info, 'usage-nodes');
+  }
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.goto(`${base()}/usage?range=24h`);
+  await settle(page);
+  await page
+    .getByTestId('usage-node')
+    .first()
+    .scrollIntoViewIfNeeded()
+    .catch(() => undefined);
+  await check(page, w, info, 'usage-nodes-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
 test('usage: Runs and Average run tiles agree with the runs list; sessions are no failures (VM-410)', async ({
   page,
 }, info) => {

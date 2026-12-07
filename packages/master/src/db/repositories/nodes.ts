@@ -504,6 +504,32 @@ export function nodeSampleRepository({ db }: RepoContext) {
       }));
     },
 
+    /**
+     * Raw buckets (sums and counts) of every node at `by` starting at or after `since`, oldest first — the Usage page
+     * rolls them up into longer buckets (task VM-1011).
+     */
+    raw(by: NodeHistoryResolution, since: string): NodeSampleRaw[] {
+      return db
+        .select({
+          node_id: nodeSamples.node_id,
+          at: nodeSamples.at,
+          cpu_sum: nodeSamples.cpu_sum,
+          cpu_n: nodeSamples.cpu_n,
+          cpu_max: nodeSamples.cpu_max,
+          mem_used_sum: nodeSamples.mem_used_sum,
+          mem_n: nodeSamples.mem_n,
+          mem_used_max: nodeSamples.mem_used_max,
+          mem_total_mb: nodeSamples.mem_total_mb,
+          disk_used_sum: nodeSamples.disk_used_sum,
+          disk_n: nodeSamples.disk_n,
+          disk_total_mb: nodeSamples.disk_total_mb,
+        })
+        .from(nodeSamples)
+        .where(and(eq(nodeSamples.by, by), gte(nodeSamples.at, since)))
+        .orderBy(asc(nodeSamples.at))
+        .all();
+    },
+
     /** Removes the buckets of `by` that start before `before` (ISO); returns how many. */
     purge(by: NodeHistoryResolution, before: string): number {
       return db
@@ -517,5 +543,21 @@ export function nodeSampleRepository({ db }: RepoContext) {
 export type NodeRepository = ReturnType<typeof nodeRepository>;
 export type NodeLogRepository = ReturnType<typeof nodeLogRepository>;
 export type NodeSampleRepository = ReturnType<typeof nodeSampleRepository>;
+
+/** A history bucket's sums and counts (task VM-1011). */
+export interface NodeSampleRaw {
+  node_id: string;
+  at: string;
+  cpu_sum: number;
+  cpu_n: number;
+  cpu_max: number | null;
+  mem_used_sum: number;
+  mem_n: number;
+  mem_used_max: number | null;
+  mem_total_mb: number | null;
+  disk_used_sum: number;
+  disk_n: number;
+  disk_total_mb: number | null;
+}
 export type NodePurgeRepository = ReturnType<typeof nodePurgeRepository>;
 export type DeviceRepository = ReturnType<typeof deviceRepository>;

@@ -5007,7 +5007,7 @@ export async function buildApp({
             },
         );
       }
-      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory);
+      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory, now);
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),
