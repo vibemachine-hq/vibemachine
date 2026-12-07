@@ -154,7 +154,7 @@ export function AnsweredRow({ held, onUndo, onRetry }: { held: HeldAnswer; onUnd
         <CheckCircle2 size={16} aria-hidden className="shrink-0" style={{ color: toneVar('green') }} />
       )}
       <span className="min-w-0 flex-1 break-words">
-        {failed ? 'Not sent: ' : 'Answered '}
+        {failed ? 'Not sent: ' : `${held.verb ?? 'Answered'} `}
         <span className="font-semibold">{held.label}</span>
         {failed ? (
           <span className="text-red"> · {held.error}</span>
@@ -218,10 +218,12 @@ export function UndoToast({
         )}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate text-[13px] font-semibold" title={held.label}>
-            {failed ? `Not sent: ${held.label}` : `Answered ${held.label}`}
+            {failed ? `Not sent: ${held.label}` : `${held.verb ?? 'Answered'} ${held.label}`.trim()}
           </span>
           <span className="truncate text-[11px] text-tx3">
-            {failed ? held.error : `${held.where ? `${held.where} · ` : ''}Undo within ${Math.round(UNDO_MS / 1000)} s`}
+            {failed
+              ? held.error
+              : `${held.where ? `${held.where} · ` : ''}Undo within ${Math.round((held.windowMs ?? UNDO_MS) / 1000)} s`}
           </span>
         </span>
         {failed ? (

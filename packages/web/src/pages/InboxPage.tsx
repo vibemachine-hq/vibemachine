@@ -10,6 +10,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
   Account,
+  InboxBulkResult,
   InboxItem,
   MessageAttachment,
   InboxStatus,
@@ -70,6 +71,7 @@ import { AnsweredRow, CardAnswers, UndoToast } from './inbox/CardAnswers.js';
 import { swipeActions, type SwipeAction } from './inbox/swipe.js';
 import { SwipeRow } from './inbox/SwipeRow.js';
 import { useHeldAnswers, type HeldAnswer, type HeldAnswers } from './inbox/pending.js';
+import { useHeldBulk } from './inbox/bulk-pending.js';
 import {
   COLLAPSED_STORAGE,
   fyiAck,
@@ -785,6 +787,18 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   // Bulk actions (task VM-933): selection mode over the open cards on screen.
   const selectable = view === 'open' ? items.filter((i) => i.status === 'open') : [];
   const selection = useSelection(selectable.map((i) => i.id));
+  // A confirmed bulk action is held for its undo window (VM-1055); its result arrives afterwards.
+  const [bulkResult, setBulkResult] = useState<InboxBulkResult | null>(null);
+  const bulk = useHeldBulk((r) => {
+    setBulkResult(r);
+    // What failed is selected again for Retry.
+    const failed = r.results.filter((x) => x.outcome === 'failed').map((x) => x.id);
+    if (failed.length) selection.only(failed);
+  });
+  const heldOf = (id: string) => answers.held.get(id) ?? bulk.rowOf(id);
+  /** Undo / Retry of a card's answered row: its single answer, or its place in the held bulk batch. */
+  const answersOf = (id: string): HeldAnswers =>
+    answers.held.has(id) ? answers : { ...answers, undo: bulk.undoItem, retry: bulk.retry };
   const openIds = (list: readonly InboxItem[]) => list.filter((i) => i.status === 'open').map((i) => i.id);
   useSelectKey(selection, view === 'open');
   const filtered =
@@ -847,7 +861,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
         item={item}
         selected={false}
         onSelect={() => set('item', item.id)}
-        held={answers.held.get(item.id) ?? null}
+        held={heldOf(item.id)}
         focused={focused === item.id}
         armed={armed?.id === item.id ? armed.key : null}
         onAnswer={(option, text, label, attachments) => {
@@ -866,7 +880,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
             ...(files ? { attachments: files, taskId: task!.key } : {}),
           });
         }}
-        answers={answers}
+        answers={answersOf(item.id)}
         mutations={mutations}
         similar={similarOpen(loaded, item)}
         fresh={live.fresh(item.id)}
@@ -1186,6 +1200,9 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                   selection={selection}
                   typeLabel={typeChipLabel}
                   onClose={selection.stop}
+                  bulk={bulk}
+                  result={bulkResult}
+                  setResult={setBulkResult}
                 />
               ) : null}
               <HeldItems count={live.held} onShow={live.release} />
@@ -1308,7 +1325,13 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           />
         ) : null}
       </div>
-      <UndoToast held={answers.latest} onUndo={answers.undo} onRetry={answers.retry} onDismiss={answers.dismiss} />
+      {/* A held bulk batch (VM-1055) takes the toast; single answers come back once it is sent or undone. */}
+      <UndoToast
+        held={bulk.toast ?? answers.latest}
+        onUndo={(id) => (id === 'bulk' ? bulk.undo() : answers.undo(id))}
+        onRetry={(id) => (id === 'bulk' ? bulk.retry() : answers.retry(id))}
+        onDismiss={(id) => (id === 'bulk' ? bulk.dismiss() : answers.dismiss(id))}
+      />
     </div>
   );
 }

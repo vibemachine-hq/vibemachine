@@ -17,6 +17,10 @@ export interface HeldAnswer {
   text?: string;
   /** "A · Vault secret per environment". */
   label: string;
+  /** What the row and toast say before the label (default "Answered"; a bulk resolve says "Resolved", VM-1055). */
+  verb?: string;
+  /** The undo window this answer is held for (default `UNDO_MS`; bulk actions 10 s, VM-1055). */
+  windowMs?: number;
   /** The task key of the card, for the toast ("SH-214 · Undo within 5 s"). */
   where: string | null;
   state: 'waiting' | 'sending' | 'sent' | 'failed';

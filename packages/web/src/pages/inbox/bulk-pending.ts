@@ -1,0 +1,295 @@
+/**
+ * Held bulk actions (task VM-1055, design VM-928 artboard 10 and README "Undo"): after the confirmation the selected
+ * cards show as answered with Undo, but `POST /inbox/bulk` goes out only after the bulk undo window (10 s). Undo sends
+ * nothing (the whole batch from the toast, one card from its row). Leaving the page sends what is held at once
+ * (`keepalive` on page hide, a plain request when the inbox unmounts) — like single answers (`pending.ts`).
+ */
+import { useQueryClient } from '@tanstack/react-query';
+import { bulkStep, INBOX_BULK_LABELS, type InboxBulkAction, type InboxBulkResult, type InboxItem } from '@vibem/shared';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { answerLabel, cardControls } from './answers.js';
+import type { HeldAnswer } from './pending.js';
+
+/** The bulk undo window (design VM-928: 5 s for one answer, 10 s for bulk). */
+export const BULK_UNDO_MS = 10_000;
+
+export interface BulkRequest {
+  action: InboxBulkAction;
+  ids: string[];
+  reason?: string;
+}
+
+export interface HeldBulk extends BulkRequest {
+  /**
+   * Per item the action applies to, what it gets ("Answered" "A · Vault secret per environment", "Resolved" ""): the
+   * answered rows. `ids` also has the selected items it skips (the result names them).
+   */
+  labels: Readonly<Record<string, BulkItemLabel>>;
+  state: 'waiting' | 'sending' | 'failed';
+  error?: string;
+  /** When the undo window ends (ms). */
+  until: number;
+  /** Which batch (a newer one may be held while this one is still being sent). */
+  seq: number;
+}
+
+export interface BulkItemLabel {
+  verb: string;
+  label: string;
+}
+
+/** What a bulk action does to one card, for its answered row: the option it picks, else what the action does. */
+export function bulkItemLabel(item: InboxItem, action: InboxBulkAction, reason?: string | null): BulkItemLabel {
+  const step = bulkStep(item, action, reason);
+  if (step.outcome === 'apply' && step.option) {
+    return { verb: 'Answered', label: answerLabel(cardControls(item), step.option) };
+  }
+  return { verb: BULK_VERB[action], label: '' };
+}
+
+const BULK_VERB: Record<InboxBulkAction, string> = {
+  acknowledge: 'Acknowledged',
+  accept_recommended: 'Accepted',
+  resolve: 'Resolved',
+  discuss: 'Sent to the controller',
+};
+
+export type Send = (b: BulkRequest) => Promise<InboxBulkResult>;
+
+const sendBulk: Send = (b) =>
+  api.ops.bulkInboxItems({
+    body: { action: b.action, ids: b.ids, ...(b.reason ? { reason: b.reason } : {}) },
+  }) as Promise<InboxBulkResult>;
+
+/** Last resort on page hide: a request that outlives the page (cookies go along, same origin). */
+function beacon(b: HeldBulk): void {
+  try {
+    void fetch('/api/v1/inbox/bulk', {
+      method: 'POST',
+      keepalive: true,
+      credentials: 'same-origin',
+      headers: { 'content-type': 'application/json', 'idempotency-key': `held-bulk-${b.until}-${b.seq}` },
+      body: JSON.stringify({ action: b.action, ids: b.ids, ...(b.reason ? { reason: b.reason } : {}) }),
+    }).catch(() => undefined);
+  } catch {
+    // Nothing more to do while the page goes away.
+  }
+}
+
+export interface HeldBulkActions {
+  held: HeldBulk | null;
+  /** Holds a confirmed bulk action; one still waiting is sent at once first. */
+  hold: (b: BulkRequest & { labels: Record<string, BulkItemLabel> }) => void;
+  /** Drops the whole batch: nothing is sent. */
+  undo: () => void;
+  /** Takes one card out of the batch (the batch goes on without it; the last one out drops it). */
+  undoItem: (id: string) => void;
+  /** Sends a failed batch again. */
+  retry: () => void;
+  dismiss: () => void;
+  /** The answered row of a held card, shaped like a held single answer. */
+  rowOf: (id: string) => HeldAnswer | null;
+  /** The toast of the batch (null when nothing waits or failed). */
+  toast: HeldAnswer | null;
+}
+
+export interface BulkHolderOptions {
+  send: Send;
+  /** A request that outlives the page (page hide). */
+  beacon?: (b: HeldBulk) => void;
+  windowMs?: number;
+  now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (t: unknown) => void;
+  /** Every change of the held batch. */
+  onChange: (b: HeldBulk | null) => void;
+  /** A sent batch's result (after the lists were refreshed). */
+  onResult: (r: InboxBulkResult) => void;
+  /** After a send: refresh what it changed. */
+  refresh?: () => Promise<unknown>;
+}
+
+/**
+ * The held batch without React (VM-1055): hold → waiting for the window → sending → gone (result) or failed (Retry);
+ * Undo before the send drops it; page hide sends it with a keepalive request, unmount with a plain one.
+ */
+export class BulkHolder {
+  held: HeldBulk | null = null;
+  private timer: unknown = null;
+  private seq = 0;
+  private readonly windowMs: number;
+  private readonly now: () => number;
+
+  constructor(private readonly opts: BulkHolderOptions) {
+    this.windowMs = opts.windowMs ?? BULK_UNDO_MS;
+    this.now = opts.now ?? Date.now;
+  }
+
+  private set(next: HeldBulk | null): void {
+    this.held = next;
+    this.opts.onChange(next);
+  }
+
+  private clear(): void {
+    if (this.timer !== null)
+      (this.opts.clearTimer ?? ((t) => clearTimeout(t as ReturnType<typeof setTimeout>)))(this.timer);
+    this.timer = null;
+  }
+
+  private arm(ms: number): void {
+    this.clear();
+    this.timer = (this.opts.setTimer ?? setTimeout)(() => {
+      this.timer = null;
+      if (this.held?.state === 'waiting') this.fire(this.held);
+    }, ms);
+  }
+
+  private fire(b: HeldBulk): void {
+    this.clear();
+    const sending: HeldBulk = { ...b, state: 'sending' };
+    this.set(sending);
+    this.opts.send(b).then(
+      async (r) => {
+        await this.opts.refresh?.();
+        // Another batch may have been held meanwhile: only this one ends.
+        if (this.held?.seq === b.seq) this.set(null);
+        this.opts.onResult(r);
+      },
+      (e: unknown) => {
+        if (this.held?.seq === b.seq) this.set({ ...b, state: 'failed', error: errorMessage(e) });
+      },
+    );
+  }
+
+  hold(b: BulkRequest & { labels: Record<string, BulkItemLabel> }): void {
+    if (this.held?.state === 'waiting') this.fire(this.held);
+    this.set({ ...b, state: 'waiting', until: this.now() + this.windowMs, seq: ++this.seq });
+    this.arm(this.windowMs);
+  }
+
+  undo(): void {
+    if (!this.held || this.held.state === 'sending') return;
+    this.clear();
+    this.set(null);
+  }
+
+  undoItem(id: string): void {
+    const cur = this.held;
+    if (!cur || cur.state === 'sending' || !(id in cur.labels)) return;
+    const { [id]: _gone, ...labels } = cur.labels;
+    // Nothing left the action applies to (the rest would be skipped anyway): nothing to send.
+    if (!Object.keys(labels).length) {
+      this.undo();
+      return;
+    }
+    // The window keeps its end; the timer reads the batch when it fires.
+    this.set({ ...cur, ids: cur.ids.filter((x) => x !== id), labels });
+  }
+
+  retry(): void {
+    if (this.held?.state === 'failed') this.fire(this.held);
+  }
+
+  dismiss(): void {
+    if (this.held?.state === 'failed') this.set(null);
+  }
+
+  /** The page goes away: a waiting batch goes out with a request that outlives it. */
+  pageHide(): void {
+    const b = this.held;
+    if (b?.state !== 'waiting') return;
+    this.clear();
+    (this.opts.beacon ?? beacon)(b);
+    this.held = { ...b, state: 'sending' };
+  }
+
+  /** The inbox unmounts: a waiting batch goes out now (no state updates any more). */
+  unmount(): void {
+    const b = this.held;
+    this.clear();
+    if (b?.state !== 'waiting') return;
+    this.held = { ...b, state: 'sending' };
+    void this.opts.send(b).then(
+      () => void this.opts.refresh?.(),
+      () => undefined,
+    );
+  }
+}
+
+export function useHeldBulk(
+  onResult: (r: InboxBulkResult) => void,
+  send: Send = sendBulk,
+  windowMs = BULK_UNDO_MS,
+): HeldBulkActions {
+  const qc = useQueryClient();
+  const [held, setHeld] = useState<HeldBulk | null>(null);
+  const result = useRef(onResult);
+  result.current = onResult;
+  const mounted = useRef(true);
+  const [holder] = useState(
+    () =>
+      new BulkHolder({
+        send,
+        windowMs,
+        onChange: (b) => {
+          if (mounted.current) setHeld(b);
+        },
+        onResult: (r) => result.current(r),
+        refresh: () =>
+          Promise.all([qc.invalidateQueries({ queryKey: ['inbox'] }), qc.invalidateQueries({ queryKey: ['tasks'] })]),
+      }),
+  );
+  // Leaving: the page goes away (tab closed, reload) → keepalive request; the inbox unmounts → plain request.
+  useEffect(() => {
+    mounted.current = true;
+    const hide = () => holder.pageHide();
+    window.addEventListener('pagehide', hide);
+    return () => {
+      window.removeEventListener('pagehide', hide);
+      mounted.current = false;
+      holder.unmount();
+    };
+  }, [holder]);
+
+  const rowOf = (id: string): HeldAnswer | null => {
+    const l = held?.labels[id];
+    if (!held || !l) return null;
+    return {
+      id,
+      option: null,
+      verb: l.verb,
+      label: l.label,
+      where: null,
+      state: held.state,
+      until: held.until,
+      windowMs,
+      ...(held.error ? { error: held.error } : {}),
+    };
+  };
+  const n = held ? Object.keys(held.labels).length : 0;
+  const toast: HeldAnswer | null =
+    held && held.state !== 'sending'
+      ? {
+          id: 'bulk',
+          option: null,
+          verb: `${INBOX_BULK_LABELS[held.action]}:`,
+          label: `${n} ${n === 1 ? 'item' : 'items'}`,
+          where: null,
+          state: held.state,
+          until: held.until,
+          windowMs,
+          ...(held.error ? { error: held.error } : {}),
+        }
+      : null;
+  return {
+    held,
+    hold: useCallback((b) => holder.hold(b), [holder]),
+    undo: useCallback(() => holder.undo(), [holder]),
+    undoItem: useCallback((id: string) => holder.undoItem(id), [holder]),
+    retry: useCallback(() => holder.retry(), [holder]),
+    dismiss: useCallback(() => holder.dismiss(), [holder]),
+    rowOf,
+    toast,
+  };
+}

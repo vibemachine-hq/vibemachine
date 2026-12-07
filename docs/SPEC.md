@@ -788,8 +788,11 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   task groups and project heads (a head selects its visible cards), and a **Select ▾** menu (all visible, all FYI,
   with a recommended option, stale, one type). The bar names the selection per type and offers *Accept recommended ·
   n*, *Acknowledge · n*, *Resolve…* and *Discuss together*, each with the count it applies to. A confirmation lists
-  per type what happens (the options it picks) and what is skipped and why before `POST /inbox/bulk` applies it; the
-  result says how many were applied, skipped and failed (Retry for failures). *Acknowledge* takes agent decisions
+  per type what happens (the options it picks) and what is skipped and why. After it the cards show as answered with
+  Undo and a toast offers Undo for the whole batch; `POST /inbox/bulk` goes out only after the **10 s** undo window
+  (VM-1055; single answers wait 5 s). Undo sends nothing, a card's own Undo takes it out of the batch, and leaving the
+  page sends what is held at once (a keepalive request on page hide). The result says how many were applied, skipped
+  and failed (Retry for failures). *Acknowledge* takes agent decisions
   (OK), health (Got it), digests and updates; *Accept recommended* answers questions, decisions and agent decisions
   with the recommended option, else the default; *Resolve…* asks for one reason (needed for gated approvals and owner
   checks); *Discuss together* sends the items of each project to its controller in one message. **Gated approvals and

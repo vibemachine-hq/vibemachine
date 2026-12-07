@@ -6,6 +6,7 @@
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
+  bulkStep,
   bulkSummary,
   INBOX_BULK_LABELS,
   isProtected,
@@ -21,6 +22,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { toneVar } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { actionCounts, checkState, resultText, selectChoices, selectionText, type SelectItem } from './bulk.js';
+import { bulkItemLabel, type BulkItemLabel, type HeldBulkActions } from './bulk-pending.js';
 
 /** A selection checkbox (20 px; the label names what it selects). `mixed` for a head with some cards selected. */
 export function SelectBox({
@@ -149,16 +151,24 @@ export function BulkBar({
   selection,
   typeLabel,
   onClose,
+  bulk,
+  result,
+  setResult,
 }: {
   /** The open cards on screen, in order. */
   visible: readonly InboxItem[];
   selection: Selection;
   typeLabel: (t: InboxType) => string;
   onClose: () => void;
+  /** The held batch (VM-1055): a confirmed action waits the bulk undo window before it is sent. */
+  bulk: Pick<HeldBulkActions, 'hold' | 'held'>;
+  /** The last sent batch's per-item result (kept by the inbox: it arrives after the undo window). */
+  result: InboxBulkResult | null;
+  setResult: (r: InboxBulkResult | null) => void;
 }) {
   const [menu, setMenu] = useState(false);
   const [confirm, setConfirm] = useState<InboxBulkAction | null>(null);
-  const [result, setResult] = useState<InboxBulkResult | null>(null);
+  // Retry of failed items goes out at once (they were already confirmed and held once).
   const apply = useBulkApply();
   const items = visible.filter((i) => selection.selected.has(i.id));
   const counts = actionCounts(items);
@@ -177,6 +187,17 @@ export function BulkBar({
       document.removeEventListener('keydown', esc);
     };
   }, [menu]);
+
+  /** Confirmed: the cards show as answered with Undo; the call goes out after the bulk undo window (VM-1055). */
+  const holdBulk = (action: InboxBulkAction, picked: readonly InboxItem[], reason?: string) => {
+    const labels: Record<string, BulkItemLabel> = {};
+    for (const i of picked)
+      if (bulkStep(i, action, reason).outcome === 'apply') labels[i.id] = bulkItemLabel(i, action, reason);
+    bulk.hold({ action, ids: picked.map((i) => i.id), ...(reason ? { reason } : {}), labels });
+    setConfirm(null);
+    setResult(null);
+    selection.only([]);
+  };
 
   const run = (action: InboxBulkAction, ids: string[], reason?: string) =>
     apply.mutate(
@@ -261,7 +282,7 @@ export function BulkBar({
             <Button
               key={a.action}
               kind={a.kind}
-              disabled={counts[a.action] === 0 || apply.isPending}
+              disabled={counts[a.action] === 0 || apply.isPending || bulk.held?.state === 'sending'}
               onClick={() => {
                 setResult(null);
                 apply.reset();
@@ -308,13 +329,7 @@ export function BulkBar({
           busy={apply.isPending}
           error={apply.isError ? errorMessage(apply.error) : null}
           onCancel={() => setConfirm(null)}
-          onApply={(reason) =>
-            run(
-              confirm,
-              items.map((i) => i.id),
-              reason,
-            )
-          }
+          onApply={(reason) => holdBulk(confirm, items, reason)}
         />
       ) : null}
     </div>

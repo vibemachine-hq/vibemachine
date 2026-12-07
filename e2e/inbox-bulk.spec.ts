@@ -40,6 +40,8 @@ const get = async (page: Page, id: string) =>
 test('inbox: select all agent decisions of a project and acknowledge them in one action (VM-933)', async ({
   page,
 }, info) => {
+  // Two 10 s undo windows (VM-1055) and one that is undone: a budget of its own.
+  test.setTimeout(90_000);
   const problems: string[] = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
   page.on('response', (r) => {
@@ -86,9 +88,32 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   await expect(dialog.getByTestId('bulk-summary')).toContainText('Agent decisions');
   await expect(dialog.getByTestId('bulk-summary')).toContainText('answered with OK');
   await shot(page, info, 'inbox-bulk-confirm');
+  // Held for 10 s (VM-1055): the cards show as answered with Undo; Undo sends nothing and brings them back.
+  const answered = page.getByTestId('inbox-card-answered');
+  const toast = page.getByTestId('undo-toast');
   await dialog.getByRole('button', { name: `Acknowledge · ${all.items.length}` }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(bar.getByTestId('bulk-result')).toHaveText(`Acknowledge: ${all.items.length} applied`);
+  await expect(answered).toHaveCount(all.items.length);
+  await expect(answered.first()).toContainText('Answered OK');
+  await expect(toast).toContainText(`Acknowledge: ${all.items.length} items`);
+  await expect(toast).toContainText('Undo within 10 s');
+  await shot(page, info, 'inbox-bulk-held');
+  await toast.getByRole('button', { name: 'Undo' }).click();
+  await expect(answered).toHaveCount(0);
+  await expect(toast).toHaveCount(0);
+  // Past the window: nothing was sent.
+  await page.waitForTimeout(11_000);
+  for (const i of mine) expect((await get(page, i.id)).status).toBe('open');
+  // Again, and this time it goes out when the window ends.
+  await bar.getByRole('button', { name: 'Select', exact: true }).click();
+  await page.getByRole('menuitem', { name: /^Agent decisions/ }).click();
+  await bar.getByRole('button', { name: /^Acknowledge · / }).click();
+  await dialog.getByRole('button', { name: `Acknowledge · ${all.items.length}` }).click();
+  await expect(answered).toHaveCount(all.items.length);
+  expect((await get(page, mine[0]!.id)).status).toBe('open');
+  await expect(bar.getByTestId('bulk-result')).toHaveText(`Acknowledge: ${all.items.length} applied`, {
+    timeout: 20_000,
+  });
   for (const i of mine) {
     await expect.poll(async () => (await get(page, i.id)).answer?.option).toBe('ok');
   }
@@ -104,8 +129,12 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   await dialog.getByRole('textbox').fill('Not shipping the replay store this quarter');
   await expect(dialog).toContainText('Apply “Resolve” to 1 of 1 item?');
   await dialog.getByRole('button', { name: 'Resolve · 1' }).click();
-  await expect.poll(async () => (await get(page, gate.id)).status).toBe('resolved');
+  await expect(answered).toContainText('Resolved');
   await page.getByRole('button', { name: 'Leave selection' }).click();
   await expect(bar).toHaveCount(0);
+  // Leaving the page inside the undo window sends what is held (VM-1055).
+  expect((await get(page, gate.id)).status).toBe('open');
+  await page.goto(`${base()}/projects/shop/board`);
+  await expect.poll(async () => (await get(page, gate.id)).status, { timeout: 5_000 }).toBe('resolved');
   expect(problems).toEqual([]);
 });
