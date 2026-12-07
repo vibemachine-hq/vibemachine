@@ -505,6 +505,17 @@ describe('NodeRunDispatcher', () => {
     expect(sent[1]!.run.mcp_installs).toBeUndefined();
   });
 
+  it('dev runs get the e2e guard in their session env unless the owner allows e2e (VM-1031)', () => {
+    const env = (r: Run) => dispatcher.sessionEnv({ id: r.id, project_id: project.id, node_id: nodeId });
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    expect(env(mkRun({ mode: 'test' } as never)).VIBEM_E2E_GUARD).toBeUndefined();
+    expect(env(mkRun({ mode: 'merge' } as never)).VIBEM_E2E_GUARD).toBeUndefined();
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { prompt_builder: { dev: { allow_e2e: true } } },
+    } as never);
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBeUndefined();
+  });
+
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {
     const run = mkRun({ status: 'starting' } as never);
     dispatcher.onStatus('other-node', {

@@ -13,6 +13,8 @@ export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
+/** `prompt_builder.dev.verification` (task VM-1031). */
+export const DEV_VERIFICATION = ['targeted', 'full'] as const;
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
@@ -626,7 +628,14 @@ function build() {
       dev: obj({
         /** Run the tests covering the change before each commit. */
         targeted_tests: z.boolean(),
-        /** The project's full quality gate before finishing. */
+        /**
+         * What a dev run verifies (task VM-1031, owner 2026-12-06): `targeted` = typecheck, the tests of the touched files
+         * and packages, lint of the changed files; `full` = also the full unit suite once before finishing. Never e2e.
+         */
+        verification: z.enum(DEV_VERIFICATION),
+        /** e2e/Playwright in dev runs (VM-1031): off by default, the run container refuses it; test runs run e2e. */
+        allow_e2e: z.boolean(),
+        /** The project's full quality gate before finishing (`never` by default since VM-1031: test runs run it). */
         full_gate: z.enum(['always', 'if_code_changed', 'never']),
         /** Real-browser checks of changed pages. */
         ui_checks: z.enum(['changed_pages', 'off']),
@@ -1419,7 +1428,9 @@ export const DEFAULT_CONFIG: Config = {
     extra: null,
     dev: {
       targeted_tests: true,
-      full_gate: 'always',
+      verification: 'targeted',
+      allow_e2e: false,
+      full_gate: 'never',
       ui_checks: 'changed_pages',
       max_tasks: 10,
       subagents: null,

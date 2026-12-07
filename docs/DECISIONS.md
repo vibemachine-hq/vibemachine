@@ -3711,3 +3711,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controller reports with `vibem diagnosis done`, and the owner gets one notice line per cause. The controller still
   does the action itself (retry, file a bug, reopen, an owner action for a config fix); the platform only records it.
   Jobs that fail repeatedly (mentioned in the request) are not covered yet: follow-up task.
+- **2026-12-07 — Dev runs verify only what they changed; the container refuses e2e (task VM-1031).** This makes the
+  owner's 2026-12-06 decision a product default (it had been a hand-written `dev.extra` paragraph in one project) and
+  enforces it outside the prompt. The new dev step 3: typecheck, targeted tests and lint, one test command at a time;
+  no gate and no e2e; the handoff names the e2e specs. `prompt_builder.dev.full_gate` now defaults to `never`, which
+  changes the effective prompt of every project that kept the default. `prompt_builder.dev.verification
+  targeted|full` and `allow_e2e` are new. The enforcement is a Node `--require` guard that the run image's entrypoint
+  preloads when the master sets `VIBEM_E2E_GUARD=1` for dev runs. We chose it over a `playwright` shim on PATH because
+  `pnpm e2e` and `npx` resolve `node_modules/.bin` first. Matching the CLI's script path catches every entry point
+  and costs nothing in other Node processes. Cypress is covered the same way. Host-runtime runs have no entrypoint and
+  keep the prompt rule only. Test runs list the specs the dev handoffs name, taken from the whole handoff (the queue
+  view clips it).

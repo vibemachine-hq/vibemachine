@@ -102,7 +102,9 @@ describe('harness prompts (task 44)', () => {
       expect(p, mode).not.toMatch(/PROGRESS\.md|Task Master/);
     }
     expect(HARNESS_DEFAULTS.dev).toMatch(/tests covering your\s+change/);
-    expect(HARNESS_DEFAULTS.dev).toMatch(/full quality gate once before you finish/);
+    // VM-1031 (owner 2026-12-06): dev runs verify what they changed; the gate and e2e are the test runs' job.
+    expect(HARNESS_DEFAULTS.dev).toMatch(/The full quality gate and e2e\/Playwright\s+tests are the test runs' job/);
+    expect(HARNESS_DEFAULTS.dev).toMatch(/which e2e\s+specs the test run should cover/);
     expect(HARNESS_DEFAULTS.dev).toMatch(/Never verify your own tasks/);
     expect(HARNESS_DEFAULTS.test).toMatch(/full test suites/);
     for (const mode of ['dev', 'test'] as const) {
@@ -203,7 +205,7 @@ describe('harness prompts (task 44)', () => {
 
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
-    expect(tokens.dev).toBeLessThanOrEqual(1855); // VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
+    expect(tokens.dev).toBeLessThanOrEqual(1905); // VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
     expect(tokens.test).toBeLessThanOrEqual(1750); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.merge).toBeLessThanOrEqual(1460); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.controller).toBeLessThanOrEqual(1240); // VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts

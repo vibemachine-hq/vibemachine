@@ -60,10 +60,16 @@ describe('renderHarness (task 142)', () => {
       [
         'dev',
         { targeted_tests: false },
-        /Implement it with tests; its test strategy is its acceptance\. Run the project/,
+        /Implement it with tests; its test strategy is its acceptance\. Before each commit\s+typecheck\s+and\s+lint/,
       ],
-      ['dev', { full_gate: 'if_code_changed' }, /If you changed code, run the project's full quality gate/],
-      ['dev', { full_gate: 'never' }, /Do not run the full quality gate; test runs do\./],
+      ['dev', { full_gate: 'if_code_changed' }, /If you changed code, run the\s+project's\s+full\s+quality\s+gate/],
+      ['dev', { full_gate: 'always' }, /Run the project's full\s+quality\s+gate\s+once\s+before\s+you\s+finish/],
+      ['dev', { verification: 'full' }, /Run the full unit\s+suite\s+once\s+before\s+you\s+finish\./],
+      [
+        'dev',
+        { allow_e2e: true },
+        /Do\s+not\s+run\s+the\s+full\s+quality\s+gate;\s+test\s+runs\s+do\.\s+In\s+the\s+handoff\s+list\s+what\s+you\s+ran\./,
+      ],
       ['dev', { max_tasks: 2 }, /has nothing for you or after 2 tasks in this run\s+— not earlier\./],
       ['dev', { max_tasks: null }, /Finish only when `vibem next` has nothing for you\./],
       ['test', { max_tasks: 3 }, /up to 3 in this run/],
@@ -100,13 +106,21 @@ describe('renderHarness (task 142)', () => {
 
   it('blocks name the options that shaped them; an edited mode prompt keeps the added blocks', () => {
     const r = renderHarness('dev', {
-      options: opts('dev', { full_gate: 'never', forbid: ['sudo'] }),
+      options: opts('dev', { full_gate: 'always', forbid: ['sudo'] }),
       extra: { global: 'Global rule.', project: 'Project rule.' },
     });
     expect(r.blocks.map((b) => [b.id, b.options])).toEqual([
       ['title', []],
       ['protocol', []],
-      ['dev.steps', ['prompt_builder.dev.targeted_tests', 'prompt_builder.dev.full_gate']],
+      [
+        'dev.steps',
+        [
+          'prompt_builder.dev.targeted_tests',
+          'prompt_builder.dev.verification',
+          'prompt_builder.dev.allow_e2e',
+          'prompt_builder.dev.full_gate',
+        ],
+      ],
       ['ui_checks', []],
       ['forbid', ['prompt_builder.dev.forbid']],
       ['extra.global', ['prompt_builder.extra']],
@@ -134,7 +148,7 @@ describe('effectiveHarness (task 142)', () => {
       base: null,
       project_id: project.id,
     });
-    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { full_gate: 'never' } } } as never);
+    mdb.repos.config.put({ prompt_builder: { extra: 'Global rule.', dev: { full_gate: 'always' } } } as never);
     const p = mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { extra: 'Project rule.', dev: { max_tasks: 1 } } },
     } as never)!;
@@ -150,6 +164,8 @@ describe('effectiveHarness (task 142)', () => {
     ]);
     expect(h.blocks.find((b) => b.id === 'dev.steps')?.sources).toEqual([
       { path: 'prompt_builder.dev.targeted_tests', source: 'default' },
+      { path: 'prompt_builder.dev.verification', source: 'default' },
+      { path: 'prompt_builder.dev.allow_e2e', source: 'default' },
       { path: 'prompt_builder.dev.full_gate', source: 'global' },
       { path: 'prompt_builder.dev.max_tasks', source: 'project' },
     ]);
@@ -258,7 +274,7 @@ describe('effectiveHarness (task 142)', () => {
     const saved = effectiveHarness(mdb.repos, project, 'dev');
     expect(`${saved.blocks.map((b) => b.text).join('\n\n')}\n`).toBe(saved.text);
     const draft = effectiveHarness(mdb.repos, project, 'dev', {
-      prompt_builder: { extra: 'Draft rule.', dev: { full_gate: 'never' } },
+      prompt_builder: { extra: 'Draft rule.', dev: { full_gate: 'always' } },
     });
     expect(draft.text).toContain('Global rule.');
     expect(draft.text).toContain('Draft rule.');

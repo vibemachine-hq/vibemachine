@@ -200,6 +200,22 @@ function mergeLine(t: Task): string {
   return lines.join('\n');
 }
 
+/** A Playwright or Cypress spec file named in a handoff (`e2e/inbox.spec.ts`, `checkout.cy.ts`). */
+const SPEC_FILE = /(?<![\w./-])(?:[\w.-]+\/)*[\w-]+(?:\.[\w-]+)*\.(?:spec|cy)\.[cm]?[jt]sx?(?![\w])/g;
+
+/** e2e specs named in the tasks' handoffs (task VM-1031), each with the tasks naming it, in order of first mention. */
+export function handoffSpecs(tasks: readonly Pick<Task, 'key' | 'handoff'>[]): [string, string[]][] {
+  const specs = new Map<string, string[]>();
+  for (const t of tasks) {
+    for (const m of (t.handoff ?? '').matchAll(SPEC_FILE)) {
+      const keys = specs.get(m[0]) ?? [];
+      if (!keys.includes(t.key)) keys.push(t.key);
+      specs.set(m[0], keys);
+    }
+  }
+  return [...specs].slice(0, 40);
+}
+
 /** Most characters of a queued task's handoff and of each owner answer in the queue (task VM-140). */
 const QUEUE_HANDOFF_CHARS = 800;
 const QUEUE_ANSWER_CHARS = 300;
@@ -416,6 +432,18 @@ export function assembleContext(input: ContextInput): AssembledContext {
       `## Also in review — verify these in this run too (${input.queue.length}, oldest first)`,
       input.queue.map((t) => ({ id: t.key, line: queueLine(t, input.queueAnswers?.get(t.id)) })),
     );
+  }
+  if (input.run.mode === 'test') {
+    // Dev runs leave e2e to test runs (task VM-1031) and name the specs their change needs in the handoff: listed from
+    // the whole handoffs (the queue above clips them).
+    const specs = handoffSpecs([...(input.task ? [input.task] : []), ...(input.queue ?? [])]);
+    if (specs.length) {
+      group(
+        'queue',
+        '## e2e specs the dev handoffs name — run them besides the full suites',
+        specs.map(([spec, keys]) => ({ id: spec, line: `- ${spec} — ${keys.join(', ')}` })),
+      );
+    }
   }
   group(
     'answers',

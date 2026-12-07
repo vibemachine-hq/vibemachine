@@ -145,6 +145,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '5c50909b85abe1c24a36f58a8cf097e5cafa9e31dc5d8606132f9ecc3023ad7b', // task VM-882/VM-885 (notices; release and the wider duplicate cancel)
     '6a66f20bd920ec7200fe6c146db2711d788460bcd92030af507258a33fede20b', // task VM-887 (deferred follow-ups)
     '2f85b70c0c1236d92adcf916b2bdcbea99757987afb19758eb028d06021a1538', // task VM-888 (controller requests carry a cause)
+    'ebd4ed2e4f40a4803529e1aeee97bc06af2c2e559e22f68de22124948066c5b7', // task VM-1031 (verify only what changed; no gate, no e2e)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',

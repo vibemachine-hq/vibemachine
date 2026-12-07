@@ -138,8 +138,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine rm <id>`
   (removed at run end anyway). Use it for install/join checks (a fresh machine joining the master, VM-270);
   `probe-it.sh` and `compose-smoke.sh` may later run through one.
-- Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file), full gate once at the end of
-  a session.
+- Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file). Dev runs never run e2e, the
+  full suite or the gate (VM-1031: their container refuses `playwright test`); test runs do, including the e2e specs
+  the dev handoffs name.
 
 ## Development rules
 - TypeScript strict, ESM, `NodeNext` modules (relative imports end in `.js`). Packages export a `@vibem/source`

@@ -17,6 +17,7 @@ import {
   NOTIFICATION_CHANNELS,
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
+  DEV_VERIFICATION,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
@@ -487,11 +488,28 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'leaves more breakage for test runs to find.',
       control: sw,
     },
+    'prompt_builder.dev.verification': {
+      label: 'What dev runs verify',
+      description:
+        'targeted = typecheck, the tests of the files and packages the run touched and lint of the changed files, ' +
+        'one test command at a time; full = also the full unit suite once before finishing. Dev runs never run ' +
+        'e2e tests: test runs do, including the specs the dev handoffs name.',
+      control: sel(DEV_VERIFICATION),
+      related: ['prompt_builder.dev.allow_e2e', 'prompt_builder.dev.full_gate'],
+    },
+    'prompt_builder.dev.allow_e2e': {
+      label: 'Allow e2e tests in dev runs',
+      description:
+        'Off: a dev run container refuses playwright test and cypress run with a message (e2e is the test runs’ ' +
+        'job, and several dev runs running it at once starve a small node). On: dev runs may run them.',
+      control: sw,
+      risk: 'careful',
+    },
     'prompt_builder.dev.full_gate': {
       label: 'Full quality gate in dev runs',
       description:
         'When a dev run runs the project’s full quality gate before finishing: always, if_code_changed (skipped ' +
-        'for docs-only work) or never (left to test runs).',
+        'for docs-only work) or never (default: left to test runs).',
       control: sel(['always', 'if_code_changed', 'never']),
     },
     'prompt_builder.dev.ui_checks': {
