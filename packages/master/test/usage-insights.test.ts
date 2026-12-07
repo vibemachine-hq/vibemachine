@@ -1,7 +1,7 @@
 // Usage insights (task VM-1007): per-run usage grouped by project/mode/lane/milestone/task/account/model, work and
 // controller/chat sessions apart, and the efficiency figures (wasted spend, cost per finished task, cache savings,
 // throughput) on a fixed fixture.
-import type { UsageBreakdown, UsageEfficiency } from '@vibem/shared';
+import type { AccountUsageReport, UsageBreakdown, UsageEfficiency } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -283,5 +283,21 @@ describe('run_usage backfill (VM-1007)', () => {
         unpriced: 0,
       },
     ]);
+  });
+});
+
+describe('GET /usage/accounts (VM-1008)', () => {
+  it('reports every account with its windows and the history of the range', async () => {
+    const a = db.repos.accounts.create({ provider: 'claude', name: 'cl-a', kind: 'subscription' });
+    db.repos.accountSamples.add(a.id, '2026-11-25T11:00:00.000Z', { five_hour: 0.4, weekly: 0.2, limited_min: 5 });
+    const r = await get<AccountUsageReport>('/usage/accounts?range=24h');
+    expect(r).toMatchObject({ range: '24h', step_s: 900 });
+    expect(r.accounts).toHaveLength(1);
+    expect(r.accounts[0]).toMatchObject({ name: 'cl-a', limited_min: 5 });
+    expect(r.accounts[0]!.windows.map((w) => w.key)).toEqual(['five_hour', 'weekly']);
+    expect(r.accounts[0]!.history).toEqual([
+      { at: '2026-11-25T11:00:00.000Z', five_hour: 0.4, weekly: 0.2, limited_min: 5 },
+    ]);
+    expect((await get<AccountUsageReport>('/usage/accounts')).range).toBe('7d');
   });
 });

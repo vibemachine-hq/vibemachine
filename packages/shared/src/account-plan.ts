@@ -95,3 +95,51 @@ export function planLabel(plan: string): string {
     .map((p) => p.charAt(0).toUpperCase() + p.slice(1))
     .join(' ');
 }
+
+/**
+ * The current use (0–1) of one of the account's windows (VM-1008): the provider's report while its window has not
+ * reset; 0 once the reported reset has passed (a fresh window began); null when the provider never reported it.
+ */
+export function windowUtilization(
+  limits: ProviderLimits | null | undefined,
+  key: UsageWindowKey,
+  now: number,
+): number | null {
+  const w = providerWindowOf(limits, key);
+  if (!w) return null;
+  const reset = w.resets_at ? Date.parse(w.resets_at) : NaN;
+  if (Number.isFinite(reset) && reset <= now) return 0;
+  return Math.max(0, w.utilization);
+}
+
+/** Least time into a window before its pace says anything (VM-1008). */
+export const FORECAST_MIN_ELAPSED_MS = 10 * 60_000;
+
+export interface LimitForecast {
+  /** When the window is used up at the pace since it started; the current time when it already is. */
+  exhaust_at: string;
+  /** The window resets before that: the pace is fine. */
+  resets_first: boolean;
+}
+
+/**
+ * When one window runs out at the current pace (VM-1008): use so far / time since the window started, projected to
+ * 100 %. Null when the window, its start or its reset are unknown, nothing was used yet, or it started under
+ * {@link FORECAST_MIN_ELAPSED_MS} ago.
+ */
+export function limitForecast(
+  limits: ProviderLimits | null | undefined,
+  key: UsageWindowKey,
+  now: number,
+): LimitForecast | null {
+  const w = providerWindowOf(limits, key);
+  const start = providerWindowStart(limits, key, now);
+  if (!w?.resets_at || start === null) return null;
+  const reset = Date.parse(w.resets_at);
+  const u = w.utilization;
+  if (u >= 1 || w.status === 'rejected') return { exhaust_at: new Date(now).toISOString(), resets_first: false };
+  const elapsed = now - start;
+  if (u <= 0 || elapsed < FORECAST_MIN_ELAPSED_MS) return null;
+  const exhaust = now + ((1 - u) * elapsed) / u;
+  return { exhaust_at: new Date(Math.round(exhaust)).toISOString(), resets_first: exhaust >= reset };
+}

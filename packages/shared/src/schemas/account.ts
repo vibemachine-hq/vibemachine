@@ -106,6 +106,10 @@ export {
   PLAN_CAPACITY_RATIO,
   USAGE_WINDOWS,
   WINDOW_ALIGN_TOLERANCE_MS,
+  FORECAST_MIN_ELAPSED_MS,
+  limitForecast,
+  windowUtilization,
+  type LimitForecast,
   planLabel,
   planRatio,
   providerWindowOf,
@@ -331,3 +335,80 @@ export const SetupTokenFinish = named(
     }),
 );
 export type SetupTokenFinish = z.input<typeof SetupTokenFinish>;
+
+/** Ranges of the Usage page's account section (VM-1008). */
+export const ACCOUNT_USAGE_RANGES = ['24h', '7d', '30d'] as const;
+export type AccountUsageRange = (typeof ACCOUNT_USAGE_RANGES)[number];
+
+export const AccountUsageQuery = named(
+  'AccountUsageQuery',
+  z.object({ range: z.enum(ACCOUNT_USAGE_RANGES).default('7d') }),
+);
+export type AccountUsageQuery = z.input<typeof AccountUsageQuery>;
+
+/** One of an account's limit windows now (VM-1008). */
+export const AccountUsageWindow = named(
+  'AccountUsageWindow',
+  z.object({
+    key: z.enum(['five_hour', 'weekly']),
+    /** Provider-reported use 0–1 (0 after a reported reset passed); null = never reported. */
+    utilization: z.number().min(0).nullable(),
+    resets_at: Timestamp.nullable(),
+    status: z.string().nullable(),
+    /** VibeMachine's cost in the window (USD). */
+    used_usd: z.number().min(0),
+    /** Estimated cost one window holds (VM-969); null = not enough use yet. */
+    capacity_usd: z.number().min(0).nullable(),
+    /** When it runs out at the current pace; null = no pace yet. */
+    forecast: z.object({ exhaust_at: Timestamp, resets_first: z.boolean() }).nullable(),
+  }),
+);
+export type AccountUsageWindow = z.infer<typeof AccountUsageWindow>;
+
+/** One history bucket: the highest use of each window and the minutes limited. */
+export const AccountUsageSample = named(
+  'AccountUsageSample',
+  z.object({
+    at: Timestamp,
+    five_hour: z.number().min(0).nullable(),
+    weekly: z.number().min(0).nullable(),
+    limited_min: z.int().min(0),
+  }),
+);
+export type AccountUsageSample = z.infer<typeof AccountUsageSample>;
+
+export const AccountUsage = named(
+  'AccountUsage',
+  z.object({
+    id: Ulid,
+    name: z.string(),
+    provider: Provider,
+    kind: AccountKind,
+    color: AccountColor,
+    state: AccountState,
+    enabled: z.boolean(),
+    plan: AccountPlan.nullable(),
+    plan_source: z.enum(['provider', 'owner']).nullable(),
+    /** At its limit until then (stored or provider-reported), else null. */
+    limited_until: Timestamp.nullable(),
+    /** When the provider last reported its windows; null = never. */
+    limits_at: Timestamp.nullable(),
+    windows: z.array(AccountUsageWindow),
+    history: z.array(AccountUsageSample),
+    /** Minutes at the limit in the range. */
+    limited_min: z.int().min(0),
+  }),
+);
+export type AccountUsage = z.infer<typeof AccountUsage>;
+
+export const AccountUsageReport = named(
+  'AccountUsageReport',
+  z.object({
+    range: z.enum(ACCOUNT_USAGE_RANGES),
+    since: Timestamp,
+    /** History bucket length (s): 15 min for 24 h, 1 h for 7 d, 4 h for 30 d. */
+    step_s: z.int(),
+    accounts: z.array(AccountUsage),
+  }),
+);
+export type AccountUsageReport = z.infer<typeof AccountUsageReport>;

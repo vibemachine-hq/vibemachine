@@ -1,3 +1,4 @@
+import type { AccountHistory } from '../accounts/history.js';
 import {
   API_PREFIX,
   filtersOf,
@@ -321,8 +322,11 @@ export function registerUsageRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & { repos: Pick<Repositories, 'usageInsights'> },
   usage: UsageService,
+  accountHistory?: Pick<AccountHistory, 'report'>,
 ): void {
   registerRoute(api, routes.getUsage, deps, ({ query }) => usage.report(query));
+  // The Usage page's account section (task VM-1008).
+  if (accountHistory) registerRoute(api, routes.getAccountUsage, deps, ({ query }) => accountHistory.report(query));
   // Usage insights (task VM-1007).
   const insights = new UsageInsights({ repos: deps.repos, period: (q) => usage.period(q) });
   registerRoute(api, routes.getUsageBreakdown, deps, ({ query }) => insights.breakdown(query));

@@ -106,6 +106,7 @@ import { registerJobRoutes } from './api/jobs.js';
 import { registerWaitRoutes } from './api/wait.js';
 import { BackupService } from './backups/service.js';
 import { DbMaintenance } from './dbmaint/service.js';
+import { AccountHistory } from './accounts/history.js';
 import { DbHealthWatch } from './dbmaint/health.js';
 import { DbStatsService } from './dbmaint/stats.js';
 import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
@@ -1267,6 +1268,18 @@ export async function buildApp({
         onError: (err) => app.log.warn({ err }, 'database statistics sample failed'),
       })
     : undefined;
+  // Account limit history for the Usage page (task VM-1008): sampled with the master's own history.
+  const accountHistory = db
+    ? new AccountHistory({
+        repos: db.repos,
+        now,
+        onError: (err) => app.log.warn({ err }, 'account history sample failed'),
+      })
+    : undefined;
+  if (accountHistory && sampleMaster) {
+    app.addHook('onReady', async () => accountHistory.start());
+    app.addHook('onClose', async () => accountHistory.stop());
+  }
   if (dbStats && sampleMaster) {
     app.addHook('onReady', async () => dbStats.start());
     app.addHook('onClose', async () => dbStats.stop());
@@ -4994,7 +5007,7 @@ export async function buildApp({
             },
         );
       }
-      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService);
+      if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory);
       if (db && nodeService) {
         registerFileRoutes(api, { repos: db.repos }, nodeService, {
           ...(lsRemote ? { lsRemote } : {}),

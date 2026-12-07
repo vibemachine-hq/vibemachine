@@ -3508,6 +3508,14 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. The Accounts page's
   daily token chart (14 days) is stacked per account the same way: account colours (VM-348), a legend with the name
   and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split.
+  **Accounts** section (task VM-1008): per account its plan (VM-970), the provider-reported use of the 5 h and weekly
+  windows (Codex primary/secondary) with their resets, VibeMachine's cost in each and the estimated capacity of a
+  window (VM-969), and a forecast: at the pace since the window started (use / elapsed, projected to 100 %, from 10
+  minutes in) it runs out at <time>, or it resets first. A chart shows both windows' use over the range with the
+  periods the account was at its limit and the time limited. History: every 5 minutes the master samples each account
+  (the reported use, 0 after a reported reset passed, and whether it is limited) into 15-minute buckets
+  (`account_samples`: highest use, limited minutes; kept 30 days); `GET /usage/accounts?range=24h|7d|30d` rolls them up
+  to 15 min / 1 h / 4 h.
   **Usage insights** (task VM-1007): usage is also kept per run, model and hour (table `run_usage`, written with the
   minute buckets, backfilled from the runs' totals at their start hour). `GET /usage/breakdown` groups a period by
   project, mode, lane, milestone, task, account, model or run (a run on several tasks or milestones is split equally),

@@ -27,6 +27,8 @@ import {
   AccountPatch,
   AccountRefreshRequest,
   AccountRefreshResult,
+  AccountUsageQuery,
+  AccountUsageReport,
   SetupTokenFinish,
   SetupTokenPrompt,
   SetupTokenStart,
@@ -2987,6 +2989,17 @@ export const routes = defineRoutes({
     scopes: [O, C],
     query: UsageEfficiencyQuery,
     response: UsageEfficiency,
+  },
+
+  getAccountUsage: {
+    method: 'GET',
+    path: '/usage/accounts',
+    summary:
+      'Per account: 5 h and weekly use with resets, plan, capacity and a forecast of running out, and the history of use and limit time over 24 h / 7 d / 30 d (task VM-1008)',
+    tags: ['usage'],
+    scopes: [O, C],
+    query: AccountUsageQuery,
+    response: AccountUsageReport,
   },
 
   // ── Artifacts (SPEC §17.5) ──────────────────────────────────────────────

@@ -1254,6 +1254,25 @@ export const dbSamples = sqliteTable(
 );
 
 /**
+ * Account limit history (task VM-1008): every 15-minute bucket per account the highest provider-reported use of its
+ * 5 h and weekly windows (0–1; null = not known in that bucket) and the minutes it was at its limit. Filled by the
+ * account sampler every 5 minutes; kept 30 days (gc).
+ */
+export const accountSamples = sqliteTable(
+  'account_samples',
+  {
+    account_id: text('account_id').notNull(),
+    /** Bucket start, ISO. */
+    at: text('at').notNull(),
+    five_hour: real('five_hour'),
+    weekly: real('weekly'),
+    limited_min: integer('limited_min').notNull().default(0),
+    samples: integer('samples').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.account_id, t.at] }), index('account_samples_at').on(t.at)],
+);
+
+/**
  * The node agents' own logs (task VM-470): the last lines each node shipped (on hello and with heartbeats), redacted;
  * the service keeps at most 500 lines / 24 h per node. `(node_id, boot, seq)` is stored once; a deleted node drops
  * its lines.
