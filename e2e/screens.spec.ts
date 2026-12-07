@@ -16340,13 +16340,18 @@ test('card lists sort too: jobs by status (live first) in the table and the phon
       .filter((t) => t !== 'Project state');
   await bar.getByRole('button', { name: 'Title', exact: true }).click();
   await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
+  // The URL changes before the list re-renders: poll the order instead of reading it once.
+  await expect
+    .poll(async () => {
+      const t = await titles();
+      return t.length > 1 && t.join('\n') === [...t].sort((a, b) => a.localeCompare(b)).join('\n');
+    })
+    .toBe(true);
   const az = await titles();
-  expect(az.length).toBeGreaterThan(1);
-  expect(az).toEqual([...az].sort((a, b) => a.localeCompare(b)));
   await check(page, w, info, 'vm1129-memory-by-title');
   await bar.getByRole('button', { name: /^Title/ }).click();
   await expect(page).toHaveURL(/[?&]sort=-title(&|$)/);
-  expect(await titles()).toEqual([...az].reverse());
+  await expect.poll(titles).toEqual([...az].reverse());
   await bar.getByRole('button', { name: 'Created', exact: true }).click();
   await expect(page).not.toHaveURL(/sort=/);
 });
