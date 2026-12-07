@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
 import { formAnswerBody, initialForm, missingFields } from './FormRequestCard.js';
 import { previewDiff } from './OwnerActionRequestCard.js';
+import { diffFileOf, sideBySide } from './DiffRequestCard.js';
 import { initialPlan, invalidItems, planAnswerBody } from './PlanRequestCard.js';
 import { initialQuestions, missingQuestions, questionsAnswerBody } from './QuestionsRequestCard.js';
 
@@ -283,5 +284,57 @@ describe('plan window (VM-999)', () => {
     expect(html).toContain('edited title');
     expect(html).toContain('waiting for the session');
     expect(html).toContain('line-through');
+  });
+});
+
+describe('diff window (VM-1000)', () => {
+  const spec = {
+    title: 'Gates of shop',
+    target: 'config',
+    subject: 'gates of project shop',
+    format: 'yaml',
+    before: 'gates:\n  deploy: owner\n  push_public: owner\n',
+    after: 'gates:\n  deploy: owner\n',
+    risk: 'medium',
+    apply: { method: 'PATCH', path: '/projects/shop/config', body: { gates: { push_public: null } } },
+  };
+
+  it('shows the subject, the risk, who applies it, the diff and Apply/Reject', () => {
+    const html = render(req({ kind: 'diff', spec }));
+    expect(html).toContain('data-kind="diff"');
+    expect(html).toContain('gates of project shop');
+    expect(html).toContain('medium risk');
+    expect(html).toContain('Apply makes PATCH /api/v1/projects/shop/config with your rights');
+    expect(html).toContain('push_public: owner');
+    expect(html).toContain('aria-label="Diff view"');
+    expect(html).toContain('Reject…');
+    const plain = render(req({ kind: 'diff', spec: { ...spec, apply: undefined } }));
+    expect(plain).toContain('the session makes the change and reports the result here');
+  });
+
+  it('pairs removed and added lines side by side', () => {
+    const file = diffFileOf({ before: 'a\nb\nc', after: 'a\nB\nc\nd', subject: 'x' });
+    expect([file.add, file.del, file.status]).toEqual([2, 1, 'M']);
+    const rows = sideBySide(file.lines);
+    expect(rows.map((r) => [r.left?.s ?? null, r.right?.s ?? null])).toEqual([
+      ['a', 'a'],
+      ['b', 'B'],
+      ['c', 'c'],
+      [null, 'd'],
+    ]);
+  });
+
+  it('afterwards the outcome line, a failed call with its error', () => {
+    const html = render(
+      req({
+        kind: 'diff',
+        spec,
+        state: 'answered',
+        answer: { decision: 'failed', status: 409, error: { code: 'conflict', message: 'stale version' } },
+        summary: 'failed: PATCH /projects/shop/config → 409 conflict: stale version',
+      }),
+    );
+    expect(html).toContain('answered: failed');
+    expect(html).toContain('stale version');
   });
 });

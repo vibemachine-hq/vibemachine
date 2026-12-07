@@ -1839,6 +1839,147 @@ test('plan window (VM-999): untick and edit items, Apply selected; the per-item 
   await check(page, w, info, 'vm999-plan-answered', { keepLayout: true });
 });
 
+test('diff window (VM-1000): config, prompt, lane and pipeline changes as a diff, unified or side by side; Apply and Reject', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const changes = [
+    {
+      id: '01M96Z00000000000000000ED1',
+      spec: {
+        title: 'Remove push_public from the gates of shop',
+        target: 'config',
+        subject: 'gates of project shop',
+        format: 'yaml',
+        before: 'gates:\n  deploy: owner\n  push_public: owner\n',
+        after: 'gates:\n  deploy: owner\n',
+        what: 'Pushes to the mirror no longer wait for approval.',
+        risk: 'medium',
+        apply: { method: 'PATCH', path: '/projects/shop/config', body: { gates: { push_public: null } } },
+      },
+    },
+    {
+      id: '01M96Z00000000000000000ED2',
+      spec: {
+        title: 'Dev prompt: one test command at a time',
+        target: 'prompt',
+        subject: 'prompt dev (project shop)',
+        format: 'markdown',
+        before: '## Tests\n- Run the tests of the files you touched.\n',
+        after:
+          '## Tests\n- Run the tests of the files you touched, one command at a time.\n- Never in the background.\n',
+        risk: 'low',
+      },
+    },
+    {
+      id: '01M96Z00000000000000000ED3',
+      spec: {
+        title: 'Lane R order',
+        target: 'lane',
+        subject: 'lane R',
+        before: 'SHOP-1\nSHOP-2\nSHOP-3\n',
+        after: 'SHOP-2\nSHOP-1\nSHOP-3\n',
+        risk: 'low',
+      },
+    },
+    {
+      id: '01M96Z00000000000000000ED4',
+      spec: {
+        title: 'Pipeline deploy-web: add a smoke step',
+        target: 'pipeline',
+        subject: 'pipeline deploy-web',
+        format: 'yaml',
+        before: 'steps:\n  - name: build\n    run: pnpm build\n  - name: deploy\n    run: ./deploy.sh\n',
+        after:
+          'steps:\n  - name: build\n    run: pnpm build\n  - name: deploy\n    run: ./deploy.sh\n  - name: smoke\n    run: curl -fsS https://shop.example.com/health\n',
+        risk: 'low',
+      },
+    },
+  ];
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const requests = changes.map((c, i) => ({
+    id: c.id,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind: 'diff',
+    spec: c.spec,
+    state: 'pending',
+    answer: null as unknown,
+    summary: null as string | null,
+    resolved_by: null as string | null,
+    delivered_to: null as string | null,
+    created_by: `run:${chat.id}`,
+    // After the seeded chat's newest turn, in order (as in the VM-994 test above).
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+    resolved_at: null as string | null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  }));
+  const answers: { id: string; body: unknown }[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  await page.route('**/api/v1/chat-requests/*/answer', async (r) => {
+    const id = r.request().url().split('/chat-requests/')[1]!.split('/')[0]!;
+    const body = r.request().postDataJSON() as { answer: { decision: string; reason?: string } };
+    answers.push({ id, body });
+    const req = requests.find((x) => x.id === id)!;
+    const rejected = body.answer.decision === 'reject';
+    const owner = !!(req.spec as { apply?: unknown }).apply;
+    Object.assign(req, {
+      state: 'answered',
+      answer: rejected
+        ? { decision: 'rejected', reason: body.answer.reason }
+        : owner
+          ? { decision: 'applied', status: 200 }
+          : { decision: 'approved' },
+      summary: rejected
+        ? `rejected: ${body.answer.reason}`
+        : owner
+          ? 'applied: PATCH /projects/shop/config → 200'
+          : 'approved',
+      resolved_by: 'owner',
+      delivered_to: chat.id,
+      resolved_at: new Date().toISOString(),
+    });
+    await r.fulfill({ json: req });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const cards = page.locator('[data-testid="chat-request"][data-kind="diff"]');
+  await expect(cards).toHaveCount(4);
+  const config = cards.nth(0);
+  await expect(config).toContainText('Apply makes PATCH /api/v1/projects/shop/config with your rights');
+  await expect(config).toContainText('push_public: owner');
+  await config.getByRole('radio', { name: 'side by side' }).click();
+  await expect(config.getByRole('region', { name: 'Before' })).toContainText('push_public: owner');
+  await expect(config.getByRole('region', { name: 'After' })).not.toContainText('push_public');
+  await config.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1000-diff-config-side-by-side', { keepLayout: true });
+  await config.getByRole('button', { name: 'Apply' }).click();
+  await expect(config).toHaveAttribute('data-state', 'answered');
+  await expect(config).toContainText('applied: PATCH /projects/shop/config');
+  // The prompt, lane and pipeline diffs: Apply approves (the session makes the change), one is rejected with a reason.
+  const prompt = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Dev prompt: one test command' });
+  await expect(prompt).toContainText('Never in the background.');
+  await expect(prompt).toContainText('the session makes the change and reports the result here');
+  await prompt.getByRole('button', { name: 'Apply' }).click();
+  await expect(prompt).toContainText('answered: approved');
+  const lane = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Lane R order' });
+  await lane.getByRole('button', { name: 'Reject…' }).click();
+  await lane.getByRole('textbox', { name: 'Why reject' }).fill('SHOP-1 must stay first');
+  await lane.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expect(lane).toContainText('rejected: SHOP-1 must stay first');
+  const pipeline = page.locator('[data-testid="chat-request"]').filter({ hasText: 'Pipeline deploy-web' });
+  await expect(pipeline).toContainText('curl -fsS https://shop.example.com/health');
+  await pipeline.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1000-diff-pipeline', { keepLayout: true });
+  expect(answers.map((a) => [a.id.slice(-3), a.body])).toEqual([
+    ['ED1', { answer: { decision: 'apply' } }],
+    ['ED2', { answer: { decision: 'apply' } }],
+    ['ED3', { answer: { decision: 'reject', reason: 'SHOP-1 must stay first' } }],
+  ]);
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
