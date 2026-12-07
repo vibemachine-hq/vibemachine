@@ -105,7 +105,26 @@ function giteaLike(bin, envPrefix) {
       '--scopes',
       'write:repository,write:user,write:issue',
     ).trim();
-    return { TOKEN: token, OWNER: 'vibem-it', USER_TOKEN: userToken, CALLBACK_HOST: ctx.callbackHost() };
+    // A read-only token of the regular user: the adapter contract's missing_scopes scenario (VM-829).
+    const scopedToken = cli(
+      'admin',
+      'user',
+      'generate-access-token',
+      '--username',
+      'vibem-user',
+      '--token-name',
+      'it-read',
+      '--raw',
+      '--scopes',
+      'read:repository,read:user',
+    ).trim();
+    return {
+      TOKEN: token,
+      OWNER: 'vibem-it',
+      USER_TOKEN: userToken,
+      SCOPED_TOKEN: scopedToken,
+      CALLBACK_HOST: ctx.callbackHost(),
+    };
   };
   return { env, provision };
 }
@@ -129,7 +148,8 @@ export const SERVICES = {
     ready: '/api/v1/version',
     env: gitea.env,
     provision: gitea.provision,
-    exports: 'URL, TOKEN (admin), OWNER (org vibem-it), USER_TOKEN (regular user), CALLBACK_HOST',
+    exports:
+      'URL, TOKEN (admin), OWNER (org vibem-it), USER_TOKEN (regular user), SCOPED_TOKEN (read-only), CALLBACK_HOST',
   },
   forgejo: {
     image: process.env.VIBEM_TEST_FORGEJO_IMAGE ?? 'codeberg.org/forgejo/forgejo:9',
@@ -140,7 +160,7 @@ export const SERVICES = {
     ready: '/api/v1/version',
     env: forgejo.env,
     provision: forgejo.provision,
-    exports: 'URL, TOKEN, OWNER, USER_TOKEN, CALLBACK_HOST (as gitea)',
+    exports: 'URL, TOKEN, OWNER, USER_TOKEN, SCOPED_TOKEN, CALLBACK_HOST (as gitea)',
   },
   registry: {
     image: process.env.VIBEM_TEST_REGISTRY_IMAGE ?? 'registry:2',

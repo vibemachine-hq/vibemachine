@@ -5829,6 +5829,16 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   issues, packages) and empty create bodies (`/user/repos`, `/orgs/<owner>/repos`, `/admin/users`) answer 403 naming
   the missing scope, else 404/422; machine accounts and per-run tokens need a site admin (`/user` `is_admin`). Both
   pass the contract suite (§17.44.9): Gitea on fixtures recorded with `scripts/gitea-it.sh` and live there.
+- **Forgejo and the Codeberg preset (task VM-829)**: the `forgejo` adapter shares the Gitea adapter's code (same
+  `/api/v1`, same scope probes, the git facet is the Gitea provider) and has its own server check: Forgejo reports
+  `<version>+gitea-<compatible Gitea version>` (or answers `/api/forgejo/v1/version`), so Test refuses a Gitea added as
+  Forgejo and says to add it as `gitea`. Preset `codeberg` = Forgejo at `https://codeberg.org` (the add dialog and
+  `vibem integration add <name> --preset codeberg --token -` ask only for the token). Hosted Forgejo gives no
+  site-admin token: machine accounts and per-run tokens show as missing (regular mode). Forgejo counts as the Gitea
+  version it names, so commit-status webhooks need a Forgejo that names Gitea ≥ 1.23 (9 and 11 name 1.22). It passes
+  the contract suite on fixtures recorded against Forgejo 9 and live against Forgejo 9 and 11
+  (`node scripts/it-services.mjs run forgejo -- pnpm vitest run packages/master/test/forgejo.contract.test.ts`), and
+  the Gitea provider IT passes against Forgejo 11.
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker

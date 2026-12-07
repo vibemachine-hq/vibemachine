@@ -15,6 +15,7 @@ import type { MasterEnv } from './env.js';
 import { join } from 'node:path';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { BuiltinGitIntegrationAdapter } from './git/builtin-adapter.js';
+import { ForgejoIntegrationAdapter } from './git/forgejo-adapter.js';
 import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
 import type { SecretVault } from './secrets/index.js';
@@ -40,8 +41,8 @@ export function fakeIntegrationsEnabled(processEnv: NodeJS.ProcessEnv): boolean 
 
 /**
  * Registers the master's built-ins (git: `none`, `builtin` with a data dir, `gitea` when configured) and the git
- * integration adapters (task VM-828): `gitea` always (the owner may add Gitea instances) and `vibemachine` with the
- * built-in server. The env Gitea is built through the `gitea` adapter's git facet, like every added one.
+ * integration adapters (task VM-828): `gitea` and `forgejo` (VM-829) always (the owner may add instances) and
+ * `vibemachine` with the built-in server. The env Gitea is built through the `gitea` adapter's git facet, like every added one.
  */
 export function registerMasterBuiltins({
   env,
@@ -51,6 +52,8 @@ export function registerMasterBuiltins({
 }: MasterExtensionsInput) {
   registry.registerBuiltin('git', new NoGitProvider());
   registry.registerBuiltin('adapter', new GiteaIntegrationAdapter());
+  // Forgejo (+ the Codeberg preset, VM-829): Gitea's API and provider code, its own server check.
+  registry.registerBuiltin('adapter', new ForgejoIntegrationAdapter());
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(

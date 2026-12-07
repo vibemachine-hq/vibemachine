@@ -934,9 +934,11 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
             ).toContain('main'),
           { timeout: 30_000, interval: 250 },
         );
-        // Gitea sends commit-status webhooks from 1.23 on (1.22 accepts the event name and never delivers it).
+        // Gitea sends commit-status webhooks from 1.23 on (1.22 accepts the event name and never delivers it). Forgejo
+        // (`11.0.1+gitea-1.22.0`, VM-829) counts as the Gitea version it names.
         const version = ((await (await fetch(`${url}/api/v1/version`)).json()) as { version: string }).version;
-        const [major, minor] = version.split('.').map(Number);
+        const compat = /\+gitea-(\d[\d.]*)/.exec(version)?.[1] ?? version;
+        const [major, minor] = compat.split('.').map(Number);
         if (events.includes('status') && (major! > 1 || minor! >= 23)) {
           const branch = await gitea('GET', '/branches/main');
           const sha = (branch.commit as { id: string }).id;

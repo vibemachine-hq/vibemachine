@@ -166,8 +166,15 @@ describe('integrations API (VM-817)', () => {
       needs_url: false,
       presets: [],
     });
+    // Forgejo has an adapter with the Codeberg preset (VM-829); bitbucket is still only in the spec table.
     expect(items.find((i) => i.provider === 'forgejo')).toMatchObject({
       kinds: ['git', 'registry', 'tracker'],
+      adapter: true,
+      auth_methods: ['token'],
+      needs_url: true,
+      presets: [{ id: 'codeberg', label: 'Codeberg', url: 'https://codeberg.org', settings: {} }],
+    });
+    expect(items.find((i) => i.provider === 'bitbucket')).toMatchObject({
       adapter: false,
       auth_methods: [],
       needs_url: null,

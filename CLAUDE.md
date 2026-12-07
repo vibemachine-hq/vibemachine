@@ -68,6 +68,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   run container's address on the service network, `VIBEM_IT_GITEA_CALLBACK_HOST`; skipped on the host with Docker);
   commit-status webhooks need Gitea ≥ 1.23 (`VIBEM_TEST_GITEA_IMAGE=gitea/gitea:1.24`). Without Docker
   (run containers) `VIBEM_TEST_GITEA_BIN=<gitea binary>` runs the binary in a temp dir instead (task VM-178).
+- Forgejo (task VM-829): the `forgejo` adapter contract replays `fixtures/integrations/forgejo-*.json` in the gate;
+  `VIBEM_FIXTURES_RECORD=1 node scripts/it-services.mjs run forgejo -- pnpm vitest run
+  packages/master/test/forgejo.contract.test.ts` re-records them against a throwaway Forgejo
+  (`VIBEM_TEST_FORGEJO_IMAGE`, default `codeberg.org/forgejo/forgejo:9`; runs inside runs too).
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts` against it and removes it.
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd

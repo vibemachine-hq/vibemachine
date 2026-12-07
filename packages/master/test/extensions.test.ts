@@ -111,7 +111,8 @@ describe('extension registry in the master', () => {
  */
 const CONCRETE: Record<string, readonly string[]> = {
   'git/gitea.js': ['git/factory.ts', 'git/index.ts', 'git/gitea-adapter.ts'],
-  'git/gitea-adapter.js': ['extensions.ts'],
+  'git/gitea-adapter.js': ['extensions.ts', 'git/forgejo-adapter.ts'],
+  'git/forgejo-adapter.js': ['extensions.ts'],
   'git/builtin-adapter.js': ['extensions.ts'],
   'git/fake.js': ['git/index.ts'],
   'git/factory.js': ['extensions.ts', 'git/index.ts'],

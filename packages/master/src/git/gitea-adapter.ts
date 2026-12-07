@@ -41,7 +41,9 @@ export interface GiteaAdapterOptions {
 export type GiteaConnection = Pick<GiteaProviderOptions, 'url' | 'owner' | 'token'>;
 
 export class GiteaIntegrationAdapter implements IntegrationAdapter {
-  readonly name = 'gitea';
+  readonly name: string = 'gitea';
+  /** The product in messages (Forgejo shares this adapter's code, VM-829). */
+  protected readonly label: string = 'Gitea';
   /** The spec's kinds for Gitea (git hosting, its package registry, its issues). */
   readonly kinds: readonly IntegrationKind[] = ['git', 'registry', 'tracker'];
   readonly authMethods = ['token'] as const;
@@ -57,7 +59,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
       }),
   };
 
-  constructor(private readonly opts: GiteaAdapterOptions = {}) {}
+  constructor(protected readonly opts: GiteaAdapterOptions = {}) {}
 
   /** The Gitea provider for a connection (the platform's env and added Gitea instances, task 411). */
   connect(conn: GiteaConnection): GitProvider {
@@ -72,11 +74,11 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     return this.opts.timeoutMs ?? TIMEOUT_MS;
   }
 
-  private async call(
+  protected async call(
     cfg: IntegrationConfig,
     method: string,
     path: string,
-    opts: { auth?: boolean; body?: unknown } = {},
+    opts: { auth?: boolean; body?: unknown; root?: string } = {},
   ): Promise<Answer> {
     const headers: Record<string, string> = { accept: 'application/json' };
     if (opts.auth !== false && cfg.auth.secret) headers.authorization = `token ${cfg.auth.secret}`;
@@ -84,7 +86,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     const base = (cfg.url ?? '').replace(/\/+$/, '');
     let res: Response;
     try {
-      res = await (this.opts.fetch ?? fetch)(`${base}/api/v1${path}`, {
+      res = await (this.opts.fetch ?? fetch)(`${base}${opts.root ?? '/api/v1'}${path}`, {
         method,
         headers,
         ...(opts.body === undefined ? {} : { body: JSON.stringify(opts.body) }),
@@ -92,7 +94,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
         redirect: 'error',
       });
     } catch (err) {
-      return { error: `Gitea unreachable (${fetchFailure(err, this.timeoutMs)})` };
+      return { error: `${this.label} unreachable (${fetchFailure(err, this.timeoutMs)})` };
     }
     const text = await res.text();
     let body: unknown;
@@ -109,25 +111,29 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
   }
 
   private async probe(cfg: IntegrationConfig, method: string, path: string, body?: unknown): Promise<Probe> {
-    return classify(await this.call(cfg, method, path, body === undefined ? {} : { body }), method, path);
+    return classify(await this.call(cfg, method, path, body === undefined ? {} : { body }), method, path, this.label);
   }
 
   /** `/user`: who the token is; `revoked` when Gitea rejects the token itself. */
   private async whoami(
     cfg: IntegrationConfig,
   ): Promise<{ login: string; admin: boolean } | { error: string; reachable: boolean; revoked: boolean }> {
-    if (!cfg.auth.secret) return { error: 'no Gitea token set', reachable: true, revoked: false };
+    if (!cfg.auth.secret) return { error: `no ${this.label} token set`, reachable: true, revoked: false };
     const a = await this.call(cfg, 'GET', '/user');
     if ('error' in a) return { error: a.error, reachable: false, revoked: false };
     if (a.status === 401) {
-      return { error: 'Gitea rejected the token (401): revoked, expired or wrong', reachable: true, revoked: true };
+      return {
+        error: `${this.label} rejected the token (401): revoked, expired or wrong`,
+        reachable: true,
+        revoked: true,
+      };
     }
     if (a.status === 403) {
       const scopes = SCOPE_MESSAGE.exec(a.message)?.[1];
       return {
         error: scopes
-          ? `the token lacks ${scopes} (Gitea needs it to name the token user)`
-          : 'Gitea refused /user (403)',
+          ? `the token lacks ${scopes} (${this.label} needs it to name the token user)`
+          : `${this.label} refused /user (403)`,
         reachable: true,
         revoked: false,
       };
@@ -135,7 +141,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     const b = a.body as { login?: unknown; is_admin?: unknown } | undefined;
     if (a.status !== 200 || typeof b?.login !== 'string') {
       return {
-        error: `Gitea answered ${a.status} for /user (is the URL a Gitea server?)`,
+        error: `${this.label} answered ${a.status} for /user (is the URL a ${this.label} server?)`,
         reachable: true,
         revoked: false,
       };
@@ -168,7 +174,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
         : Promise.resolve<Probe>({
             ok: false,
             missing: [],
-            detail: 'needs a Gitea site-admin token (regular mode: nodes clone and push with this token)',
+            detail: `needs a ${this.label} site-admin token (regular mode: nodes clone and push with this token)`,
           }),
     ]);
     const cap = (name: string, ...needs: Probe[]): IntegrationCapability => {
@@ -236,7 +242,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     if (!owner || owner === me.login) return this.probe(cfg, 'POST', '/user/repos', {});
     const path = `/orgs/${encodeURIComponent(owner)}/repos`;
     const org = await this.call(cfg, 'POST', path, { body: {} });
-    if ('error' in org || org.status !== 404) return classify(org, 'POST', path);
+    if ('error' in org || org.status !== 404) return classify(org, 'POST', path, this.label);
     // Not an organisation: a user, whose repos only a site admin creates.
     if (!me.admin) {
       return { ok: false, missing: [], detail: `creating repos for the user ${owner} needs a site-admin token` };
@@ -245,7 +251,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
   }
 
   async test(cfg: IntegrationConfig): Promise<IntegrationTestOutcome> {
-    if (!cfg.url) return { ok: false, reachable: false, capabilities: [], error: 'no Gitea URL set' };
+    if (!cfg.url) return { ok: false, reachable: false, capabilities: [], error: `no ${this.label} URL set` };
     // The version is public; a wrong token would make Gitea refuse even it (401), so it is asked without one.
     const v = await this.call(cfg, 'GET', '/version', { auth: false });
     if ('error' in v) return { ok: false, reachable: false, capabilities: [], error: v.error };
@@ -253,6 +259,8 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
       v.status === 200 && typeof (v.body as { version?: unknown })?.version === 'string'
         ? (v.body as { version: string }).version
         : null;
+    const wrong = await this.serverProblem(cfg, version);
+    if (wrong) return { ok: false, reachable: true, version, capabilities: [], error: wrong };
     const me = await this.whoami(cfg);
     if ('error' in me) {
       return { ok: false, reachable: me.reachable, version, capabilities: [], error: me.error };
@@ -273,6 +281,11 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     };
   }
 
+  /** Why the server at the URL is not this adapter's product (its public version tells); null = fine or unknown. */
+  protected serverProblem(_cfg: IntegrationConfig, _version: string | null): Promise<string | null> {
+    return Promise.resolve(null);
+  }
+
   /** The configured owner exists as an organisation or a user; else why not (like `GiteaProvider.check`). */
   private async ownerMissing(cfg: IntegrationConfig, owner: string): Promise<string | null> {
     const o = encodeURIComponent(owner);
@@ -281,11 +294,11 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
     if (org.status !== 404) return null;
     const user = await this.call(cfg, 'GET', `/users/${o}`);
     if ('error' in user) return user.error;
-    return user.status === 404 ? `Gitea owner "${owner}" does not exist` : null;
+    return user.status === 404 ? `${this.label} owner "${owner}" does not exist` : null;
   }
 
   async health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {
-    if (!cfg.url) return { ok: false, error: 'no Gitea URL set' };
+    if (!cfg.url) return { ok: false, error: `no ${this.label} URL set` };
     const me = await this.whoami(cfg);
     if ('error' in me) return { ok: false, error: me.error, revoked: me.revoked };
     return { ok: true, error: null };
@@ -293,16 +306,16 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
 }
 
 /** A probe's answer: 403 naming scopes = missing; another refusal = not possible (detail); anything else = ok. */
-function classify(a: Answer, method: string, path: string): Probe {
+function classify(a: Answer, method: string, path: string, label = 'Gitea'): Probe {
   if ('error' in a) return { ok: false, missing: [], detail: a.error };
   if (a.status === 403 || a.status === 401) {
     const scopes = SCOPE_MESSAGE.exec(a.message)?.[1];
     if (scopes !== undefined) {
       return { ok: false, missing: scopes.split(/[\s,]+/).filter(Boolean), detail: `token lacks ${scopes}` };
     }
-    return { ok: false, missing: [], detail: `Gitea refused ${method} ${path.split('?')[0]} (${a.status})` };
+    return { ok: false, missing: [], detail: `${label} refused ${method} ${path.split('?')[0]} (${a.status})` };
   }
-  if (a.status >= 500) return { ok: false, missing: [], detail: `Gitea error ${a.status}` };
+  if (a.status >= 500) return { ok: false, missing: [], detail: `${label} error ${a.status}` };
   return { ok: true };
 }
 
