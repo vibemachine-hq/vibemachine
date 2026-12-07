@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import Database from 'better-sqlite3';
 import { drizzle, type BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from './schema.js';
+import { MIGRATION_GUARDS, type MigrationGuard } from './migration-guards.js';
 
 export type Schema = typeof schema;
 export type Db = BetterSQLite3Database<Schema>;
@@ -152,7 +153,11 @@ function classify(
  * a newer-stamped one (two branches each adding one, merged in the other order) was skipped silently. The table and
  * its rows stay drizzle's format.
  */
-export function runMigrations(sqlite: Database.Database, migrationsDir = MIGRATIONS_DIR): MigrationResult {
+export function runMigrations(
+  sqlite: Database.Database,
+  migrationsDir = MIGRATIONS_DIR,
+  guards: Readonly<Record<string, MigrationGuard>> = MIGRATION_GUARDS,
+): MigrationResult {
   const entries = readMigrations(migrationsDir);
   sqlite.exec(
     'CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at numeric)',
@@ -163,6 +168,9 @@ export function runMigrations(sqlite: Database.Database, migrationsDir = MIGRATI
   const record = sqlite.prepare('INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)');
   sqlite.transaction(() => {
     for (const m of pending) {
+      // A destructive migration's guard (VM-991) refuses it; the throw rolls the whole batch back.
+      const refused = guards[m.tag]?.(sqlite);
+      if (refused) throw new Error(`migration ${m.tag} refused: ${refused}`);
       for (const stmt of m.statements) if (stmt.trim()) sqlite.exec(stmt);
       record.run(m.hash, m.when);
       result.applied.push(m.tag);

@@ -42,7 +42,7 @@ function refuseSystemSecret(name: string): void {
 export function registerSecretRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & {
-    repos: Pick<Repositories, 'secrets' | 'events' | 'config' | 'projects' | 'inbox' | 'environments'>;
+    repos: Pick<Repositories, 'secrets' | 'events' | 'config' | 'projects' | 'inbox'>;
   },
   vault: SecretVault,
   events?: EventBus,
@@ -70,17 +70,11 @@ export function registerSecretRoutes(
       if (!project) throw HttpError.notFound(`project not found: ${ref.slice(0, 64)}`);
       return project.id;
     });
-    // Environment scope (VM-259): ids of existing environments.
-    for (const id of body.environment_ids ?? []) {
-      if (!deps.repos.environments.get(id)) throw HttpError.notFound(`environment not found: ${id}`);
-    }
-    const environment_ids = body.environment_ids;
     const secret = atomic(() => {
       const stored = vault.put({
         name: body.name,
         value: body.value,
         ...(project_ids ? { project_ids } : {}),
-        ...(environment_ids ? { environment_ids } : {}),
       });
       events?.publish({
         type: 'secret.put',

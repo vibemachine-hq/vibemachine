@@ -834,6 +834,13 @@
       "when": 1796645867645,
       "tag": "0118_integration_run_modes",
       "breakpoints": true
+    },
+    {
+      "idx": 119,
+      "version": "6",
+      "when": 1796657340161,
+      "tag": "0119_drop_environments",
+      "breakpoints": true
     }
   ]
 }

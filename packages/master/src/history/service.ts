@@ -43,7 +43,7 @@ function taskStatusAction(from: string, to: unknown): TaskAction | undefined {
 
 type Repos = Pick<
   Repositories,
-  'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills' | 'environments' | 'pipelines'
+  'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills' | 'pipelines'
 >;
 
 export interface HistoryServiceOptions {
@@ -84,8 +84,7 @@ const RESTORED: Record<HistoryEntity, readonly string[]> = {
   config: ['data'],
   skill: ['description', 'content', 'files'],
   // Never the name: a rename moves the project's automations and schedules along (VM-103), a revert would not.
-  environment: ['url', 'gate', 'deploy', 'health', 'vars'],
-  // Never the name (as environments) nor approval/runs_may_run: those move only through PATCH and its owner-only rules
+  // Never the name nor approval/runs_may_run: those move only through PATCH and its owner-only rules
   // (§17.45.6), so a revert cannot switch an approval off.
   pipeline: ['description', 'enabled', 'triggers', 'rules', 'vars', 'secrets', 'steps', 'rollback_steps'],
 };
@@ -139,11 +138,6 @@ export class HistoryService {
       case 'skill': {
         const s = this.repos.skills.get(ref);
         found = s ? { id: s.id, project_id: s.project_id } : undefined;
-        break;
-      }
-      case 'environment': {
-        const e = this.repos.environments.get(ref);
-        found = e ? { id: e.id, project_id: e.project_id } : undefined;
         break;
       }
       case 'pipeline': {
@@ -254,8 +248,6 @@ export class HistoryService {
         return this.repos.config.get();
       case 'skill':
         return this.repos.skills.get(id);
-      case 'environment':
-        return this.repos.environments.get(id);
       case 'pipeline':
         return this.repos.pipelines.get(id);
     }
@@ -374,20 +366,6 @@ export class HistoryService {
           data: { id, name: skill.name, reverted: true },
         });
         if (ev) this.repos.history.linkEvent('skill', id, ev.seq);
-        return;
-      }
-      case 'environment': {
-        const env = this.repos.environments.get(id);
-        if (!env) throw new HttpError(409, 'conflict', 'the environment was deleted; it cannot be reverted');
-        const updated = this.repos.environments.update(id, values)!;
-        const ev = events?.publish({
-          type: 'environment.updated',
-          project_id: env.project_id,
-          actor: who.actor,
-          summary: `environment ${env.name} ${why}`,
-          data: { environment: updated, reverted: true } as unknown as JsonObject,
-        });
-        if (ev) this.repos.history.linkEvent('environment', id, ev.seq);
         return;
       }
       case 'pipeline': {

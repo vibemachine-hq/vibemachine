@@ -27,9 +27,6 @@ export function registerAutomationRoutes(
   const controllerRule = (request: FastifyRequest, then: { kind: string; secret?: unknown } | undefined) => {
     const principal = request.principal;
     if (principal?.grant.kind === 'owner' || !then) return;
-    if (then.kind === 'deploy') {
-      throw new HttpError(403, 'forbidden', 'only the owner can create deploy automations', { field: 'then.kind' });
-    }
     if (typeof then.secret === 'object' && then.secret !== null && 'value' in then.secret) {
       // A secret value creates a vault secret: `secrets.write` explicitly allowed opens it (VM-917).
       ownerOnlyFields({ 'then.secret': then.secret }, ['then.secret'], permissionOpens(request, 'secrets.write'));
@@ -39,13 +36,8 @@ export function registerAutomationRoutes(
     controllerRule(request, body.then);
     return automations.create(body, actorOf(principal));
   });
-  registerRoute(api, routes.createAutomationFromTemplate, deps, ({ body, principal }) =>
-    automations.createFromTemplate(body, actorOf(principal)),
-  );
   registerRoute(api, routes.patchAutomation, deps, ({ params, body, ifMatch, principal, request }) => {
     controllerRule(request, body.then);
-    // A controller may not edit a deploy rule either.
-    if (principal?.grant.kind !== 'owner') controllerRule(request, automations.get(params.id).then);
     return automations.patch(params.id, body, ifMatch, actorOf(principal));
   });
   registerRoute(api, routes.deleteAutomation, deps, ({ params, query, principal, request }) => {

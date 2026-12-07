@@ -60,11 +60,11 @@ export const RUNBOOK_ASK_OPTIONS: InboxOption[] = [
 export const RUNBOOK_SNOOZE_MS = 24 * 60 * 60_000;
 
 export interface ScheduleServiceDeps {
-  repos: Pick<Repositories, 'schedules' | 'projects' | 'config' | 'environments' | 'inbox'>;
+  repos: Pick<Repositories, 'schedules' | 'projects' | 'config' | 'inbox'>;
   runbooks?: ScheduleRunbooks;
   actions: Pick<
     AutomationActions,
-    'createTask' | 'createInbox' | 'startRun' | 'deploy' | 'reportFailure' | 'resolveFailure'
+    'createTask' | 'createInbox' | 'startRun' | 'reportFailure' | 'resolveFailure'
   >;
   /** Live smoke tests of cloud providers (task VM-822), for `integration_smoke` actions. */
   smoke?: { run(providers: LiveSmokeProvider[] | undefined, actor: string): Promise<LiveSmokeReport> };
@@ -81,7 +81,7 @@ export interface ScheduleCaller {
   trusted?: boolean;
 }
 
-const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_run', 'deploy', 'runbook']);
+const PROJECT_ACTIONS = new Set<ScheduleAction['kind']>(['create_task', 'start_run', 'runbook']);
 
 export class ScheduleService {
   private readonly now: () => number;
@@ -170,14 +170,6 @@ export class ScheduleService {
         throw new HttpError(400, 'validation_failed', message, [{ path: 'body.action.inputs', message }]);
       }
       return;
-    }
-    if (action.kind === 'deploy') {
-      const names = this.repos.environments.list(project.id).map((e) => e.name);
-      if (!names.includes(action.environment)) {
-        throw new HttpError(400, 'validation_failed', `the project has no environment ${action.environment}`, [
-          { path: 'body.action.environment', message: names.length ? `one of: ${names.join(', ')}` : 'none yet' },
-        ]);
-      }
     }
   }
 
@@ -366,10 +358,6 @@ export class ScheduleService {
         const run = await this.deps.actions.startRun(project(), a.mode ? { mode: a.mode } : {}, actor);
         return { run_id: run.id };
       }
-      case 'deploy': {
-        if (!this.deps.actions.deploy) throw new Error('deployments are not available on this master');
-        return this.deps.actions.deploy(project(), a.environment, actor);
-      }
       case 'event':
         return {};
       case 'runbook':
@@ -502,8 +490,6 @@ function describe(action: ScheduleAction, result: Record<string, unknown>): stri
       return 'inbox item created';
     case 'start_run':
       return `run ${String(result.run_id ?? '').slice(-6)} started`;
-    case 'deploy':
-      return `deployment ${String(result.status ?? '')}`.trim();
     case 'event':
       return 'fired';
     case 'runbook':

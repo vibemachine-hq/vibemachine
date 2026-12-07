@@ -98,8 +98,6 @@ export interface SecretPutInput {
   /** Already encrypted by the vault; stored as is. */
   value_enc: string;
   project_ids?: string[];
-  /** Environment ids (VM-259); kept on replace unless given. */
-  environment_ids?: string[];
   /** Set on create only (an auto-created secret keeps it when replaced); undefined = created by hand. */
   created_for?: string;
 }
@@ -108,7 +106,6 @@ const secretMeta = {
   name: secrets.name,
   version: secrets.version,
   project_ids: secrets.project_ids,
-  environment_ids: secrets.environment_ids,
   created_for: secrets.created_for,
   created_at: secrets.created_at,
   updated_at: secrets.updated_at,
@@ -124,7 +121,6 @@ export function secretRepository({ db, now }: RepoContext) {
         ...defined({
           value_enc: input.value_enc,
           project_ids: input.project_ids,
-          environment_ids: input.environment_ids,
           updated_at: ts,
         }),
         ...bump(),
@@ -135,7 +131,6 @@ export function secretRepository({ db, now }: RepoContext) {
           name: input.name,
           value_enc: input.value_enc,
           project_ids: input.project_ids ?? [],
-          environment_ids: input.environment_ids ?? [],
           created_for: input.created_for ?? null,
           created_at: ts,
           updated_at: ts,
@@ -177,14 +172,9 @@ export function secretRepository({ db, now }: RepoContext) {
       return db.select(secretMeta).from(secrets).orderBy(asc(secrets.name)).all();
     },
 
-    /** Secrets usable by a project's runs: scoped to it and not environment-scoped (VM-259). */
+    /** Secrets usable by a project's runs: scoped to it. */
     listForProject(projectId: string): Secret[] {
-      return this.list().filter((s) => s.project_ids.includes(projectId) && !s.environment_ids.length);
-    },
-
-    /** Secrets scoped to an environment (VM-259). */
-    listForEnvironment(environmentId: string): Secret[] {
-      return this.list().filter((s) => s.environment_ids.includes(environmentId));
+      return this.list().filter((s) => s.project_ids.includes(projectId));
     },
 
     setProjects(name: string, projectIds: string[]): Secret | undefined {

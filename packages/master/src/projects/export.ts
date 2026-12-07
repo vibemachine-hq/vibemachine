@@ -1,7 +1,7 @@
 /**
  * Project export (SPEC §17.16, task VM-23): one JSON archive with the project row and the rows of every entity type
  * it owns — repos, milestones, tasks, lanes, memory, prompts with their versions, skills, project MCP servers,
- * automations, environments, runbooks, schedules, pause points and the entity history; optionally the artifact
+ * automations, runbooks, schedules, pause points and the entity history; optionally the artifact
  * manifest and the finished runs with their transcripts. Rows are the database rows (column names = API field names).
  * Secret values never go in: only the names of the secrets the project uses, and every string is passed through the
  * vault's redactor as a last guard.
@@ -30,7 +30,7 @@ import { provisionedOnImport, type RepoHistory } from './history.js';
 /** Run statuses whose runs are over (exported with `transcripts`); `idle` sessions are imported as stopped. */
 export const FINISHED_RUN_STATUSES = ['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited', 'idle'] as const;
 
-/** `{{secret:NAME}}` references in config, MCP env/headers, environment deploy actions, … */
+/** `{{secret:NAME}}` references in config, MCP env/headers, … */
 const SECRET_REF = /\{\{secret:([A-Za-z0-9_.-]+)\}\}/g;
 
 type Row = Record<string, unknown>;
@@ -115,7 +115,6 @@ export class ProjectExporter {
         .where(and(eq(t.mcpCatalog.scope, 'project'), eq(t.mcpCatalog.project_id, pid)))
         .all() as Row[],
       automations: byProject(t.automations),
-      environments: byProject(t.environments),
       runbooks: byProject(t.runbooks),
       schedules: byProject(t.schedules),
       pause_points: byProject(t.pausePoints),
@@ -180,7 +179,7 @@ export class ProjectExporter {
     return out;
   }
 
-  /** Names of the secrets the project uses (scoped to it or its environments, repo credentials, `{{secret:…}}`). */
+  /** Names of the secrets the project uses (scoped to it, repo credentials, `{{secret:…}}`). */
   private secrets(pid: string, entities: Record<ProjectArchiveEntity, Row[]>, project: Row): ProjectArchiveSecret[] {
     const uses = new Map<string, Set<ProjectArchiveSecret['used_as'][number]>>();
     const add = (name: unknown, as: ProjectArchiveSecret['used_as'][number]) => {
@@ -191,9 +190,6 @@ export class ProjectExporter {
     };
     const { secrets } = this.opts.db.repos;
     for (const s of secrets.listForProject(pid)) add(s.name, 'project');
-    for (const env of entities.environments) {
-      for (const s of secrets.listForEnvironment(env.id as string)) add(s.name, 'environment');
-    }
     for (const repo of entities.repos) {
       add(repo.credential, 'repo_credential');
       for (const m of (repo.mirrors as { credential?: string | null }[] | null) ?? []) {

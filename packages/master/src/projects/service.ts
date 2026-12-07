@@ -26,7 +26,7 @@ type ProjectTemplateView = ReturnType<TemplateService['resolve']>;
 
 const hasEntities = (b: ProjectTemplateView['bundle']): boolean =>
   Object.keys(b.config).length > 0 ||
-  b.automations.length + b.environments.length + b.milestones.length + b.skills.length + b.prompts.length > 0;
+  b.automations.length + b.milestones.length + b.skills.length + b.prompts.length > 0;
 
 /** Name of the workspace repo created for every project (SPEC §4.2). */
 export const WORKSPACE_REPO = 'workspace';
@@ -310,7 +310,7 @@ export class ProjectService {
         },
       }),
     );
-    // The template's entities (skills, prompts, config, milestones, environments, automations) as the owner's.
+    // The template's entities (skills, prompts, config, milestones, automations) as the owner's.
     if (chosen && templates && hasEntities(chosen.bundle)) {
       templates.apply(projects.get(project.id) ?? project, chosen, actor);
     }

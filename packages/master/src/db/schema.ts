@@ -38,17 +38,12 @@ import type {
   ConfirmationState,
   AutomationAction,
   PausePointTrigger,
-  DeployAction,
   PipelineRules,
   PipelineRunStatus,
   PipelineRunStep,
   PipelineRunTrigger,
   PipelineStep,
   PipelineTrigger,
-  DeploymentStatus,
-  DeploymentSource,
-  HealthCheckResult,
-  HealthCheck,
   IntegrationAuth,
   IntegrationCapability,
   IntegrationHealth,
@@ -757,11 +752,6 @@ export const secrets = sqliteTable('secrets', {
   version: ver(),
   value_enc: text('value_enc').notNull(),
   project_ids: json<string[]>('project_ids').notNull(),
-  /**
-   * Environment ids (VM-259): non-empty = an environment-scoped secret, delivered only to deployments of those
-   * environments and never to runs.
-   */
-  environment_ids: json<string[]>('environment_ids').notNull().default([]),
   /** `<kind>:<id>` of the user whose pasted value created it (inline secrets, task VM-65); null = created by hand. */
   created_for: text('created_for'),
   created_at: text('created_at').notNull(),
@@ -1374,30 +1364,6 @@ export const automationExecutions = sqliteTable(
   ],
 );
 
-/** SPEC §17.12 deploy environments of a project (task 160). */
-export const environments = sqliteTable(
-  'environments',
-  {
-    id: text('id').primaryKey(),
-    version: ver(),
-    project_id: text('project_id')
-      .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
-    name: text('name').notNull(),
-    url: text('url'),
-    gate: text('gate').$type<'none' | 'approval'>().notNull().default('none'),
-    deploy: json<DeployAction>('deploy').notNull(),
-    health: json<HealthCheck | null>('health'),
-    /** Deploy container variables (VM-259). */
-    vars: json<Record<string, string>>('vars').notNull().default({}),
-    /** Runs may deploy it (VM-260); null = the gate's default. */
-    runs_may_deploy: integer('runs_may_deploy', { mode: 'boolean' }),
-    created_at: text('created_at').notNull(),
-    updated_at: text('updated_at').notNull(),
-  },
-  (t) => [uniqueIndex('environments_project_name_uq').on(t.project_id, t.name)],
-);
-
 /** Pipelines (SPEC §17.45, task VM-987): triggers, rules and ordered steps; project or global (project_id null). */
 export const pipelines = sqliteTable(
   'pipelines',
@@ -1484,42 +1450,6 @@ export const pipelineRunLogs = sqliteTable(
     text: text('text').notNull(),
   },
   (t) => [primaryKey({ columns: [t.run_id, t.step] })],
-);
-
-/** Deployments of an environment (task 160): status, the commit per repo, the job that ran it. */
-export const deployments = sqliteTable(
-  'deployments',
-  {
-    id: text('id').primaryKey(),
-    project_id: text('project_id')
-      .notNull()
-      .references(() => projects.id, { onDelete: 'cascade' }),
-    environment_id: text('environment_id')
-      .notNull()
-      .references(() => environments.id, { onDelete: 'cascade' }),
-    environment: text('environment').notNull(),
-    status: text('status').$type<DeploymentStatus>().notNull(),
-    /** What was asked for (VM-255); null = the merge branch heads. */
-    source: json<DeploymentSource>('source'),
-    commits: json<Record<string, string>>('commits').notNull(),
-    /** The environment version it ran with (VM-256). */
-    environment_version: integer('environment_version'),
-    /** A rollback: the deployment it restores (VM-256). */
-    rollback_of: text('rollback_of'),
-    /** Health check results (VM-258). */
-    health: json<HealthCheckResult[]>('health').notNull().default([]),
-    triggered_by: text('triggered_by').notNull(),
-    job_id: text('job_id'),
-    inbox_item_id: text('inbox_item_id'),
-    error: text('error'),
-    created_at: text('created_at').notNull(),
-    started_at: text('started_at'),
-    ended_at: text('ended_at'),
-  },
-  (t) => [
-    index('deployments_project_idx').on(t.project_id, t.created_at),
-    index('deployments_env_idx').on(t.environment_id, t.created_at),
-  ],
 );
 
 /** SPEC §17.3 outbox consumers: the last event `seq` each durable consumer has handled (survives restarts). */

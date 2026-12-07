@@ -88,7 +88,7 @@ import {
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
     Partial<
-      Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'environments' | 'events'>
+      Pick<Repositories, 'inbox' | 'nodes' | 'mcpCatalog' | 'prompts' | 'memory' | 'lanes' | 'events'>
     >;
   /**
    * The task a run works on, like `vibem next` with the run's id (its own task first; TaskService.next), with the

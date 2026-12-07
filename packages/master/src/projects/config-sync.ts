@@ -4,9 +4,9 @@
  *
  * The DB stays the source of truth. Each sync compares three canonical documents — the DB's, the file's and the
  * `base` both sides last agreed on (table `config_sync`):
- * - only the file changed → validated and applied as new versions (config patch, automation/environment/milestone
+ * - only the file changed → validated and applied as new versions (config patch, automation/milestone
  *   changes; history and audit as for any edit) — with the rights of a project controller, since runs commit to the
- *   repo too: a change that touches owner-only parts (automations, environments, security settings) waits for the
+ *   repo too: a change that touches owner-only parts (automations, security settings) waits for the
  *   owner's answer on an inbox item;
  * - only the DB changed → the master commits the rendered file;
  * - both changed differently → an inbox conflict item (keep VibeMachine's / apply the repo's / leave it);
@@ -52,7 +52,7 @@ const COMMIT_MESSAGE = 'chore(config): sync .vibemachine/project.yaml from VibeM
 const HEADER =
   '# VibeMachine project config (config as code, SPEC §17.25) — synced both ways while config_sync.enabled is on.\n' +
   '# Edits pushed to this file are applied as new versions; changes made in VibeMachine are committed here.\n' +
-  '# Automations, environments and security settings change only with the owner’s approval. Never put secret\n' +
+  '# Automations and security settings change only with the owner’s approval. Never put secret\n' +
   '# values here: settings take secret names, other fields {{secret:NAME}} references.\n';
 
 type Row = typeof t.configSync.$inferSelect;
@@ -90,12 +90,6 @@ export interface ConfigSyncDeps {
   };
   automations: {
     create(body: never, actor: string): unknown;
-    patch(id: string, body: never, ifMatch: number[] | undefined, actor: string): unknown;
-    delete(id: string, actor: string): unknown;
-  };
-  /** Environment CRUD (`DeploymentService`); absent = environments are rendered but edits from git are refused. */
-  environments?: {
-    create(projectRef: string, body: never, actor: string): unknown;
     patch(id: string, body: never, ifMatch: number[] | undefined, actor: string): unknown;
     delete(id: string, actor: string): unknown;
   };
@@ -205,27 +199,15 @@ export function projectAutomations(repos: Pick<MasterDatabase['repos'], 'automat
   return repos.automations.list({ project_id: projectId }).filter((a) => a.project_id === projectId);
 }
 
-/** A project's automations and environments in the file's shapes (sorted by name). */
+/** A project's automations in the file's shapes (sorted by name). */
 export function projectSections(
-  repos: Pick<MasterDatabase['repos'], 'automations' | 'environments'>,
+  repos: Pick<MasterDatabase['repos'], 'automations'>,
   projectId: string,
-): Pick<Doc, 'automations' | 'environments'> {
+): Pick<Doc, 'automations'> {
   return {
     automations: projectAutomations(repos, projectId)
       .sort(byName)
       .map((a) => ({ name: a.name, enabled: a.enabled, when: a.when, then: a.then, max_per_hour: a.max_per_hour })),
-    environments: repos.environments
-      .list(projectId)
-      .sort(byName)
-      .map((e) => ({
-        name: e.name,
-        url: e.url,
-        gate: e.gate,
-        deploy: e.deploy,
-        health: e.health,
-        vars: e.vars,
-        runs_may_deploy: e.runs_may_deploy,
-      })),
   };
 }
 
@@ -540,7 +522,7 @@ export class ConfigSync {
       title: `${project.name}: approve the config change from ${CONFIG_SYNC_PATH}`,
       context:
         `\`${CONFIG_SYNC_PATH}\` on \`${branch}\` changed parts only the owner may change (automations, ` +
-        `environments or security settings), so it is applied only with your approval:\n\n` +
+        `security settings), so it is applied only with your approval:\n\n` +
         `${describeDiff(dbDoc, gitDoc, 'repo')}\n\nApply it as a new version, or overwrite the file with ` +
         'VibeMachine’s current config.',
       options: [
@@ -575,12 +557,9 @@ export class ConfigSync {
     });
   }
 
-  /** Automations and environments are owner-only through the API too (decision 60, SPEC §17.12). */
+  /** Automations are owner-only through the API too (decision 60). */
   private ownerOnlyChange(dbDoc: Doc, gitDoc: Doc): boolean {
-    return (
-      canonical(dbDoc.automations) !== canonical(gitDoc.automations) ||
-      canonical(dbDoc.environments) !== canonical(gitDoc.environments)
-    );
+    return canonical(dbDoc.automations) !== canonical(gitDoc.automations);
   }
 
   /** Commits the document (when a file was read, only if it still is that version). */
@@ -622,12 +601,10 @@ export class ConfigSync {
   }
 
   /**
-   * Applies a document to the DB in one transaction: config patch, environments (before automations: deploy rules
-   * name them), automations, milestones. Throws the services' HttpErrors (403 = owner-only).
+   * Applies a document to the DB in one transaction: config patch, automations, milestones. Throws the services' HttpErrors (403 = owner-only).
    */
   apply(project: Project, doc: Doc, rights: Rights, sha: string): void {
     const run = () => {
-      this.pendingEnvDeletes = [];
       const current = this.repos.projects.get(project.id) ?? project;
       const settings = this.settings(current);
       const before = this.dbDocument(current, settings.milestones);
@@ -638,17 +615,11 @@ export class ConfigSync {
         this.deps.config.patchProject(current, patch, rights.actor, undefined, {}, { owner: rights.owner });
         changed.push(`config (${changedConfigPaths(before.config, doc.config).slice(0, 10).join(', ')})`);
       }
-      if (canonical(before.environments) !== canonical(doc.environments)) {
-        if (!rights.owner) throw new HttpError(403, 'forbidden', 'environments change only with the owner’s approval');
-        this.applyEnvironments(current, doc, rights.actor);
-        changed.push('environments');
-      }
       if (canonical(before.automations) !== canonical(doc.automations)) {
         if (!rights.owner) throw new HttpError(403, 'forbidden', 'automations change only with the owner’s approval');
         this.applyAutomations(current, doc, rights.actor);
         changed.push('automations');
       }
-      this.flushEnvDeletes(rights.actor);
       if (doc.milestones && canonical(before.milestones) !== canonical(doc.milestones)) {
         this.applyMilestones(current, doc, rights.actor);
         changed.push('milestones');
@@ -666,36 +637,6 @@ export class ConfigSync {
     // Entity history records the context's actor: the sync (or the approving owner), not the request's caller.
     withCorrelation({ actor: rights.actor }, () => (this.deps.events ? this.deps.events.atomic(run) : run()));
   }
-
-  private applyEnvironments(project: Project, doc: Doc, actor: string): void {
-    const svc = this.deps.environments;
-    if (!svc) throw new HttpError(503, 'unavailable', 'environments are not available on this master');
-    const existing = new Map(this.repos.environments.list(project.id).map((e) => [e.name, e]));
-    for (const env of doc.environments) {
-      const have = existing.get(env.name);
-      existing.delete(env.name);
-      if (!have) {
-        svc.create(project.id, env as never, actor);
-        continue;
-      }
-      const { name: _name, ...body } = env;
-      const same =
-        canonical(body) ===
-        canonical({
-          url: have.url,
-          gate: have.gate,
-          deploy: have.deploy,
-          health: have.health,
-          vars: have.vars,
-          runs_may_deploy: have.runs_may_deploy,
-        });
-      if (!same) svc.patch(have.id, body as never, undefined, actor);
-    }
-    // Rules that deploy to a removed environment are updated first by the automations step; delete afterwards.
-    this.pendingEnvDeletes = [...existing.values()].map((e) => e.id);
-  }
-
-  private pendingEnvDeletes: string[] = [];
 
   private applyAutomations(project: Project, doc: Doc, actor: string): void {
     // Matched by name; duplicate names pair up in order.
@@ -723,12 +664,6 @@ export class ConfigSync {
     }
     for (const list of existing.values()) for (const left of list) this.deps.automations.delete(left.id, actor);
     for (const rule of toCreate) this.deps.automations.create({ project: project.id, ...rule } as never, actor);
-  }
-
-  private flushEnvDeletes(actor: string): void {
-    const ids = this.pendingEnvDeletes;
-    this.pendingEnvDeletes = [];
-    for (const id of ids) this.deps.environments?.delete(id, actor);
   }
 
   private applyMilestones(project: Project, doc: Doc, actor: string): void {
@@ -830,7 +765,6 @@ export class ConfigSync {
     else if (
       type === 'config.changed' ||
       type.startsWith('automation.') ||
-      (type.startsWith('environment.') && !type.startsWith('environment.deploy')) ||
       type === 'milestone.created' ||
       type === 'milestone.updated' ||
       type === 'milestone.deleted'
@@ -915,7 +849,7 @@ export function describeDiff(a: Doc, b: Doc, bName: string): string {
   const paths = changedConfigPaths(a.config, b.config);
   if (paths.length) lines.push(`- settings: ${paths.slice(0, 15).join(', ')}${paths.length > 15 ? ', …' : ''}`);
   const names = (list: { name: string }[]) => list.map((x) => x.name);
-  for (const section of ['automations', 'environments'] as const) {
+  for (const section of ['automations'] as const) {
     if (canonical(a[section]) === canonical(b[section])) continue;
     const before = new Set(names(a[section]));
     const after = new Set(names(b[section]));

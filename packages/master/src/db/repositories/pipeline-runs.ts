@@ -43,6 +43,26 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
         .all();
     },
 
+    /**
+     * The first succeeded run of a project's pipelines (of `pipelineId` when given) that started after `since`, oldest
+     * first (`deployed:` follow-ups, VM-991).
+     */
+    succeededSince(projectId: string, since: string, pipelineId?: string): PipelineRun | undefined {
+      return db
+        .select()
+        .from(pipelineRuns)
+        .where(
+          and(
+            eq(pipelineRuns.project_id, projectId),
+            pipelineId ? eq(pipelineRuns.pipeline_id, pipelineId) : undefined,
+            eq(pipelineRuns.status, 'succeeded'),
+            sql`coalesce(${pipelineRuns.started_at}, ${pipelineRuns.created_at}) > ${since}`,
+          ),
+        )
+        .orderBy(pipelineRuns.created_at, pipelineRuns.id)
+        .get();
+    },
+
     /** Runs in any of `statuses` (every pipeline). */
     byStatus(statuses: readonly PipelineRunStatus[]): PipelineRun[] {
       return db

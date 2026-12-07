@@ -26,7 +26,6 @@ export const WATCH_CHECK_IDS = [
   'outbox',
   'automations',
   // VM-164
-  'environment',
   'jobs',
 ] as const;
 export const WATCH_CHECKS: readonly DoctorCheckDef[] = DOCTOR_CHECKS.filter((c) =>

@@ -9,7 +9,7 @@
  *   3. master files: artifacts, transcripts, the mirror cache;
  *   4. secrets used only by this project (and its deploy key); shared ones lose the project;
  *   5. database rows (the project row cascades to repos, tasks, milestones, runs, inbox, memory, prompts, schedules,
- *      automations, environments, artifacts, skills; project-only MCP entries and entity history are removed).
+ *      automations, artifacts, skills; project-only MCP entries and entity history are removed).
  * Activity events and usage buckets stay (audit and cost history). Events: `project.deleted`, `project.restored`,
  * `project.purged`.
  */
@@ -61,7 +61,6 @@ type Repos = Pick<
   | 'inbox'
   | 'artifacts'
   | 'automations'
-  | 'environments'
   | 'skills'
   | 'secrets'
   | 'events'
@@ -184,7 +183,6 @@ export class ProjectTrash {
       artifacts: r.artifacts.list({ project_id: projectId }).length,
       // Lists of automations and skills include global ones: count the project's own.
       automations: r.automations.list({ project_id: projectId }).filter((a) => a.project_id === projectId).length,
-      environments: r.environments.list(projectId).length,
       skills: r.skills.list({ project_id: projectId }).filter((x) => x.project_id === projectId).length,
     };
   }
