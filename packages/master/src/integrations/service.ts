@@ -7,6 +7,10 @@
  * adapter call and scrubbed from everything the adapter answers (errors, versions, identities, details).
  */
 import {
+  aiRunModes,
+  RUN_MODES,
+  SCHEDULED_MODES,
+  type Config,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_ROLE_NAMES,
   INTEGRATION_ROLES,
@@ -123,6 +127,25 @@ export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['m
   };
 }
 
+/**
+ * `run_modes` of a write (VM-903): only ai integrations have them; the modes in `RUN_MODES` order, null for none
+ * (= the provider's default). undefined = not given.
+ */
+export function checkRunModes(
+  kinds: readonly IntegrationKind[],
+  input: readonly RunMode[] | null | undefined,
+): RunMode[] | null | undefined {
+  if (input === undefined) return undefined;
+  if (input !== null && input.length > 0 && !kinds.includes('ai')) {
+    throw HttpError.badRequest('run_modes applies to ai integrations only', {
+      field: 'run_modes',
+      reason: 'wrong_kind',
+    });
+  }
+  if (!input?.length) return null;
+  return RUN_MODES.filter((m) => input.includes(m));
+}
+
 /** Legacy tables whose records report their own secret uses (`InlineSecrets` sources); their mirrors do not. */
 const MIRRORED_TABLES = new Set(['git_providers', 'accounts', 'config']);
 export class IntegrationService {
@@ -225,6 +248,8 @@ export class IntegrationService {
       allowed_projects: row.allowed_projects,
       enabled: row.enabled,
       mcp: row.mcp,
+      run_modes: row.run_modes ?? null,
+      allowed_modes: row.kinds.includes('ai') ? aiRunModes(row.provider, row.run_modes) : null,
       health: row.health,
       source: row.source,
       migrated_from:
@@ -244,6 +269,49 @@ export class IntegrationService {
 
   get(ref: string, viewer?: IntegrationViewer): Integration {
     return this.entry(this.row(ref, viewer));
+  }
+
+  /**
+   * Whether a run of `mode` may use `provider` (VM-903): true when no enabled ai integration of the provider exists
+   * (nothing restricts it), else when one of them serves the mode (`run_modes` or the provider's default).
+   */
+  providerServesMode(provider: string, mode: RunMode): boolean {
+    const rows = this.repo.list().filter((r) => r.enabled && r.provider === provider && r.kinds.includes('ai'));
+    return rows.length === 0 || rows.some((r) => aiRunModes(r.provider, r.run_modes).includes(mode));
+  }
+
+  /**
+   * Config paths that point a mode at a provider whose ai integrations do not serve it (VM-903, SPEC §17.44):
+   * `modes.<m>.provider`, `controller.provider`, `limits.fallback.<m>`, `modes.design.variants` and
+   * `model_policy.rules` (`set.provider` for `when.modes`, every scheduled mode when absent).
+   */
+  modeProviderProblems(config: Config): { path: string; message: string }[] {
+    const out: { path: string; message: string }[] = [];
+    const seen = new Set<string>();
+    const check = (path: string, provider: string, mode: RunMode) => {
+      if (this.providerServesMode(provider, mode) || seen.has(`${path}\0${provider}\0${mode}`)) return;
+      seen.add(`${path}\0${provider}\0${mode}`);
+      out.push({
+        path,
+        message:
+          `${path}: no enabled ${provider} integration serves ${mode} runs (its run_modes); ` +
+          `add ${mode} with vibem integration set <name> --run-modes … or pick another provider`,
+      });
+    };
+    for (const [mode, profile] of Object.entries(config.modes)) {
+      check(`modes.${mode}.provider`, profile.provider, mode as RunMode);
+    }
+    check('controller.provider', config.controller.provider, 'controller');
+    for (const [mode, provider] of Object.entries(config.limits.fallback)) {
+      if (provider !== 'none') check(`limits.fallback.${mode}`, provider, mode as RunMode);
+    }
+    for (const v of config.modes.design.variants) check('modes.design.variants', v.provider, 'design');
+    for (const rule of config.model_policy.rules) {
+      const provider = rule.set.provider;
+      if (!provider) continue;
+      for (const mode of rule.when.modes ?? SCHEDULED_MODES) check('model_policy.rules', provider, mode);
+    }
+    return out;
   }
 
   /** Every stored row (the MCP proxy's generated entries, VM-821). */
@@ -421,12 +489,14 @@ export class IntegrationService {
     }
     const settings = this.checkSettings(body.provider, body.settings ?? {});
     const allowed = this.projectIds(body.allowed_projects ?? []);
+    const runModes = checkRunModes(kinds, body.run_modes);
     // A legacy-backed provider (an account, a git provider) is created as its legacy record and mirrored (VM-819).
     const legacyId = this.legacy?.create(body, actor);
     if (legacyId) {
       const mirrored = this.repo.get(legacyId);
       if (mirrored) {
         if (body.kinds && kinds.some((k) => !mirrored.kinds.includes(k))) this.repo.update(legacyId, { kinds });
+        if (runModes !== undefined) this.repo.update(legacyId, { run_modes: runModes });
         const row = this.repo.get(legacyId)!;
         this.publish('integration.created', row, actor, `integration ${row.name} added (${row.provider})`);
         return this.entry(row);
@@ -447,6 +517,7 @@ export class IntegrationService {
         allowed_projects: allowed,
         enabled: body.enabled ?? true,
         mcp: body.mcp ? mcpToggle(body.mcp, { enabled: false }) : { enabled: false },
+        run_modes: runModes ?? null,
         health: UNKNOWN_HEALTH,
         source: 'owner',
         migrated_table: null,
@@ -482,7 +553,8 @@ export class IntegrationService {
     }
     this.checkNarrowing(row, kinds, allowed);
     const mcp = body.mcp !== undefined ? mcpToggle(body.mcp, row.mcp) : undefined;
-    if (this.legacy?.handles(row)) return this.patchLegacy(row, body, actor, kinds, settings, mcp);
+    const runModes = checkRunModes(kinds ?? row.kinds, body.run_modes);
+    if (this.legacy?.handles(row)) return this.patchLegacy(row, body, actor, kinds, settings, mcp, runModes);
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
       const auth =
@@ -498,6 +570,7 @@ export class IntegrationService {
         ...(allowed ? { allowed_projects: allowed } : {}),
         ...(body.enabled !== undefined ? { enabled: body.enabled } : {}),
         ...(mcp ? { mcp } : {}),
+        ...(runModes !== undefined ? { run_modes: runModes } : {}),
       })!;
       if (rename) {
         this.publish('integration.renamed', next, actor, `integration renamed ${row.name} → ${rename}`, {
@@ -533,6 +606,7 @@ export class IntegrationService {
     kinds: IntegrationKind[] | undefined,
     settings: Record<string, unknown> | undefined,
     mcp: IntegrationRow['mcp'] | undefined,
+    runModes: RunMode[] | null | undefined,
   ): Integration {
     this.legacy!.patch(row, body, actor);
     const mirrored = this.repo.get(row.id) ?? row;
@@ -541,6 +615,7 @@ export class IntegrationService {
       ...(settings ? { settings: { ...mirrored.settings, ...settings } } : {}),
       ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
       ...(mcp ? { mcp: { ...mirrored.mcp, ...mcp } } : {}),
+      ...(runModes !== undefined ? { run_modes: runModes } : {}),
     };
     const next = Object.keys(rest).length ? this.repo.update(row.id, rest)! : mirrored;
     if (next.name !== row.name) {

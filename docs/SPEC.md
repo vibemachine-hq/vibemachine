@@ -5789,6 +5789,16 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 - `enabled`: off = kept but unused (roles naming it fall back as if unset, with a warning on the project page);
   separate from `health`, which only checks set.
 - `mcp`: the "MCP for agents" toggle (§17.44.6).
+- `run_modes` (ai only, task VM-903; owner-only, never opened by permissions): the run modes it may serve; null or
+  empty = the provider's default — `claude`, `codex` every mode; `gemini`, `openrouter` chat, research, dev; `ollama`
+  chat, research; other ai providers like Gemini (never controller, test or merge unless the owner adds them). The
+  answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
+  a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
+  `limits.fallback.<m>`, `modes.design.variants[].provider`, `model_policy.rules[].set.provider` (for `when.modes`,
+  every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
+  under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
+  enabled ai integration is not restricted); and account selection skips an account whose integration does not serve
+  the run's mode (`global_controller` = controller), fallback included, like "no usable account".
 - `health {state ok|degraded|failing|unknown, error, checked_at, since}` (§17.44.3).
 - `source`: `builtin` (always present, not deletable: `builtin` = provider `vibemachine`, `webpush`), `env` (seeded
   from env vars, e.g. `VIBEM_GITEA_URL`; edited through env only, as today), `owner`, `migrated`. `migrated_from {table,

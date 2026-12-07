@@ -1557,6 +1557,8 @@ export async function buildApp({
           ? {
               checkIntegrationRoles: (before: JsonObject | null | undefined, next: JsonObject, projectId?: string) =>
                 integrationService.checkRoles(before, next, projectId),
+              // Run modes of ai integrations (VM-903): a mode pointed at a provider that does not serve it.
+              checkModeProviders: (config: Config) => integrationService.modeProviderProblems(config),
             }
           : {}),
         // Danger mode's host node (task VM-471): by id or name.

@@ -36,13 +36,16 @@ export function registerIntegrationRoutes(
   registerRoute(api, routes.getIntegration, deps, ({ params, principal }) =>
     integrations.get(params.ref, viewerOf(principal)),
   );
-  registerRoute(api, routes.createIntegration, deps, ({ body, principal }) =>
-    integrations.create(body, actorOf(principal)),
-  );
+  registerRoute(api, routes.createIntegration, deps, ({ body, principal }) => {
+    // Which run modes an ai integration may serve (VM-903) is the owner's, whatever permissions open.
+    if (principal?.grant.kind !== 'owner') ownerOnlyFields(body, ['run_modes']);
+    return integrations.create(body, actorOf(principal));
+  });
   registerRoute(api, routes.patchIntegration, deps, ({ params, body, ifMatch, principal, request }) => {
     if (principal?.grant.kind !== 'owner') {
       // Credentials stay the owner's always; where they are sent and who may use them unless permissions open it.
-      ownerOnlyFields(body, ['auth']);
+      // So do the run modes an ai integration may serve (VM-903): controllers must not widen them.
+      ownerOnlyFields(body, ['auth', 'run_modes']);
       // "MCP for agents" (VM-821) sends the credential to a server for runs: like the url, the owner's.
       ownerOnlyFields(
         body,

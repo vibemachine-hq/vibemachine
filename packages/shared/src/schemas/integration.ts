@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import { LIVE_SMOKE_PROVIDER_IDS, type LiveSmokeProvider } from '../live-smoke.js';
 import { LINE_CONTROL_CHARS, RUN_MODES, Ulid, Version } from './common.js';
+import type { RunMode } from './run.js';
 import { SecretInput, SecretName } from './misc.js';
 import { named } from './registry.js';
 
@@ -260,6 +261,30 @@ export const IntegrationTestResult = named(
 );
 export type IntegrationTestResult = z.infer<typeof IntegrationTestResult>;
 
+/**
+ * Run modes an ai integration may serve by default (VM-903, VM-823 proposal §5.3): Claude and Codex every mode;
+ * Gemini and OpenRouter chat, research and dev (a dev result still goes through a test run on a frontier provider);
+ * a local Ollama chat and research; any other ai provider like Gemini. Never controller, test or merge unless the owner
+ * adds them (`run_modes`, owner-only).
+ */
+export const AI_DEFAULT_RUN_MODES: Readonly<Record<string, readonly RunMode[]>> = {
+  claude: RUN_MODES,
+  codex: RUN_MODES,
+  gemini: ['chat', 'research', 'dev'],
+  openrouter: ['chat', 'research', 'dev'],
+  ollama: ['chat', 'research'],
+};
+const OTHER_AI_RUN_MODES: readonly RunMode[] = ['chat', 'research', 'dev'];
+
+/** The run modes an ai integration serves: its own `run_modes`, else (null or empty) the provider's default. */
+export function aiRunModes(provider: string, runModes: readonly RunMode[] | null | undefined): RunMode[] {
+  if (runModes?.length) return [...runModes];
+  return [...(Object.hasOwn(AI_DEFAULT_RUN_MODES, provider) ? AI_DEFAULT_RUN_MODES[provider]! : OTHER_AI_RUN_MODES)];
+}
+
+/** `run_modes` as written: a list of run modes; null or [] = back to the provider's default. */
+const IntegrationRunModes = z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).nullable();
+
 export const Integration = named(
   'Integration',
   z.object({
@@ -278,6 +303,10 @@ export const Integration = named(
     enabled: z.boolean(),
     /** "MCP for agents" toggle (§17.44.6, VM-821). */
     mcp: IntegrationMcp,
+    /** ai integrations (VM-903): the stored run modes, owner-only; null = the provider's default. */
+    run_modes: z.array(z.enum(RUN_MODES)).nullable(),
+    /** ai integrations: the run modes it serves now (`run_modes` or the default, `aiRunModes`); null for other kinds. */
+    allowed_modes: z.array(z.enum(RUN_MODES)).nullable(),
     health: IntegrationHealth,
     source: z.enum(INTEGRATION_SOURCES),
     migrated_from: z.object({ table: z.string(), key: z.string() }).nullable(),
@@ -305,6 +334,8 @@ export const IntegrationCreate = named(
     enabled: z.boolean().optional(),
     /** "MCP for agents" (§17.44.6). */
     mcp: IntegrationMcpInput.optional(),
+    /** ai integrations (VM-903): the run modes it may serve (owner-only); absent/null/[] = the provider's default. */
+    run_modes: IntegrationRunModes.optional(),
   }),
 );
 export type IntegrationCreate = z.infer<typeof IntegrationCreate>;
@@ -324,6 +355,8 @@ export const IntegrationPatch = named(
     enabled: z.boolean().optional(),
     /** "MCP for agents" (§17.44.6): replaces the toggle (owner-only fields: server). */
     mcp: IntegrationMcpInput.optional(),
+    /** ai integrations (VM-903): replaces the run modes (owner-only); null or [] = the provider's default. */
+    run_modes: IntegrationRunModes.optional(),
   }),
 );
 export type IntegrationPatch = z.infer<typeof IntegrationPatch>;

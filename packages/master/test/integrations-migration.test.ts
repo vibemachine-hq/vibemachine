@@ -338,6 +338,63 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await integration('key-b'))?.last_test).toMatchObject({ ok: true });
   });
 
+  it('run_modes (VM-903): owner-only, defaults per provider, config refuses a mode no integration serves', async () => {
+    // Defaults: claude and codex serve every mode.
+    const cx = (await integration('cx'))!;
+    expect(cx).toMatchObject({
+      run_modes: null,
+      allowed_modes: ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design'],
+    });
+    expect((await integration('gitea-lab'))?.allowed_modes).toBeNull();
+    // A controller cannot narrow or widen them (not even with permissions: the field is the owner's).
+    const ctl = new TokenService({ repos: db.repos }).create({ scope: 'controller:global' }).secret;
+    const denied = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/integrations/cx',
+      headers: { authorization: `Bearer ${ctl}` },
+      payload: { run_modes: ['chat'] },
+    });
+    expect(denied.statusCode, denied.body).toBe(403);
+    // Only ai integrations take them.
+    const wrong = await api('PATCH', '/integrations/gitea-lab', { run_modes: ['dev'] });
+    expect(wrong.statusCode).toBe(400);
+    // The owner narrows codex to chat + research (order normalised).
+    const set = await api('PATCH', '/integrations/cx', { run_modes: ['research', 'chat'] });
+    expect(set.statusCode, set.body).toBe(200);
+    expect(set.json()).toMatchObject({ run_modes: ['chat', 'research'], allowed_modes: ['chat', 'research'] });
+    expect(db.repos.accounts.getByName('cx')).toMatchObject({ provider: 'codex' }); // still the same account
+
+    // Config: pointing dev at codex is refused; claude stays fine; unrelated writes are not blocked.
+    const dev = await api('PATCH', '/config', { modes: { dev: { provider: 'codex' } } });
+    expect(dev.statusCode, dev.body).toBe(400);
+    expect(dev.json()).toMatchObject({
+      error: { details: { reason: 'mode_not_allowed', paths: ['modes.dev.provider'] } },
+    });
+    expect(dev.body).toContain('no enabled codex integration serves dev runs');
+    const fallback = await api('PATCH', '/config', { limits: { fallback: { test: 'codex' } } });
+    expect(fallback.statusCode).toBe(400);
+    expect(fallback.json()).toMatchObject({ error: { details: { paths: ['limits.fallback.test'] } } });
+    const rule = await api('PATCH', '/config', {
+      model_policy: { rules: [{ when: { modes: ['research'] }, set: { provider: 'codex' }, reason: 'r' }] },
+    });
+    expect(rule.statusCode, rule.body).toBe(200); // research is served
+    const rule2 = await api('PATCH', '/config', {
+      model_policy: { rules: [{ when: {}, set: { provider: 'codex' }, reason: 'every mode' }] },
+    });
+    expect(rule2.statusCode).toBe(400);
+    expect((await api('PATCH', '/config', { modes: { dev: { provider: 'claude' } } })).statusCode).toBe(200);
+
+    // Selection: a dev run never gets the codex account, a research run does.
+    const accounts = new AccountService({ db, repos: db.repos });
+    const docs = ids.docs.id;
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })).toBeUndefined();
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'research' })?.name).toBe('cx');
+    // Back to the default.
+    const reset = await api('PATCH', '/integrations/cx', { run_modes: null });
+    expect(reset.json()).toMatchObject({ run_modes: null });
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })?.name).toBe('cx');
+  });
+
   it('writes through /integrations reach accounts and git providers', async () => {
     const acc = await api('POST', '/integrations', {
       name: 'key-c',

@@ -1,5 +1,6 @@
 import {
   AccountPlan,
+  aiRunModes,
   planLabel,
   accountLimitedUntil,
   providerLimitUntil,
@@ -56,7 +57,7 @@ const EMPTY_WINDOW: UsageWindow = {
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
@@ -710,11 +711,22 @@ export class AccountService {
     if (account.provider !== q.provider) return false;
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(q.projectId)) return false;
     if (account.enabled === false) return false; // switched off by the owner (VM-739)
+    if (q.mode && !this.servesMode(account, q.mode)) return false;
     if (account.state !== 'ok' && account.state !== 'limited') return false;
     if (accountLimitedUntil(account, this.now())) return false;
     if (account.secret !== null) return true;
     // A node login: present on the node and not refused there (task 215).
     return account.nodes.includes(q.nodeId) && account.node_states[q.nodeId]?.state !== 'invalid';
+  }
+
+  /**
+   * The account's ai integration (same id, VM-819) serves runs of `mode` (VM-903): its `run_modes`, else the
+   * provider's default. Without an integration row (before the integrations migration) every mode is fine.
+   */
+  servesMode(account: Pick<Account, 'id' | 'provider'>, mode: AccountMode): boolean {
+    const row = this.opts.repos.integrations?.get(account.id);
+    if (!row || !row.kinds.includes('ai')) return true;
+    return aiRunModes(row.provider, row.run_modes).includes(mode === 'global_controller' ? 'controller' : mode);
   }
 
   /**

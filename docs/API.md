@@ -686,6 +686,12 @@ edits and deletes (change the setting); global roles the owner sets go back to t
 Health (`integrations.health_minutes`, default 15, 0 = off; enabled integrations with an adapter): one failed check =
 `degraded`, two in a row or a revoked credential = `failing` with one `health` inbox item `integration:<id>`; the next
 success (a check or a passing Test) resolves it; disabling or removing the integration resolves it too.
+`run_modes` (ai integrations, task VM-903): `IntegrationCreate`/`IntegrationPatch` take `run_modes: RunMode[] | null`
+(null or [] = the provider's default; 400 on other kinds; 403 for anyone but the owner, whatever permissions say); an
+integration answers `run_modes` (stored) and `allowed_modes` (effective, null for other kinds). `PATCH /config` and
+`PATCH /projects/:id/config` answer 400 `validation_failed` with `details {reason: mode_not_allowed, paths[]}` when the
+write points a mode at a provider none of whose enabled ai integrations serves it (SPEC §17.44.1); account selection
+skips such accounts. CLI: `vibem integration add|set … --run-modes <mode,…|default>`; `show` prints them.
 Claude and Codex accounts (task VM-824) are `ai` integrations with the same id and the `claude`/`codex` adapters: Test
 reports the account state (capability `runs`), node logins (`device_login`, a node-login subscription) and, for an API
 key, the provider's model list (`models`; a free authenticated call, never a run); health is the account state only

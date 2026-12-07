@@ -8,9 +8,9 @@ export type IntegrationRow = typeof integrations.$inferSelect;
 
 export type IntegrationInsert = Omit<
   IntegrationRow,
-  'id' | 'version' | 'name_key' | 'created_at' | 'updated_at' | 'detected_at' | 'last_test'
+  'id' | 'version' | 'name_key' | 'created_at' | 'updated_at' | 'detected_at' | 'last_test' | 'run_modes'
 > &
-  Partial<Pick<IntegrationRow, 'id' | 'detected_at' | 'last_test'>>;
+  Partial<Pick<IntegrationRow, 'id' | 'detected_at' | 'last_test' | 'run_modes'>>;
 
 export type IntegrationUpdate = Partial<
   Omit<IntegrationRow, 'id' | 'version' | 'name_key' | 'created_at' | 'updated_at' | 'source'>

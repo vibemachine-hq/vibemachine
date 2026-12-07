@@ -85,6 +85,12 @@ export interface ConfigServiceOptions {
    */
   checkModeAccounts?: (effective: Config) => string[];
   /**
+   * Run modes of ai integrations (VM-903): config paths that point a mode at a provider none of whose enabled ai
+   * integrations serves that mode, each with its message. Only problems under the paths a patch changes refuse it
+   * (400, reason `mode_not_allowed`), so a narrowed integration never blocks unrelated config writes.
+   */
+  checkModeProviders?: (effective: Config) => { path: string; message: string }[];
+  /**
    * Integration roles (task VM-818): throws 400 when a patch adds a name that is unknown, of the wrong kind, disabled
    * or (project layer) not allowed for the project. Checked when a patch changes `integrations.roles`.
    */
@@ -579,6 +585,7 @@ export class ConfigService {
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? []);
       this.rolesCheck(paths, before as JsonObject, next);
       this.modeAccountsCheck(paths, { global: next as ConfigOverrides });
+      this.modeProvidersCheck(paths, { global: next as ConfigOverrides });
       const warnings = [...refWarnings, ...this.limitsCheck(paths, { global: next as ConfigOverrides }, opts)];
       if (paths.length > 0) {
         this.repos.config.put(next);
@@ -759,6 +766,21 @@ export class ConfigService {
     }
   }
 
+  /** Run modes of ai integrations (VM-903): see {@link ConfigServiceOptions.checkModeProviders}. */
+  private modeProvidersCheck(paths: string[], layers: { global: ConfigOverrides; project?: ConfigOverrides }): void {
+    const check = this.opts.checkModeProviders;
+    if (!check || paths.length === 0) return;
+    const under = (problem: string) =>
+      paths.some((c) => c === problem || problem.startsWith(`${c}.`) || c.startsWith(`${problem}.`));
+    const problems = check(resolveConfig(layers).config).filter((p) => under(p.path));
+    if (problems.length) {
+      throw new HttpError(400, 'validation_failed', problems.map((p) => p.message).join('; '), {
+        reason: 'mode_not_allowed',
+        paths: problems.map((p) => p.path),
+      });
+    }
+  }
+
   /** Applies a merge patch to a project's overrides; `ifMatch` against the project version. */
   patchProject(
     project: Project,
@@ -802,6 +824,7 @@ export class ConfigService {
       const refWarnings = checkRefs(before as JsonObject, next, paths, this.opts.refs?.() ?? [], current.id);
       this.rolesCheck(paths, before as JsonObject, next, current.id);
       this.modeAccountsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides });
+      this.modeProvidersCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides });
       const warnings = [
         ...refWarnings,
         ...this.limitsCheck(paths, { global: global as ConfigOverrides, project: next as ConfigOverrides }, opts),

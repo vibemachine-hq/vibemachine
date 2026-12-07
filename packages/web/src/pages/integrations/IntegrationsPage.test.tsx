@@ -50,6 +50,8 @@ const base: Integration = {
   allowed_projects: [],
   enabled: true,
   mcp: { enabled: true },
+  run_modes: null,
+  allowed_modes: null,
   health: { state: 'ok', error: null, checked_at: now, since: now, failures: 0 },
   source: 'migrated',
   migrated_from: { table: 'git_providers', key: 'gitea-lab' },
