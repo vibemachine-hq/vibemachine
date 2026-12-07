@@ -4030,3 +4030,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tokens cost, so the check skips only when the account clearly cannot hold the step. A step without a cap is skipped,
   not run uncapped: agent steps are the exception and must say what they may spend. Skipping (not failing) keeps a
   pipeline going when only a check could not run; the note says why.
+- **2026-12-07 — Prod updates itself through the self-update pipeline, with approval (owner, task VM-1025).** The
+  self-update pipeline (`docs/pipelines/self-update.yaml`) runs as a global pipeline in the instance it updates, with
+  approval on: the owner approves each run, the instance restarts mid-run and the run resumes there. This replaces
+  the "never deploys itself" part of decision 39 for the reference installation; promotion to prod still needs the
+  owner's approval. Chosen over a pipeline on the dev instance updating prod over SSH, which would have needed dev to
+  be up during the update and to hold a host SSH key and a prod owner token. Deploy targets are unchanged: a target
+  pointing at the instance its node runs in is still refused (SPEC, deploy targets).
