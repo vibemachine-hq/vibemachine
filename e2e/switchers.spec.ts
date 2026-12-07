@@ -70,8 +70,17 @@ async function settle(page: Page): Promise<void> {
 /** Checks the groups on screen (at least `min`) and saves a screenshot. */
 async function check(page: Page, info: TestInfo, name: string, min = 1): Promise<void> {
   await settle(page);
-  const found = await groups(page);
-  expect(found.length, `${name}: radio groups on screen`).toBeGreaterThanOrEqual(min);
+  // Retried (VM-1126): a group in a section that renders after the page got quiet (a later query) counts too.
+  let found: Group[] = [];
+  await expect
+    .poll(
+      async () => {
+        found = await groups(page);
+        return found.length;
+      },
+      { message: `${name}: radio groups on screen` },
+    )
+    .toBeGreaterThanOrEqual(min);
   const dir = join(SHOTS, 'switchers', info.project.name);
   mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: true });
@@ -83,11 +92,17 @@ async function check(page: Page, info: TestInfo, name: string, min = 1): Promise
     .filter((g) => g.oneLine && !COMPACT.has(g.label) && Math.abs(g.height - want) > 1)
     .map((g) => `${g.label}: ${g.height}px`);
   expect.soft(off, `${name}: switcher height ≠ ${want}px`).toEqual([]);
-  const overflow = await page.evaluate(() => {
-    const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
-    return els.some((e) => e.scrollWidth > e.clientWidth + 1);
-  });
-  expect(overflow, `${name}: horizontal scrolling`).toBe(false);
+  // Retried too: a row mid-layout (a chart sizing itself) is wider for a frame; a page that scrolls sideways stays so.
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const els = [document.documentElement, document.getElementById('main')].filter(Boolean) as HTMLElement[];
+          return els.some((e) => e.scrollWidth > e.clientWidth + 1);
+        }),
+      { message: `${name}: horizontal scrolling` },
+    )
+    .toBe(false);
 }
 
 async function api<T>(page: Page, path: string): Promise<T> {

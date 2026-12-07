@@ -2231,6 +2231,10 @@ test('follow-up card (VM-1002): waiting with its condition and Cancel, fired wit
   await expect(strip).toContainText('2 follow-ups waiting');
   await strip.locator('summary').click();
   await expect(strip).toContainText('run 01M97Z0000000000000000RVN8 ended — Read its handoff.');
+  // The click scrolled #main up to the strip; the transcript is windowed, so the cards at its end may be unmounted
+  // now, depending on whether it re-pinned to the end (VM-1126). Back to the end, where they are mounted again.
+  await page.locator('#main').evaluate((m) => (m.scrollTop = m.scrollHeight));
+  await expect(cards).toHaveCount(2);
   await waiting.scrollIntoViewIfNeeded();
   await check(page, w, info, 'vm1002-follow-ups', { keepLayout: true });
 
@@ -5879,11 +5883,23 @@ test('times are 24 h in an en-US browser: Accounts, Dashboard, Automations (VM-3
   ] as const) {
     await page.goto(`${base()}${path}`);
     await settle(page);
-    const text = await page.locator('body').innerText();
-    // Some time is on the page, and none of them is a 12 h one.
-    // The page text in the message (VM-1098: a phone-only flake whose failing check was not recorded).
+    // Some time is on the page, and none of them is a 12 h one. Retried (VM-1126): a section that renders after the
+    // page got quiet (a later query) brings the time; one read right after settle() failed on the phone now and then.
+    let text = '';
+    await expect
+      .poll(
+        async () => {
+          text = await page.locator('body').innerText();
+          return /\b\d{2}:\d{2}\b/.test(text);
+        },
+        { message: `${path}: a clock time` },
+      )
+      .toBe(true)
+      .catch((err: Error) => {
+        // The page text in the message (VM-1098: a phone-only flake whose failing check was not recorded).
+        throw new Error(`${err.message}\n--- page text ---\n${text.slice(0, 3000)}`, { cause: err });
+      });
     const shown = `\n--- page text ---\n${text.slice(0, 3000)}`;
-    expect(text, `${path}: a clock time${shown}`).toMatch(/\b\d{2}:\d{2}\b/);
     expect(text.match(/\b\d{1,2}:\d{2}(:\d{2})?\s?[AP]M\b/g), `${path}: 12 h times${shown}`).toBeNull();
     await check(page, w, info, shot);
   }
