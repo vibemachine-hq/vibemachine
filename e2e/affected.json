@@ -19,7 +19,8 @@
     "e2e/inbox-swipe.spec.ts",
     "e2e/project-inbox.spec.ts",
     "e2e/pause-after-cycle.spec.ts",
-    "e2e/integrations.spec.ts"
+    "e2e/integrations.spec.ts",
+    "e2e/pipelines.spec.ts"
   ],
   "rules": [
     {
@@ -71,6 +72,7 @@
       "grep": "node"
     },
     { "paths": ["packages/web/src/pages/integrations/"], "grep": "integrations|git provider" },
+    { "paths": ["packages/web/src/pages/pipelines/"], "grep": "pipelines" },
     { "paths": ["packages/web/src/pages/ActivityPage.tsx"], "grep": "activity" },
     { "paths": ["packages/web/src/pages/HistoryPage.tsx"], "grep": "history" },
     { "paths": ["packages/web/src/pages/JobsPage.tsx"], "grep": "job" },

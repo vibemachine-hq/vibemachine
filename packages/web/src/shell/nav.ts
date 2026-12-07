@@ -10,6 +10,7 @@ import {
   ChartColumn,
   Server,
   Settings,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -28,6 +29,7 @@ export const NAV: NavItem[] = [
   { to: '/controller', label: 'Global controller', icon: Bot },
   { to: '/nodes', label: 'Nodes', icon: Server },
   { to: '/integrations', label: 'Integrations', icon: Plug },
+  { to: '/pipelines', label: 'Pipelines', icon: Workflow },
   { to: '/usage', label: 'Usage', icon: ChartColumn },
   { to: '/settings', label: 'Settings', icon: Settings },
 ];

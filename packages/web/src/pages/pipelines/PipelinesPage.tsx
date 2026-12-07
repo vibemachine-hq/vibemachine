@@ -1,0 +1,553 @@
+/**
+ * Pipelines page (task VM-990, SPEC §17.45.7), per project (`/projects/<slug>/pipelines`) and global (`/pipelines`):
+ * the list; a pipeline's editor with Save, Test (the dry-run's plan), Run (variables, a step to start from) and
+ * Delete; its runs; one run with per-step status and logs, Rerun from here and Cancel (`PipelineRuns.tsx`). The global
+ * page lists every pipeline and edits the global ones; a project's open on its project page.
+ */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { Pipeline, PipelinePlan, PipelineRun, Project } from '@vibem/shared';
+import { ArrowLeft, FlaskConical, Play, Plus, Trash2, Workflow } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { Link, useNavigate } from 'react-router';
+import { api, errorMessage, isNotFound } from '../../lib/api.js';
+import { useEventListener } from '../../lib/events.js';
+import { useDocumentTitle } from '../../shell/Shell.js';
+import { ago } from '../../ui/format.js';
+import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { useProjects } from '../../ui/projects.js';
+import { AREA, Button, Dialog, Segmented } from '../controls.js';
+import { PipelineEditor } from './PipelineEditor.js';
+import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js';
+import {
+  NEW_SEGMENT,
+  blankDraft,
+  draftOf,
+  kvText,
+  parseKv,
+  pipelinesBase,
+  problemsOf,
+  sameDraft,
+  saveBody,
+  triggerText,
+  viewOf,
+  type Draft,
+} from './model.js';
+
+export const pipelinesKey = (scope: string) => ['pipelines', 'list', scope] as const;
+export const pipelineKey = (scope: string, name: string) => ['pipelines', 'one', scope, name] as const;
+
+/** Lists, runs and run details refresh on every pipeline event. */
+function usePipelineEvents() {
+  const qc = useQueryClient();
+  useEventListener((e) => {
+    if (e.type.startsWith('pipeline.')) void qc.invalidateQueries({ queryKey: ['pipelines'] });
+  });
+}
+
+export function usePipelineList(project: Project | null) {
+  return useQuery({
+    queryKey: pipelinesKey(project?.id ?? 'all'),
+    queryFn: async () =>
+      (
+        await api.ops.listPipelines({
+          query: { limit: 200, ...(project ? { project: project.id } : {}) } as never,
+        })
+      ).items as Pipeline[],
+  });
+}
+
+/** The global page's document title (a project's page sets its own). */
+export function GlobalPipelinesTitle({ sub }: { sub: string }) {
+  const view = viewOf(sub);
+  useDocumentTitle(view.kind === 'list' ? 'Pipelines' : `Pipelines · ${'name' in view ? view.name : 'new'}`);
+  return null;
+}
+
+/** `sub` = the path below the pipelines page (`deploy-web/runs/<id>`). */
+export function PipelinesPage({ project, sub }: { project: Project | null; sub: string }) {
+  usePipelineEvents();
+  const view = viewOf(sub);
+  const base = pipelinesBase(project?.slug ?? null);
+  if (view.kind === 'list') return <PipelineList project={project} base={base} />;
+  if (view.kind === 'new') return <PipelineDetail project={project} base={base} name={null} tab="editor" />;
+  if (view.kind === 'run') {
+    return <PipelineRunView base={base} name={view.name} runId={view.runId} />;
+  }
+  return <PipelineDetail project={project} base={base} name={view.name} tab={view.tab} />;
+}
+
+function PipelineList({ project, base }: { project: Project | null; base: string }) {
+  const list = usePipelineList(project);
+  const projects = useProjects();
+  const navigate = useNavigate();
+  const items = list.data ?? [];
+  const projectOf = (id: string | null) => (id ? projects.data?.find((p) => p.id === id) : undefined);
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Pipelines">
+      <div className="flex flex-wrap items-center gap-2">
+        <h2 className="text-[15px] font-semibold">Pipelines</h2>
+        <span className="text-[12px] text-tx3">{items.length || ''}</span>
+        <span className="ml-auto">
+          <Button kind="primary" onClick={() => navigate(`${base}/${NEW_SEGMENT}`)} label="New pipeline">
+            <Plus size={14} aria-hidden="true" />
+            <span>Pipeline</span>
+          </Button>
+        </span>
+      </div>
+      {list.error ? (
+        <Note tone="red">{errorMessage(list.error)}</Note>
+      ) : list.isPending ? (
+        <Note>Loading…</Note>
+      ) : items.length === 0 ? (
+        <EmptyState title="No pipelines yet">
+          A pipeline runs commands on a node, a server or an integration when something happens — a merge, a verified
+          task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
+          {project
+            ? 'Ask the controller to plan one with you, or add one here.'
+            : 'Global pipelines have no repos; project pipelines live on their project’s page.'}
+        </EmptyState>
+      ) : (
+        <ul
+          className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1"
+          aria-label="Pipeline list"
+        >
+          {items.map((p) => {
+            const owner = projectOf(p.project_id);
+            const href = p.project_id
+              ? owner
+                ? `${pipelinesBase(owner.slug)}/${p.name}`
+                : null
+              : `${pipelinesBase(null)}/${p.name}`;
+            return (
+              <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3">
+                <Workflow size={15} className="shrink-0 text-tx3" aria-hidden="true" />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    {href ? (
+                      <Link to={href} className="font-mono text-[13px] font-semibold text-blue hover:underline">
+                        {p.name}
+                      </Link>
+                    ) : (
+                      <span className="font-mono text-[13px] font-semibold">{p.name}</span>
+                    )}
+                    {!project ? (
+                      <Pill tone={p.project_id ? 'tx2' : 'ac'}>
+                        {p.project_id ? (owner?.name ?? 'project') : 'global'}
+                      </Pill>
+                    ) : null}
+                    {p.enabled ? null : <Pill tone="gray">disabled</Pill>}
+                    {p.approval ? <Pill tone="yellow">approval</Pill> : null}
+                  </div>
+                  {p.description ? (
+                    <p className="line-clamp-2 text-[12px] break-words text-tx2">{p.description}</p>
+                  ) : null}
+                  <p className="text-[12px] break-words text-tx3">
+                    {p.triggers.length ? p.triggers.map(triggerText).join(' · ') : 'no trigger'} · {p.steps.length} step
+                    {p.steps.length === 1 ? '' : 's'}
+                  </p>
+                </div>
+                <LastRun pipeline={p} href={href} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function LastRun({ pipeline, href }: { pipeline: Pipeline; href: string | null }) {
+  const q = useQuery({
+    queryKey: ['pipelines', 'runs', pipeline.id, 'last'],
+    queryFn: async () =>
+      (await api.ops.listPipelineRuns({ params: { id: pipeline.id }, query: { limit: 1 } as never })).items[0] as
+        PipelineRun | undefined,
+  });
+  const run = q.data;
+  if (!run) return <span className="text-[12px] text-tx3">{q.isPending ? '' : 'never run'}</span>;
+  const body = (
+    <span className="flex items-center gap-2 text-[12px] text-tx3">
+      <RunStatus status={run.status} />
+      {ago(run.created_at)}
+    </span>
+  );
+  return href ? (
+    <Link to={`${href}/runs/${run.id}`} aria-label={`Last run of ${pipeline.name}: ${run.status}`}>
+      {body}
+    </Link>
+  ) : (
+    body
+  );
+}
+
+/** One pipeline (or a new one): header with actions, then the editor or its runs. */
+function PipelineDetail({
+  project,
+  base,
+  name,
+  tab,
+}: {
+  project: Project | null;
+  base: string;
+  name: string | null;
+  tab: 'editor' | 'runs';
+}) {
+  const q = useQuery({
+    queryKey: pipelineKey(project?.id ?? 'global', name ?? NEW_SEGMENT),
+    queryFn: async () =>
+      (await api.ops.getPipeline({
+        params: { id: name! },
+        query: project ? { project: project.id } : {},
+      })) as Pipeline,
+    enabled: name !== null,
+  });
+  if (name !== null && q.error) {
+    return (
+      <EmptyState title="Pipeline not found">
+        {isNotFound(q.error) ? `There is no pipeline “${name}” here.` : errorMessage(q.error)}{' '}
+        <Link className="text-blue hover:underline" to={base}>
+          All pipelines
+        </Link>
+      </EmptyState>
+    );
+  }
+  if (name !== null && !q.data) return <Note>Loading…</Note>;
+  return <PipelineScreen key={q.data?.id ?? 'new'} project={project} base={base} pipeline={q.data ?? null} tab={tab} />;
+}
+
+function PipelineScreen({
+  project,
+  base,
+  pipeline,
+  tab,
+}: {
+  project: Project | null;
+  base: string;
+  pipeline: Pipeline | null;
+  tab: 'editor' | 'runs';
+}) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const global = project === null;
+  const saved = useMemo(() => (pipeline ? draftOf(pipeline) : blankDraft(global)), [pipeline, global]);
+  const [draft, setDraft] = useState<Draft>(saved);
+  const [yamlInvalid, setYamlInvalid] = useState(false);
+  const [dialog, setDialog] = useState<'test' | 'run' | 'delete' | null>(null);
+  // A newer version from elsewhere (an ssh host key pinned by a dry-run) is taken while nothing is edited here.
+  const [base0, setBase0] = useState(saved);
+  useEffect(() => {
+    if (saved !== base0) {
+      if (sameDraft(draft, base0)) setDraft(saved);
+      setBase0(saved);
+    }
+  }, [saved, base0, draft]);
+  const dirty = !sameDraft(draft, saved);
+  const save = useMutation({
+    mutationFn: async () => {
+      const body = saveBody(draft);
+      if (!pipeline) {
+        return (await api.ops.createPipeline({
+          body: { ...body, ...(project ? { project: project.id } : {}) } as never,
+        })) as Pipeline;
+      }
+      return (await api.ops.patchPipeline(
+        { params: { id: pipeline.id }, body: body as never },
+        { ifVersion: pipeline.version },
+      )) as Pipeline;
+    },
+    onSuccess: (p) => {
+      setDraft(draftOf(p));
+      qc.setQueryData(pipelineKey(project?.id ?? 'global', p.name), p);
+      void qc.invalidateQueries({ queryKey: ['pipelines', 'list'] });
+      if (!pipeline || p.name !== pipeline.name) navigate(`${base}/${p.name}`, { replace: true });
+    },
+  });
+  const title = pipeline ? pipeline.name : 'New pipeline';
+  const problems = problemsOf(save.error);
+  const disabledWhy = !pipeline ? 'Save it first' : dirty ? 'Save the changes first' : undefined;
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label={`Pipeline ${title}`}>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Link to={base} className="inline-flex items-center gap-1 text-[12px] text-tx3 hover:text-tx">
+          <ArrowLeft size={13} aria-hidden="true" /> Pipelines
+        </Link>
+        <h2 className="min-w-0 font-mono text-[15px] font-semibold break-all">{title}</h2>
+        {pipeline ? <span className="text-[12px] text-tx3">v{pipeline.version}</span> : null}
+        {pipeline && !pipeline.enabled ? <Pill tone="gray">disabled</Pill> : null}
+        {dirty ? <Pill tone="yellow">unsaved</Pill> : null}
+        <span className="ml-auto flex flex-wrap gap-2 max-md:ml-0 max-md:w-full">
+          <Button
+            kind="primary"
+            disabled={!dirty || save.isPending || yamlInvalid}
+            onClick={() => save.mutate()}
+            title={yamlInvalid ? 'The YAML does not parse' : undefined}
+          >
+            {save.isPending ? 'Saving…' : pipeline ? 'Save' : 'Create'}
+          </Button>
+          <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('test')}>
+            <FlaskConical size={13} aria-hidden="true" /> Test
+          </Button>
+          <Button disabled={!!disabledWhy} title={disabledWhy} onClick={() => setDialog('run')}>
+            <Play size={13} aria-hidden="true" /> Run
+          </Button>
+          {dirty && pipeline ? <Button onClick={() => setDraft(saved)}>Discard</Button> : null}
+          {pipeline ? (
+            <Button square label={`Delete ${pipeline.name}`} onClick={() => setDialog('delete')}>
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          ) : null}
+        </span>
+      </div>
+      {save.error ? (
+        <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
+          {problems && problems.length > 0 ? (
+            <>
+              <p className="font-semibold">The pipeline was not saved:</p>
+              <ul className="mt-1 list-disc pl-5">
+                {problems.map((p) => (
+                  <li key={p} className="break-words">
+                    {p}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <p className="break-words">{errorMessage(save.error)}</p>
+          )}
+        </div>
+      ) : null}
+      {pipeline ? (
+        <Segmented
+          label="Pipeline view"
+          value={tab}
+          options={['editor', 'runs'] as const}
+          labels={{ editor: 'Definition', runs: 'Runs' }}
+          onChange={(v) => navigate(`${base}/${pipeline.name}${v === 'runs' ? '/runs' : ''}`)}
+        />
+      ) : null}
+      {tab === 'runs' && pipeline ? (
+        <PipelineRunsList pipeline={pipeline} base={base} />
+      ) : (
+        <PipelineEditor draft={draft} onChange={setDraft} projectId={project?.id ?? null} onInvalid={setYamlInvalid} />
+      )}
+      {dialog === 'test' && pipeline ? <TestDialog pipeline={pipeline} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'run' && pipeline ? (
+        <RunDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
+      ) : null}
+      {dialog === 'delete' && pipeline ? (
+        <DeleteDialog pipeline={pipeline} base={base} onClose={() => setDialog(null)} />
+      ) : null}
+    </section>
+  );
+}
+
+const CHECK_TONE = { ok: 'green', warn: 'yellow', error: 'red' } as const;
+
+/** The dry-run: the plan of the saved version; nothing runs, nothing is sent. */
+function TestDialog({ pipeline, onClose }: { pipeline: Pipeline; onClose: () => void }) {
+  const qc = useQueryClient();
+  const [vars, setVars] = useState('');
+  const test = useMutation({
+    mutationFn: async () =>
+      (await api.ops.testPipeline({
+        params: { id: pipeline.id },
+        body: Object.keys(parseKv(vars)).length ? { vars: parseKv(vars) } : {},
+      })) as PipelinePlan,
+    // A dry-run may pin an SSH host key (a new version).
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['pipelines', 'one'] }),
+  });
+  const plan = test.data;
+  return (
+    <Dialog
+      title={`Test ${pipeline.name}`}
+      onClose={onClose}
+      wide
+      anchor="top"
+      actions={
+        <>
+          <Button onClick={onClose}>Close</Button>
+          <Button kind="primary" disabled={test.isPending} onClick={() => test.mutate()}>
+            <FlaskConical size={13} aria-hidden="true" /> {plan ? 'Test again' : 'Test'}
+          </Button>
+        </>
+      }
+    >
+      <div className="flex min-w-0 flex-col gap-3">
+        <p>
+          A dry-run of version {pipeline.version}: triggers, conditions, windows, targets, secrets (by name) and
+          placeholders are checked and the plan is shown. Nothing runs and nothing is sent.
+        </p>
+        <label className="flex flex-col gap-1">
+          <span className="text-tx2">Variables for this test (KEY=value per line, optional)</span>
+          <textarea
+            aria-label="Test variables"
+            value={vars}
+            onChange={(e) => setVars(e.target.value)}
+            rows={2}
+            className={`${AREA} font-mono text-[12px]`}
+          />
+        </label>
+        {test.error ? (
+          <p role="alert" className="break-words text-red">
+            {errorMessage(test.error)}
+          </p>
+        ) : null}
+        {plan ? (
+          <section aria-label="Plan" className="flex min-w-0 flex-col gap-2">
+            <p className="flex flex-wrap items-center gap-2">
+              <Pill tone={plan.ok ? 'green' : 'red'}>{plan.ok ? 'ready to run' : 'would fail'}</Pill>
+              {plan.approval ? <Pill tone="yellow">needs approval</Pill> : null}
+              <span className="text-[12px] text-tx3 break-words">{plan.trigger.detail}</span>
+            </p>
+            {plan.checks.length ? <Checks checks={plan.checks} /> : null}
+            <ol className="flex min-w-0 flex-col gap-2" aria-label="Planned steps">
+              {plan.steps.map((s, i) => (
+                <li key={s.name} className="min-w-0 rounded-md border border-bd bg-s2 px-3 py-2">
+                  <p className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="font-mono text-[11px] text-tx3">{i + 1}.</span>
+                    <span className="font-mono font-semibold text-tx">{s.name}</span>
+                    <Pill mono tone="tx2">
+                      {s.target}
+                    </Pill>
+                  </p>
+                  <p className="font-mono text-[12px] break-all text-tx2">{s.summary}</p>
+                  {s.env.length ? <p className="text-[12px] break-words text-tx3">env: {s.env.join(', ')}</p> : null}
+                  {s.checks.length ? <Checks checks={s.checks} /> : null}
+                </li>
+              ))}
+            </ol>
+            {plan.rollback_steps.length ? (
+              <p className="text-[12px] break-words text-tx3">
+                Rollback: {plan.rollback_steps.map((s) => `${s.name} (${s.summary})`).join(' · ')}
+              </p>
+            ) : null}
+          </section>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function Checks({ checks }: { checks: PipelinePlan['checks'] }) {
+  return (
+    <ul className="flex min-w-0 flex-col gap-0.5" aria-label="Checks">
+      {checks.map((c, i) => (
+        <li key={i} className="flex min-w-0 items-start gap-2 text-[12px]">
+          <Pill tone={CHECK_TONE[c.status]}>{c.status}</Pill>
+          <span className="min-w-0 break-words text-tx2">
+            <span className="text-tx3">{c.check}: </span>
+            {c.detail}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Run now: optional variables for this run and the step to start from. */
+function RunDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const [vars, setVars] = useState(kvText({}));
+  const [from, setFrom] = useState('');
+  const run = useMutation({
+    mutationFn: async () =>
+      (await api.ops.runPipeline({
+        params: { id: pipeline.id },
+        body: {
+          ...(Object.keys(parseKv(vars)).length ? { vars: parseKv(vars) } : {}),
+          ...(from ? { from_step: from } : {}),
+        },
+      })) as PipelineRun,
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ['pipelines', 'runs', pipeline.id] });
+      navigate(`${base}/${pipeline.name}/runs/${r.id}`);
+    },
+  });
+  return (
+    <Dialog
+      title={`Run ${pipeline.name}`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" disabled={run.isPending} onClick={() => run.mutate()}>
+            <Play size={13} aria-hidden="true" /> Run
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-3">
+        <p>
+          Starts version {pipeline.version} now
+          {pipeline.rules.concurrency === 'skip'
+            ? ' (skipped if a run is active)'
+            : pipeline.rules.concurrency === 'replace'
+              ? ' (an active run is cancelled)'
+              : ' (after an active run ends)'}
+          .{pipeline.approval ? ' Your own start counts as the approval.' : ''}
+        </p>
+        <label className="flex flex-col gap-1">
+          <span className="text-tx2">Variables for this run (KEY=value per line, optional)</span>
+          <textarea
+            aria-label="Run variables"
+            value={vars}
+            onChange={(e) => setVars(e.target.value)}
+            rows={2}
+            className={`${AREA} font-mono text-[12px]`}
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-tx2">Start at</span>
+          <select
+            aria-label="Start at step"
+            value={from}
+            onChange={(e) => setFrom(e.target.value)}
+            className="h-9 rounded-md border border-bd bg-s1 px-2.5 text-[13px] max-md:h-11"
+          >
+            <option value="">the first step</option>
+            {pipeline.steps.slice(1).map((s) => (
+              <option key={s.name} value={s.name}>
+                {s.name} (earlier steps skipped)
+              </option>
+            ))}
+          </select>
+        </label>
+        {run.error ? (
+          <p role="alert" className="break-words text-red">
+            {errorMessage(run.error)}
+          </p>
+        ) : null}
+      </div>
+    </Dialog>
+  );
+}
+
+function DeleteDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: string; onClose: () => void }) {
+  const qc = useQueryClient();
+  const navigate = useNavigate();
+  const remove = useMutation({
+    mutationFn: () => api.ops.deletePipeline({ params: { id: pipeline.id } }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['pipelines', 'list'] });
+      navigate(base, { replace: true });
+    },
+  });
+  return (
+    <Dialog
+      title={`Delete “${pipeline.name}”?`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Keep</Button>
+          <Button kind="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+            Delete
+          </Button>
+        </>
+      }
+    >
+      Its triggers stop at once. Its history stays.
+      {remove.error ? <p className="mt-2 break-words text-red">{errorMessage(remove.error)}</p> : null}
+    </Dialog>
+  );
+}

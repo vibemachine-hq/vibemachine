@@ -3,7 +3,7 @@
  * router so tests render it inside a `MemoryRouter` / `StaticRouter`.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { BrowserRouter, Navigate, Route, Routes, useLocation, useParams } from 'react-router';
 import { AuthGate } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
@@ -12,6 +12,7 @@ import { ActivityHub, ActivityRedirect } from './pages/ActivityHub.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
+import { GlobalPipelinesTitle, PipelinesPage } from './pages/pipelines/PipelinesPage.js';
 import { NodesPage } from './pages/NodesPage.js';
 import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
@@ -47,6 +48,7 @@ export function AppRoutes() {
         <Route path="/projects/:slug/*" element={<ProjectPage />} />
         <Route path="/controller" element={<ControllerPage />} />
         <Route path="/nodes/*" element={<NodesPage />} />
+        <Route path="/pipelines/*" element={<GlobalPipelines />} />
         <Route path="/integrations" element={<Navigate to="/integrations/git" replace />} />
         <Route path="/integrations/:tab" element={<IntegrationsPage />} />
         <Route path="/accounts" element={<AccountsRedirect />} />
@@ -59,6 +61,17 @@ export function AppRoutes() {
         <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Shell>
+  );
+}
+
+/** The global Pipelines page (VM-990): every pipeline; the global ones are edited here. */
+function GlobalPipelines() {
+  const { '*': sub = '' } = useParams();
+  return (
+    <div className="mx-auto flex max-w-[1240px] flex-col gap-3">
+      <GlobalPipelinesTitle sub={sub} />
+      <PipelinesPage project={null} sub={sub} />
+    </div>
   );
 }
 

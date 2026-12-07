@@ -51,8 +51,10 @@ describe('selectE2e', () => {
   });
   // Titles are partly generated (`screen ${name}`), so match against every string literal of the spec; at run time a
   // selection that lists no test falls back to the full suite anyway.
-  it('every rule grep matches some string of screens.spec.ts', () => {
-    const spec = readFileSync(new URL('../e2e/screens.spec.ts', import.meta.url), 'utf8');
+  it('every rule grep matches some string of screens.spec.ts or a listed spec', () => {
+    const spec = ['e2e/screens.spec.ts', ...map.specs]
+      .map((f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'))
+      .join('\n');
     const titles = [...spec.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
     expect(titles.length).toBeGreaterThan(100);
     for (const r of map.rules) {
