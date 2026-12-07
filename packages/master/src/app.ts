@@ -405,6 +405,7 @@ import { HealthWatch } from './doctor/watch.js';
 import { HealthEvents } from './inbox/health-events.js';
 import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
+import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
 import { MasterDownItems, watchdogConfig } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
@@ -1381,6 +1382,53 @@ export async function buildApp({
       });
       const off = bus.subscribe((event) => gateHooks.onEvent(event));
       app.addHook('onClose', async () => void off());
+    }
+    // Periodic dependency vulnerability scan (task VM-1134, `security.vuln_scan`): one job per repo and period.
+    jobs.register(
+      VULN_SCAN_JOB,
+      vulnScanRunner({
+        repos: db.repos,
+        git: gitProvider,
+        gitFor: projectGit,
+        ...(secretVault ? { vault: secretVault } : {}),
+        cacheDir: join(env.dataDir, 'vuln-scan-cache'),
+        trivyCache: join(env.dataDir, 'trivy-cache'),
+        notice: (projectId, text) =>
+          inboxService?.notice(projectId, { text }, { kind: 'controller', actor: 'system' }).id ?? null,
+        fileTask: (projectId, input) => {
+          const open = db.repos.tasks
+            .list(projectId)
+            .find((t) => t.title === input.title && !['done', 'cancelled'].includes(t.status));
+          if (open) return open.key;
+          return (
+            mirrorTaskService?.create(
+              projectId,
+              { ...input, type: 'bug', labels: ['security', 'dependencies'] } as never,
+              { kind: 'controller', actor: 'system' },
+            ).key ?? null
+          );
+        },
+      }),
+    );
+    {
+      let vulnTimer: NodeJS.Timeout | undefined;
+      const vulnTick = () => {
+        try {
+          queueVulnScans({ repos: db.repos, jobs }, now());
+        } catch (err) {
+          app.log.warn({ err }, 'vulnerability scans not queued');
+        }
+      };
+      app.addHook('onReady', async () => {
+        // First check 15 min after the start (not during a deploy's busy minutes), then hourly.
+        vulnTimer = setTimeout(() => {
+          vulnTick();
+          vulnTimer = setInterval(vulnTick, 3_600_000);
+          vulnTimer.unref();
+        }, 15 * 60_000);
+        vulnTimer.unref();
+      });
+      app.addHook('onClose', async () => clearTimeout(vulnTimer));
     }
     // Push-only mirror remotes (task 335): pushes are master jobs; auto pushes after merges go through push_public.
     jobs.register(

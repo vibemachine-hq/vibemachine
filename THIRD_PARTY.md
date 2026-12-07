@@ -19,6 +19,7 @@ sha256 per architecture, and copies only these files into the image.
 | `docker` CLI 29.10.1 | download.docker.com static build (docker/cli) | Apache-2.0 | `/usr/local/bin/docker` |
 | `docker-buildx` v0.39.1 | github.com/docker/buildx releases | Apache-2.0 | `/usr/local/lib/docker/cli-plugins/docker-buildx` |
 | `gitleaks` 8.30.1 | github.com/gitleaks/gitleaks releases | MIT | `/usr/local/bin/gitleaks` (mirror push scan, VM-869; the native bundle copies it to `app/bin/gitleaks`, VM-906) |
+| `trivy` 0.77.0 | github.com/aquasecurity/trivy releases | Apache-2.0 | `/usr/local/bin/trivy` (periodic dependency vulnerability scan, VM-1134; its vulnerability DB is downloaded to `<data>/trivy-cache` on the first scan; not in the native bundle) |
 
 ## Fonts (OFL-1.1, decision 62)
 OFL-1.1 is allowed for **font assets only**, by package name in `fontAssets` of `scripts/license-policy.json`. The

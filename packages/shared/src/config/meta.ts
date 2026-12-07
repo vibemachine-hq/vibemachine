@@ -2265,6 +2265,29 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'dangerous',
     },
+    'security.vuln_scan': {
+      label: 'Dependency vulnerability scan',
+      description:
+        "How often trivy scans the lockfiles of every repo's merge branch for known vulnerabilities: off, weekly or " +
+        'daily. Its vulnerability database takes about 1.8 GB in the data dir after the first scan.',
+      control: sel(['off', 'weekly', 'daily']),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'security.vuln_severity': {
+      label: 'Lowest reported severity',
+      description: 'Vulnerabilities of this severity and above are reported; lower ones are left out.',
+      control: sel(['low', 'medium', 'high', 'critical']),
+      effect: 'immediate',
+    },
+    'security.vuln_report': {
+      label: 'Vulnerability report',
+      description:
+        'inbox = one notice per scan listing the vulnerable packages; tasks = one bug task per vulnerable package ' +
+        '(critical = priority 0, high = 1), not filed again while one is open.',
+      control: sel(['inbox', 'tasks']),
+      effect: 'immediate',
+    },
     'config_sync.enabled': {
       label: 'Config as code',
       description:
