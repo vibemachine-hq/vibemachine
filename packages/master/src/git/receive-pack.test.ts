@@ -5,7 +5,15 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { checkPush, parsePack, parseReceivePack, reaches, refusalResponse, ZERO_SHA } from './receive-pack.js';
+import {
+  checkPush,
+  parsePack,
+  parseReceivePack,
+  reaches,
+  refusalResponse,
+  sizeText,
+  ZERO_SHA,
+} from './receive-pack.js';
 
 const tmp = mkdtempSync(join(tmpdir(), 'vibem-receive-pack-'));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -87,5 +95,45 @@ describe('checkPush (VM-806)', () => {
     const banded = refusalResponse({ ...both, capabilities: ['side-band-64k'] }, refused);
     expect(banded.subarray(4, 5)[0]).toBe(2);
     expect(banded.toString()).toContain('ng refs/heads/main');
+  });
+});
+
+describe('names in thin packs (VM-1029)', () => {
+  // A root tree the receiver has: the pushed root tree goes as a thin delta on it, so the pack has no tree to walk.
+  const wide = join(tmp, 'wide');
+  execFileSync('git', ['init', '-q', '-b', 'main', wide], { env });
+  for (let i = 0; i < 60; i++)
+    writeFileSync(join(wide, `module-${String(i).padStart(2, '0')}.ts`), `export const m${i} = ${i};\n`);
+  git(wide, ['add', '.']);
+  git(wide, ['commit', '-q', '-m', 'base']);
+  const base = text(wide, 'rev-parse', 'HEAD');
+  writeFileSync(join(wide, 'core.1234'), Buffer.alloc(10_000, 7));
+  git(wide, ['add', '.']);
+  git(wide, ['commit', '-q', '-m', 'core dump']);
+  const dump = text(wide, 'rev-parse', 'HEAD');
+  const thinPack = git(wide, ['pack-objects', '--stdout', '--revs', '--thin'], `${dump}\n^${base}\n`);
+
+  it('names a blob by its file when the pushed tree is a delta on a tree the receiver has', () => {
+    const { objects, thin } = parsePack(thinPack);
+    // The case of the bug: the new root tree is not in the pack, only as a delta.
+    expect(objects.has(text(wide, 'rev-parse', `${dump}^{tree}`))).toBe(false);
+    expect(thin.length).toBeGreaterThan(0);
+    const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, '0')}${line}`;
+    const req = parseReceivePack(
+      Buffer.concat([Buffer.from(`${pkt(`${base} ${dump} refs/heads/vibem/run-1\0report-status\n`)}0000`), thinPack]),
+    );
+    const reason = [...checkPush(req, { branch: 'vibem/run-1', maxBlobBytes: 4096 }).values()][0];
+    expect(reason).toBe(
+      'refused by the push checks: core.1234: 9.8 KiB is over the blob limit of 4.0 KiB (git.push_max_blob_mb)',
+    );
+  });
+
+  it('sizes read as bytes, KiB or MiB', () => {
+    expect([sizeText(512), sizeText(4096), sizeText(20_000), sizeText(5 * 1048576)]).toEqual([
+      '512 B',
+      '4.0 KiB',
+      '20 KiB',
+      '5.0 MiB',
+    ]);
   });
 });

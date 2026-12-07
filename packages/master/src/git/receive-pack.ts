@@ -82,6 +82,8 @@ export interface ThinDelta {
   base: string;
   size: number;
   inserts: Buffer;
+  /** The literal inserts one by one (a tree delta's new entries, `<mode> <name>\0<sha>`, travel in them). */
+  chunks: Buffer[];
 }
 
 export interface ParsedPack {
@@ -102,7 +104,10 @@ function varint(buf: Buffer, pos: number): [number, number] {
 }
 
 /** Applies a git delta to its base (or, without one, returns the result size and the literal inserts). */
-function applyDelta(delta: Buffer, base: Buffer | undefined): { size: number; data?: Buffer; inserts: Buffer } {
+function applyDelta(
+  delta: Buffer,
+  base: Buffer | undefined,
+): { size: number; data?: Buffer; inserts: Buffer; chunks: Buffer[] } {
   const [baseSize, afterBase] = varint(delta, 0);
   const [size, afterSize] = varint(delta, afterBase);
   let pos = afterSize;
@@ -131,7 +136,7 @@ function applyDelta(delta: Buffer, base: Buffer | undefined): { size: number; da
       throw new Error('invalid delta opcode');
     }
   }
-  return { size, ...(out ? { data: out } : {}), inserts: Buffer.concat(inserts) };
+  return { size, ...(out ? { data: out } : {}), inserts: Buffer.concat(inserts), chunks: inserts };
 }
 
 const objectSha = (type: string, data: Buffer) =>
@@ -198,8 +203,8 @@ export function parsePack(pack: Buffer): ParsedPack {
     }
   }
   for (const p of pending) {
-    const { size, inserts } = applyDelta(p.delta, undefined);
-    thin.push({ base: p.base.sha ?? `offset ${p.base.offset}`, size, inserts });
+    const { size, inserts, chunks } = applyDelta(p.delta, undefined);
+    thin.push({ base: p.base.sha ?? `offset ${p.base.offset}`, size, inserts, chunks });
   }
   return { objects, thin };
 }
@@ -251,6 +256,42 @@ function blobPaths(objects: ReadonlyMap<string, PackObject>): Map<string, string
     if (tree) walk(tree, '', 0);
   }
   return out;
+}
+
+/** Tree entry modes of files (a tree entry is `<mode> <name>\0<20-byte sha>`). */
+const FILE_MODES = ['100644', '100755', '120000'];
+
+/**
+ * A blob's file name from the thin deltas' inserts (VM-1029): when the pushed tree is a delta on a tree the receiver
+ * has (a thin pack), the tree is not in the pack, but a new or renamed entry travels as a literal insert. Only the
+ * name is known there (the directory's tree may be a delta too).
+ */
+function nameInThinTrees(sha: string, thin: readonly ThinDelta[]): string | undefined {
+  const raw = Buffer.from(sha, 'hex');
+  for (const t of thin) {
+    for (const chunk of t.chunks) {
+      for (let at = chunk.indexOf(raw); at > 0; at = chunk.indexOf(raw, at + 1)) {
+        if (chunk[at - 1] !== 0) continue;
+        const head = chunk.subarray(0, at - 1).toString('latin1');
+        let best: string | undefined;
+        let bestAt = -1;
+        for (const mode of FILE_MODES) {
+          const i = head.lastIndexOf(`${mode} `);
+          const name = i >= 0 ? head.slice(i + mode.length + 1) : '';
+          if (i > bestAt && name && !name.includes('\0') && !name.includes('/')) [best, bestAt] = [name, i];
+        }
+        if (best) return Buffer.from(best, 'latin1').toString('utf8');
+      }
+    }
+  }
+  return undefined;
+}
+
+/** A size as people read it: bytes, KiB below 1 MiB, else MiB (a 4096-byte limit is not "0.0 MiB"). */
+export function sizeText(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1048576) return `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KiB`;
+  return `${(n / 1048576).toFixed(1)} MiB`;
 }
 
 /**
@@ -317,11 +358,15 @@ export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string
   if (refused.size || !req.pack) return refused;
   const { objects, thin } = pack();
   const paths = blobPaths(objects);
-  const mb = (n: number) => `${(n / 1048576).toFixed(1)} MiB`;
+  const mb = sizeText;
   const problems: string[] = [];
   for (const [sha, obj] of objects) {
     if (obj.type !== 'blob') continue;
-    const name = paths.get(sha) ?? `blob ${sha.slice(0, 12)}`;
+    // The path from the pushed trees, else the name from a thin tree delta, else how to find it (VM-1029).
+    const name =
+      paths.get(sha) ??
+      nameInThinTrees(sha, thin) ??
+      `blob ${sha.slice(0, 12)} (git log --all --find-object=${sha.slice(0, 12)} names its file)`;
     if (obj.data.length > rules.maxBlobBytes) {
       problems.push(
         `${name}: ${mb(obj.data.length)} is over the blob limit of ${mb(rules.maxBlobBytes)} (git.push_max_blob_mb)`,
