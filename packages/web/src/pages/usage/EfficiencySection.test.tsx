@@ -1,0 +1,147 @@
+// Usage page › efficiency (task VM-1010): cache share and savings, wasted spend by reason with linked runs, cost per
+// finished task (median, mean, by type, per day) and tasks done per day.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Project, UsageEfficiency } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { PROJECTS_KEY } from '../../ui/projects.js';
+import { costPerDone, dayLabel, EfficiencySection, efficiencyKey, trendSegments } from './EfficiencySection.js';
+
+const SINCE = '2026-11-24T00:00:00.000Z';
+const P = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
+const day = (d: string, over: Partial<UsageEfficiency['throughput'][number]> = {}) => ({
+  day: d,
+  done: 0,
+  verified: 0,
+  merged: 0,
+  work_usd: 0,
+  done_median_usd: 0,
+  done_mean_usd: 0,
+  ...over,
+});
+const E: UsageEfficiency = {
+  since: SINCE,
+  until: '2026-11-26T12:00:00.000Z',
+  cost: { work_usd: 6.5, sessions_usd: 4.25 },
+  wasted: {
+    cost_usd: 3,
+    share: 0.4615,
+    failed: { runs: 1, cost_usd: 1 },
+    returned: { runs: 1, cost_usd: 2 },
+    reasons: [
+      { reason: 'failed', runs: 1, cost_usd: 1 },
+      { reason: 'stopped', runs: 0, cost_usd: 0 },
+      { reason: 'lost', runs: 0, cost_usd: 0 },
+      { reason: 'returned', runs: 1, cost_usd: 2 },
+    ],
+    runs: [
+      {
+        run_id: '01RUN0000000000000000RETURN',
+        project_id: P.id,
+        mode: 'dev',
+        status: 'succeeded',
+        reason: 'returned',
+        cost_usd: 2,
+        task: { id: '01T3', key: 'SH-3' },
+      },
+      {
+        run_id: '01RUN0000000000000000FAILED',
+        project_id: P.id,
+        mode: 'dev',
+        status: 'failed',
+        reason: 'failed',
+        cost_usd: 1,
+        task: null,
+      },
+    ],
+  },
+  finished_tasks: {
+    count: 2,
+    total_usd: 8.5,
+    mean_usd: 4.25,
+    median_usd: 4.25,
+    by_type: [{ type: 'feature', count: 2, total_usd: 8.5, mean_usd: 4.25, median_usd: 4.25 }],
+  },
+  cache: {
+    cache_read: 1_000_010,
+    input: 600,
+    cache_write: 0,
+    share: 0.9994,
+    savings_usd: 1.9,
+    by_model: [{ model: 'sonnet', cache_read: 1_000_000, savings_usd: 1.9 }],
+    unpriced_models: ['mystery'],
+  },
+  throughput: [
+    day('2026-11-24', { work_usd: 1 }),
+    day('2026-11-25', { done: 2, verified: 1, merged: 1, work_usd: 6.5, done_median_usd: 4.25, done_mean_usd: 4.25 }),
+    day('2026-11-26', { done: 1, work_usd: 2, done_median_usd: 3, done_mean_usd: 3 }),
+  ],
+};
+
+function render(e: UsageEfficiency | undefined) {
+  const c = new QueryClient();
+  c.setQueryData(PROJECTS_KEY, [P]);
+  if (e) c.setQueryData(efficiencyKey(SINCE, null), e);
+  return renderToString(
+    <QueryClientProvider client={c}>
+      <StaticRouter location="/usage">
+        <EfficiencySection since={SINCE} project={null} />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('EfficiencySection (VM-1010)', () => {
+  it('shows cache, wasted spend with its runs, cost per finished task and the per-day trend', () => {
+    const html = render(E);
+    // Tiles.
+    expect(html).toContain('Cache reads');
+    expect(html).toContain('$1.90 saved');
+    expect(html).toContain('1 unpriced');
+    expect(html).toContain('Wasted spend');
+    expect(html).toMatch(/46% of work · 2 runs/);
+    expect(html).toMatch(/median · mean \$4\.25 · 2 tasks/);
+    expect(html).toMatch(/Tasks done/);
+    expect(html).toContain('1 verified · 1 merged');
+    // Wasted: reasons with runs, zero reasons left out; runs linked with their task.
+    expect(html).toContain('Returned from review');
+    expect(html).toContain('Failed runs');
+    expect(html).not.toContain('Stopped runs');
+    expect(html).toContain('href="/projects/shop/runs/01RUN0000000000000000RETURN"');
+    expect(html).toContain('href="/projects/shop/board?task=SH-3"');
+    // Trend: done bars, cost lines, by type.
+    expect(html).toContain('data-testid="usage-done-chart"');
+    expect(html).toContain('Tasks done per day: 3 in total, at most 2 a day');
+    expect(html).toContain('data-testid="usage-cost-trend"');
+    expect(html).toContain('data-testid="usage-finished-by-type"');
+    expect(html).not.toMatch(/undefined|NaN/);
+  });
+
+  it('empty range and loading', () => {
+    const empty: UsageEfficiency = {
+      ...E,
+      wasted: {
+        ...E.wasted,
+        cost_usd: 0,
+        share: 0,
+        reasons: E.wasted.reasons.map((r) => ({ ...r, runs: 0, cost_usd: 0 })),
+        runs: [],
+      },
+      finished_tasks: { count: 0, total_usd: 0, mean_usd: 0, median_usd: 0, by_type: [] },
+      throughput: [day('2026-11-24')],
+    };
+    const html = render(empty);
+    expect(html).toContain('No wasted spend in this range.');
+    expect(html).toContain('No task finished in this range.');
+    expect(html).toContain('no task finished');
+    expect(render(undefined)).toContain('…');
+  });
+
+  it('helpers', () => {
+    expect(costPerDone({ work_usd: 6, done: 3 })).toBe(2);
+    expect(costPerDone({ work_usd: 6, done: 0 })).toBeNull();
+    expect(dayLabel('2026-11-25')).toBe('Nov 25');
+    expect(trendSegments([1, null, 2, 2], 2, 400, 100)).toEqual(['M50.0,50.0', 'M250.0,0.0 L350.0,0.0']);
+  });
+});

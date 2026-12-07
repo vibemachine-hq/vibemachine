@@ -3533,7 +3533,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   lane or milestone (`?spend=`, linked to the project, the lane on the board or the milestone's tasks; all, worker runs
   or sessions, `?kind=`) with the groups beyond 12 summed, and the most expensive tasks (worker runs) and runs (sessions
   too) of the range with links to the task, run, lane and account. Unlike "Most expensive runs" (the newest 200 runs'
-  all-time totals) these count only the cost spent inside the range. **Node resource
+  all-time totals) these count only the cost spent inside the range. Its **Efficiency** section (task VM-1010, `GET
+  /usage/efficiency` for the range): tiles for the cache-read share of all input with the dollars caching saved,
+  wasted spend (share of the work cost, runs), the median cost per finished task (mean, count) and tasks done (verified,
+  merged); a **Per day** card with tasks done per UTC day as bars, the cost per finished task as a trend (median of the
+  tasks done that day, and the day's work cost per done task) and the cost by task type; and a **Wasted spend** card
+  with the reasons (failed, stopped, lost runs; tasks returned from review) and the 20 most expensive wasted runs
+  linked to the run and its task. **Node resource
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes

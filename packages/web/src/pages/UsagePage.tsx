@@ -25,6 +25,7 @@ import {
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { AccountDot } from '../ui/accountColors.js';
 import { AccountsSection } from './usage/AccountsSection.js';
+import { EfficiencySection } from './usage/EfficiencySection.js';
 import { SpendSection } from './usage/SpendSection.js';
 import { AccountLegend, accountKey, accountSeries } from '../ui/usageAccounts.js';
 
@@ -365,6 +366,8 @@ export function UsagePage() {
       </div>
       {/* Where the money goes: work vs sessions, by project/mode/lane/milestone, top tasks and runs (VM-1009). */}
       <SpendSection since={since} project={project} />
+      {/* Cache share and savings, wasted spend, cost per finished task and throughput (VM-1010). */}
+      <EfficiencySection since={since} project={project} />
     </div>
   );
 }

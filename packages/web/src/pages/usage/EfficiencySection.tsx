@@ -1,0 +1,369 @@
+/**
+ * Usage page › efficiency (task VM-1010, SPEC §17.8.1) from `GET /usage/efficiency` for the range: cache share and
+ * what caching saved, wasted spend by reason with the runs behind it (linked), the cost per finished task (median,
+ * mean, by type) and per day as a trend, and tasks done / verified / merged per day.
+ */
+import { useQuery } from '@tanstack/react-query';
+import type { UsageEfficiency, WasteReason } from '@vibem/shared';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import { api, errorMessage } from '../../lib/api.js';
+import { tokens, usd } from '../../ui/format.js';
+import { Card, CardHeader, Kpi, ModePill, Note } from '../../ui/kit.js';
+import { runHref, useProjectMap } from '../../ui/projects.js';
+import { shareLabel } from './SpendSection.js';
+
+export const efficiencyKey = (since: string, project: string | null) =>
+  ['usage', 'efficiency', since, project] as const;
+
+const REASON_LABEL: Record<WasteReason, string> = {
+  failed: 'Failed runs',
+  stopped: 'Stopped runs',
+  lost: 'Lost runs',
+  returned: 'Returned from review',
+};
+const REASON_SHORT: Record<WasteReason, string> = {
+  failed: 'failed',
+  stopped: 'stopped',
+  lost: 'lost',
+  returned: 'returned',
+};
+
+type Day = UsageEfficiency['throughput'][number];
+
+/** Work cost per task done that day (null on a day without a done task). */
+export function costPerDone(d: Pick<Day, 'work_usd' | 'done'>): number | null {
+  return d.done > 0 ? d.work_usd / d.done : null;
+}
+
+/** `Nov 25` from `2026-11-25` (UTC days). */
+export function dayLabel(day: string): string {
+  return new Date(`${day}T00:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
+/** Points of a line over the days (x = day centre); null values break it into segments. */
+export function trendSegments(values: (number | null)[], max: number, w: number, h: number): string[] {
+  const n = values.length;
+  const out: string[] = [];
+  let cur: string[] = [];
+  values.forEach((v, i) => {
+    if (v === null) {
+      if (cur.length) out.push(cur.join(' '));
+      cur = [];
+      return;
+    }
+    const x = ((i + 0.5) / n) * w;
+    const y = h - (max > 0 ? (v / max) * h : 0);
+    cur.push(`${cur.length ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`);
+  });
+  if (cur.length) out.push(cur.join(' '));
+  return out;
+}
+
+export function EfficiencySection({ since, project }: { since: string; project: string | null }) {
+  const q = useQuery({
+    queryKey: efficiencyKey(since, project),
+    queryFn: () =>
+      api.ops.getUsageEfficiency({
+        query: { since, ...(project ? { project } : {}) },
+      }) as Promise<UsageEfficiency>,
+  });
+  const e = q.data;
+  if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
+  const done = e ? e.throughput.reduce((a, d) => a + d.done, 0) : 0;
+  const verified = e ? e.throughput.reduce((a, d) => a + d.verified, 0) : 0;
+  const merged = e ? e.throughput.reduce((a, d) => a + d.merged, 0) : 0;
+  return (
+    <section className="flex min-w-0 flex-col gap-3" aria-label="Efficiency" data-testid="usage-efficiency">
+      <div className="grid grid-cols-4 gap-3 max-lg:grid-cols-2">
+        <Kpi
+          label="Cache reads"
+          value={e ? shareLabel(e.cache.share) : '…'}
+          sub={
+            e ? (
+              <span title={`${tokens(e.cache.cache_read)} cache-read tokens of all input`}>
+                {`${usd(e.cache.savings_usd)} saved`}
+                {e.cache.unpriced_models.length ? ` · ${e.cache.unpriced_models.length} unpriced` : ''}
+              </span>
+            ) : null
+          }
+          wrap
+        />
+        <Kpi
+          label="Wasted spend"
+          value={e ? usd(e.wasted.cost_usd) : '…'}
+          sub={
+            e
+              ? `${shareLabel(e.wasted.share)} of work · ${e.wasted.failed.runs + e.wasted.returned.runs} ${e.wasted.failed.runs + e.wasted.returned.runs === 1 ? 'run' : 'runs'}`
+              : null
+          }
+          wrap
+        />
+        <Kpi
+          label="Cost per finished task"
+          value={e ? (e.finished_tasks.count ? usd(e.finished_tasks.median_usd) : '—') : '…'}
+          sub={
+            e
+              ? e.finished_tasks.count
+                ? `median · mean ${usd(e.finished_tasks.mean_usd)} · ${e.finished_tasks.count} ${e.finished_tasks.count === 1 ? 'task' : 'tasks'}`
+                : 'no task finished'
+              : null
+          }
+          wrap
+        />
+        <Kpi
+          label="Tasks done"
+          value={e ? done : '…'}
+          sub={e ? `${verified} verified · ${merged} merged` : null}
+          wrap
+        />
+      </div>
+      {e ? (
+        <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
+          <Trend e={e} />
+          <Wasted e={e} />
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+const W = 600;
+const H = 96;
+
+function Trend({ e }: { e: UsageEfficiency }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const days = e.throughput;
+  const perDone = days.map(costPerDone);
+  const median = days.map((d) => (d.done > 0 ? d.done_median_usd : null));
+  const maxUsd = Math.max(0, ...perDone.map((v) => v ?? 0), ...median.map((v) => v ?? 0));
+  const maxDone = Math.max(0, ...days.map((d) => d.done));
+  const bw = W / Math.max(1, days.length);
+  const h = hover !== null ? days[hover] : undefined;
+  const pick = (ev: React.PointerEvent<SVGSVGElement>) => {
+    const r = ev.currentTarget.getBoundingClientRect();
+    const i = Math.floor(((ev.clientX - r.left) / r.width) * days.length);
+    setHover(i >= 0 && i < days.length ? i : null);
+  };
+  return (
+    <Card>
+      <CardHeader title="Per day" right={<span className="text-tx3">UTC days</span>} />
+      <div className="flex flex-col gap-3 px-4 py-3">
+        <div className="min-h-5 font-mono text-[12px] text-tx2 tabular-nums" aria-live="polite">
+          {h
+            ? `${dayLabel(h.day)}: ${h.done} done · ${h.verified} verified · ${h.merged} merged · work ${usd(h.work_usd)}${
+                h.done ? ` · ${usd(h.work_usd / h.done)} per done task · median finished ${usd(h.done_median_usd)}` : ''
+              }`
+            : `${dayLabel(days[0]?.day ?? e.since.slice(0, 10))} – ${dayLabel(days.at(-1)?.day ?? e.until.slice(0, 10))}`}
+        </div>
+        {/* Tasks done per day. */}
+        <div>
+          <div className="mb-1 text-[12px] text-tx2">Tasks done</div>
+          <svg
+            viewBox={`0 0 ${W} ${H}`}
+            preserveAspectRatio="none"
+            className="h-[96px] w-full"
+            role="img"
+            aria-label={`Tasks done per day: ${days.reduce((a, d) => a + d.done, 0)} in total, at most ${maxDone} a day`}
+            onPointerMove={pick}
+            onPointerLeave={() => setHover(null)}
+            data-testid="usage-done-chart"
+          >
+            <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} stroke="var(--bd)" />
+            {days.map((d, i) => {
+              const bh = maxDone > 0 ? (d.done / maxDone) * (H - 4) : 0;
+              return (
+                <rect
+                  key={d.day}
+                  x={i * bw + bw * 0.15}
+                  width={Math.max(1, bw * 0.7)}
+                  y={H - bh}
+                  height={bh}
+                  rx={Math.min(4, bw * 0.2)}
+                  fill="var(--blue)"
+                  opacity={hover === null || hover === i ? 1 : 0.55}
+                />
+              );
+            })}
+          </svg>
+        </div>
+        {/* Cost per finished task: median of the tasks done that day, and the day's work cost per done task. */}
+        <div>
+          <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-tx2">
+            <span>Cost per finished task</span>
+            <span className="flex items-center gap-1.5">
+              <svg width="16" height="6" aria-hidden="true">
+                <line x1="0" x2="16" y1="3" y2="3" stroke="var(--blue)" strokeWidth="2" />
+              </svg>
+              median of the tasks done
+            </span>
+            <span className="flex items-center gap-1.5">
+              <svg width="16" height="6" aria-hidden="true">
+                <line x1="0" x2="16" y1="3" y2="3" stroke="var(--ac)" strokeWidth="2" strokeDasharray="4 3" />
+              </svg>
+              the day's work per done task
+            </span>
+          </div>
+          {maxUsd > 0 ? (
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              preserveAspectRatio="none"
+              className="h-[96px] w-full"
+              role="img"
+              aria-label={`Cost per finished task per day, at most ${usd(maxUsd)}`}
+              onPointerMove={pick}
+              onPointerLeave={() => setHover(null)}
+              data-testid="usage-cost-trend"
+            >
+              <line x1={0} x2={W} y1={H - 0.5} y2={H - 0.5} stroke="var(--bd)" />
+              {hover !== null ? (
+                <line
+                  x1={(hover + 0.5) * bw}
+                  x2={(hover + 0.5) * bw}
+                  y1={0}
+                  y2={H}
+                  stroke="var(--tx3)"
+                  strokeDasharray="2 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+              {trendSegments(median, maxUsd, W, H - 4).map((d, i) => (
+                <path
+                  key={`m${i}`}
+                  d={d}
+                  fill="none"
+                  stroke="var(--blue)"
+                  strokeWidth={2}
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+              {trendSegments(perDone, maxUsd, W, H - 4).map((d, i) => (
+                <path
+                  key={`p${i}`}
+                  d={d}
+                  fill="none"
+                  stroke="var(--ac)"
+                  strokeWidth={2}
+                  strokeDasharray="5 3"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ))}
+            </svg>
+          ) : (
+            <Note>No task finished in this range.</Note>
+          )}
+        </div>
+        {e.finished_tasks.by_type.length ? (
+          <table className="w-full border-collapse text-[13px]" data-testid="usage-finished-by-type">
+            <thead>
+              <tr className="border-b border-bd">
+                <th className={TH}>Type</th>
+                <th className={`${TH} text-right`}>Tasks</th>
+                <th className={`${TH} text-right`}>Median</th>
+                <th className={`${TH} text-right`}>Mean</th>
+                <th className={`${TH} text-right max-md:hidden`}>Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {e.finished_tasks.by_type.map((t) => (
+                <tr key={t.type} className="border-b border-bd last:border-b-0">
+                  <td className={TD}>{t.type}</td>
+                  <td className={`${TD} ${NUM}`}>{t.count}</td>
+                  <td className={`${TD} ${NUM}`}>{usd(t.median_usd)}</td>
+                  <td className={`${TD} ${NUM}`}>{usd(t.mean_usd)}</td>
+                  <td className={`${TD} ${NUM} max-md:hidden`}>{usd(t.total_usd)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
+function Wasted({ e }: { e: UsageEfficiency }) {
+  const projects = useProjectMap();
+  const reasons = e.wasted.reasons.filter((r) => r.runs > 0);
+  const max = Math.max(0, ...reasons.map((r) => r.cost_usd));
+  return (
+    <Card>
+      <CardHeader
+        title="Wasted spend"
+        right={<span className="text-tx3">failed, stopped or lost runs; tasks returned from review</span>}
+        wrap
+      />
+      {reasons.length === 0 ? (
+        <Note>No wasted spend in this range.</Note>
+      ) : (
+        <>
+          <ul className="flex flex-col gap-2 px-4 py-3" data-testid="usage-waste-reasons">
+            {reasons.map((r) => (
+              <li
+                key={r.reason}
+                className="grid grid-cols-[150px_1fr_auto] items-center gap-3 text-[13px] max-md:grid-cols-[1fr_auto]"
+              >
+                <span className="truncate">{REASON_LABEL[r.reason]}</span>
+                <span className="h-2 max-md:hidden" aria-hidden="true">
+                  <span
+                    className="block h-full rounded-r-[4px]"
+                    style={{
+                      width: `${max > 0 ? Math.max(1.5, (r.cost_usd / max) * 100) : 0}%`,
+                      background: 'var(--red)',
+                    }}
+                  />
+                </span>
+                <span className="font-mono text-[12px] tabular-nums">
+                  {usd(r.cost_usd)}
+                  <span className="ml-2 text-tx3">
+                    {r.runs} {r.runs === 1 ? 'run' : 'runs'}
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+          <ul className="divide-y divide-bd border-t border-bd" data-testid="usage-wasted-runs">
+            {e.wasted.runs.map((w) => {
+              const p = w.project_id ? projects.get(w.project_id) : undefined;
+              const href = runHref(p, w.run_id);
+              const base = p ? `/projects/${encodeURIComponent(p.slug)}` : null;
+              return (
+                <li key={w.run_id} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[13px]">
+                  <span className="flex min-w-0 flex-1 items-center gap-2">
+                    {w.mode ? <ModePill mode={w.mode} /> : null}
+                    {href ? (
+                      <Link to={href} className="min-w-0 truncate hover:underline">
+                        {p ? p.name : 'Run'}
+                        <span className="ml-1.5 font-mono text-[12px] text-tx3">
+                          …{w.run_id.slice(-6).toLowerCase()}
+                        </span>
+                      </Link>
+                    ) : (
+                      <span className="min-w-0 truncate text-tx3">Deleted run</span>
+                    )}
+                    {w.task && base ? (
+                      <Link
+                        to={`${base}/board?task=${encodeURIComponent(w.task.key)}`}
+                        className="shrink-0 font-mono text-[12px] text-tx2 hover:underline"
+                      >
+                        {w.task.key}
+                      </Link>
+                    ) : null}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3 font-mono text-[12px] tabular-nums">
+                    <span className="text-tx3">{REASON_SHORT[w.reason]}</span>
+                    <span className="w-[64px] text-right">{usd(w.cost_usd)}</span>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </Card>
+  );
+}
+
+const TH = 'px-2 py-1.5 text-left text-[12px] font-medium text-tx3';
+const TD = 'px-2 py-1.5 align-middle';
+const NUM = 'text-right font-mono tabular-nums';

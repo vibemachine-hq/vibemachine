@@ -12,6 +12,8 @@ import {
   type UsageEfficiency,
   type UsageEfficiencyQuery,
   type UsageGroup,
+  WASTE_REASONS,
+  type WasteReason,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { RunUsageJoined } from '../db/repositories/usage-insights.js';
@@ -270,12 +272,20 @@ export class UsageInsights {
     // Wasted: failed/stopped/lost runs, and the last dev run on a task before it was returned from review.
     const failed = { runs: 0, cost_usd: 0 };
     const returned = { runs: 0, cost_usd: 0 };
+    const reasons = new Map<WasteReason, { runs: number; cost_usd: number }>(
+      WASTE_REASONS.map((w) => [w, { runs: 0, cost_usd: 0 }]),
+    );
+    const wastedRuns: { r: RunUsageJoined; cost: number; reason: WasteReason }[] = [];
     const devTasks = new Set<string>();
     for (const { cost, r } of runs.values()) {
       if (r.mode === null || SESSIONS.has(r.mode)) continue;
       if (r.status !== null && FAILED.has(r.status)) {
         failed.runs++;
         failed.cost_usd += cost;
+        const reason = r.status as WasteReason;
+        reasons.get(reason)!.runs++;
+        reasons.get(reason)!.cost_usd += cost;
+        wastedRuns.push({ r, cost, reason });
       } else if (r.mode === 'dev') for (const t of r.task_ids) devTasks.add(t);
     }
     const returnedRuns = this.returnedRuns([...devTasks]);
@@ -284,8 +294,13 @@ export class UsageInsights {
       if (!e || (e.r.status !== null && FAILED.has(e.r.status))) continue;
       returned.runs++;
       returned.cost_usd += e.cost;
+      reasons.get('returned')!.runs++;
+      reasons.get('returned')!.cost_usd += e.cost;
+      wastedRuns.push({ r: e.r, cost: e.cost, reason: 'returned' });
     }
     const wastedUsd = failed.cost_usd + returned.cost_usd;
+    const topWasted = wastedRuns.sort((a, b) => b.cost - a.cost).slice(0, 20);
+    const wastedTasks = ins.tasks([...new Set(topWasted.map((w) => w.r.task_ids[0]).filter((t): t is string => !!t))]);
 
     // Cost per finished task: tasks that reached done in the period, every run on them all time.
     const doneInPeriod = ins.taskTransitions({ since, until, ...(projectId ? { projectId } : {}) });
@@ -296,6 +311,9 @@ export class UsageInsights {
     for (const tr of taskRuns) {
       perTask.set(tr.task_id, (perTask.get(tr.task_id) ?? 0) + (costs.get(tr.run_id) ?? 0) / Math.max(1, tr.tasks));
     }
+    // The day each finished task reached done (its last done in the period).
+    const doneDay = new Map<string, string>();
+    for (const t of doneInPeriod) if (t.to === 'done') doneDay.set(t.task_id, t.at.slice(0, 10));
     const types = ins.tasks(finished);
     const byType = new Map<TaskType, number[]>();
     for (const [id, cost] of perTask) {
@@ -306,7 +324,13 @@ export class UsageInsights {
 
     // Cache savings per model: cache reads priced as input minus their cache price.
     const cacheBy = new Map<string, { cache_read: number; savings: number; priced: boolean }>();
+    let freshInput = 0;
+    let cacheWrite = 0;
+    let cacheRead = 0;
     for (const r of rows) {
+      freshInput += r.input;
+      cacheWrite += r.cache_write;
+      cacheRead += r.cache_read;
       if (r.cache_read <= 0) continue;
       const asInput = estimateCostUsd(r.model, { input: r.cache_read, output: 0, cache_read: 0, cache_write: 0 });
       const asCache = estimateCostUsd(r.model, { input: 0, output: 0, cache_read: r.cache_read, cache_write: 0 });
@@ -331,6 +355,12 @@ export class UsageInsights {
       const d = days.get(day);
       if (d) d.merged += n;
     }
+    const workPerDay = ins.workCostPerDay(since, until, projectId);
+    const finishedPerDay = new Map<string, number[]>();
+    for (const [id, cost] of perTask) {
+      const day = doneDay.get(id);
+      if (day) finishedPerDay.set(day, [...(finishedPerDay.get(day) ?? []), cost]);
+    }
 
     return {
       since,
@@ -341,6 +371,20 @@ export class UsageInsights {
         share: workUsd > 0 ? Math.round((wastedUsd / workUsd) * 1e4) / 1e4 : 0,
         failed: { runs: failed.runs, cost_usd: usd(failed.cost_usd) },
         returned: { runs: returned.runs, cost_usd: usd(returned.cost_usd) },
+        reasons: [...reasons.entries()].map(([reason, w]) => ({ reason, runs: w.runs, cost_usd: usd(w.cost_usd) })),
+        runs: topWasted.map(({ r, cost, reason }) => {
+          const first = r.task_ids[0];
+          const task = first ? wastedTasks.get(first) : undefined;
+          return {
+            run_id: r.run_id,
+            project_id: r.project_id,
+            mode: r.mode,
+            status: r.status,
+            reason,
+            cost_usd: usd(cost),
+            task: first && task ? { id: first, key: task.key } : null,
+          };
+        }),
       },
       finished_tasks: {
         ...stats([...perTask.values()]),
@@ -348,6 +392,12 @@ export class UsageInsights {
       },
       cache: {
         cache_read: [...cacheBy.values()].reduce((a, e) => a + e.cache_read, 0),
+        input: freshInput,
+        cache_write: cacheWrite,
+        share:
+          freshInput + cacheWrite + cacheRead > 0
+            ? Math.round((cacheRead / (freshInput + cacheWrite + cacheRead)) * 1e4) / 1e4
+            : 0,
         savings_usd: usd([...cacheBy.values()].reduce((a, e) => a + e.savings, 0)),
         by_model: [...cacheBy.entries()]
           .filter(([, e]) => e.priced)
@@ -355,7 +405,16 @@ export class UsageInsights {
           .map(([model, e]) => ({ model, cache_read: e.cache_read, savings_usd: usd(e.savings) })),
         unpriced_models: [...cacheBy.entries()].filter(([, e]) => !e.priced).map(([m]) => m),
       },
-      throughput: [...days.entries()].map(([day, d]) => ({ day, ...d })),
+      throughput: [...days.entries()].map(([day, d]) => {
+        const done = stats(finishedPerDay.get(day) ?? []);
+        return {
+          day,
+          ...d,
+          work_usd: usd(workPerDay.get(day) ?? 0),
+          done_median_usd: done.median_usd,
+          done_mean_usd: done.mean_usd,
+        };
+      }),
     };
   }
 

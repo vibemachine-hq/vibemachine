@@ -13899,6 +13899,43 @@ test('usage: where the money goes - work vs sessions, groups with links, top tas
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('usage: efficiency - cache, wasted spend with its runs, cost per finished task and per-day trend (VM-1010)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const since = new Date(Math.floor(Date.now() / 60_000) * 60_000 - 30 * 86_400_000).toISOString();
+  type E = {
+    wasted: { runs: { run_id: string }[]; reasons: { reason: string; runs: number }[] };
+    finished_tasks: { by_type: unknown[] };
+    throughput: { done: number }[];
+  };
+  const e = await api<E>(page, `/usage/efficiency?since=${encodeURIComponent(since)}`);
+  await page.goto(`${base()}/usage?range=30d`);
+  await settle(page);
+  const section = page.getByTestId('usage-efficiency');
+  for (const label of ['Cache reads', 'Wasted spend', 'Cost per finished task', 'Tasks done'])
+    await expect(section.locator(`section:has(> div:text-is("${label}"))`)).toBeVisible();
+  await expect(section.getByTestId('usage-done-chart')).toBeVisible();
+  if (e.wasted.runs.length) {
+    const runs = section.getByTestId('usage-wasted-runs').locator('li');
+    await expect(runs).toHaveCount(e.wasted.runs.length);
+    // Each wasted run links to the run (or the controller page).
+    await expect(runs.first().locator('a').first()).toHaveAttribute('href', /\/runs\/|\/controller/);
+    await expect(section.getByTestId('usage-waste-reasons').locator('li')).toHaveCount(
+      e.wasted.reasons.filter((r) => r.runs > 0).length,
+    );
+  } else await expect(section).toContainText('No wasted spend in this range.');
+  if (e.throughput.some((d) => d.done > 0)) await expect(section.getByTestId('usage-cost-trend')).toBeVisible();
+  await section.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'usage-efficiency');
+  await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+  await page.reload();
+  await settle(page);
+  await page.getByTestId('usage-efficiency').scrollIntoViewIfNeeded();
+  await check(page, w, info, 'usage-efficiency-dark');
+  await page.evaluate(() => localStorage.removeItem('vm-theme'));
+});
+
 test('usage: Runs and Average run tiles agree with the runs list; sessions are no failures (VM-410)', async ({
   page,
 }, info) => {

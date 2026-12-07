@@ -193,6 +193,18 @@ export function usageInsightsRepository({ db }: RepoContext) {
       return out;
     },
 
+    /** Work cost (not controller/chat sessions) per UTC day of the hours in `[since, until)` (task VM-1010). */
+    workCostPerDay(since: string, until: string, projectId?: string): Map<string, number> {
+      const rows = db.all<{ day: string; cost: number }>(sql`
+        SELECT substr(u.hour, 1, 10) AS day, sum(u.cost_usd) AS cost
+        FROM run_usage u LEFT JOIN runs r ON r.id = u.run_id
+        WHERE u.hour >= ${hourOf(since)} AND u.hour < ${until}
+          AND (r.mode IS NULL OR r.mode NOT IN ('controller', 'chat'))
+          ${projectId ? sql`AND r.project_id = ${projectId}` : sql``}
+        GROUP BY day`);
+      return new Map(rows.map((r) => [r.day, r.cost]));
+    },
+
     /** Successful merges per UTC day in `[since, until)`: `run.merged` with result merged or fast_forward. */
     mergesPerDay(since: string, until: string, projectId?: string): Map<string, number> {
       const rows = db.all<{ day: string; n: number }>(sql`

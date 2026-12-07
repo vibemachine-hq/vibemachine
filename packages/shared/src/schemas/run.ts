@@ -1171,6 +1171,10 @@ export const UsageEfficiencyQuery = named(
 );
 export type UsageEfficiencyQuery = z.input<typeof UsageEfficiencyQuery>;
 
+/** Why work spend counts as wasted (VM-1010): the run's end, or its task returned from review. */
+export const WASTE_REASONS = ['failed', 'stopped', 'lost', 'returned'] as const;
+export type WasteReason = (typeof WASTE_REASONS)[number];
+
 const CostStats = z.object({ count: z.int(), total_usd: z.number(), mean_usd: z.number(), median_usd: z.number() });
 
 export const UsageEfficiency = named(
@@ -1190,6 +1194,21 @@ export const UsageEfficiency = named(
       share: z.number(),
       failed: z.object({ runs: z.int(), cost_usd: z.number() }),
       returned: z.object({ runs: z.int(), cost_usd: z.number() }),
+      /** `failed` split by the run's end (failed, stopped, lost) and `returned`, each with runs and cost (VM-1010). */
+      reasons: z.array(z.object({ reason: z.enum(WASTE_REASONS), runs: z.int(), cost_usd: z.number() })),
+      /** The most expensive wasted runs (at most 20), for links (VM-1010). */
+      runs: z.array(
+        z.object({
+          run_id: z.string(),
+          project_id: z.string().nullable(),
+          mode: RunMode.nullable(),
+          status: RunStatus.nullable(),
+          reason: z.enum(WASTE_REASONS),
+          cost_usd: z.number(),
+          /** The run's first task. */
+          task: z.object({ id: z.string(), key: z.string() }).nullable(),
+        }),
+      ),
     }),
     /**
      * Tasks that reached done in the period and what all runs on them cost, all time (a run on several tasks is split
@@ -1204,12 +1223,29 @@ export const UsageEfficiency = named(
      */
     cache: z.object({
       cache_read: z.int(),
+      /** Fresh input and cache-write tokens of the period, and the cache-read share of all input (VM-1010). */
+      input: z.int(),
+      cache_write: z.int(),
+      share: z.number(),
       savings_usd: z.number(),
       by_model: z.array(z.object({ model: z.string(), cache_read: z.int(), savings_usd: z.number() })),
       unpriced_models: z.array(z.string()),
     }),
-    /** Per UTC day of the period: tasks that reached done and verified, and successful merges. */
-    throughput: z.array(z.object({ day: z.string(), done: z.int(), verified: z.int(), merged: z.int() })),
+    /**
+     * Per UTC day of the period: tasks that reached done and verified, and successful merges; the work cost of the day
+     * and the median/mean cost of the tasks that reached done that day (as in `finished_tasks`; 0 without any; VM-1010).
+     */
+    throughput: z.array(
+      z.object({
+        day: z.string(),
+        done: z.int(),
+        verified: z.int(),
+        merged: z.int(),
+        work_usd: z.number(),
+        done_median_usd: z.number(),
+        done_mean_usd: z.number(),
+      }),
+    ),
   }),
 );
 export type UsageEfficiency = z.infer<typeof UsageEfficiency>;

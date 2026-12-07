@@ -244,6 +244,33 @@ describe('usage efficiency (VM-1007)', () => {
       share: Math.round((3 / 6.5) * 1e4) / 1e4,
       failed: { runs: 1, cost_usd: 1 },
       returned: { runs: 1, cost_usd: 2 },
+      // By reason, and the runs behind it most expensive first with their task (VM-1010).
+      reasons: [
+        { reason: 'failed', runs: 1, cost_usd: 1 },
+        { reason: 'stopped', runs: 0, cost_usd: 0 },
+        { reason: 'lost', runs: 0, cost_usd: 0 },
+        { reason: 'returned', runs: 1, cost_usd: 2 },
+      ],
+      runs: [
+        {
+          run_id: f.rC.id,
+          project_id: f.project.id,
+          mode: 'dev',
+          status: 'succeeded',
+          reason: 'returned',
+          cost_usd: 2,
+          task: { id: f.t3.id, key: f.t3.key },
+        },
+        {
+          run_id: f.rB.id,
+          project_id: f.project.id,
+          mode: 'dev',
+          status: 'failed',
+          reason: 'failed',
+          cost_usd: 1,
+          task: { id: f.t2.id, key: f.t2.key },
+        },
+      ],
     });
     // Task 1: rA all time ($3 + $1 before the period) + half of rD ($0.25).
     expect(e.finished_tasks).toEqual({
@@ -256,11 +283,25 @@ describe('usage efficiency (VM-1007)', () => {
     // 1M cache-read tokens of sonnet: $2 as input − $0.10 as cache reads.
     expect(e.cache).toEqual({
       cache_read: 1_000_010,
+      // Six runs' 100 fresh input tokens each; the cache-read share of all input (VM-1010).
+      input: 600,
+      cache_write: 0,
+      share: Math.round((1_000_010 / 1_000_610) * 1e4) / 1e4,
       savings_usd: 1.9,
       by_model: [{ model: 'sonnet', cache_read: 1_000_000, savings_usd: 1.9 }],
       unpriced_models: ['mystery'],
     });
-    expect(e.throughput.at(-1)).toEqual({ day: '2026-11-25', done: 1, verified: 1, merged: 1 });
+    // The day's work cost (sessions apart) and what the task done that day cost (VM-1010).
+    expect(e.throughput.at(-1)).toEqual({
+      day: '2026-11-25',
+      done: 1,
+      verified: 1,
+      merged: 1,
+      work_usd: 6.5,
+      done_median_usd: 4.25,
+      done_mean_usd: 4.25,
+    });
+    expect(e.throughput[0]).toMatchObject({ work_usd: 0, done_median_usd: 0 });
     expect(e.throughput[0]!.day).toBe('2026-11-24');
     expect(f.rA.id).toBeTruthy();
   });
@@ -269,7 +310,11 @@ describe('usage efficiency (VM-1007)', () => {
     const e = await get<UsageEfficiency>('/usage/efficiency?since=2026-11-01T00:00:00Z&until=2026-11-02T00:00:00Z');
     expect(e.wasted.cost_usd).toBe(0);
     expect(e.finished_tasks.count).toBe(0);
-    expect(e.throughput).toEqual([{ day: '2026-11-01', done: 0, verified: 0, merged: 0 }]);
+    expect(e.throughput).toEqual([
+      { day: '2026-11-01', done: 0, verified: 0, merged: 0, work_usd: 0, done_median_usd: 0, done_mean_usd: 0 },
+    ]);
+    expect(e.wasted.runs).toEqual([]);
+    expect(e.cache.share).toBe(0);
   });
 });
 
