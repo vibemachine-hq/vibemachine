@@ -302,6 +302,8 @@ function ProjectTabsNav({
   useEffect(() => {
     if (current.more) setMoreOpen(true);
   }, [current.more]);
+  // The More row scrolls sideways on phones too: its active tab stays in view like the main row's (VM-1144, VM-353).
+  const moreRef = useActiveInView<HTMLElement>(`${current.key}|${moreOpen}`);
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   // Plain links with our own aria-current: NavLink drops it unless the URL matches its route, so the default tab at
   // the bare project URL was never marked current.
@@ -365,6 +367,7 @@ function ProjectTabsNav({
       </nav>
       {more.length && moreOpen ? (
         <nav
+          ref={moreRef}
           id="project-more-tabs"
           aria-label="More project sections"
           className={`-mx-6 flex gap-1.5 overflow-x-auto px-6 pt-2 max-md:-mx-3 max-md:px-3 min-[1520px]:mx-0 min-[1520px]:px-0 ${SCROLL_FADE}`}

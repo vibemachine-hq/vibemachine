@@ -3377,7 +3377,7 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
 test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
   page,
 }, info) => {
-  // 14 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  // 15 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
   test.setTimeout(75_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
@@ -3399,6 +3399,7 @@ test('project tabs: the active tab is fully in view on every tab after the count
     'containers',
     'memory',
     'repos',
+    'pipelines',
     'automations',
     'runbooks',
     'settings',
@@ -3410,7 +3411,7 @@ test('project tabs: the active tab is fully in view on every tab after the count
     // The counts ("2", "1 live") arrive after the first render and widen their tabs.
     await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
     // The setup tabs sit behind More (VM-1144): their row is open while one of them is current.
-    const behindMore = ['containers', 'repos', 'automations', 'runbooks'].includes(tab);
+    const behindMore = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'].includes(tab);
     const moreRow = page.getByRole('navigation', { name: 'More project sections' });
     await expect(moreRow).toHaveCount(behindMore ? 1 : 0);
     await expect.poll(() => inView(behindMore ? moreRow : row), `${tab}: active tab in view`).toBe(true);
