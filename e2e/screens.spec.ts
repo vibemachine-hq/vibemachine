@@ -18135,3 +18135,83 @@ test('global schedule runs the live smoke tests; project schedules do not offer 
   await projectDialog.getByRole('button', { name: 'Cancel' }).click();
   expect(w.problems).toEqual([]);
 });
+
+test("settings what's new: master updates with their tasks by milestone, the baseline, empty (VM-1024)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const ID = (n: number) => `01M97Z${String(n).padStart(20, '0')}`;
+  const at = new Date(Date.now() - 2 * 3600_000).toISOString();
+  const baseline = {
+    id: ID(1),
+    at: new Date(Date.now() - 5 * 86400_000).toISOString(),
+    from: null,
+    to: { version: '0.4.0', commit: 'a1'.repeat(20), built_at: null },
+    source: 'none',
+    project: null,
+    repo: null,
+    merges: 0,
+    tasks: [],
+    inbox_id: null,
+  };
+  const t = (n: number, type: string, title: string, milestone: unknown = null) => ({
+    id: ID(n),
+    key: `SHOP-${n}`,
+    title,
+    type,
+    priority: 2,
+    status: 'review',
+    milestone,
+  });
+  const M = { id: ID(900), key: 'M2', title: 'Checkout and payments with a long milestone name that wraps' };
+  const update = {
+    id: ID(2),
+    at,
+    from: baseline.to,
+    to: { version: '0.4.1', commit: 'b2'.repeat(20), built_at: null },
+    source: 'merges',
+    project: { id: ID(901), slug: 'shop', name: 'Shop' },
+    repo: 'workspace',
+    merges: 4,
+    tasks: [
+      t(
+        31,
+        'bug',
+        'Checkout total ignores the coupon when the cart has 日本語の商品名 and a very long product line',
+        M,
+      ),
+      t(32, 'feature', 'Pay with a saved card', M),
+      t(40, 'bug', 'Inbox badge counts resolved items'),
+      t(41, 'chore', 'Bump dependencies'),
+    ],
+    inbox_id: null,
+  };
+  let items: unknown[] = [update, baseline];
+  await page.route('**/api/v1/system/updates', (r) => r.fulfill({ json: { items } }));
+  await page.goto(`${base()}/settings?section=updates`);
+  await settle(page);
+  const card = page.getByTestId('whats-new');
+  await expect(card.getByTestId('whats-new-update')).toHaveCount(2);
+  await expect(card).toContainText('0.4.0 (a1a1a1a1) → 0.4.1 (b2b2b2b2)');
+  await expect(card).toContainText('4 tasks · 2 fixes · 4 merges');
+  await expect(card.getByRole('link', { name: 'SHOP-31' })).toHaveAttribute(
+    'href',
+    '/projects/shop/board?task=SHOP-31',
+  );
+  await expect(card).toContainText('first recorded start');
+  await check(page, w, info, 'vm1024-whats-new');
+  // Dark too (the theme class of lib/theme.ts), then back.
+  const was = await page.evaluate(() => document.documentElement.className);
+  await page.evaluate(() => {
+    document.documentElement.classList.remove('vm-dark', 'vm-light');
+    document.documentElement.classList.add('vm-dark');
+  });
+  await check(page, w, info, 'vm1024-whats-new-dark');
+  await page.evaluate((c) => (document.documentElement.className = c), was);
+
+  items = [baseline];
+  await page.reload();
+  await settle(page);
+  await expect(page.getByText('No update since this master first started on 0.4.0 (a1a1a1a1)')).toBeVisible();
+  await check(page, w, info, 'vm1024-whats-new-empty');
+});
