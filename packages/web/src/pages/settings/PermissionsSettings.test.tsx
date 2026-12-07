@@ -63,7 +63,11 @@ describe('PermissionsSettings (task VM-901)', () => {
   });
 
   it('project: marks cells set in the project and set globally; inherit shows the global value', () => {
-    const html = render(project, { dev: { tasks: { create_bulk: 'allow' } } }, { dev: { tasks: { create_bulk: 'deny' } } });
+    const html = render(
+      project,
+      { dev: { tasks: { create_bulk: 'allow' } } },
+      { dev: { tasks: { create_bulk: 'deny' } } },
+    );
     expect(html).toContain('Permissions of this project');
     expect(html).toContain('title="Set in this project"');
     expect(html).toContain('set globally');
