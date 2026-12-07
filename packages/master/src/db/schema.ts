@@ -362,7 +362,7 @@ export const taskNotes = sqliteTable(
   (t) => [index('task_notes_task_idx').on(t.task_id, t.created_at)],
 );
 
-/** Failure diagnoses (task VM-1022, SPEC §6.5.2): failed runs and merge problems sent to the controller, per cause. */
+/** Failure diagnoses (task VM-1022, SPEC §6.4 "Failure diagnosis"): failed runs and merge problems sent to the controller, per cause. */
 export const diagnoses = sqliteTable(
   'diagnoses',
   {

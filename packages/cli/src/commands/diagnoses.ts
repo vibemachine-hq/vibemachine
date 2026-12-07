@@ -1,4 +1,4 @@
-// Failure diagnoses (task VM-1022, SPEC §6.5.2): failed runs and merge problems the master sent to the controller, and
+// Failure diagnoses (task VM-1022, SPEC §6.4 "Failure diagnosis"): failed runs and merge problems the master sent to the controller, and
 // the outcome the controller reports back (`vibem diagnosis done`), which the owner gets as one notice line.
 import { DIAGNOSIS_OUTCOMES, type Diagnosis, type DiagnosisOutcome } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';

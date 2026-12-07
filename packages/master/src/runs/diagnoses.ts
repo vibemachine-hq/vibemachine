@@ -1,5 +1,5 @@
 /**
- * Automatic failure diagnosis (task VM-1022, SPEC §6.5.2). A failed or lost run (not one the owner stopped, not a chat,
+ * Automatic failure diagnosis (task VM-1022, SPEC §6.4 "Failure diagnosis"). A failed or lost run (not one the owner stopped, not a chat,
  * not one the OOM retry starts again), a failed merge and a merge run's own conflict (a first conflict is routine: it
  * becomes a merge task) become a diagnosis: the facts (run, mode,
  * status, reason, tasks, node, the last steps of the system log, the merge) go to the project controller — to the

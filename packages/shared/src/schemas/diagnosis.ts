@@ -3,7 +3,7 @@ import { Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
 
 /**
- * Automatic failure diagnosis (task VM-1022, SPEC §6.5.2): a failed run or a merge problem becomes a diagnosis request
+ * Automatic failure diagnosis (task VM-1022, SPEC §6.4 "Failure diagnosis"): a failed run or a merge problem becomes a diagnosis request
  * for the project controller (the global controller for platform-level failures) with the facts; the controller
  * classifies it, acts, and reports the outcome, which reaches the owner as one notice line. Repeats of the same cause
  * are grouped into one diagnosis.

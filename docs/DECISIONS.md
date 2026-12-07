@@ -3699,3 +3699,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`image_build`, the run container's), get 403. `nodes.images_rm`/`volumes_rm` default to allow for every role, and
   the service applies the scope. An explicit allow widens a run's scope to the project's managed objects, as before
   (VM-898), and a deny closes it.
+- **2026-12-07 — Failed runs and merge problems go to the controller for a diagnosis (task VM-1022).** The owner
+  asked for this after a morning digest reported "12 merge problems, 3 runs failed" that nobody had looked at. The
+  rules are in SPEC §6.4 "Failure diagnosis". `failures.auto_diagnose` defaults to `act`, as the owner asked, and is
+  configurable globally and per project. `notify` means only the owner gets the facts as a notice, with no controller
+  turn and no cost. Repeats of a cause within 24 h are grouped (a counter, never a second message). New causes are
+  capped per project and hour (`failures.diagnoses_per_hour`, 6), so a broken setup cannot flood the controller.
+  A first merge conflict is not diagnosed: the platform already turns it into a merge task. Only a merge run's own
+  conflict, or a failed merge, means the normal path did not work. Platform-level failures go to the global
+  controller. The global controller's own failures never go back to it (that would loop): they reach the owner. The
+  controller reports with `vibem diagnosis done`, and the owner gets one notice line per cause. The controller still
+  does the action itself (retry, file a bug, reopen, an owner action for a config fix); the platform only records it.
+  Jobs that fail repeatedly (mentioned in the request) are not covered yet: follow-up task.

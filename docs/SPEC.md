@@ -2022,6 +2022,32 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (the hold end is the time the oldest spend leaves the window). Answering `continue` allows runs for 24 h; dismissing
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
+- **Failure diagnosis** (task VM-1022, owner 2026-12-06; config `failures.auto_diagnose` `act` (default) | `notify` |
+  `off`, `failures.diagnoses_per_hour` 6; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
+  the owner to find in the morning digest. These count: a run that ended `failed` or `lost` (not `stopped`, `limited`
+  or `yielded`, not a chat, not a run the OOM retry starts again), a failed merge (`run.merge_failed`), and a merge
+  run's own conflict (`run.merge_conflict` of a `merge`-mode run). A first conflict is not one: it becomes a merge
+  task, the platform's normal path. Each becomes a **diagnosis** (table `diagnoses`) with the facts: run, mode,
+  status, reason, task keys, node, the last 8 steps of the run's system log (the failed step always included) and,
+  for merges, branch, repo, base and merge task. It is grouped by **cause**: kind, mode (runs) or repo (merges), and
+  the reason with ULIDs, hashes, task keys and numbers stripped. A repeat of a cause seen in the last 24 h joins that
+  diagnosis (`count`, `run_ids`, `last_seen_at`; an open notice's title gets ` (×N)`) and is never sent again.
+  - `act`: a new cause goes to the project controller as a message (queued for its usage limit like any controller
+    message). Platform-level failures go to the global controller: a lost run, a failed controller session, a
+    failure in an internal project, or a failed `placement`, `dispatch`, `secrets`, `tools`, `image` or `container`
+    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; a
+    platform or code bug → file it; the task's own problem → reopen it with a note; configuration → propose the fix
+    to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
+    "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
+    owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
+    failed run's tasks and the ref. At most `failures.diagnoses_per_hour` new causes per project go to a controller
+    in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
+    back to it) are `held`: the owner gets their facts as a notice instead.
+  - `notify`: every new cause is `held` (the facts as a notice, no controller turn). `off`: nothing; the morning
+    digest still counts failed runs and merge problems.
+  - Events `diagnosis.opened` / `diagnosis.done` `{diagnosis {id, kind, status, outcome, title, count}}`.
+    `vibem diagnosis ls` lists a project's diagnoses. Capabilities `diagnosis.read` and `diagnosis.report` belong to
+    controllers (runs: deny).
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats work on their own `vibem/chat-<id>` branches (task 80).
