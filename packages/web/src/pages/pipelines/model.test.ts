@@ -218,5 +218,13 @@ describe('pipelines page model (VM-990)', () => {
   it('reads the problems of a 400', () => {
     expect(problemsOf({ details: { problems: ['steps.0.run: required', 'name: taken'] } })).toHaveLength(2);
     expect(problemsOf(new Error('x'))).toBeNull();
+    expect(
+      problemsOf({
+        details: [
+          { path: 'body.steps.0.target.ssh.host', message: 'Invalid input: expected string, received undefined' },
+          { path: 'body.name', message: 'expected a lower-case name' },
+        ],
+      }),
+    ).toEqual(['steps.0.target.ssh.host: required', 'name: expected a lower-case name']);
   });
 });

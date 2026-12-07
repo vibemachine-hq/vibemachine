@@ -6398,6 +6398,14 @@ API `/pipelines` (`GET|POST`, `GET|PATCH|DELETE /pipelines/:id`, `/history`, `/r
 (VM-987, VM-988), UI: a Pipelines page per project and a global one (list, editor with steps, targets, secrets,
 triggers and rules, a YAML view, runs with step logs, Rerun from here, Cancel; VM-990), the controller skill
 `vibem:pipeline-planning` (VM-992).
+*Implemented (VM-990):* `packages/web/src/pages/pipelines/`. The project tab sits behind More with the other setup
+tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one); `/pipelines` (main navigation)
+lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing
+something removes it); its YAML view (the `yaml` package, loaded on demand) parses into the same draft, a key left out
+takes its default. Test and Run use the saved version (disabled while there are unsaved edits). Secrets are picked by
+name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
+the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
+ended run whose earlier steps succeeded or were skipped, as the master allows.
 
 #### 17.45.8 Removal of environments and deploy (VM-991)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):

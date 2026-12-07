@@ -283,7 +283,7 @@ function StepList({
                 aria-expanded={shown.has(s.name)}
                 aria-label={`${shown.has(s.name) ? 'Hide' : 'Show'} log of ${s.name}`}
                 onClick={() => toggle(s.name)}
-                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left max-md:min-h-11"
+                className="flex min-h-8 min-w-0 flex-1 items-center gap-2 text-left max-md:min-h-11 max-md:basis-full"
               >
                 {shown.has(s.name) ? (
                   <ChevronDown size={14} className="shrink-0 text-tx3" aria-hidden="true" />
@@ -297,7 +297,7 @@ function StepList({
                 </Pill>
                 <RunStatus status={s.status} />
               </button>
-              <span className="flex items-center gap-2 text-[12px] text-tx3">
+              <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px] text-tx3">
                 {s.attempts > 1 ? <span>{s.attempts} attempts</span> : null}
                 {s.exit_code !== null ? <span className="font-mono">exit {s.exit_code}</span> : null}
                 <StepTime step={s} />

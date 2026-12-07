@@ -491,9 +491,25 @@ export function viewOf(sub: string): PipelinesView {
   return { kind: 'pipeline', name, tab: tab === 'runs' ? 'runs' : 'editor' };
 }
 
-/** `problems[]` of a 400 from the master (one per line), else null. */
+/** zod's "Invalid input: expected string, received undefined" says a field is missing. */
+function readable(message: string): string {
+  return /received undefined$/.test(message) ? 'required' : message;
+}
+
+/**
+ * The problems of a 400 from the master, one per line: the pipeline checks' `details.problems[]`, or the request
+ * schema's `details[] {path, message}` (`steps.0.target.ssh.host: …`); null when it has neither.
+ */
 export function problemsOf(err: unknown): string[] | null {
   const details = (err as { details?: unknown } | null)?.details;
+  if (Array.isArray(details)) {
+    const out = details
+      .filter(
+        (d): d is { path: string; message: string } => typeof d?.path === 'string' && typeof d?.message === 'string',
+      )
+      .map((d) => `${d.path.replace(/^body\.?/, '') || 'body'}: ${readable(d.message)}`);
+    return out.length ? out : null;
+  }
   const p = (details as { problems?: unknown } | undefined)?.problems;
   return Array.isArray(p) && p.every((x) => typeof x === 'string') ? (p as string[]) : null;
 }

@@ -59,13 +59,13 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
     await page.getByLabel('Name', { exact: true }).fill(pipeline);
     const steps = page.getByRole('list', { name: 'Steps', exact: true });
     const first = steps.getByRole('listitem', { name: 'Step build' });
-    await first.getByLabel('Target').selectOption('http');
-    await first.getByLabel('URL').fill(health);
+    await first.getByLabel('Target', { exact: true }).selectOption('http');
+    await first.getByLabel('URL', { exact: true }).fill(health);
     await first.getByLabel('Step name').fill('ping');
-    await page.getByRole('region', { name: 'Steps', exact: true }).getByRole('button', { name: 'Step' }).click();
+    await page.getByRole('region', { name: 'Steps', exact: true }).getByRole('button', { name: 'Add step' }).click();
     const second = steps.getByRole('listitem').nth(1);
-    await second.getByLabel('Target').selectOption('http');
-    await second.getByLabel('URL').fill(health);
+    await second.getByLabel('Target', { exact: true }).selectOption('http');
+    await second.getByLabel('URL', { exact: true }).fill(health);
     await second.getByLabel('Step name').fill('check');
     await shot(page, info, `pipelines-new-${theme}`);
     await steps.getByRole('button', { name: 'Move check up' }).click();
@@ -124,7 +124,7 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
 
     // A window that is closed now: a run waits for it; Cancel ends it.
     await page.goto(`${base()}/projects/shop/pipelines/${pipeline}`);
-    await page.getByRole('region', { name: 'Rules' }).getByRole('button', { name: 'Window' }).click();
+    await page.getByRole('region', { name: 'Rules' }).getByRole('button', { name: 'Add window' }).click();
     await page.getByLabel('Window 1 days').fill(closedDay());
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await expect(page.getByText('v3', { exact: true })).toBeVisible();

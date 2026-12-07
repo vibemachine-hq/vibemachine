@@ -300,7 +300,7 @@ function PipelineScreen({
       </div>
       {save.error ? (
         <div role="alert" className="rounded-md border border-red/50 px-3 py-2 text-[12px] text-red">
-          {problems && problems.length > 1 ? (
+          {problems && problems.length > 0 ? (
             <>
               <p className="font-semibold">The pipeline was not saved:</p>
               <ul className="mt-1 list-disc pl-5">

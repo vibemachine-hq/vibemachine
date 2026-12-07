@@ -43,6 +43,8 @@ import {
 
 const SELECT = `${INPUT} pr-7`;
 const MONO_AREA = `${AREA} font-mono text-[12px]`;
+/** A narrow input (numbers, times): the shared look without its full width. */
+const NARROW = INPUT.replace('w-full ', '');
 
 /** Pickers' data: nodes, integrations and vault secrets (names only). */
 export function usePickers() {
@@ -409,7 +411,7 @@ function SecretRefs({
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <Button onClick={() => onChange([...refs, { env: '', secret: '' }])}>
+        <Button label="Add secret" onClick={() => onChange([...refs, { env: '', secret: '' }])}>
           <Plus size={13} aria-hidden="true" /> Secret
         </Button>
         {empty ? (
@@ -467,7 +469,10 @@ function TriggersSection({
         ))}
       </ul>
       <div>
-        <Button onClick={() => onChange([...triggers, newTrigger(triggers.length ? 'merge' : 'manual')])}>
+        <Button
+          label="Add trigger"
+          onClick={() => onChange([...triggers, newTrigger(triggers.length ? 'merge' : 'manual')])}
+        >
           <Plus size={13} aria-hidden="true" /> Trigger
         </Button>
       </div>
@@ -581,7 +586,7 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
                 type="time"
                 value={w.from}
                 onChange={(e) => setWin(windows.map((x, j) => (j === i ? { ...x, from: e.target.value } : x)))}
-                className={`${INPUT} w-28`}
+                className={`${NARROW} w-28`}
               />
               <span className="text-tx3">–</span>
               <input
@@ -589,7 +594,7 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
                 type="time"
                 value={w.to}
                 onChange={(e) => setWin(windows.map((x, j) => (j === i ? { ...x, to: e.target.value } : x)))}
-                className={`${INPUT} w-28`}
+                className={`${NARROW} w-28`}
               />
               <Button square label={`Remove window ${i + 1}`} onClick={() => setWin(windows.filter((_, j) => j !== i))}>
                 <Trash2 size={13} aria-hidden="true" />
@@ -598,7 +603,10 @@ function RulesSection({ rules, onChange }: { rules: Draft['rules']; onChange: (r
           ))}
         </ul>
         <div className="flex flex-wrap items-center gap-2">
-          <Button onClick={() => setWin([...windows, { days: 'mon-fri', from: '08:00', to: '20:00' }])}>
+          <Button
+            label="Add window"
+            onClick={() => setWin([...windows, { days: 'mon-fri', from: '08:00', to: '20:00' }])}
+          >
             <Plus size={13} aria-hidden="true" /> Window
           </Button>
           {windows.length ? (
@@ -643,7 +651,7 @@ function NumberInput({
       value={value ?? ''}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value === '' ? undefined : Number(e.target.value))}
-      className={`${INPUT} w-28`}
+      className={`${NARROW} w-28`}
     />
   );
 }
@@ -743,7 +751,7 @@ function StepsSection({
                   ) : (
                     <ChevronRight size={14} className="shrink-0 text-tx3" aria-hidden="true" />
                   )}
-                  <span className="shrink-0 font-mono text-[13px] font-semibold">{s.name || '(unnamed)'}</span>
+                  <span className="min-w-0 truncate font-mono text-[13px] font-semibold">{s.name || '(unnamed)'}</span>
                   <Pill mono tone={targetKind(s.target) === 'agent' ? 'yellow' : 'tx2'}>
                     {targetKind(s.target)}
                   </Pill>
@@ -793,6 +801,7 @@ function StepsSection({
       </ol>
       <div>
         <Button
+          label={zone === 'main' ? 'Add step' : 'Add rollback step'}
           onClick={() => {
             onChange([...steps, newStep(steps, global)]);
             setOpen(new Set([...open, steps.length]));
@@ -1115,7 +1124,7 @@ function TargetFields({
                 aria-label="Method"
                 value={String(t.method ?? 'GET')}
                 onChange={(e) => setT({ method: e.target.value })}
-                className={`${SELECT} w-28 shrink-0`}
+                className={`${NARROW} w-28 shrink-0 pr-7`}
               >
                 {['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].map((m) => (
                   <option key={m}>{m}</option>
