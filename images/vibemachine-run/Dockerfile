@@ -79,6 +79,9 @@ COPY --chmod=755 images/vibemachine-run/git-remote-vibem-push-denied /usr/local/
 COPY --chmod=644 images/vibemachine-run/vibem-clone.mjs /usr/local/lib/vibem/vibem-clone.mjs
 # Dev runs: the e2e guard the entrypoint preloads with VIBEM_E2E_GUARD=1 (task VM-1031).
 COPY --chmod=644 images/vibemachine-run/e2e-guard.cjs /usr/local/lib/vibem/e2e-guard.cjs
+# COPY --chmod also sets the mode of the directory it creates (0644, no x): the run user could not reach the clone
+# script and every run failed at its clone step (VM-1148).
+RUN chmod 755 /usr/local/lib/vibem
 # vibem CLI (talks to the master with the run token).
 COPY --from=build /out/cli /opt/vibem/cli
 RUN ln -s /opt/vibem/cli/dist/bundle/vibem.mjs /usr/local/bin/vibem && chmod 755 /opt/vibem/cli/dist/bundle/vibem.mjs \

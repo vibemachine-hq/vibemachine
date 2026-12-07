@@ -84,6 +84,9 @@ check git git --version
 check python3 python3 --version
 check uv uv --version
 check vibem vibem --version
+# The entrypoint runs these as the run user (VM-1148: an unreadable /usr/local/lib/vibem failed every run).
+check "clone step" sh -c "node --check /usr/local/lib/vibem/vibem-clone.mjs && echo readable"
+check "e2e guard" sh -c "node --check /usr/local/lib/vibem/e2e-guard.cjs && echo readable"
 check playwright playwright --version
 check chromium /usr/local/bin/chromium --version
 # Playwright drives Chromium on a local page.
