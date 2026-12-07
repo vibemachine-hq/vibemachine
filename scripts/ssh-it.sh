@@ -2,8 +2,9 @@
 # SSH remote integration test (task 323): builds a tiny sshd + git image (vibem-test-sshgit:dev, from alpine:3),
 # starts a throwaway container vibem-test-ssh (64 MB, port 3117 by default) with a bare repo /srv/r.git, runs
 # packages/node/test/ssh.it.test.ts against it (deploy key, host key pinning, push, merge, changed host key), then
-# packages/master/test/ssh-bridge.it.test.ts (the master's git proxy over SSH, VM-960), and removes the container. The image stays for the next run (`docker rmi vibem-test-sshgit:dev` removes it). Inside a
-# run with Docker-in-run sshd listens on the test port on a network of its own and is reached by container name
+# packages/master/test/ssh-bridge.it.test.ts (the master's git proxy over SSH, VM-960) and
+# packages/master/test/pipeline-ssh.it.test.ts (pipeline ssh steps, VM-848), and removes the container. The image
+# stays for the next run (`docker rmi vibem-test-sshgit:dev` removes it). Inside a run with Docker-in-run sshd listens on the test port on a network of its own and is reached by container name
 # (scripts/it-docker.sh, task VM-109; the image builds with the classic builder there, DOCKER_BUILDKIT=0).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -48,3 +49,6 @@ VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER
 # One after the other: both change the container's host keys.
 VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
   pnpm vitest run packages/master/test/ssh-bridge.it.test.ts
+# Pipeline ssh steps (VM-848): last, it turns on password logins and replaces the host keys once more.
+VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
+  pnpm vitest run packages/master/test/pipeline-ssh.it.test.ts

@@ -33,6 +33,7 @@ import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
+import type { PipelineTargets } from './targets.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -56,6 +57,8 @@ export interface PipelineServiceDeps {
   events?: EventBus;
   /** Connected nodes with their deploy targets (the node service); absent = nodes are only checked by name. */
   nodes?: () => readonly PipelineNodeView[];
+  /** The step targets (VM-848): their own checks at save and in the dry-run; late-bound (they use the service). */
+  targets?: () => PipelineTargets;
   /** The owner's timezone and the clock, for the dry-run's window check (VM-989). */
   timeZone?: () => string;
   now?: () => number;
@@ -210,6 +213,44 @@ export class PipelineService {
     return updated;
   }
 
+  // ── ssh host keys (VM-848) ─────────────────────────────────────────────────
+
+  /** The host key the pipeline's current definition pins for host:port (any of its ssh steps), or null. */
+  hostKeyPin(pipelineId: string, host: string, port: number): string | null {
+    const row = this.repo.get(pipelineId);
+    if (!row) return null;
+    const same = (s: PipelineStep) =>
+      s.target.ssh?.host.toLowerCase() === host.toLowerCase() && (s.target.ssh.port ?? 22) === port;
+    return (
+      [...row.steps, ...row.rollback_steps].find((s) => same(s) && s.target.ssh?.host_key)?.target.ssh?.host_key ?? null
+    );
+  }
+
+  /**
+   * Pins a host key on first use (§17.45.2): every ssh step of the pipeline to host:port without a `host_key` gets it,
+   * as a new version (its history shows the change); `pipeline.updated` with actor `pipeline:<id>`. A pipeline that
+   * pins the host already, or is gone, stays as it is.
+   */
+  pinHostKey(pipelineId: string, host: string, port: number, fingerprint: string): void {
+    const row = this.repo.get(pipelineId);
+    if (!row || this.hostKeyPin(pipelineId, host, port)) return;
+    const pin = (steps: PipelineStep[]) =>
+      steps.map((s) =>
+        s.target.ssh && s.target.ssh.host.toLowerCase() === host.toLowerCase() && (s.target.ssh.port ?? 22) === port
+          ? { ...s, target: { ssh: { ...s.target.ssh, host_key: fingerprint } } }
+          : s,
+      );
+    const updated = this.repo.update(row.id, { steps: pin(row.steps), rollback_steps: pin(row.rollback_steps) });
+    if (updated && updated.version !== row.version) {
+      this.publish(
+        'pipeline.updated',
+        updated,
+        { actor: `pipeline:${row.id}`, project: row.project_id, kind: 'other' },
+        `pipeline ${updated.name}: host key of ${host}${port === 22 ? '' : `:${port}`} pinned (${fingerprint})`,
+      );
+    }
+  }
+
   delete(ref: string, projectRef: string | undefined, caller: PipelineCaller): { ok: true } {
     const row = this.get(ref, projectRef, caller);
     this.mayWrite(caller, row.project_id);
@@ -330,6 +371,12 @@ export class PipelineService {
       out.push(
         ...this.stepProblems(s, where, p, projectRepos, visible, { checkSecret, checkIntegration, checkNode, literal }),
       );
+      const kind = pipelineTargetKind(s.target);
+      const target = this.deps.targets?.()[kind];
+      for (const problem of target?.validate?.(s, { id: null, project_id: p.project_id, name: p.name }) ?? []) {
+        // `field: why` problems name the field under the target; others are about the target as a whole.
+        out.push(`${where}.target.${kind}${/^[a-z_.]+: /.test(problem) ? '.' : ': '}${problem}`);
+      }
       outputsFrom.add(s.name);
     }
     return out;
@@ -480,7 +527,13 @@ export class PipelineService {
   // ── dry-run ────────────────────────────────────────────────────────────────
 
   /** `POST /pipelines/:id/test`: the plan, with every check; nothing runs and nothing is sent. */
-  test(ref: string, body: PipelineTestRequest, projectRef: string | undefined, caller: PipelineCaller): PipelinePlan {
+  async test(
+    ref: string,
+    body: PipelineTestRequest,
+    projectRef: string | undefined,
+    caller: PipelineCaller,
+    signal: AbortSignal = AbortSignal.timeout(60_000),
+  ): Promise<PipelinePlan> {
     const row = this.get(ref, projectRef, caller);
     const checks: PipelineCheck[] = [];
     const def: PipelineInput = { ...row };
@@ -515,13 +568,24 @@ export class PipelineService {
     }
     const trigger = this.triggerPlan(row, body.event);
     const nodes = this.deps.nodes?.();
-    const steps = row.steps.map((s) => ({
-      name: s.name,
-      target: pipelineTargetKind(s.target),
-      summary: summary(s),
-      env: this.envOf(row, s),
-      checks: this.stepChecks(s, row, nodes),
-    }));
+    const targets = this.deps.targets?.() ?? {};
+    const steps = await Promise.all(
+      row.steps.map(async (s) => {
+        const kind = pipelineTargetKind(s.target);
+        const own = targets[kind]?.dryRun;
+        const checks = this.stepChecks(s, row, nodes, own !== undefined);
+        // The target's own checks (ssh: the host key against the pin, by a key exchange only).
+        if (own) {
+          const extra = await own
+            .call(targets[kind], s, row, signal)
+            .catch((err: unknown) => [
+              { check: 'target', status: 'error' as const, detail: err instanceof Error ? err.message : String(err) },
+            ]);
+          checks.push(...extra);
+        }
+        return { name: s.name, target: kind, summary: summary(s), env: this.envOf(row, s), checks };
+      }),
+    );
     const ok = ![...checks, ...steps.flatMap((s) => s.checks)].some((c) => c.status === 'error');
     return {
       pipeline: row.name,
@@ -555,7 +619,12 @@ export class PipelineService {
     ];
   }
 
-  private stepChecks(s: PipelineStep, row: Pipeline, nodes: readonly PipelineNodeView[] | undefined): PipelineCheck[] {
+  private stepChecks(
+    s: PipelineStep,
+    row: Pipeline,
+    nodes: readonly PipelineNodeView[] | undefined,
+    targetChecks = false,
+  ): PipelineCheck[] {
     const out: PipelineCheck[] = [];
     const t = s.target;
     const integration = (name: string) => {
@@ -590,15 +659,16 @@ export class PipelineService {
     }
     if (t.ssh) {
       if (t.ssh.integration) integration(t.ssh.integration);
-      out.push(
-        t.ssh.host_key
-          ? { check: 'host key', status: 'ok', detail: `pinned ${t.ssh.host_key}` }
-          : {
-              check: 'host key',
-              status: 'warn',
-              detail: `not pinned yet: the first connection to ${t.ssh.host} records it (a later change fails the step)`,
-            },
-      );
+      if (!targetChecks)
+        out.push(
+          t.ssh.host_key
+            ? { check: 'host key', status: 'ok', detail: `pinned ${t.ssh.host_key}` }
+            : {
+                check: 'host key',
+                status: 'warn',
+                detail: `not pinned yet: the first connection to ${t.ssh.host} records it (a later change fails the step)`,
+              },
+        );
     }
     if (t.docker?.integration) integration(t.docker.integration);
     if (t.portainer) integration(t.portainer.integration);
@@ -610,7 +680,7 @@ export class PipelineService {
         detail: `starts a ${t.agent.mode} run${t.agent.token_cap ? ` (token cap ${t.agent.token_cap})` : ' without a token cap'}: prefer a command step where a script can check it`,
       });
     }
-    if (out.length === 0) out.push({ check: 'target', status: 'ok', detail: 'resolved' });
+    if (out.length === 0 && !targetChecks) out.push({ check: 'target', status: 'ok', detail: 'resolved' });
     void row;
     return out;
   }

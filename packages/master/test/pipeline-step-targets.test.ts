@@ -1,0 +1,182 @@
+/**
+ * Pipeline step targets in the app (task VM-848): the real ssh and http targets run a pipeline's steps through the
+ * executor. ssh uses a fake `ssh` binary that runs the script it gets here (as the remote `sh -c 'eval "$(cat)"'`
+ * would) and a fake key scan; http a local server. The real sshd: test/pipeline-ssh.it.test.ts (scripts/ssh-it.sh).
+ * Covers: outputs across targets, secrets never in logs, the first-use pin recorded on the pipeline (a new version),
+ * a changed host key failing the step without connecting, the dry-run's key check, and save-time target checks.
+ */
+import { generateKeyPairSync, randomBytes } from 'node:crypto';
+import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { Pipeline, PipelinePlan, PipelineRun, PipelineRunDetail } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { keyFingerprint } from '../src/git/ssh.js';
+import { shellQuote } from '../src/pipelines/targets/shell.js';
+import { SecretVault } from '../src/secrets/index.js';
+import { memoryDb } from './db.js';
+import { freeTestPort } from './ports.js';
+
+const SECRET = 'step-target-secret-0042'; // secret-scan: allow (fake)
+const hostKey = () =>
+  `ssh-ed25519 ${generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`;
+const fp = (line: string) => keyFingerprint(line.split(' ')[1]!);
+
+let db: MasterDatabase;
+let app: FastifyInstance;
+let owner: string;
+let dir: string;
+let calledFile: string;
+let offered: string[];
+let server: Server;
+let port: number;
+let hits: string[];
+
+beforeEach(async () => {
+  db = memoryDb();
+  dir = mkdtempSync(join(tmpdir(), 'vibem-step-targets-'));
+  calledFile = join(dir, 'ssh-called');
+  const fakeSsh = join(dir, 'ssh');
+  writeFileSync(fakeSsh, `#!/bin/sh\ntouch ${shellQuote(calledFile)}\nexec sh -c 'eval "$(cat)"'\n`);
+  chmodSync(fakeSsh, 0o755);
+  offered = [hostKey()];
+  hits = [];
+  port = await freeTestPort();
+  server = createServer((req, res) => {
+    hits.push(req.url!);
+    res.writeHead(req.url?.includes('fail') ? 500 : 200).end(`seen ${req.url}`);
+  });
+  await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+  const tokens = new TokenService({ repos: db.repos });
+  const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  const vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
+  vault.put({ name: 'WEB_TOKEN', value: SECRET, project_ids: [shop.id] });
+  vault.put({ name: 'DEPLOY_KEY', value: 'fake-private-key', project_ids: [shop.id] }); // secret-scan: allow (fake)
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db,
+    tokens,
+    vault,
+    pipelineSsh: { keyscan: () => Promise.resolve(offered), sshBin: fakeSsh },
+    pipelineTiming: { minuteMs: 2000, abortGraceMs: 2000, sleep: () => Promise.resolve() },
+  });
+  await app.ready();
+});
+afterEach(async () => {
+  await app.close();
+  db.close();
+  await new Promise<void>((r) => server.close(() => r()));
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const call = async (method: string, url: string, payload?: object) => {
+  const res = await app.inject({
+    method: method as never,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${owner}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as Record<string, unknown> };
+};
+
+const yaml = (name: string, extra = '') => `
+name: ${name}
+secrets: [{env: TOKEN, secret: WEB_TOKEN}]
+steps:
+  - name: remote
+    target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: DEPLOY_KEY${extra}}}
+    run: 'echo "remote got $TOKEN"; echo "ver=3" >> "$VIBEM_OUTPUT"'
+  - name: check
+    target: {http: {method: POST, url: "http://127.0.0.1:${port}/hook?v={{steps.remote.outputs.ver}}"}}
+`;
+
+async function runToEnd(pipeline: string): Promise<PipelineRunDetail> {
+  const started = await call('POST', `/pipelines/${pipeline}/run?project=shop`, {});
+  expect(started.status, JSON.stringify(started.body)).toBe(202);
+  const id = (started.body as unknown as PipelineRun).id;
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const r = (await call('GET', `/pipeline-runs/${id}`)).body as unknown as PipelineRunDetail;
+    if (['succeeded', 'failed', 'cancelled'].includes(r.status)) return r;
+    if (Date.now() > deadline) throw new Error(`run ${id} still ${r.status}`);
+    await new Promise((res) => setTimeout(res, 50));
+  }
+}
+
+describe('ssh and http steps (VM-848)', () => {
+  it('run in order with outputs between them; the first connection pins the host key on the pipeline', async () => {
+    const created = await call('POST', '/pipelines', { project: 'shop', yaml: yaml('ship') });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const run = await runToEnd('ship');
+    expect(run.status, JSON.stringify(run)).toBe('succeeded');
+    expect(run.steps.map((s) => [s.name, s.status, s.outputs])).toEqual([
+      ['remote', 'succeeded', { ver: '3' }],
+      ['check', 'succeeded', { status: '200' }],
+    ]);
+    expect(hits).toEqual(['/hook?v=3']);
+    expect(run.logs.remote).toContain('remote got ');
+    expect(JSON.stringify(run)).not.toContain(SECRET);
+    expect(run.logs.remote).toContain(`pinned the host key of 192.0.2.10 on first use: ${fp(offered[0]!)}`);
+    expect(run.logs.check).toContain('HTTP 200');
+    expect(run.logs.check).toContain('seen /hook?v=3');
+    // The pin is a new version of the pipeline (its history shows it).
+    const p = (await call('GET', '/pipelines/ship?project=shop')).body as unknown as Pipeline;
+    expect(p.version).toBe(2);
+    expect(p.steps[0]!.target.ssh!.host_key).toBe(fp(offered[0]!));
+
+    // The host's key changes: the step fails with a clear message and ssh never starts.
+    rmSync(calledFile, { force: true });
+    offered = [hostKey()];
+    const changed = await runToEnd('ship');
+    expect(changed.status).toBe('failed');
+    expect(changed.steps[0]!.error).toBe(
+      `host key of 192.0.2.10 changed (pinned ${p.steps[0]!.target.ssh!.host_key}, got ${fp(offered[0]!)}); not ` +
+        'connecting. If the host was really reinstalled, check the new key out of band and set host_key on the step',
+    );
+    expect(changed.steps[1]!.status).toBe('skipped');
+    expect(existsSync(calledFile)).toBe(false);
+  });
+
+  it('the dry-run compares the key (and pins an unpinned one); save refuses what the targets cannot do', async () => {
+    await call('POST', '/pipelines', { project: 'shop', yaml: yaml('dry') });
+    const plan = (await call('POST', '/pipelines/dry/test?project=shop', {})).body as unknown as PipelinePlan;
+    expect(plan.steps[0]!.checks).toEqual([
+      { check: 'host key', status: 'ok', detail: `pinned ${fp(offered[0]!)} of 192.0.2.10 (first use)` },
+    ]);
+    expect(existsSync(calledFile)).toBe(false);
+    offered = [hostKey()];
+    const again = (await call('POST', '/pipelines/dry/test?project=shop', {})).body as unknown as PipelinePlan;
+    expect(again.ok).toBe(false);
+    expect(again.steps[0]!.checks[0]).toMatchObject({ status: 'error', detail: expect.stringContaining('changed') });
+
+    const refused = await call('POST', '/pipelines', { project: 'shop', yaml: yaml('far', ', via_node: pi') });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.body)).toContain(
+      'steps[0].target.ssh.via_node: connections from a node are not supported yet (VM-1151)',
+    );
+  });
+
+  it('an http step with an unexpected status fails the run', async () => {
+    await call('POST', '/pipelines', {
+      project: 'shop',
+      yaml: `
+name: probe
+steps:
+  - {name: check, target: {http: {url: "http://127.0.0.1:${port}/fail"}}}
+`,
+    });
+    const run = await runToEnd('probe');
+    expect(run.status).toBe('failed');
+    expect(run.steps[0]).toMatchObject({ exit_code: 1, error: 'exit code 1', outputs: {} });
+    expect(run.logs.check).toContain('HTTP 500 Internal Server Error — expected 200');
+  });
+});

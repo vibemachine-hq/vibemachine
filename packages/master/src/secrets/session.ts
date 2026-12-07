@@ -35,9 +35,14 @@ export interface SessionSecretsOptions {
    */
   scripts?: () =>
     | {
-        sessionTarget(
-          id: string,
-        ): { id: string; project_id: string; node_id: string; environment?: { id: string; gated: boolean } } | null;
+        sessionTarget(id: string): {
+          id: string;
+          project_id: string;
+          node_id: string;
+          environment?: { id: string; gated: boolean };
+          /** A pipeline step (VM-848): none of the project's vault secrets, only what the sources add. */
+          isolated?: boolean;
+        } | null;
       }
     | undefined;
   /**
@@ -73,8 +78,11 @@ export class SessionSecrets {
     // A deployment (VM-259): a gated environment gets only its own secrets; an ungated one the project's and its own
     // (its own win). Runs never get environment-scoped secrets (valuesForProject leaves them out).
     const environment = script && 'environment' in script ? script.environment : undefined;
+    const isolated = script !== null && 'isolated' in script && script.isolated === true;
     const project =
-      environment?.gated === true ? { values: {}, unreadable: [] } : this.opts.vault.valuesForProject(run.project_id);
+      environment?.gated === true || isolated
+        ? { values: {}, unreadable: [] }
+        : this.opts.vault.valuesForProject(run.project_id);
     const own = environment ? this.opts.vault.valuesForEnvironment(environment.id) : { values: {}, unreadable: [] };
     const values = { ...project.values, ...own.values };
     const unreadable = [...project.unreadable, ...own.unreadable];

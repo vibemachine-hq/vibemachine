@@ -35,7 +35,7 @@ function fixture(opts: { allowInsecure?: boolean } = {}) {
     sources: [(r) => ({ CLAUDE_CODE_OAUTH_TOKEN: `oauth-for-${r.id}` })],
     ...(opts.allowInsecure ? { allowInsecure: true } : {}),
   });
-  return { db, node, other, project, run, publish, sessions };
+  return { db, node, other, project, run, publish, sessions, vault };
 }
 
 const code = (fn: () => unknown): string => {
@@ -100,6 +100,25 @@ describe('SessionSecrets.forRun (task 214)', () => {
       expect(code(() => t.sessions.forRun(t.node.id, t.run.id, { secure: true }))).toBe('403 forbidden');
     }
     expect(t.publish).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('pipeline node steps (VM-848)', () => {
+  it('an isolated script gets only what the sources add (its step env), none of the project vault secrets', () => {
+    const t = fixture();
+    const sessions = new SessionSecrets({
+      repos: t.db.repos,
+      vault: t.vault,
+      scripts: () => ({
+        sessionTarget: (id) =>
+          id === 'STEP' || id === 'PLAIN'
+            ? { id, project_id: t.project.id, node_id: t.node.id, ...(id === 'STEP' ? { isolated: true } : {}) }
+            : null,
+      }),
+      sources: [(r): Record<string, string> => (r.id === 'STEP' ? { DEPLOY_TOKEN: 'step-env-value' } : {})],
+    });
+    expect(sessions.forRun(t.node.id, 'STEP', { secure: true })).toEqual({ DEPLOY_TOKEN: 'step-env-value' });
+    expect(Object.keys(sessions.forRun(t.node.id, 'PLAIN', { secure: true }))).toContain('API_KEY');
   });
 });
 

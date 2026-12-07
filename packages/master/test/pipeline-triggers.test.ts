@@ -202,7 +202,7 @@ ${STEP}`);
 });
 
 describe('windows (VM-989)', () => {
-  it('outside the windows a run waits (and starts when the window opens) or is skipped', () => {
+  it('outside the windows a run waits (and starts when the window opens) or is skipped', async () => {
     const wait = add(`
 name: in-hours
 triggers: [{type: task, to: done}]
@@ -217,7 +217,7 @@ ${STEP}`);
     expect(runsOf(wait)[0]!.status).toBe('waiting_window');
     expect(runsOf(skip)[0]).toMatchObject({ status: 'skipped', error: expect.stringContaining('outside') });
     // The dry-run says so too.
-    const plan = new PipelineService({ repos: db.repos, now: () => clock, timeZone: () => 'UTC' }).test(
+    const plan = await new PipelineService({ repos: db.repos, now: () => clock, timeZone: () => 'UTC' }).test(
       wait.id,
       {},
       undefined,

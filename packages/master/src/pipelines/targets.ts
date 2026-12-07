@@ -4,7 +4,7 @@
  * (a node container, an SSH host, an HTTP request, …: VM-848 and later) and honours the abort signal (timeout or
  * cancel: stop the container, close the channel, abort the request). Every target has a fake in tests.
  */
-import type { PipelineRun, PipelineStep, PipelineTargetKind } from '@vibem/shared';
+import type { PipelineCheck, PipelineRun, PipelineStep, PipelineTargetKind } from '@vibem/shared';
 import type { PipelineDefinition } from './executor.js';
 
 export interface PipelineStepContext {
@@ -38,11 +38,30 @@ export interface PipelineStepResult {
   output?: string;
 }
 
+/** What `validate` and `dryRun` see of the pipeline (the current definition, not a run's version). */
+export interface PipelineTargetPipeline {
+  /** null while it is being created. */
+  id: string | null;
+  project_id: string | null;
+  name: string;
+}
+
+/**
+ * One target kind (SPEC §17.45.2, `PipelineTarget {validate, dryRun, run, cancel}`): cancel is the abort signal of
+ * `run` (timeout, cancel, shutdown), not a method.
+ */
 export interface PipelineTargetRunner {
   /** Runs one attempt; throws (or returns a non-zero exit code) when it failed. */
   run(ctx: PipelineStepContext): Promise<PipelineStepResult>;
   /** The run ended: remove what its steps shared (a node checkout). */
   cleanup?(runId: string): Promise<void>;
+  /** Problems of a step only the target knows (at save, beside the schema and the service's checks); none = []. */
+  validate?(step: PipelineStep, pipeline: PipelineTargetPipeline): string[];
+  /**
+   * The dry-run's checks of a step (§17.45.5): nothing runs and nothing is sent (ssh: a key exchange only, which
+   * pins an unpinned host key). Never throws: a problem is an `error` check.
+   */
+  dryRun?(step: PipelineStep, pipeline: PipelineTargetPipeline, signal: AbortSignal): Promise<PipelineCheck[]>;
 }
 
 /** Runners by target kind; a kind without one fails its step with a clear message. */
