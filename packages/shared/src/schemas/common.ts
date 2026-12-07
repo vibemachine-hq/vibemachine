@@ -140,6 +140,15 @@ export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
 
 /**
+ * Whether an MCP server whose `providers` list is `providers` is configured for a run of `provider` (VM-1156): the list
+ * picks between Claude and Codex (the CLIs with their own config formats); providers run through opencode (gemini) take
+ * every server, as the node renders them all into opencode's inline config (VM-1154).
+ */
+export function mcpServesProvider(providers: readonly string[], provider: string): boolean {
+  return providers.includes(provider) || (provider !== 'claude' && provider !== 'codex');
+}
+
+/**
  * The provider a model name evidently belongs to (task 317): Claude names (`claude-*`, the CLI aliases `opus`,
  * `sonnet`, `haiku`, `fable`, `default`) and OpenAI/Codex names (`gpt-*`, `o<digit>*`, `codex-*`). Unknown names
  * (custom or future models) return null and are taken as they are.

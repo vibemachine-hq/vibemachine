@@ -1,5 +1,5 @@
 // Gemini runs (VM-1155): only nodes that speak protocol 40 take them; gemini model names belong to gemini.
-import { modelProvider, PROTOCOL_VERSION } from '@vibem/shared';
+import { mcpServesProvider, modelProvider, PROTOCOL_VERSION } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { harnessRefusal, OPENCODE_RUN_PROTOCOL } from './service.js';
 
@@ -17,5 +17,12 @@ describe('gemini runs (VM-1155)', () => {
     expect(modelProvider('google/gemini-3.5-flash-lite')).toBe('gemini');
     expect(modelProvider('gpt-6-luna')).toBe('codex');
     expect(modelProvider('my-local-model')).toBeNull();
+  });
+
+  it('MCP servers (VM-1156): the providers list picks between Claude and Codex; gemini takes every server', () => {
+    expect(mcpServesProvider(['claude'], 'codex')).toBe(false);
+    expect(mcpServesProvider(['claude', 'codex'], 'claude')).toBe(true);
+    expect(mcpServesProvider(['codex'], 'gemini')).toBe(true);
+    expect(mcpServesProvider([], 'gemini')).toBe(true);
   });
 });

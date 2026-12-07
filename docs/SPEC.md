@@ -6109,6 +6109,15 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    to a secret any integration, provider, account or setting uses is refused (the main-account guard); failures keep
    one `health` item. On demand: `vibem integration smoke`; nightly: a global schedule with action
    `integration_smoke`.
+   Gemini end to end (VM-1156): CI covers it with a recorded opencode transcript (`run-lifecycle.e2e.test.ts`: a dev
+   task on a gemini integration, opencode installed on first use, the key only in the session secrets, the mode's MCP
+   servers inline, usage on the account). The live check is the owner's, once a Gemini **test** key exists: (1)
+   `vibem secret set SMOKE_GEMINI_API_KEY` and `vibem integration smoke gemini` (model list, nothing spent); (2) for a
+   real run, a second test key (the main-account guard refuses a smoke secret an integration uses):
+   `vibem secret set GEMINI_TEST_KEY`, `vibem integration add gemini-test --provider gemini --token-secret
+   GEMINI_TEST_KEY --projects <throwaway>`, `vibem config set modes.dev.provider gemini --project <throwaway>` and
+   `modes.dev.model gemini-3.5-flash-lite`, one small task ("create hi.txt with hello"), check the run succeeded with
+   usage and cost on `gemini-test`, then `vibem integration rm gemini-test` and the throwaway config.
 4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
    (VM-858/819).
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or

@@ -29,6 +29,7 @@ import {
   type Project,
   type Provider,
   type RunMode,
+  mcpServesProvider,
   mcpTools,
   parseToolFilter,
   RUN_MODES,
@@ -470,14 +471,14 @@ export class McpService {
       if (!entry) {
         if (!this.generatedEntry(name)) missing.push(name);
       } else if (!entry.enabled || (entry.scope === 'project' && entry.project_id !== project.id)) disabled.push(name);
-      else if (provider && !entry.providers.includes(provider)) notForProvider.push(name);
+      else if (provider && !mcpServesProvider(entry.providers, provider)) notForProvider.push(name);
       else if (this.failing(name, nodeId)) failing.push(name);
       else servers.push(entry);
     }
     // Integration servers whose toggle names this mode (VM-821), unless the mode's list already has them.
     for (const g of this.deps.generated?.entries(project.id, mode) ?? []) {
       if (servers.some((s) => s.name === g.name)) continue;
-      if (provider && !g.providers.includes(provider)) notForProvider.push(g.name);
+      if (provider && !mcpServesProvider(g.providers, provider)) notForProvider.push(g.name);
       else servers.push(g);
     }
     let tokens = 0;

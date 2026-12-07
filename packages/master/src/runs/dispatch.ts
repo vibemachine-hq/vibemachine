@@ -3,6 +3,7 @@ import {
   effectivePermissions,
   INTERACTIVE_IDLE_MINUTES,
   isSideMode,
+  mcpServesProvider,
   pathInGlobs,
   MCP_COMMAND_TOOLS,
   dangerActive,
@@ -1465,13 +1466,13 @@ export class NodeRunDispatcher implements RunDispatcher {
     return (
       [...new Set(mcp)]
         .map((name) => this.opts.repos.mcpCatalog?.get(name))
-        .filter((e): e is McpServer => !!e && e.enabled && e.providers.includes(run.provider))
+        .filter((e): e is McpServer => !!e && e.enabled && mcpServesProvider(e.providers, run.provider))
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)
         // Servers that need the Gitea URL only exist for runs on a gitea provider (task 327: not on builtin/none).
         .filter((e) => usableWithGit(e, this.git(projectId)?.name))
         .concat(
           (this.opts.integrationMcp?.entries(projectId, run.mode) ?? []).filter((e) =>
-            e.providers.includes(run.provider),
+            mcpServesProvider(e.providers, run.provider),
           ),
         )
     );
