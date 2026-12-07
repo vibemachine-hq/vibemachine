@@ -7,6 +7,12 @@ import { describe, expect, it } from 'vitest';
 
 const pages = fileURLToPath(new URL('.', import.meta.url));
 
+/** Centred cards that are deliberately narrower than the page column, with the reason (DESIGN names them). */
+const EXCEPTIONS: Readonly<Record<string, string>> = {
+  // VM-1017, DESIGN `TaskDrawer`: the standalone task page is the drawer's content in a 960 px card, not a page column.
+  'board/TaskPage.tsx: max-w-[960px]': 'standalone task card',
+};
+
 function sources(dir: string): string[] {
   return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
     e.isDirectory()
@@ -26,7 +32,8 @@ describe('page column width (task VM-386)', () => {
         const w = /\bmax-w-\[(\d+)px\]/.exec(m[1]!);
         if (!w || Number(w[1]) < 900) continue;
         columns++;
-        if (w[1] !== '1240') odd.push(`${file.slice(pages.length)}: max-w-[${w[1]}px]`);
+        const at = `${file.slice(pages.length)}: max-w-[${w[1]}px]`;
+        if (w[1] !== '1240' && !EXCEPTIONS[at]) odd.push(at);
       }
     }
     expect(odd).toEqual([]);

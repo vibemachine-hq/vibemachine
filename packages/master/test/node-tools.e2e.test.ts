@@ -136,6 +136,7 @@ describe('tool updates over the node channel (task 211)', () => {
       { name: 'claude', package: '@anthropic-ai/claude-code', current: null, versions: [] },
       { name: 'codex', package: '@openai/codex', current: null, versions: [] },
       { name: 'lighthouse', package: 'lighthouse', current: null, versions: [] },
+      { name: 'opencode', package: '@opencode/cli', current: null, versions: [] },
       { name: 'playwright', package: 'playwright', current: null, versions: [] },
       { name: 'playwright-firefox', package: 'playwright', current: null, versions: [] },
       { name: 'playwright-webkit', package: 'playwright', current: null, versions: [] },
