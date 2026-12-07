@@ -89,6 +89,12 @@ describe('AccountHistory (VM-1008)', () => {
     const week = h.report({ range: '7d' });
     expect(week.step_s).toBe(3600);
     expect(week.accounts.find((x) => x.name === 'cl-a')!.history).toHaveLength(6);
+    // A custom period (VM-1012): only its buckets, the limited minutes inside it.
+    const first = h.report({ since: new Date(T0).toISOString(), until: new Date(T0 + 2 * H).toISOString() });
+    expect(first).toMatchObject({ range: 'custom', step_s: 900, until: new Date(T0 + 2 * H).toISOString() });
+    const early = first.accounts.find((x) => x.name === 'cl-a')!;
+    expect(early.history).toHaveLength(8);
+    expect(early.limited_min).toBe(0);
   });
 
   it('purges buckets older than 30 days once an hour', () => {

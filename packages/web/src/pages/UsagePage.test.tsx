@@ -5,7 +5,10 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../ui/projects.js';
+import { periodOf, previousOf } from './usage/period.js';
 import {
+  chartCsv,
+  chartStart,
   shortDuration,
   rangeStart,
   sinceFor,
@@ -139,16 +142,50 @@ describe('usage helpers', () => {
   });
 });
 
+describe('usage CSV and chart windows (VM-1012)', () => {
+  it('the chart as CSV, split per account', () => {
+    const rows = chartCsv(
+      [
+        {
+          at: Date.parse('2026-12-01T00:00:00Z'),
+          cost: 0.1 + 0.2,
+          tokens: 30,
+          unpriced: 0,
+          byAccount: { A: { cost: 0.3, tokens: 30 } },
+        },
+      ],
+      [{ key: 'A', label: 'cl-a' }],
+    );
+    expect(rows).toEqual([
+      ['bucket_start', 'cost_usd', 'tokens', 'unpriced', 'cl-a cost_usd', 'cl-a tokens'],
+      ['2026-12-01T00:00:00.000Z', 0.3, 30, 0, 0.3, 30],
+    ]);
+  });
+
+  it('presets keep whole buckets; today and custom start at their first day', () => {
+    const now = Date.parse('2026-12-03T12:33:00Z');
+    expect(chartStart({ key: '7d', since: 'x' }, now)).toBe('2026-11-27T00:00:00.000Z');
+    expect(chartStart({ key: 'custom', since: '2026-11-01T00:00:00.000Z' }, now)).toBe('2026-11-01T00:00:00.000Z');
+  });
+});
+
 describe('UsagePage', () => {
   const project = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
   function render(path: string) {
     const c = new QueryClient();
     c.setQueryData(PROJECTS_KEY, [project]);
     const now = Date.now();
-    const since = sinceFor('7d', now);
+    const period = periodOf(new URLSearchParams(path.split('?')[1] ?? ''), now);
+    const since = period.since;
+    const prev = previousOf(period);
     const stats = (groups: RunGroup[]): RunStats => ({ group_by: [], groups, total: groups.length });
+    // The previous period cost $10 (VM-1012): the Cost tile shows +25 %.
     c.setQueryData(
-      ['runs', 'stats', 'usage-page', 'project', since, null],
+      ['runs', 'stats', 'usage-page', 'project', prev.since, prev.until, null],
+      stats([group({ key: { project_id: project.id }, cost_usd: 10 })]),
+    );
+    c.setQueryData(
+      ['runs', 'stats', 'usage-page', 'project', since, null, null],
       stats([
         group({
           key: { project_id: project.id },
@@ -168,9 +205,9 @@ describe('UsagePage', () => {
       series: [usagePoint(new Date(now - 86_400_000).toISOString(), 12.5, 2_000_000)],
       totals: { ...usagePoint('', 12.5, 2_000_000), unpriced: 2 } as never,
     };
-    c.setQueryData(['usage', 'page', '7d', null, false], report);
+    c.setQueryData(['usage', 'page', chartStart(period, now), null, 'day', null, false], report);
     c.setQueryData(
-      ['runs', 'usage-page', since, null],
+      ['runs', 'usage-page', since, null, null],
       [
         {
           id: '01RUN000000000000000000001',
@@ -202,6 +239,12 @@ describe('UsagePage', () => {
     expect(html).toContain('4 timed runs');
     expect(html).toContain('10m'); // average run
     expect(html).toContain('Cost per day · 7 days');
+    // One period line, deltas vs the previous period and a CSV button per section (VM-1012).
+    expect(html).toContain('Last 7 days · changes compared with the previous 7 days');
+    expect(html).toContain('▲ 25%');
+    expect(html).toContain('title="$10.00 in the previous 7 days"');
+    expect(html).toContain('data-csv="cost per day"');
+    expect(html).toContain('data-csv="the breakdown by project"');
     expect(html).toContain('href="/projects/shop"');
     expect(html).toContain('$3.21');
     expect(html).toContain('href="/projects/shop/runs/01RUN000000000000000000001"');

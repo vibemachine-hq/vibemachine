@@ -20,6 +20,7 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { AccountSampleRow } from '../db/repositories/account-samples.js';
+import { historyWindow } from '../usage/period.js';
 
 export const ACCOUNT_SAMPLE_MS = 5 * 60_000;
 export const ACCOUNT_BUCKET_MS = 15 * 60_000;
@@ -86,13 +87,14 @@ export class AccountHistory {
 
   /** `GET /usage/accounts`. */
   report(query: AccountUsageQuery = {}): AccountUsageReport {
-    const range = query.range ?? '7d';
-    const { span, step } = RANGES[range];
     const now = this.now();
-    const sinceMs = floorTo(now - span, step);
+    // A preset range back from now, or a custom period (VM-1012); the accounts' state stays the one of now.
+    const { range, sinceMs, untilMs, step } = historyWindow(query, RANGES, '7d', now);
     const since = new Date(sinceMs).toISOString();
+    const until = new Date(untilMs).toISOString();
     const rows = new Map<string, AccountSampleRow[]>();
     for (const r of this.opts.repos.accountSamples.list(since)) {
+      if (r.at >= until) continue;
       const list = rows.get(r.account_id) ?? [];
       list.push(r);
       rows.set(r.account_id, list);
@@ -101,7 +103,7 @@ export class AccountHistory {
       .slice()
       .sort((a, b) => a.provider.localeCompare(b.provider) || a.priority - b.priority || a.name.localeCompare(b.name))
       .map((a) => accountUsage(a, rows.get(a.id) ?? [], step, now));
-    return { range, since, step_s: step / 1000, accounts };
+    return { range, since, until, step_s: step / 1000, accounts };
   }
 }
 

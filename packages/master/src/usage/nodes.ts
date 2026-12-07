@@ -17,6 +17,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import type { NodeSampleRaw } from '../db/repositories/nodes.js';
 import type { NodeRunRow } from '../db/repositories/usage-insights.js';
+import { historyWindow } from './period.js';
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -172,14 +173,13 @@ export class NodeUsageReporter {
 
   /** `GET /usage/nodes`. */
   report(query: NodeUsageQuery = {}): NodeUsageReport {
-    const range = query.range ?? '24h';
-    const { span, step } = RANGES[range];
-    const now = this.now();
-    const sinceMs = floorTo(now - span, step);
+    // A preset range back from now, or a custom period (VM-1012).
+    const { range, sinceMs, untilMs: now, step } = historyWindow(query, RANGES, '24h', this.now());
     const since = new Date(sinceMs).toISOString();
     const until = new Date(now).toISOString();
     const samples = new Map<string, NodeSampleRaw[]>();
     for (const r of this.opts.repos.nodeSamples.raw('15m', since)) {
+      if (r.at >= until) continue;
       const list = samples.get(r.node_id) ?? [];
       list.push(r);
       samples.set(r.node_id, list);

@@ -41,11 +41,11 @@ const run = (over: Partial<NodeUsageRun>): NodeUsageRun => ({
 
 function render(report: NodeUsageReport | undefined) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
-  if (report) qc.setQueryData(nodeUsageKey('24h'), report);
+  if (report) qc.setQueryData(nodeUsageKey({ range: '24h' }), report);
   return renderToString(
     <QueryClientProvider client={qc}>
       <MemoryRouter>
-        <NodesSection range="24h" />
+        <NodesSection query={{ range: '24h' }} />
       </MemoryRouter>
     </QueryClientProvider>,
   );

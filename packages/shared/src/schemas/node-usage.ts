@@ -13,7 +13,15 @@ import { NodeStatus } from './node.js';
 export const NODE_USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type NodeUsageRange = (typeof NODE_USAGE_RANGES)[number];
 
-export const NodeUsageQuery = named('NodeUsageQuery', z.object({ range: z.enum(NODE_USAGE_RANGES).default('24h') }));
+export const NodeUsageQuery = named(
+  'NodeUsageQuery',
+  z.object({
+    range: z.enum(NODE_USAGE_RANGES).default('24h'),
+    /** A custom period instead of the range (VM-1012); `until` defaults to now. */
+    since: z.iso.datetime().optional(),
+    until: z.iso.datetime().optional(),
+  }),
+);
 export type NodeUsageQuery = z.input<typeof NodeUsageQuery>;
 
 /** One bucket of a node (null = no heartbeat of the bucket reported the value). */
@@ -81,10 +89,11 @@ export type NodeUsage = z.infer<typeof NodeUsage>;
 export const NodeUsageReport = named(
   'NodeUsageReport',
   z.object({
-    range: z.enum(NODE_USAGE_RANGES),
+    /** `custom` = a `since`/`until` period (VM-1012). */
+    range: z.enum([...NODE_USAGE_RANGES, 'custom']),
     since: Timestamp,
     until: Timestamp,
-    /** Bucket length (s): 15 min for 24 h, 1 h for 7 d, 4 h for 30 d. */
+    /** Bucket length (s): 15 min up to 2 days, 1 h up to 10, 4 h up to 45, else 1 day. */
     step_s: z.int(),
     nodes: z.array(NodeUsage),
     /** Runs placed on the nodes in the range, newest first (at most {@link NODE_USAGE_MAX_RUNS}). */

@@ -9,6 +9,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { costPerDone, dayLabel, EfficiencySection, efficiencyKey, trendSegments } from './EfficiencySection.js';
 
 const SINCE = '2026-11-24T00:00:00.000Z';
+const PREV = { since: '2026-11-01T00:00:00.000Z', until: SINCE };
 const P = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
 const day = (d: string, over: Partial<UsageEfficiency['throughput'][number]> = {}) => ({
   day: d,
@@ -82,11 +83,17 @@ const E: UsageEfficiency = {
 function render(e: UsageEfficiency | undefined) {
   const c = new QueryClient();
   c.setQueryData(PROJECTS_KEY, [P]);
-  if (e) c.setQueryData(efficiencyKey(SINCE, null), e);
+  if (e) c.setQueryData(efficiencyKey({ since: SINCE, until: null }, null), e);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location="/usage">
-        <EfficiencySection since={SINCE} project={null} />
+        <EfficiencySection
+          win={{ since: SINCE, until: null }}
+          prev={PREV}
+          vs="the previous 7 days"
+          slug=""
+          project={null}
+        />
       </StaticRouter>
     </QueryClientProvider>,
   );

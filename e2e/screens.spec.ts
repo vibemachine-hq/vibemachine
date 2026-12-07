@@ -18528,3 +18528,97 @@ test("settings what's new: master updates with their tasks by milestone, the bas
   await expect(page.getByText('No update since this master first started on 0.4.0 (a1a1a1a1)')).toBeVisible();
   await check(page, w, info, 'vm1024-whats-new-empty');
 });
+
+test('usage period switcher: every section follows the period, deltas vs the previous one, CSV of each section (VM-1012)', async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  // The period every section asked for, by endpoint.
+  const asked = new Map<string, URLSearchParams>();
+  page.on('request', (r) => {
+    const u = new URL(r.url());
+    const m =
+      /\/api\/v1\/(usage\/accounts|usage\/nodes|usage\/breakdown|usage\/efficiency|usage|runs\/stats|runs)$/.exec(
+        u.pathname,
+      );
+    if (m) asked.set(m[1]!, u.searchParams);
+  });
+  const day = (ms: number) => {
+    const d = new Date(ms);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/usage`);
+    await settle(page);
+    const line = page.getByTestId('usage-period');
+    await expect(line).toHaveText('Last 7 days · changes compared with the previous 7 days');
+    // Every KPI tile compares with the previous period (Average run only with timed runs in both).
+    expect(await page.getByTestId('usage-kpis').locator('[data-delta]').count()).toBeGreaterThanOrEqual(3);
+
+    // 30 days: the history sections take the preset, the others its start.
+    asked.clear();
+    await page.getByRole('button', { name: '30 days', exact: true }).click();
+    await settle(page);
+    await expect(line).toContainText('the previous 30 days');
+    expect(asked.get('usage/accounts')?.get('range')).toBe('30d');
+    expect(asked.get('usage/nodes')?.get('range')).toBe('30d');
+    for (const k of ['usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs'])
+      expect(asked.get(k)?.get('since')).toBeTruthy();
+
+    // Today: from local midnight, compared with the same hours yesterday.
+    await page.getByRole('button', { name: 'Today', exact: true }).click();
+    await settle(page);
+    await expect(line).toHaveText('Today · changes compared with the same hours yesterday');
+    expect(page.url()).toContain('range=today');
+
+    // Custom: two days, every request closed by until.
+    asked.clear();
+    await page.getByRole('button', { name: 'Custom', exact: true }).click();
+    const from = day(Date.now() - 3 * 86_400_000);
+    const to = day(Date.now() - 86_400_000);
+    await page.getByLabel('From').fill(from);
+    await page.getByLabel('To').fill(to);
+    await settle(page);
+    expect(page.url()).toContain(`from=${from}`);
+    expect(page.url()).toContain(`to=${to}`);
+    await expect(line).toContainText('the previous 3 days');
+    for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs']) {
+      expect(asked.get(k)?.get('until'), k).toBeTruthy();
+      expect(asked.get(k)?.get('since'), k).toBeTruthy();
+    }
+    await check(page, w, info, `vm1012-usage-custom-${theme}`);
+
+    // CSV of each section: a .csv download with a header row.
+    await page.getByRole('button', { name: '7 days', exact: true }).click();
+    await settle(page);
+    await check(page, w, info, `vm1012-usage-7d-${theme}`);
+    if (theme === 'dark') continue;
+    const buttons = page.locator('button[data-csv]');
+    const names = await buttons.evaluateAll((bs) => bs.map((b) => b.getAttribute('data-csv')!));
+    for (const what of [
+      'cost per day',
+      'the account history',
+      'the node history',
+      'the breakdown by project',
+      'the most expensive runs',
+      'the cost by project',
+      'the most expensive tasks',
+      'the top runs by cost',
+      'the cost and tasks per day',
+      'the wasted spend',
+    ])
+      expect(names, what).toContain(what);
+    for (const what of names) {
+      const button = page.locator(`button[data-csv="${what}"]`);
+      await button.scrollIntoViewIfNeeded();
+      const [download] = await Promise.all([page.waitForEvent('download'), button.click()]);
+      expect(download.suggestedFilename(), what).toMatch(/^usage-[a-z0-9-]+\.csv$/);
+      const text = readFileSync((await download.path())!, 'utf8');
+      expect(text.split('\r\n')[0]!.split(',').length, what).toBeGreaterThan(2);
+    }
+  }
+  expect(w.problems).toEqual([]);
+});

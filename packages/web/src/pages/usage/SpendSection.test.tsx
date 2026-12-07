@@ -9,6 +9,7 @@ import { PROJECTS_KEY } from '../../ui/projects.js';
 import { groupHref, shareLabel, SpendSection, spendKey, splitParts } from './SpendSection.js';
 
 const SINCE = '2026-12-01T00:00:00.000Z';
+const PREV = { since: '2026-11-01T00:00:00.000Z', until: SINCE };
 const P = { id: '01PROJ00000000000000000001', slug: 'shop', name: 'Shop', internal: false } as Project;
 const G = { id: '01PROJ00000000000000000002', slug: 'vibem-global', name: 'Global', internal: true } as Project;
 const counters = (cost: number) => ({
@@ -47,11 +48,20 @@ function render(path: string, data: Array<[UsageGroup, UsageBreakdown, number]>,
   c.setQueryData(PROJECTS_KEY, [P]);
   c.setQueryData([...PROJECTS_KEY, 'with-internal'], [P, G]);
   for (const [g, b, limit] of data)
-    c.setQueryData(spendKey(g, g === 'task' ? 'work' : g === 'run' ? 'all' : (kind as never), SINCE, null, limit), b);
+    c.setQueryData(
+      spendKey(
+        g,
+        g === 'task' ? 'work' : g === 'run' ? 'all' : (kind as never),
+        { since: SINCE, until: null },
+        null,
+        limit,
+      ),
+      b,
+    );
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
-        <SpendSection since={SINCE} project={null} />
+        <SpendSection win={{ since: SINCE, until: null }} prev={PREV} vs="the previous 7 days" slug="" project={null} />
       </StaticRouter>
     </QueryClientProvider>,
   );

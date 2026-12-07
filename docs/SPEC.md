@@ -3549,7 +3549,15 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   merged); a **Per day** card with tasks done per UTC day as bars, the cost per finished task as a trend (median of the
   tasks done that day, and the day's work cost per done task) and the cost by task type; and a **Wasted spend** card
   with the reasons (failed, stopped, lost runs; tasks returned from review) and the 20 most expensive wasted runs
-  linked to the run and its task. **Node resource
+  linked to the run and its task. **Period** (task VM-1012): one control for the whole page — today (from local
+  midnight), 24 hours, 7 days (default), 30 days or custom days (`?range=today|24h|7d|30d|custom&from&to`, local days,
+  `to` included, at most 366) — feeds every section (the history sections take the preset range or `since`/`until`);
+  the line under it names the previous period of the same length right before it (for today the same hours
+  yesterday), and the KPI tiles, the chart's total, the breakdown and spend rows (cost), the worker/session split and
+  the efficiency tiles show the change against it (▲/▼ percent, green or red where one direction is better, the
+  previous value in the tooltip). Each card has a **CSV** button that downloads what it shows for the period (the
+  chart's buckets, account and node history, every breakdown/spend group with the previous cost, the top lists, the
+  per-day figures, the wasted runs). **Node resource
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes

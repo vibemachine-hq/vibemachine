@@ -666,6 +666,13 @@ describe('version stamping (task 156)', () => {
         ].sort((a, b) => JSON.stringify(a[0]).localeCompare(JSON.stringify(b[0]))),
       );
       expect((await t.call('GET', '/runs/stats')).status).toBe(400);
+      // A period's end (VM-1012): runs created before it only.
+      const before = await t.call<{ total: number }>('GET', '/runs/stats?group_by=model&until=2000-01-01T00:00:00Z');
+      expect(before.body.total).toBe(0);
+      const upTo = await t.call<{ total: number }>('GET', '/runs/stats?group_by=model&until=2999-01-01T00:00:00Z');
+      expect(upTo.body.total).toBe(3);
+      const listed = await t.call<{ items: unknown[] }>('GET', '/runs?until=2000-01-01T00:00:00Z');
+      expect(listed.body.items).toEqual([]);
     },
   );
 });

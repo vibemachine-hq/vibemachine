@@ -10,8 +10,10 @@ import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
+import { CsvButton, csvName } from '../../ui/csv.js';
 import { Card, CardHeader, Chip, ModePill, Note, SCROLL_FADE, StatusPill } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
+import { Delta, windowQuery, type UsageWindow } from './period.js';
 
 export const SPEND_GROUPS = ['project', 'mode', 'lane', 'milestone'] as const;
 export type SpendGroup = (typeof SPEND_GROUPS)[number];
@@ -32,17 +34,32 @@ type Row = UsageBreakdown['groups'][number];
 type ProjectMap = ReturnType<typeof useProjectMap>;
 type Counters = UsageBreakdown['totals'];
 
-export const spendKey = (group: UsageGroup, kind: SpendKind, since: string, project: string | null, limit: number) =>
-  ['usage', 'breakdown', group, kind, since, project, limit] as const;
+export const spendKey = (group: UsageGroup, kind: SpendKind, win: UsageWindow, project: string | null, limit: number) =>
+  ['usage', 'breakdown', group, kind, win.since, win.until, project, limit] as const;
 
-function useSpend(group: UsageGroup, kind: SpendKind, since: string, project: string | null, limit: number) {
+function useSpend(group: UsageGroup, kind: SpendKind, win: UsageWindow, project: string | null, limit: number) {
   return useQuery({
-    queryKey: spendKey(group, kind, since, project, limit),
+    queryKey: spendKey(group, kind, win, project, limit),
     queryFn: () =>
       api.ops.getUsageBreakdown({
-        query: { group_by: group, kind, since, limit, ...(project ? { project } : {}) },
+        query: { group_by: group, kind, ...windowQuery(win), limit, ...(project ? { project } : {}) },
       }) as Promise<UsageBreakdown>,
   });
+}
+
+/** Costs in CSV without float noise. */
+const r6 = (n: number) => Math.round(n * 1e6) / 1e6;
+
+/** What a section of the page needs to know about the period (VM-1012). */
+export interface PeriodProps {
+  win: UsageWindow;
+  /** The previous period of the same length. */
+  prev: UsageWindow;
+  /** "the previous 7 days". */
+  vs: string;
+  /** Days for file names. */
+  slug: string;
+  project: string | null;
 }
 
 const allTokens = (c: Pick<Counters, 'input' | 'output' | 'cache_read' | 'cache_write'>) =>
@@ -111,7 +128,7 @@ function groupName(group: SpendGroup, row: Row, projects: ProjectMap): ReactNode
   return <span className="font-mono text-[12px]">{row.label}</span>;
 }
 
-export function SpendSection({ since, project }: { since: string; project: string | null }) {
+export function SpendSection(props: PeriodProps) {
   const [params, setParams] = useSearchParams();
   const group = (SPEND_GROUPS as readonly string[]).includes(params.get('spend') ?? '')
     ? (params.get('spend') as SpendGroup)
@@ -128,16 +145,15 @@ export function SpendSection({ since, project }: { since: string; project: strin
   return (
     <>
       <SpendCard
+        {...props}
         group={group}
         kind={kind}
-        since={since}
-        project={project}
         onGroup={(g) => set('spend', g === 'project' ? null : g)}
         onKind={(k) => set('kind', k === 'all' ? null : k)}
       />
       <div className="grid min-w-0 items-start gap-3 min-[1100px]:grid-cols-2">
-        <TopTasks since={since} project={project} />
-        <TopRuns since={since} project={project} />
+        <TopTasks {...props} />
+        <TopRuns {...props} />
       </div>
     </>
   );
@@ -146,26 +162,60 @@ export function SpendSection({ since, project }: { since: string; project: strin
 function SpendCard({
   group,
   kind,
-  since,
+  win,
+  prev,
+  vs,
+  slug,
   project,
   onGroup,
   onKind,
-}: {
+}: PeriodProps & {
   group: SpendGroup;
   kind: SpendKind;
-  since: string;
-  project: string | null;
   onGroup: (g: SpendGroup) => void;
   onKind: (k: SpendKind) => void;
 }) {
-  const q = useSpend(group, kind, since, project, GROUP_ROWS);
+  const q = useSpend(group, kind, win, project, GROUP_ROWS);
+  // The previous period's groups (all of them, to compare each shown one) and split (VM-1012).
+  const p = useSpend(group, kind, prev, project, 500);
   const projects = useProjectMap();
   const b = q.data;
+  const prevCost = p.data ? new Map(p.data.groups.map((g) => [g.key ?? '', g.cost_usd])) : null;
   const max = b ? Math.max(0, ...b.groups.map((g) => g.cost_usd), b.rest?.cost_usd ?? 0) : 0;
+  // The CSV has every group, not only the shown ones.
+  const all = useSpend(group, kind, win, project, 500);
   return (
     <Card>
-      <CardHeader title="Where the money goes" right={<span className="text-tx3">cost spent in the range</span>} wrap />
-      {b ? <Split b={b} /> : null}
+      <CardHeader
+        title="Where the money goes"
+        right={
+          <>
+            <span className="text-tx3 max-md:hidden">cost spent in the range</span>
+            <CsvButton
+              what={`the cost by ${group}`}
+              name={csvName('usage', 'spend', group, kind, slug)}
+              rows={
+                all.data
+                  ? () => [
+                      [group, 'id', 'runs', 'tokens', 'cost_usd', 'share', 'previous_cost_usd'],
+                      ...all.data.groups.map((g) => [
+                        g.label,
+                        g.key,
+                        g.runs,
+                        allTokens(g),
+                        r6(g.cost_usd),
+                        Math.round(g.share * 10000) / 10000,
+                        prevCost ? r6(prevCost.get(g.key ?? '') ?? 0) : null,
+                      ]),
+                    ]
+                  : null
+              }
+            />
+          </>
+        }
+        wrap
+      />
+      {b ? <Split b={b} prev={p.data} vs={vs} /> : null}
       <div
         className={`flex min-w-0 items-center gap-1.5 overflow-x-auto px-4 pt-3 ${SCROLL_FADE}`}
         aria-label="Group by"
@@ -201,10 +251,13 @@ function SpendCard({
                 <th className={`${TH} w-auto max-md:hidden`}>
                   <span className="sr-only">Share of the cost</span>
                 </th>
-                <th className={`${TH} w-[56px] text-right`}>Runs</th>
+                <th className={`${TH} w-[56px] text-right max-md:hidden`}>Runs</th>
                 <th className={`${TH} w-[76px] text-right max-md:hidden`}>Tokens</th>
                 <th className={`${TH} w-[80px] text-right`}>Cost</th>
                 <th className={`${TH} w-[52px] text-right`}>Share</th>
+                <th className={`${TH} w-[68px] text-right`} title={`Cost vs ${vs}`}>
+                  Change
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -227,10 +280,19 @@ function SpendCard({
                     <td className={`${TD} max-md:hidden`}>
                       <Bar value={g.cost_usd} max={max} />
                     </td>
-                    <td className={`${TD} ${NUM}`}>{g.runs}</td>
+                    <td className={`${TD} ${NUM} max-md:hidden`}>{g.runs}</td>
                     <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(allTokens(g))}</td>
                     <td className={`${TD} ${NUM}`}>{usd(g.cost_usd)}</td>
                     <td className={`${TD} ${NUM} text-tx2`}>{shareLabel(g.share)}</td>
+                    <td className={`${TD} ${NUM}`}>
+                      <Delta
+                        cur={g.cost_usd}
+                        prev={prevCost ? (prevCost.get(g.key ?? '') ?? 0) : null}
+                        format={usd}
+                        good="down"
+                        vs={vs}
+                      />
+                    </td>
                   </tr>
                 );
               })}
@@ -242,12 +304,13 @@ function SpendCard({
                   <td className={`${TD} max-md:hidden`}>
                     <Bar value={b.rest.cost_usd} max={max} muted />
                   </td>
-                  <td className={`${TD} ${NUM}`} />
+                  <td className={`${TD} ${NUM} max-md:hidden`} />
                   <td className={`${TD} ${NUM} max-md:hidden`}>{tokens(allTokens(b.rest))}</td>
                   <td className={`${TD} ${NUM}`}>{usd(b.rest.cost_usd)}</td>
                   <td className={`${TD} ${NUM} text-tx2`}>
                     {shareLabel(b.totals.cost_usd > 0 ? b.rest.cost_usd / b.totals.cost_usd : 0)}
                   </td>
+                  <td className={`${TD} ${NUM}`} />
                 </tr>
               ) : null}
             </tbody>
@@ -259,7 +322,7 @@ function SpendCard({
 }
 
 /** Worker runs vs controllers and chats: one stacked bar with both amounts named beside it. */
-function Split({ b }: { b: UsageBreakdown }) {
+function Split({ b, prev, vs }: { b: UsageBreakdown; prev: UsageBreakdown | undefined; vs: string }) {
   const s = splitParts(b);
   const parts = [
     { key: 'work', label: 'Worker runs', share: s.work, cost: b.work.cost_usd, color: 'var(--blue)' },
@@ -271,6 +334,7 @@ function Split({ b }: { b: UsageBreakdown }) {
       color: 'var(--ac)',
     },
   ] as const;
+  const before = { work: prev?.work.cost_usd, sessions: prev?.sessions.cost_usd };
   return (
     <div className="flex flex-col gap-2 px-4 pt-3" data-testid="usage-split">
       <div
@@ -307,6 +371,7 @@ function Split({ b }: { b: UsageBreakdown }) {
             {p.label}
             <span className="font-mono text-tx tabular-nums">{usd(p.cost)}</span>
             <span className="text-tx3">{shareLabel(p.share)}</span>
+            <Delta cur={p.cost} prev={before[p.key]} format={usd} good="down" vs={vs} />
           </span>
         ))}
       </div>
@@ -327,15 +392,38 @@ function Bar({ value, max, muted = false }: { value: number; max: number; muted?
 }
 
 /** The tasks the range's cost went to, a run on several tasks split equally among them. */
-function TopTasks({ since, project }: { since: string; project: string | null }) {
-  const q = useSpend('task', 'work', since, project, TOP_ROWS + 1);
+function TopTasks({ win, slug, project }: PeriodProps) {
+  const q = useSpend('task', 'work', win, project, TOP_ROWS + 1);
   const projects = useProjectMap();
   const rows = (q.data?.groups ?? []).filter((g) => g.key !== null).slice(0, TOP_ROWS);
   return (
     <Card>
       <CardHeader
         title="Most expensive tasks"
-        right={<span className="text-tx3">worker runs in the range</span>}
+        right={
+          <>
+            <span className="text-tx3 max-md:hidden">worker runs in the range</span>
+            <CsvButton
+              what="the most expensive tasks"
+              name={csvName('usage', 'top-tasks', slug)}
+              rows={
+                q.data
+                  ? () => [
+                      ['task', 'title', 'project', 'runs', 'tokens', 'cost_usd'],
+                      ...rows.map((g) => [
+                        g.label,
+                        g.context?.title ?? null,
+                        (g.context?.project_id && projects.get(g.context.project_id)?.name) ?? null,
+                        g.runs,
+                        allTokens(g),
+                        r6(g.cost_usd),
+                      ]),
+                    ]
+                  : null
+              }
+            />
+          </>
+        }
         wrap
       />
       {q.error ? (
@@ -382,13 +470,47 @@ function TopTasks({ since, project }: { since: string; project: string | null })
 }
 
 /** The runs the range's cost went to, with their task, lane and account. */
-function TopRuns({ since, project }: { since: string; project: string | null }) {
-  const q = useSpend('run', 'all', since, project, TOP_ROWS + 1);
+function TopRuns({ win, slug, project }: PeriodProps) {
+  const q = useSpend('run', 'all', win, project, TOP_ROWS + 1);
   const projects = useProjectMap();
   const rows = (q.data?.groups ?? []).filter((g) => g.key !== null).slice(0, TOP_ROWS);
   return (
     <Card>
-      <CardHeader title="Top runs by cost in the range" right={<span className="text-tx3">sessions too</span>} wrap />
+      <CardHeader
+        title="Top runs by cost in the range"
+        right={
+          <>
+            <span className="text-tx3 max-md:hidden">sessions too</span>
+            <CsvButton
+              what="the top runs by cost"
+              name={csvName('usage', 'top-runs', slug)}
+              rows={
+                q.data
+                  ? () => [
+                      ['run_id', 'project', 'mode', 'status', 'task', 'lane', 'account', 'tokens', 'cost_usd'],
+                      ...rows.map((g) => {
+                        const c = g.context;
+                        const p = c?.project_id ? projects.get(c.project_id) : undefined;
+                        return [
+                          g.key,
+                          p ? (p.internal ? 'Global controller' : p.name) : null,
+                          c?.mode ?? null,
+                          c?.status ?? null,
+                          c?.task?.key ?? null,
+                          c?.lane?.key ?? null,
+                          c?.account?.name ?? null,
+                          allTokens(g),
+                          r6(g.cost_usd),
+                        ];
+                      }),
+                    ]
+                  : null
+              }
+            />
+          </>
+        }
+        wrap
+      />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !q.data ? (

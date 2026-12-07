@@ -368,7 +368,10 @@ export class RunService {
   }
 
   /** Runs matching the query, newest first; `restrictTo` = the caller's project confinement. */
-  list(query: Pick<RunListQuery, 'project' | 'node' | 'status' | 'mode' | 'since'>, restrictTo: string | null): Run[] {
+  list(
+    query: Pick<RunListQuery, 'project' | 'node' | 'status' | 'mode' | 'since' | 'until'>,
+    restrictTo: string | null,
+  ): Run[] {
     const { repos } = this.opts;
     let projectId: string | undefined;
     if (query.project) {
@@ -394,6 +397,7 @@ export class RunService {
       ...(query.status ? { status: query.status } : {}),
       ...(query.mode ? { mode: query.mode } : {}),
       ...(query.since ? { since: query.since } : {}),
+      ...(query.until ? { until: query.until } : {}),
     } as never) as Run[];
   }
 
