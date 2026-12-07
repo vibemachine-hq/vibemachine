@@ -103,6 +103,8 @@ describe('route capabilities (VM-898)', () => {
       'reportChatRequestResults',
       // VM-1001: the status of the session's own progress card (its job or run was checked at create time).
       'getChatRequestProgress',
+      // VM-1003: the rows of the session's own table or chart (datasets checked at create time).
+      'getChatRequestData',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))

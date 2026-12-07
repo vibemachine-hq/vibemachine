@@ -2547,6 +2547,25 @@ event's `data.placement`.
   the result; a collapsed strip above the transcript lists every waiting follow-up of the chat with Cancel — for a
   controller also those of its project's earlier controller sessions, which `GET /runs/:id/chat-requests` of a
   controller session includes (they fire into it; it may read, cancel and report on them).
+- **Tables and charts** (owner 2026-12-06, task VM-1003): a controller or chat session shows numbers inline instead of
+  a text table: `vibem chat table|chart "<title>" --rows <json|csv|-|@file> | --dataset <name> […]` (= kinds `table`
+  and `chart`, spec `{title, text?, rows? ≤ 500 | dataset?, columns?: [{key, label?, format? text|number|percent|usd|
+  tokens|mb|duration_ms|time}] ≤ 20}`, a table also `sort?: {key, dir}`, a chart `type? line|bar|stacked, x?,
+  series? ≤ 12`; exactly one of rows and dataset). Known datasets are read by the master whenever the card is shown —
+  no raw rows in the request, always current: `account_usage {range 24h|7d (default)|30d, metric cost (default)|
+  tokens}` (per hour or day, one series per account in its colour, stacked bars), `account_limits` (every enabled
+  account's provider limit windows, used %), `node_history {node, range 1h|24h (default)|7d|30d, metrics? cpu|memory|
+  disk (default)|memory_mb|load1|temperature}` (a line chart of the node page's history) and `run_stats {group_by
+  mode (default)|model|node_id|account_id|…, range (default 7d)}` (runs, succeeded, failed, success %, tokens, cost,
+  average duration). A project session's `account_usage` and `run_stats` are its own project's (the master sets
+  `project`; another one is 403), the global controller's any or all; a node must exist (resolved to its id). Nobody
+  answers one: the master stores it `answered` (`{shown: true}`, summary `shown: <dataset>|<n> rows`) at once and
+  delivers nothing. `GET /chat-requests/:id/data` returns what the card shows (`ChatData {columns, rows, x, series,
+  type, generated_at, note}`); node history and account limits are read back by the owner only (and the global
+  controller), a project session reads its own tables. The chat renders a table sortable by any column (numbers by
+  value, empty values last, the first 50 rows then Show all, scrolling sideways on a phone) or a chart with a
+  tooltip of the values under the pointer or finger, a legend for several series, the theme's colours in light and
+  dark (accounts in their own), and a Chart/Table switch; a dataset card refreshes every minute.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

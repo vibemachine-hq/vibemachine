@@ -48,6 +48,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Long work you started (package sync, node update, manual run): \`vibem chat progress job|run <id>\` shows it live;
   the outcome is your next message.
 - Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it.
+- Usage, costs, node memory, run stats: \`vibem chat chart|table --dataset <name>\` shows them inline.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
@@ -251,6 +252,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd20f6588b7996c3e01cf035381a6493e4af9ddaa48a299079a8da3da6f980446', // task VM-1001 (progress cards)
     '8c443160df8b7563540a9c3c26788dfa3906266fdf593d20f1cc8127188f365e', // merge VM-1107 (VM-1106 controller rules + progress cards)
     '6ab70766467da08450a8f8d366170d999be6820a0231ce3ce0c63f525a03da84', // task VM-1002 (follow-ups)
+    '2a40040452747506cbf3c735eca35442b6039d7440ae65de7ceef32c1b21b3dc', // task VM-1003 (tables and charts)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

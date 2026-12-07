@@ -42,7 +42,15 @@ import {
   followUpTitle,
 } from './chat-request-follow-up.js';
 
+import {
+  ChatRequestChartSpec,
+  ChatRequestShownAnswer,
+  ChatRequestTableSpec,
+  dataSummary,
+} from './chat-request-data.js';
+
 export * from './chat-request-plan.js';
+export * from './chat-request-data.js';
 export * from './chat-request-diff.js';
 export * from './chat-request-progress.js';
 export * from './chat-request-follow-up.js';
@@ -57,7 +65,8 @@ export * from './chat-request-follow-up.js';
  * reports a result per item. `diff` (VM-1000): a prepared change as before/after with Apply and Reject. `progress`
  * (VM-1001): a live card of a job or run; nobody answers it, the master does with the outcome when it ends.
  * `follow_up` (VM-1002): a condition (an event or a time) and an instruction; the master answers it when the condition
- * holds and the instruction wakes the session.
+ * holds and the instruction wakes the session. `table` and `chart` (VM-1003): rows or a known dataset shown inline as a
+ * sortable table or a line/bar/stacked chart; nobody answers them (stored answered at once, `{shown: true}`).
  */
 export const CHAT_REQUEST_KINDS = [
   'text',
@@ -69,9 +78,16 @@ export const CHAT_REQUEST_KINDS = [
   'diff',
   'progress',
   'follow_up',
+  'table',
+  'chart',
 ] as const;
-/** Kinds the owner does not answer: the master answers them (a progress card's outcome, a follow-up that fired). */
-export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = ['progress', 'follow_up'];
+/**
+ * Kinds the owner does not answer: the master answers them (a progress card's outcome, a follow-up that fired; a table
+ * or chart is shown, answered at once).
+ */
+export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = ['progress', 'follow_up', 'table', 'chart'];
+/** Kinds that only show something (VM-1003): stored answered when sent, nothing delivered to the session. */
+export const CHAT_REQUEST_DISPLAY: readonly ChatRequestKind[] = ['table', 'chart'];
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -256,6 +272,18 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (a) => followUpSummary(a as ChatRequestFollowUpAnswer),
     title: (s) => followUpTitle(s as ChatRequestFollowUpSpec),
   },
+  table: {
+    spec: ChatRequestTableSpec,
+    answer: ChatRequestShownAnswer,
+    summary: (_a, s) => dataSummary(s as ChatRequestTableSpec | undefined),
+    title: (s) => (s as ChatRequestTableSpec).title,
+  },
+  chart: {
+    spec: ChatRequestChartSpec,
+    answer: ChatRequestShownAnswer,
+    summary: (_a, s) => dataSummary(s as ChatRequestChartSpec | undefined),
+    title: (s) => (s as ChatRequestChartSpec).title,
+  },
 };
 
 export const ChatRequestCreate = named(
@@ -266,7 +294,8 @@ export const ChatRequestCreate = named(
      * What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`:
      * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
      * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec, `progress`:
-     * ChatRequestProgressSpec, `follow_up`: ChatRequestFollowUpSpec).
+     * ChatRequestProgressSpec, `follow_up`: ChatRequestFollowUpSpec, `table`: ChatRequestTableSpec, `chart`:
+     * ChatRequestChartSpec).
      */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */

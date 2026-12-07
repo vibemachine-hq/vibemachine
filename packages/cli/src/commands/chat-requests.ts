@@ -14,6 +14,9 @@ const POLL_MS = 3000;
 /** PLAN_RESULT_STATUSES of the shared schemas, kept here so the CLI does not load zod for it. */
 const PLAN_RESULT_STATUSES: readonly PlanResultStatus[] = ['applied', 'failed', 'skipped'];
 
+/** Datasets `vibem chat table|chart --dataset` names (CHAT_DATASET_NAMES of the shared schemas, without zod). */
+const DATASETS = ['account_usage', 'account_limits', 'node_history', 'run_stats'] as const;
+
 const runOpt = {
   type: 'string',
   value: '<run-id>',
@@ -104,7 +107,8 @@ export const chatRequestCommands: Command[] = [
       'what?} (or vibem chat progress) for a live card of a job or run you started, answered by the master when it ' +
       'ends; kind follow_up = {when: {on: time|cron|run_pushed|run_ended|task_review|task_merged|task_verified|' +
       'task_done|inbox_answered|job_finished|deployed, …}, instruction, title?} (or vibem chat follow-up) to be woken ' +
-      'later with the instruction; the answer ' +
+      'later with the instruction; kinds table and chart (or vibem chat table|chart) show rows or a dataset inline, ' +
+      'nothing comes back; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
@@ -167,6 +171,8 @@ export const chatRequestCommands: Command[] = [
       ctx.print(req, () => [`${req.id} ${req.state} — the outcome arrives as a message in this session when it ends`]);
     },
   },
+  dataCommand('table'),
+  dataCommand('chart'),
   {
     path: ['chat', 'follow-up'],
     summary:
@@ -323,3 +329,137 @@ export const chatRequestCommands: Command[] = [
     },
   },
 ];
+
+/**
+ * Rows from `--rows`: a JSON array of objects, or CSV with a header line (no quoted commas); CSV values that read as
+ * numbers become numbers, empty ones null.
+ */
+export function parseRows(text: string): Record<string, unknown>[] {
+  const t = text.trim();
+  if (t.startsWith('[')) {
+    const value = JSON.parse(t) as unknown;
+    if (!Array.isArray(value) || value.some((r) => !r || typeof r !== 'object' || Array.isArray(r))) {
+      throw new Error('a JSON array of objects');
+    }
+    return value as Record<string, unknown>[];
+  }
+  const lines = t.split(/\r?\n/).filter((l) => l.trim());
+  if (lines.length < 2) throw new Error('a JSON array of objects, or CSV with a header line and rows');
+  const head = lines[0]!.split(',').map((h) => h.trim());
+  return lines.slice(1).map((l) => {
+    const cells = l.split(',');
+    const row: Record<string, unknown> = {};
+    head.forEach((h, i) => {
+      const c = (cells[i] ?? '').trim();
+      row[h] = c === '' ? null : /^-?\d+(\.\d+)?$/.test(c) ? Number(c) : c;
+    });
+    return row;
+  });
+}
+
+function dataCommand(kind: 'table' | 'chart'): Command {
+  return {
+    path: ['chat', kind],
+    summary:
+      `show ${kind === 'table' ? 'a sortable table' : 'a chart (line, bar, stacked bars) with tooltips'} inline in your ` +
+      'chat (controller and chat sessions): --rows (JSON array of objects or CSV with a header; - for stdin, @file) ' +
+      'or --dataset account_usage [--range 24h|7d|30d] [--metric cost|tokens] | account_limits | node_history ' +
+      '--node <name> [--range 1h|24h|7d|30d] [--metrics cpu,memory,disk,memory_mb,load1,temperature] | run_stats ' +
+      '[--group-by mode|model|node_id|account_id|status|…] [--range]; a dataset is read when the owner looks, no raw ' +
+      "rows needed (a project session's usage and run stats are its project's). Nothing comes back to you",
+    args: [{ name: 'title', required: true }],
+    options: {
+      run: runOpt,
+      rows: { type: 'string', value: '<json|csv|-|@file>', description: 'the rows' },
+      dataset: { type: 'string', value: '<name>', description: DATASETS.join(' | ') },
+      columns: {
+        type: 'string',
+        value: '<json>',
+        description: 'columns in order: [{key, label?, format?: text|number|percent|usd|tokens|mb|duration_ms|time}]',
+      },
+      range: { type: 'string', value: '<range>', description: 'dataset range (1h, 24h, 7d, 30d)' },
+      metric: { type: 'string', value: '<cost|tokens>', description: 'account_usage: what is summed' },
+      node: { type: 'string', value: '<node>', description: 'node_history: the node (id or name)' },
+      metrics: { type: 'string', value: '<a,b>', description: 'node_history: the metrics' },
+      'group-by': { type: 'string', value: '<field>', description: 'run_stats: the group field' },
+      project: { type: 'string', value: '<slug>', description: 'global controller: one project' },
+      note: { type: 'string', short: 'm', value: '<text>', description: 'what it shows (markdown)' },
+      ...(kind === 'table'
+        ? { sort: { type: 'string', value: '<key[:asc|desc]>', description: 'initial sort' } }
+        : {
+            type: { type: 'string', value: '<line|bar|stacked>', description: 'chart type' },
+            x: { type: 'string', value: '<key>', description: 'the x axis column (default the first)' },
+            series: {
+              type: 'string',
+              value: '<a,b>',
+              description: 'value columns drawn (default every number column)',
+            },
+          }),
+    },
+    async run(ctx) {
+      const rawRows = ctx.str('rows');
+      const name = ctx.str('dataset');
+      if ((rawRows === undefined) === (name === undefined)) {
+        throw new UsageError('give either --rows or --dataset', ctx.command);
+      }
+      const spec: Record<string, unknown> = { title: ctx.arg('title') };
+      const note = ctx.str('note');
+      if (note) spec.text = note;
+      if (rawRows !== undefined) {
+        try {
+          spec.rows = parseRows((await textArg(ctx, rawRows)) ?? '');
+        } catch (err) {
+          throw new UsageError(`--rows: expected ${(err as Error).message}`, ctx.command);
+        }
+      } else {
+        if (!(DATASETS as readonly string[]).includes(name!)) {
+          throw new UsageError(`--dataset: one of ${DATASETS.join(', ')}`, ctx.command);
+        }
+        const list = (v: string | undefined) =>
+          v
+            ?.split(',')
+            .map((x) => x.trim())
+            .filter(Boolean);
+        const dataset: Record<string, unknown> = { name };
+        for (const [opt, key] of [
+          ['range', 'range'],
+          ['metric', 'metric'],
+          ['node', 'node'],
+          ['group-by', 'group_by'],
+          ['project', 'project'],
+        ] as const) {
+          const v = ctx.str(opt);
+          if (v) dataset[key] = v;
+        }
+        const metrics = list(ctx.str('metrics'));
+        if (metrics?.length) dataset.metrics = metrics;
+        spec.dataset = dataset;
+      }
+      const columns = ctx.str('columns');
+      if (columns) {
+        try {
+          spec.columns = JSON.parse((await textArg(ctx, columns)) ?? '');
+        } catch {
+          throw new UsageError('--columns: expected a JSON array', ctx.command);
+        }
+      }
+      const sort = ctx.str('sort');
+      if (sort) {
+        const [key, dir] = sort.split(':');
+        spec.sort = { key, ...(dir ? { dir } : {}) };
+      }
+      for (const opt of ['type', 'x'] as const) {
+        const v = kind === 'chart' ? ctx.str(opt) : undefined;
+        if (v) spec[opt] = v;
+      }
+      const series = kind === 'chart' ? ctx.str('series') : undefined;
+      if (series)
+        spec.series = series
+          .split(',')
+          .map((x) => x.trim())
+          .filter(Boolean);
+      const req = await ctx.call('createChatRequest', { params: { id: runOf(ctx) }, body: { kind, spec } });
+      ctx.print(req, () => [`${req.id} shown in the chat (${req.summary ?? kind})`]);
+    },
+  };
+}

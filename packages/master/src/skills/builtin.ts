@@ -322,6 +322,8 @@ description: Inspect VibeMachine nodes and provider accounts - node health, reso
   packages), \`vibem job ls\` for failed tool/package jobs.
 - A job you started (package sync, node update, image build): in a chat, \`vibem chat progress job <id>\` shows it
   live (status, log tail, Stop/Retry) and its outcome arrives as your next message; no polling.
+- Node memory or CPU over time for the owner: \`vibem chat chart "Memory of <node>" --dataset node_history --node
+  <node> --metrics memory,memory_mb\` shows it inline (read when they look).
 - Disk: \`vibem node gc <node>\` previews what it would free (\`--apply\` asks the owner
   to confirm; once they approved the inbox item, repeat it with \`--confirm <id>\`).
 - Runs waiting for placement: \`vibem run show <id>\` names the reason (no node with the labels, devices or free

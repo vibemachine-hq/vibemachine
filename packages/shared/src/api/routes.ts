@@ -47,6 +47,7 @@ import {
   ChatRequestCancelBody,
   ChatRequestResultsBody,
   ChatProgressStatus,
+  ChatData,
   ChatRequestCreate,
   ChatRequestListQuery,
 } from '../schemas/chat-request.js';
@@ -2691,7 +2692,7 @@ export const routes = defineRoutes({
       '{title, method, path, body?, what, why?, risk?, diff?} the owner applies with their own rights or rejects, you ' +
       'get the result or the reason, never the right to make the call; kind plan: several items with checkboxes and ' +
       'editable fields, you get the approved ones and report results; kind diff: a before/after preview with ' +
-      "Apply/Reject, an owner-only change carries its call as apply; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends; kind follow_up: {when: {on: time, at} | {on: cron, cron, tz?} | {on: run_pushed|run_ended, run} | {on: task_review|task_merged|task_verified|task_done, task} | {on: inbox_answered, item} | {on: job_finished, job} | {on: deployed, env?}, instruction, title?}, answered by the master when the condition holds (or can no longer hold) — the instruction arrives as a message and wakes you; report what you did with POST /chat-requests/:id/results item result); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      "Apply/Reject, an owner-only change carries its call as apply; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends; kind follow_up: {when: {on: time, at} | {on: cron, cron, tz?} | {on: run_pushed|run_ended, run} | {on: task_review|task_merged|task_verified|task_done, task} | {on: inbox_answered, item} | {on: job_finished, job} | {on: deployed, env?}, instruction, title?}, answered by the master when the condition holds (or can no longer hold) — the instruction arrives as a message and wakes you; report what you did with POST /chat-requests/:id/results item result; kinds table and chart: {title, text?, rows: [{col: value}] | dataset: {name: account_usage, range?: 24h|7d|30d, metric?: cost|tokens} | {name: account_limits} | {name: node_history, node, range?: 1h|24h|7d|30d, metrics?} | {name: run_stats, group_by?, range?}, columns?: [{key, label?, format?: text|number|percent|usd|tokens|mb|duration_ms|time}]}, a table also sort?: {key, dir}, a chart also type?: line|bar|stacked, x?, series?; shown inline as a sortable table or a chart with tooltips, answered at once, nothing comes back); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -2777,6 +2778,19 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     response: ChatProgressStatus,
+  },
+  getChatRequestData: {
+    method: 'GET',
+    path: '/chat-requests/:id/data',
+    summary:
+      'What a table or chart in a chat shows (task VM-1003): its inline rows, or its dataset (account usage, account ' +
+      'limit windows, node history, run stats) read now, with columns, formats, the x axis and series. The session ' +
+      'that sent it (run tokens: their own; node history and account limits of a project session: the owner only) or ' +
+      'the owner. 409 not_data',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: ChatData,
   },
   retryChatRequest: {
     method: 'POST',
