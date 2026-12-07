@@ -1483,7 +1483,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -2796,7 +2796,8 @@ event's `data.placement`.
   their attachments too, e.g. after a takeover (task 552).
 
 ## 11. Inbox, activity, notifications
-Planned (§17.44): notification channels become integrations of kind `notify`; routing stays in Settings.
+Notification channels send through the `notify` facet of their integration adapter (§17.44.3, tasks VM-838/839;
+`webpush`, `ntfy`, `telegram`, `discord`); the settings below stay their source of truth and routing stays in Settings.
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
@@ -2840,6 +2841,13 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   with a key the master generates into the vault (`VIBEM_ANSWER_KEY`); it answers once as the owner (the item is no
   longer open afterwards); approvals only while that channel may answer them (above). Settings › Notifications offers "Generate a private topic" (public topics are readable by name). Compose
   profile `ntfy` runs a self-hosted server (64 MB) for LAN/VPN-only push.
+  *Discord (task VM-839):* `notifications.discord {secret, channel_id}`, channel `discord`: `secret` names the vault
+  secret holding a channel webhook URL (or a bot token, then `channel_id` is the channel the bot posts to). One
+  message with an embed (title, body, emphasised notes, a colour per urgency, the item's link in `notifications.ui_url`
+  as the embed URL), no mentions. Discord has no answer buttons (its link buttons only open a URL; our answer links
+  are POST-only, and interactive buttons need a public interactions endpoint): inbox items list their options and
+  are answered in VibeMachine, so `discord` has no approvals override. Routed like the others (routes, quiet hours,
+  digest); `POST /notifications/discord/test` posts a test message. Not part of the master-down watchdog yet.
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
@@ -5443,7 +5451,8 @@ same. Today one preference exists: **pinned projects**.
   `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
-Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration.
+Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration. Since
+VM-834 every registry use goes through the registry facet of the setting's provider (§17.44.3).
 Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
 architecture (VM-207, VM-208). No registry container: VibeMachine has its own **built-in registry served by the master
 itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
@@ -5987,6 +5996,90 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   or CI bug task). Per-run tokens and machine accounts never.
   Bitbucket is an integration only (ops, Test, health), not a legacy `git_providers` kind. Contract suite on fixtures
   (synthetic until re-recorded with a test workspace: `packages/master/test/bitbucket.contract.test.ts`).
+- **Registry adapters on the core (M16, task VM-834)**: the `registry` facet (`RegistryFacet` in
+  `packages/shared/src/extensions/integration-adapter.ts`) = `host`, `origin`, `namespace`, `login(use)` (the Docker
+  login of a node or run for `{sub, repos, pullOnly, ttlMs}`) and the catalog the master reads and cleans up
+  (`repositories`, `tags`, `manifest`, `remove` by digest; today's `RegistryCatalog` bound to the integration). Facets:
+  `vibemachine` (the built-in registry, §17.40: every login is a token the master signs for the asked repositories,
+  pull-only for joining machines; the catalog is read in process), `gitea`/`forgejo` (packages at `<url>/v2/`, images
+  under `settings.registry_namespace` else `owner`, login `auth.username` else the owner with `auth.extra.registry`
+  else the git token) and the new generic **`oci`** adapter (any OCI registry: registry:2, Zot, a cloud registry
+  without an adapter of its own; auth `basic`/`token`/`none`, setting `namespace`; Test and detect follow the
+  distribution API's auth flow — `/v2/` with Basic, on a Bearer challenge the realm's token — `registry.catalog` is
+  probed, push is assumed from a working login and delete reported as unknown until a cleanup tries). Pulls only
+  (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. The platform's registry setting
+  stays the source of truth (§17.44.8) but every use goes through the facet of its provider: `RegistryService.facet()`
+  builds the config from `registry.*` and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
+  → the provider guessed from the host when it has an adapter, else `oci`), so run image pushes, node and join pulls,
+  `POST /registry/test` and the registry cleanup answer as before. The catalog caches auth per origin, scope **and
+  credential** (two integrations on one registry never share a login). Registry contract suite
+  (`packages/master/test/registry-contract.ts`, on top of the adapter contract): push a fixed tiny image with the
+  facet's push login, list it, read tag and manifest (digest, size, `created`), delete it by digest (or
+  `unsupported`), a rejected login is `unauthorized`, no credential anywhere. Built-in in process; `oci` against
+  registry:2, Gitea 1.22/1.24 and Forgejo 9/11 live (`node scripts/it-services.mjs run registry|gitea|forgejo -- pnpm
+  vitest run packages/master/test/registry2|gitea|forgejo.contract.test.ts`, `VIBEM_FIXTURES_RECORD=1` re-records)
+  and on recorded fixtures in the gate. Harbor (VM-835), GHCR and Docker Hub (VM-836) below; the GitLab registry follows
+  (VM-837).
+- **Harbor (task VM-835)**: the `harbor` registry adapter. Login = a Harbor user or, recommended, a **robot account**
+  (`robot$<project>+<name>`, a system robot `robot$<name>`) with its secret (auth `basic`, or `token` = the same
+  pair); setting `project` (the images' namespace; `namespace` is accepted, as an external setting on a host named
+  `harbor…` migrates with it); a read-only robot for joining machines = setting `pull_robot` + `auth.extra.pull_secret`.
+  Test checks the server (`/api/v2.0/systeminfo`: `harbor_version`), the project (a missing project or no access is
+  the Test error; it is not created) and reads the login's rights from Harbor's permission API
+  (`/users/current/permissions?scope=/project/<id>&relative=true`: `repository` `pull`, `push`, `delete`, `list` →
+  `registry.pull|push|delete|catalog`, a missing one named `repository:<action>`); a Harbor that refuses that call
+  falls back to listing the project (push assumed, delete unknown). A tag retention policy on the project
+  (`metadata.retention_id`) is named on `registry.delete`: Harbor deletes images by it too. The registry facet's
+  catalog and the cleanup use the Harbor API, not `/v2/_catalog` (robots cannot list it): repositories of the
+  project, artifacts with tags (`extra_attrs.created`; Harbor's artifact size counts the manifest too), delete by
+  digest (403 = `unsupported`, naming the delete permission). Contract suites against a fake Harbor over the real
+  built-in registry (`packages/master/test/fake-harbor.ts`) in the gate and live against a real Harbor when
+  `VIBEM_IT_HARBOR_*` is set (wiring Harbor into the test kit: VM-1177).
+- **GHCR and Docker Hub (task VM-836)**: `ghcr` (github.com only; auth a **classic** GitHub token — fine-grained
+  tokens cannot use GitHub Packages and Test says so; setting `owner` = user or organisation, default the token's
+  login; capabilities from `X-OAuth-Scopes` on `/user`: `read:packages` → pull and catalog, `write:packages` → push
+  and pull, `delete:packages` → delete) — the `github` git adapter's registry facet is the same, so one GitHub
+  integration serves git and GHCR. ghcr.io has no `/v2/_catalog` and no manifest delete: the facet lists
+  `/orgs|users/<owner>/packages?package_type=container` and their versions (a version's `name` = the manifest
+  digest, `metadata.container.tags`) and deletes a version there; manifests are read from ghcr.io. `dockerhub` (auth
+  the Docker ID + an access token; setting `namespace`, default the Docker ID; images `docker.io/<ns>/…`, the
+  registry API at `registry-1.docker.io`): Test logs in at `POST hub.docker.com/v2/auth/token` (401 = rejected) and
+  reads pull/push from the actions `auth.docker.io` grants for a probe repository (nothing is written); delete is
+  unknown until a cleanup. Repositories and tags come from the Hub API (`/v2/namespaces/<ns>/repositories[/<r>/tags]`),
+  manifests from the registry, and a delete removes the version's tags (Docker Hub has no manifest delete); a token
+  without the delete permission is `unsupported`. An external setting on `ghcr.io` or a Docker Hub host goes through
+  these adapters. Contract suites against fakes of both services over the real built-in registry
+  (`packages/master/test/fake-cloud-registries.ts`) in the gate; live with the owner's test accounts
+  (`VIBEM_IT_GHCR_TOKEN/OWNER[/SCOPED_TOKEN]`, `VIBEM_IT_DOCKERHUB_USER/TOKEN[/NAMESPACE/SCOPED_TOKEN]`,
+  `pnpm vitest run packages/master/test/cloud-registries.contract.test.ts`): an owner check, never the gate.
+- **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
+  (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
+  actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider
+  `refs`). Built-in adapters `webpush` (auth `none`, no URL; sends through the push service's subscriptions and VAPID
+  keys, at most two answer buttons, gone devices reported as `expired`; Test = VAPID keys readable + devices
+  subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish with
+  priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
+  `telegram` (auth `token` = the bot token, setting `chat_id`; one HTML `sendMessage` with one inline button per
+  action, `refs` = the message id). The legacy channels of §11 (`notifications.ntfy`, `notifications.telegram`, web
+  push) stay the source of truth: the push service builds the config from them and sends through the facet, so
+  routing, quiet hours, digests, approvals, answer links and the Telegram poll are unchanged. Test delivers nothing:
+  ntfy reads `/v1/health`, `/v1/account` (401 = rejected, the user name), `/<topic>/auth` and publishes with an
+  invalid priority — ntfy checks write access first (403 → `send` missing `write:<topic>`) and then refuses the
+  priority (400 = may write); Telegram calls `getMe` (401 = revoked) and `getChat` (a chat the bot is not in →
+  `send` missing `member:<chat>`). Notify contract suite (`packages/master/test/notify-contract.ts`): delivered with
+  title, body and buttons, a long body cut to `maxBodyChars`, a rejected credential refused with a short error, no
+  credential in results, errors or logs; ntfy on fixtures recorded against the test kit's ntfy (auth on with
+  read-write default access, a writer with an access token and a read-only user) and live
+  (`node scripts/it-services.mjs run ntfy -- pnpm vitest run packages/master/test/notify.contract.test.ts`), Telegram
+  on a fake Bot API, web push on a fake push service.
+  `discord` (VM-839; auth `token`; the secret is a channel webhook URL — or its token with setting `webhook_id` — or
+  a bot token with setting `channel_id`; one embed per message, `refs` = the message id; no answer buttons, capability
+  `actions` not ok). Test delivers nothing: a webhook is read (`GET /webhooks/<id>/<token>`: 401/404 = deleted or wrong:
+  revoked), a bot calls `/users/@me` (401 = revoked) and `/channels/<id>` (403/404 → `send` missing
+  `view_channel:<id>`). Errors never carry the webhook URL. Telegram and Discord pass both contracts on synthetic
+  fixtures recorded from fakes of their APIs (`packages/master/test/fake-chat-apis.ts`,
+  `notify-chat.contract.test.ts`); their live suites (`VIBEM_IT_TELEGRAM_TOKEN/CHAT`, `VIBEM_IT_DISCORD_WEBHOOK_URL`
+  [`/BOT_TOKEN/CHANNEL`]) are an owner check and do not record (live answers carry chat and guild ids).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
@@ -6183,7 +6276,7 @@ decision.
   registry settings/auth); `external` → a new integration `registry` (provider guessed from the host: `ghcr`,
   `dockerhub`, `harbor`, else `oci`) with url, username, secret and `pull_secret`; `none` → null. A project override of
   `registry.*` becomes a project role override (an external one creates `registry-<slug>` allowed to that project).
-- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy` and `telegram`
+- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy`, `telegram` and `discord` (VM-839)
   integrations with the same names, so `notifications.routes` and `allow_approvals_channels` keep their values;
   `notifications.channels` → global role `notify`. Answer tokens and the Telegram poller keep working.
 - **Accounts** → integrations kind `ai` with the **same id** and name (provider `claude`/`codex`, `auth` from

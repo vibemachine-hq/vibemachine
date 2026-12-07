@@ -237,7 +237,7 @@ const num = (min?: number, max?: number): SettingControl => ({ kind: 'number', m
 const chips = (options?: readonly string[], labels?: Readonly<Record<string, string>>): SettingControl =>
   options ? { kind: 'chips', options, ...(labels ? { labels } : {}) } : { kind: 'chips' };
 /** Human names of the notification channels (VM-734). */
-const CHANNEL_LABELS = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy' } as const;
+const CHANNEL_LABELS = { webpush: 'Web push', telegram: 'Telegram', ntfy: 'ntfy', discord: 'Discord' } as const;
 const json = { kind: 'json' } as const;
 const text = { kind: 'text' } as const;
 const FORBID_HELP =
@@ -1697,8 +1697,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.channels': {
       label: 'Notification channels',
       description:
-        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot) or ntfy. Each ' +
-        'channel needs its own setup below.',
+        'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy or discord ' +
+        '(a channel webhook or bot; no answer buttons). Each channel needs its own setup below.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
@@ -1771,6 +1771,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'not set',
+    },
+    'notifications.discord.secret': {
+      label: 'Discord webhook or bot token',
+      description:
+        'Name of the vault secret holding a Discord channel webhook URL (Channel settings › Integrations › Webhooks › ' +
+        'Copy Webhook URL) or a bot token. The value itself never goes in config.',
+      control: { kind: 'secret' },
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'not set',
+    },
+    'notifications.discord.channel_id': {
+      label: 'Discord channel id (bot)',
+      description:
+        'Only with a bot token: the numeric id of the channel the bot posts to. Empty = the secret is a webhook URL.',
+      control: text,
+      effect: 'immediate',
+      risk: 'careful',
+      nullLabel: 'webhook',
     },
     'notifications.ntfy.server': {
       label: 'ntfy server',

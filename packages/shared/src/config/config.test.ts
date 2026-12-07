@@ -164,6 +164,7 @@ describe('defaults', () => {
       digest_inbox: true,
       telegram: { bot_token_secret: null, chat_id: null },
       ntfy: { server: 'https://ntfy.sh', topic: null, token_secret: null },
+      discord: { secret: null, channel_id: null },
       ui_url: null,
       watchdog: { enabled: true, after_minutes: 3 },
       routes: {

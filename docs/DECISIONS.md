@@ -3887,3 +3887,52 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   headers; under 10 % left polling stops until the reset and a health item opens, so merges and pull requests keep the
   rest. (4) Poll state and the budget stay in memory, not in the integration row: they change every pass and would
   bump its version and history; a restart starts with a baseline pass.
+- **2026-12-07 — The registry setting runs on registry integration facets; a generic `oci` adapter (task VM-834).**
+  The `registry` facet (address, namespace, `login(use)` for nodes and runs, catalog and delete) is the old
+  `RegistryCatalog` bound to one integration, so cleanup and usage keep their behaviour. As with git (VM-828), the
+  `registry.*` setting stays the source of truth until the role takes over: `RegistryService.facet()` builds a config
+  from it and asks the provider's adapter (`vibemachine`, `gitea`, else the provider guessed from the host when it has
+  an adapter, else `oci`). The built-in registry is the `vibemachine` adapter's registry facet: it gets the master's
+  token minter and in-process catalog through a getter, because the registry exists only once the app is built. The
+  test-only example OCI adapter (VM-822) became the real `oci` adapter; it handles the Bearer challenge as well, since
+  most registries other than registry:2 use it. Push cannot be detected without writing: it is assumed from a working
+  login. Delete is reported unknown until a cleanup tries. The live run exposed a latent catalog bug: auth was cached
+  per origin and scope only, so a second login on the same registry reused the first one's header. The cache key now
+  includes a hash of the credential. `POST /registry/test` and `vibem registry test` are not deprecated: they push
+  and pull through a node, which an integration Test (master-side HTTP) does not replace.
+- **2026-12-07 — Harbor adapter: robot accounts, the Harbor API for catalog and cleanup, a fake Harbor in the gate
+  (task VM-835).** Robot accounts are the intended login. They cannot list `/v2/_catalog`, so the facet lists and
+  deletes through `/api/v2.0` (project repositories, artifacts, delete by digest). Capabilities come from Harbor's
+  permission API; when Harbor refuses that call, a listing probe is the fallback. The project is checked, not created:
+  creating projects needs a Harbor admin, which a robot is not. Harbor's own tag retention is named in Test, not
+  managed. A real Harbor does not fit a run (multi-container, 2–4 GB against the run's 2 GB Docker budget) and is not
+  wired in the test kit yet (VM-1177). The gate therefore runs both contracts against a fake Harbor that serves
+  Harbor's API and `/v2/` over the master's real built-in registry, so pushes, digests and deletes are real. The live
+  suites run when `VIBEM_IT_HARBOR_*` is set. The registry contract accepts Harbor's artifact size, which counts the
+  manifest's own bytes.
+- **2026-12-07 — GHCR and Docker Hub adapters work through their providers' APIs and are tested against fakes in the
+  gate (task VM-836).** Neither registry offers the catalog or the manifest delete of the distribution API. GHCR
+  lists and deletes package versions through the GitHub API; Docker Hub lists repositories and tags and deletes tags
+  through the Hub API. Both read manifests from the registry itself. One GitHub integration serves git and GHCR: the
+  `github` adapter's registry facet is the `ghcr` facet. Capabilities never come from a write: GHCR uses the classic
+  token scopes, and fine-grained tokens are refused because GitHub Packages does not accept them. Docker Hub uses the
+  actions its token service grants for a probe repository, and its delete permission stays unknown until a cleanup
+  runs. The gate runs the contracts against fakes of both services over the real built-in registry instead of
+  synthetic JSON fixtures, so the registry contract really pushes, lists and deletes. The live suites with the owner's
+  test accounts are the owner check. They are not part of the read-only live smoke (`vibem integration smoke`)
+  because they write.
+- **2026-12-07 — ntfy's write access is tested with a publish ntfy refuses (task VM-838).** ntfy has no read-only
+  write check and `/v1/account` does not list the ACL grants set with `ntfy access`; a test message would reach the
+  owner's phone. ntfy authorises a publish before it parses it, so Test publishes with an invalid priority: 403 means
+  the login may not write the topic, 400 means it may, and nothing is delivered. Telegram has no scopes; a chat the
+  bot is not in is reported as `send` missing `member:<chat>`. The legacy notification settings stay the source of
+  truth (like registries in VM-834): the push service sends through the adapters' `notify` facet with a config built
+  from them, so routing, digests and answers do not move.
+
+- **2026-12-07 — Discord notifies without answer buttons (task VM-839).** Discord link buttons only open a URL (a GET)
+  and the signed answer links are POST-only. Interactive buttons need a public interactions endpoint with Ed25519
+  verification, or a gateway bot. Discord therefore delivers only: messages list the options and link to the item,
+  and the Telegram bot stays the two-way chat channel. A webhook URL is the easy setup and a bot token with a channel
+  id is the alternative; both are one vault secret (`notifications.discord.secret`). Telegram and Discord contract
+  fixtures are synthetic, recorded from fakes of their APIs: live answers carry the owner's chat and guild ids, so
+  the live suites check and do not record. Discord stays out of the master-down watchdog for now.

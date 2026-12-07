@@ -1,5 +1,5 @@
-// The integration test kit's worked example (SPEC §17.44.9, task VM-822): the test-only OCI adapter runs the adapter
-// contract suite
+// The `oci` registry adapter (task VM-834; the integration test kit's worked example of VM-822, whose test-only OCI
+// adapter it replaced) runs the adapter contract suite and the registry contract (`registry-contract.ts`)
 //  - in the normal gate on fixtures recorded against `registry:2` (fixtures/integrations/registry2-*.json), and
 //  - live against a `registry:2` container when one is up:
 //      node scripts/it-services.mjs run registry -- pnpm vitest run packages/master/test/registry2.contract.test.ts
@@ -7,9 +7,10 @@
 import { join } from 'node:path';
 import type { IntegrationConfig } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { ExampleOciAdapter } from './example-oci-adapter.js';
+import { OciRegistryAdapter } from '../src/registry/oci-adapter.js';
 import { recording, recordingFetch, replayFetch, scrubText } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
+import { describeRegistryFacetContract } from './registry-contract.js';
 import type { FetchLike } from '../src/git/fetch.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
@@ -22,8 +23,21 @@ const refused: FetchLike = () =>
 function config(url: string, user: string, password: string): IntegrationConfig {
   return contractConfig({ name: 'oci', kinds: ['registry'] }, password, {
     url,
+    settings: { namespace: 'vibem' },
     auth: { method: 'basic', username: user },
   });
+}
+
+/** The registry contract on one fetch (replayed or recording): the facet with the password and with a wrong one. */
+function facetSubject(fetchFn: FetchLike, url: string, user: string, password: string, done?: () => void) {
+  const adapter = new OciRegistryAdapter({ fetch: fetchFn });
+  return {
+    facet: adapter.facets.registry(config(url, user, password)),
+    rejected: adapter.facets.registry(config(url, user, 'wrong-password-not-real')),
+    fetch: fetchFn,
+    secrets: [password],
+    ...(done ? { done } : {}),
+  };
 }
 
 // ── replay (normal gate) ───────────────────────────────────────────────────
@@ -36,22 +50,33 @@ describeIntegrationAdapterContract('oci example on recorded registry:2 fixtures'
   setup(scenario: ContractScenario) {
     if (scenario === 'missing_scopes') return null; // htpasswd has no scopes
     if (scenario === 'unreachable') {
-      return { adapter: new ExampleOciAdapter(refused), config: config(REPLAY_URL, REPLAY_USER, REPLAY_PASSWORD) };
+      return {
+        adapter: new OciRegistryAdapter({ fetch: refused }),
+        config: config(REPLAY_URL, REPLAY_USER, REPLAY_PASSWORD),
+      };
     }
     const secret = scenario === 'unauthorized' ? 'wrong-password-not-real' : REPLAY_PASSWORD;
     const replay = replayFetch(fixture(scenario), { secrets: { password: secret }, baseUrl: REPLAY_URL });
     return {
-      adapter: new ExampleOciAdapter(replay.fetch),
+      adapter: new OciRegistryAdapter({ fetch: replay.fetch }),
       config: config(REPLAY_URL, REPLAY_USER, secret),
       done: replay.done,
     };
   },
 });
 
+describeRegistryFacetContract('oci on recorded registry:2 fixtures', () => {
+  const replay = replayFetch(fixture('facet'), {
+    secrets: { password: REPLAY_PASSWORD, wrong: 'wrong-password-not-real' },
+    baseUrl: REPLAY_URL,
+  });
+  return facetSubject(replay.fetch, REPLAY_URL, REPLAY_USER, REPLAY_PASSWORD, replay.done);
+});
+
 describe('recorded registry:2 fixtures (VM-822)', () => {
   it('hold no host, address or credential: base URL and secrets are placeholders', async () => {
     const { readFileSync } = await import('node:fs');
-    for (const s of ['ok', 'unauthorized']) {
+    for (const s of ['ok', 'unauthorized', 'facet']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/vibem-test-registry|authorization|set-cookie|\b172\.\d+\.\d+\.\d+/i);
@@ -100,7 +125,7 @@ if (LIVE_URL) {
       if (scenario === 'unreachable') {
         // A closed port on the same host: a real refused connection.
         return {
-          adapter: new ExampleOciAdapter((url, init) => fetch(url, init)),
+          adapter: new OciRegistryAdapter({ fetch: (url, init) => fetch(url, init) }),
           config: config(LIVE_URL.replace(/:\d+$/, ':1'), user, password),
         };
       }
@@ -111,12 +136,23 @@ if (LIVE_URL) {
         source: 'registry:2 (scripts/it-services.mjs)',
       });
       return {
-        adapter: new ExampleOciAdapter(rec.fetch),
+        adapter: new OciRegistryAdapter({ fetch: rec.fetch }),
         config: config(LIVE_URL, user, secret),
         done: () => {
           if (recording()) rec.save(fixture(scenario));
         },
       };
     },
+  });
+
+  describeRegistryFacetContract('oci live on registry:2', () => {
+    const rec = recordingFetch((url, init) => fetch(url, init), {
+      secrets: { password, wrong: 'wrong-password-not-real' },
+      baseUrl: LIVE_URL,
+      source: 'registry:2 (scripts/it-services.mjs)',
+    });
+    return facetSubject(rec.fetch, LIVE_URL, user, password, () => {
+      if (recording()) rec.save(fixture('facet'));
+    });
   });
 }

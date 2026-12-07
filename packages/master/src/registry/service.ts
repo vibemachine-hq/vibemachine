@@ -9,6 +9,8 @@ import {
   type Config,
   type ConfigOverrides,
   type GitProviderEntry,
+  type IntegrationAdapter,
+  type IntegrationConfig,
   type Node,
   type NodeRegistryTestResult,
   type Project,
@@ -16,6 +18,8 @@ import {
   type RegistryTestRequest,
   type RegistryTestResult,
   type RegistryTestVerdict,
+  type RegistryFacet,
+  type RegistryLoginUse,
   registryBaseImage,
   registryImagePrefix,
   VERSION,
@@ -25,6 +29,19 @@ import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/index.js';
 import type { RegistryTokens } from './builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from './builtin/http.js';
+import { registryProviderFor } from '../integrations/legacy.js';
+import { CatalogError, httpRegistryCatalog, type RegistryCatalog } from './catalog.js';
+import {
+  BUILTIN_NAMESPACE,
+  BUILTIN_USERNAME,
+  builtinRegistryFacet,
+  builtinUsername,
+  giteaRegistryFacet,
+  ociRegistryFacet,
+  withCatalog,
+} from './facet.js';
+
+export { BUILTIN_NAMESPACE, BUILTIN_USERNAME, builtinUsername };
 
 /** The node side of the test (NodeService; a fake in unit tests). */
 export interface RegistryNodes {
@@ -55,28 +72,21 @@ export interface RegistryServiceDeps {
     /** `host:port` nodes reach the master by (its TLS port), when `registry.url` does not say; null = unknown. */
     host(): string | null;
     tokens: RegistryTokens;
+    /** The master's in-process catalog of its own registry (default: plain HTTP to the in-process origin). */
+    catalog?: RegistryCatalog;
   };
+  /**
+   * The integration adapters (the extension registry, kind `adapter`; task VM-834): the effective setting is served
+   * through the `registry` facet of `vibemachine` (built-in), `gitea`/`forgejo` (packages) or the provider an external
+   * registry migrated to (`oci` when no adapter of its own is registered). Absent = the same facets built directly.
+   */
+  adapters?: { get(kind: 'adapter', name: string): IntegrationAdapter | undefined };
+  /** A test master's registry: the catalog calls of every facet go here instead (app option `registryCatalog`). */
+  catalog?: RegistryCatalog;
 }
 
-/** Namespace of the built-in registry when `registry.namespace` is not set. */
-export const BUILTIN_NAMESPACE = 'vibemachine';
-/** Login name of master-minted built-in registry tokens (the registry ignores it). */
-export const BUILTIN_USERNAME = 'vibem';
 /** `RegistryTarget.secret` of the built-in registry: no vault secret, the master mints a token per use. */
 const BUILTIN_SECRET = '';
-
-/**
- * The login name that goes with a built-in registry token sent to nodes (task VM-532): `vibem` with zero to two `-`
- * so that the node's `X-Registry-Auth` JSON (`{username, password, serveraddress}`) is a multiple of 3 bytes long.
- * Nodes before the VM-532 fix encode that header as unpadded base64url, which dockerd's padded decoder rejects in two
- * of three lengths — the pull then goes out anonymously ("no basic auth credentials"). Base64 of a multiple of 3
- * bytes has no padding, so the N-1 node's header decodes too (a node update runs in the old node). The registry
- * ignores the username.
- */
-export function builtinUsername(registry: string, password: string): string {
-  const base = JSON.stringify({ username: BUILTIN_USERNAME, password, serveraddress: registry }).length;
-  return BUILTIN_USERNAME + '-'.repeat((3 - (base % 3)) % 3);
-}
 
 /** The node image of one architecture in the registry (task VM-268): `<registry>/<ns>/vibemachine:<version>-<arch>`. */
 export function nodeImageRef(registry: string, namespace: string, version: string, arch: string): string {
@@ -216,6 +226,89 @@ export class RegistryService {
     return { kind: r.kind, source, registry: host, namespace, username, secret, pullSecret: r.pull_secret, origin };
   }
 
+  /**
+   * The registry facet of the effective setting (task VM-834): the integration adapter of its provider — `vibemachine`
+   * for the built-in registry, `gitea` for Gitea packages, the provider an external registry migrated to (§17.44.8;
+   * `oci` while that provider has no adapter) — with a config built from the setting and its vault secrets. `host`
+   * overrides the built-in registry's address (a joining machine names the master as it reached it). 409 like
+   * {@link locate}.
+   */
+  facet(project?: Project, opts: { host?: string } = {}): RegistryFacet {
+    return this.facetAt(this.locate(project), opts.host);
+  }
+
+  private facetAt(where: ReturnType<RegistryService['locate']>, hostOverride?: string): RegistryFacet {
+    const reveal = (name: string | null): string | null => {
+      const vault = this.deps.vault;
+      return name && vault?.get(name) ? vault.reveal(name) : null;
+    };
+    const secret = where.kind === 'builtin' ? null : reveal(where.secret);
+    const pull = where.kind === 'builtin' ? null : reveal(where.pullSecret);
+    let provider: string;
+    let cfg: IntegrationConfig;
+    const base = { id: 'registry-setting', name: 'registry', kinds: ['registry'] as const };
+    if (where.kind === 'builtin') {
+      provider = 'vibemachine';
+      cfg = {
+        ...base,
+        provider,
+        url: `https://${hostOverride ?? where.registry}`,
+        settings: { namespace: where.namespace },
+        auth: { method: 'none', username: null, secret: null, extra: {} },
+      };
+    } else {
+      provider = where.kind === 'gitea' ? 'gitea' : registryProviderFor(where.origin);
+      if (!this.deps.adapters?.get('adapter', provider)?.facets?.registry) {
+        provider = where.kind === 'gitea' ? 'gitea' : 'oci';
+      }
+      cfg = {
+        ...base,
+        provider,
+        url: where.origin,
+        settings:
+          where.kind === 'gitea'
+            ? { owner: where.namespace, registry_namespace: where.namespace }
+            : { namespace: where.namespace },
+        auth: {
+          method: secret ? 'basic' : 'none',
+          username: where.username,
+          secret,
+          extra: pull ? { pull_secret: pull } : {},
+        },
+      };
+    }
+    let facet: RegistryFacet;
+    try {
+      facet = this.buildFacet(provider, cfg);
+    } catch (err) {
+      if (err instanceof CatalogError || err instanceof Error) throw conflict(err.message, 'incomplete');
+      throw err;
+    }
+    if (!this.deps.catalog) return facet;
+    return withCatalog(facet, this.deps.catalog, () => ({
+      origin: where.origin,
+      username: secret ? where.username : null,
+      password: secret,
+    }));
+  }
+
+  private buildFacet(provider: string, cfg: IntegrationConfig): RegistryFacet {
+    const viaAdapter = this.deps.adapters?.get('adapter', provider)?.facets?.registry;
+    if (viaAdapter) return viaAdapter(cfg);
+    const catalog = this.deps.catalog ?? httpRegistryCatalog();
+    if (provider === 'vibemachine') {
+      const builtin = this.deps.builtin;
+      if (!builtin) throw new Error('the built-in registry is not available on this master');
+      return builtinRegistryFacet(cfg, {
+        tokens: builtin.tokens,
+        host: () => builtin.host(),
+        catalog: builtin.catalog ?? catalog,
+        origin: BUILTIN_REGISTRY_ORIGIN,
+      });
+    }
+    return provider === 'gitea' ? giteaRegistryFacet(cfg, catalog) : ociRegistryFacet(cfg, catalog);
+  }
+
   /** Login target of the effective setting; 409 with a reason when it cannot be tested. */
   target(project?: Project): RegistryTarget {
     const { pullSecret: _p, secret, ...where } = this.location(project);
@@ -231,19 +324,23 @@ export class RegistryService {
    * The password for a login to `target`: the vault secret's value, or for the built-in registry a token the master
    * signs now for `repos` (relative to the namespace; pull + push) that expires after `ttlMs`.
    */
-  password(target: RegistryTarget, use: { sub: string; repos: string[]; ttlMs: number; pullOnly?: boolean }): string {
-    if (target.kind === 'builtin') {
-      const builtin = this.deps.builtin;
-      if (!builtin) throw conflict('the built-in registry is not available on this master', 'not_configured');
-      return builtin.tokens.mint({
-        sub: use.sub,
-        repos: use.repos.map((r) => `${target.namespace}/${r}`.toLowerCase()),
-        actions: use.pullOnly ? ['pull'] : ['pull', 'push'],
-        ttlMs: use.ttlMs,
-      });
+  password(target: RegistryTarget, use: Omit<RegistryLoginUse, 'repos'> & { repos: string[] }): string {
+    if (target.kind === 'builtin' && !this.deps.builtin) {
+      throw conflict('the built-in registry is not available on this master', 'not_configured');
     }
-    if (!this.deps.vault) throw new HttpError(503, 'unavailable', 'the secrets vault is not available on this master');
-    return this.deps.vault.reveal(target.secret);
+    if (target.kind !== 'builtin' && !this.deps.vault) {
+      throw new HttpError(503, 'unavailable', 'the secrets vault is not available on this master');
+    }
+    const facet = this.facetAt({
+      ...target,
+      secret: target.kind === 'builtin' ? null : target.secret,
+      pullSecret: null,
+      origin: target.kind === 'builtin' ? BUILTIN_REGISTRY_ORIGIN : `https://${target.registry}`,
+    });
+    // Only the built-in registry has a pull-only login of its own here; elsewhere the write secret, as before.
+    const password = facet.login({ ...use, pullOnly: target.kind === 'builtin' && use.pullOnly === true }).password;
+    if (!password) throw conflict(`the vault has no secret ${target.secret} (registry.secret)`, 'credentials_missing');
+    return password;
   }
 
   /** The built-in registry's `host:port` when it is the platform registry (nodes trust the CA for it), else null. */
@@ -309,12 +406,18 @@ export class RegistryService {
         ca: true,
       };
     }
-    const pull = where.pullSecret && this.deps.vault?.get(where.pullSecret) ? where.pullSecret : null;
+    // The read-only pull secret through the facet (VM-834), else an anonymous pull; never the write secret.
+    let login: { username: string | null; password: string | null };
+    try {
+      login = this.facetAt(where).login({ sub: 'join', repos, ttlMs: 3_600_000, pullOnly: true });
+    } catch {
+      login = { username: null, password: null };
+    }
     return {
       image: nodeImageRef(where.registry, where.namespace, version, arch),
       registry: where.registry,
-      username: pull ? where.username : null,
-      password: pull ? this.deps.vault!.reveal(pull) : null,
+      username: login.password ? login.username : null,
+      password: login.password,
       scheme: schemeOf(where.origin),
       ca: false,
     };

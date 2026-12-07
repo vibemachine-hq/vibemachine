@@ -25,6 +25,9 @@ export function registerPushRoutes(api: FastifyInstance, deps: RegisterDeps, pus
   registerRoute(api, routes.testNtfy, deps, async () =>
     push.ntfy ? push.ntfy.test() : { ok: false, error: 'ntfy is not available on this master' },
   );
+  registerRoute(api, routes.testDiscord, deps, async () =>
+    push.discord ? push.discord.test() : { ok: false, error: 'Discord is not available on this master' },
+  );
   registerRoute(api, routes.answerByLink, deps, ({ params }) =>
     push.links
       ? push.links.answerByToken(params.token)

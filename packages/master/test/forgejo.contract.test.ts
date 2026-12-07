@@ -14,6 +14,7 @@ import type { FetchLike } from '../src/git/fetch.js';
 import { ForgejoIntegrationAdapter } from '../src/git/forgejo-adapter.js';
 import { recording, recordingFetch, replayFetch } from './http-fixtures.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
+import { describeRegistryFacetContract } from './registry-contract.js';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures', 'integrations');
 const fixture = (scenario: string) => join(FIXTURES, `forgejo-${scenario}.json`);
@@ -60,6 +61,27 @@ describeIntegrationAdapterContract('forgejo on recorded Forgejo fixtures', {
   },
 });
 
+/** Forgejo's package registry through the adapter's registry facet (VM-834), configured like Gitea's. */
+function registrySubject(fetchFn: FetchLike, url: string, token: string, owner: string, done?: () => void) {
+  const adapter = new ForgejoIntegrationAdapter({ fetch: fetchFn });
+  return {
+    facet: adapter.facets.registry(config(url, token, owner)),
+    rejected: adapter.facets.registry(config(url, 'wrong-token-not-real', owner)),
+    fetch: fetchFn,
+    secrets: [token],
+    ...(done ? { done } : {}),
+  };
+}
+
+describeRegistryFacetContract('forgejo packages on recorded Forgejo fixtures', () => {
+  const token = REPLAY_TOKENS.ok;
+  const replay = replayFetch(fixture('registry'), {
+    secrets: { token, wrong: 'wrong-token-not-real' },
+    baseUrl: REPLAY_URL,
+  });
+  return registrySubject(replay.fetch, REPLAY_URL, token, REPLAY_OWNER, replay.done);
+});
+
 describe('forgejo adapter on recorded fixtures (VM-829)', () => {
   const adapterFor = (scenario: (typeof RECORDED)[number]) => {
     const token = REPLAY_TOKENS[scenario];
@@ -68,7 +90,7 @@ describe('forgejo adapter on recorded fixtures (VM-829)', () => {
   };
 
   it('the fixtures hold no host, address or credential', () => {
-    for (const s of RECORDED) {
+    for (const s of [...RECORDED, 'registry']) {
       const text = readFileSync(fixture(s), 'utf8');
       expect(text).toContain('{{base}}');
       expect(text).not.toMatch(/vibem-test-forgejo|authorization|set-cookie|\b172\.\d+\.\d+\.\d+/i);
@@ -137,5 +159,16 @@ if (LIVE_URL && LIVE_TOKEN && LIVE_SCOPED) {
         },
       };
     },
+  });
+
+  describeRegistryFacetContract('forgejo packages live (scripts/it-services.mjs run forgejo)', () => {
+    const rec = recordingFetch((url, init) => fetch(url, init), {
+      secrets: { token: LIVE_TOKEN, wrong: 'wrong-token-not-real' },
+      baseUrl: LIVE_URL,
+      source: `forgejo (scripts/it-services.mjs, ${process.env.VIBEM_TEST_FORGEJO_IMAGE ?? 'codeberg.org/forgejo/forgejo:9'})`,
+    });
+    return registrySubject(rec.fetch, LIVE_URL, LIVE_TOKEN, owner, () => {
+      if (recording()) rec.save(fixture('registry'));
+    });
   });
 }

@@ -13,6 +13,9 @@ import { loadEnv } from '../src/env.js';
 import { deviceLabel, VAPID_SECRET } from '../src/push/service.js';
 import type { PushTransport } from '../src/push/webpush.js';
 import { memoryDb } from './db.js';
+import { fakeDiscord, type FakeDiscord } from './fake-chat-apis.js';
+
+const DISCORD_TOKEN = 'push-test-webhook-token-not-real-0123456789'; // secret-scan: allow (fake)
 
 const browserKeys = () => {
   const e = createECDH('prime256v1');
@@ -28,11 +31,16 @@ describe('web push API and notifier (task 86)', () => {
   let sent: { url: string; headers: Record<string, string> }[];
   let status: (url: string) => number;
   let ntfySent: Record<string, unknown>[];
+  let discord: FakeDiscord;
 
   beforeEach(async () => {
     db = memoryDb();
     sent = [];
     ntfySent = [];
+    discord = fakeDiscord({
+      webhook: { id: '1300000000000000077', token: DISCORD_TOKEN, channel: '1300000000000000010' },
+      bot: { token: 'bot-not-real', channel: '1300000000000000020' },
+    });
     status = () => 201;
     const transport: PushTransport = {
       post: async (url, headers) => {
@@ -52,6 +60,7 @@ describe('web push API and notifier (task 86)', () => {
       db,
       tokens,
       pushTransport: transport,
+      discordFetch: (url, init) => discord.fetch(url, init),
       ntfyTransport: {
         publish: async (_server, body) => {
           ntfySent.push(body);
@@ -170,6 +179,48 @@ describe('web push API and notifier (task 86)', () => {
     expect((await app.inject({ method: 'POST', url: '/api/v1/notifications/answer/bad' })).json()).toMatchObject({
       ok: false,
     });
+  });
+
+  it('Discord (VM-839): routed items are posted with their options and link, test posts, the secret never leaves', async () => {
+    expect((await call('POST', '/notifications/discord/test')).body).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/Discord is not set up/),
+    });
+    const webhook = `https://discord.com/api/webhooks/1300000000000000077/${DISCORD_TOKEN}`;
+    const patch = await call('PATCH', '/config', {
+      notifications: {
+        channels: ['webpush', 'discord'],
+        discord: { secret: { value: webhook } },
+        ui_url: 'http://vibem.lan:3100',
+        routes: { inbox_blocking: ['discord'], inbox_question: ['discord'] },
+      },
+    });
+    expect(patch.status, JSON.stringify(patch.body)).toBe(200);
+    expect(JSON.stringify((await call('GET', '/config')).body)).not.toContain(DISCORD_TOKEN);
+    expect((await call('POST', '/notifications/discord/test')).body).toEqual({ ok: true, error: null });
+    expect((await call('POST', '/notifications/discord/test', undefined, controller)).status).toBe(403);
+    const item = await call('POST', '/inbox', {
+      type: 'question',
+      title: 'Pick a cache',
+      options: [
+        { key: 'a', label: 'Redis' },
+        { key: 'b', label: 'Memory' },
+      ],
+    });
+    await settle();
+    expect(discord.sent).toHaveLength(2);
+    const embed = (discord.sent[1]!.body.embeds as Record<string, unknown>[])[0]!;
+    expect(embed).toMatchObject({
+      title: expect.stringContaining('Pick a cache'),
+      url: `http://vibem.lan:3100/inbox?item=${String(item.body.id)}`,
+      description: expect.stringContaining('Options: Redis · Memory'),
+    });
+    expect(String(embed.description)).toContain('*Answer in VibeMachine (open the title).*');
+    // Off → nothing more is posted.
+    await call('PATCH', '/config', { notifications: { channels: ['webpush'] } });
+    await call('POST', '/inbox', { type: 'question', title: 'Another', options: [{ key: 'a', label: 'A' }] });
+    await settle();
+    expect(discord.sent).toHaveLength(2);
   });
 
   it('labels devices from their user agent', () => {

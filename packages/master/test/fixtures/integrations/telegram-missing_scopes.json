@@ -1,0 +1,91 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic (test/fake-chat-apis.ts); live suites check",
+  "exchanges": [
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{secret:token}}/getMe",
+        "body": "{}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":true,\"result\":{\"id\":7000001,\"is_bot\":true,\"first_name\":\"VibeMachine\",\"username\":\"vibem_contract_bot\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{secret:token}}/getChat",
+        "body": "{\"chat_id\":\"-1009999\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: chat not found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{secret:token}}/getMe",
+        "body": "{}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":true,\"result\":{\"id\":7000001,\"is_bot\":true,\"first_name\":\"VibeMachine\",\"username\":\"vibem_contract_bot\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{secret:token}}/getChat",
+        "body": "{\"chat_id\":\"-1009999\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: chat not found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{secret:token}}/getMe",
+        "body": "{}"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":true,\"result\":{\"id\":7000001,\"is_bot\":true,\"first_name\":\"VibeMachine\",\"username\":\"vibem_contract_bot\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "https://api.telegram.org/bot{{secret:token}}/getChat",
+        "body": "{\"chat_id\":\"-1009999\"}"
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"ok\":false,\"error_code\":400,\"description\":\"Bad Request: chat not found\"}"
+      }
+    }
+  ]
+}

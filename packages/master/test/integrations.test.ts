@@ -174,10 +174,16 @@ describe('integrations API (VM-817)', () => {
       needs_url: true,
       presets: [{ id: 'codeberg', label: 'Codeberg', url: 'https://codeberg.org', settings: {} }],
     });
-    expect(items.find((i) => i.provider === 'harbor')).toMatchObject({
+    expect(items.find((i) => i.provider === 'slack')).toMatchObject({
       adapter: false,
       auth_methods: [],
       needs_url: null,
+    });
+    expect(items.find((i) => i.provider === 'harbor')).toMatchObject({
+      kinds: ['registry'],
+      adapter: true,
+      auth_methods: ['basic', 'token'],
+      needs_url: true,
     });
     expect(items.map((i) => i.provider)).toEqual([...items.map((i) => i.provider)].sort());
   });
@@ -196,11 +202,15 @@ describe('integrations API (VM-817)', () => {
     expect((await bad({ name: 'a/b' })).code).toBe('validation_failed');
     expect((await bad({ url: 'https://user:pw@hub.example.com' })).code).toBe('validation_failed');
     // A spec provider without an adapter here can be recorded (migration, later milestones).
-    const ntfy = await api('POST', '/integrations', { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.sh' });
-    expect(ntfy.statusCode, ntfy.body).toBe(201);
-    expect(ntfy.json()).toMatchObject({ kinds: ['notify'], adapter: false });
-    const t = (await api('POST', '/integrations/ntfy/test')).json();
-    expect(t).toMatchObject({ ok: false, error: expect.stringMatching(/no adapter for provider ntfy/) });
+    const chat = await api('POST', '/integrations', {
+      name: 'chat',
+      provider: 'slack',
+      url: 'https://slack.example.com',
+    });
+    expect(chat.statusCode, chat.body).toBe(201);
+    expect(chat.json()).toMatchObject({ kinds: ['notify'], adapter: false });
+    const t = (await api('POST', '/integrations/chat/test')).json();
+    expect(t).toMatchObject({ ok: false, error: expect.stringMatching(/no adapter for provider slack/) });
   });
 
   it('Test connection reports capabilities and missing scopes, stores them and never returns the credential', async () => {

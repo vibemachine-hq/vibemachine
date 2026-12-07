@@ -51,15 +51,44 @@ describe('git adapters in the master registry (VM-828)', () => {
     giteaTokenSecret: 'GITEA_TOKEN',
   };
 
-  it('registers gitea, forgejo, github, gitlab and bitbucket always and vibemachine with the built-in server, whose facet is the registered provider', () => {
+  it('registers gitea, forgejo, github, gitlab and bitbucket, oci (VM-834) and harbor (VM-835), ghcr and dockerhub (VM-836), ntfy, telegram and webpush (VM-838), discord (VM-839) always and vibemachine with the built-in server, whose facet is the registered provider', () => {
     const none = registerMasterBuiltins({ env: { ...env, giteaUrl: undefined }, vault: undefined, processEnv: {} });
-    expect(none.names('adapter').sort()).toEqual(['bitbucket', 'forgejo', 'gitea', 'github', 'gitlab']);
+    expect(none.names('adapter').sort()).toEqual([
+      'bitbucket',
+      'discord',
+      'dockerhub',
+      'forgejo',
+      'ghcr',
+      'gitea',
+      'github',
+      'gitlab',
+      'harbor',
+      'ntfy',
+      'oci',
+      'telegram',
+      'webpush',
+    ]);
     const reg = registerMasterBuiltins({
       env: { ...env, dataDir: tempDir(), gitBaseUrl: 'http://127.0.0.1:3100' },
       vault: undefined,
       processEnv: {},
     });
-    expect(reg.names('adapter').sort()).toEqual(['bitbucket', 'forgejo', 'gitea', 'github', 'gitlab', 'vibemachine']);
+    expect(reg.names('adapter').sort()).toEqual([
+      'bitbucket',
+      'discord',
+      'dockerhub',
+      'forgejo',
+      'ghcr',
+      'gitea',
+      'github',
+      'gitlab',
+      'harbor',
+      'ntfy',
+      'oci',
+      'telegram',
+      'vibemachine',
+      'webpush',
+    ]);
     const facet = reg.require('adapter', 'vibemachine').facets?.git;
     expect(facet?.(vaultBackedConfig({ ...cfgBase, vault: undefined }))).toBe(reg.require('git', 'builtin'));
     // A provider registered in place of the built-in one later is what the adapter uses.

@@ -379,6 +379,21 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
         source: 'migrated',
       });
     }
+    if (usedChannels.has('discord') || n.discord.secret) {
+      derived.push({
+        table: 'config',
+        key: 'notifications.discord',
+        name: 'discord',
+        provider: 'discord',
+        kinds: ['notify'],
+        url: null,
+        auth: n.discord.secret ? auth('token', n.discord.secret) : auth('none'),
+        settings: n.discord.channel_id ? { channel_id: n.discord.channel_id } : {},
+        allowed_projects: [],
+        enabled: true,
+        source: 'migrated',
+      });
+    }
   }
 
   for (const a of repos.accounts.list()) {

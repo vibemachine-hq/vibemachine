@@ -16,7 +16,10 @@ import type {
   IntegrationHealthOutcome,
   IntegrationKind,
   IntegrationTestOutcome,
+  RegistryFacet,
 } from '@vibem/shared';
+import { httpRegistryCatalog, type RegistryCatalog } from '../registry/catalog.js';
+import { giteaRegistryFacet } from '../registry/facet.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
 import { GiteaProvider, type GiteaProviderOptions } from './gitea.js';
 import type { GitProvider } from './provider.js';
@@ -57,9 +60,14 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
         // Read on every call: a config whose secret is a getter (the platform's vault-backed one) sees rotations.
         token: () => cfg.auth.secret ?? undefined,
       }),
+    // Its package registry (VM-834): images under the owner at `<url>/v2/`, the token (or `extra.registry`) as login.
+    registry: (cfg: IntegrationConfig): RegistryFacet => giteaRegistryFacet(cfg, this.registryCatalog),
   };
+  private readonly registryCatalog: RegistryCatalog;
 
-  constructor(protected readonly opts: GiteaAdapterOptions = {}) {}
+  constructor(protected readonly opts: GiteaAdapterOptions = {}) {
+    this.registryCatalog = httpRegistryCatalog(opts.fetch ? { fetch: opts.fetch } : {});
+  }
 
   /** The Gitea provider for a connection (the platform's env and added Gitea instances, task 411). */
   connect(conn: GiteaConnection): GitProvider {

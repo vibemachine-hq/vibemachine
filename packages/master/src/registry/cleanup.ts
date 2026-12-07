@@ -17,6 +17,7 @@ import {
   type Project,
   type RegistryCleanupRequest,
   type RegistryCleanupResult,
+  type RegistryFacet,
   type RegistryImageVersion,
   type RegistryUsage,
 } from '@vibem/shared';
@@ -24,7 +25,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/index.js';
 import type { SecretVault } from '../secrets/index.js';
-import { CatalogError, type CatalogTarget, type RegistryCatalog } from './catalog.js';
+import { CatalogError } from './catalog.js';
 import type { RegistryService } from './service.js';
 
 export const REGISTRY_CLEANUP_JOB = 'registry.cleanup';
@@ -44,15 +45,17 @@ export interface RegistryCleanupParams {
 interface ProjectImages {
   project: Project;
   registry: string;
-  target: CatalogTarget;
+  /** The registry integration's facet the images were listed through (VM-834). */
+  facet: RegistryFacet;
   images: { repository: string; versions: RegistryImageVersion[] }[];
 }
 
 export interface RegistryCleanupDeps {
   repos: Pick<Repositories, 'projects' | 'jobs'>;
-  registry: Pick<RegistryService, 'locate'>;
-  vault?: Pick<SecretVault, 'get' | 'reveal'>;
-  catalog: RegistryCatalog;
+  /** The effective setting (`locate`) and its registry facet (`facet`, VM-834): catalog reads and deletes. */
+  registry: Pick<RegistryService, 'locate' | 'facet'>;
+  /** Groups projects by the credential their setting names (a secret missing from the vault = anonymous). */
+  vault?: Pick<SecretVault, 'get'>;
   now?: () => number;
   /**
    * The built-in registry's storage (task VM-292): its disk usage goes into `GET /registry/usage`, and after a cleanup
@@ -142,7 +145,7 @@ export class RegistryCleanup {
    */
   async inventory(only?: Project, onError?: (msg: string) => void): Promise<ProjectImages[]> {
     const projects = only ? [only] : this.deps.repos.projects.list({}).filter((p) => !p.deleted_at);
-    const groups = new Map<string, { target: CatalogTarget; registry: string; ns: string; projects: Project[] }>();
+    const groups = new Map<string, { facet: RegistryFacet; registry: string; ns: string; projects: Project[] }>();
     for (const project of projects) {
       let where: ReturnType<RegistryService['locate']>;
       try {
@@ -152,16 +155,17 @@ export class RegistryCleanup {
       }
       const secret = where.secret && this.deps.vault?.get(where.secret) ? where.secret : null;
       const key = `${where.origin} ${where.namespace} ${where.username} ${secret ?? ''}`;
-      const g = groups.get(key) ?? {
-        registry: where.registry,
-        ns: where.namespace.toLowerCase(),
-        target: {
-          origin: where.origin,
-          username: secret ? where.username : null,
-          password: secret ? this.deps.vault!.reveal(secret) : null,
-        },
-        projects: [],
-      };
+      let g = groups.get(key);
+      if (!g) {
+        let facet: RegistryFacet;
+        try {
+          facet = this.deps.registry.facet(project);
+        } catch (err) {
+          onError?.(`${where.registry}: ${(err as Error).message}`);
+          continue;
+        }
+        g = { registry: where.registry, ns: where.namespace.toLowerCase(), facet, projects: [] };
+      }
       g.projects.push(project);
       groups.set(key, g);
     }
@@ -169,7 +173,7 @@ export class RegistryCleanup {
     for (const g of groups.values()) {
       let repos: string[];
       try {
-        repos = await this.deps.catalog.repositories(g.target, `${g.ns}/`);
+        repos = await g.facet.repositories(`${g.ns}/`);
       } catch (err) {
         onError?.(`${g.registry}: ${(err as Error).message}`);
         continue;
@@ -187,23 +191,23 @@ export class RegistryCleanup {
         const images: ProjectImages['images'] = [];
         try {
           for (const repository of (owned.get(project.id) ?? []).sort()) {
-            images.push({ repository, versions: await this.versions(g.target, repository) });
+            images.push({ repository, versions: await this.versions(g.facet, repository) });
           }
         } catch (err) {
           onError?.(`${project.slug}: ${(err as Error).message}`);
           continue;
         }
-        out.push({ project, registry: g.registry, target: g.target, images });
+        out.push({ project, registry: g.registry, facet: g.facet, images });
       }
     }
     return out;
   }
 
   /** A repository's tags grouped into versions by digest, newest first. */
-  private async versions(target: CatalogTarget, repository: string): Promise<RegistryImageVersion[]> {
+  private async versions(facet: RegistryFacet, repository: string): Promise<RegistryImageVersion[]> {
     const byDigest = new Map<string, RegistryImageVersion>();
-    for (const tag of await this.deps.catalog.tags(target, repository)) {
-      const m = await this.deps.catalog.manifest(target, repository, tag);
+    for (const tag of await facet.tags(repository)) {
+      const m = await facet.manifest(repository, tag);
       if (!m) continue;
       const v = byDigest.get(m.digest);
       if (v) v.tags.push(tag);
@@ -232,16 +236,16 @@ export class RegistryCleanup {
     } catch {
       return null;
     }
-    const secret = where.secret && this.deps.vault?.get(where.secret) ? where.secret : null;
-    const target: CatalogTarget = {
-      origin: where.origin,
-      username: secret ? where.username : null,
-      password: secret ? this.deps.vault!.reveal(secret) : null,
-    };
+    let facet: RegistryFacet;
+    try {
+      facet = this.deps.registry.facet();
+    } catch {
+      return null;
+    }
     const repository = `${where.namespace}/vibemachine`.toLowerCase();
     try {
-      const plan = nodeImagePlan(await this.versions(target, repository), commit);
-      return { ...plan, target };
+      const plan = nodeImagePlan(await this.versions(facet, repository), commit);
+      return { ...plan, facet };
     } catch (err) {
       onError(`${repository}: ${(err as Error).message}`);
       return null;
@@ -409,7 +413,7 @@ export class RegistryCleanup {
         freed_bytes: 0,
         unsupported: false,
       };
-      const plan = inv.flatMap((x) => beyondPolicy(x.images, p.keep).map((v) => ({ v, target: x.target })));
+      const plan = inv.flatMap((x) => beyondPolicy(x.images, p.keep).map((v) => ({ v, facet: x.facet })));
       const kept = inv.reduce((s, x) => s + x.images.reduce((n, i) => n + Math.min(i.versions.length, p.keep), 0), 0);
       ctx.log(`${plan.length} version(s) beyond ${p.keep} per image; ${kept} kept${p.dry_run ? ' (dry run)' : ''}`);
       // The node image (VM-533): the master's commit and the previous build per architecture stay.
@@ -420,11 +424,11 @@ export class RegistryCleanup {
             `node image: ${nodes.remove.length} older build(s) to delete; ${nodes.keep.length} kept (the master's ` +
               'commit, the previous build per architecture and what the moving aliases name)',
           );
-          plan.push(...nodes.remove.map((v) => ({ v, target: nodes.target })));
+          plan.push(...nodes.remove.map((v) => ({ v, facet: nodes.facet })));
         }
       }
       let done = 0;
-      for (const { v, target } of plan) {
+      for (const { v, facet } of plan) {
         ctx.signal.throwIfAborted();
         const what = `${v.repository}@${v.digest.slice(0, 19)} (${v.tags.join(', ')})`;
         if (p.dry_run) {
@@ -432,7 +436,7 @@ export class RegistryCleanup {
           result.deleted.push(v);
         } else {
           try {
-            await this.deps.catalog.remove(target, v.repository, v.digest);
+            await facet.remove(v.repository, v.digest);
             ctx.log(`deleted ${what}`);
             result.deleted.push(v);
             result.freed_bytes += v.size_bytes ?? 0;

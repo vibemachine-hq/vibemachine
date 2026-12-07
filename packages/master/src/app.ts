@@ -59,7 +59,9 @@ import { NodeImageStatus } from './registry/node-images.js';
 import { NodeImagePrebuild, PREBUILD_FIRST_DELAY_MS, PREBUILD_INTERVAL_MS } from './registry/node-image-prebuild.js';
 import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
-import { inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
+import { BUILTIN_REGISTRY_ORIGIN, inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
+import type { BuiltinRegistryDeps } from './registry/facet.js';
+import type { WebpushDeps } from './integrations/notify-webpush.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
 import { NodeImageBootstrapper } from './registry/build-script.js';
@@ -246,6 +248,9 @@ import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
 import { TelegramChannel, type TelegramApi } from './push/telegram.js';
 import { AnswerLinks } from './push/answer-links.js';
+import { DiscordChannel } from './push/discord.js';
+import { DiscordIntegrationAdapter } from './integrations/notify-discord.js';
+import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
@@ -502,6 +507,8 @@ export interface AppDeps {
   telegramApi?: TelegramApi;
   /** ntfy publishing (task 289); fetch by default, a fake in tests. */
   ntfyTransport?: NtfyTransport;
+  /** The Discord channel's HTTP (task VM-839); fetch by default, a fake Discord in tests. */
+  discordFetch?: FetchLike;
   /**
    * The internal TLS of the node channel (task 260): the server also speaks TLS on its port with the CA's certificate
    * (`polyglot.ts`), serves the CA at `GET /nodes/ca` and puts its fingerprint on join tokens.
@@ -597,6 +604,7 @@ export async function buildApp({
   pipelineSsh,
   telegramApi,
   ntfyTransport,
+  discordFetch,
   nodeTls,
   redactor = vault?.redactor ?? new Redactor(),
   dbMaintenanceDir,
@@ -820,7 +828,17 @@ export async function buildApp({
       },
     );
   }
-  const registry = registerMasterBuiltins({ env, vault: secretVault, ...(extensions ? { registry: extensions } : {}) });
+  // The built-in registry's facet deps (VM-834), set below once the master serves its registry.
+  let builtinRegistryFacet: BuiltinRegistryDeps | undefined;
+  // The push service behind the webpush integration adapter (VM-838), set once it exists.
+  let webpushDeps: WebpushDeps | undefined;
+  const registry = registerMasterBuiltins({
+    env,
+    vault: secretVault,
+    ...(extensions ? { registry: extensions } : {}),
+    builtinRegistry: () => builtinRegistryFacet,
+    webpush: () => webpushDeps,
+  });
   if (git) registry.register('git', git, { replace: true });
   // Git providers (decision 59, task 411): several at once, one default for new projects, each project keeps its own.
   // An explicit `git` (tests, embedders) is the only provider.
@@ -1088,6 +1106,15 @@ export async function buildApp({
     () =>
       `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'delete'], catalog: true, ttlMs: 300_000 })}`,
   );
+  if (builtinRegistry) {
+    const reg = builtinRegistry;
+    builtinRegistryFacet = {
+      tokens: reg.tokens,
+      host: () => builtinRegistryHost(env, process.env),
+      catalog: httpRegistryCatalog({ fetch: registryFetch }),
+      origin: BUILTIN_REGISTRY_ORIGIN,
+    };
+  }
   // Multi-arch manifests of node and run images (VM-456): the master writes them itself, so its token may push.
   const registryPushFetch = inProcessFetch(
     () => (builtinRegistry ? app : undefined),
@@ -4143,6 +4170,8 @@ export async function buildApp({
           repos: db.repos,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(telegramApi ? { api: telegramApi } : {}),
+          // Sends through the telegram integration adapter's notify facet (VM-838).
+          ...(registry.get('adapter', 'telegram') ? { adapter: registry.get('adapter', 'telegram')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
         });
         push.telegram = telegram;
@@ -4162,8 +4191,33 @@ export async function buildApp({
           links,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(ntfyTransport ? { transport: ntfyTransport } : {}),
+          // Publishes through the ntfy integration adapter's notify facet (VM-838).
+          ...(registry.get('adapter', 'ntfy') ? { adapter: registry.get('adapter', 'ntfy')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
         });
+        // Discord (task VM-839): posts through the discord integration adapter's notify facet.
+        push.discord = new DiscordChannel({
+          repos: db.repos,
+          ...(secretVault ? { vault: secretVault } : {}),
+          ...(discordFetch
+            ? { adapter: new DiscordIntegrationAdapter({ fetch: discordFetch }) }
+            : registry.get('adapter', 'discord')
+              ? { adapter: registry.get('adapter', 'discord')! }
+              : {}),
+        });
+        // The webpush integration adapter's notify facet sends through this push service (VM-838).
+        webpushDeps = {
+          sendAll: (payload) => push.send(db.repos.pushSubscriptions.list(), payload),
+          subscriptions: () => db.repos.pushSubscriptions.list().length,
+          vapid: () => {
+            try {
+              push.vapid();
+              return { ok: true };
+            } catch (err) {
+              return { ok: false, error: (err as Error).message };
+            }
+          },
+        };
         registerPushRoutes(api, { repos: db.repos }, push);
         if (nodeService) {
           // Master-down watchdog (task VM-144): nodes keep the push channels and alert on their own; their queued
@@ -4341,8 +4395,17 @@ export async function buildApp({
           allowInsecure: env.nodeSecretsInsecure === true,
           now,
           ...(builtinRegistry
-            ? { builtin: { tokens: builtinRegistry.tokens, host: () => builtinRegistryHost(env, process.env) } }
+            ? {
+                builtin: {
+                  tokens: builtinRegistry.tokens,
+                  host: () => builtinRegistryHost(env, process.env),
+                  catalog: httpRegistryCatalog({ fetch: registryFetch }),
+                },
+              }
             : {}),
+          // Every registry operation goes through the registry integration adapters (VM-834).
+          adapters: registry,
+          ...(registryCatalog ? { catalog: registryCatalog } : {}),
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
@@ -4365,7 +4428,6 @@ export async function buildApp({
           repos: db.repos,
           registry: registryService,
           ...(secretVault ? { vault: secretVault } : {}),
-          catalog: registryCatalog ?? httpRegistryCatalog({ fetch: registryFetch }),
           now,
           ...(builtinRegistry ? { builtinStore: builtinRegistry.store } : {}),
           // The node image of the master's commit and the previous build per arch are kept (VM-533).

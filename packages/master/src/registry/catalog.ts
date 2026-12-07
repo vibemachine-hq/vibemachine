@@ -57,7 +57,7 @@ type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } = {}): RegistryCatalog {
   const doFetch: Fetch = opts.fetch ?? ((url, init) => fetch(url, init));
   const timeoutMs = opts.timeoutMs ?? 15_000;
-  /** Bearer tokens per origin and scope (one cleanup asks many times). */
+  /** Auth headers per origin, scope and credential (one cleanup asks many times). */
   const tokens = new Map<string, string>();
 
   const send = async (url: string, init: RequestInit): Promise<Response> => {
@@ -77,7 +77,12 @@ export function httpRegistryCatalog(opts: { fetch?: Fetch; timeoutMs?: number } 
     headers: Record<string, string> = {},
   ): Promise<Response> => {
     const url = `${t.origin}${path}`;
-    const key = `${t.origin} ${scope}`;
+    // Per credential too (VM-834): integrations on one registry with different logins never share an auth header.
+    const who = createHash('sha256')
+      .update(`${t.username ?? ''}\0${t.password ?? ''}`)
+      .digest('hex')
+      .slice(0, 16);
+    const key = `${t.origin} ${scope} ${who}`;
     const cached = tokens.get(key);
     let res = await send(url, { method, headers: { ...headers, ...(cached ? { authorization: cached } : {}) } });
     if (res.status !== 401) return res;

@@ -1,0 +1,597 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "forgejo (scripts/it-services.mjs, codeberg.org/forgejo/forgejo:9)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "HEAD",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/",
+        "body": null
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "/v2/vibem-it/vibem-contract-run/blobs/uploads/ksc94kya7xiy538jpcurbic5j"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/ksc94kya7xiy538jpcurbic5j?digest=sha256%3A6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+        "body": "eyJhcmNoaXRlY3R1cmUiOiJhbWQ2NCIsIm9zIjoibGludXgiLCJjcmVhdGVkIjoiMjAyNi0xMi0wN1QwMDowMDowMFoiLCJjb25maWciOnt9LCJyb290ZnMiOnsidHlwZSI6ImxheWVycyIsImRpZmZfaWRzIjpbXX19"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/ksc94kya7xiy538jpcurbic5j?digest=sha256%3A6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+        "body": "eyJhcmNoaXRlY3R1cmUiOiJhbWQ2NCIsIm9zIjoibGludXgiLCJjcmVhdGVkIjoiMjAyNi0xMi0wN1QwMDowMDowMFoiLCJjb25maWciOnt9LCJyb290ZnMiOnsidHlwZSI6ImxheWVycyIsImRpZmZfaWRzIjpbXX19"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "docker-content-digest": "sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "/v2/vibem-it/vibem-contract-run/blobs/sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/sha256:1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "HEAD",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/sha256:1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/",
+        "body": null
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "/v2/vibem-it/vibem-contract-run/blobs/uploads/giw5xg5z39hn0djbnbziozmgc"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/giw5xg5z39hn0djbnbziozmgc?digest=sha256%3A1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9",
+        "body": "dmliZW0gcmVnaXN0cnkgY29udHJhY3QgbGF5ZXIK"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/uploads/giw5xg5z39hn0djbnbziozmgc?digest=sha256%3A1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9",
+        "body": "dmliZW0gcmVnaXN0cnkgY29udHJhY3QgbGF5ZXIK"
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "docker-content-digest": "sha256:1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9",
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "/v2/vibem-it/vibem-contract-run/blobs/sha256:1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/c1",
+        "body": "eyJzY2hlbWFWZXJzaW9uIjoyLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLm1hbmlmZXN0LnYxK2pzb24iLCJjb25maWciOnsibWVkaWFUeXBlIjoiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5jb25maWcudjEranNvbiIsImRpZ2VzdCI6InNoYTI1Njo2YWVjZDBkYWEzNGE4YmQ5M2RlODM3ZjI3ODIwYmZkOTUwMWIyZTUxYzA1YzU0YjdkN2RkNjA3YTA1ZmQ4MzljIiwic2l6ZSI6MTIzfSwibGF5ZXJzIjpbeyJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwiZGlnZXN0Ijoic2hhMjU2OjFkMzZmMjMyNDgzMWMwM2Q1YzBhMzVjMTQxY2ViN2ExMzAyZjRiYjUwMWVhN2JhNTI4OTA2MWYzYmQxMDY5ZjkiLCJzaXplIjozMH1dfQ=="
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "PUT",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/c1",
+        "body": "eyJzY2hlbWFWZXJzaW9uIjoyLCJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLm1hbmlmZXN0LnYxK2pzb24iLCJjb25maWciOnsibWVkaWFUeXBlIjoiYXBwbGljYXRpb24vdm5kLm9jaS5pbWFnZS5jb25maWcudjEranNvbiIsImRpZ2VzdCI6InNoYTI1Njo2YWVjZDBkYWEzNGE4YmQ5M2RlODM3ZjI3ODIwYmZkOTUwMWIyZTUxYzA1YzU0YjdkN2RkNjA3YTA1ZmQ4MzljIiwic2l6ZSI6MTIzfSwibGF5ZXJzIjpbeyJtZWRpYVR5cGUiOiJhcHBsaWNhdGlvbi92bmQub2NpLmltYWdlLmxheWVyLnYxLnRhcitnemlwIiwiZGlnZXN0Ijoic2hhMjU2OjFkMzZmMjMyNDgzMWMwM2Q1YzBhMzVjMTQxY2ViN2ExMzAyZjRiYjUwMWVhN2JhNTI4OTA2MWYzYmQxMDY5ZjkiLCJzaXplIjozMH1dfQ=="
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "docker-content-digest": "sha256:90817e5772b99587e93201ee59e8cb676776809892cb73f889896e34f8285c47",
+          "docker-distribution-api-version": "registry/2.0",
+          "location": "/v2/vibem-it/vibem-contract-run/manifests/c1"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/_catalog?n=1000",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/_catalog?n=1000",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": "{\"repositories\":[\"vibem-it/vibem-contract-run\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/tags/list",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/tags/list",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "link": "</v2/vibem-it/vibem-contract-run/tags/list?last=c1>; rel=\"next\""
+        },
+        "body": "{\"name\":\"vibem-it/vibem-contract-run\",\"tags\":[\"c1\"]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/c1",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/vnd.oci.image.manifest.v1+json",
+          "docker-content-digest": "sha256:90817e5772b99587e93201ee59e8cb676776809892cb73f889896e34f8285c47",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": "{\"schemaVersion\":2,\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"config\":{\"mediaType\":\"application/vnd.oci.image.config.v1+json\",\"digest\":\"sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c\",\"size\":123},\"layers\":[{\"mediaType\":\"application/vnd.oci.image.layer.v1.tar+gzip\",\"digest\":\"sha256:1d36f2324831c03d5c0a35c141ceb7a1302f4bb501ea7ba5289061f3bd1069f9\",\"size\":30}]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/blobs/sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/vnd.oci.image.config.v1+json",
+          "docker-content-digest": "sha256:6aecd0daa34a8bd93de837f27820bfd9501b2e51c05c54b7d7dd607a05fd839c",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": "{\"architecture\":\"amd64\",\"os\":\"linux\",\"created\":\"2026-12-07T00:00:00Z\",\"config\":{},\"rootfs\":{\"type\":\"layers\",\"diff_ids\":[]}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/never-pushed",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": "{\"errors\":[{\"code\":\"MANIFEST_UNKNOWN\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-never/tags/list",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-never/tags/list",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": "{\"errors\":[{\"code\":\"NAME_UNKNOWN\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/sha256:90817e5772b99587e93201ee59e8cb676776809892cb73f889896e34f8285c47",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json;charset=utf-8"
+        },
+        "body": "{\"token\":\"[REDACTED]\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "DELETE",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/sha256:90817e5772b99587e93201ee59e8cb676776809892cb73f889896e34f8285c47",
+        "body": null
+      },
+      "response": {
+        "status": 202,
+        "headers": {
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": ""
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/vibem-it/vibem-contract-run/manifests/c1",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0"
+        },
+        "body": "{\"errors\":[{\"code\":\"MANIFEST_UNKNOWN\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/_catalog?n=1000",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json",
+          "docker-distribution-api-version": "registry/2.0",
+          "www-authenticate": "Bearer realm=\"{{base}}/v2/token\",service=\"container_registry\",scope=\"*\""
+        },
+        "body": "{\"errors\":[{\"code\":\"UNAUTHORIZED\",\"message\":\"\"}]}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v2/token?service=container_registry&scope=*",
+        "body": null
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8"
+        },
+        "body": "authGroup.Verify\n"
+      }
+    }
+  ]
+}

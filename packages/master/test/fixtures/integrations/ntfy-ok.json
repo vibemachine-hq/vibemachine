@@ -1,0 +1,175 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "ntfy (scripts/it-services.mjs, binwiederhier/ntfy:v2.11.0)",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v1/health",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"healthy\":true}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v1/account",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"username\":\"vibem-writer\",\"role\":\"user\",\"sync_topic\":\"st_7lGJP4vk8rZY3\",\"tokens\":[{\"token\":\"{{secret:token}}\",\"last_access\":1796657993}],\"limits\":{\"basis\":\"ip\",\"messages\":17280,\"messages_expiry_duration\":43200,\"emails\":24,\"calls\":0,\"reservations\":0,\"attachment_total_size\":104857600,\"attachment_file_size\":15728640,\"attachment_expiry_duration\":10800,\"attachment_bandwidth\":524288000},\"stats\":{\"messages\":0,\"messages_remaining\":17280,\"emails\":0,\"emails_remaining\":24,\"calls\":0,\"calls_remaining\":0,\"reservations\":0,\"reservations_remaining\":0,\"attachment_total_size\":0,\"attachment_total_size_remaining\":104857600}}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/vibem-contract/auth",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"success\":true}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/vibem-contract",
+        "body": null
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"code\":40007,\"http\":400,\"error\":\"invalid priority parameter\",\"link\":\"https://ntfy.sh/docs/publish/#message-priority\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v1/health",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"healthy\":true}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v1/account",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"username\":\"vibem-writer\",\"role\":\"user\",\"sync_topic\":\"st_7lGJP4vk8rZY3\",\"tokens\":[{\"token\":\"{{secret:token}}\",\"last_access\":1796657993}],\"limits\":{\"basis\":\"ip\",\"messages\":17280,\"messages_expiry_duration\":43200,\"emails\":24,\"calls\":0,\"reservations\":0,\"attachment_total_size\":104857600,\"attachment_file_size\":15728640,\"attachment_expiry_duration\":10800,\"attachment_bandwidth\":524288000},\"stats\":{\"messages\":0,\"messages_remaining\":17280,\"emails\":0,\"emails_remaining\":24,\"calls\":0,\"calls_remaining\":0,\"reservations\":0,\"reservations_remaining\":0,\"attachment_total_size\":0,\"attachment_total_size_remaining\":104857600}}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/vibem-contract/auth",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"success\":true}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/vibem-contract",
+        "body": null
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"code\":40007,\"http\":400,\"error\":\"invalid priority parameter\",\"link\":\"https://ntfy.sh/docs/publish/#message-priority\"}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v1/health",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"healthy\":true}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/v1/account",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"username\":\"vibem-writer\",\"role\":\"user\",\"sync_topic\":\"st_7lGJP4vk8rZY3\",\"tokens\":[{\"token\":\"{{secret:token}}\",\"last_access\":1796657993}],\"limits\":{\"basis\":\"ip\",\"messages\":17280,\"messages_expiry_duration\":43200,\"emails\":24,\"calls\":0,\"reservations\":0,\"attachment_total_size\":104857600,\"attachment_file_size\":15728640,\"attachment_expiry_duration\":10800,\"attachment_bandwidth\":524288000},\"stats\":{\"messages\":0,\"messages_remaining\":17280,\"emails\":0,\"emails_remaining\":24,\"calls\":0,\"calls_remaining\":0,\"reservations\":0,\"reservations_remaining\":0,\"attachment_total_size\":0,\"attachment_total_size_remaining\":104857600}}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/vibem-contract/auth",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"success\":true}\n"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/vibem-contract",
+        "body": null
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": "{\"code\":40007,\"http\":400,\"error\":\"invalid priority parameter\",\"link\":\"https://ntfy.sh/docs/publish/#message-priority\"}\n"
+      }
+    }
+  ]
+}

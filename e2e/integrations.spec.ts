@@ -125,8 +125,14 @@ test('old URLs land on the Integrations tabs; Settings keeps notification routin
   // Notifications: channels here, routing in Settings with a link back.
   await page.goto(`${base()}/integrations/notifications`);
   await expect(page.getByLabel('Bot token value')).toBeVisible();
+  // Discord (VM-839): a webhook URL or a bot token with a channel id.
+  await expect(page.getByLabel('Webhook URL or bot token (Discord) value')).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Discord channel id' })).toBeVisible();
   await shot(page, info, 'integrations-notifications');
   await page.goto(`${base()}/settings?section=notifications`);
+  await expect(
+    page.getByRole('table', { name: 'Notification routing' }).getByRole('columnheader', { name: 'Discord' }),
+  ).toBeVisible();
   await expect(page.getByLabel('Bot token value')).toHaveCount(0);
   await page.getByRole('link', { name: 'Integrations › Notifications' }).click();
   await expect(page).toHaveURL(/\/integrations\/notifications$/);
