@@ -99,7 +99,9 @@ export const chatRequestCommands: Command[] = [
       'diff = {title, target: config|prompt|lane|pipeline|other, subject, format?: text|yaml|json|markdown, before, ' +
       'after, what?, risk?, apply?: {method, path, body}} → {decision: approved|applied|failed|rejected}: with apply ' +
       "the owner's Apply makes that owner-only call, without it make the change yourself after approved and report " +
-      'it with vibem chat result <id> change applied|failed; the answer ' +
+      'it with vibem chat result <id> change applied|failed; kind progress = {ref: {type: job|run, id}, title?, ' +
+      'what?} (or vibem chat progress) for a live card of a job or run you started, answered by the master when it ' +
+      'ends; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
@@ -125,6 +127,41 @@ export const chatRequestCommands: Command[] = [
       const req = await ctx.call('createChatRequest', { params: { id: runOf(ctx) }, body });
       if (ctx.flag('wait')) return waitForAnswer(ctx, req);
       ctx.print(req, () => [`${req.id} pending — the answer arrives as a message in this session`]);
+    },
+  },
+  {
+    path: ['chat', 'progress'],
+    summary:
+      'show a job or run you started (a package sync, a node update, a manual run) as a live card in your chat: ' +
+      'status, progress, the last log lines, Stop/Retry/Open for the owner; when it ends you get a message ' +
+      '"[chat request <id> finished] <title> → <outcome>" with the outcome as JSON (a Retry by the owner follows the ' +
+      'retried job or the new run and sends the next outcome)',
+    args: [
+      { name: 'type', required: true },
+      { name: 'id', required: true },
+    ],
+    options: {
+      run: runOpt,
+      title: { type: 'string', value: '<text>', description: 'one line (default: Job <kind> / Run <mode>)' },
+      note: { type: 'string', short: 'm', value: '<text>', description: 'what it is for (markdown)' },
+    },
+    async run(ctx) {
+      const type = ctx.arg('type') as string;
+      if (type !== 'job' && type !== 'run') throw new UsageError('type: job or run', ctx.command);
+      const title = ctx.str('title');
+      const note = ctx.str('note');
+      const req = await ctx.call('createChatRequest', {
+        params: { id: runOf(ctx) },
+        body: {
+          kind: 'progress',
+          spec: {
+            ref: { type, id: ctx.arg('id') as string },
+            ...(title ? { title } : {}),
+            ...(note ? { what: note } : {}),
+          },
+        },
+      });
+      ctx.print(req, () => [`${req.id} ${req.state} — the outcome arrives as a message in this session when it ends`]);
     },
   },
   {
