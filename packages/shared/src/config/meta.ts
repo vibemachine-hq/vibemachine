@@ -2330,6 +2330,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 's',
     },
+    'integrations.secret_cache_seconds': {
+      label: 'Cache external secrets for',
+      description:
+        'Seconds a secret read from a secrets integration (HashiCorp Vault) is kept in memory. A value rotated in ' +
+        'Vault is picked up within this time; when Vault is down, uses fail with a clear error after it. 0 = read on every use.',
+      control: num(0, 3600),
+      effect: 'immediate',
+      unit: 's',
+    },
     'integrations.smoke_spend_cap_usd.gemini': {
       label: 'Gemini smoke spend cap',
       description:

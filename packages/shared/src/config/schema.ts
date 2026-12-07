@@ -1065,6 +1065,11 @@ function build() {
         .max(86_400)
         .refine((v) => v === 0 || v >= 30, 'at least 30 s (0 = never poll)'),
       /**
+       * Seconds an external secret (a ref into a `secrets` integration such as HashiCorp Vault, task VM-852) is cached
+       * after it was read; a rotated value is picked up within this time. 0 = read on every use. Owner-only.
+       */
+      secret_cache_seconds: z.number().int().min(0).max(3600),
+      /**
        * Spend caps (USD) of the paid APIs' live smoke test accounts (task VM-861, SPEC §17.44.9): a smoke run skips the
        * provider as `capped` once its test account has spent this much (the provider's own meter, else the master's
        * ledger of smoke costs this month). 0 = never call it. Owner-only.
@@ -1730,6 +1735,7 @@ export const DEFAULT_CONFIG: Config = {
   integrations: {
     health_minutes: 15,
     poll_seconds: 300,
+    secret_cache_seconds: 60,
     smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
     roles: { repo_host: null, registry: null, issue_sources: [], notify: [], ai: [], deploy: null },
   },

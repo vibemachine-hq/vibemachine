@@ -4030,3 +4030,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tokens cost, so the check skips only when the account clearly cannot hold the step. A step without a cap is skipped,
   not run uncapped: agent steps are the exception and must say what they may spend. Skipping (not failing) keeps a
   pipeline going when only a check could not run; the note says why.
+- **2026-12-07 — Vault refs: async reads, a short cache and no stale values (task VM-852).** About 50 places reveal a
+  vault secret synchronously; making them all async was out of scope. External refs therefore resolve asynchronously
+  where the master can wait (integration Test, health, ops, MCP proxy and polls call `prepare` first) and from an
+  in-memory cache everywhere else, kept fresh by a 15 s pass that reads every ref used in the last hour again at half
+  its TTL. An expired value is not served when Vault is down (a revoked or rotated secret must not live on); uses fail
+  with a clear 503 instead. The cache setting is `integrations.secret_cache_seconds` (beside the other integration
+  timers) instead of a new top-level `secrets.cache_seconds`. Refs are accepted in integration credentials only for now,
+  not on legacy-backed rows (accounts, git providers), whose records keep plain vault names until their migration; a
+  secrets integration's own credential stays local (no chains, no loops). AppRole's role id goes in `auth.username`
+  (not a secret by Vault's design), the secret id in the vault.

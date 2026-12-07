@@ -443,7 +443,15 @@ function RemoveDialog({
   );
 }
 
-const AUTH_LABEL: Record<AuthChoice, string> = { token: 'Token', basic: 'Username and password', none: 'None' };
+const AUTH_LABEL: Record<AuthChoice, string> = {
+  token: 'Token',
+  basic: 'Username and password',
+  approle: 'AppRole',
+  none: 'None',
+};
+/** Methods whose sign-in has a username field (AppRole: the role id, VM-852). */
+const WITH_USERNAME = new Set<AuthChoice>(['basic', 'approle']);
+const keptMethod = (m: string): AuthChoice => (m === 'basic' || m === 'approle' || m === 'none' ? m : 'token');
 
 function IntegrationDialog({
   tab,
@@ -468,7 +476,7 @@ function IntegrationDialog({
         provider: entry.provider,
         url: entry.url ?? '',
         needsUrl: entry.url !== null,
-        auth: [entry.auth.method === 'basic' || entry.auth.method === 'none' ? entry.auth.method : 'token'],
+        auth: [keptMethod(entry.auth.method)],
         settings: settingFieldsOf({ provider: entry.provider }),
       })
     : choices[0];
@@ -477,11 +485,7 @@ function IntegrationDialog({
   const [nameTouched, setNameTouched] = useState(entry !== null);
   const [url, setUrl] = useState(entry?.url ?? initial?.url ?? '');
   const [method, setMethod] = useState<AuthChoice>(
-    entry
-      ? entry.auth.method === 'basic' || entry.auth.method === 'none'
-        ? entry.auth.method
-        : 'token'
-      : (initial?.auth[0] ?? 'token'),
+    entry ? keptMethod(entry.auth.method) : (initial?.auth[0] ?? 'token'),
   );
   const [username, setUsername] = useState(entry?.auth.username ?? '');
   const [secret, setSecret] = useState<SecretInput | null>(null);
@@ -525,7 +529,7 @@ function IntegrationDialog({
           : {
               method,
               ...(secret ? { secret } : {}),
-              ...(method === 'basic' ? { username: username.trim() || null } : {}),
+              ...(WITH_USERNAME.has(method) ? { username: username.trim() || null } : {}),
             };
       const base = withSettingFields(entry?.settings ?? choice?.presetSettings ?? {}, fields, values);
       const events = pollable ? pollSettings(base, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null) : null;
@@ -536,7 +540,9 @@ function IntegrationDialog({
           ...(sameSettings(settings, entry.settings) ? {} : { settings }),
           url: url.trim() || null,
           allowed_projects: allowed,
-          ...(secret || method !== entry.auth.method || (method === 'basic' && username !== (entry.auth.username ?? ''))
+          ...(secret ||
+          method !== entry.auth.method ||
+          (WITH_USERNAME.has(method) && username !== (entry.auth.username ?? ''))
             ? { auth: auth as IntegrationPatch['auth'] }
             : {}),
         };
@@ -660,15 +666,15 @@ function IntegrationDialog({
               </div>
             </fieldset>
           ) : null}
-          {method === 'basic' ? (
+          {WITH_USERNAME.has(method) ? (
             <label className="flex flex-col gap-1 text-[12px] text-tx2">
-              Username
+              {method === 'approle' ? 'Role ID' : 'Username'}
               <input className={field} value={username} maxLength={200} onChange={(e) => setUsername(e.target.value)} />
             </label>
           ) : null}
           {method !== 'none' ? (
             <SecretField
-              label={method === 'basic' ? 'Password' : 'Token'}
+              label={method === 'basic' ? 'Password' : method === 'approle' ? 'Secret ID' : 'Token'}
               current={entry?.auth.secret}
               value={secret}
               onChange={setSecret}

@@ -336,7 +336,12 @@ interface RepoState {
 export interface IntegrationPollerOptions {
   repos: Pick<Repositories, 'projects' | 'repos' | 'events' | 'inbox'>;
   /** Integration rows and their resolved configs (credentials read per pass, so rotations apply). */
-  integrations: { rows(): IntegrationRow[]; adapterConfig(row: IntegrationRow): IntegrationConfig };
+  integrations: {
+    rows(): IntegrationRow[];
+    adapterConfig(row: IntegrationRow): IntegrationConfig;
+    /** Reads the row's external secret refs first (VM-852). */
+    prepare?(row: IntegrationRow): Promise<void>;
+  };
   sync?: Pick<ProviderSync, 'soon'>;
   events?: EventBus;
   fetch?: FetchLike;
@@ -477,6 +482,7 @@ export class IntegrationPoller {
     const intervalMs = Math.max(intervalS, POLL_SECONDS_MIN) * 1000;
     let published = 0;
     try {
+      await this.opts.integrations.prepare?.(row);
       const cfg = this.opts.integrations.adapterConfig(row);
       const ids = projectIds ?? this.projectsOf(row);
       for (const projectId of ids) {

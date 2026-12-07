@@ -25,8 +25,8 @@ const SECRET_NAMES = new Set([
   'createPipeline .triggers[]|6.secret',
   'createPipeline .secrets[].secret',
   'createPipeline .steps[].target.http.headers{}|1.secret',
-  // Integrations (VM-817): a vault secret ref, never a value.
-  'createIntegration .auth.secret',
+  // Integrations (VM-817): `.auth.secret` is a vault secret name or an external ref (VM-852), a union the walker
+  // does not report as a string field; never a value.
   'refreshAccountLimits .account.secret',
   'finishSetupToken .secret',
 ]);

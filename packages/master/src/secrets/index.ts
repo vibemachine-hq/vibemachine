@@ -22,3 +22,4 @@ export {
   type SecretUseSource,
 } from './inline.js';
 export { secretRenamedTo } from './renamed.js';
+export { ExternalSecrets, type ExternalSecretIntegration, type ExternalSecretsDeps } from './external.js';

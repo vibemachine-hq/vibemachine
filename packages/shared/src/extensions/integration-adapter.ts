@@ -108,12 +108,35 @@ export interface RegistryFacet {
   remove(name: string, digest: string): Promise<void>;
 }
 
-/** One facet per kind, reusing the existing interfaces (tracker, deploy and secrets facets come with M18–M20). */
+/**
+ * Why a secret backend could not answer (VM-852): `unavailable` = unreachable, sealed or a 5xx (an outage: health
+ * item); `denied` = the credential was refused (revoked, expired, no policy); `not_found` = no such secret or key.
+ */
+export type SecretBackendFailure = 'unavailable' | 'denied' | 'not_found';
+
+/** A secret backend's error; the message names the backend and the ref, never a value or token. */
+export class SecretBackendError extends Error {
+  constructor(
+    readonly reason: SecretBackendFailure,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'SecretBackendError';
+  }
+}
+
+/** The `secrets` facet (VM-852): reads one key of a secret at `mount`/`path`. */
+export interface SecretBackend {
+  read(ref: { mount: string; path: string; key: string }): Promise<string>;
+}
+
+/** One facet per kind, reusing the existing interfaces (tracker and deploy facets come with M18–M19). */
 export interface IntegrationFacets {
   git?: (cfg: IntegrationConfig) => GitProvider;
   notify?: (cfg: IntegrationConfig) => NotificationChannel;
   ai?: (cfg: IntegrationConfig) => ProviderAdapter;
   registry?: (cfg: IntegrationConfig) => RegistryFacet;
+  secrets?: (cfg: IntegrationConfig) => SecretBackend;
 }
 
 /** Where an op acts: the master resolves it from the caller's project, never from a raw provider path. */

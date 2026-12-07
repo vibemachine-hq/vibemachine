@@ -217,6 +217,8 @@ describe('integrations model (VM-1037)', () => {
     expect(withFake.map((c) => c.id)).toEqual(['fake-cloud', 'fake']);
     expect(withFake[1]).toMatchObject({ needsUrl: false, auth: ['basic'] });
     expect(providerChoices('notify').find((c) => c.id === 'ntfy.sh')?.auth[0]).toBe('none');
+    // HashiCorp Vault (VM-852): token or AppRole sign-in.
+    expect(providerChoices('secrets').find((c) => c.provider === 'vault')?.auth).toEqual(['token', 'approle']);
   });
 
   it('names: suggested unique, checked like the server', () => {

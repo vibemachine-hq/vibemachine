@@ -226,6 +226,7 @@ export class IntegrationMcpProxy {
     const server = toggleOf(row).server!;
     let cfg;
     try {
+      await this.deps.integrations.prepare(row); // external secret refs (VM-852)
       cfg = this.deps.integrations.adapterConfig(row);
     } catch (err) {
       throw new HttpError(502, 'unavailable', this.deps.integrations.scrubFor(String(err), undefined), {
