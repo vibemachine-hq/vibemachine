@@ -267,6 +267,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     // approval off and runs_may_run on stay the owner's, checked by the service).
     read: all('Read and dry-run pipelines', { read: true }),
     edit: ctl('Create, change and delete pipelines'),
+    // VM-988: runs start only manual runs of pipelines with runs_may_run (the service checks the switch).
+    run: all('Start, cancel and rerun pipeline runs (runs: only pipelines with runs_may_run)'),
   },
   schedules: {
     read: ctl('Read schedules and runbooks', { read: true }),

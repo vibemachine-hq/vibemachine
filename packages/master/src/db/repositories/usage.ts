@@ -1,12 +1,14 @@
 /** SPEC §17.8 usage time series (task 157): 1-minute buckets, summed on write, grouped on read. */
 import type { Provider } from '@vibem/shared';
 import { and, eq, gte, lt, sql, type SQL } from 'drizzle-orm';
-import { usageBuckets } from '../schema.js';
+import { runUsage, usageBuckets } from '../schema.js';
 import type { RepoContext } from './context.js';
 
 export interface UsageAdd {
   /** Any time inside the minute. */
   at: string;
+  /** The run it belongs to: also added to its hour in `run_usage` (task VM-1007). */
+  run_id?: string;
   project_id: string;
   account_id?: string | null;
   provider: Provider;
@@ -44,6 +46,14 @@ const COUNTERS = [
   'cost_usd',
   'unpriced',
 ] as const;
+
+/** `2026-11-25T10:07:31.123Z` → `2026-11-25T10:00:00.000Z`. */
+export function hourOf(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) throw new Error(`invalid time: ${iso}`);
+  d.setUTCMinutes(0, 0, 0);
+  return d.toISOString();
+}
 
 /** `2026-11-25T10:07:31.123Z` → `2026-11-25T10:07:00.000Z`. */
 export function minuteOf(iso: string): string {
@@ -88,6 +98,16 @@ export function usageRepository({ db }: RepoContext) {
           set,
         })
         .run();
+      if (u.run_id) {
+        const runSet = Object.fromEntries(
+          COUNTERS.map((c) => [c, sql`${runUsage[c]} + excluded.${sql.raw(c)}`]),
+        ) as Record<(typeof COUNTERS)[number], SQL>;
+        const { minute: _m, project_id: _p, account_id: _a, provider: _v, ...counters } = row;
+        db.insert(runUsage)
+          .values({ ...counters, hour: hourOf(u.at), run_id: u.run_id })
+          .onConflictDoUpdate({ target: [runUsage.hour, runUsage.run_id, runUsage.model], set: runSet })
+          .run();
+      }
     },
 
     /** Sums per bucket (minute/hour/day) × provider × model in `[since, until)`. */

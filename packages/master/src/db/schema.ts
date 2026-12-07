@@ -38,6 +38,9 @@ import type {
   PausePointTrigger,
   DeployAction,
   PipelineRules,
+  PipelineRunStatus,
+  PipelineRunStep,
+  PipelineRunTrigger,
   PipelineStep,
   PipelineTrigger,
   DeploymentStatus,
@@ -1369,6 +1372,69 @@ export const pipelines = sqliteTable(
   (t) => [uniqueIndex('pipelines_project_name_uq').on(t.project_id, t.name)],
 );
 
+/** Runs of a pipeline (SPEC §17.45.5, task VM-988): trigger, status and steps; the work is a `pipeline_run` job. */
+export const pipelineRuns = sqliteTable(
+  'pipeline_runs',
+  {
+    id: text('id').primaryKey(),
+    version: ver(),
+    pipeline_id: text('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    pipeline_name: text('pipeline_name').notNull(),
+    pipeline_version: integer('pipeline_version').notNull(),
+    project_id: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    trigger: json<PipelineRunTrigger>('trigger').notNull(),
+    vars: json<Record<string, string>>('vars').notNull(),
+    status: text('status').$type<PipelineRunStatus>().notNull(),
+    steps: json<PipelineRunStep[]>('steps').notNull(),
+    rerun_of: text('rerun_of'),
+    from_step: text('from_step'),
+    job_id: text('job_id'),
+    error: text('error'),
+    created_by: text('created_by').notNull(),
+    created_at: text('created_at').notNull(),
+    started_at: text('started_at'),
+    ended_at: text('ended_at'),
+  },
+  (t) => [
+    index('pipeline_runs_pipeline_idx').on(t.pipeline_id, t.created_at),
+    index('pipeline_runs_status_idx').on(t.status),
+  ],
+);
+
+/**
+ * Trigger fires of pipelines (SPEC §17.45.3, task VM-989): one row per pipeline and dedupe key (`event:<seq>:<trigger>`,
+ * `schedule:<trigger>:<slot>`, `webhook:<delivery>`), so a trigger fires once per event; `outcome` says what came of it.
+ */
+export const pipelineFires = sqliteTable(
+  'pipeline_fires',
+  {
+    pipeline_id: text('pipeline_id')
+      .notNull()
+      .references(() => pipelines.id, { onDelete: 'cascade' }),
+    key: text('key').notNull(),
+    /** `run` (a run was created), `conditions` (they did not hold), `throttled` (max_per_hour). */
+    outcome: text('outcome').notNull(),
+    run_id: text('run_id'),
+    at: text('at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.pipeline_id, t.key] }), index('pipeline_fires_at_idx').on(t.pipeline_id, t.at)],
+);
+
+/** A pipeline run step's log (the redacted tail, §17.45.5): one row per step. */
+export const pipelineRunLogs = sqliteTable(
+  'pipeline_run_logs',
+  {
+    run_id: text('run_id')
+      .notNull()
+      .references(() => pipelineRuns.id, { onDelete: 'cascade' }),
+    step: text('step').notNull(),
+    text: text('text').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.run_id, t.step] })],
+);
+
 /** Deployments of an environment (task 160): status, the commit per repo, the job that ran it. */
 export const deployments = sqliteTable(
   'deployments',
@@ -1518,6 +1584,30 @@ export const usageBuckets = sqliteTable(
     primaryKey({ columns: [t.minute, t.project_id, t.account_id, t.provider, t.model] }),
     index('usage_buckets_minute_ix').on(t.minute),
   ],
+);
+
+/**
+ * Usage per run, model and hour (task VM-1007): the same records as `usage_buckets`, keyed by run, so usage can be
+ * grouped by anything a run has (mode, lane, task, milestone). Rows from before it are backfilled from the runs'
+ * totals at the hour they started.
+ */
+export const runUsage = sqliteTable(
+  'run_usage',
+  {
+    /** Start of the hour, `YYYY-MM-DDTHH:00:00.000Z`. */
+    hour: text('hour').notNull(),
+    run_id: text('run_id').notNull(),
+    model: text('model').notNull(),
+    input: integer('input').notNull().default(0),
+    output: integer('output').notNull().default(0),
+    cache_read: integer('cache_read').notNull().default(0),
+    cache_write: integer('cache_write').notNull().default(0),
+    reasoning: integer('reasoning').notNull().default(0),
+    requests: integer('requests').notNull().default(0),
+    cost_usd: real('cost_usd').notNull().default(0),
+    unpriced: integer('unpriced').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.hour, t.run_id, t.model] }), index('run_usage_hour_ix').on(t.hour)],
 );
 
 /** SPEC §17.5 (task 155): run outputs; the content lives in the `ArtifactStore` under `store_ref`. */

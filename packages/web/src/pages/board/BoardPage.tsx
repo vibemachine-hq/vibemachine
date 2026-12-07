@@ -51,6 +51,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago, plural } from '../../ui/format.js';
+import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
@@ -83,7 +84,6 @@ import {
   allLabels,
   boardColumns,
   boardKey,
-  byStatus,
   clearedFilters,
   columnOfStatus,
   columnViews,
@@ -1521,21 +1521,32 @@ function TaskList({
   const laneOf = useContext(LaneContext);
   const waits = useContext(OwnerWaits);
   const lives = useContext(LiveRuns);
+  // Sortable columns (VM-1015): default newest update first; status by its meaningful order.
+  const table = useTableSort<Task>({
+    key: { value: (t) => t.key },
+    title: { value: (t) => t.title.toLowerCase() },
+    status: { value: (t) => statusRank(t.status) },
+    prio: { value: (t) => t.priority },
+    milestone: { value: (t) => (t.milestone_id ? (msKey.get(t.milestone_id) ?? null) : null) },
+    source: { value: (t) => sourceLabel(t.source, projectName) },
+    time: { value: (t) => t.updated_at, first: 'desc' },
+  });
+  const sortProps = { sort: table.sort, onSort: table.toggle };
   return (
     <Card>
       <div
         className={`${grid} border-b border-bd py-2 pr-12 pl-4 text-[11px] font-semibold tracking-wide text-tx3 uppercase max-lg:hidden`}
       >
-        <span>Key</span>
-        <span>Title</span>
-        <span>Status</span>
-        <span>Prio</span>
-        {withMs ? <span>Milestone</span> : null}
-        <span>Source</span>
-        <span className="text-right">Updated</span>
+        <SortCell label="Key" k="key" {...sortProps} />
+        <SortCell label="Title" k="title" {...sortProps} />
+        <SortCell label="Status" k="status" {...sortProps} />
+        <SortCell label="Prio" k="prio" {...sortProps} />
+        {withMs ? <SortCell label="Milestone" k="milestone" {...sortProps} /> : null}
+        <SortCell label="Source" k="source" {...sortProps} />
+        <SortCell className="text-right" label="Updated" k="time" right {...sortProps} />
       </div>
       <ul className="divide-y divide-bd">
-        {[...tasks].sort(byStatus).map((t) => {
+        {table.sorted(tasks).map((t) => {
           const flags = taskFlags(t).filter((f) => f.label !== t.status);
           const lane = laneOf.get(t.id);
           const wait = waits.get(t.id);

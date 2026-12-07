@@ -9,7 +9,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { createContext, useMemo, useState, type FormEvent } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
@@ -245,6 +245,20 @@ export function LanesPanel({
   const [closing, setClosing] = useState<LaneView | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [open, setOpen] = useLanesPanelOpen();
+  const sectionRef = useRef<HTMLElement>(null);
+  // An expanded lane collapses on a click anywhere outside the panel (VM-1014); dialogs (open/close lane) and their
+  // overlays are not "outside".
+  useEffect(() => {
+    if (selectedKey === null) return;
+    const onDown = (e: PointerEvent) => {
+      const target = e.target;
+      if (!(target instanceof Element) || sectionRef.current?.contains(target)) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      setSelectedKey(null);
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, [selectedKey]);
   if (maxLanes <= 1 && lanes.length === 0) return null;
   const full = lanes.length >= maxLanes;
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
@@ -254,7 +268,7 @@ export function LanesPanel({
     setSelectedKey((k) => (k === key ? null : key));
   };
   return (
-    <section aria-label="Lanes" className="flex flex-col gap-2">
+    <section ref={sectionRef} aria-label="Lanes" className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <button
           type="button"
@@ -267,13 +281,16 @@ export function LanesPanel({
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           Lanes
         </button>
-        <span
-          className="inline-flex items-center gap-1.5 rounded-full border border-ac px-2.5 py-0.5 font-mono text-[12px]"
+        {/* The counter opens the Lanes tab with every lane setting (VM-1014). */}
+        <Link
+          to={`/projects/${project.slug}/lanes`}
+          title="Manage the lanes in the Lanes tab"
+          className="inline-flex items-center gap-1.5 rounded-full border border-ac px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-11"
           style={{ background: 'color-mix(in srgb, var(--ac) 10%, transparent)' }}
         >
           <b className="text-ac">{`${lanes.length} of ${maxLanes}`}</b> parallel lanes{' '}
           <span className="text-tx3">(owner-set)</span>
-        </span>
+        </Link>
         {/* Collapsed: the lanes as badges in the header line; a click opens the panel on that lane. */}
         {!open && lanes.length > 0 ? (
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="lanes-collapsed">
@@ -576,7 +593,7 @@ const input =
 const area =
   'w-full min-w-0 rounded-md border border-bd bg-s1 px-2 py-1.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3';
 
-function OpenLaneDialog({
+export function OpenLaneDialog({
   project,
   lanes,
   tasks,
@@ -744,7 +761,7 @@ function OpenLaneDialog({
   );
 }
 
-function CloseLaneDialog({ project, lane, onClose }: { project: Project; lane: LaneView; onClose: () => void }) {
+export function CloseLaneDialog({ project, lane, onClose }: { project: Project; lane: LaneView; onClose: () => void }) {
   const client = useQueryClient();
   const close = useMutation({
     mutationFn: () => api.ops.closeLane({ params: { id: project.id, lane: lane.key }, body: {} }),

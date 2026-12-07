@@ -194,7 +194,7 @@ function JobLine({ jobId, job, error }: { jobId: string | null; job: Job | null;
             ? `Backup ${job.status}${job.error ? `: ${job.error}` : '.'}`
             : 'Backing up…'}
       </span>
-      <Link to={`/jobs?job=${job.id}`} className="ml-auto text-blue hover:underline">
+      <Link to={`/activity/jobs?job=${job.id}`} className="ml-auto text-blue hover:underline">
         Open job
       </Link>
     </div>

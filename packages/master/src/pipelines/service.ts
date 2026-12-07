@@ -32,6 +32,7 @@ import type { PipelineInput } from '../db/repositories/pipelines.js';
 import { checkVersion, HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { looksSecret } from '../mcp/service.js';
+import { nextWindowStart } from './rules.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -55,6 +56,9 @@ export interface PipelineServiceDeps {
   events?: EventBus;
   /** Connected nodes with their deploy targets (the node service); absent = nodes are only checked by name. */
   nodes?: () => readonly PipelineNodeView[];
+  /** The owner's timezone and the clock, for the dry-run's window check (VM-989). */
+  timeZone?: () => string;
+  now?: () => number;
 }
 
 const forbidden = (message: string) => new HttpError(403, 'forbidden', message);
@@ -486,6 +490,23 @@ export class PipelineService {
     if (row.approval) {
       checks.push({ check: 'approval', status: 'ok', detail: 'a run first waits for the owner’s approval card' });
     }
+    if (row.rules.windows?.length) {
+      const tz = this.deps.timeZone?.() ?? 'UTC';
+      const now = (this.deps.now ?? Date.now)();
+      const next = nextWindowStart(now, row.rules.windows, tz);
+      checks.push(
+        next === now
+          ? { check: 'windows', status: 'ok', detail: `inside its windows now (${tz})` }
+          : {
+              check: 'windows',
+              status: 'warn',
+              detail:
+                row.rules.window_policy === 'skip'
+                  ? `outside its windows now (${tz}): a run would be skipped`
+                  : `outside its windows now (${tz}): a run would wait until ${next === null ? 'a window opens' : new Date(next).toISOString()}`,
+            },
+      );
+    }
     if (body.vars) {
       for (const k of Object.keys(body.vars)) {
         if (!(k in row.vars))
@@ -696,7 +717,7 @@ function globMatch(pattern: string, text: string): boolean {
 }
 
 /** One line per step: where it runs and what it does. */
-function summary(s: PipelineStep): string {
+export function summary(s: PipelineStep): string {
   const t = s.target;
   const cmd = s.run ? `: ${s.run.split('\n')[0]!.slice(0, 120)}` : '';
   if (t.node) {

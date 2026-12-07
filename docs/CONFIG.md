@@ -303,6 +303,7 @@ CPU, memory and disk per run, node placement, and how many runs and lanes go at 
 | `cluster.slice_hours` | Fair share slice (h) | `4` | at once | A project that has run back to back for this long while other projects wait yields after its current run, so one busy project cannot starve the rest. |
 | `cluster.scheduler` | Start runs automatically | `on` | at once | **Basic**. on = the scheduler starts runs by itself whenever there is work, accounts and node capacity; off = runs start only when you start them. |
 | `cluster.placement_wait_minutes` | Stuck placement alert (min) | `15` | at once | Ready work that no node takes for this long (allowed modes, resources reserved, cordoned nodes, accounts) raises a health item per mode or lane that names each node's reason and offers fixes. |
+| `pipelines.max_parallel` | Parallel pipeline runs (runs) | `2` | at once | Most pipeline runs going at once on the master, across all pipelines (one run per pipeline at a time). They have a queue of their own, so they never wait behind other master jobs. |
 
 ## Tools, packages, MCP and skills
 

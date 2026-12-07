@@ -8,13 +8,13 @@ import { follow } from './ops.js';
 
 export const DEFAULT_WAIT_S = 600;
 
-const timeout: OptionSpec = {
+export const timeout: OptionSpec = {
   type: 'string',
   value: '<s>',
   description: `give up after s seconds (default ${DEFAULT_WAIT_S}; 0 = check once)`,
 };
 
-async function wait(ctx: Context, spec: WaitSpec): Promise<number> {
+export async function wait(ctx: Context, spec: WaitSpec): Promise<number> {
   const problems = waitSpecProblems(spec);
   if (problems.length > 0) throw new UsageError(problems.join('; '), ctx.command);
   const timeoutS = ctx.int('timeout', { min: 0 }) ?? DEFAULT_WAIT_S;

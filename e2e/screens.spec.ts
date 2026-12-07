@@ -4524,7 +4524,7 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
   await expect(mirrors).toContainText('pushed a1b2c3d4e5f6');
   await expect(page.getByRole('link', { name: /scan: clean/ })).toHaveAttribute(
     'href',
-    '/jobs?job=01JOBGITHUB0000000000000001',
+    '/activity/jobs?job=01JOBGITHUB0000000000000001',
   );
   const gitlab = row('gitlab.com');
   await expect(gitlab).toContainText(/scan: 3 findings · 4 commits/);
@@ -7071,7 +7071,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
   await expect(card.getByText('A build is running on this node.')).toBeVisible();
   await expect(card.getByRole('link', { name: 'Open job' })).toHaveAttribute(
     'href',
-    '/jobs?job=01JOB00000000000000IMGBLD',
+    '/activity/jobs?job=01JOB00000000000000IMGBLD',
   );
   await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
   await expect(card.getByRole('button', { name: 'Build run image on pi5-master' })).toBeDisabled();
@@ -9468,14 +9468,14 @@ test('activity: config rows link to History with "undo"; job, node, milestone an
   // kind or links the same, so the first match is the one under test (VM-736: strict mode found 3).
   const row = (text: string) => page.getByRole('listitem').filter({ hasText: text }).first();
   const global = row('global config changed: schedule.timezone');
-  await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/history');
+  await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/activity/history');
   await expect(row('config of Shop changed').getByRole('link', { name: 'undo →' })).toHaveAttribute(
     'href',
-    '/history?entity=project&project=shop',
+    '/activity/history?entity=project&project=shop',
   );
   await expect(row('job backup succeeded').getByRole('link', { name: 'job →' })).toHaveAttribute(
     'href',
-    '/jobs?job=JOBVM381',
+    '/activity/jobs?job=JOBVM381',
   );
   await expect(row('node is unreachable (no heartbeat)').getByRole('link', { name: 'node →' })).toHaveAttribute(
     'href',
@@ -9509,6 +9509,62 @@ test('interaction: more menu (phone)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/more`);
   await check(page, w, info, 'more');
+});
+
+test('navigation: Activity, Jobs and History are one entry at the bottom opening one page with three tabs; old links open the right tab (VM-1006)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    if (phone) {
+      // Phones: the entry sits in More.
+      await page.goto(`${base()}/more`);
+      await settle(page);
+      await page.getByRole('link', { name: 'Activity · Jobs · History' }).click();
+    } else {
+      // Desktop: no separate Activity or Jobs entries; one entry below the main list, above About.
+      await expect(nav.getByRole('link', { name: 'Jobs', exact: true })).toHaveCount(0);
+      await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveCount(0);
+      const entry = nav.getByRole('link', { name: 'Activity · Jobs · History' });
+      const about = nav.getByRole('link', { name: /About/ }).first();
+      expect((await entry.boundingBox())!.y).toBeLessThan((await about.boundingBox())!.y);
+      expect((await entry.boundingBox())!.y).toBeGreaterThan(
+        (await nav.getByRole('link', { name: 'Settings', exact: true }).boundingBox())!.y,
+      );
+      await entry.click();
+    }
+    await expect(page).toHaveURL(/\/activity$/);
+    const tabs = page.getByRole('navigation', { name: 'Activity, jobs and history' });
+    await expect(tabs.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
+    await settle(page);
+    await check(page, w, info, `vm1006-activity-${theme}`);
+    await tabs.getByRole('link', { name: 'Jobs' }).click();
+    await expect(page).toHaveURL(/\/activity\/jobs$/);
+    await expect(tabs.getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+    await settle(page);
+    await check(page, w, info, `vm1006-jobs-${theme}`);
+    await tabs.getByRole('link', { name: 'History' }).click();
+    await expect(page).toHaveURL(/\/activity\/history$/);
+    await settle(page);
+    await check(page, w, info, `vm1006-history-${theme}`);
+  }
+  // Old links keep their filters and item ids.
+  const jobs = (await api<{ items: { id: string }[] }>(page, '/jobs?limit=5')).items;
+  await page.goto(`${base()}/jobs?job=${jobs[0]!.id}`);
+  await expect(page).toHaveURL(new RegExp(`/activity/jobs\\?job=${jobs[0]!.id}$`));
+  await expect(
+    page.getByRole('navigation', { name: 'Activity, jobs and history' }).getByRole('link', { name: 'Jobs' }),
+  ).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${base()}/history?entity=project&project=shop`);
+  await expect(page).toHaveURL(/\/activity\/history\?entity=project&project=shop$/);
+  await page.goto(`${base()}/activity?type=run.ended`);
+  await expect(page).toHaveURL(/\/activity\?type=run\.ended$/);
 });
 
 test('sidebar: same width and icon boxes on every page, both states, no layout shift (task 369)', async ({
@@ -15967,6 +16023,173 @@ test('board: an ordered lane lists its tasks in order, the next one marked; drag
     });
     expect(res.ok()).toBe(true);
   }
+});
+
+test('board lanes: an expanded lane collapses on an outside click; the counter opens the Lanes tab with every lane setting (VM-1014)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  type L = {
+    version: number;
+    name: string;
+    owned_paths: string[];
+    model: string | null;
+    node: string | null;
+    ordered: boolean;
+    order_policy: string;
+    wait_for_merge: boolean;
+    tasks: { key: string }[];
+  };
+  const before = await api<L>(page, '/projects/sync-music/lanes/A');
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.setItem('vm-lanes-panel', 'open'));
+  await page.reload();
+  await settle(page);
+  const panel = page.getByRole('region', { name: 'Lanes' });
+  await panel
+    .getByRole('list', { name: 'Open lanes' })
+    .getByRole('listitem')
+    .first()
+    .getByRole('button')
+    .first()
+    .click();
+  const details = panel.getByRole('article', { name: 'Lane A details' });
+  await expect(details).toBeVisible();
+  // A click inside the details keeps them; one outside the panel collapses them.
+  await details.getByRole('region', { name: 'Lane A task order' }).click({ position: { x: 5, y: 5 } });
+  await expect(details).toBeVisible();
+  // Outside: the page body (a pointer press on no control of the panel).
+  await page.locator('body').dispatchEvent('pointerdown');
+  await expect(details).toBeHidden();
+  await check(page, w, info, 'vm1014-lane-collapsed');
+
+  // The counter opens the Lanes tab.
+  await panel.getByRole('link', { name: /parallel lanes/ }).click();
+  await expect(page).toHaveURL(/\/projects\/sync-music\/lanes$/);
+  const tab = page.getByRole('region', { name: 'Lanes tab' });
+  await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
+  await expect(tab.getByRole('link', { name: 'Settings → Models' })).toBeVisible();
+  const a = tab.getByRole('article', { name: 'Lane A settings' });
+  await expect(a).toBeVisible();
+  await settle(page);
+  await check(page, w, info, 'vm1014-lanes-tab');
+  const now = async () => api<L>(page, '/projects/sync-music/lanes/A');
+  try {
+    // Name, owned paths, preferred model and node, saved together.
+    await a.getByRole('textbox', { name: 'Lane A name' }).fill(`${before.name} renamed`);
+    await a
+      .getByRole('textbox', { name: 'Lane A owned paths' })
+      .fill([...before.owned_paths, 'docs/lane-a.md'].join('\n'));
+    await a.getByRole('combobox', { name: 'Lane A preferred node' }).fill('');
+    await a.getByRole('textbox', { name: 'Lane A preferred model' }).fill('claude-haiku-5-5');
+    await a.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(async () => {
+        const l = await now();
+        return [l.name, l.owned_paths.at(-1), l.model];
+      })
+      .toEqual([`${before.name} renamed`, 'docs/lane-a.md', 'claude-haiku-5-5']);
+    await expect(a.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    // Order settings: policy and wait-for-merge, then unordered and ordered again.
+    const order = a.getByRole('region', { name: 'Lane A task order' });
+    const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
+    await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
+    await expect.poll(async () => (await now()).order_policy).toBe(policy);
+    await order.getByRole('checkbox', { name: 'wait for merge' }).setChecked(!before.wait_for_merge);
+    await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
+    await order.getByRole('button', { name: 'Unordered' }).click();
+    await expect.poll(async () => (await now()).ordered).toBe(false);
+    await order.getByRole('button', { name: 'Run in this order' }).click();
+    await expect.poll(async () => (await now()).ordered).toBe(true);
+    // Close lane… asks first; Cancel keeps it open.
+    await a.getByRole('button', { name: 'Close lane…' }).click();
+    const dialog = page.getByRole('dialog', { name: /Close lane A/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(a).toBeVisible();
+  } finally {
+    // The seeded lane back for the other tests of this worker's master.
+    const l = await now();
+    const res = await page.request.patch(`${base()}/api/v1/projects/sync-music/lanes/A`, {
+      data: {
+        name: before.name,
+        owned_paths: before.owned_paths,
+        model: before.model,
+        node: before.node,
+        ordered: before.ordered,
+        order_policy: before.order_policy,
+        wait_for_merge: before.wait_for_merge,
+        tasks: before.tasks.map((t) => t.key),
+      },
+      headers: { 'if-match': `"${l.version}"` },
+    });
+    expect(res.ok()).toBe(true);
+  }
+});
+
+test('tables sort by a click on a column header, the direction toggles and the sort stays in the URL; status puts live runs first (VM-1015)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  test.skip(phone, 'header sorting is a desktop table; phones show the same order as cards');
+  const rank = (s: string) =>
+    ['running', 'starting', 'waiting'].includes(s) ? 0 : s === 'queued' ? 1 : s === 'succeeded' ? 5 : 3;
+
+  // Runs: default newest first; Status sorts live runs first and succeeded ones last; a second click reverses.
+  await page.goto(`${base()}/projects/sync-music/runs`);
+  await settle(page);
+  const runsTable = page.locator('table').first();
+  await expect(runsTable.getByRole('columnheader', { name: 'Started' })).toHaveAttribute('aria-sort', 'descending');
+  await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+  await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'ascending');
+  const statuses = async () =>
+    (await runsTable.locator('tbody tr[data-run-id] td:nth-child(2)').allInnerTexts()).map(
+      (t) => t.trim().split(/\s/)[0]!,
+    );
+  const asc = await statuses();
+  expect(asc.length).toBeGreaterThan(2);
+  expect(asc.map(rank)).toEqual([...asc.map(rank)].sort((a, b) => a - b));
+  expect(rank(asc[0]!)).toBeLessThanOrEqual(rank(asc.at(-1)!));
+  await check(page, w, info, 'vm1015-runs-by-status');
+  await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=-status(&|$)/);
+  expect((await statuses()).map(rank)).toEqual([...asc.map(rank)].sort((a, b) => b - a));
+  // Kept on reload.
+  await page.reload();
+  await settle(page);
+  await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'descending');
+  // Cost: most expensive first on the first click.
+  await runsTable.getByRole('columnheader', { name: 'Cost' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]sort=-cost(&|$)/);
+
+  // Board list: Updated newest first by default; Prio sorts and toggles, in the URL.
+  await page.goto(`${base()}/projects/sync-music/board?view=list`);
+  await settle(page);
+  await expect(page.locator('[data-sort="desc"]', { hasText: 'Updated' })).toBeVisible();
+  await page.getByRole('button', { name: 'Prio', exact: true }).click();
+  await expect(page).toHaveURL(/[?&]sort=prio(&|$)/);
+  await expect(page.locator('[data-sort="asc"]', { hasText: 'Prio' })).toBeVisible();
+  await page.getByRole('button', { name: /^Prio/ }).click();
+  await expect(page).toHaveURL(/[?&]sort=-prio(&|$)/);
+  await check(page, w, info, 'vm1015-board-list-by-prio');
+
+  // Run artifacts: Size sorts largest first, then smallest first.
+  const music = await api<Item>(page, '/projects/sync-music');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${music.id}&limit=50`)).items;
+  const failed = runs.find((r) => r.mode === 'test' && r.status === 'failed')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${failed.id}?tab=artifacts`);
+  await settle(page);
+  const artifacts = page.locator('table', { has: page.getByRole('columnheader', { name: 'Artifact' }) });
+  await artifacts.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]asort=-size(&|$)/);
+  await expect(artifacts.getByRole('columnheader', { name: 'Size' })).toHaveAttribute('aria-sort', 'descending');
+  await artifacts.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+  await expect(page).toHaveURL(/[?&]asort=size(&|$)/);
+  await check(page, w, info, 'vm1015-artifacts-by-size');
 });
 
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({

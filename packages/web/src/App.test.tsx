@@ -48,7 +48,7 @@ describe('shell (task 60)', () => {
       'Global controller',
       'Nodes',
       'Integrations',
-      'Jobs',
+      'Activity · Jobs · History',
       'Settings',
     ]) {
       expect(html).toContain(label);
@@ -240,5 +240,24 @@ describe('theme', () => {
     expect(resolveTheme('system', false)).toBe('dark');
     expect(storedTheme({ getItem: () => 'purple' })).toBe('system');
     expect(storedTheme({ getItem: () => 'dark' })).toBe('dark');
+  });
+});
+
+describe('Activity, Jobs and History as one page (VM-1006)', () => {
+  it('one navigation entry at the bottom of the sidebar; the page has the three as tabs, the current one marked', () => {
+    const html = render('/activity/jobs');
+    // The sidebar: the hub entry, no separate Activity or Jobs entries in the main list.
+    expect(html.match(/Activity · Jobs · History/g)?.length).toBeGreaterThanOrEqual(1);
+    expect(html).not.toMatch(/href="\/jobs"/);
+    const tabs = html.slice(html.indexOf('aria-label="Activity, jobs and history"'));
+    expect(tabs).toMatch(/href="\/activity"[^>]*>Activity</);
+    expect(tabs).toMatch(
+      /aria-current="page"[^>]*href="\/activity\/jobs"|href="\/activity\/jobs"[^>]*aria-current="page"/,
+    );
+    expect(tabs).toContain('href="/activity/history"');
+    expect(titleOf('/activity/jobs')).toBe('Jobs');
+    expect(titleOf('/activity/history')).toBe('History & undo');
+    expect(titleOf('/activity')).toBe('Activity');
+    expect(isActive('/activity', '/activity/history')).toBe(true);
   });
 });

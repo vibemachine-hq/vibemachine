@@ -11,6 +11,7 @@ import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
+import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
 import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
@@ -98,6 +99,25 @@ export function useRunNames(): RunNames {
 
 const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
 
+/** Sortable columns of the runs table (VM-1015): the loaded runs sort in the page; default newest first. */
+export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColumns<Run> {
+  return {
+    run: { value: (r) => `${r.mode} ${r.id}` },
+    status: { value: (r) => statusRank(r.status) },
+    node: { value: (r) => `${names.node(r.node_id)} ${names.account(r.account_id)}` },
+    model: { value: (r) => `${r.model} ${r.effort}` },
+    time: { value: (r) => r.started_at ?? r.created_at, first: 'desc' },
+    tasks: { value: (r) => r.task_ids.length, first: 'desc' },
+    duration: {
+      value: (r) =>
+        r.started_at ? Date.parse(r.ended_at ?? new Date().toISOString()) - Date.parse(r.started_at) : null,
+      first: 'desc',
+    },
+    tokens: { value: (r) => (noUsage(r) ? null : r.usage.input + r.usage.output), first: 'desc' },
+    cost: { value: (r) => (r.usage.cost_usd > 0 ? r.usage.cost_usd : null), first: 'desc' },
+  };
+}
+
 export function RunsPage({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
   const filter = parseRunFilter(params);
@@ -115,7 +135,9 @@ export function RunsPage({ project }: { project: Project }) {
     (r) => r.id,
     `${filter.group}|${filter.mode ?? ''}`,
   );
-  const runs = live.items;
+  const table = useTableSort(runColumns(names));
+  const runs = table.sorted(live.items);
+  const sortProps = { sort: table.sort, onSort: table.toggle };
   const retries = oomRetries(runs);
   const base = `/projects/${encodeURIComponent(project.slug)}/runs`;
   const filtered = filter.group !== 'all' || filter.mode !== null;
@@ -201,17 +223,34 @@ export function RunsPage({ project }: { project: Project }) {
               <table className="w-full text-left text-[13px]">
                 <thead className="text-[12px] text-tx3">
                   <tr className="border-b border-bd">
-                    <th className="px-4 py-2 font-normal">Run</th>
-                    <th className="px-2 py-2 font-normal">Status</th>
-                    <th className="px-2 py-2 font-normal">Node · account</th>
-                    <th className="px-2 py-2 font-normal">Model</th>
-                    <th className="px-2 py-2 font-normal">Started</th>
-                    <th className="px-2 py-2 text-right font-normal" title="Tasks the run worked on">
-                      Tasks
-                    </th>
-                    <th className="px-2 py-2 text-right font-normal">Duration</th>
-                    <th className="px-2 py-2 text-right font-normal">Tokens</th>
-                    <th className="px-4 py-2 text-right font-normal">Cost</th>
+                    <SortTh className="px-4 py-2 font-normal" label="Run" k="run" {...sortProps} />
+                    <SortTh className="px-2 py-2 font-normal" label="Status" k="status" {...sortProps} />
+                    <SortTh className="px-2 py-2 font-normal" label="Node · account" k="node" {...sortProps} />
+                    <SortTh className="px-2 py-2 font-normal" label="Model" k="model" {...sortProps} />
+                    <SortTh className="px-2 py-2 font-normal" label="Started" k="time" {...sortProps} />
+                    <SortTh
+                      className="px-2 py-2 text-right font-normal"
+                      title="Tasks the run worked on"
+                      label="Tasks"
+                      k="tasks"
+                      right
+                      {...sortProps}
+                    />
+                    <SortTh
+                      className="px-2 py-2 text-right font-normal"
+                      label="Duration"
+                      k="duration"
+                      right
+                      {...sortProps}
+                    />
+                    <SortTh
+                      className="px-2 py-2 text-right font-normal"
+                      label="Tokens"
+                      k="tokens"
+                      right
+                      {...sortProps}
+                    />
+                    <SortTh className="px-4 py-2 text-right font-normal" label="Cost" k="cost" right {...sortProps} />
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-bd">

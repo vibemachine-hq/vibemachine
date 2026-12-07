@@ -3,6 +3,7 @@ import { skillRepository } from './repositories/skills.js';
 import { gitProviderRepository } from './repositories/git-providers.js';
 import { integrationRepository } from './repositories/integrations.js';
 import { environmentRepository } from './repositories/environments.js';
+import { pipelineRunRepository } from './repositories/pipeline-runs.js';
 import { pipelineRepository } from './repositories/pipelines.js';
 import { openDatabase, type DatabaseHandle, type OpenDatabaseOptions } from './database.js';
 import { createIdGenerator, type IdGenerator } from './ids.js';
@@ -41,6 +42,7 @@ import { pausePointRepository } from './repositories/pause-points.js';
 import { controllerPendingRepository } from './repositories/controller-pending.js';
 import { chatRequestsRepository } from './repositories/chat-requests.js';
 import { usageRepository } from './repositories/usage.js';
+import { usageInsightsRepository } from './repositories/usage-insights.js';
 import { artifactRepository } from './repositories/artifacts.js';
 import {
   apiTokenRepository,
@@ -144,6 +146,7 @@ export function createRepositories(base: RepoContext) {
     automations: automationRepository(ctx),
     environments: environmentRepository(ctx),
     pipelines: pipelineRepository(ctx),
+    pipelineRuns: pipelineRunRepository(ctx),
     skills: skillRepository(ctx),
     gitProviders: gitProviderRepository(ctx),
     integrations: integrationRepository(ctx),
@@ -155,6 +158,7 @@ export function createRepositories(base: RepoContext) {
     knownHosts: knownHostRepository(ctx),
     jobs: jobRepository(ctx),
     usage: usageRepository(ctx),
+    usageInsights: usageInsightsRepository(ctx),
     artifacts: artifactRepository(ctx),
     runbooks: runbookRepository(ctx),
   };

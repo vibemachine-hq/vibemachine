@@ -157,6 +157,23 @@ describe('normalised usage (task 157)', () => {
     expect((await get('/usage?since=1h&until=2026-11-25T10:00:00Z')).status).toBe(400);
   });
 
+  it('records usage per run and hour too, so the breakdown matches the series (VM-1007)', async () => {
+    const { node, mk } = setup();
+    const a = mk('claude', 'haiku');
+    const b = mk('codex', 'gpt-5.5');
+    feed(node.id, a, new ClaudeCodeAdapter(), lines('claude', 'tool-call'), '2026-11-25T10:30:10.000Z');
+    feed(node.id, b, new CodexAdapter(), lines('codex', 'tool-call'), '2026-11-25T11:30:40.000Z');
+    const series = (await get('/usage?since=1d')).body.totals;
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/usage/breakdown?group_by=run&since=1d',
+      headers: { authorization: `Bearer ${owner}` },
+    });
+    const breakdown = res.json() as { totals: typeof series; groups: { key: string }[] };
+    expect(breakdown.totals).toEqual(series);
+    expect(breakdown.groups.map((g) => g.key).sort()).toEqual([a.id, b.id].sort());
+  });
+
   it('group=account splits the series per account with account_id; null without one (VM-740)', async () => {
     const { node, project } = setup();
     const a = db.repos.accounts.create({ provider: 'claude', name: 'claude-a', kind: 'subscription' });

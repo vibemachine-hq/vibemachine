@@ -3761,3 +3761,31 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (6) Removal (§17.45.8) also covers `vibem rollback`, the schedule action `deploy`, `gate_hooks.deploy` and the
   `deploy` prompt block. The migration refuses to drop non-empty tables.
   Each M19 task got a "Spec check" note in its description.
+- **2026-12-07 — Pipeline executor: interrupted runs fail, one job per pipeline, outputs stored redacted (task
+  VM-988).** (1) A `pipeline_run` job has one attempt. A master shutdown or restart fails the run instead of queueing
+  it again, because steps deploy and must not run twice unasked; the owner reruns it from the step. (2) Runs of one
+  pipeline get their job one at a time (the next when the previous ends), so the `queue` rule needs no lock and
+  `replace` only cancels. The pipelines' own queue is a second job service filtered by kind, with
+  `pipelines.max_parallel` (new setting, default 2) read live. (3) Step outputs are stored redacted. Later steps of
+  the same run get the values as written, and a rerun gets the stored (redacted) ones, so a secret never lands in the
+  database through an output. (4) Until VM-989 adds the approval card, only the owner starts a pipeline with
+  `approval` on: their start is the approval. Controllers get 409, so the approval can't be bypassed. (5) The target
+  interface cancels through the step's AbortSignal (timeout, cancel, shutdown), not a `cancel` method. A target that
+  ignores the signal is left behind after a 10 s grace, and the step fails.
+- **2026-12-07 — Pipeline triggers: one fire per pipeline and event, owner's manual start is the approval (task
+  VM-989).** (1) Dedupe is per pipeline and event, not per trigger. Two triggers that match the same event start
+  one run, and the fire is recorded in `pipeline_fires` together with its outcome, so a redelivered event starts
+  nothing. (2) The loop guard counts only fires that started a run. Fires the guard skips do not keep it closed.
+  (3) A schedule never fires a slot from before the pipeline's last change, and missed slots collapse into the
+  newest one (as schedules do, §17.38). (4) When the owner starts a pipeline with approval on by hand, that start is
+  the approval. A trigger, a controller or a run gets the owner-only card (gate `pipeline`). (5) `run.merged` is also
+  published when a merged branch is cleaned up, so the merge trigger counts only `result.status` merged or
+  fast-forward. (6) `repo.tagged` comes from provider push webhooks for now (GitLab also subscribes tag pushes); the
+  built-in server and the poller follow in VM-1128.
+- **2026-12-07 — Usage insights: per-run hourly usage and fixed efficiency definitions (task VM-1007).** (1) Usage is
+  also summed per run, model and hour (`run_usage`), so grouping by mode, lane, milestone or task is exact for any
+  period instead of guessing from run start times; existing runs are backfilled at their start hour. (2) Wasted spend
+  counts runs that ended failed, stopped or lost, and for a task returned from review the last dev run created before
+  the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
+  belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
+  are always reported apart from work. (4) Throughput days are UTC days.

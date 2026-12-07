@@ -331,6 +331,10 @@ import {
   RunLog,
   RunLogQuery,
   RunTranscriptQuery,
+  UsageBreakdown,
+  UsageBreakdownQuery,
+  UsageEfficiency,
+  UsageEfficiencyQuery,
   UsageQuery,
   UsageReport,
 } from '../schemas/run.js';
@@ -354,7 +358,17 @@ import {
   SecretPut,
   UnusedSecrets,
 } from '../schemas/misc.js';
-import { Pipeline, PipelineCreate, PipelinePatch, PipelinePlan, PipelineTestRequest } from '../schemas/pipeline.js';
+import {
+  Pipeline,
+  PipelineCreate,
+  PipelinePatch,
+  PipelinePlan,
+  PipelineRerunRequest,
+  PipelineRun,
+  PipelineRunDetail,
+  PipelineRunRequest,
+  PipelineTestRequest,
+} from '../schemas/pipeline.js';
 import {
   Health,
   NativeBundle,
@@ -2952,6 +2966,26 @@ export const routes = defineRoutes({
     query: UsageQuery,
     response: UsageReport,
   },
+  getUsageBreakdown: {
+    method: 'GET',
+    path: '/usage/breakdown',
+    summary:
+      'Usage of a period grouped by project, mode, lane, milestone, task, account, model or run, most expensive first; work and controller/chat sessions apart (task VM-1007)',
+    tags: ['usage'],
+    scopes: [O, C],
+    query: UsageBreakdownQuery,
+    response: UsageBreakdown,
+  },
+  getUsageEfficiency: {
+    method: 'GET',
+    path: '/usage/efficiency',
+    summary:
+      'Wasted spend, cost per finished task (by type), cache savings and daily throughput of a period (task VM-1007)',
+    tags: ['usage'],
+    scopes: [O, C],
+    query: UsageEfficiencyQuery,
+    response: UsageEfficiency,
+  },
 
   // ── Artifacts (SPEC §17.5) ──────────────────────────────────────────────
   uploadArtifact: {
@@ -3420,6 +3454,61 @@ export const routes = defineRoutes({
     query: z.object({ project: NonEmptyString.optional() }),
     body: PipelineTestRequest,
     response: PipelinePlan,
+  },
+  runPipeline: {
+    method: 'POST',
+    path: '/pipelines/:id/run',
+    summary:
+      'Start a manual run (SPEC §17.45.5, task VM-988): a `pipeline_run` job; the concurrency rule (queue, replace, ' +
+      'skip) applies. Runs may start only pipelines with runs_may_run',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: NonEmptyString }),
+    query: z.object({ project: NonEmptyString.optional() }),
+    body: PipelineRunRequest,
+    response: PipelineRun,
+    status: 202,
+  },
+  listPipelineRuns: {
+    method: 'GET',
+    path: '/pipelines/:id/runs',
+    summary: 'Runs of a pipeline, newest first (steps with status, exit code and duration; logs on the run)',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: NonEmptyString }),
+    query: listQuery({ status: 'string' }, { project: NonEmptyString.optional() }),
+    response: listOf(PipelineRun),
+  },
+  getPipelineRun: {
+    method: 'GET',
+    path: '/pipeline-runs/:id',
+    summary: 'One pipeline run with every step’s log (redacted: secret values never appear)',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: Ulid }),
+    response: PipelineRunDetail,
+  },
+  cancelPipelineRun: {
+    method: 'POST',
+    path: '/pipeline-runs/:id/cancel',
+    summary: 'Cancel a run: the current step is stopped and nothing else runs (no rollback)',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: Ulid }),
+    response: PipelineRun,
+  },
+  rerunPipelineRun: {
+    method: 'POST',
+    path: '/pipeline-runs/:id/rerun',
+    summary:
+      'Rerun from a step (default: the first failed one) with the same pipeline version, trigger, commits and vars; ' +
+      'earlier steps’ outputs are copied',
+    tags: ['pipelines'],
+    scopes: [O, C, R],
+    params: z.object({ id: Ulid }),
+    body: PipelineRerunRequest,
+    response: PipelineRun,
+    status: 202,
   },
   listAutomationExecutions: {
     method: 'GET',

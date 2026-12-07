@@ -32,6 +32,7 @@ type TargetRepos = Pick<Repositories, 'projects' | 'tasks' | 'runs' | 'memory' |
       | 'chatRequests'
       | 'diagnoses'
       | 'pipelines'
+      | 'pipelineRuns'
     >
   >;
 
@@ -46,7 +47,7 @@ const ofProject = (id: string | null | undefined): AccessTarget =>
 /**
  * Resolves the project a request targets from its path (`/projects/:id…`, `/tasks/:id…`, `/runs/:id…`,
  * `/memory/:id`, `/inbox/:id…`, `/jobs/:id…`, `/artifacts/:id…`, `/environments/:id…`,
- * `/deployments/:id`, `/schedules/:id…`, `/pipelines/:id…`, `/runbooks/:id…`, `/chat-requests/:id…`, `/diagnoses/:id…`, project `/skills/:id`), else from `?project=` or a body `project_id`/`project`.
+ * `/deployments/:id`, `/schedules/:id…`, `/pipelines/:id…`, `/pipeline-runs/:id…`, `/runbooks/:id…`, `/chat-requests/:id…`, `/diagnoses/:id…`, project `/skills/:id`), else from `?project=` or a body `project_id`/`project`.
  */
 export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts, repos: TargetRepos): AccessTarget {
   const id = str(parts.params, 'id');
@@ -80,6 +81,8 @@ export function resolveTarget(route: Pick<RouteDef, 'path'>, parts: RequestParts
         if (pipeline) return ofProject(pipeline.project_id);
         break;
       }
+      case 'pipeline-runs':
+        return ofProject(repos.pipelineRuns?.get(id)?.project_id);
       case 'runbooks':
         return ofProject(repos.runbooks?.get(id)?.project_id);
       case 'chat-requests':

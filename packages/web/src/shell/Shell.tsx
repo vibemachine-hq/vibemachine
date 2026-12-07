@@ -43,7 +43,7 @@ import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner } from '../ui/scheduler.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
-import { NAV, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
+import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
 import { Badge, SidebarProjects, navClass } from './SidebarProjects.js';
 
 export { sidebarLimit, sidebarProjects, type SidebarProject } from './SidebarProjects.js';
@@ -209,6 +209,8 @@ function Sidebar({
         <SidebarProjects pathname={pathname} space={listHeight} rail={rail} fixed={NAV.length} />
       </ul>
       <div className={`flex shrink-0 flex-col gap-0.5 border-t border-bd py-2 ${rail ? 'px-2' : 'px-2.5'}`}>
+        {/* Activity, Jobs and History: one entry at the bottom (VM-1006). */}
+        <NavEntry item={NAV_LOW} rail={rail} active={isActive(NAV_LOW.to, pathname)} inbox={inbox} />
         <AboutLink rail={rail} />
         <InstallButton rail={rail} />
         <ThemeButton rail={rail} />
@@ -590,7 +592,7 @@ function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: 
   // History & undo is a More row too (VM-380).
   const moreActive =
     pathname === '/more' ||
-    isActive('/history', pathname) ||
+    isActive(NAV_LOW.to, pathname) ||
     NAV.some((n) => !(PHONE_TABS as readonly string[]).includes(n.to) && isActive(n.to, pathname));
   const cls = (active: boolean) =>
     `relative flex h-[52px] flex-1 flex-col items-center justify-center gap-0.5 text-[11px] ${active ? 'font-semibold text-tx' : 'text-tx3'}`;

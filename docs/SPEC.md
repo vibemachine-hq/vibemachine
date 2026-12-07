@@ -3444,7 +3444,18 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   "By account" chip, `?split=account`, stacks it per account from `GET /usage?group=account`, task VM-740), a
   breakdown by project, model, account or task (`GET /runs/stats`) and the most expensive runs. The Accounts page's
   daily token chart (14 days) is stacked per account the same way: account colours (VM-348), a legend with the name
-  and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split. **Node resource
+  and the provider, grey "deleted account" and "no account" series; `vibem usage --by-account` prints the same split.
+  **Usage insights** (task VM-1007): usage is also kept per run, model and hour (table `run_usage`, written with the
+  minute buckets, backfilled from the runs' totals at their start hour). `GET /usage/breakdown` groups a period by
+  project, mode, lane, milestone, task, account, model or run (a run on several tasks or milestones is split equally),
+  most expensive first, with unattended work and controller/chat sessions apart; `GET /usage/efficiency` reports
+  **wasted** spend (period cost of runs that ended failed, stopped or lost, plus the last dev run on a task before the
+  task was sent back from review to ready, in progress or backlog), the **cost per finished task** (tasks that reached
+  done in the period: the all-time cost of every non-session run on them, split equally per run's tasks; mean, median,
+  per type), **cache savings** (cache-read tokens priced as fresh input minus their cache price, per model of the price
+  table; unpriced models listed) and **throughput** per UTC day (tasks reaching done and verified, `run.merged` with
+  result merged or fast-forward). Periods are whole hours (a start inside an hour counts it). CLI: `vibem usage
+  --group-by <g>`, `vibem usage top`, `vibem usage efficiency`. **Node resource
   history** (task VM-310): the master folds every heartbeat's CPU, 1-minute load, used memory, used disk and
   temperature into per-node buckets (table `node_samples`) of one minute (kept 24 h) and 15 minutes (kept 30 days);
   each bucket keeps averages, the highest CPU/memory/temperature and the last totals. The daily `gc` job removes
@@ -6017,7 +6028,10 @@ step names and placeholders that name no earlier step.
 #### 17.45.2 Targets
 A target says where a step runs; targets reuse integrations (§17.44, kind `deploy`, facet `DeployTarget`) where one
 exists, else take inline settings with secret references. One interface (`PipelineTarget {validate, dryRun, run,
-cancel}`, VM-848) serves the executor; every target has a fake for unit tests.
+cancel}`, VM-848) serves the executor; every target has a fake for unit tests. *The executor's side (VM-988,
+`pipelines/targets.ts`): `run(ctx)` gets the step, its env (values), earlier outputs, `secret(name)` and an
+AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and answers `{exit_code, output}` (the
+`$VIBEM_OUTPUT` text); `cleanup(runId)` removes what a run's steps shared. VM-848 adds `validate`/`dryRun`.*
 - **`node`** (VM-848): a container on a node with a fresh checkout of the project's repos (all, or `repos`) at the
   trigger's commits (`ref`: the trigger's ref and sha, or `branch`/`tag`/`commit`), like today's deployment job
   (§17.12: `script.run`, the run image, `memory_mb` 1024, 1 CPU, a read-only git credential per pipeline run, revoked
@@ -6070,6 +6084,16 @@ log like automations (§17.11; the consumer starts at the newest event, never re
   64 KiB); a bad signature answers 401 and starts nothing.
 Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 
+*Implemented (VM-989):* `packages/master/src/pipelines/triggers.ts` and `rules.ts`. A pipeline fires once per event
+(not per matching trigger: two triggers matching one event start one run), recorded in `pipeline_fires` with the
+outcome (`run`, `conditions`, `throttled`); the loop guard counts fires that started a run. A `run.merged` event
+counts only for a real merge (`result.status` merged or fast-forward, not the branch cleanup). A schedule's first
+due slot is the first one after the pipeline's last change. Webhook deliveries without `X-VibeMachine-Delivery` are
+not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`); the
+built-in server and the generic-remote poller do not report tags yet (VM-1128). Windows reuse the work-window
+matcher; waiting runs are moved on by the same 30 s tick. The approval card is an owner-only `approval` item (gate
+`pipeline`) linked to its run by `dedup_key` `pipeline-run:<run id>`.
+
 #### 17.45.4 Rules
 - **Conditions** `if {path: value | [values]}` on the trigger's event data, the automations syntax (§17.11).
 - **Concurrency** per pipeline: `queue` (default: one run at a time, the next waits), `replace` (a new trigger
@@ -6100,6 +6124,19 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
   name) and placeholders and shows the plan; nothing runs, nothing is sent.
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
+
+*Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
+`JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel
+and retry to it); `pipelines.max_parallel` is read on every tick. A pipeline holds one job at a time: the next queued
+run gets its job when the running one ends. A `pipeline_run` job has one attempt: a run that a master shutdown or
+restart interrupts **fails** ("rerun it from the step") and is never repeated on its own, since a deploy step must not
+run twice unasked. A step without a target runner (until VM-848 and later add them) fails with "no <kind> target on
+this master yet". Logs are redacted line by line (a value split across output chunks is still caught; multi-line
+secrets also line by line) and stored per step at most once a second. Step outputs are stored redacted; later steps
+of the same run get them as written, and a rerun copies the stored ones. A failed rollback step stops the rollback
+unless it says `continue`. The owner's own manual start of a pipeline with `approval` on is its approval (no card);
+others' starts and every trigger wait for the card (VM-989). Also `pipeline.skipped` (a run the `skip` rule refused) and the wait kind
+`pipeline_run` (`vibem pipeline wait`, `run --wait`, `POST /wait`).
 
 #### 17.45.6 Security
 - **Keys only from secrets**: SSH keys and passwords, TLS client keys, kubeconfigs, Portainer and HTTP tokens are vault

@@ -54,7 +54,7 @@ describe('automations UI (task 357)', () => {
     ).toEqual({ to: '/projects/P1/runs/R1', label: 'Run' });
     expect(
       executionResult({ status: 'running', result: { job_id: 'J1' }, error: null, project_id: null }).link?.to,
-    ).toBe('/jobs?job=J1');
+    ).toBe('/activity/jobs?job=J1');
   });
 
   it('builds the action from the form or says what is missing', () => {

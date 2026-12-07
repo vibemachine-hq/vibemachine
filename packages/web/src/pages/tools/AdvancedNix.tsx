@@ -521,7 +521,7 @@ function NixJobs() {
       <CardHeader
         title="Recent Nix jobs"
         right={
-          <Link className="text-blue hover:underline" to="/jobs">
+          <Link className="text-blue hover:underline" to="/activity/jobs">
             All jobs →
           </Link>
         }

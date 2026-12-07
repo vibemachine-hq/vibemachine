@@ -96,8 +96,8 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
 
 /**
  * Contextual link of a row (DESIGN §5 Activity): inbox items → `/inbox?item=<id>`; config changes → History with
- * "undo" (`/history` for the global config, `?entity=project&project=<slug>` for a project's); jobs →
- * `/jobs?job=<id>`; node events → `/nodes/<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
+ * "undo" (`/activity/history` for the global config, `?entity=project&project=<slug>` for a project's); jobs →
+ * `/activity/jobs?job=<id>`; node events → `/nodes/<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
  * `/projects/<slug>/board?task=<task_id>`; milestones → `/projects/<slug>/milestones?m=<id>`; project events →
  * `/projects/<slug>`. Project-scoped links need the project slug.
  */
@@ -116,9 +116,9 @@ export function activityLink(
   if (ev.type === 'config.changed') {
     // A project config change names its layer; the global layer (or a reverted global config) has no project.
     const projectLayer = str(ev.data['layer']) === 'project' || (!!slug && !internal);
-    if (!projectLayer) return { href: '/history', label: 'undo' };
+    if (!projectLayer) return { href: '/activity/history', label: 'undo' };
     return slug && !internal
-      ? { href: `/history?entity=project&project=${encodeURIComponent(slug)}`, label: 'undo' }
+      ? { href: `/activity/history?entity=project&project=${encodeURIComponent(slug)}`, label: 'undo' }
       : null;
   }
   if (domain === 'job') {
@@ -126,7 +126,7 @@ export function activityLink(
     const id =
       (job && typeof job === 'object' ? str((job as Record<string, unknown>)['id']) : undefined) ??
       str(ev.data['job_id']);
-    return id ? { href: `/jobs?job=${encodeURIComponent(id)}`, label: 'job' } : null;
+    return id ? { href: `/activity/jobs?job=${encodeURIComponent(id)}`, label: 'job' } : null;
   }
   if (internal && ev.run_id) return { href: '/controller', label: 'controller' };
   if (prefix === 'node' && !ev.run_id) {
@@ -498,7 +498,7 @@ export function ActivityPage() {
           right={
             <span className="flex items-center gap-3">
               <span className="max-md:hidden">newest first</span>
-              <Link to="/history" className="text-blue hover:underline">
+              <Link to="/activity/history" className="text-blue hover:underline">
                 History &amp; undo
               </Link>
             </span>

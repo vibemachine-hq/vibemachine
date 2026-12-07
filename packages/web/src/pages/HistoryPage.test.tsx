@@ -117,7 +117,7 @@ describe('task picker over every task (VM-698)', () => {
     c.setQueryData(boardKey('P1'), tasks as unknown as Task[]);
     return renderToString(
       <QueryClientProvider client={c}>
-        <StaticRouter location={`/history?entity=task&project=shop&id=${id}`}>
+        <StaticRouter location={`/activity/history?entity=task&project=shop&id=${id}`}>
           <HistoryPage />
         </StaticRouter>
       </QueryClientProvider>,

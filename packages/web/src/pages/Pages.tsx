@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react';
 import { History, Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
-import { NAV } from '../shell/nav.js';
+import { NAV, NAV_LOW } from '../shell/nav.js';
 import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
 import { useQuery } from '@tanstack/react-query';
 import type { ConfigDocument, ControllerPendingList, Run } from '@vibem/shared';
@@ -100,9 +100,10 @@ export function MorePage() {
         })}
       </ul>
       <div className="mt-4 flex flex-col divide-y divide-bd overflow-hidden rounded-xl border border-bd bg-s1">
-        <Link to="/history" className={MORE_ROW}>
+        {/* Activity, Jobs and History & undo: one page with three tabs (VM-1006). */}
+        <Link to={NAV_LOW.to} className={MORE_ROW}>
           <History size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
-          History &amp; undo
+          {NAV_LOW.label}
         </Link>
         <Link to="/settings?section=about" className={MORE_ROW}>
           <Info size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />

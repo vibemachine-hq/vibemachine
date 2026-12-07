@@ -29,7 +29,7 @@ import { Highlighted, fetchSearch, hitHref, searchHref, searchTypeTone, useDebou
 import { Pill } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { PREFERENCES_KEY, usePins, useSetPinned } from '../ui/pins.js';
-import { NAV } from './nav.js';
+import { NAV_TARGETS } from './nav.js';
 import { platformHref, projectHref, searchSettings } from '../ui/settingsSearch.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -76,7 +76,7 @@ export function settingJumps(q: string, projectSlug: string | null, max = PALETT
 
 export function jumpTargets(projects: readonly { id: string; slug: string; name: string }[]): JumpTarget[] {
   return [
-    ...NAV.map((n) => ({ id: `nav:${n.to}`, label: n.label, hint: 'Go to', href: n.to, kind: 'nav' as const })),
+    ...NAV_TARGETS.map((n) => ({ id: `nav:${n.to}`, label: n.label, hint: 'Go to', href: n.to, kind: 'nav' as const })),
     ...projects.map((p) => ({
       id: `project:${p.id}`,
       label: p.name,
@@ -124,7 +124,7 @@ export interface PaletteAction {
 const ACTION_PROJECTS = 2;
 
 const GLOBAL_ACTIONS: PaletteAction[] = [
-  { id: 'action:history', label: 'History & undo', hint: 'page', href: '/history' },
+  { id: 'action:history', label: 'History & undo', hint: 'page', href: '/activity/history' },
   { id: 'action:new-project', label: 'New project…', hint: 'dialog', href: '/projects?new=1' },
   { id: 'action:new-workshop', label: 'New workshop…', hint: 'dialog', href: '/projects?new=workshop' },
 ];
@@ -609,7 +609,7 @@ function ActionRow({ action }: { action: PaletteAction }) {
 function JumpRow({ target }: { target: JumpTarget }) {
   const Icon: LucideIcon =
     target.kind === 'nav'
-      ? (NAV.find((n) => n.to === target.href)?.icon ?? Search)
+      ? (NAV_TARGETS.find((n) => n.to === target.href)?.icon ?? Search)
       : target.kind === 'setting'
         ? SlidersHorizontal
         : FolderKanban;

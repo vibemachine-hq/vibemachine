@@ -201,7 +201,7 @@ export function GlobalSettings() {
         <SettingsSubNav<SectionKey>
           value={section}
           onChange={go}
-          history="/history?entity=config"
+          history="/activity/history?entity=config"
           phoneSelect
           items={SETTINGS_NAV.map((n) => ({
             ...n,

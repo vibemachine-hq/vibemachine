@@ -186,6 +186,7 @@ import { ChatLogins } from './runs/chat-logins.js';
 import { ChatOwnerActions } from './runs/chat-owner-actions.js';
 import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
+import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
@@ -224,8 +225,11 @@ import {
   type AutomationActions,
 } from './automations/index.js';
 import { registerScheduleRoutes } from './api/schedules.js';
-import { registerPipelineRoutes } from './api/pipelines.js';
+import { registerPipelineHooks, registerPipelineRoutes } from './api/pipelines.js';
+import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './pipelines/executor.js';
+import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
+import type { PipelineTargets } from './pipelines/targets.js';
 import { registerRunbookRoutes } from './api/runbooks.js';
 import { registerPushRoutes } from './api/push.js';
 import { eventOf, PushService, VAPID_SUBJECT } from './push/service.js';
@@ -469,6 +473,14 @@ export interface AppDeps {
   remoteInfo?: typeof gitRemoteInfo;
   /** HTTP to Web Push services (task 86); fetch by default, a fake in tests. */
   pushTransport?: PushTransport;
+  /** Runners of pipeline step targets (VM-988; the real ones come with VM-848 and later); fakes in tests. */
+  pipelineTargets?: PipelineTargets;
+  /** Shorter timeout minutes, retry waits and abort grace for pipeline tests. */
+  pipelineTiming?: {
+    minuteMs?: number;
+    abortGraceMs?: number;
+    sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
+  };
   /** The Telegram Bot API (task 88); fetch by default, a fake in tests. */
   telegramApi?: TelegramApi;
   /** ntfy publishing (task 289); fetch by default, a fake in tests. */
@@ -561,6 +573,8 @@ export async function buildApp({
   lsRemote,
   remoteInfo,
   pushTransport,
+  pipelineTargets,
+  pipelineTiming,
   telegramApi,
   ntfyTransport,
   nodeTls,
@@ -1161,8 +1175,25 @@ export async function buildApp({
         redact: (text) => redactor.redactString(text),
         ...(bus ? { events: bus } : {}),
         onError: (err, job) => app.log.error({ err, job_id: job.id }, 'job bookkeeping failed'),
+        // Pipeline runs have a queue of their own (VM-988).
+        kinds: { except: [PIPELINE_RUN_JOB] },
       })
     : undefined;
+  // Pipeline runs (SPEC §17.45.5, task VM-988): `pipeline_run` jobs, at most `pipelines.max_parallel` at once.
+  const pipelineJobs = db
+    ? new JobService({
+        db,
+        now,
+        redact: (text) => redactor.redactString(text),
+        ...(bus ? { events: bus } : {}),
+        onError: (err, job) => app.log.error({ err, job_id: job.id }, 'pipeline job bookkeeping failed'),
+        kinds: { only: [PIPELINE_RUN_JOB] },
+        concurrency: () =>
+          resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.pipelines
+            .max_parallel,
+      })
+    : undefined;
+  if (jobs && pipelineJobs) jobs.addPeer(pipelineJobs);
   // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
   const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
   // The master's own memory (task VM-723): sampled every 15 s, also without an in-process node.
@@ -3359,10 +3390,15 @@ export async function buildApp({
               setImmediate(() => confirmations.onAnswered(item));
             } else if (event.type === 'job.finished') {
               const job = (event.data as { job?: Job }).job;
-              if (job) setImmediate(() => confirmations.onJobFinished(job));
+              // Not after close: a job a shutdown ended must not reach a closed database.
+              if (job) setImmediate(() => !closed && confirmations.onJobFinished(job));
             }
           });
-          app.addHook('onClose', async () => void off());
+          let closed = false;
+          app.addHook('onClose', async () => {
+            closed = true;
+            off();
+          });
         }
         // Outcomes of approved calls reach a controller only as context of the owner's next message (VM-1035).
         runService?.setControllerNotes((actor) => confirmations.takeNotes(actor));
@@ -3666,6 +3702,12 @@ export async function buildApp({
         // Pipelines (SPEC §17.45, task VM-987): definitions, validation and the dry-run; the executor is VM-988.
         const pipelines = new PipelineService({
           repos: db.repos,
+          now,
+          timeZone: () =>
+            ownerTimeZone(
+              resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.schedule
+                .timezone,
+            ),
           ...(secretVault ? { secrets: secretVault } : {}),
           ...(bus ? { events: bus } : {}),
           ...(nodeService
@@ -3679,7 +3721,101 @@ export async function buildApp({
               }
             : {}),
         });
-        registerPipelineRoutes(api, { repos: db.repos }, pipelines);
+        const pipelineRuns = pipelineJobs
+          ? new PipelineRunService({
+              repos: db.repos,
+              pipelines,
+              jobs: pipelineJobs,
+              targets: pipelineTargets ?? {},
+              ...(secretVault ? { secrets: secretVault } : {}),
+              redact: (text) => redactor.redactString(text),
+              ...(bus ? { events: bus } : {}),
+              now,
+              ...(pipelineTiming ?? {}),
+              timeZone: () =>
+                ownerTimeZone(
+                  resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.schedule
+                    .timezone,
+                ),
+              // Approval cards (VM-989): owner-only, linked to the run by their dedup key.
+              approvals: {
+                open: (run, plan) => {
+                  inboxService?.raiseInternalApproval(
+                    {
+                      projectId: run.project_id,
+                      title: `Run pipeline ${run.pipeline_name}?`,
+                      context: plan,
+                      actor: `pipeline:${run.pipeline_id}`,
+                      gate: PIPELINE_GATE,
+                      options: [
+                        { key: 'approve', label: 'Approve (run it)' },
+                        { key: 'reject', label: 'Reject' },
+                      ],
+                    },
+                    (item) => db.repos.inbox.update(item.id, { dedup_key: `${PIPELINE_APPROVAL_KEY}${run.id}` }),
+                  );
+                },
+                close: (run, note) => {
+                  const key = `${PIPELINE_APPROVAL_KEY}${run.id}`;
+                  const item = db.repos.inbox
+                    .list({ status: 'open', type: 'approval' })
+                    .find((i) => i.dedup_key === key);
+                  if (!item) return;
+                  const closed = db.repos.inbox.update(item.id, {
+                    status: 'resolved',
+                    context: `${item.context}\n\nNo longer needed: ${note}.`.slice(0, 65_536),
+                  });
+                  bus?.publish({
+                    type: 'inbox.resolved',
+                    actor: `pipeline:${run.pipeline_id}`,
+                    ...(item.project_id ? { project_id: item.project_id } : {}),
+                    summary: `${item.title} (no longer needed)`,
+                    data: (closed ?? item) as unknown as JsonObject,
+                  });
+                },
+              },
+            })
+          : undefined;
+        // Triggers and rules (VM-989): the `pipelines` outbox consumer, the schedule/window tick, webhooks.
+        const pipelineTriggers = pipelineRuns
+          ? new PipelineTriggers({
+              repos: db.repos,
+              runs: pipelineRuns,
+              ...(secretVault ? { secrets: secretVault } : {}),
+              ...(bus ? { events: bus } : {}),
+              now,
+              timeZone: () =>
+                ownerTimeZone(
+                  resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.schedule
+                    .timezone,
+                ),
+            })
+          : undefined;
+        if (pipelineRuns && pipelineJobs && pipelineTriggers) {
+          app.addHook('onReady', async () => {
+            pipelineJobs.start();
+            pipelineRuns.recover();
+            pipelineTriggers.start();
+          });
+          app.addHook('onClose', async () => {
+            pipelineTriggers.stop();
+            await pipelineJobs.stop();
+          });
+          outbox?.register(pipelineTriggers.consumer());
+          bus?.subscribe((event) => {
+            if (event.type !== 'inbox.answered') return;
+            const item = event.data as Partial<InboxItem> | undefined;
+            if (item?.type !== 'approval' || item.gate !== PIPELINE_GATE) return;
+            const runId = item.dedup_key?.startsWith(PIPELINE_APPROVAL_KEY)
+              ? item.dedup_key.slice(PIPELINE_APPROVAL_KEY.length)
+              : undefined;
+            if (!runId || !item.answer) return;
+            const ok = item.answer.option === 'approve' && item.answer.by === 'owner';
+            setImmediate(() => pipelineRuns.decide(runId, ok, item.answer!.by));
+          });
+          registerPipelineHooks(api, pipelineTriggers);
+        }
+        registerPipelineRoutes(api, { repos: db.repos }, pipelines, pipelineRuns);
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,

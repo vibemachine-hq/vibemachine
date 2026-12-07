@@ -124,7 +124,7 @@ export function GeneralSettings({
           Activity
         </Link>{' '}
         and{' '}
-        <Link className="text-blue hover:underline" to="/history">
+        <Link className="text-blue hover:underline" to="/activity/history">
           History &amp; undo
         </Link>
         .

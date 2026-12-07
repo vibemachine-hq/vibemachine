@@ -122,8 +122,8 @@ describe('NodeImagesCard (task VM-279)', () => {
     expect(html).toContain('412 MB');
     expect(html).toContain('pi-master');
     expect(html).toContain('Build on <!-- -->deck');
-    expect(html).toContain('href="/jobs?job=01JOBB"');
-    expect(html).toContain('href="/jobs?job=01JOBF"');
+    expect(html).toContain('href="/activity/jobs?job=01JOBB"');
+    expect(html).toContain('href="/activity/jobs?job=01JOBF"');
     expect(html).toContain('build_failed: RUN pnpm build exited 1');
     expect(html).toContain('No ppc64le node has joined.');
     expect(html).toContain('gitea.example.com is not reachable');
