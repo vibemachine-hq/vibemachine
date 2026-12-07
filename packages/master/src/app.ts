@@ -176,6 +176,7 @@ import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatRequestRoutes } from './api/chat-requests.js';
 import { ChatProgress } from './runs/chat-progress.js';
+import { ChatFollowUps } from './runs/chat-follow-ups.js';
 import { ChatRequests, sessionOpen } from './runs/chat-requests.js';
 import { ChatForms } from './runs/chat-forms.js';
 import { ChatOwnerActions } from './runs/chat-owner-actions.js';
@@ -4478,6 +4479,8 @@ export async function buildApp({
           repos: db.repos,
           // Progress cards (VM-1001): a job or run of the session's project, answered when it ends.
           progress: new ChatProgress({ repos: db.repos, ...(runLog ? { runLog } : {}) }),
+          // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
+          followUps: new ChatFollowUps({ repos: db.repos }),
           ...(bus ? { events: bus } : {}),
           ...(secretVault
             ? {
@@ -4510,6 +4513,9 @@ export async function buildApp({
           // Cards whose job or run ended while the master was down.
           app.addHook('onReady', async () => void chatRequests.sweepProgress());
         }
+        // Follow-ups: checked at start (what happened while the master was down), then every 30 s (times, expiry).
+        app.addHook('onReady', async () => chatRequests.startFollowUps());
+        app.addHook('onClose', async () => chatRequests.stopFollowUps());
       }
       if (db && transcriptService)
         registerRunRoutes(

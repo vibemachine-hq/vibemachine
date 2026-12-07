@@ -35,9 +35,17 @@ import {
   progressTitle,
 } from './chat-request-progress.js';
 
+import {
+  ChatRequestFollowUpAnswer,
+  ChatRequestFollowUpSpec,
+  followUpSummary,
+  followUpTitle,
+} from './chat-request-follow-up.js';
+
 export * from './chat-request-plan.js';
 export * from './chat-request-diff.js';
 export * from './chat-request-progress.js';
+export * from './chat-request-follow-up.js';
 
 /**
  * Kinds of request. `text`: a prompt with a free answer and optional quick picks. `secret` (VM-995): the owner creates,
@@ -48,6 +56,8 @@ export * from './chat-request-progress.js';
  * (VM-999): several proposed items with checkboxes and editable fields; the session applies the approved ones and
  * reports a result per item. `diff` (VM-1000): a prepared change as before/after with Apply and Reject. `progress`
  * (VM-1001): a live card of a job or run; nobody answers it, the master does with the outcome when it ends.
+ * `follow_up` (VM-1002): a condition (an event or a time) and an instruction; the master answers it when the condition
+ * holds and the instruction wakes the session.
  */
 export const CHAT_REQUEST_KINDS = [
   'text',
@@ -58,9 +68,10 @@ export const CHAT_REQUEST_KINDS = [
   'plan',
   'diff',
   'progress',
+  'follow_up',
 ] as const;
-/** Kinds the owner does not answer: the master answers them (a progress card's outcome). */
-export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = ['progress'];
+/** Kinds the owner does not answer: the master answers them (a progress card's outcome, a follow-up that fired). */
+export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = ['progress', 'follow_up'];
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -239,6 +250,12 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (a) => progressSummary(a as ChatRequestProgressAnswer),
     title: (s) => progressTitle(s as ChatRequestProgressSpec),
   },
+  follow_up: {
+    spec: ChatRequestFollowUpSpec,
+    answer: ChatRequestFollowUpAnswer,
+    summary: (a) => followUpSummary(a as ChatRequestFollowUpAnswer),
+    title: (s) => followUpTitle(s as ChatRequestFollowUpSpec),
+  },
 };
 
 export const ChatRequestCreate = named(
@@ -249,7 +266,7 @@ export const ChatRequestCreate = named(
      * What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`:
      * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
      * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec, `progress`:
-     * ChatRequestProgressSpec).
+     * ChatRequestProgressSpec, `follow_up`: ChatRequestFollowUpSpec).
      */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
@@ -320,6 +337,7 @@ export type ChatRequestCancelBody = z.input<typeof ChatRequestCancelBody>;
  * The message an answer becomes in the session: a one-line summary first, then the answer as JSON (task VM-994).
  */
 export function chatRequestMessage(req: Pick<ChatRequest, 'id' | 'kind' | 'spec'>, answer: unknown): string {
+  if (req.kind === 'follow_up') return followUpMessage(req, answer as ChatRequestFollowUpAnswer);
   const rules = CHAT_REQUEST_KIND_RULES[req.kind];
   const summary = oneLine(rules.summary(answer, req.spec), 300);
   return (
@@ -327,6 +345,29 @@ export function chatRequestMessage(req: Pick<ChatRequest, 'id' | 'kind' | 'spec'
     '```json\n' +
     JSON.stringify({ request_id: req.id, kind: req.kind, answer }, null, 2) +
     '\n```'
+  );
+}
+
+/**
+ * The message a follow-up that fired becomes in the session (VM-1002): what happened, the instruction, and how to
+ * record the result on its card.
+ */
+export function followUpMessage(req: Pick<ChatRequest, 'id' | 'spec'>, answer: ChatRequestFollowUpAnswer): string {
+  const spec = req.spec as ChatRequestFollowUpSpec;
+  return (
+    `[follow-up ${req.id} ${answer.met ? 'fired' : 'cannot happen'}] ${oneLine(followUpTitle(spec), 120)} → ${oneLine(answer.note, 300)}\n` +
+    `${answer.met ? 'Do now' : 'You asked to do this then; decide what to do instead'}:\n${spec.instruction.trim()}\n\n` +
+    `Post the result in this chat and on the follow-up's card: vibem chat follow-up result ${req.id} "<one line>" ` +
+    '(--failed when it did not work).'
+  );
+}
+
+/** The message a follow-up whose condition never held before it expired becomes in the session (VM-1002). */
+export function followUpExpiredMessage(req: Pick<ChatRequest, 'id' | 'spec' | 'expires_at'>): string {
+  const spec = req.spec as ChatRequestFollowUpSpec;
+  return (
+    `[follow-up ${req.id} expired] ${oneLine(followUpTitle(spec), 120)} — the condition did not hold before ` +
+    `${req.expires_at}; it no longer waits. The instruction was:\n${spec.instruction.trim()}`
   );
 }
 

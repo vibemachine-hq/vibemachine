@@ -206,7 +206,7 @@ describe('harness prompts (task 44)', () => {
     expect(tokens.dev).toBeLessThanOrEqual(1855); // VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
     expect(tokens.test).toBeLessThanOrEqual(1750); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.merge).toBeLessThanOrEqual(1460); // VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
-    expect(tokens.controller).toBeLessThanOrEqual(1195); // VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards
+    expect(tokens.controller).toBeLessThanOrEqual(1215); // VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {

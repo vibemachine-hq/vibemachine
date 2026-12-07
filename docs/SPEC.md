@@ -2520,6 +2520,31 @@ event's `data.placement`.
   delivered as `[chat request <id> finished] <title> → failed after 2m 5s: <error>` plus the JSON — so the session
   never polls. A Retry reopens the card (pending again, `spec.ref` = the retried job or the new run, `spec.retries`
   + 1) and the next outcome arrives the same way. Dismissing a card stops following it.
+- **Follow-ups** (owner 2026-12-06, task VM-1002): a controller or chat session checks back later instead of waiting
+  for the owner to return: `vibem chat follow-up --when <condition> "<instruction>" [--title t] [--expires s]`
+  (= `vibem chat request follow_up '{"when": {...}, "instruction": "…", "title"?}'`). Conditions (`--when` →
+  `spec.when`): `in:45m|2h|1d` and `at:<ISO time>` → `{on: time, at}`; `cron:<5 fields>[@<tz>]` → `{on: cron, cron,
+  tz?}`, fires once at the next match (the master stores it as `at`); `pushed:<run>` / `ended:<run>` → `run_pushed`
+  (a `run.pushed`, or a `run.agent_push` with result ok, after it was registered) / `run_ended`; `review:` /
+  `verified:` / `done:<KEY>` → `task_review|task_verified|task_done` (the task is at that status or past it; review <
+  verified < done); `merged:<KEY>` → `task_merged` (a `run.merged` after it was registered of a run working on the
+  task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<env>]` (a
+  deployment of that environment, else any of the project, succeeded after it was registered). What it refers to must
+  be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
+  master checks the stored state on every event that can make one hold (run/task/inbox/job/deployment events), at
+  start and every 30 s, and a time before the next sweep gets a timer of its own; so a follow-up whose event happened
+  while the master was down or the session slept still fires. When the condition holds the master answers the request
+  `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
+  instruction and how to report back, through the input path: a sleeping session wakes, a refreshed controller's
+  current session gets it. A condition that can no longer hold (the task cancelled, the run ended without a push, the
+  run, item or job gone) fires with `met: false` (`cannot happen`). Nobody answers one (409 `not_answerable`); it
+  expires after 7 days by default, or an hour after its time (at most 30 days), and an expired one tells the session
+  (`[follow-up <id> expired] …`). The session records what it did with `vibem chat follow-up result <id> "<line>"
+  [--failed|--skipped]` (the results route, item `result`, the newest wins), shown on the card. The chat shows a card:
+  the condition, the instruction and **Cancel follow-up** while it waits (the session is told), then what fired and
+  the result; a collapsed strip above the transcript lists every waiting follow-up of the chat with Cancel — for a
+  controller also those of its project's earlier controller sessions, which `GET /runs/:id/chat-requests` of a
+  controller session includes (they fire into it; it may read, cancel and report on them).
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

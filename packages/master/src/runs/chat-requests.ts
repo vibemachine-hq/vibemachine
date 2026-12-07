@@ -9,12 +9,17 @@
  * controller session.
  */
 import {
+  CHAT_REQUEST_EXPIRY_MAX_S,
   CHAT_REQUEST_EXPIRY_S,
   CHAT_REQUEST_KIND_RULES,
   CHAT_REQUEST_STATES,
   CHAT_REQUEST_UNANSWERABLE,
   chatRequestDismissedMessage,
   chatRequestMessage,
+  type ChatRequestFollowUpAnswer,
+  type ChatRequestFollowUpSpec,
+  FOLLOW_UP_RESULT_ITEM,
+  followUpExpiredMessage,
   type ChatRequest,
   type ChatRequestCreate,
   type ChatRequestFormInput,
@@ -57,6 +62,7 @@ import {
   type ProposedCall,
 } from './chat-owner-actions.js';
 import { endedRefOf, type ChatProgress } from './chat-progress.js';
+import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
 export interface ChatRequestDeps {
@@ -76,6 +82,8 @@ export interface ChatRequestDeps {
   ownerActions?: Pick<ChatOwnerActions, 'checkSpec' | 'apply'>;
   /** Progress cards (VM-1001); without it `progress` requests are refused. */
   progress?: Pick<ChatProgress, 'checkSpec' | 'status' | 'outcome' | 'retryCall'>;
+  /** Follow-ups (VM-1002); without it `follow_up` requests are refused. */
+  followUps?: Pick<ChatFollowUps, 'checkSpec' | 'outcome' | 'firesAt'>;
   /** Where a delivery that failed after an applied action is reported. */
   log?: (msg: string, data: Record<string, unknown>) => void;
   now?: () => number;
@@ -87,6 +95,12 @@ export class ChatRequests {
   private readonly now: () => number;
   /** Owner actions being applied right now (one apply per request). */
   private readonly applying = new Set<string>();
+  /** Follow-ups being fired or expired right now (one at a time per request). */
+  private readonly firing = new Set<string>();
+  private sweepTimer: ReturnType<typeof setInterval> | undefined;
+  private sweepMs = 30_000;
+  /** Timers of follow-ups whose time comes before the next sweep, by request id. */
+  private readonly dueTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
   constructor(private readonly deps: ChatRequestDeps) {
     this.now = deps.now ?? Date.now;
@@ -121,7 +135,17 @@ export class ChatRequests {
       const { retries: _set_by_the_master, ...own } = specData as ChatRequestProgressSpec;
       specData = this.progress().checkSpec(own, run, this.project(run)) as Record<string, unknown>;
     }
-    const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
+    let expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
+    if (body.kind === 'follow_up') {
+      const checked = this.followUps().checkSpec(specData as ChatRequestFollowUpSpec, run, this.project(run));
+      specData = checked as Record<string, unknown>;
+      // A time beyond the default expiry keeps the follow-up waiting until an hour after it (30 days at most).
+      const at = this.followUps().firesAt(checked);
+      if (at !== null && body.expires_in_s === undefined) {
+        const until = Math.ceil((at - this.now()) / 1000) + 3600;
+        expiresIn = Math.min(CHAT_REQUEST_EXPIRY_MAX_S, Math.max(expiresIn, until));
+      }
+    }
     const req = this.deps.repos.chatRequests.create({
       project_id: run.project_id,
       run_id: run.id,
@@ -134,16 +158,41 @@ export class ChatRequests {
     this.publish(req, run, actor, `asks: ${rules.title(req.spec)}`);
     // Already over (a quick job): answered with its outcome right away, after the card exists.
     if (req.kind === 'progress') queueMicrotask(() => void this.finishProgress(req.id));
+    // A condition that holds already (a task that is done) fires right away, after the card exists.
+    if (req.kind === 'follow_up') {
+      queueMicrotask(() => void this.checkFollowUp(req.id));
+      this.armFollowUp(req);
+    }
     return req;
   }
 
-  /** `GET /runs/:id/chat-requests`, oldest first. */
+  /**
+   * `GET /runs/:id/chat-requests`, oldest first. A controller session also gets the waiting follow-ups of the
+   * project's earlier controller sessions (VM-1002): they fire into it, so its chat lists them with Cancel.
+   */
   list(runId: string, grant: Grant | undefined, states?: string): { items: ChatRequest[] } {
     const run = this.run(runId);
     this.checkAccess(run, grant);
     const wanted = states ? parseStates(states) : undefined;
-    const items = this.deps.repos.chatRequests.listByRun(run.id).map((r) => this.settle(r, run));
+    const own = this.deps.repos.chatRequests.listByRun(run.id).map((r) => this.settle(r, run));
+    const items = [...own, ...this.inheritedFollowUps(run)].sort(
+      (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
+    );
     return { items: wanted ? items.filter((r) => wanted.includes(r.state)) : items };
+  }
+
+  /** Waiting follow-ups of the other controller sessions of a controller's project. */
+  private inheritedFollowUps(run: Run): ChatRequest[] {
+    if (run.mode !== 'controller') return [];
+    const out: ChatRequest[] = [];
+    for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
+      if (req.project_id !== run.project_id || req.run_id === run.id) continue;
+      const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+      if (from?.mode !== 'controller') continue;
+      const settled = this.settle(req, from);
+      if (settled.state === 'pending') out.push(settled);
+    }
+    return out;
   }
 
   /** `GET /chat-requests/:id`. */
@@ -247,17 +296,21 @@ export class ChatRequests {
    */
   results(id: string, results: readonly PlanItemResult[], grant: Grant | undefined, actor: string): ChatRequest {
     const { req, run } = this.load(id, grant);
-    if (req.kind !== 'plan' && req.kind !== 'diff') {
-      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a plan or diff`, {
+    if (req.kind !== 'plan' && req.kind !== 'diff' && req.kind !== 'follow_up') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a plan, diff or follow-up`, {
         reason: 'not_a_plan',
       });
     }
     if (req.state !== 'answered' || !req.answer) {
-      throw HttpError.conflict(`chat request ${req.id} is ${req.state}: results follow the owner's approval`, {
-        reason: 'not_answered',
-      });
+      throw HttpError.conflict(
+        req.kind === 'follow_up'
+          ? `follow-up ${req.id} is ${req.state}: a result follows when it fired`
+          : `chat request ${req.id} is ${req.state}: results follow the owner's approval`,
+        { reason: 'not_answered' },
+      );
     }
     if (req.kind === 'diff') return this.diffResult(req, run, results, actor);
+    if (req.kind === 'follow_up') return this.followUpResult(req, run, results, actor);
     const merged = mergePlanResults(req.answer as ChatRequestPlanAnswer, results);
     if (merged.issues.length) {
       throw HttpError.badRequest(`invalid results: ${merged.issues.slice(0, 8).join('; ')}`, {
@@ -289,6 +342,19 @@ export class ChatRequests {
     const done = this.deps.repos.chatRequests.updateAnswer(req.id, next as Record<string, unknown>, summary);
     if (!done) throw this.notPending(req);
     this.publish(done, run, actor, `results: ${summary}`);
+    return done;
+  }
+
+  /** The session's result of a follow-up that fired (VM-1002, item `result`; the newest wins). */
+  private followUpResult(req: ChatRequest, run: Run, results: readonly PlanItemResult[], actor: string): ChatRequest {
+    if (results.some((r) => r.item !== FOLLOW_UP_RESULT_ITEM)) {
+      throw HttpError.badRequest(`a follow-up has one item, ${FOLLOW_UP_RESULT_ITEM}`, { reason: 'invalid_results' });
+    }
+    const next = { ...(req.answer as ChatRequestFollowUpAnswer), results: [results[results.length - 1]!] };
+    const summary = oneLine(CHAT_REQUEST_KIND_RULES.follow_up.summary(next, req.spec));
+    const done = this.deps.repos.chatRequests.updateAnswer(req.id, next as Record<string, unknown>, summary);
+    if (!done) throw this.notPending(req);
+    this.publish(done, run, actor, `result: ${summary}`);
     return done;
   }
 
@@ -372,6 +438,10 @@ export class ChatRequests {
    * and their sessions get the finish message.
    */
   onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    // Follow-ups (VM-1002): any event that can make a condition hold checks the waiting ones.
+    if (this.deps.followUps && FOLLOW_UP_TRIGGER_TYPES.has(storedTypeOf(event))) {
+      for (const req of this.deps.repos.chatRequests.listPending('follow_up')) void this.checkFollowUp(req.id);
+    }
     const ref = endedRefOf(event);
     if (!ref || !this.deps.progress) return;
     for (const req of this.deps.repos.chatRequests.listPending('progress')) {
@@ -417,6 +487,96 @@ export class ChatRequests {
         request_id: id,
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  }
+
+  /**
+   * Follow-ups (VM-1002): checks every waiting follow-up — at start (events and times passed while the master was
+   * down), then every `intervalMs` (times, expiry, missed events). Stop with {@link stopFollowUps}.
+   */
+  startFollowUps(intervalMs = 30_000): void {
+    if (!this.deps.followUps || this.sweepTimer) return;
+    this.sweepMs = intervalMs;
+    void this.sweepFollowUps();
+    this.sweepTimer = setInterval(() => void this.sweepFollowUps(), intervalMs);
+    this.sweepTimer.unref?.();
+  }
+
+  stopFollowUps(): void {
+    if (this.sweepTimer) clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    for (const t of this.dueTimers.values()) clearTimeout(t);
+    this.dueTimers.clear();
+  }
+
+  /** A follow-up whose time comes before the next sweep gets a timer of its own (fires on time, not up to 30 s late). */
+  private armFollowUp(req: ChatRequest): void {
+    if (!this.sweepTimer || this.dueTimers.has(req.id)) return;
+    const at = this.deps.followUps?.firesAt(req.spec as ChatRequestFollowUpSpec) ?? null;
+    if (at === null) return;
+    const wait = at - this.now();
+    if (wait > this.sweepMs) return;
+    const timer = setTimeout(
+      () => {
+        this.dueTimers.delete(req.id);
+        void this.checkFollowUp(req.id);
+      },
+      Math.max(0, wait) + 5,
+    );
+    timer.unref?.();
+    this.dueTimers.set(req.id, timer);
+  }
+
+  /** Checks every waiting follow-up once. */
+  async sweepFollowUps(): Promise<void> {
+    if (!this.deps.followUps) return;
+    for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
+      await this.checkFollowUp(req.id);
+      this.armFollowUp(req);
+    }
+  }
+
+  /**
+   * Fires a waiting follow-up whose condition holds (or can no longer hold) — answered first, so a failed delivery
+   * never fires it twice — then delivers the instruction to the session; one that expired is expired and the session
+   * told. One check at a time per follow-up.
+   */
+  private async checkFollowUp(id: string): Promise<void> {
+    if (!this.deps.followUps || this.firing.has(id)) return;
+    this.firing.add(id);
+    try {
+      const req = this.deps.repos.chatRequests.get(id);
+      if (!req || req.state !== 'pending' || req.kind !== 'follow_up') return;
+      const run = this.run(req.run_id);
+      // Expiry and the end of a chat first; settle() tells the session of an expired follow-up.
+      if (this.settle(req, run).state !== 'pending') return;
+      const spec = req.spec as ChatRequestFollowUpSpec;
+      const outcome = this.deps.followUps.outcome(spec, req.created_at, run.project_id);
+      if (!outcome) return;
+      const value: ChatRequestFollowUpAnswer = {
+        fired_at: new Date(this.now()).toISOString(),
+        met: outcome.met,
+        note: oneLine(outcome.note),
+      };
+      const answer = value as unknown as Record<string, unknown>;
+      const done = this.deps.repos.chatRequests.resolve(req.id, {
+        state: 'answered',
+        answer,
+        summary: oneLine(CHAT_REQUEST_KIND_RULES.follow_up.summary(value, req.spec)),
+        resolved_by: 'system',
+        delivered_to: null,
+      });
+      if (!done) return;
+      this.publish(done, run, 'system', `fired: ${value.note}`);
+      const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), 'system');
+      this.deps.repos.chatRequests.delivered(req.id, to.id);
+    } catch (err) {
+      this.deps.log?.('follow-up not fired', {
+        request_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      this.firing.delete(id);
     }
   }
 
@@ -514,6 +674,18 @@ export class ChatRequests {
     });
     if (!done) return this.deps.repos.chatRequests.get(req.id) ?? req;
     this.publish(done, run, 'system', summary);
+    // A follow-up that expired tells its session (VM-1002): it waited for something that did not happen.
+    if (done.kind === 'follow_up' && state === 'expired') {
+      void this.deps
+        .deliver(run, this.project(run), followUpExpiredMessage(done), 'system')
+        .then((to) => this.deps.repos.chatRequests.delivered(done.id, to.id))
+        .catch((err: unknown) =>
+          this.deps.log?.('follow-up expiry not delivered', {
+            request_id: done.id,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+    }
     return done;
   }
 
@@ -529,6 +701,11 @@ export class ChatRequests {
       throw HttpError.conflict('this master cannot apply owner actions', { reason: 'not_supported' });
     }
     return this.deps.ownerActions;
+  }
+
+  private followUps(): NonNullable<ChatRequestDeps['followUps']> {
+    if (!this.deps.followUps) throw HttpError.conflict('this master has no follow-ups', { reason: 'not_supported' });
+    return this.deps.followUps;
   }
 
   private progress(): NonNullable<ChatRequestDeps['progress']> {
@@ -554,6 +731,13 @@ export class ChatRequests {
     const req = this.deps.repos.chatRequests.get(id);
     if (!req) throw HttpError.notFound('chat request not found');
     const run = this.run(req.run_id);
+    // The session an answer went to (a refreshed controller's current one) may read it and report its result.
+    if (grant?.kind === 'run' && req.delivered_to === grant.run) return { req, run };
+    // A controller session may see and cancel the waiting follow-ups of its project's earlier controller sessions.
+    if (grant?.kind === 'run' && req.kind === 'follow_up' && run.mode === 'controller') {
+      const own = this.deps.repos.runs.get(grant.run) as Run | undefined;
+      if (own?.mode === 'controller' && own.project_id === run.project_id) return { req, run };
+    }
     this.checkAccess(run, grant);
     return { req, run };
   }

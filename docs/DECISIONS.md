@@ -3641,3 +3641,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   without a project-wide `runs.read`) instead of filtering hits, so counts stay right. Transcript reads by another run
   write one `run.read` event per reader/run pair (looked up in the events table, so polling a live transcript writes
   one event); log and show reads are not audited, controllers' reads neither.
+- **2026-12-07 — Controller follow-ups are a chat request kind, checked against stored state (task VM-1002).** A
+  `follow_up` is a chat request the master answers when its condition holds, so the card, Cancel, expiry, the
+  delivery that wakes a sleeping session and the routing to a refreshed controller's current session are VM-994's.
+  Conditions are checked against the stored state and the event log since the follow-up was registered — not only
+  the live event — on relevant events, at start and every 30 s (plus a timer for a time before the next sweep), so a
+  restart or a missed event never loses one. A condition that can no longer hold fires as "cannot happen" instead of
+  waiting to expire, and an expired one tells the session: the session must not wait silently for something that
+  will not come. `task_merged` counts a merge of one of the task's runs into its merge branch, or the task verified
+  or done (VM-887's `merged:` waits for done; a controller checking a push wants the earlier signal). A cron
+  condition fires once at its next match: repeating work belongs to schedules. VM-887's task follow-ups ("do X when
+  Y" as a backlog task) stay as they are: they create work for a run; these wake the session that asked.

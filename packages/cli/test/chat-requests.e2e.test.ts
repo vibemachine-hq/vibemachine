@@ -164,3 +164,61 @@ describe('vibem chat progress (VM-1001)', () => {
     expect(bad.err.join('\n')).toMatch(/type: job or run/);
   });
 });
+
+describe('vibem chat follow-up (VM-1002)', () => {
+  it('registers a follow-up from --when, refuses a bad condition, records the result once it fired', async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatfollow', name: 'Chat follow-up' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const task = m.db.repos.tasks.create({ project_id: project.id, title: 'Push' } as never);
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const sent = await vibem(
+      ['chat', 'follow-up', '--when', `merged:${task.key}`, 'Verify it on main.', '--title', 'Check the merge'],
+      env,
+    );
+    expect(sent.code, sent.err.join('\n')).toBe(0);
+    expect(sent.out[0]).toMatch(
+      new RegExp(`^\\S{26} waiting for merged:${task.key}; the instruction arrives as a message when it fires$`),
+    );
+    const [req] = m.db.repos.chatRequests.listByRun(run.id);
+    expect(req).toMatchObject({
+      kind: 'follow_up',
+      state: 'pending',
+      spec: {
+        when: { on: 'task_merged', task: task.key, task_id: task.id },
+        instruction: 'Verify it on main.',
+        title: 'Check the merge',
+      },
+    });
+    const timed = await vibem(['chat', 'follow-up', '--when', 'in:2h', 'Look again.'], env);
+    expect(timed.code, timed.err.join('\n')).toBe(0);
+
+    const bad = await vibem(['chat', 'follow-up', '--when', 'soon', 'x'], env);
+    expect(bad.code).toBe(2);
+    expect(bad.err.join('\n')).toMatch(/one of in:/);
+    expect((await vibem(['chat', 'follow-up', 'x'], env)).code).toBe(2);
+
+    // Not fired yet: no result. Fired (written into the store here): the result goes on the card.
+    const early = await vibem(['chat', 'follow-up', 'result', req!.id, 'done'], env);
+    expect(early.code).toBe(1);
+    expect(early.err.join('\n')).toMatch(/a result follows when it fired/);
+    m.db.repos.chatRequests.resolve(req!.id, {
+      state: 'answered',
+      answer: { fired_at: new Date().toISOString(), met: true, note: `${task.key} is done` },
+      summary: `fired: ${task.key} is done`,
+      resolved_by: 'system',
+      delivered_to: run.id,
+    });
+    const result = await vibem(['chat', 'follow-up', 'result', req!.id, 'not on main yet', '--failed'], env);
+    expect(result.code, result.err.join('\n')).toBe(0);
+    expect(m.db.repos.chatRequests.get(req!.id)!.answer).toMatchObject({
+      results: [{ item: 'result', status: 'failed', note: 'not on main yet' }],
+    });
+  });
+});

@@ -1,0 +1,122 @@
+// The condition of a follow-up (task VM-1002) without zod: its parts, the words for it and the `--when` parser of
+// `vibem chat follow-up` (the CLI loads no zod; the schema is FollowUpWhen in chat-request-follow-up.ts).
+
+/** The item of a follow-up's result (`vibem chat follow-up result`). */
+export const FOLLOW_UP_RESULT_ITEM = 'result';
+
+/** Events a follow-up waits for (besides `time` and `cron`). */
+export const FOLLOW_UP_EVENTS = [
+  'run_pushed',
+  'run_ended',
+  'task_review',
+  'task_merged',
+  'task_verified',
+  'task_done',
+  'inbox_answered',
+  'job_finished',
+  'deployed',
+] as const;
+export type FollowUpEvent = (typeof FOLLOW_UP_EVENTS)[number];
+
+/** How far ahead a follow-up may wait (and its time be): 30 days, the longest a chat request lives. */
+export const FOLLOW_UP_MAX_AHEAD_S = 30 * 24 * 3600;
+
+/** A follow-up's condition as sent (the schema FollowUpWhen checks it). */
+export type FollowUpWhenInput =
+  | { on: 'time'; at: string }
+  | { on: 'cron'; cron: string; tz?: string | undefined; at?: string | undefined }
+  | { on: 'run_pushed' | 'run_ended'; run: string }
+  | { on: 'task_review' | 'task_merged' | 'task_verified' | 'task_done'; task: string; task_id?: string | undefined }
+  | { on: 'inbox_answered'; item: string }
+  | { on: 'job_finished'; job: string }
+  | { on: 'deployed'; env?: string | undefined };
+
+/** The condition in words: `VM-806 merged`, `at 2026-12-07 05:00 UTC`, `cron 0 9 * * *`. */
+export function followUpWhenText(w: FollowUpWhenInput): string {
+  switch (w.on) {
+    case 'time':
+      return `at ${timeText(w.at)}`;
+    case 'cron':
+      return `cron ${w.cron}${w.tz ? ` (${w.tz})` : ''}${w.at ? `, at ${timeText(w.at)}` : ''}`;
+    case 'run_pushed':
+      return `run ${w.run} pushed`;
+    case 'run_ended':
+      return `run ${w.run} ended`;
+    case 'task_review':
+      return `${w.task} in review`;
+    case 'task_merged':
+      return `${w.task} merged`;
+    case 'task_verified':
+      return `${w.task} verified`;
+    case 'task_done':
+      return `${w.task} done`;
+    case 'inbox_answered':
+      return `inbox item ${w.item} answered`;
+    case 'job_finished':
+      return `job ${w.job} finished`;
+    case 'deployed':
+      return w.env ? `deployed to ${w.env}` : 'a deployment succeeded';
+  }
+}
+
+/** `2026-12-07 05:00 UTC`. */
+function timeText(iso: string): string {
+  return `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+const DURATION = /^(\d{1,5})\s*(s|m|min|h|d)$/;
+const UNIT_S: Record<string, number> = { s: 1, m: 60, min: 60, h: 3600, d: 86400 };
+
+/**
+ * `vibem chat follow-up --when` (VM-1002): `in:30m` · `at:<ISO time>` · `cron:<5 fields>[@<tz>]` · `pushed:<run>` ·
+ * `ended:<run>` · `review:<KEY>` · `merged:<KEY>` · `verified:<KEY>` · `done:<KEY>` · `answered:<inbox id>` ·
+ * `job:<id>` · `deployed[:<env>]`. Throws an Error naming the accepted forms.
+ */
+export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
+  const text = raw.trim();
+  const i = text.indexOf(':');
+  const head = (i < 0 ? text : text.slice(0, i)).toLowerCase();
+  const rest = i < 0 ? '' : text.slice(i + 1).trim();
+  const need = (what: string): string => {
+    if (!rest) throw new Error(`--when ${head}: needs ${what} (${head}:<${what}>)`);
+    return rest;
+  };
+  switch (head) {
+    case 'in': {
+      const m = DURATION.exec(need('duration').toLowerCase());
+      if (!m) throw new Error(`--when in:${rest}: a duration like 45m, 2h or 1d`);
+      return { on: 'time', at: new Date(now + Number(m[1]) * UNIT_S[m[2]!]! * 1000).toISOString() };
+    }
+    case 'at': {
+      const t = Date.parse(need('time'));
+      if (Number.isNaN(t)) throw new Error(`--when at:${rest}: an ISO time like 2026-12-07T09:00Z`);
+      return { on: 'time', at: new Date(t).toISOString() };
+    }
+    case 'cron': {
+      const at = need('expression').lastIndexOf('@');
+      return at > 0
+        ? { on: 'cron', cron: rest.slice(0, at).trim(), tz: rest.slice(at + 1).trim() }
+        : { on: 'cron', cron: rest };
+    }
+    case 'pushed':
+      return { on: 'run_pushed', run: need('run id') };
+    case 'ended':
+      return { on: 'run_ended', run: need('run id') };
+    case 'review':
+    case 'merged':
+    case 'verified':
+    case 'done':
+      return { on: `task_${head}`, task: need('task') };
+    case 'answered':
+      return { on: 'inbox_answered', item: need('inbox id') };
+    case 'job':
+      return { on: 'job_finished', job: need('job id') };
+    case 'deployed':
+      return rest ? { on: 'deployed', env: rest } : { on: 'deployed' };
+    default:
+      throw new Error(
+        `--when ${text}: one of in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>], pushed:<run>, ended:<run>, ` +
+          'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, deployed[:<env>]',
+      );
+  }
+}

@@ -47,6 +47,7 @@ import { builtinOf, helpLines, slashRegistry, type SlashCommand } from '../../ui
 import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemLine } from './commands.js';
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
+import { FollowUpStrip } from '../../transcript/FollowUpRequestCard.js';
 
 export interface ControllerChatProps {
   /**
@@ -729,6 +730,7 @@ export function ControllerChat({
             <ChatTranscript
               key={run.id}
               run={run}
+              current
               onCount={setCount}
               onCompaction={setCompaction}
               onCommands={onCommands}
@@ -990,8 +992,11 @@ function ChatTranscript({
   onCompaction,
   onCommands,
   toolbarIn,
+  current = false,
 }: {
   run: Run;
+  /** The chat's current session (not an earlier one shown above it): it shows the waiting follow-ups (VM-1002). */
+  current?: boolean;
   onCount?: (n: number) => void;
   onCompaction?: (c: Compaction) => void;
   /** The session's own slash commands (task VM-80). */
@@ -1026,10 +1031,11 @@ function ChatTranscript({
     const owner = [
       ...ownerBlocks(inputs.data ?? [], delivery.data?.items),
       ...wake,
-      ...chatRequestBlocks(requests.data ?? []),
+      // Follow-ups of an earlier controller session are listed in the strip only (VM-1002).
+      ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, live]);
+  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, live, run.id]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);
@@ -1038,6 +1044,7 @@ function ChatTranscript({
   useEffect(() => onCommands?.(commands), [commands, onCommands]);
   return (
     <div className="px-2 py-2">
+      {current ? <FollowUpStrip requests={requests.data ?? []} /> : null}
       {blocks.length === 0 && !snap.loading ? (
         <p className="px-2 py-4 text-[13px] text-tx3">
           {live ? 'Waiting for the first reply…' : 'Nothing in this session yet.'}

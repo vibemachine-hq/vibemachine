@@ -26,6 +26,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   applies). Away from the chat: one question per inbox card; related ones share a group.
 - Long work you started (package sync, node update, manual run): \`vibem chat progress job|run <id>\` shows it live;
   the outcome is your next message.
+- Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
@@ -174,6 +175,8 @@ second; one root change per approval, saying what and why. Every command is audi
   change applied\`).
 - Started something long (a package sync, a node update, a manual run): \`vibem chat progress job|run <id>\` shows it
   live in the chat (Stop/Retry for the owner); the outcome arrives as your next message.
+- To check on something later (a push, a merge, an answer, a job, a time): \`vibem chat follow-up --when <condition>
+  "<what to do>"\` (\`vibem chat follow-up --help\`); it wakes you with the instruction, the owner sees and can cancel it.
 - Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
