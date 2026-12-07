@@ -1,15 +1,15 @@
 // Integration commands (SPEC §17.44, task VM-817): ls|add|show|set|test|rm; smoke (live smoke tests, VM-822). `use` is VM-818;
 // `ops`/`call` (agent access through the master) and `mcp` (the "MCP for agents" toggle) are VM-821.
 // Credentials never go on the command line: --token reads stdin (-) or a file (@path), --token-secret names a vault secret.
-import {
-  LIVE_SMOKE_PROVIDER_IDS,
-  LIVE_SMOKE_PROVIDERS,
-  type Integration,
-  type IntegrationTestResult,
-  type LiveSmokeReport,
-  type ProjectIntegrations,
-  type SecretInput,
+import type {
+  Integration,
+  IntegrationTestResult,
+  LiveSmokeReport,
+  ProjectIntegrations,
+  SecretInput,
 } from '@vibem/shared';
+// The light entry: the smoke providers without the zod schemas (the CLI bundle stays zod-free, task 227, VM-1095).
+import { LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';

@@ -1,5 +1,7 @@
 // Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
-import { AccountPlan, planLabel, planRatio, windowCapacity, type Account } from '@vibem/shared';
+import type { Account } from '@vibem/shared';
+// The light entry: these helpers without the zod schemas (the CLI bundle stays zod-free, task 227, VM-1095).
+import { ACCOUNT_PLAN_PATTERN, planLabel, planRatio, windowCapacity } from '@vibem/shared/light';
 import { integrationAlias } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -359,7 +361,7 @@ export const accountCommands: Command[] = [
         throw new UsageError('--secret and --no-secret exclude each other', ctx.command);
       }
       const planArg = ctx.str('plan');
-      if (planArg !== undefined && planArg !== 'auto' && !AccountPlan.safeParse(planArg).success) {
+      if (planArg !== undefined && planArg !== 'auto' && !ACCOUNT_PLAN_PATTERN.test(planArg)) {
         throw new UsageError('--plan takes a lower-case plan name like max_5x, or auto', ctx.command);
       }
       const priority = ctx.int('priority');
