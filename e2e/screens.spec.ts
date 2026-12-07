@@ -1980,6 +1980,173 @@ test('diff window (VM-1000): config, prompt, lane and pipeline changes as a diff
   ]);
 });
 
+test('progress card (VM-1001): a job and a run live in the chat with status, log tail, Stop, Retry and Open', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const JOB = '01M96Z00000000000000000J0B';
+  const RUN = '01M96Z0000000000000000RVN1';
+  const NEXT = '01M96Z0000000000000000RVN2';
+  const started = new Date(Date.now() - 95_000).toISOString();
+  const progress: Record<string, Record<string, unknown>> = {
+    PG1: {
+      ref: { type: 'job', id: JOB },
+      label: 'package_sync',
+      status: 'running',
+      ended: false,
+      ok: false,
+      percent: 40,
+      message: 'nix profile for shop',
+      error: null,
+      created_at: started,
+      started_at: started,
+      ended_at: null,
+      log: [
+        'resolving jq 1.7.1, ripgrep 14.1.0',
+        'fetching 12 store paths (38.2 MiB)',
+        'building profile generation 7 — 日本語のログ行も折り返す',
+      ],
+      can_stop: true,
+      can_retry: false,
+      open_path: `/jobs?job=${JOB}`,
+      project: null,
+    },
+    PG2: {
+      ref: { type: 'run', id: RUN },
+      label: 'dev',
+      status: 'failed',
+      ended: true,
+      ok: false,
+      percent: null,
+      message: null,
+      error: 'exit 1: pnpm test failed (3 files)',
+      created_at: started,
+      started_at: started,
+      ended_at: new Date(Date.now() - 20_000).toISOString(),
+      log: ['placement node-a', 'container started', 'agent exited with code 1'],
+      can_stop: false,
+      can_retry: true,
+      open_path: `/projects/shop/runs/${RUN}`,
+      project: 'shop',
+    },
+  };
+  const request = (id: string, i: number, spec: Record<string, unknown>, answered?: Record<string, unknown>) => ({
+    id: `01M96Z00000000000000000${id}`,
+    project_id: shop.id,
+    run_id: chat.id,
+    kind: 'progress',
+    spec,
+    state: answered ? 'answered' : 'pending',
+    answer: answered ?? null,
+    summary: answered ? 'failed after 1m 15s: exit 1: pnpm test failed (3 files)' : null,
+    resolved_by: answered ? 'system' : null,
+    delivered_to: answered ? chat.id : null,
+    created_by: `run:${chat.id}`,
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+    resolved_at: answered ? new Date().toISOString() : null,
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  });
+  const requests = [
+    request('PG1', 0, {
+      ref: { type: 'job', id: JOB },
+      title: 'Job package_sync',
+      what: 'Installing **jq** and **ripgrep** for the deploy scripts',
+    }),
+    request(
+      'PG2',
+      1,
+      { ref: { type: 'run', id: RUN }, title: 'Run dev' },
+      { ref: { type: 'run', id: RUN }, status: 'failed', ok: false, error: 'exit 1', retries: 0 },
+    ),
+  ];
+  const calls: string[] = [];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  await page.route('**/api/v1/chat-requests/*/progress', (r) => {
+    const id = r.request().url().split('/chat-requests/')[1]!.split('/')[0]!;
+    return r.fulfill({ json: progress[id.slice(-3)] });
+  });
+  await page.route(`**/api/v1/jobs/${JOB}/cancel`, async (r) => {
+    calls.push('cancel job');
+    Object.assign(progress.PG1!, {
+      status: 'cancelled',
+      ended: true,
+      ended_at: new Date().toISOString(),
+      can_stop: false,
+      can_retry: true,
+    });
+    Object.assign(requests[0]!, {
+      state: 'answered',
+      answer: { ref: { type: 'job', id: JOB }, status: 'cancelled', ok: false, error: null, retries: 0 },
+      summary: 'cancelled after 1m 40s',
+      resolved_by: 'system',
+    });
+    await r.fulfill({ json: {} });
+  });
+  await page.route('**/api/v1/chat-requests/*/retry', async (r) => {
+    calls.push(`retry ${r.request().url().split('/chat-requests/')[1]!.split('/')[0]!.slice(-3)}`);
+    Object.assign(progress.PG2!, {
+      ref: { type: 'run', id: NEXT },
+      status: 'queued',
+      ended: false,
+      error: null,
+      ended_at: null,
+      started_at: null,
+      created_at: new Date().toISOString(),
+      log: [],
+      can_stop: true,
+      can_retry: false,
+      open_path: `/projects/shop/runs/${NEXT}`,
+    });
+    Object.assign(requests[1]!, {
+      state: 'pending',
+      answer: null,
+      summary: null,
+      spec: { ref: { type: 'run', id: NEXT }, title: 'Run dev', retries: 1 },
+    });
+    await r.fulfill({ json: requests[1] });
+  });
+  await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+  await settle(page);
+  const cards = page.locator('[data-testid="chat-request"][data-kind="progress"]');
+  await expect(cards).toHaveCount(2);
+  const job = cards.nth(0);
+  await expect(job).toContainText('Job package_sync');
+  await expect(job).toContainText('running');
+  await expect(job).toContainText('40% · nix profile for shop');
+  await expect(job.getByRole('progressbar', { name: 'Progress' })).toHaveAttribute('aria-valuenow', '40');
+  await expect(job.getByLabel('Last log lines')).toContainText('building profile generation 7');
+  await expect(job.getByRole('link', { name: 'Open' })).toHaveAttribute('href', `/jobs?job=${JOB}`);
+  await expect(job.getByRole('button', { name: 'Retry' })).toHaveCount(0);
+  await expect(job.getByRole('button', { name: 'Send answer' })).toHaveCount(0);
+  const run = cards.nth(1);
+  await expect(run).toHaveAttribute('data-state', 'answered');
+  await expect(run).toContainText('exit 1: pnpm test failed (3 files)');
+  await expect(run).toContainText('The session was told: failed after 1m 15s');
+  await expect(run.getByRole('link', { name: 'Open' })).toHaveAttribute('href', `/projects/shop/runs/${RUN}`);
+  await job.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1001-progress-cards', { keepLayout: true });
+
+  // Stop the job: it ends, the card shows the outcome the session was told.
+  await job.getByRole('button', { name: 'Stop' }).click();
+  await expect(job).toHaveAttribute('data-state', 'answered');
+  await expect(job).toContainText('cancelled');
+  await expect(job).toContainText('The session was told: cancelled after 1m 40s');
+  await expect(job.getByRole('button', { name: 'Stop' })).toHaveCount(0);
+
+  // Retry the failed run: the card follows the new run.
+  await run.getByRole('button', { name: 'Retry' }).click();
+  await expect(run).toHaveAttribute('data-state', 'pending');
+  await expect(run).toContainText('queued');
+  await expect(run).toContainText('retried 1×');
+  await expect(run.getByRole('link', { name: 'Open' })).toHaveAttribute('href', `/projects/shop/runs/${NEXT}`);
+  await run.scrollIntoViewIfNeeded();
+  await check(page, w, info, 'vm1001-progress-retried', { keepLayout: true });
+  expect(calls).toEqual(['cancel job', 'retry PG2']);
+});
+
 test('screen long chat opens at its newest message above the pinned composer (task 538)', async ({ page }, info) => {
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
