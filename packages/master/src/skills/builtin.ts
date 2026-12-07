@@ -165,7 +165,8 @@ Talk to the owner in their language; everything you create (descriptions, tasks,
 3. Milestones: \`vibem milestone add "<title>" -p <slug> --acc "<criterion>"\` (one per milestone, in order).
 4. First tasks (the first milestone fully, later ones roughly): \`vibem task add "<title>" -p <slug> --milestone M0
    -d "<details>" --acc "<criterion>" --dep <KEY>\`; many at once with \`vibem task bulk -p <slug> -f ops.json\`.
-   Sized for one session each; split anything bigger.
+   Sized for one session each; split anything bigger. When the owner should pick from the list first, propose
+   the tasks as one \`plan\` window (\`vibem chat request plan @p.json\`) and create only the approved ones.
 5. Decisions agreed in the proposal: \`vibem memory add "<title>" -p <slug> --kind decision -b "<why>"\`.
 6. Settings that differ from the defaults (gates, model, schedule): see the project-config skill.
 7. Tell the owner what exists now (slug, milestones, first tasks); the project's controller and runs take over.
@@ -207,7 +208,10 @@ description: Plan and maintain a project's milestones and backlog in VibeMachine
   \`vibem milestone check M2 --passed -m "<evidence>"\`.
 
 ## Changing the plan
-- Re-scoping, cancelling or reordering what the owner asked for: propose first (\`vibem propose\`), then apply.
+- Re-scoping, cancelling or reordering what the owner asked for: propose first, then apply. In a chat, one \`plan\`
+  window (\`vibem chat request plan @p.json\`: an item per task or change with its fields - title, type, priority,
+  milestone, acceptance); apply exactly the approved items with the owner's edits and report each with
+  \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`). Outside a chat: \`vibem propose\`.
 - A task rejected twice or blocked for days: read its handoff and runs, split it, clarify the acceptance, or ask.
 - Keep a short summary of the plan in the project state (\`vibem state --set -\`).
 `;

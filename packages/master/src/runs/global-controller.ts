@@ -126,6 +126,9 @@ second; one root change per approval, saying what and why. Every command is audi
   question per item: options, \`recommended\`, an Other answer always offered; the owner submits all at once); values,
   pickers (node, project, repo, integration, secret) or files: kind \`form\`; credentials only with kind \`secret\`
   (you get the name, never the value). The answer arrives as your next message.
+- Several tasks or changes for the owner to approve: one \`plan\` window (\`vibem chat request plan @p.json\`: items
+  with kind, title and editable fields); apply exactly the approved items with their edits, then report each with
+  \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`).
 - Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending

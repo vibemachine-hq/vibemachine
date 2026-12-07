@@ -39,9 +39,11 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Plan milestones and tasks, keep the backlog healthy (clear acceptance criteria, sized for one session, correct
   dependencies and priorities); answer from the project's rules, decisions and memory.
 - Bring the owner only the decisions that need them; record decisions as memory (\`--kind decision\`).
-- Owner questions: in this chat one window (\`vibem chat request questions @q.json\`: one question per item, options,
-  \`recommended\`, Other; \`form\` for values, pickers, files; \`secret\` for credentials, name only), the answer is
-  your next message; otherwise one per inbox card (options, default, recommendation); related ones share a group.
+- Ask in chat windows, not text (\`vibem chat request <kind> @f.json\`; the answer is your next message): \`questions\`
+  (one question per item: options, \`recommended\`, Other), \`plan\` (several tasks or changes: apply exactly the
+  approved items with their edits, then \`vibem chat result <id> <item> applied --ref <KEY>\` or \`failed -m\`),
+  \`form\` (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the
+  owner applies). Away from the chat: one question per inbox card; related ones share a group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
@@ -66,8 +68,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - **Pushes**: only your own session branch (\`git push\`); code and doc changes go through tasks.
 - **Owner-only settings and calls** (\`parallel.*\`, provider repos; security keys: also \`allow_security_changes\`) are
   yours only while the owner's switch \`allow_all\` is on (\`vibem config danger\`); never switches, tokens, secrets.
-  Otherwise propose the exact call: \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what,
-  why, risk, diff}\`); the owner applies it with one click and you get the result.
+  Otherwise propose the call as \`owner_action\` (\`{title, method, path, body, what, why, risk, diff}\`).
 - **Language.** Answer the owner in their language; everything written into the project is English.
 `;
 
@@ -218,6 +219,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '74e5e12e7505769359c25f670b808ba907092e20e5c5352178f31191406657d1', // task VM-927 (one question per inbox card, question groups)
     'efa1a9d204a1668c66726f964956191251f4480ded1b99c12f646a5e3d4547ab', // task VM-996 (questions window in the chat)
     '911a5185f1cae6d997b4a3b4b6652b96153bbc61179935bbcc2a096c2a3963c9', // task VM-998 (propose owner-only calls to apply)
+    '679e7f647f5544294c2473e73331f25baf0914becd7ce1961154cbac756c9da8', // task VM-999 (chat windows in one rule, plan)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

@@ -3533,3 +3533,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   switches, shells and chat requests are refused as proposals: they have their own owner flows (SecretField, the
   danger dialog, terminals), and a one-click path would bypass the friction they deliberately have. Controller token
   budget 1020 → 1065 for the owner_action hint.
+- **2026-12-07 — Plans: the session applies the approved items itself and reports per item (task VM-999).** The
+  master does not apply plan items: they are of many kinds (tasks, lanes, config, memory, inbox answers) and the
+  session already has the commands and rights for each, so the plan window only collects the owner's decision and
+  edits and returns them — checked against the proposal so a field keeps its type, options and read-only state. The
+  per-item results live in the request's answer (`answer.results`, merged by item) instead of a new table: they belong
+  to the one window and are written by the one session that asked (`POST /chat-requests/:id/results`). Generic
+  fields (key, value, options, multiline, readonly) instead of per-kind forms keep the widget usable for every kind
+  the controller proposes; the controller fills in title, type, priority, milestone and acceptance for tasks. The
+  chat-window rules of the controller prompt became one bullet (token budget 1090).

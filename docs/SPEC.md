@@ -2401,7 +2401,7 @@ event's `data.placement`.
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
-  10 quick picks; answer `{text}`), `secret`, `questions`, `form` and `owner_action` (below).
+  10 quick picks; answer `{text}`), `secret`, `questions`, `form`, `owner_action` and `plan` (below).
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller
@@ -2446,6 +2446,22 @@ event's `data.placement`.
   failed call (e.g. 409 `confirmation_required`, a stale version) is reported, not retried. **Reject** needs a reason
   and sends `{decision: rejected, reason}`. Only the owner answers (the answer route is owner-only); the session's
   token can neither apply nor replay it. Unanswered proposals expire like every request (7 days, `expires_in_s`).
+- **Plans with checkboxes** (owner 2026-12-06, task VM-999): several proposed items in one window — `vibem chat
+  request plan '{"title": "…", "items": [{"id": "api", "kind": "task", "title": "…", "details": "…", "fields":
+  [{"key": "priority", "value": 1}, {"key": "type", "value": "feature", "options": ["feature", "bug"]},
+  {"key": "acceptance", "value": "…", "multiline": true}, {"key": "milestone", "value": "M5", "readonly": true}],
+  "checked": true}]}'` (up to 40 items of kind `task`, `lane`, `config`, `memory`, `inbox_answer` or `other`, 12
+  fields each; a field is a text, number, boolean or null value, a select with `options`, a multi-line text, or
+  read-only). Each item has a checkbox (preselected unless `checked: false`) and an Edit toggle for its title and
+  fields; "Apply selected (n)" sends every item approved or not, with the changed values only. The master checks the
+  edits against the proposal (same type, an offered option, read-only fields untouched; 400 `invalid_answer` with
+  every issue) and the session gets `{approved: [{id, kind, title, fields (final values), edited: [keys]}],
+  declined: [ids]}` (summary `2 of 3 approved (1 edited)`). The session applies exactly the approved items with
+  their edits and reports each — `vibem chat result <id> <item> applied|failed|skipped [--ref VM-12] [-m why]`
+  (`POST /chat-requests/:id/results`, the session that sent it or the owner; merged by item, the newest wins; only
+  approved items of an answered plan) — and the window shows each item with its result (created VM-12, failed: why,
+  waiting for the session) and the declined ones struck through. Controllers (prompts and the roadmap-planning and
+  project-setup skills) propose several tasks or changes this way.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,
