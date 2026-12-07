@@ -30,6 +30,7 @@ import {
   nodeSampleRepository,
 } from './repositories/nodes.js';
 import { masterSampleRepository } from './repositories/master-samples.js';
+import { dbSampleRepository } from './repositories/db-samples.js';
 import { masterUpdateRepository } from './repositories/master-updates.js';
 import { runbookRepository } from './repositories/runbooks.js';
 import { projectRepository } from './repositories/projects.js';
@@ -122,6 +123,7 @@ export function createRepositories(base: RepoContext) {
     nodeLogs: nodeLogRepository(ctx),
     nodeSamples: nodeSampleRepository(ctx),
     masterSamples: masterSampleRepository(ctx),
+    dbSamples: dbSampleRepository(ctx),
     masterUpdates: masterUpdateRepository(ctx),
     accounts: accountRepository(ctx),
     memory: memoryRepository(ctx),

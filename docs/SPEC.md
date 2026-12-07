@@ -3441,6 +3441,21 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `database`, on `ALLOW_ALL_NEVER_TAGS`, so `allow_all` never opens them); credential tables are refused to it in SQL
   (403); its SQL write is destructive — it waits for the owner's confirmation (§10, task 147), whose item shows the
   statement and the dry run ("Dry run (rolled back): N rows would change"), and is repeated with `--confirm <item>`.
+- **Database statistics** (task VM-1135, part 1 of VM-1065): what the master's SQLite file looks like and how it
+  grows, read-only and without SQL. Every minute (with the master's own memory history, `server.ts` only) the master
+  samples the file and `-wal` size, `page_size`/`page_count` and `freelist_count` (stat calls and pragmas: about 0.1 ms)
+  into the `1m`/`15m` buckets of `db_samples` (last values, the WAL's highest), the retention of the master history (1
+  minute kept 24 h, 15 minutes kept 30 days, pruned by `gc`, result `db_stats_purged`). Every 15 minutes, and at the first
+  sample, it measures every table: rows (`count(*)`) and, when SQLite has `dbstat`, the bytes of the table with its
+  indexes (a page walk: about 70 ms on a 94 MB database, so not every minute; without dbstat rows only). Each measured
+  sample keeps the sizes (`{table: [rows, bytes]}`), which gives growth per day (from the oldest measurement in the
+  range, after an hour of history). The tables that grow with use are listed with what bounds them: `events`, `jobs`,
+  `job_logs`, `usage_buckets`, `run_usage`, `inbox_items`, `task_notes`, `automation_executions`, `telegram_messages`
+  (none), `run_log` and `pipeline_run_logs` (kept with their run), `entity_history` (`history.retention_days`, per
+  entity), the node/master/database histories (1m 24 h, 15m 30 days), `node_log_lines` (500 lines / 24 h per node),
+  `idempotency_keys` (until expiry). `GET /system/db?range=24h|7d|30d` and `vibem admin db stats [--range] [--json]`;
+  capability `system.db_stats` (both controllers by default; the owner always), unlike the `/admin/db/*` repairs. The
+  report carries the cost of the last sample and table measurement (`cost_ms`).
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,

@@ -2,6 +2,7 @@ import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
+import { DbStats, DbStatsQuery } from '../schemas/db-stats.js';
 import {
   INTEGRATION_SOURCES,
   Integration,
@@ -3892,6 +3893,18 @@ export const routes = defineRoutes({
     tags: ['system'],
     scopes: [O, CG],
     response: MasterUpdateList,
+  },
+  getDbStats: {
+    method: 'GET',
+    path: '/system/db',
+    summary:
+      "The master database's statistics (task VM-1135): file and WAL size, pages and free pages, the biggest tables " +
+      'with rows, bytes and growth per day, the tables that grow without bound with the retention setting of each, ' +
+      'and the history (sampled every minute; range 24h|7d|30d). The owner and both controllers; no SQL',
+    tags: ['system'],
+    scopes: [O, CG, C],
+    query: DbStatsQuery,
+    response: DbStats,
   },
   getGitProxyStats: {
     method: 'GET',

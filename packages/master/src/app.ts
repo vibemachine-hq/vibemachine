@@ -106,6 +106,7 @@ import { registerJobRoutes } from './api/jobs.js';
 import { registerWaitRoutes } from './api/wait.js';
 import { BackupService } from './backups/service.js';
 import { DbMaintenance } from './dbmaint/service.js';
+import { DbStatsService } from './dbmaint/stats.js';
 import { registerDbMaintenanceRoutes } from './api/dbmaint.js';
 import { NodeExecs } from './nodes/exec.js';
 import { TestMachines } from './runs/test-machines.js';
@@ -1242,11 +1243,33 @@ export async function buildApp({
     app.addHook('onReady', async () => masterHistory.start());
     app.addHook('onClose', async () => masterHistory.stop());
   }
+  // Database statistics (task VM-1135): file, WAL and pages every minute, table sizes every 15 minutes.
+  const dbStats = db
+    ? new DbStatsService({
+        sqlite: db.sqlite,
+        // The file actually open (an injected test database is in memory whatever VIBEM_DB_PATH says).
+        dbPath: db.sqlite.memory ? ':memory:' : db.sqlite.name,
+        repo: db.repos.dbSamples,
+        config: () => {
+          try {
+            return resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config;
+          } catch {
+            return undefined;
+          }
+        },
+        now,
+        onError: (err) => app.log.warn({ err }, 'database statistics sample failed'),
+      })
+    : undefined;
+  if (dbStats && sampleMaster) {
+    app.addHook('onReady', async () => dbStats.start());
+    app.addHook('onClose', async () => dbStats.stop());
+  }
   if (jobs && db) {
     jobs.register(
       'gc',
       // Transcript retention is built with the transcript service below; gc runs only after the app is ready.
-      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory),
+      gcRunner(db.repos, now, artifactService, () => transcriptRetention, nodeHistory, masterHistory, dbStats),
     );
     // Daily gc (retention of history, artifacts and transcripts, task VM-7): an hour after the start, then every day.
     let gcTimer: NodeJS.Timeout | undefined;
@@ -4616,6 +4639,8 @@ export async function buildApp({
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
+        if (dbStats)
+          registerRoute(api, routes.getDbStats, { repos: db.repos }, ({ query }) => dbStats.get(query.range));
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

@@ -8,7 +8,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /**
  * `gc` job (SPEC §17.20): removes expired idempotency keys and entity history older than the configured retention
  * (`history.retention_days`, SPEC §17.18; null = keep all), expired artifacts (task 155) and transcripts past
- * `transcripts.keep_per_mode` (task VM-7) and node resource history past its retention (task VM-310), the master's own memory history too (task VM-723). More collectors join as their data appears.
+ * `transcripts.keep_per_mode` (task VM-7) and node resource history past its retention (task VM-310), the master's own memory history (task VM-723) and the database statistics history (task VM-1135) too. More collectors join as their data appears.
  */
 export function gcRunner(
   repos: Pick<Repositories, 'idempotency' | 'history' | 'config'>,
@@ -21,6 +21,8 @@ export function gcRunner(
   nodeHistory?: { gc(): Record<string, number> },
   /** The master's own memory history (task VM-723), same retention. */
   masterHistory?: { gc(): Record<string, number> },
+  /** Database statistics history (task VM-1135), same retention. */
+  dbStats?: { gc(): Record<string, number> },
 ): JobRunner {
   return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
@@ -89,6 +91,17 @@ export function gcRunner(
           .join(', ')}`,
       );
     }
+    let dbStatsResult: Record<string, number> | undefined;
+    if (dbStats) {
+      signal.throwIfAborted();
+      progress(98, 'database statistics history');
+      dbStatsResult = dbStats.gc();
+      log(
+        `database statistics buckets removed: ${Object.entries(dbStatsResult)
+          .map(([by, n]) => `${by} ${n}`)
+          .join(', ')}`,
+      );
+    }
     progress(100, 'done');
     return {
       idempotency_keys_purged: purged,
@@ -97,6 +110,7 @@ export function gcRunner(
       ...(transcriptsResult ? { transcripts: transcriptsResult } : {}),
       ...(nodeHistoryResult ? { node_history_purged: nodeHistoryResult } : {}),
       ...(masterHistoryResult ? { master_history_purged: masterHistoryResult } : {}),
+      ...(dbStatsResult ? { db_stats_purged: dbStatsResult } : {}),
     };
   };
 }

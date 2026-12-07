@@ -329,6 +329,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   runGc: { operationId: 'runGc', method: 'POST', path: '/system/gc', body: true },
   getMasterStorage: { operationId: 'getMasterStorage', method: 'GET', path: '/system/storage', body: false },
   getMasterUpdates: { operationId: 'getMasterUpdates', method: 'GET', path: '/system/updates', body: false },
+  getDbStats: { operationId: 'getDbStats', method: 'GET', path: '/system/db', body: false },
   getGitProxyStats: { operationId: 'getGitProxyStats', method: 'GET', path: '/system/git-proxy', body: false },
   getMasterHistory: { operationId: 'getMasterHistory', method: 'GET', path: '/system/history', body: false },
   runBackup: { operationId: 'runBackup', method: 'POST', path: '/backup', body: true },

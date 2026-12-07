@@ -1,9 +1,10 @@
 /**
  * `vibem admin db …` (task VM-461, SPEC §15 "Database maintenance"): copies, integrity, migrations, a node's status,
  * the secret scan and single SQL statements on the master database. Owner; the global controller in danger mode (a
- * SQL write from it waits for the owner's confirmation: repeat the call with --confirm <item>).
+ * SQL write from it waits for the owner's confirmation: repeat the call with --confirm <item>). `admin db stats`
+ * (task VM-1135) is read-only numbers, also for both controllers.
  */
-import type { DbBackup, DbRepairResult, DbSqlResult } from '@vibem/shared';
+import type { DbBackup, DbRepairResult, DbSqlResult, DbStats, DbTableStats } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { bytes } from './containers.js';
 import { textArg } from './inbox.js';
@@ -26,7 +27,59 @@ function sqlLines(r: DbSqlResult): string[] {
   ];
 }
 
+/** History ranges of `admin db stats` (DB_STATS_RANGES; kept here, the CLI bundle is zod-free). */
+const STATS_RANGES = ['24h', '7d', '30d'] as const;
+
+const signed = (n: number, unit: (v: number) => string) => `${n < 0 ? '-' : '+'}${unit(Math.abs(n))}/day`;
+const count = (n: number) => String(Math.round(n));
+
+function tableLine(t: DbTableStats, extra?: string): string {
+  const growth = [
+    t.rows_per_day !== null ? `${signed(t.rows_per_day, count)} rows` : null,
+    t.bytes_per_day !== null ? signed(t.bytes_per_day, bytes) : null,
+  ].filter(Boolean);
+  return line(
+    `  ${t.name}`,
+    `${t.rows} rows`,
+    t.bytes !== null ? bytes(t.bytes) : null,
+    growth.length ? growth.join(', ') : null,
+    extra,
+  );
+}
+
+/** The `admin db stats` text: file, WAL, pages, growth, the biggest and the unbounded tables, the cost. */
+export function dbStatsLines(s: DbStats): string[] {
+  const free = s.freelist_pages * s.page_size;
+  return [
+    line(s.file, bytes(s.file_bytes), `WAL ${bytes(s.wal_bytes)}`, `journal ${s.journal_mode}`),
+    `pages: ${s.page_count} × ${s.page_size} B, ${s.freelist_pages} free (${bytes(free)})`,
+    s.file_bytes_per_day !== null
+      ? `growth: ${signed(s.file_bytes_per_day, bytes)} over ${s.history.range}`
+      : `growth: not enough history yet (an hour of samples in ${s.history.range})`,
+    `tables: ${s.table_count}, sizes from ${s.sizes_from}${s.tables_at ? ` measured ${s.tables_at}` : ''}; biggest:`,
+    ...s.tables.slice(0, 10).map((t) => tableLine(t)),
+    'growing with use (retention):',
+    ...s.unbounded.map((u) =>
+      tableLine(u, `${u.label}; ${u.bounded ? '' : 'unbounded: '}${u.retention}${u.setting ? ` [${u.setting}]` : ''}`),
+    ),
+    `cost: sample ${s.cost_ms.sample ?? '-'} ms, tables ${s.cost_ms.tables ?? '-'} ms; ${s.history.samples.length} sample(s) of ${s.history.by}`,
+  ];
+}
+
 export const dbMaintenanceCommands: Command[] = [
+  {
+    path: ['admin', 'db', 'stats'],
+    summary: 'database size, WAL, pages, biggest tables, growth per day and unbounded tables (no SQL; controllers too)',
+    options: { range: { type: 'string', value: '<24h|7d|30d>', description: 'history range (default 24h)' } },
+    async run(ctx) {
+      const range = ctx.str('range');
+      if (range !== undefined && !(STATS_RANGES as readonly string[]).includes(range)) {
+        throw new UsageError(`--range must be one of ${STATS_RANGES.join('|')}`, ctx.command);
+      }
+      const s = await ctx.call('getDbStats', { query: range ? { range: range as (typeof STATS_RANGES)[number] } : {} });
+      ctx.print(s, () => dbStatsLines(s));
+    },
+  },
   {
     path: ['admin', 'db', 'backup'],
     summary: "copy the master's database now (<db>.bak-<stamp> in the backups directory)",

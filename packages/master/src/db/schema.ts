@@ -1224,6 +1224,28 @@ export const masterSamples = sqliteTable(
 );
 
 /**
+ * Database statistics history (task VM-1135): one row per resolution and bucket, the last values sampled in it (every
+ * minute) and the highest WAL size; `tables` (JSON `{name: [rows, bytes|null]}`) when the table sizes were measured
+ * in the bucket (every 15 minutes). Same `1m`/`15m` retention as the master history (the `gc` job).
+ */
+export const dbSamples = sqliteTable(
+  'db_samples',
+  {
+    by: text('by').$type<'1m' | '15m'>().notNull(),
+    /** Bucket start, ISO. */
+    at: text('at').notNull(),
+    samples: integer('samples').notNull().default(0),
+    file_bytes: integer('file_bytes').notNull().default(0),
+    wal_bytes: integer('wal_bytes').notNull().default(0),
+    wal_max: integer('wal_max').notNull().default(0),
+    page_count: integer('page_count').notNull().default(0),
+    freelist_pages: integer('freelist_pages').notNull().default(0),
+    tables: text('tables'),
+  },
+  (t) => [primaryKey({ columns: [t.by, t.at] })],
+);
+
+/**
  * The node agents' own logs (task VM-470): the last lines each node shipped (on hello and with heartbeats), redacted;
  * the service keeps at most 500 lines / 24 h per node. `(node_id, boot, seq)` is stored once; a deleted node drops
  * its lines.
