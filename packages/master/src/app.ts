@@ -336,6 +336,7 @@ import {
 } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { UpdateDigest } from './updates/digest.js';
+import { WhatsNew } from './updates/whats-new.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
@@ -717,6 +718,21 @@ export async function buildApp({
       }
     });
     app.addHook('onClose', async () => void offDigest());
+  }
+  // What's new after a master update (task VM-1024): the build is recorded at start; an update gets its task list.
+  const whatsNew = db ? new WhatsNew({ repos: db.repos, events: bus }) : undefined;
+  if (whatsNew) {
+    app.addHook('onReady', async () => {
+      try {
+        const { version, commit, built_at } = masterBuildInfo;
+        const entry = whatsNew.record({ version, commit, built_at });
+        if (entry?.from) {
+          app.log.info({ update_id: entry.id, tasks: entry.tasks.length, source: entry.source }, 'master updated');
+        }
+      } catch (err) {
+        app.log.warn({ err }, "what's new");
+      }
+    });
   }
   if (updateDigest) {
     app.addHook('onReady', async () => {
@@ -4495,6 +4511,8 @@ export async function buildApp({
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
+        if (whatsNew)
+          registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

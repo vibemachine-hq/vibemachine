@@ -3960,6 +3960,20 @@ own: `pipeline_run` (§17.45.5) and `node.update`, which waits idle for a node's
 a time in its queue). Registering a runner, queueing, cancelling and retrying through the main queue go to the queue
 that takes the kind.
 
+*What's new after a master update (task VM-1024):* at every start the master records its build (version, commit,
+built_at; table `master_updates`). A start on another build than the last recorded one is an update; its entry lists
+the tasks that went in. The platform merge is the only way into a merge branch, so the `run.merged` events of a repo
+(with the merge commit in `result.sha`) are its history in order. When the new build's commit is such a merge, the
+entry takes the merges after the one that produced the old build's commit, up to the new one (`source: merges`). If
+the old commit is no platform merge, it takes the merges into that repo since the old build was built, or first
+started (`time`). If the new commit is no platform merge (an install that does not build itself), there is no list
+(`none`). The tasks are those of the merged runs. A merge run that resolved a conflict brings the tasks of the run
+whose merge conflicted into its merge task; merge tasks themselves are left out. Order: bugs first, then by priority,
+then features and the rest. Each update gets one resolved inbox item of type `update` (key `whats-new:<id>`,
+grouped by milestone, links to the tasks) and the event `master.updated`. The first recorded start is only the
+baseline. `GET /system/updates` lists them (UI: Settings › Updates). A smoke check of key pages after an update is a
+follow-up task.
+
 *Waits (task VM-809):* nothing waits in a shell loop. `vibem run wait <id> [--until ended|running|<status>]`, `vibem
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
 and `vibem artifact wait --task <KEY>|--run <id> [--name <glob>]` poll the API (1 s, ×1.5 up to 10 s; `--timeout`,

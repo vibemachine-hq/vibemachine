@@ -1,6 +1,7 @@
 import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
+import { MasterUpdateList } from '../schemas/master-update.js';
 import {
   INTEGRATION_SOURCES,
   Integration,
@@ -3881,6 +3882,16 @@ export const routes = defineRoutes({
     tags: ['system'],
     scopes: [O],
     response: MasterStorage,
+  },
+  getMasterUpdates: {
+    method: 'GET',
+    path: '/system/updates',
+    summary:
+      "What's new after each master update (task VM-1024): the builds the master started on, newest first, each with " +
+      'the tasks whose runs were merged between the build before and it (notable fixes first)',
+    tags: ['system'],
+    scopes: [O, CG],
+    response: MasterUpdateList,
   },
   getGitProxyStats: {
     method: 'GET',

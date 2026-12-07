@@ -22,6 +22,8 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  MasterBuildRef,
+  MasterUpdateTask,
   ControllerRequestCause,
   FollowupFor,
   FollowupKind,
@@ -1815,3 +1817,26 @@ export const projectTemplates = sqliteTable('project_templates', {
   created_at: text('created_at').notNull(),
   updated_at: text('updated_at').notNull(),
 });
+
+/**
+ * Builds the master started on (task VM-1024): one row per update (and one for the first recorded start), with the
+ * "What's new" list computed at that start. The newest row is the build the master last ran.
+ */
+export const masterUpdates = sqliteTable(
+  'master_updates',
+  {
+    id: text('id').primaryKey(),
+    at: text('at').notNull(),
+    /** `MasterBuildRef` of the build before; null = the first recorded start. */
+    from_build: json<MasterBuildRef>('from_build'),
+    to_build: json<MasterBuildRef>('to_build').notNull(),
+    source: text('source').$type<'merges' | 'time' | 'none'>().notNull(),
+    project_id: text('project_id'),
+    repo: text('repo'),
+    merges: integer('merges').notNull().default(0),
+    /** `MasterUpdateTask[]` as of the update. */
+    tasks: json<MasterUpdateTask[]>('tasks').notNull(),
+    inbox_id: text('inbox_id'),
+  },
+  (t) => [index('master_updates_at_ix').on(t.at)],
+);

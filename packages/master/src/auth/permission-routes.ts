@@ -306,6 +306,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getDoctor: 'system.read',
   getMasterHistory: 'system.read',
   getGitProxyStats: 'system.read',
+  getMasterUpdates: 'system.read',
   getPreviewSettings: 'system.read',
   runDoctor: 'system.manage',
   applyFix: 'system.manage',

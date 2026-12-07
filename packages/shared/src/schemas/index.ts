@@ -57,3 +57,4 @@ export * from './config-sync.js';
 export * from './project-template.js';
 export * from './integration.js';
 export * from './chat-request.js';
+export * from './master-update.js';
