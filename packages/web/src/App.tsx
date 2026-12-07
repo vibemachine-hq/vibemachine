@@ -7,8 +7,8 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { AuthGate } from './auth/AuthGate.js';
 import { EventsProvider } from './lib/events.js';
 import { ApiError } from './lib/api.js';
-import { ControllerPage, JobsPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
-import { ActivityPage } from './pages/ActivityPage.js';
+import { ControllerPage, MorePage, NotFoundPage, SettingsPage } from './pages/Pages.js';
+import { ActivityHub, ActivityRedirect } from './pages/ActivityHub.js';
 import { DashboardPage } from './pages/DashboardPage.js';
 import { InboxPage } from './pages/InboxPage.js';
 import { IntegrationsPage } from './pages/integrations/IntegrationsPage.js';
@@ -16,7 +16,6 @@ import { NodesPage } from './pages/NodesPage.js';
 import { ProjectPage } from './pages/ProjectPage.js';
 import { ProjectsPage } from './pages/ProjectsPage.js';
 import { SearchPage } from './pages/SearchPage.js';
-import { HistoryPage } from './pages/HistoryPage.js';
 import { UsagePage } from './pages/UsagePage.js';
 import { Shell } from './shell/Shell.js';
 
@@ -38,7 +37,12 @@ export function AppRoutes() {
       <Routes>
         <Route path="/" element={<DashboardPage />} />
         <Route path="/inbox" element={<InboxPage />} />
-        <Route path="/activity" element={<ActivityPage />} />
+        <Route path="/activity" element={<ActivityHub tab="activity" />} />
+        <Route path="/activity/jobs" element={<ActivityHub tab="jobs" />} />
+        <Route path="/activity/history" element={<ActivityHub tab="history" />} />
+        {/* Old links of the separate pages (VM-1006): their tab, query and hash kept. */}
+        <Route path="/jobs" element={<ActivityRedirect tab="jobs" />} />
+        <Route path="/history" element={<ActivityRedirect tab="history" />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/projects/:slug/*" element={<ProjectPage />} />
         <Route path="/controller" element={<ControllerPage />} />
@@ -46,11 +50,9 @@ export function AppRoutes() {
         <Route path="/integrations" element={<Navigate to="/integrations/git" replace />} />
         <Route path="/integrations/:tab" element={<IntegrationsPage />} />
         <Route path="/accounts" element={<AccountsRedirect />} />
-        <Route path="/jobs" element={<JobsPage />} />
         <Route path="/usage" element={<UsagePage />} />
         <Route path="/settings/*" element={<SettingsPage />} />
         <Route path="/search" element={<SearchPage />} />
-        <Route path="/history" element={<HistoryPage />} />
         <Route path="/more" element={<MorePage />} />
         {/* A bookmarked or typed sign-in URL: the sign-in screen shows on any path, afterwards go home (task 465). */}
         <Route path="/login" element={<Navigate to="/" replace />} />

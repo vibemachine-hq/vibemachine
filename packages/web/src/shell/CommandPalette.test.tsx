@@ -15,7 +15,7 @@ import {
   rankJumps,
 } from './CommandPalette.js';
 import { settingJumps } from './CommandPalette.js';
-import { NAV } from './nav.js';
+import { NAV, NAV_TARGETS } from './nav.js';
 
 const P1 = '01JPROJ0000000000000000001';
 const P2 = '01JPROJ0000000000000000002';
@@ -55,13 +55,15 @@ describe('palette helpers (task 72)', () => {
   const targets = jumpTargets(projects);
 
   it('jump targets are the nav sections then the projects', () => {
-    expect(targets).toHaveLength(NAV.length + 2);
+    expect(targets).toHaveLength(NAV_TARGETS.length + 2);
+    // Activity and Jobs stay jump targets though they share one menu entry (VM-1006).
+    expect(targets.map((t) => t.href)).toEqual(expect.arrayContaining(['/activity', '/activity/jobs']));
     expect(targets[0]).toMatchObject({ id: 'nav:/', label: 'Dashboard', href: '/', kind: 'nav' });
     expect(targets.at(-1)).toMatchObject({ label: 'SyncMusic', href: '/projects/sync-music', kind: 'project' });
   });
 
   it('ranks prefix, then word start, then substring, then slug; empty query = nav only', () => {
-    expect(rankJumps(targets, '').map((t) => t.label)).toEqual(NAV.slice(0, 8).map((n) => n.label));
+    expect(rankJumps(targets, '').map((t) => t.label)).toEqual(NAV_TARGETS.slice(0, 8).map((n) => n.label));
     expect(rankJumps(targets, 'S').map((t) => t.label)).toEqual([
       'Settings',
       'Shop',
@@ -169,7 +171,7 @@ describe('palette actions (task 385)', () => {
     ]);
     expect(sync[1]!.href).toBe('/projects/sync-music/board?new=1');
     expect(paletteActions(projects, 'old', null)).toEqual([]);
-    expect(paletteActions(projects, 'hist', null).map((a) => a.href)).toEqual(['/history']);
+    expect(paletteActions(projects, 'hist', null).map((a) => a.href)).toEqual(['/activity/history']);
   });
 
   it('matches actions by their verb (task 400)', async () => {

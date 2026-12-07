@@ -586,7 +586,7 @@ function UpdateAll() {
           <CircleArrowUp size={14} aria-hidden /> {apply.isPending ? 'Starting…' : 'Update all'}
         </button>
         {apply.isSuccess ? (
-          <Link to="/jobs" className="text-[13px] text-blue hover:underline max-md:min-h-11">
+          <Link to="/activity/jobs" className="text-[13px] text-blue hover:underline max-md:min-h-11">
             {`Updating on ${count} node${count === 1 ? '' : 's'} — see Jobs`}
           </Link>
         ) : null}

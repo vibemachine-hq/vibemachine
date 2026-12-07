@@ -24,14 +24,25 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox' },
-  { to: '/activity', label: 'Activity', icon: Activity },
   { to: '/projects', label: 'Projects', icon: FolderKanban },
   { to: '/controller', label: 'Global controller', icon: Bot },
   { to: '/nodes', label: 'Nodes', icon: Server },
   { to: '/integrations', label: 'Integrations', icon: Plug },
   { to: '/usage', label: 'Usage', icon: ChartColumn },
-  { to: '/jobs', label: 'Jobs', icon: ListChecks },
   { to: '/settings', label: 'Settings', icon: Settings },
+];
+
+/**
+ * Activity, Jobs and History: one entry low in the navigation (task VM-1006) — at the bottom of the sidebar, in More on
+ * phones — opening one page with the three as tabs.
+ */
+export const NAV_LOW: NavItem = { to: '/activity', label: 'Activity · Jobs · History', icon: Activity };
+
+/** Jump targets (command palette): the main entries and the hub's tabs by their own names. */
+export const NAV_TARGETS: NavItem[] = [
+  ...NAV,
+  { to: '/activity', label: 'Activity', icon: Activity },
+  { to: '/activity/jobs', label: 'Jobs', icon: ListChecks },
 ];
 
 /** Phone bottom tab bar: four destinations + More. */
@@ -53,7 +64,9 @@ export function badgeText(n: number | undefined): string | null {
 export function titleOf(pathname: string): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
-  if (pathname.startsWith('/history')) return 'History & undo';
+  if (pathname.startsWith('/history') || pathname.startsWith('/activity/history')) return 'History & undo';
+  if (pathname.startsWith('/activity/jobs') || pathname.startsWith('/jobs')) return 'Jobs';
+  if (isActive('/activity', pathname)) return 'Activity';
   const item = [...NAV].reverse().find((n) => isActive(n.to, pathname));
   if (pathname.startsWith('/projects/')) return 'Projects';
   return item?.label ?? 'Not found';

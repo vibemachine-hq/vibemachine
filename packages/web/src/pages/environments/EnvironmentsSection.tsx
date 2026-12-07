@@ -601,7 +601,7 @@ function DeploymentsTable({
                   </button>
                 ) : null}
                 {d.job_id ? (
-                  <RowLink className="text-blue hover:underline" to={`/jobs?job=${d.job_id}`}>
+                  <RowLink className="text-blue hover:underline" to={`/activity/jobs?job=${d.job_id}`}>
                     Job log
                   </RowLink>
                 ) : d.inbox_item_id ? (

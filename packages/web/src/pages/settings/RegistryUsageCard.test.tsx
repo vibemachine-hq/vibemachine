@@ -80,7 +80,7 @@ describe('RegistryUsageCard (task VM-318)', () => {
     expect(t).toContain('Prune…');
     const html = render(usage());
     expect(html).toContain('href="/projects/shop"');
-    expect(html).toContain('href="/jobs?job=01JOBCLEAN"');
+    expect(html).toContain('href="/activity/jobs?job=01JOBCLEAN"');
   });
 
   it('the built-in store: only when the server sends it; leftover data of an unused store says so (VM-388)', () => {

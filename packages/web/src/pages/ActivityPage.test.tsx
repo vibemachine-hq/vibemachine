@@ -158,21 +158,21 @@ describe('activity screen (task 68)', () => {
     );
     // Config rows link to History with "undo" on the right entity (VM-381).
     expect(activityLink({ type: 'config.changed', data: { layer: 'global', paths: ['a'] } })).toEqual({
-      href: '/history',
+      href: '/activity/history',
       label: 'undo',
     });
     expect(activityLink({ type: 'config.changed', data: { reverted: true } })).toEqual({
-      href: '/history',
+      href: '/activity/history',
       label: 'undo',
     });
     expect(activityLink({ type: 'config.changed', data: { layer: 'project' } }, 'my shop')).toEqual({
-      href: '/history?entity=project&project=my%20shop',
+      href: '/activity/history?entity=project&project=my%20shop',
       label: 'undo',
     });
     expect(activityLink({ type: 'config.changed', data: { layer: 'project' } })).toBeNull();
     // Jobs, nodes, milestones and projects (VM-381 round 2).
     expect(activityLink({ type: 'job.finished', data: { job: { id: 'J1' } } }, 'shop')).toEqual({
-      href: '/jobs?job=J1',
+      href: '/activity/jobs?job=J1',
       label: 'job',
     });
     expect(activityLink({ type: 'job.updated', data: {} })).toBeNull();

@@ -269,6 +269,10 @@ No emoji in UI.
 Navigation added with the second batch (applies to all screens; the first batch's mockups predate it): the global
 rail/sidebar is Dashboard · Inbox · Activity · Projects · Global controller · Nodes · Accounts · Jobs · Settings;
 project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px rail is the user's choice (task 369).
+Since task VM-1006 Activity, Jobs and History & undo are one entry, **Activity · Jobs · History**, at the bottom of the
+sidebar (above About; in More on phones), opening one page with the three as tabs: `/activity`, `/activity/jobs`,
+`/activity/history`. The old `/jobs` and `/history` links redirect to their tab with their query and hash; the command
+palette still jumps to Activity, Jobs and History by name.
 
 - **Projects** (`Projects`): counters line, Import archive + New project; status chips + sort; table (name + prio/repos,
   status, current task, milestone bar, last run, next mode pill, tokens today, template tag). **New project dialog**

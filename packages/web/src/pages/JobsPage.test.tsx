@@ -75,7 +75,7 @@ function render(path: string, data: Job[] = jobs) {
 
 describe('jobs page (task 375)', () => {
   it('summary, status and kind chips, rows with scope, progress and attempts', () => {
-    const html = render('/jobs');
+    const html = render('/activity/jobs');
     expect(html).toContain('1 running · 0 queued · 1 failed today');
     expect(html).toMatch(/Failed<span class="font-mono text-tx3">1<\/span>/);
     expect(html).toContain('image_build');
@@ -86,22 +86,22 @@ describe('jobs page (task 375)', () => {
   });
 
   it('filters by status and kind', () => {
-    const failed = render('/jobs?status=failed');
+    const failed = render('/activity/jobs?status=failed');
     expect(failed).toContain('prune');
     expect(failed).not.toContain('step 7/11');
-    expect(render('/jobs?kind=gc')).not.toContain('step 7/11');
-    expect(render('/jobs?status=queued')).toContain('No jobs with these filters');
-    expect(render('/jobs', [])).toContain('No jobs yet');
+    expect(render('/activity/jobs?kind=gc')).not.toContain('step 7/11');
+    expect(render('/activity/jobs?status=queued')).toContain('No jobs with these filters');
+    expect(render('/activity/jobs', [])).toContain('No jobs yet');
   });
 
   it('the drawer shows error, attempts, the log and Retry for a failed job', () => {
-    const html = render('/jobs?job=01JJOB000000000000000PRUNE');
+    const html = render('/activity/jobs?job=01JJOB000000000000000PRUNE');
     expect(html).toContain('aria-label="Job details"');
     expect(html).toContain('planning prune of 12 objects');
     expect(html).toContain('1 of 3');
     expect(html).toContain('Retry');
     expect(html).not.toContain('Cancel job');
-    expect(render('/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
+    expect(render('/activity/jobs?job=01JJOB000000000000000BUILD')).toContain('Cancel job');
   });
 
   it('helpers', () => {

@@ -144,7 +144,7 @@ export function ProjectSettings({ project }: { project: Project }) {
         <SettingsSubNav<SectionKey>
           value={section}
           onChange={go}
-          history={`/history?entity=project&project=${encodeURIComponent(project.slug)}`}
+          history={`/activity/history?entity=project&project=${encodeURIComponent(project.slug)}`}
           items={NAV.map((n) => ({
             ...n,
             badge: counts.get(n.key) ? (

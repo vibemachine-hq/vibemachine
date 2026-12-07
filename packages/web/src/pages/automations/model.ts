@@ -104,7 +104,7 @@ export function executionResult(e: Pick<AutomationExecution, 'status' | 'result'
 }
 
 function jobLink(id: string) {
-  return { to: `/jobs?job=${id}`, label: 'Job log' };
+  return { to: `/activity/jobs?job=${id}`, label: 'Job log' };
 }
 
 export interface RuleTemplate {

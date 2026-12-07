@@ -410,7 +410,7 @@ function SkillEditor({
           </span>
           {skill.scope !== 'builtin' ? (
             <Link
-              to={`/history?entity=skill&id=${encodeURIComponent(skill.id)}`}
+              to={`/activity/history?entity=skill&id=${encodeURIComponent(skill.id)}`}
               className="ml-auto text-[12px] text-blue hover:underline"
             >
               Version history

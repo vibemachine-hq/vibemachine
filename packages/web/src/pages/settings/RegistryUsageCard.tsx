@@ -74,7 +74,7 @@ function LastCleanup({ c }: { c: NonNullable<Usage['last_cleanup']> }) {
       {did ? (
         <span className={`min-w-0 break-words ${c.status === 'failed' ? 'text-red' : 'text-tx2'}`}>{did}</span>
       ) : null}
-      <Link to={`/jobs?job=${c.id}`} className="whitespace-nowrap text-blue hover:underline">
+      <Link to={`/activity/jobs?job=${c.id}`} className="whitespace-nowrap text-blue hover:underline">
         Log
       </Link>
     </span>
@@ -222,7 +222,7 @@ export function RegistryUsageCard() {
                 <span className="break-words text-[12px] text-red">{errorMessage(runNow.error)}</span>
               ) : null}
               {runNow.data ? (
-                <Link to={`/jobs?job=${runNow.data.job_id}`} className="text-[12px] text-blue hover:underline">
+                <Link to={`/activity/jobs?job=${runNow.data.job_id}`} className="text-[12px] text-blue hover:underline">
                   Cleanup queued — open job
                 </Link>
               ) : null}
@@ -417,7 +417,7 @@ function PruneDialog({ onClose }: { onClose: () => void }) {
         {del.error ? <p className="text-red">{errorMessage(del.error)}</p> : null}
         {del.data ? (
           <p>
-            <Link to={`/jobs?job=${del.data.job_id}`} className="text-blue hover:underline">
+            <Link to={`/activity/jobs?job=${del.data.job_id}`} className="text-blue hover:underline">
               Prune queued — open job
             </Link>
           </p>

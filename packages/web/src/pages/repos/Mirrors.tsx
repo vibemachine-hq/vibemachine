@@ -228,7 +228,7 @@ function MirrorRow({
       <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-tx3">
         {st.scan ? (
           <Link
-            to={`/jobs?job=${st.scan.job_id}`}
+            to={`/activity/jobs?job=${st.scan.job_id}`}
             className={`min-w-0 [overflow-wrap:anywhere] hover:underline ${st.scan.status === 'clean' ? 'text-green' : 'text-red'}`}
             title="Open the job log of this scan"
           >
@@ -244,7 +244,7 @@ function MirrorRow({
         ) : null}
         {st.last && st.last.result !== 'pushed' ? (
           <Link
-            to={`/jobs?job=${st.last.job_id}`}
+            to={`/activity/jobs?job=${st.last.job_id}`}
             className={`min-w-0 [overflow-wrap:anywhere] hover:underline ${RESULT_TONE[st.last.result]}`}
             title={st.last.error ?? 'Open the job log of the last push'}
           >

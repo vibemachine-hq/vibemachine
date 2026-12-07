@@ -86,7 +86,7 @@ function LatestBuild({ job }: { job: Job }) {
         <span className="text-tx3">Last build</span>
         <StatusPill status={job.status} />
         <span className="text-tx3">{ago(job.ended_at ?? job.started_at ?? job.created_at)}</span>
-        <Link to={`/jobs?job=${job.id}`} className="ml-auto text-blue hover:underline">
+        <Link to={`/activity/jobs?job=${job.id}`} className="ml-auto text-blue hover:underline">
           Open job
         </Link>
       </div>
@@ -163,7 +163,7 @@ export function NodeImageCard({ node: n }: { node: Node }) {
             <span className="min-w-0 truncate">Build run image on {n.name}</span>
           </Button>
           {start.data ? (
-            <Link to={`/jobs?job=${start.data.job_id}`} className="text-[12px] text-blue hover:underline">
+            <Link to={`/activity/jobs?job=${start.data.job_id}`} className="text-[12px] text-blue hover:underline">
               Build queued — open job
             </Link>
           ) : null}

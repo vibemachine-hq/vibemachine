@@ -4524,7 +4524,7 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
   await expect(mirrors).toContainText('pushed a1b2c3d4e5f6');
   await expect(page.getByRole('link', { name: /scan: clean/ })).toHaveAttribute(
     'href',
-    '/jobs?job=01JOBGITHUB0000000000000001',
+    '/activity/jobs?job=01JOBGITHUB0000000000000001',
   );
   const gitlab = row('gitlab.com');
   await expect(gitlab).toContainText(/scan: 3 findings · 4 commits/);
@@ -7071,7 +7071,7 @@ test('node detail: Node image card — disabled reason, build dialog with the 40
   await expect(card.getByText('A build is running on this node.')).toBeVisible();
   await expect(card.getByRole('link', { name: 'Open job' })).toHaveAttribute(
     'href',
-    '/jobs?job=01JOB00000000000000IMGBLD',
+    '/activity/jobs?job=01JOB00000000000000IMGBLD',
   );
   await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
   await expect(card.getByRole('button', { name: 'Build run image on pi5-master' })).toBeDisabled();
@@ -9468,14 +9468,14 @@ test('activity: config rows link to History with "undo"; job, node, milestone an
   // kind or links the same, so the first match is the one under test (VM-736: strict mode found 3).
   const row = (text: string) => page.getByRole('listitem').filter({ hasText: text }).first();
   const global = row('global config changed: schedule.timezone');
-  await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/history');
+  await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/activity/history');
   await expect(row('config of Shop changed').getByRole('link', { name: 'undo →' })).toHaveAttribute(
     'href',
-    '/history?entity=project&project=shop',
+    '/activity/history?entity=project&project=shop',
   );
   await expect(row('job backup succeeded').getByRole('link', { name: 'job →' })).toHaveAttribute(
     'href',
-    '/jobs?job=JOBVM381',
+    '/activity/jobs?job=JOBVM381',
   );
   await expect(row('node is unreachable (no heartbeat)').getByRole('link', { name: 'node →' })).toHaveAttribute(
     'href',
@@ -9509,6 +9509,62 @@ test('interaction: more menu (phone)', async ({ page }, info) => {
   const w = watch(page);
   await page.goto(`${base()}/more`);
   await check(page, w, info, 'more');
+});
+
+test('navigation: Activity, Jobs and History are one entry at the bottom opening one page with three tabs; old links open the right tab (VM-1006)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    if (phone) {
+      // Phones: the entry sits in More.
+      await page.goto(`${base()}/more`);
+      await settle(page);
+      await page.getByRole('link', { name: 'Activity · Jobs · History' }).click();
+    } else {
+      // Desktop: no separate Activity or Jobs entries; one entry below the main list, above About.
+      await expect(nav.getByRole('link', { name: 'Jobs', exact: true })).toHaveCount(0);
+      await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveCount(0);
+      const entry = nav.getByRole('link', { name: 'Activity · Jobs · History' });
+      const about = nav.getByRole('link', { name: /About/ }).first();
+      expect((await entry.boundingBox())!.y).toBeLessThan((await about.boundingBox())!.y);
+      expect((await entry.boundingBox())!.y).toBeGreaterThan(
+        (await nav.getByRole('link', { name: 'Settings', exact: true }).boundingBox())!.y,
+      );
+      await entry.click();
+    }
+    await expect(page).toHaveURL(/\/activity$/);
+    const tabs = page.getByRole('navigation', { name: 'Activity, jobs and history' });
+    await expect(tabs.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
+    await settle(page);
+    await check(page, w, info, `vm1006-activity-${theme}`);
+    await tabs.getByRole('link', { name: 'Jobs' }).click();
+    await expect(page).toHaveURL(/\/activity\/jobs$/);
+    await expect(tabs.getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+    await settle(page);
+    await check(page, w, info, `vm1006-jobs-${theme}`);
+    await tabs.getByRole('link', { name: 'History' }).click();
+    await expect(page).toHaveURL(/\/activity\/history$/);
+    await settle(page);
+    await check(page, w, info, `vm1006-history-${theme}`);
+  }
+  // Old links keep their filters and item ids.
+  const jobs = (await api<{ items: { id: string }[] }>(page, '/jobs?limit=5')).items;
+  await page.goto(`${base()}/jobs?job=${jobs[0]!.id}`);
+  await expect(page).toHaveURL(new RegExp(`/activity/jobs\\?job=${jobs[0]!.id}$`));
+  await expect(
+    page.getByRole('navigation', { name: 'Activity, jobs and history' }).getByRole('link', { name: 'Jobs' }),
+  ).toHaveAttribute('aria-current', 'page');
+  await page.goto(`${base()}/history?entity=project&project=shop`);
+  await expect(page).toHaveURL(/\/activity\/history\?entity=project&project=shop$/);
+  await page.goto(`${base()}/activity?type=run.ended`);
+  await expect(page).toHaveURL(/\/activity\?type=run\.ended$/);
 });
 
 test('sidebar: same width and icon boxes on every page, both states, no layout shift (task 369)', async ({

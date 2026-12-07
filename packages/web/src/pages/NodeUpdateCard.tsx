@@ -141,7 +141,7 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
         </p>
       </div>
       {running && u.job ? (
-        <Link to={`/jobs?job=${u.job.id}`} className="shrink-0 text-[12px] text-blue hover:underline">
+        <Link to={`/activity/jobs?job=${u.job.id}`} className="shrink-0 text-[12px] text-blue hover:underline">
           Open job
         </Link>
       ) : (
@@ -199,7 +199,7 @@ export function NodeUpdateCard({ node: n }: { node: Node }) {
             <span className="text-tx3">Last update</span>
             <StatusPill status={u.job.status} />
             <span className="text-tx3">{ago(u.job.ended_at ?? u.job.created_at)}</span>
-            <Link to={`/jobs?job=${u.job.id}`} className="ml-auto text-blue hover:underline">
+            <Link to={`/activity/jobs?job=${u.job.id}`} className="ml-auto text-blue hover:underline">
               Open job
             </Link>
           </div>

@@ -101,7 +101,7 @@ describe('NodeImageCard (task VM-278)', () => {
         },
       }),
     );
-    expect(done).toContain('href="/jobs?job=01JOB0000000000000000BUILD"');
+    expect(done).toContain('href="/activity/jobs?job=01JOB0000000000000000BUILD"');
     expect(done).toContain('registry.example.com/ns/vibemachine:0.5.0-arm64');
     expect(done).toContain('manifest <!-- -->skipped');
     expect(done).toContain('amd64 missing');
