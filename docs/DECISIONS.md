@@ -4040,3 +4040,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   not on legacy-backed rows (accounts, git providers), whose records keep plain vault names until their migration; a
   secrets integration's own credential stays local (no chains, no loops). AppRole's role id goes in `auth.username`
   (not a secret by Vault's design), the secret id in the vault.
+- 2026-12-07 (VM-1127): the `vibem` bundle is split. `main.mjs` (~13 KB) loads only the command modules a line can
+  name: a lazy registry (`packages/cli/src/commands/registry.ts`) maps each module to the first words of its commands,
+  and esbuild code splitting puts the modules and their shared code in `dist/bundle/chunks/`. A unit test keeps the
+  registry and `COMMANDS` in step. On the amd64 node, compared with the 800 KB single file: `--version` 81 → 64 ms
+  cold, 68 → 56 ms warm; `next` −10 ms, `task show` and `node ls` −4 to −5 ms. Top-level `vibem --help`, `vibem help`
+  and unknown commands load every chunk and are ~30 ms slower (~120 ms cold). Nodes copy `chunks/` with the bundle
+  into the session CLI dir, and the chunks are part of its hash.

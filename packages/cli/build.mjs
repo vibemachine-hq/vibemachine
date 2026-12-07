@@ -1,7 +1,7 @@
 // Bundles the vibem CLI (task 227, decision 43): one ESM file with every workspace dependency inlined (built from
 // sources through the `@vibem/source` condition) plus a tiny bin that enables Node's compile cache *before* the
 // bundle is compiled, so warm starts reuse V8's code cache. Usage: `node build.mjs [outdir]` (default dist/bundle).
-import { chmod, mkdir, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
@@ -43,13 +43,23 @@ async function stamp() {
   }
 }
 
+/** Subdirectory of the bundle with the lazily loaded chunks (VM-1127); copied along with `main.mjs`. */
+export const CHUNKS_DIR = 'chunks';
+
 export async function bundleCli(outdir = join(here, 'dist', 'bundle')) {
   const out = resolve(outdir);
   await mkdir(out, { recursive: true });
   const define = { __VIBEM_CLI_BUILD__: JSON.stringify(await stamp()) };
+  // Code splitting (VM-1127): the command modules are imported lazily (`src/commands/registry.ts`) and land in
+  // `chunks/`, so a start compiles `main.mjs` and the chunks of the command it runs, not every command. A rebuild
+  // replaces the chunks (their names carry a content hash).
+  await rm(join(out, CHUNKS_DIR), { recursive: true, force: true });
   await build({
-    entryPoints: [join(here, 'src', 'bundle-entry.ts')],
-    outfile: join(out, 'main.mjs'),
+    entryPoints: { main: join(here, 'src', 'bundle-entry.ts') },
+    outdir: out,
+    outExtension: { '.js': '.mjs' },
+    splitting: true,
+    chunkNames: `${CHUNKS_DIR}/[name]-[hash]`,
     define,
     bundle: true,
     platform: 'node',
