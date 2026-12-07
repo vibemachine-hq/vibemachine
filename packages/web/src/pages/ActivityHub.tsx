@@ -28,6 +28,7 @@ export function ActivityHub({ tab }: { tab: ActivityTab }) {
         aria-label="Activity, jobs and history"
         className={`mb-3 flex gap-1 overflow-x-auto border-b border-bd ${SCROLL_FADE}`}
       >
+        {/* Phones: each tab is a full 44 px touch target (VM-367), not 43 px from padding plus line height. */}
         {ACTIVITY_TABS.map((t) => {
           const on = t.key === tab;
           return (
@@ -35,7 +36,7 @@ export function ActivityHub({ tab }: { tab: ActivityTab }) {
               key={t.key}
               to={t.to}
               aria-current={on ? 'page' : undefined}
-              className={`relative shrink-0 px-3 py-2.5 text-[13px] whitespace-nowrap max-md:py-3 ${
+              className={`relative flex shrink-0 items-center px-3 py-2.5 text-[13px] whitespace-nowrap max-md:min-h-11 max-md:py-3 ${
                 on ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'
               }`}
             >
