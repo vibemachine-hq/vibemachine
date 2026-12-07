@@ -27,7 +27,9 @@ afterEach(async () => {
   for (const c of cleanups.splice(0).reverse()) await c();
 });
 
-async function until(cond: () => boolean, ms = 20_000): Promise<void> {
+// The run and the master-side merge (a git fetch that fails on the .invalid host) take ~1 s alone and ~8 s next to a
+// busy CPU; a full gate with every worker busy needs more (VM-1098).
+async function until(cond: () => boolean, ms = 45_000): Promise<void> {
   const end = Date.now() + ms;
   while (!cond()) {
     if (Date.now() > end) throw new Error('timed out');
@@ -230,5 +232,5 @@ describe('SSH deploy key stays on the master (VM-963)', () => {
     expect(all).not.toContain(keyBody);
     expect(all).not.toContain('PinnedHostKey');
     expect(all).not.toContain('"git.merge"');
-  }, 60_000);
+  }, 120_000);
 });

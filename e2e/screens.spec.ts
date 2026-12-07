@@ -5881,8 +5881,10 @@ test('times are 24 h in an en-US browser: Accounts, Dashboard, Automations (VM-3
     await settle(page);
     const text = await page.locator('body').innerText();
     // Some time is on the page, and none of them is a 12 h one.
-    expect(text, `${path}: a clock time`).toMatch(/\b\d{2}:\d{2}\b/);
-    expect(text.match(/\b\d{1,2}:\d{2}(:\d{2})?\s?[AP]M\b/g), `${path}: 12 h times`).toBeNull();
+    // The page text in the message (VM-1098: a phone-only flake whose failing check was not recorded).
+    const shown = `\n--- page text ---\n${text.slice(0, 3000)}`;
+    expect(text, `${path}: a clock time${shown}`).toMatch(/\b\d{2}:\d{2}\b/);
+    expect(text.match(/\b\d{1,2}:\d{2}(:\d{2})?\s?[AP]M\b/g), `${path}: 12 h times${shown}`).toBeNull();
     await check(page, w, info, shot);
   }
   expect(w.problems).toEqual([]);
@@ -10209,7 +10211,9 @@ test("Git providers count only the owner's projects, not the internal global-con
   const visible = await api<{ items: { git_provider: string | null }[] }>(page, '/projects');
   const builtin = (items: { git_provider: string | null }[]) =>
     items.filter((p) => p.git_provider === 'builtin').length;
-  expect(builtin(visible.items), 'seed: visible builtin projects').toBe(4);
+  // At least the seed's 4: earlier specs in this worker's master may have added projects (VM-1098); the count below
+  // takes whatever is there.
+  expect(builtin(visible.items), 'seed: visible builtin projects').toBeGreaterThanOrEqual(4);
   const all = await api<{ items: unknown[] }>(page, '/projects?internal=true');
   expect(all.items.length, 'seed has the internal project').toBe(visible.items.length + 1);
   // Trashed projects still use their provider (a restore brings them back; removing the provider is refused): earlier

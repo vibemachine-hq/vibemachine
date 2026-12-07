@@ -24,21 +24,31 @@ let project: Project;
 let hook: Server;
 let hookUrl: string;
 let hookStatus = 200;
+/**
+ * The hook's own path (VM-1098): test ports (3101–3119) are shared by every vitest worker, so a late request of another
+ * worker's test to a port this hook reuses must not count as a call of this one.
+ */
+let hookPath = '';
 const received: { headers: Record<string, string | string[] | undefined>; body: string }[] = [];
 
 beforeEach(async () => {
   received.length = 0;
   hookStatus = 200;
+  hookPath = `/hooks/deploy-${randomBytes(6).toString('hex')}`;
   hook = createServer((req, res) => {
     let body = '';
     req.on('data', (c: Buffer) => (body += c.toString()));
     req.on('end', () => {
+      if (req.url !== hookPath) {
+        res.writeHead(404).end();
+        return;
+      }
       received.push({ headers: req.headers, body });
       res.writeHead(hookStatus, { 'content-type': 'text/plain' }).end(hookStatus === 200 ? 'deployed v1.2' : 'boom');
     });
   });
   const port = await listenServerOnTestPort(hook);
-  hookUrl = `http://127.0.0.1:${port}/hooks/deploy`;
+  hookUrl = `http://127.0.0.1:${port}${hookPath}`;
 
   mdb = memoryDb();
   const tokens = new TokenService({ repos: mdb.repos });
