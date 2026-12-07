@@ -1,0 +1,64 @@
+/**
+ * An account's integration status on the AI tab (task VM-824, SPEC §17.44.7): Claude and Codex accounts are AI
+ * integrations (same id, VM-819) with the `claude`/`codex` adapters, so each account shows its integration health
+ * beside the account state and a Test (account state, node logins and, for an API key, the provider's model list).
+ */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import type { IntegrationTestResult } from '@vibem/shared';
+import { useState } from 'react';
+import { api, errorMessage } from '../../lib/api.js';
+import { fullTime } from '../../ui/format.js';
+import { Pill } from '../../ui/kit.js';
+import { HEALTH_TONE, healthText } from './model.js';
+import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
+
+/** One line of a Test result: `ok · subscription · max_5x` or the error. */
+export function accountTestLine(r: IntegrationTestResult): string {
+  if (!r.ok) return r.error ?? (r.reachable ? 'test failed' : 'not reachable');
+  return ['ok', r.identity].filter(Boolean).join(' · ');
+}
+
+export function AccountIntegration({ id, name }: { id: string; name: string }) {
+  const qc = useQueryClient();
+  const row = useIntegrations().data?.find((i) => i.id === id);
+  const [result, setResult] = useState<IntegrationTestResult | string | null>(null);
+  const test = useMutation({
+    mutationFn: () => api.ops.testIntegration({ params: { ref: id } }) as Promise<IntegrationTestResult>,
+    onSuccess: (r) => setResult(r),
+    onError: (err) => setResult(errorMessage(err)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY }),
+  });
+  if (!row) return null;
+  const failed = typeof result === 'string' || (result !== null && !result.ok);
+  return (
+    <div className="mt-1 min-w-0">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
+        <span
+          title={
+            row.health.error ??
+            (row.health.checked_at ? `integration health, checked ${fullTime(row.health.checked_at)}` : undefined)
+          }
+        >
+          <Pill tone={row.enabled ? HEALTH_TONE[row.health.state] : 'tx3'}>{`health ${healthText(row)}`}</Pill>
+        </span>
+        <button
+          type="button"
+          aria-label={`Test ${name}`}
+          disabled={test.isPending}
+          onClick={() => test.mutate()}
+          className="rounded px-1 text-[11px] font-semibold text-ac hover:underline disabled:opacity-50 max-md:min-h-11 max-md:px-2"
+        >
+          {test.isPending ? 'Testing…' : 'Test'}
+        </button>
+      </div>
+      {result ? (
+        <div
+          role="status"
+          className={`mt-0.5 line-clamp-2 text-[11px] [overflow-wrap:anywhere] ${failed ? 'text-red' : 'text-green'}`}
+        >
+          {typeof result === 'string' ? result : accountTestLine(result)}
+        </div>
+      ) : null}
+    </div>
+  );
+}

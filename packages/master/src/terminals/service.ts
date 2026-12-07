@@ -16,6 +16,7 @@ import {
   type Node,
   type NodeTerminal,
   type NodeTerminalOpenMessage,
+  type Provider,
   type Terminal,
   type TerminalOpenRequest,
 } from '@vibem/shared';
@@ -333,7 +334,7 @@ export class TerminalService {
     }
     // The terminal's provider account (task 496): node logins are locked and mounted by the node, vault-backed ones
     // reach the shell through the session env below.
-    let account: { id: string; name: string; provider: 'claude' | 'codex'; node_login: boolean } | undefined;
+    let account: { id: string; name: string; provider: Provider; node_login: boolean } | undefined;
     if (req.account) {
       const found = this.deps.repos.accounts?.get(req.account) ?? this.deps.repos.accounts?.getByName(req.account);
       if (!found) throw HttpError.notFound(`account ${req.account} not found`);

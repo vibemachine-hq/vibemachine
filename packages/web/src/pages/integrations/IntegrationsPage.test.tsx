@@ -4,12 +4,21 @@ import type { Integration, ProjectIntegrations } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { ME_KEY } from '../../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { INTEGRATIONS_KEY, IntegrationsPage } from './IntegrationsPage.js';
 import {
   allowedText,
   cardsFor,
+  generatedFrom,
   globalRoles,
+  headerProblem,
+  integrationMcpName,
+  mcpUrlProblem,
+  mcpView,
+  parseToolList,
+  tabFor,
+  toolListProblem,
   healthText,
   managedElsewhere,
   nameProblem,
@@ -41,6 +50,8 @@ const base: Integration = {
   allowed_projects: [],
   enabled: true,
   mcp: { enabled: true },
+  run_modes: null,
+  allowed_modes: null,
   health: { state: 'ok', error: null, checked_at: now, since: now, failures: 0 },
   source: 'migrated',
   migrated_from: { table: 'git_providers', key: 'gitea-lab' },
@@ -104,8 +115,9 @@ const projects = [
   { id: '01JPRJ00000000000000000002', slug: 'docs', name: 'Docs' },
 ];
 
-function render(path: string, data: Integration[] | null = list) {
+function render(path: string, data: Integration[] | null = list, scope: string | null = 'owner') {
   const c = new QueryClient();
+  c.setQueryData(ME_KEY, { scope });
   if (data) c.setQueryData(INTEGRATIONS_KEY, data);
   c.setQueryData(PROJECTS_KEY, projects);
   c.setQueryData(['config', 'effective'], { effective: { integrations: { roles: { repo_host: 'gitea-lab' } } } });
@@ -256,5 +268,88 @@ describe('integrations model (VM-1037)', () => {
     expect(allowedText([], projects)).toBe('all projects');
     expect(allowedText([projects[1]!.id], projects)).toBe('docs');
     expect(allowedText(['a', 'b', 'c', 'd'], projects)).toBe('4 projects');
+  });
+});
+
+const mcpRow: Integration = {
+  ...base,
+  id: '01JINT00000000000000000009',
+  name: 'Linear Team',
+  provider: 'linear',
+  kinds: ['tracker'],
+  source: 'owner',
+  migrated_from: null,
+  mcp: {
+    enabled: true,
+    server: {
+      transport: 'http',
+      url: 'https://mcp.linear.example.com/mcp',
+      auth_header: 'Authorization',
+      auth_prefix: 'Bearer ',
+    },
+    modes: ['dev', 'research'],
+    tool_allowlist: ['list_issues', 'get_issue'],
+    write_tools: false,
+  },
+};
+
+describe('MCP for agents on the card (VM-1057)', () => {
+  it('shows the generated entry, server, modes, tools and that the credential stays on the master', () => {
+    const html = render('/integrations/trackers', [mcpRow]);
+    expect(html).toContain('aria-label="MCP for agents of Linear Team"');
+    expect(html).toContain('integration-linear-team');
+    expect(html).toContain('https://mcp.linear.example.com/mcp');
+    expect(html).toContain('>research<');
+    expect(html).toContain('list_issues, get_issue · read-only tools');
+    expect(html).toContain('the credential stays on the master');
+    expect(html).toMatch(
+      /role="switch" aria-checked="true" aria-label="MCP for agents of Linear Team"(?![^>]*disabled="")/,
+    );
+    expect(html).toContain('aria-label="Configure MCP for agents of Linear Team"');
+    expect(html).toContain('id="integration-01JINT00000000000000000009"');
+  });
+
+  it('owner-only: others see it read-only; off rows without a server invite to set one', () => {
+    const html = render('/integrations/trackers', [mcpRow], 'controller:shop');
+    expect(html).toMatch(/role="switch" aria-checked="true" aria-label="MCP for agents of Linear Team" disabled=""/);
+    expect(html).not.toContain('aria-label="Configure MCP for agents');
+    expect(html).toContain('Only the owner changes it.');
+    const off = render('/integrations/trackers', [{ ...mcpRow, mcp: { enabled: false } }]);
+    expect(off).toContain('aria-checked="false" aria-label="MCP for agents of Linear Team"');
+    expect(off).toContain('MCP server through the master');
+    expect(off).not.toContain('integration-linear-team<');
+  });
+
+  it('model: view with defaults, entry name, generated source, tool list and checks', () => {
+    expect(mcpView({ mcp: { enabled: false } })).toEqual({
+      enabled: false,
+      url: null,
+      authHeader: 'Authorization',
+      authPrefix: 'Bearer ',
+      modes: ['dev', 'test', 'chat', 'controller'],
+      toolAllowlist: [],
+      writeTools: false,
+      catalog: null,
+    });
+    expect(mcpView({ mcp: { enabled: true, catalog: 'gitea' } }).catalog).toBe('gitea');
+    expect(mcpView(mcpRow).modes).toEqual(['dev', 'research']);
+    expect(integrationMcpName('Linear Team')).toBe('integration-linear-team');
+    expect(integrationMcpName('Мой')).toBe('integration--');
+    expect(generatedFrom('integration:Linear Team')).toBe('Linear Team');
+    expect(generatedFrom(undefined)).toBeNull();
+    expect(generatedFrom('integration:')).toBeNull();
+    expect(parseToolList('a, b\n b  c\n')).toEqual(['a', 'b', 'c']);
+    expect(toolListProblem(Array.from({ length: 201 }, (_, n) => `t${n}`))).toMatch(/200/);
+    expect(toolListProblem(['x'.repeat(101)])).toMatch(/long/);
+    expect(toolListProblem(['ok'])).toBeNull();
+    expect(mcpUrlProblem('')).toMatch(/required/);
+    expect(mcpUrlProblem('ftp://x')).toMatch(/http/);
+    expect(mcpUrlProblem('https://u:p@x.example.com/mcp')).toMatch(/credentials/);
+    expect(mcpUrlProblem('https://mcp.example.com/mcp')).toBeNull();
+    expect(headerProblem('X-Api-Key')).toBeNull();
+    expect(headerProblem('X Api')).toMatch(/Letters/);
+    expect(tabFor(mcpRow)?.path).toBe('trackers');
+    // gitea-lab is mirrored: hidden on Git (a panel tab), shown on Trackers.
+    expect(tabFor(base)?.path).toBe('trackers');
   });
 });

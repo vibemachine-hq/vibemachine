@@ -1355,6 +1355,7 @@ export const DEFAULT_CONFIG: Config = {
     providers: {
       claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
       codex: { model: 'gpt-6-luna', effort: 'medium' },
+      gemini: { model: 'gemini-4-hydrogen', effort: 'medium' },
     },
   },
   placement: {

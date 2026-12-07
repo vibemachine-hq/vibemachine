@@ -4,12 +4,15 @@
  */
 import { z } from 'zod';
 import type { Provider } from '../schemas/common.js';
+import { EFFORTS } from './enums.js';
 import { ConfigSchema, type Effort } from './schema.js';
 
 /** Effort levels each provider's CLI accepts (agent-adapters `CLAUDE_EFFORT_LEVELS` / `CODEX_EFFORT_LEVELS`). */
 export const PROVIDER_EFFORTS: Readonly<Record<Provider, readonly Effort[]>> = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
   codex: ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
+  // opencode passes no effort (its `#variant` is model-specific, VM-1153): any level is accepted and ignored.
+  gemini: EFFORTS,
 };
 
 /** A model of the catalog (task 560): exact id, provider, display name, a short hint and the CLI aliases. */
@@ -58,12 +61,24 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
   },
   { id: 'gpt-6-luna', provider: 'codex', name: 'GPT-6 Luna', hint: 'Codex default · strong coding', aliases: [] },
   { id: 'gpt-5.5', provider: 'codex', name: 'GPT-5.5', hint: 'previous generation · cheaper', aliases: [] },
+  // Gemini (VM-1155): the Gemini API models opencode 2.4.5 offers for the google provider (its default first).
+  { id: 'gemini-4-hydrogen', provider: 'gemini', name: 'Gemini 4 Hydrogen', hint: 'opencode default', aliases: [] },
+  { id: 'gemini-4-neon', provider: 'gemini', name: 'Gemini 4 Neon', hint: 'Gemini 4', aliases: [] },
+  { id: 'gemini-4-carbon', provider: 'gemini', name: 'Gemini 4 Carbon', hint: 'Gemini 4', aliases: [] },
+  {
+    id: 'gemini-3.5-flash-lite',
+    provider: 'gemini',
+    name: 'Gemini 3.5 Flash-Lite',
+    hint: 'fast and cheap · chores',
+    aliases: [],
+  },
 ];
 
 /** Models offered in a model picker; any other model id may still be typed. */
 export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = {
   claude: MODEL_CATALOG.filter((m) => m.provider === 'claude').map((m) => m.id),
   codex: MODEL_CATALOG.filter((m) => m.provider === 'codex').map((m) => m.id),
+  gemini: MODEL_CATALOG.filter((m) => m.provider === 'gemini').map((m) => m.id),
 };
 
 /** The catalog entry of a model id or alias (case-insensitive), optionally of one provider. */

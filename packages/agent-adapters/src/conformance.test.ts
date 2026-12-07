@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { checkConformance, formatDrift } from './conformance.js';
-import { PROVIDERS } from './index.js';
+import { HARNESSES } from './index.js';
 
 const FIXTURES = join(import.meta.dirname, '..', 'test', 'fixtures');
 const fixtures = (provider: string) =>
@@ -31,7 +31,7 @@ function mutate(text: string, type: string, edit: (ev: Record<string, unknown>) 
 }
 
 describe('committed fixtures conform to the mock output schema', () => {
-  for (const provider of PROVIDERS) {
+  for (const provider of HARNESSES) {
     for (const name of fixtures(provider)) {
       it(`${provider}/${name}`, () => {
         const report = checkConformance(provider, fixture(provider, name));
@@ -109,6 +109,26 @@ describe('checkConformance: drift', () => {
       'item.exit_code is string, expected number|null, in item.completed item[command_execution] (line 4)',
       'missing usage.input_tokens (number) in turn.completed (line 6)',
       'unknown item.type "patch_apply" in item.completed item (line 8)',
+    ]);
+  });
+
+  it('opencode (VM-1153): a renamed token field, a retyped retry delay and a new event type', () => {
+    let text = fixture('opencode', 'recorded-tool-call.jsonl');
+    text = mutate(text, 'step_finish', (ev) => {
+      const tokens = (ev.part as { tokens: Record<string, unknown> }).tokens;
+      tokens.prompt = tokens.input;
+      delete tokens.input;
+    });
+    text += `\n${JSON.stringify({ type: 'reasoning', timestamp: 1, sessionID: 's', part: {} })}`;
+    const retry = mutate(fixture('opencode', 'recorded-429.jsonl'), 'retry', (ev) => {
+      (ev.error as Record<string, unknown>).retryAfterMs = '3600000';
+    });
+    const report = checkConformance('opencode', `${text}\n${retry}`);
+    expect(report.ok).toBe(false);
+    expect(formatDrift(report.drift)).toEqual([
+      'missing part.tokens.input (number) in step_finish (line 3)',
+      'unknown event type "reasoning" (line 8)',
+      'error.retryAfterMs is string, expected number, in retry (line 10)',
     ]);
   });
 

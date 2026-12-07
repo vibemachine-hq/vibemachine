@@ -338,7 +338,7 @@ describe('entity schemas reject invalid samples', () => {
     ['bad urgency', InboxItem, { ...inbox, urgency: 'high' }],
     ['bad run status', Run, { ...run, status: 'done' }],
     ['bad run mode', Run, { ...run, mode: 'review' }],
-    ['bad provider', Run, { ...run, provider: 'gemini' }],
+    ['bad provider', Run, { ...run, provider: 'mistral' }],
     ['bad device protect', Device, { ...device, protect: 'wipe' }],
     ['bad node status', Node, { ...node, status: 'down' }],
     ['bad account state', Account, { ...account, state: 'blocked' }],

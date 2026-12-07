@@ -23,6 +23,7 @@ without accounts or keys (tools that need a login are marked); permissive or OSI
 |---|---|---|---|---|
 | claude | ★ | Claude Code CLI — the Claude agent runtime | Anthropic official installer / npm `@anthropic-ai/claude-code` | ~370 MB |
 | codex | ★ | OpenAI Codex CLI — the Codex agent runtime | npm `@openai/codex` / GitHub releases | ~430 MB |
+| opencode |  | opencode CLI — the harness of the `gemini` and `openrouter` providers (VM-1154); installed on first use of such a run | npm `@opencode/cli` (the other platform packages of the arch pruned after install) | ~260 MB |
 
 ## Browser and UI testing
 | Tool | ★ | What it is / why | Source | Size |

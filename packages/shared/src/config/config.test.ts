@@ -438,8 +438,9 @@ describe('enum-keyed records in a layer (task VM-100)', () => {
     expect(resolveConfig({ global: layer }).config.model_policy.providers).toEqual({
       claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
       codex: { model: 'gpt-5.5', effort: 'medium' },
+      gemini: { model: 'gemini-4-hydrogen', effort: 'medium' },
     });
-    expect(validateConfigOverrides({ model_policy: { providers: { gemini: { model: 'x' } } } }).ok).toBe(false);
+    expect(validateConfigOverrides({ model_policy: { providers: { mistral: { model: 'x' } } } }).ok).toBe(false);
     expect(validateConfigOverrides({ model_policy: { providers: { codex: { model: 'x', extra: 1 } } } }).ok).toBe(
       false,
     );

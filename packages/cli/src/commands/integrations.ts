@@ -6,6 +6,7 @@ import type {
   IntegrationTestResult,
   LiveSmokeReport,
   ProjectIntegrations,
+  RunMode,
   SecretInput,
 } from '@vibem/shared';
 // The light entry: the smoke providers without the zod schemas (the CLI bundle stays zod-free, task 227, VM-1095).
@@ -17,6 +18,16 @@ import { projectOpt } from './inbox.js';
 import { loadProjectSlugs } from './slugs.js';
 
 const KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'];
+/** Run modes (shared RUN_MODES; not imported at runtime: the CLI bundle stays free of zod, task 227). */
+const RUN_MODE_NAMES = [
+  'dev',
+  'test',
+  'merge',
+  'controller',
+  'chat',
+  'research',
+  'design',
+] as const satisfies readonly RunMode[];
 /** Project roles (SPEC §17.44.5): list roles take several integrations. */
 const ROLES: Record<string, boolean> = {
   repo_host: false,
@@ -77,7 +88,28 @@ const options = {
     value: '<slug,…|all>',
     description: 'allowed projects (all = every project)',
   },
+  'run-modes': {
+    type: 'string',
+    value: '<mode,…|default>',
+    description: `ai integrations (owner): the run modes it serves (${RUN_MODE_NAMES.join(', ')}); default = the provider's`,
+  },
 } as const;
+
+/** `--run-modes dev,chat` → the list; `default` → null (the provider's default); absent → undefined (VM-903). */
+function runModesOf(ctx: Context): RunMode[] | null | undefined {
+  const raw = ctx.str('run-modes');
+  if (raw === undefined) return undefined;
+  const modes = raw
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean);
+  if (modes.length === 1 && modes[0] === 'default') return null;
+  const bad = modes.filter((m) => !(RUN_MODE_NAMES as readonly string[]).includes(m));
+  if (bad.length || modes.length === 0) {
+    throw new UsageError(`--run-modes takes ${RUN_MODE_NAMES.join(', ')} or default, got ${raw}`, ctx.command);
+  }
+  return modes as RunMode[];
+}
 
 async function tokenInput(ctx: Context): Promise<SecretInput | undefined> {
   const secret = ctx.str('token-secret');
@@ -216,6 +248,12 @@ export const integrationCommands: Command[] = [
             i.allowed_projects.length ? i.allowed_projects.map((id) => slugs.get(id) ?? id).join(', ') : 'all',
           ],
           ['enabled', i.enabled ? 'yes' : 'no'],
+          [
+            'run modes',
+            i.allowed_modes
+              ? `${i.allowed_modes.join(', ')}${i.run_modes ? '' : " (the provider's default)"}`
+              : undefined,
+          ],
           ['health', `${i.health.state}${i.health.checked_at ? ` (checked ${i.health.checked_at})` : ''}`],
           ['error', i.health.error ? oneLine(i.health.error, 300) : undefined],
           [
@@ -267,6 +305,7 @@ export const integrationCommands: Command[] = [
         preset && Object.keys(preset.settings).length ? { ...preset.settings, ...settings(ctx) } : settings(ctx);
       const projects = list(ctx, 'projects');
       const url = ctx.str('url') ?? preset?.url ?? undefined;
+      const runModes = runModesOf(ctx);
       const body = {
         name: ctx.arg('name') as string,
         provider,
@@ -275,6 +314,7 @@ export const integrationCommands: Command[] = [
         ...(auth ? { auth } : {}),
         ...(set ? { settings: set } : {}),
         ...(projects ? { allowed_projects: projects } : {}),
+        ...(runModes !== undefined ? { run_modes: runModes } : {}),
         ...(ctx.flag('disabled') ? { enabled: false } : {}),
       };
       if (ctx.flag('dry-run')) {
@@ -295,7 +335,7 @@ export const integrationCommands: Command[] = [
   {
     path: ['integration', 'set'],
     summary:
-      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth, --setting (replaces settings), --projects, --enable/--disable',
+      'change an integration: --name (rename), --kinds, --url, --token - (a new value rotates its secret and re-tests), --token-secret, --auth, --setting (replaces settings), --projects, --run-modes (ai), --enable/--disable',
     args: [{ name: 'integration', required: true }],
     write: true,
     options: {
@@ -312,6 +352,7 @@ export const integrationCommands: Command[] = [
       const auth = await authInput(ctx, false);
       const set = settings(ctx);
       const projects = list(ctx, 'projects');
+      const runModes = runModesOf(ctx);
       const url = ctx.str('url');
       const body = {
         ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
@@ -320,6 +361,7 @@ export const integrationCommands: Command[] = [
         ...(auth ? { auth } : {}),
         ...(set ? { settings: set } : {}),
         ...(projects ? { allowed_projects: projects } : {}),
+        ...(runModes !== undefined ? { run_modes: runModes } : {}),
         ...(ctx.flag('enable') ? { enabled: true } : ctx.flag('disable') ? { enabled: false } : {}),
       };
       if (Object.keys(body).length === 0) throw new UsageError('nothing to change', ctx.command);

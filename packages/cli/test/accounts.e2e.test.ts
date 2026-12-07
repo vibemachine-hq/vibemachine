@@ -25,7 +25,9 @@ describe('vibem account', () => {
     expect(add).toMatchObject({ code: 0 });
     expect(add.out).toBe('created account claude-main (claude subscription, vault CLAUDE_SETUP_TOKEN)');
     expect((await run(['account', 'add', 'codex-pi', '--provider', 'codex', '--priority', '1'])).code).toBe(0);
-    expect((await run(['account', 'add', 'x', '--provider', 'gemini'])).code).toBe(2);
+    expect((await run(['account', 'add', 'x', '--provider', 'mistral'])).code).toBe(2);
+    // A gemini account is an API key (VM-1155): without a secret the master refuses it.
+    expect((await run(['account', 'add', 'g', '--provider', 'gemini'])).err).toMatch(/needs `secret`/);
     const bad = await run(['account', 'add', 'k', '--provider', 'codex', '--kind', 'api_key']);
     expect(bad.code).toBe(1);
     expect(bad.err).toMatch(/needs `secret`/);

@@ -8,6 +8,7 @@ import {
   type IntegrationKind,
   type IntegrationProviderInfo,
   type ProjectIntegrations,
+  type RunMode,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
@@ -294,4 +295,86 @@ export function allowedText(ids: readonly string[], projects: readonly { id: str
   if (ids.length === 0) return 'all projects';
   const slugs = ids.map((id) => projects.find((p) => p.id === id)?.slug ?? id.slice(-6));
   return slugs.length <= 3 ? slugs.join(', ') : `${slugs.length} projects`;
+}
+
+// ── "MCP for agents" (SPEC §17.44.6, task VM-1057) ─────────────────────────────────────────────────────────────────
+
+/** Run modes that get the generated entry by default (the master's `DEFAULT_MCP_MODES`). */
+export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
+
+/** The toggle as the card reads it: the stored `mcp` object with the master's defaults filled in. */
+export interface McpToggleView {
+  enabled: boolean;
+  /** Remote Streamable HTTP endpoint; null = none set yet. */
+  url: string | null;
+  authHeader: string;
+  authPrefix: string;
+  modes: RunMode[];
+  toolAllowlist: string[];
+  writeTools: boolean;
+  /** A migrated row whose toggle maps a catalog entry (the built-in gitea server): switch only, no server. */
+  catalog: string | null;
+}
+
+export function mcpView(i: Pick<Integration, 'mcp'>): McpToggleView {
+  const m = i.mcp as Record<string, unknown>;
+  const server = (m.server ?? null) as { url?: string; auth_header?: string; auth_prefix?: string } | null;
+  return {
+    enabled: m.enabled === true,
+    url: server?.url ?? null,
+    authHeader: server?.auth_header ?? 'Authorization',
+    authPrefix: server?.auth_prefix ?? 'Bearer ',
+    modes: Array.isArray(m.modes) ? (m.modes as RunMode[]) : [...DEFAULT_MCP_MODES],
+    toolAllowlist: Array.isArray(m.tool_allowlist) ? (m.tool_allowlist as string[]) : [],
+    writeTools: m.write_tools === true,
+    catalog: typeof m.catalog === 'string' ? m.catalog : null,
+  };
+}
+
+/** The generated catalog name of an integration's MCP entry (mirrors the master's `integrationMcpName`). */
+export function integrationMcpName(name: string): string {
+  return `integration-${name.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')}`.slice(0, 64);
+}
+
+/** The integration a generated MCP catalog entry comes from (`source: integration:<name>`); null for others. */
+export function generatedFrom(source: string | undefined | null): string | null {
+  return source?.startsWith('integration:') ? source.slice('integration:'.length) || null : null;
+}
+
+/** Tool names from the allowlist box: split on commas, spaces and new lines, duplicates dropped. */
+export function parseToolList(text: string): string[] {
+  return [...new Set(text.split(/[\s,]+/).filter(Boolean))];
+}
+
+/** What is wrong with a tool allowlist (null = fine); the API takes up to 200 names of 1–100 characters. */
+export function toolListProblem(tools: readonly string[]): string | null {
+  if (tools.length > 200) return 'At most 200 tools.';
+  const long = tools.find((t) => t.length > 100);
+  return long ? `Too long: ${long.slice(0, 30)}…` : null;
+}
+
+/** What is wrong with the MCP server URL (null = fine); mirrors `IntegrationMcpServer.url`. */
+export function mcpUrlProblem(url: string): string | null {
+  if (!url) return 'The MCP server URL is required.';
+  if (!/^https?:\/\/[^/\s]+/i.test(url)) return 'An http(s) URL, e.g. https://mcp.example.com/mcp.';
+  if (/^https?:\/\/[^/]*@/i.test(url)) return 'No credentials in the URL: the integration adds its own.';
+  if (url.length > 500) return 'At most 500 characters.';
+  try {
+    new URL(url);
+  } catch {
+    return 'Not a valid URL.';
+  }
+  return null;
+}
+
+/** An auth header name (letters, digits, dashes), like the API's `auth_header`. */
+export function headerProblem(header: string): string | null {
+  if (!header) return 'The header name is required.';
+  return /^[A-Za-z0-9-]{1,100}$/.test(header) ? null : 'Letters, digits and dashes only.';
+}
+
+/** The tab that lists an integration's card: the first tab of its kinds showing it, else its first kind's tab. */
+export function tabFor(i: Pick<Integration, 'name' | 'kinds' | 'migrated_from'>): IntegrationTab | null {
+  const of = INTEGRATION_TABS.filter((t) => i.kinds.includes(t.kind));
+  return of.find((t) => cardsFor(t, [i]).length > 0) ?? of[0] ?? null;
 }

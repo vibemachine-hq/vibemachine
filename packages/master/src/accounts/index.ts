@@ -4,6 +4,7 @@ export {
   ACCOUNT_SECRET_PREFIX,
   DEFAULT_LIMIT_BACKOFF_MS,
   modeAccounts,
+  nodeLoginProvider,
   ACCOUNT_REF_PATHS,
   type AccountMode,
   type AccountQuery,

@@ -11,7 +11,7 @@ import type {
   ChatRequestLoginSpec,
   SetupTokenFinish,
 } from '@vibem/shared';
-import type { AccountService } from '../accounts/service.js';
+import { nodeLoginProvider, type AccountService } from '../accounts/service.js';
 import type { SetupTokens } from '../accounts/setup-token.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -62,7 +62,7 @@ export class ChatLogins {
       const prompt = await nodes.accountLogin(node.id, {
         id: account.id,
         name: account.name,
-        provider: account.provider,
+        provider: nodeLoginProvider(account.provider),
       });
       this.deps.events?.publish({
         type: 'account.login_started',

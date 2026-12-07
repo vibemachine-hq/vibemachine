@@ -5838,6 +5838,16 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 - `enabled`: off = kept but unused (roles naming it fall back as if unset, with a warning on the project page);
   separate from `health`, which only checks set.
 - `mcp`: the "MCP for agents" toggle (§17.44.6).
+- `run_modes` (ai only, task VM-903; owner-only, never opened by permissions): the run modes it may serve; null or
+  empty = the provider's default — `claude`, `codex` every mode; `gemini`, `openrouter` chat, research, dev; `ollama`
+  chat, research; other ai providers like Gemini (never controller, test or merge unless the owner adds them). The
+  answer carries `allowed_modes` (the effective list; null for other kinds). Enforced twice: a config write that points
+  a mode at a provider none of whose enabled ai integrations serves it — `modes.<m>.provider`, `controller.provider`,
+  `limits.fallback.<m>`, `modes.design.variants[].provider`, `model_policy.rules[].set.provider` (for `when.modes`,
+  every scheduled mode when absent) — is refused with 400 `validation_failed`, reason `mode_not_allowed` (only problems
+  under the paths the write changes, so a narrowed integration never blocks unrelated writes; a provider without any
+  enabled ai integration is not restricted); and account selection skips an account whose integration does not serve
+  the run's mode (`global_controller` = controller), fallback included, like "no usable account".
 - `health {state ok|degraded|failing|unknown, error, checked_at, since}` (§17.44.3).
 - `source`: `builtin` (always present, not deletable: `builtin` = provider `vibemachine`, `webpush`), `env` (seeded
   from env vars, e.g. `VIBEM_GITEA_URL`; edited through env only, as today), `owner`, `migrated`. `migrated_from {table,
@@ -5858,6 +5868,33 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | `deploy` | environment targets (§17.12) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); the current node script deploy stays the default target |
 | `secrets` | secret backend for secret refs | built-in vault (always), `vault` (HashiCorp, M20) |
 | `mcp` | a third-party MCP server with credentials and no core adapter | `mcp` (e.g. Sentry, Atlassian before a Jira adapter) |
+AI harnesses (VM-823 decision; `HARNESS_OF` in `packages/agent-adapters`): a provider runs on the CLI that fits it —
+`claude` and `ollama` on Claude Code, `codex` on Codex, `gemini` and `openrouter` on opencode (`OpencodeAdapter`, task
+VM-1153: `opencode run --standalone --format json --auto --model <p/m> [--title t | --session id]`, prompt on stdin,
+config in `OPENCODE_CONFIG_CONTENT` with autoupdate, the models.dev fetch and the repo's `opencode.json` off; a
+rate-limit `retry` event is a `limit` and the node stops the CLI; drift checked against `OPENCODE_OUTPUT_SCHEMA`).
+On the node (VM-1154) tools, skills, MCP config and the version stamp follow the harness CLI, accounts the provider:
+an opencode run installs the `opencode` tool on first use (catalog entry `@opencode/cli`; npm fetches every platform
+package of the arch, the post-install step keeps only the launcher's copied binary, ~260 MB), keeps opencode's
+sessions under `XDG_DATA_HOME` = `<session dir>/opencode-data` (a later `--session` of the same session finds them; an
+unknown id would start an empty session), gets the run's MCP servers inline (`mcp` + `tools` of
+`OPENCODE_CONFIG_CONTENT`: stdio → `local` with `{env:X}` references, http/sse → `remote`; an allowlist →
+`tools: {"<server>_*": false, "<server>_<tool>": true}`; a server's `providers` list picks between Claude and Codex, so
+opencode takes every server of the run) and its skills under `OPENCODE_CONFIG_DIR=/tmp/vibem-opencode` (`skills/`).
+opencode's Claude Code compatibility (`CLAUDE.md`, `.claude/skills`) stays on. Node logins are Claude's and Codex's
+only; an opencode provider's key comes with the session env (VM-1155).
+**Gemini** (VM-1155): `gemini` is a provider (`PROVIDERS`); a gemini integration (or the deprecated `vibem account add
+--provider gemini`) is an account of kind `api_key` only (a subscription is refused: no node login) whose vault secret
+reaches the run as `GEMINI_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` (opencode 2.4.5 sends either as
+`x-goog-api-key`); Test = the Gemini API model list (`GET generativelanguage.googleapis.com/v1beta/models?pageSize=1`
+with the key; 400/401/403 = refused key); default run modes chat, research, dev; egress
+`generativelanguage.googleapis.com`; models `gemini-4-hydrogen` (default, `model_policy.providers.gemini`),
+`gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite` (opencode's own list; `modelProvider` maps `gemini-*` and
+`google/gemini-*` to gemini); effort is accepted and not passed. Selection, usage windows and cost work as for Claude
+accounts; a positive per-step `cost` from opencode is kept, else the price table prices the usage (Gemini API paid
+tier as of 2026-12-07, VM-1168; context window 1M for Gemini 4, none listed for Flash-Lite). Gemini runs need nodes
+of protocol ≥ 41 (placement refuses older ones). Not yet: Vertex AI (service-account credentials), chats on gemini
+(opencode takes no live input).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 
@@ -6061,7 +6098,13 @@ redirect, query kept); Settings › Notifications keeps routing, approvals and t
 settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this
 project / global default / platform default), the warnings, and a picker (single roles: a select, list roles:
 checkboxes) of the integrations of the role's kind that are enabled and allowed for the project; it stages
-`integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override.
+`integrations.roles.<role>` into the page's Save bar, "Use the default" drops the project override. VM-1057: each
+card has an "MCP for agents" section — a switch and a configure dialog (server URL, credential header and prefix when
+the integration has a credential, run modes, tool allowlist, write tools), owner-only (others see it read-only) —
+showing the generated entry name `integration-<name>`, the server, modes and tools and that the credential stays on
+the master; switching on without a server opens the dialog first. A legacy row whose toggle maps a catalog entry (the
+built-in `gitea`) shows the switch only. The MCP tab lists generated entries with a `generated` pill, a locked switch
+and a row link to the integration's card (`/integrations/<tab>#integration-<id>`) instead of the edit drawer.
 
 #### 17.44.8 Migration and compatibility
 The safety procedure is implemented in VM-858: data migrations in code (`data_migrations`, `vibem-master migrate
@@ -6078,7 +6121,9 @@ go back to the default provider, `notifications.channels` and `registry.*`. Alia
 deprecated in this release (no successor does their job yet): `GET|PATCH /accounts…` and `vibem account ls|show|set`
 (state, usage, plan, priority and colour stay in the account table), the git provider, registry and ntfy/Telegram test
 routes and `vibem git provider test` / `vibem registry test` (deprecated when their providers get integration adapters,
-M15–M17).
+M15–M17). VM-824: accounts got the `claude`/`codex` integration adapters (Test: account state, node logins, an API
+key's model list; health: the account state without network calls and without a second inbox item); the AI tab shows
+each account's integration health and Test beside its state.
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the
@@ -6163,6 +6208,15 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    to a secret any integration, provider, account or setting uses is refused (the main-account guard); failures keep
    one `health` item. On demand: `vibem integration smoke`; nightly: a global schedule with action
    `integration_smoke`.
+   Gemini end to end (VM-1156): CI covers it with a recorded opencode transcript (`run-lifecycle.e2e.test.ts`: a dev
+   task on a gemini integration, opencode installed on first use, the key only in the session secrets, the mode's MCP
+   servers inline, usage on the account). The live check is the owner's, once a Gemini **test** key exists: (1)
+   `vibem secret set SMOKE_GEMINI_API_KEY` and `vibem integration smoke gemini` (model list, nothing spent); (2) for a
+   real run, a second test key (the main-account guard refuses a smoke secret an integration uses):
+   `vibem secret set GEMINI_TEST_KEY`, `vibem integration add gemini-test --provider gemini --token-secret
+   GEMINI_TEST_KEY --projects <throwaway>`, `vibem config set modes.dev.provider gemini --project <throwaway>` and
+   `modes.dev.model gemini-3.5-flash-lite`, one small task ("create hi.txt with hello"), check the run succeeded with
+   usage and cost on `gemini-test`, then `vibem integration rm gemini-test` and the throwaway config.
 4. **Migration**: tests on a copy of the production DB shape, rerun no-op, dry-run diff, rollback scenario
    (VM-858/819).
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or

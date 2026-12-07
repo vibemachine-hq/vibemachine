@@ -3863,3 +3863,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   step's timeout less a 20 s margin, so the step reports a clear rollout timeout before the node kills it. (5) The
   acceptance test runs k3d (k3s in Docker) in the run's test machine (`scripts/k8s-target-it.sh`). Its token scenario
   uses a static API-server token: a service-account JWT read through `vibem test-machine exec` comes back redacted.
+- **2026-12-07 — Gemini provider: an API-key account on opencode, protocol 41, no price table entries yet (task
+  VM-1155).** (1) `gemini` joins `PROVIDERS` as an account provider (the legacy bridge creates an `api_key` account for
+  a gemini integration), so selection, usage windows, budgets and the accounts pages work unchanged; a subscription
+  is refused (no node login). (2) Node protocol 41 (40 went to `script.run.tools`, VM-849, in the merge): `run.start.provider` may be `gemini`; the master accepts N-1 nodes,
+  so placement refuses protocol-40 nodes for gemini runs instead of failing at dispatch. (3) No Gemini prices: current
+  per-token prices could not be confirmed, so the run cost is opencode's own per-step `cost`; context windows use the
+  default. (4) Vertex AI credentials and gemini chats are left for follow-up tasks.
+- **2026-12-07 — Gemini prices in the price table (task VM-1168).** Follow-up of VM-1155 (3): the Gemini API paid-tier
+  standard prices read on 2026-12-07 from the official pricing page (aistudio.google.com/docs/pricing) are in
+  `PRICES` (`PRICE_TABLE_VERSION` 2026-12-07): Gemini 4 Carbon 4/20, Neon 3/15, Hydrogen 1.5/7.5, Flash-Lite 3.5
+  0.3/2.5 USD per 1M input/output, cache reads 5 % of input (Flash-Lite 10 %); caching is implicit, so cache writes
+  are priced as input; the deprecated Argon as Carbon. Context window 1M for Gemini 4; none for Flash-Lite (not
+  published). Model ids may carry opencode's `google/` prefix.

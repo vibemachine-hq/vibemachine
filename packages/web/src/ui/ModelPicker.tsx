@@ -7,7 +7,7 @@ import { findModel, searchModels, type CatalogModel, type Provider } from '@vibe
 import { Check, ChevronDown } from 'lucide-react';
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 
-const PROVIDER_NAMES: Record<Provider, string> = { claude: 'Claude', codex: 'Codex' };
+const PROVIDER_NAMES: Record<Provider, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 
 type Option = { kind: 'model'; model: CatalogModel } | { kind: 'custom'; id: string };
 

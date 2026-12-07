@@ -25,6 +25,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { GitProviderService } from '../src/git/providers.js';
+import { AccountIntegrationAdapter } from '../src/integrations/ai-accounts.js';
 import { syncLegacyIntegrations } from '../src/integrations/legacy.js';
 import { PushService } from '../src/push/service.js';
 import { RegistryService } from '../src/registry/service.js';
@@ -169,8 +170,10 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
   let dir: string;
   let ids: ReturnType<typeof seedLegacy>;
   const tok: Record<string, string> = {};
+  const modelCalls: string[] = [];
 
   beforeEach(async () => {
+    modelCalls.length = 0;
     db = memoryDb();
     dir = await mkdtemp(join(tmpdir(), 'vibem-vm819-'));
     ids = seedLegacy(db);
@@ -180,6 +183,30 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     tok.owner = tokens.create({ scope: 'owner' }).secret;
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
+    // The claude adapter with a fake model list (tests never call providers); codex comes from the app's own wiring.
+    registry.registerBuiltin(
+      'adapter',
+      new AccountIntegrationAdapter('claude', {
+        account: (id) => db.repos.accounts.get(id),
+        fetch: async (url, init) => {
+          modelCalls.push(url);
+          const ok = init.headers['x-api-key'] === 'value-of-claude_key';
+          return { ok, status: ok ? 200 : 401 };
+        },
+      }),
+    );
+    // The gemini adapter likewise (VM-1155): the Gemini API's model list, faked.
+    registry.registerBuiltin(
+      'adapter',
+      new AccountIntegrationAdapter('gemini', {
+        account: (id) => db.repos.accounts.get(id),
+        fetch: async (url, init) => {
+          modelCalls.push(url);
+          const ok = init.headers['x-goog-api-key'] === 'value-of-gemini_key';
+          return { ok, status: ok ? 200 : 400 };
+        },
+      }),
+    );
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
       logger: pino({ level: 'silent' }),
@@ -189,7 +216,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
     await app.ready();
     await tick();
-    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY']) {
+    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY', 'GEMINI_KEY']) {
       const s = await api('POST', '/secrets', { name, value: `value-of-${name.toLowerCase()}` });
       expect(s.statusCode, s.body).toBe(201);
     }
@@ -297,6 +324,119 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(gone.headers.link).toBe(`</api/v1/integrations/${id}>; rel="successor-version"`);
     await tick();
     expect(await integration(id)).toBeUndefined();
+  });
+
+  it('accounts are AI integrations with Test and health (VM-824)', async () => {
+    const list = (await api('GET', '/integrations')).json() as { items: Integration[] };
+    const ai = list.items.filter((i) => i.kinds.includes('ai')).map((i) => [i.name, i.provider, i.adapter]);
+    expect(ai.sort()).toEqual([
+      ['cx', 'codex', true],
+      ['key-b', 'claude', true],
+      ['max-a', 'claude', true],
+    ]);
+    const sub = await api('POST', '/integrations/max-a/test');
+    expect(sub.statusCode, sub.body).toBe(200);
+    expect(sub.json()).toMatchObject({ ok: true, identity: 'subscription' });
+    const cx = await api('POST', '/integrations/cx/test');
+    expect(cx.json()).toMatchObject({ ok: true, capabilities: [{ name: 'runs' }, { name: 'device_login', ok: true }] });
+    const key = await api('POST', '/integrations/key-b/test');
+    expect(key.json()).toMatchObject({
+      ok: true,
+      identity: 'api key',
+      capabilities: [{}, { name: 'models', ok: true }],
+    });
+    expect(modelCalls).toEqual(['https://api.anthropic.com/v1/models?limit=1']);
+    expect(key.body).not.toContain('value-of-claude_key');
+    expect((await integration('key-b'))?.last_test).toMatchObject({ ok: true });
+  });
+
+  it('a gemini integration (VM-1155): an API key secret ref, Test against the models API, the dev provider', async () => {
+    const sub = await api('POST', '/integrations', { name: 'gem-sub', provider: 'gemini', kinds: ['ai'] });
+    expect(sub.statusCode, sub.body).toBe(400);
+    const add = await api('POST', '/integrations', {
+      name: 'gem',
+      provider: 'gemini',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'GEMINI_KEY' },
+    });
+    expect(add.statusCode, add.body).toBe(201);
+    expect(add.json()).toMatchObject({
+      provider: 'gemini',
+      adapter: true,
+      allowed_modes: ['chat', 'research', 'dev'],
+    });
+    // The account behind it (same id): an API key whose secret goes to gemini runs.
+    const account = db.repos.accounts.get((add.json() as Integration).id);
+    expect(account).toMatchObject({ provider: 'gemini', kind: 'api_key', secret: 'GEMINI_KEY' });
+    const test = await api('POST', '/integrations/gem/test');
+    expect(test.json()).toMatchObject({
+      ok: true,
+      identity: 'api key',
+      capabilities: [{}, { name: 'models', ok: true }],
+    });
+    expect(modelCalls).toEqual(['https://generativelanguage.googleapis.com/v1beta/models?pageSize=1']);
+    expect(test.body).not.toContain('value-of-gemini_key');
+    const dev = await api('PATCH', '/config', { modes: { dev: { provider: 'gemini', model: 'gemini-4-hydrogen' } } });
+    expect(dev.statusCode, dev.body).toBe(200);
+    // Gemini's default run modes leave out test runs.
+    expect((await api('PATCH', '/config', { modes: { test: { provider: 'gemini' } } })).statusCode).toBe(400);
+  });
+
+  it('run_modes (VM-903): owner-only, defaults per provider, config refuses a mode no integration serves', async () => {
+    // Defaults: claude and codex serve every mode.
+    const cx = (await integration('cx'))!;
+    expect(cx).toMatchObject({
+      run_modes: null,
+      allowed_modes: ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design'],
+    });
+    expect((await integration('gitea-lab'))?.allowed_modes).toBeNull();
+    // A controller cannot narrow or widen them (not even with permissions: the field is the owner's).
+    const ctl = new TokenService({ repos: db.repos }).create({ scope: 'controller:global' }).secret;
+    const denied = await app.inject({
+      method: 'PATCH',
+      url: '/api/v1/integrations/cx',
+      headers: { authorization: `Bearer ${ctl}` },
+      payload: { run_modes: ['chat'] },
+    });
+    expect(denied.statusCode, denied.body).toBe(403);
+    // Only ai integrations take them.
+    const wrong = await api('PATCH', '/integrations/gitea-lab', { run_modes: ['dev'] });
+    expect(wrong.statusCode).toBe(400);
+    // The owner narrows codex to chat + research (order normalised).
+    const set = await api('PATCH', '/integrations/cx', { run_modes: ['research', 'chat'] });
+    expect(set.statusCode, set.body).toBe(200);
+    expect(set.json()).toMatchObject({ run_modes: ['chat', 'research'], allowed_modes: ['chat', 'research'] });
+    expect(db.repos.accounts.getByName('cx')).toMatchObject({ provider: 'codex' }); // still the same account
+
+    // Config: pointing dev at codex is refused; claude stays fine; unrelated writes are not blocked.
+    const dev = await api('PATCH', '/config', { modes: { dev: { provider: 'codex' } } });
+    expect(dev.statusCode, dev.body).toBe(400);
+    expect(dev.json()).toMatchObject({
+      error: { details: { reason: 'mode_not_allowed', paths: ['modes.dev.provider'] } },
+    });
+    expect(dev.body).toContain('no enabled codex integration serves dev runs');
+    const fallback = await api('PATCH', '/config', { limits: { fallback: { test: 'codex' } } });
+    expect(fallback.statusCode).toBe(400);
+    expect(fallback.json()).toMatchObject({ error: { details: { paths: ['limits.fallback.test'] } } });
+    const rule = await api('PATCH', '/config', {
+      model_policy: { rules: [{ when: { modes: ['research'] }, set: { provider: 'codex' }, reason: 'r' }] },
+    });
+    expect(rule.statusCode, rule.body).toBe(200); // research is served
+    const rule2 = await api('PATCH', '/config', {
+      model_policy: { rules: [{ when: {}, set: { provider: 'codex' }, reason: 'every mode' }] },
+    });
+    expect(rule2.statusCode).toBe(400);
+    expect((await api('PATCH', '/config', { modes: { dev: { provider: 'claude' } } })).statusCode).toBe(200);
+
+    // Selection: a dev run never gets the codex account, a research run does.
+    const accounts = new AccountService({ db, repos: db.repos });
+    const docs = ids.docs.id;
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })).toBeUndefined();
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'research' })?.name).toBe('cx');
+    // Back to the default.
+    const reset = await api('PATCH', '/integrations/cx', { run_modes: null });
+    expect(reset.json()).toMatchObject({ run_modes: null });
+    expect(accounts.select({ provider: 'codex', projectId: docs, nodeId: 'n1', mode: 'dev' })?.name).toBe('cx');
   });
 
   it('writes through /integrations reach accounts and git providers', async () => {

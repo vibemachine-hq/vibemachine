@@ -6,7 +6,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeDataDir } from './data-dir.js';
-import { compareVersions, npmRegistry, ToolManager, toolSessionEnv, type ToolInstaller } from './tools.js';
+import {
+  compareVersions,
+  npmRegistry,
+  TOOL_CATALOG,
+  ToolManager,
+  toolSessionEnv,
+  type ToolInstaller,
+} from './tools.js';
 
 let tmp: string;
 let data: NodeDataDir;
@@ -283,6 +290,7 @@ describe('optional tools out of the image (task 288)', () => {
       'claude',
       'codex',
       'lighthouse',
+      'opencode',
       'playwright',
       'playwright-firefox',
       'playwright-webkit',
@@ -291,6 +299,23 @@ describe('optional tools out of the image (task 288)', () => {
       PLAYWRIGHT_BROWSERS_PATH: '/vibem/tools/playwright/1.65.1/browsers',
     });
     expect(toolSessionEnv('codex', '/x')).toEqual({});
+  });
+
+  it('opencode (VM-1154): the launcher package, then the other platform packages pruned', async () => {
+    const { installer, installs, posts } = fakeInstaller();
+    const tools = new ToolManager({ dataDir: data, registry: { latest: () => Promise.resolve('2.4.5') }, installer });
+    expect(await tools.ensureCurrent('opencode')).toBe('2.4.5');
+    expect(installs).toEqual(['@opencode/cli@2.4.5']);
+    // The binary is checked before and after the platform packages go (the launcher copied its own one).
+    expect(posts[0]).toBe(
+      [
+        'set -eu',
+        '"$TOOL_DIR/bin/opencode" --version >/dev/null',
+        'rm -rf "$TOOL_DIR/lib/node_modules/@opencode/cli/node_modules/@opencode"',
+        '"$TOOL_DIR/bin/opencode" --version',
+      ].join('\n'),
+    );
+    expect(TOOL_CATALOG.opencode).toMatchObject({ bin: 'opencode', category: 'provider', recommended: false });
   });
 
   it('the container installer runs npm and the post-install step in one container with TOOL_DIR', async () => {

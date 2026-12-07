@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ClaudeCodeAdapter, CodexAdapter } from '@vibem/agent-adapters';
+import { ClaudeCodeAdapter, CodexAdapter, OpencodeAdapter } from '@vibem/agent-adapters';
 import {
   OOM_CHILD_NOTE,
   type AgentEvent,
@@ -4701,5 +4701,149 @@ describe('commandRuns (VM-966)', () => {
     expect(commandRuns(`bash -c "eval 'pnpm   e2e' < /dev/null"`, 'pnpm e2e')).toBe(true);
     expect(commandRuns('node /usr/bin/claude -p', 'pnpm e2e')).toBe(false);
     expect(commandRuns('anything', '   ')).toBe(false);
+  });
+});
+
+describe('RunExecutor: opencode-harness runs (VM-1154)', () => {
+  const opencodeFixture = (name: string) =>
+    readFileSync(
+      join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'opencode', `${name}.jsonl`),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+
+  it('a gemini run: opencode installed on first use, an opencode session with inline MCP, skills and a kept data dir', async () => {
+    const ensured: string[] = [];
+    const sessionDir = join(tmp, 'sessions', 's1');
+    const ex = new RunExecutor(
+      executorOptions({
+        workspace: {
+          prepare: (input) =>
+            Promise.resolve({
+              sessionId: input.sessionId,
+              dir: '/w',
+              metaDir: join(sessionDir, 'meta'),
+              mounts: [],
+              user: '1000:1000',
+              repos: [],
+              env: {},
+            }),
+        },
+        adapters: { gemini: new OpencodeAdapter({ modelProvider: 'google' }) },
+        ensureProvider: (p) => (ensured.push(p), Promise.resolve('2.4.5')),
+      }),
+    );
+    ex.attach({ ...channel, requestSecrets: () => Promise.resolve({ SENTRY_TOKEN: 'sntrys-value-1' }) });
+    runtime.script({ output: opencodeFixture('recorded-tool-call'), exitCode: 0 });
+    await ex.start(
+      run({
+        // A gemini run (a provider since VM-1155); openrouter below is not one yet, hence its cast.
+        provider: 'gemini',
+        model: 'gemini-3-pro',
+        needs: ['opencode'],
+        mcp_servers: [
+          {
+            name: 'sentry',
+            transport: 'stdio',
+            command: 'sentry-mcp',
+            args: ['--stdio'],
+            url: null,
+            env: { SENTRY_TOKEN: '{{secret:SENTRY_TOKEN}}' },
+            headers: {},
+            tool_allowlist: ['list_issues'],
+          },
+        ],
+        skills: [{ name: 'ui-testing', content: '---\nname: ui-testing\ndescription: d\n---\nbody', files: {} }],
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    // The harness CLI is the tool: installed once, not again as a need.
+    expect(ensured).toEqual(['opencode']);
+    const spec = runtime.started[0]!;
+    expect(spec.argv.slice(0, 8)).toEqual([
+      'opencode',
+      'run',
+      '--standalone',
+      '--format',
+      'json',
+      '--auto',
+      '--model',
+      'google/gemini-3-pro',
+    ]);
+    expect(spec.argv).not.toContain('--mcp-config');
+    const config = JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!);
+    expect(config).toMatchObject({
+      autoupdate: false,
+      mcp: {
+        sentry: {
+          type: 'local',
+          command: ['sentry-mcp', '--stdio'],
+          environment: { SENTRY_TOKEN: '{env:SENTRY_TOKEN}' },
+          enabled: true,
+        },
+      },
+      tools: { 'sentry_*': false, sentry_list_issues: true },
+    });
+    // The secret reaches the CLI env through the secret channel, never the stored env or the config.
+    expect(spec.secretEnv).toMatchObject({ SENTRY_TOKEN: 'sntrys-value-1' });
+    expect(JSON.stringify(spec.env)).not.toContain('sntrys-value-1');
+    // Skills in opencode's extra config dir; no MCP file, no Claude/Codex config dir.
+    expect(spec.env.OPENCODE_CONFIG_DIR).toBe('/tmp/vibem-opencode');
+    expect(Object.keys(spec.files ?? {})).toEqual(['/tmp/vibem-opencode/skills/ui-testing/SKILL.md']);
+    expect(spec.env.CLAUDE_CONFIG_DIR).toBeUndefined();
+    expect(spec.env.CODEX_HOME).toBeUndefined();
+    // Sessions under XDG_DATA_HOME in the kept session dir, mounted read-write.
+    const dataDir = join(sessionDir, 'opencode-data');
+    expect(spec.env.XDG_DATA_HOME).toBe(dataDir);
+    expect(spec.mounts).toEqual(expect.arrayContaining([{ source: dataDir, target: dataDir, readonly: false }]));
+    expect((await stat(dataDir)).isDirectory()).toBe(true);
+    // The replayed transcript: the session id, the tool call and a finished run.
+    const parsed = events.flatMap((e) => e.events);
+    expect(parsed).toEqual(
+      expect.arrayContaining([
+        { kind: 'session', sessionId: expect.stringMatching(/^ses_/) },
+        expect.objectContaining({ kind: 'tool', name: 'shell' }),
+        { kind: 'result', ok: true },
+      ]),
+    );
+    expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+  });
+
+  it('a resumed opencode run passes --session; a provider without an adapter is refused', async () => {
+    const ex = new RunExecutor(
+      executorOptions({
+        workspace: {
+          prepare: (input) =>
+            Promise.resolve({
+              sessionId: input.sessionId,
+              dir: '/w',
+              metaDir: join(tmp, 'sessions', 's2', 'meta'),
+              mounts: [],
+              user: '1000:1000',
+              repos: [],
+              env: {},
+            }),
+        },
+        adapters: { openrouter: new OpencodeAdapter({ modelProvider: 'openrouter' }) },
+      }),
+    );
+    ex.attach(channel);
+    runtime.script({ output: opencodeFixture('recorded-resume'), exitCode: 0 });
+    await ex.start(
+      run({
+        provider: 'openrouter' as RunStart['provider'],
+        model: 'qwen/qwen3-coder',
+        resume_session: 'ses_resume_1',
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    const spec = runtime.started[0]!;
+    expect(spec.argv).toEqual(expect.arrayContaining(['--model', 'qwen/qwen3-coder', '--session', 'ses_resume_1']));
+    expect(spec.argv).not.toContain('--title');
+    expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!).mcp).toBeUndefined();
+    await expect(
+      ex.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' as RunStart['provider'] })),
+    ).rejects.toThrow(/no gemini adapter/);
   });
 });

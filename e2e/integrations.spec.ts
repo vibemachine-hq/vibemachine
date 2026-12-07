@@ -171,3 +171,69 @@ test('project settings: integration roles with source, set and back to the defau
   await expect(saveBar).toHaveCount(0);
   expect(problems).toEqual([]);
 });
+
+test('MCP for agents: switch on with a server, generated read-only entry in the MCP tab, off again (VM-1057)', async ({
+  page,
+}, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  const name = `mcp-${info.project.name}`;
+  await page.goto(`${base()}/integrations/git`);
+  await page.getByRole('button', { name: 'Add' }).click();
+  const add = page.getByRole('dialog');
+  await add.getByLabel('Provider').selectOption('fake');
+  await add.getByLabel('Name').fill(name);
+  await add.getByLabel('Token value').fill(`fake-e2e-mcp-token-${info.project.name}-0123456789`);
+  await add.getByRole('button', { name: 'Add', exact: true }).click();
+  await expect(add).toHaveCount(0);
+  const card = page.getByRole('list', { name: 'Git integrations' }).getByRole('listitem').filter({ hasText: name });
+  const mcp = card.getByRole('region', { name: `MCP for agents of ${name}` });
+  const toggle = mcp.getByRole('switch', { name: `MCP for agents of ${name}` });
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+  // Switching on without a server asks for one; Save turns it on with the given modes and tools.
+  await toggle.click();
+  const dialog = page.getByRole('dialog', { name: `MCP for agents · ${name}` });
+  await expect(dialog).toContainText(`integration-${name}`);
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await dialog.getByLabel('MCP server URL').fill('https://mcp.example.com/mcp');
+  await dialog.getByLabel('Credential header').fill('X-Api-Key');
+  await dialog.getByLabel('Prefix').fill('');
+  await dialog.getByRole('checkbox', { name: 'research' }).check();
+  await dialog.getByLabel('Tool allowlist').fill('list_issues, get_issue');
+  await shot(page, info, 'integrations-mcp-dialog');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await expect(mcp).toContainText(`integration-${name}`);
+  await expect(mcp).toContainText('https://mcp.example.com/mcp');
+  await expect(mcp).toContainText('list_issues, get_issue · read-only tools');
+  await expect(mcp).toContainText('the credential stays on the master');
+  await shot(page, info, 'integrations-mcp-card-on');
+
+  // The MCP tab lists the generated entry read-only; its row opens the integration's card.
+  await page.getByRole('navigation', { name: 'Integration kinds' }).getByRole('link', { name: /^MCP/ }).click();
+  const servers = page.getByRole('list', { name: 'MCP servers' });
+  const row = servers.getByRole('listitem').filter({ hasText: `integration-${name}` });
+  await expect(row).toContainText('generated');
+  await expect(row).toContainText(`From integration ${name}`);
+  await expect(row.getByRole('switch')).toBeDisabled();
+  await shot(page, info, 'integrations-mcp-generated');
+  await row.getByRole('link', { name: `Open integration ${name}` }).click();
+  await expect(page).toHaveURL(/\/integrations\/git#integration-/);
+  await expect(toggle).toBeVisible();
+
+  // Off again: the entry leaves the catalog; the server stays set for next time.
+  await toggle.click();
+  await expect(toggle).toHaveAttribute('aria-checked', 'false');
+  await expect(mcp).toContainText('https://mcp.example.com/mcp');
+  await card.getByRole('button', { name: `Remove ${name}` }).click();
+  const remove = page.getByRole('dialog');
+  await remove.getByRole('checkbox').check();
+  await remove.getByRole('button', { name: 'Remove' }).click();
+  await expect(remove).toHaveCount(0);
+  expect(problems).toEqual([]);
+});

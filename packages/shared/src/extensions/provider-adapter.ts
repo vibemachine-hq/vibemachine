@@ -38,6 +38,8 @@ export interface AgentRunSpec {
   pluginDirs?: readonly string[];
   /** Codex: `-c key=value` config overrides (the run's `mcp_servers.<name>={…}`, task 292). */
   configOverrides?: readonly string[];
+  /** opencode: config merged into `OPENCODE_CONFIG_CONTENT` (provider options, the run's `mcp` servers; VM-1153). */
+  opencodeConfig?: Readonly<Record<string, unknown>>;
   /** Extra environment for the CLI (never secrets in logs). */
   env?: Readonly<Record<string, string>>;
   /** The CLI runs as root in its container (config `run_as: root`, task 139). */

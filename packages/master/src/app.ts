@@ -131,6 +131,7 @@ import { registerIntegrationRoutes } from './api/integrations.js';
 import { IntegrationMcpProxy } from './integrations/mcp-proxy.js';
 import { IntegrationOpsService } from './integrations/ops.js';
 import { LiveSmokeService } from './integrations/live-smoke.js';
+import { AccountIntegrationAdapter } from './integrations/ai-accounts.js';
 import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync } from './git/provider-sync.js';
@@ -1585,6 +1586,8 @@ export async function buildApp({
           ? {
               checkIntegrationRoles: (before: JsonObject | null | undefined, next: JsonObject, projectId?: string) =>
                 integrationService.checkRoles(before, next, projectId),
+              // Run modes of ai integrations (VM-903): a mode pointed at a provider that does not serve it.
+              checkModeProviders: (config: Config) => integrationService.modeProviderProblems(config),
             }
           : {}),
         // Danger mode's host node (task VM-471): by id or name.
@@ -1644,6 +1647,15 @@ export async function buildApp({
       })
     : undefined;
   if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
+  // Claude, Codex and Gemini accounts as AI integrations (VM-824, VM-1155): Test and health report on the account.
+  if (db) {
+    for (const provider of ['claude', 'codex', 'gemini'] as const) {
+      registry.registerBuiltin(
+        'adapter',
+        new AccountIntegrationAdapter(provider, { account: (id) => db.repos.accounts.get(id) }),
+      );
+    }
+  }
   // Usage per run, project and account (task 157); the account's rolling windows too (task 50).
   // Budget limits (task 55): per-run and daily budgets checked after every usage event and before scheduling; the
   // inbox and the run service it needs are created further down.
@@ -2142,7 +2154,12 @@ export async function buildApp({
           : {}),
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
-        ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        ...(nodeService
+          ? {
+              connectedNodes: () => nodeService.connectedNodes(),
+              protocolOf: (id) => nodeService.protocolOf(id) ?? undefined,
+            }
+          : {}),
         // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);

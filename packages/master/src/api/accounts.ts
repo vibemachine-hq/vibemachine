@@ -1,6 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import type { AccountProbes, AccountService, SetupTokens } from '../accounts/index.js';
+import { nodeLoginProvider, type AccountProbes, type AccountService, type SetupTokens } from '../accounts/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeService } from '../nodes/index.js';
@@ -51,7 +51,7 @@ export function registerAccountRoutes(
     const prompt = await nodes.accountLogin(node.id, {
       id: account.id,
       name: account.name,
-      provider: account.provider,
+      provider: nodeLoginProvider(account.provider),
     });
     events?.publish({
       type: 'account.login_started',

@@ -1,5 +1,6 @@
 import {
   AccountPlan,
+  aiRunModes,
   planLabel,
   accountLimitedUntil,
   providerLimitUntil,
@@ -41,7 +42,17 @@ export const ACCOUNT_SECRET_PREFIX = 'VIBEM_ACCOUNT_';
 export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly string[]>> = {
   claude: { subscription: ['CLAUDE_CODE_OAUTH_TOKEN'], api_key: ['ANTHROPIC_API_KEY'] },
   codex: { subscription: [], api_key: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
+  // opencode's google provider (VM-1155; 2.4.5 sends either as `x-goog-api-key`). No subscription form.
+  gemini: { subscription: [], api_key: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'] },
 };
+
+/** Providers with node logins (a CLI login dir on the node): Claude and Codex; gemini is an API key only (VM-1155). */
+export function nodeLoginProvider(provider: Provider): 'claude' | 'codex' {
+  if (provider === 'claude' || provider === 'codex') return provider;
+  throw HttpError.badRequest(`a ${provider} account has no node login: it is an API key in the vault`, {
+    reason: 'invalid_spec',
+  });
+}
 
 const EMPTY_WINDOW: UsageWindow = {
   window_start: null,
@@ -56,7 +67,7 @@ const EMPTY_WINDOW: UsageWindow = {
 export interface AccountServiceOptions {
   db: Pick<MasterDatabase, 'transaction'>;
   repos: Pick<Repositories, 'accounts' | 'projects' | 'runs' | 'inbox'> &
-    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage'>>;
+    Partial<Pick<Repositories, 'nodes' | 'events' | 'config' | 'usage' | 'integrations'>>;
   vault?: Pick<SecretVault, 'get' | 'reveal' | 'put' | 'delete'>;
   events?: EventBus;
   now?: () => number;
@@ -710,11 +721,22 @@ export class AccountService {
     if (account.provider !== q.provider) return false;
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(q.projectId)) return false;
     if (account.enabled === false) return false; // switched off by the owner (VM-739)
+    if (q.mode && !this.servesMode(account, q.mode)) return false;
     if (account.state !== 'ok' && account.state !== 'limited') return false;
     if (accountLimitedUntil(account, this.now())) return false;
     if (account.secret !== null) return true;
     // A node login: present on the node and not refused there (task 215).
     return account.nodes.includes(q.nodeId) && account.node_states[q.nodeId]?.state !== 'invalid';
+  }
+
+  /**
+   * The account's ai integration (same id, VM-819) serves runs of `mode` (VM-903): its `run_modes`, else the
+   * provider's default. Without an integration row (before the integrations migration) every mode is fine.
+   */
+  servesMode(account: Pick<Account, 'id' | 'provider'>, mode: AccountMode): boolean {
+    const row = this.opts.repos.integrations?.get(account.id);
+    if (!row || !row.kinds.includes('ai')) return true;
+    return aiRunModes(row.provider, row.run_modes).includes(mode === 'global_controller' ? 'controller' : mode);
   }
 
   /**
@@ -1229,6 +1251,9 @@ export class AccountService {
   private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null, created = false): void {
     if (kind === 'api_key' && !secret) {
       throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
+    }
+    if (provider === 'gemini' && kind !== 'api_key') {
+      throw HttpError.badRequest('a gemini account is an API key (kind api_key with the key in the vault, VM-1155)');
     }
     if (provider === 'codex' && kind === 'subscription' && secret) {
       throw HttpError.badRequest(

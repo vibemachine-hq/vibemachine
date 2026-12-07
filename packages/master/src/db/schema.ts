@@ -1770,6 +1770,8 @@ export const integrations = sqliteTable(
     allowed_projects: json<string[]>('allowed_projects').notNull(),
     enabled: bool('enabled').notNull().default(true),
     mcp: json<{ enabled: boolean } & Record<string, unknown>>('mcp').notNull(),
+    /** ai integrations (VM-903): the run modes it may serve; null = the provider's default (`aiRunModes`). */
+    run_modes: json<RunMode[]>('run_modes'),
     health: json<IntegrationHealth>('health').notNull(),
     source: text('source').$type<IntegrationSource>().notNull(),
     migrated_table: text('migrated_table'),

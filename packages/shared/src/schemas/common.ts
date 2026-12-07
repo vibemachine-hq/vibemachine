@@ -135,9 +135,18 @@ export const SESSION_MODES = [...SCHEDULED_MODES, 'controller', 'chat'] as const
 export type SessionMode = (typeof SESSION_MODES)[number];
 export const isSideMode = (mode: string): mode is SideMode => (SIDE_MODES as readonly string[]).includes(mode);
 
-export const PROVIDERS = ['claude', 'codex'] as const;
+export const PROVIDERS = ['claude', 'codex', 'gemini'] as const;
 export const Provider = named('Provider', z.enum(PROVIDERS));
 export type Provider = z.infer<typeof Provider>;
+
+/**
+ * Whether an MCP server whose `providers` list is `providers` is configured for a run of `provider` (VM-1156): the list
+ * picks between Claude and Codex (the CLIs with their own config formats); providers run through opencode (gemini) take
+ * every server, as the node renders them all into opencode's inline config (VM-1154).
+ */
+export function mcpServesProvider(providers: readonly string[], provider: string): boolean {
+  return providers.includes(provider) || (provider !== 'claude' && provider !== 'codex');
+}
 
 /**
  * The provider a model name evidently belongs to (task 317): Claude names (`claude-*`, the CLI aliases `opus`,
@@ -148,5 +157,6 @@ export function modelProvider(model: string): Provider | null {
   const m = model.trim().toLowerCase();
   if (/^claude-/.test(m) || /^(opus|sonnet|haiku|fable|default)(\[.*\])?$/.test(m)) return 'claude';
   if (/^(gpt-|codex-|o\d)/.test(m)) return 'codex';
+  if (/^(google\/)?gemini-/.test(m)) return 'gemini';
   return null;
 }

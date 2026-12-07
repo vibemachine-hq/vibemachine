@@ -11,6 +11,7 @@ import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import { startLocalNode } from '../src/nodes/local.js';
 import { buildApp } from '../src/app.js';
+import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.js';
 import { TokenService } from '../src/auth/tokens.js';
 import { PROVISION_AGENT_REQUESTS } from '../src/nodes/provision-agent.js';
 import { loadEnv } from '../src/env.js';
@@ -52,6 +53,8 @@ async function setup(
     hostRuntime?: FakeRuntime;
     /** The workspace's `.vibemachine/setup.sh` (task VM-35): sessions get a real dir holding it. */
     repoSetup?: string;
+    /** Apply the data migrations first, as a master start does (VM-1156: `/integrations` writes reach accounts). */
+    dataMigrations?: boolean;
   } = {},
 ) {
   const tmp = await mkdtemp(join(tmpdir(), 'vibem-run-e2e-'));
@@ -65,6 +68,7 @@ async function setup(
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
+  if (opts.dataMigrations) await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: createLogger({ level: 'silent', redactor: new Redactor() }),
@@ -103,7 +107,8 @@ async function setup(
         return {
           sessionId: input.sessionId,
           dir,
-          metaDir: `/meta/${input.sessionId}`,
+          // A real dir: opencode sessions keep their data beside it (VM-1154).
+          metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
           mounts: [],
           user: input.asRoot ? '0:0' : '1000:1000',
           repos: [],
@@ -279,6 +284,85 @@ describe('run lifecycle over the node channel (task 268)', () => {
     expect(again.body.account_id).toBe(t.account.id);
     await t.call('POST', `/runs/${again.body.id}/stop`);
     await until(() => t.db.repos.runs.get(again.body.id)?.status === 'stopped');
+  });
+});
+
+describe('Gemini end to end (VM-1156)', () => {
+  const opencode = (name: string) =>
+    readFileSync(
+      join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'opencode', `${name}.jsonl`),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+
+  it('a dev task on a gemini integration: opencode installed and run with the key, usage on the account, task run done', async () => {
+    const t = await setup({ dataMigrations: true });
+    expect((await t.call('POST', '/secrets', { name: 'GEMINI_KEY', value: 'AIza-fake-gemini-key-0123' })).status).toBe(
+      201,
+    );
+    const gem = await t.call<{ id: string }>('POST', '/integrations', {
+      name: 'gem',
+      provider: 'gemini',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'GEMINI_KEY' },
+    });
+    expect(gem.status, JSON.stringify(gem.body)).toBe(201);
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'gemini', model: 'gemini-4-hydrogen', effort: 'low' } } },
+    } as never);
+    const task = await t.call<{ key: string; id: string }>('POST', '/projects/demo/tasks', {
+      title: 'Write hi.txt',
+      description: 'echo hello > hi.txt',
+    });
+    expect(task.status, JSON.stringify(task.body)).toBe(201);
+    t.runtime.script({ output: opencode('recorded-tool-call'), exitCode: 0 });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev', task: task.body.key });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    // The gemini account (same id as its integration), never the codex login of the node.
+    expect(started.body).toMatchObject({ provider: 'gemini', model: 'gemini-4-hydrogen', account_id: gem.body.id });
+    const id = started.body.id;
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(id)!.status));
+    const run = t.db.repos.runs.get(id)!;
+    expect(run, run.reason ?? '').toMatchObject({ status: 'succeeded', session_ref: 'ses_db60fdd33ffe5rB57H7ofiZJii' });
+    // opencode was installed on first use (the fake installer) and stamped.
+    expect(await t.dataDir.currentTool('opencode')).toBe('0.172.0');
+    const spec = t.runtime.started[0]!;
+    expect(spec.argv.slice(0, 8)).toEqual([
+      'opencode',
+      'run',
+      '--standalone',
+      '--format',
+      'json',
+      '--auto',
+      '--model',
+      'google/gemini-4-hydrogen',
+    ]);
+    expect(spec.stdin).toContain('Write hi.txt');
+    // The key comes with the session secrets only.
+    expect(spec.secretEnv).toMatchObject({
+      GEMINI_API_KEY: 'AIza-fake-gemini-key-0123',
+      GOOGLE_GENERATIVE_AI_API_KEY: 'AIza-fake-gemini-key-0123',
+    });
+    expect(JSON.stringify(spec.env)).not.toContain('AIza-fake-gemini-key-0123');
+    expect(spec.env.CODEX_HOME).toBeUndefined();
+    // The dev mode's MCP server (context7) reaches opencode inline, installed on the node like for Codex.
+    expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!)).toMatchObject({
+      autoupdate: false,
+      share: 'disabled',
+      mcp: { context7: { type: 'local', command: [expect.stringContaining('context7')], enabled: true } },
+    });
+    expect(spec.argv).not.toContain('--mcp-config');
+    expect(run.task_ids).toEqual([task.body.id]);
+    // Usage like any account run: two steps of 200 + 1000 cached in, 34 out.
+    expect(run.usage).toMatchObject({ input: 400, output: 68, cache_read: 2000 });
+    // Priced by the Gemini table (VM-1168): 400 × 1.5 + 68 × 7.5 + 2000 × 0.075 per 1M.
+    expect(run.usage.cost_usd).toBeCloseTo(0.00126, 8);
+    expect(t.db.repos.accounts.get(gem.body.id)!.usage_windows.five_hour).toMatchObject({ output: 68 });
+    const transcript = await t.call<{ items: { events: { kind: string }[] }[] }>('GET', `/runs/${id}/transcript`);
+    expect(transcript.body.items.flatMap((i) => i.events.map((e) => e.kind))).toEqual(
+      expect.arrayContaining(['session', 'tool', 'text', 'usage', 'result']),
+    );
   });
 });
 

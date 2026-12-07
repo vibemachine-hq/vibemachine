@@ -9,7 +9,7 @@ const TOKEN = 'cli-integration-token-value-9921';
 let m: TestMaster;
 const adapter = new FakeIntegrationAdapter('fakehub', ['git', 'tracker']);
 beforeAll(async () => {
-  m = await startTestMaster({ adapters: [adapter] });
+  m = await startTestMaster({ adapters: [adapter, new FakeIntegrationAdapter('fakeai', ['ai'])] });
   m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
 });
 afterAll(async () => {
@@ -96,6 +96,22 @@ describe('vibem integration add --preset (VM-829)', () => {
     const clash = await run(['integration', 'add', 'x', '--preset', 'codeberg', '--provider', 'gitea'], '');
     expect(clash.code).toBe(2);
     expect((await run(['integration', 'rm', 'codeberg'])).code).toBe(0);
+  });
+});
+
+describe('vibem integration --run-modes (VM-903)', () => {
+  it('sets, shows and resets the run modes of an ai integration; other kinds refuse them', async () => {
+    const add = await run(['integration', 'add', 'cheap', '--provider', 'fakeai', '--run-modes', 'research,chat']);
+    expect(add, add.err).toMatchObject({ code: 0 });
+    expect((await run(['integration', 'show', 'cheap'])).out).toMatch(/run modes: chat, research\n/);
+    expect((await run(['integration', 'set', 'cheap', '--run-modes', 'default'])).code).toBe(0);
+    expect((await run(['integration', 'show', 'cheap'])).out).toMatch(
+      /run modes: chat, research, dev \(the provider's default\)/,
+    );
+    expect((await run(['integration', 'set', 'cheap', '--run-modes', 'dev,bogus'])).code).toBe(2);
+    expect((await run(['integration', 'add', 'gitish', '--provider', 'fakehub', '--run-modes', 'dev'])).err).toMatch(
+      /ai integrations only/,
+    );
   });
 });
 

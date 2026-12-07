@@ -164,6 +164,43 @@ describe('renderMcpConfig: user servers (task 136)', () => {
     for (const v of Object.values(env)) expect(r.overrides.join('\n')).not.toContain(v);
   });
 
+  it('opencode (VM-1154): inline mcp/tools objects, {env:X} references, allowlist as tools globs', () => {
+    const r = renderMcpConfig('opencode', [...user, { ...servers[3]!, providers: ['codex'] }], env);
+    // `providers` picks between Claude and Codex: opencode takes every server.
+    expect(r.servers).toEqual(['sentry', 'linear', 'fetch']);
+    expect(r.format).toBe('json');
+    expect(r.opencode).toEqual({
+      mcp: {
+        sentry: {
+          type: 'local',
+          command: ['sentry-mcp'],
+          environment: { SENTRY_TOKEN: '{env:SENTRY_TOKEN}' },
+          enabled: true,
+        },
+        linear: {
+          type: 'remote',
+          url: 'https://mcp.linear.app/mcp',
+          headers: { Authorization: 'Bearer {env:LINEAR_KEY}', 'X-Team': 'core', 'X-Org': '{env:LINEAR_ORG}' },
+          enabled: true,
+        },
+        fetch: { type: 'local', command: ['mcp-server-fetch'], enabled: true },
+      },
+      // The last matching key wins: everything of sentry off, then its allowed tools on.
+      tools: { 'sentry_*': false, sentry_list_issues: true, sentry_get_issue: true },
+    });
+    expect(Object.keys(r.opencode!.tools)).toEqual(['sentry_*', 'sentry_list_issues', 'sentry_get_issue']);
+    expect(JSON.parse(r.content)).toEqual(r.opencode);
+    for (const v of Object.values(env)) expect(r.content).not.toContain(v);
+    expect(r.env).toEqual(env);
+    expect(r.allowed_tools).toEqual([]);
+    expect(r.overrides).toEqual([]);
+    expect(renderMcpConfig('claude', user, env).opencode).toBeNull();
+    // A missing secret skips the server as for the other CLIs.
+    expect(renderMcpConfig('opencode', user, { SENTRY_TOKEN: 'x' }).skipped).toEqual([
+      { name: 'linear', reason: 'needs LINEAR_KEY in the run env' },
+    ]);
+  });
+
   it('skips a server whose secret is missing, mixed references Codex cannot express and bad headers', () => {
     expect(renderMcpConfig('claude', user, { SENTRY_TOKEN: 'x' }).skipped).toEqual([
       { name: 'linear', reason: 'needs LINEAR_KEY in the run env' },

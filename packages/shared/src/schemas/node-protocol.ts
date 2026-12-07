@@ -18,7 +18,7 @@
  * `run.monitor {request_id, run_id}` (task 183) answered by `command.result` with a `RunMonitorSnapshot`.
  */
 import { z } from 'zod';
-import { LINE_CONTROL_CHARS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
+import { LINE_CONTROL_CHARS, PROVIDERS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
@@ -785,7 +785,7 @@ export const NodeSessionsPruneMessage = z.object({
       z.object({
         run_id: Ulid,
         account_id: Ulid.nullable(),
-        provider: z.enum(['claude', 'codex']),
+        provider: z.enum(PROVIDERS),
         session_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,199}$/),
       }),
     )
@@ -1139,7 +1139,7 @@ export const NodeTerminalOpenMessage = z.object({
           .object({
             id: z.string().min(1).max(64),
             name: z.string().min(1).max(64).optional(),
-            provider: z.enum(['claude', 'codex']),
+            provider: z.enum(PROVIDERS),
             node_login: z.boolean(),
           })
           .optional(),
@@ -1161,7 +1161,7 @@ export const NodeTerminalOpenMessage = z.object({
       .object({
         policy: z.enum(['full', 'allowlist', 'none']),
         allow: z.array(z.string().max(255)).max(500),
-        provider: z.enum(['claude', 'codex']),
+        provider: z.enum(PROVIDERS),
       })
       .optional(),
     /**
@@ -1241,7 +1241,7 @@ export const NodeRunStartMessage = z.object({
     project_id: Ulid,
     project_slug: z.string().min(1).max(64),
     mode: z.enum(RUN_MODES),
-    provider: z.enum(['claude', 'codex']),
+    provider: z.enum(PROVIDERS),
     model: z.string().min(1).max(200),
     effort: z.string().min(1).max(32),
     as_root: z.boolean(),
