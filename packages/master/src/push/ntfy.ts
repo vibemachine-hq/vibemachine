@@ -7,8 +7,9 @@
  * afterwards, so a replay is refused (`AnswerLinks`). Approvals get buttons while `notifications.allow_approvals`
  * allows them for ntfy (decision 66, task 488).
  */
-import type { InboxAnswerRequest, InboxItem } from '@vibem/shared';
+import type { IntegrationAdapter, IntegrationConfig, InboxAnswerRequest, InboxItem } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { NtfyIntegrationAdapter } from '../integrations/notify-ntfy.js';
 import { AnswerLinks, answerable, notificationSettings } from './answer-links.js';
 import type { PushUrgency } from './webpush.js';
 
@@ -49,16 +50,37 @@ export interface NtfyDeps {
   /** Shared signed links (the app passes one for ntfy and web push); default: its own over `answer`. */
   links?: AnswerLinks;
   now?: () => number;
+  /**
+   * The `ntfy` integration adapter (task VM-838) whose `notify` facet publishes; default one over `transport`. An
+   * injected `transport` (tests) always wins.
+   */
+  adapter?: IntegrationAdapter;
 }
 
-const PRIORITY: Record<PushUrgency, number> = { high: 5, normal: 3, low: 2, 'very-low': 1 };
+/** ntfy has no "very low": the lowest priority it shows quietly is 2. */
+const URGENCY: Record<PushUrgency, 'low' | 'normal' | 'high'> = {
+  high: 'high',
+  normal: 'normal',
+  low: 'low',
+  'very-low': 'low',
+};
 
 export class NtfyChannel {
-  private readonly transport: NtfyTransport;
+  private readonly adapter: IntegrationAdapter;
   readonly links: AnswerLinks;
 
   constructor(private readonly deps: NtfyDeps) {
-    this.transport = deps.transport ?? fetchNtfy;
+    const legacy = deps.transport;
+    this.adapter =
+      legacy || !deps.adapter?.facets?.notify
+        ? new NtfyIntegrationAdapter({
+            transport: {
+              // The settings' token travels as Bearer; the old transport takes the token itself.
+              publish: (server, body, auth) =>
+                (legacy ?? fetchNtfy).publish(server, body, auth ? auth.replace(/^Bearer /, '') : null),
+            },
+          })
+        : deps.adapter;
     this.links =
       deps.links ??
       new AnswerLinks({
@@ -112,22 +134,29 @@ export class NtfyChannel {
             clear: true,
           }))
         : [];
-    const res = await this.transport.publish(
-      c.server,
-      {
-        topic: c.topic,
-        title: n.title.slice(0, 250),
-        message: (n.body.trim() || n.title).slice(0, 3500),
-        priority: PRIORITY[n.urgency],
-        tags: [item ? (item.urgency === 'urgent' ? 'rotating_light' : 'inbox_tray') : 'robot'],
-        ...(c.uiUrl ? { click: `${c.uiUrl}${n.url}` } : {}),
-        ...(actions.length ? { actions } : {}),
-      },
-      c.token,
-    );
-    if (res.status < 200 || res.status >= 300) {
-      throw new Error(`ntfy answered ${res.status}${res.body ? `: ${res.body}` : ''}`);
-    }
+    const facet = this.adapter.facets!.notify!(this.config(c));
+    await facet.send({
+      key: item?.id ?? n.tag ?? n.url,
+      title: n.title,
+      body: n.body,
+      urgency: URGENCY[n.urgency],
+      ...(c.uiUrl ? { url: `${c.uiUrl}${n.url}` } : {}),
+      hints: [item ? (item.urgency === 'urgent' ? 'rotating_light' : 'inbox_tray') : 'robot'],
+      actions: actions.map((a, i) => ({ id: String(i), label: a.label, url: a.url })),
+    });
+  }
+
+  /** The ntfy integration config of the `notifications.ntfy` setting (the source of truth until roles take over). */
+  private config(c: { server: string; topic: string; token: string | null }): IntegrationConfig {
+    return {
+      id: 'notifications.ntfy',
+      name: 'ntfy',
+      provider: 'ntfy',
+      kinds: ['notify'],
+      url: c.server,
+      settings: { topic: c.topic },
+      auth: { method: c.token ? 'token' : 'none', username: null, secret: c.token, extra: {} },
+    };
   }
 
   async test(): Promise<{ ok: boolean; error: string | null }> {

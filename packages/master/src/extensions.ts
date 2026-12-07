@@ -21,6 +21,9 @@ import { GiteaIntegrationAdapter } from './git/gitea-adapter.js';
 import { GitHubIntegrationAdapter } from './git/github-adapter.js';
 import { GitLabIntegrationAdapter } from './git/gitlab-adapter.js';
 import { createGitProvider, createHostedProvider, type HostedProviderConfig } from './git/factory.js';
+import { NtfyIntegrationAdapter } from './integrations/notify-ntfy.js';
+import { TelegramIntegrationAdapter } from './integrations/notify-telegram.js';
+import { WebpushIntegrationAdapter, type WebpushDeps } from './integrations/notify-webpush.js';
 import type { BuiltinRegistryDeps } from './registry/facet.js';
 import { DockerhubRegistryAdapter } from './registry/dockerhub-adapter.js';
 import { GhcrRegistryAdapter } from './registry/ghcr-adapter.js';
@@ -38,6 +41,8 @@ export interface MasterExtensionsInput {
   processEnv?: NodeJS.ProcessEnv;
   /** The master's built-in registry (VM-834), set once the app has one: the `vibemachine` adapter's registry facet. */
   builtinRegistry?: () => BuiltinRegistryDeps | undefined;
+  /** The push service behind the `webpush` adapter (VM-838), set once the app has one. */
+  webpush?: () => WebpushDeps | undefined;
 }
 
 /**
@@ -60,6 +65,7 @@ export function registerMasterBuiltins({
   registry = new ExtensionRegistry(),
   processEnv = process.env,
   builtinRegistry,
+  webpush,
 }: MasterExtensionsInput) {
   registry.registerBuiltin('git', new NoGitProvider());
   registry.registerBuiltin('adapter', new GiteaIntegrationAdapter());
@@ -78,6 +84,10 @@ export function registerMasterBuiltins({
   // GHCR and Docker Hub (VM-836): catalog and cleanup through their APIs.
   registry.registerBuiltin('adapter', new GhcrRegistryAdapter());
   registry.registerBuiltin('adapter', new DockerhubRegistryAdapter());
+  // Notification channels (VM-838): the push service sends through their notify facets.
+  registry.registerBuiltin('adapter', new NtfyIntegrationAdapter());
+  registry.registerBuiltin('adapter', new TelegramIntegrationAdapter());
+  registry.registerBuiltin('adapter', new WebpushIntegrationAdapter(() => webpush?.()));
   // Built-in hosting on the master (task 322): repos in <data>/git, served at /git/<name>.git.
   if (env.dataDir && env.gitBaseUrl) {
     registry.registerBuiltin(

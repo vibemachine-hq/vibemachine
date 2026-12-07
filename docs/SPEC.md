@@ -2794,7 +2794,8 @@ event's `data.placement`.
   their attachments too, e.g. after a takeover (task 552).
 
 ## 11. Inbox, activity, notifications
-Planned (§17.44): notification channels become integrations of kind `notify`; routing stays in Settings.
+Notification channels send through the `notify` facet of their integration adapter (§17.44.3, task VM-838; `webpush`,
+`ntfy`, `telegram`); the settings below stay their source of truth and routing stays in Settings.
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
@@ -6027,6 +6028,26 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`packages/master/test/fake-cloud-registries.ts`) in the gate; live with the owner's test accounts
   (`VIBEM_IT_GHCR_TOKEN/OWNER[/SCOPED_TOKEN]`, `VIBEM_IT_DOCKERHUB_USER/TOKEN[/NAMESPACE/SCOPED_TOKEN]`,
   `pnpm vitest run packages/master/test/cloud-registries.contract.test.ts`): an owner check, never the gate.
+- **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
+  (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
+  actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider
+  `refs`). Built-in adapters `webpush` (auth `none`, no URL; sends through the push service's subscriptions and VAPID
+  keys, at most two answer buttons, gone devices reported as `expired`; Test = VAPID keys readable + devices
+  subscribed), `ntfy` (URL, preset ntfy.sh, setting `topic`, auth `none`/`token`/`basic`; one JSON publish with
+  priority high 5 / normal 3 / low 2, click URL and up to three `http` actions POSTing the signed answer link) and
+  `telegram` (auth `token` = the bot token, setting `chat_id`; one HTML `sendMessage` with one inline button per
+  action, `refs` = the message id). The legacy channels of §11 (`notifications.ntfy`, `notifications.telegram`, web
+  push) stay the source of truth: the push service builds the config from them and sends through the facet, so
+  routing, quiet hours, digests, approvals, answer links and the Telegram poll are unchanged. Test delivers nothing:
+  ntfy reads `/v1/health`, `/v1/account` (401 = rejected, the user name), `/<topic>/auth` and publishes with an
+  invalid priority — ntfy checks write access first (403 → `send` missing `write:<topic>`) and then refuses the
+  priority (400 = may write); Telegram calls `getMe` (401 = revoked) and `getChat` (a chat the bot is not in →
+  `send` missing `member:<chat>`). Notify contract suite (`packages/master/test/notify-contract.ts`): delivered with
+  title, body and buttons, a long body cut to `maxBodyChars`, a rejected credential refused with a short error, no
+  credential in results, errors or logs; ntfy on fixtures recorded against the test kit's ntfy (auth on with
+  read-write default access, a writer with an access token and a read-only user) and live
+  (`node scripts/it-services.mjs run ntfy -- pnpm vitest run packages/master/test/notify.contract.test.ts`), Telegram
+  on a fake Bot API, web push on a fake push service.
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker

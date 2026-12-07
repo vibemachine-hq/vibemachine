@@ -198,8 +198,45 @@ export const SERVICES = {
     memory: '64m',
     pids: 64,
     ready: '/v1/health',
-    cmd: (_p, port) => ['serve', '--listen-http', `:${port}`],
-    exports: 'URL',
+    // Auth on with read-write default access (anonymous publishing still works, task 289); VM-838 provisions a writer
+    // with an access token and a read-only user for the notify contract.
+    cmd: (_p, port) => [
+      'serve',
+      '--listen-http',
+      `:${port}`,
+      '--auth-file',
+      '/tmp/ntfy-user.db',
+      '--auth-default-access',
+      'read-write',
+    ],
+    provision: (ctx) => {
+      const user = (name, password) =>
+        ctx.exec(
+          ['-e', `NTFY_PASSWORD=${password}`, '-e', 'NTFY_AUTH_FILE=/tmp/ntfy-user.db'],
+          ['ntfy', 'user', 'add', name],
+        );
+      const access = (...args) => ctx.exec(['-e', 'NTFY_AUTH_FILE=/tmp/ntfy-user.db'], ['ntfy', 'access', ...args]);
+      const writerPassword = pw();
+      const readerPassword = pw();
+      user('vibem-writer', writerPassword);
+      user('vibem-reader', readerPassword);
+      access('vibem-writer', 'vibem-*', 'rw');
+      access('vibem-reader', 'vibem-*', 'ro');
+      const out = ctx.exec(
+        ['-e', 'NTFY_AUTH_FILE=/tmp/ntfy-user.db'],
+        ['sh', '-c', 'ntfy token add vibem-writer 2>&1'],
+      );
+      const token = /\b(tk_[A-Za-z0-9]+)/.exec(String(out))?.[1] ?? '';
+      if (!token) throw new Error(`ntfy token add printed no token: ${String(out).slice(0, 200)}`);
+      return {
+        TOKEN: token,
+        USER: 'vibem-writer',
+        PASSWORD: writerPassword,
+        READER: 'vibem-reader',
+        READER_PASSWORD: readerPassword,
+      };
+    },
+    exports: 'URL, TOKEN (writer on vibem-*), USER/PASSWORD (writer), READER/READER_PASSWORD (read-only)',
   },
   conduit: {
     image: process.env.VIBEM_TEST_CONDUIT_IMAGE ?? 'matrixconduit/matrix-conduit:v0.9.0',

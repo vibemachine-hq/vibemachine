@@ -16,29 +16,14 @@ import {
   type ConfigOverrides,
   type InboxAnswerRequest,
   type InboxItem,
+  type IntegrationAdapter,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import { fetchTelegramApi, telegramChannel, type TelegramApi } from '../integrations/notify-telegram.js';
 import { answerable as canAnswer, notificationSettings } from './answer-links.js';
 
-/** One Bot API call (fetch in production, a fake in tests). Resolves with `result`, throws with the description. */
-export interface TelegramApi {
-  call(token: string, method: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
-}
-
-export const fetchTelegramApi: TelegramApi = {
-  async call(token, method, body, signal) {
-    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      signal: signal ?? AbortSignal.timeout(40_000),
-    });
-    const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: unknown; description?: string };
-    // Never include the URL (it holds the token) in errors.
-    if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? `HTTP ${res.status}`}`);
-    return json.result;
-  },
-};
+// The Bot API client lives with the telegram integration adapter (task VM-838).
+export { fetchTelegramApi, type TelegramApi } from '../integrations/notify-telegram.js';
 
 export interface TelegramDeps {
   repos: Pick<Repositories, 'config' | 'telegramMessages' | 'inbox'>;
@@ -46,6 +31,8 @@ export interface TelegramDeps {
   api?: TelegramApi;
   /** InboxService.answer as the owner. */
   answer: (item: InboxItem, input: InboxAnswerRequest) => InboxItem;
+  /** The `telegram` integration adapter (task VM-838) whose `notify` facet sends; default one over `api`. */
+  adapter?: IntegrationAdapter;
 }
 
 interface TgMessage {
@@ -59,8 +46,6 @@ interface TgUpdate {
   message?: TgMessage;
   callback_query?: { id: string; data?: string; message?: TgMessage };
 }
-
-const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 /** `a:<item id>:<option index>` — fits Telegram's 64-byte callback_data whatever the option keys are. */
 export const callbackData = (itemId: string, index: number) => `a:${itemId}:${index}`;
@@ -105,23 +90,33 @@ export class TelegramChannel {
     if (!c) return;
     const link = this.link(c.uiUrl, n.url);
     const answerable = canAnswer(this.deps.repos, item, 'telegram');
-    const lines = [`<b>${esc(n.title)}</b>`];
-    if (n.body.trim()) lines.push(esc(n.body.trim()));
-    if (item?.type === 'approval' && !answerable) lines.push('<i>Approvals are answered in VibeMachine.</i>');
-    else if (item?.type === 'approval') lines.push('<i>Tap an option to answer.</i>');
-    else if (answerable) lines.push('<i>Tap an option or reply to this message.</i>');
-    if (link) lines.push(`<a href="${esc(link)}">Open in VibeMachine</a>`);
-    const buttons = answerable
-      ? item.options.map((o, i) => [{ text: o.label.slice(0, 60), callback_data: callbackData(item.id, i) }])
-      : [];
-    const sent = (await this.api.call(c.token, 'sendMessage', {
-      chat_id: c.chatId,
-      text: lines.join('\n').slice(0, 4000),
-      parse_mode: 'HTML',
-      disable_web_page_preview: true,
-      ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
-    })) as TgMessage;
-    if (item && sent?.message_id) this.deps.repos.telegramMessages.add(c.chatId, sent.message_id, item.id);
+    const notes: string[] = [];
+    if (item?.type === 'approval' && !answerable) notes.push('Approvals are answered in VibeMachine.');
+    else if (item?.type === 'approval') notes.push('Tap an option to answer.');
+    else if (answerable) notes.push('Tap an option or reply to this message.');
+    // The settings are the source of truth until roles take over; the adapter's facet renders and sends.
+    const cfg = {
+      id: 'notifications.telegram',
+      name: 'telegram',
+      provider: 'telegram',
+      kinds: ['notify'] as const,
+      url: null,
+      settings: { chat_id: c.chatId },
+      auth: { method: 'token' as const, username: null, secret: c.token, extra: {} },
+    };
+    // An injected Bot API (tests) wins over the registered adapter.
+    const facet = (!this.deps.api && this.deps.adapter?.facets?.notify?.(cfg)) || telegramChannel(cfg, this.api);
+    const r = await facet.send({
+      key: item?.id ?? n.url,
+      title: n.title,
+      body: n.body,
+      urgency: item?.urgency === 'urgent' ? 'high' : 'normal',
+      ...(link ? { url: link } : {}),
+      notes,
+      actions: answerable ? item.options.map((o, i) => ({ id: callbackData(item.id, i), label: o.label })) : [],
+    });
+    const messageId = Number(r.refs?.[0]);
+    if (item && messageId) this.deps.repos.telegramMessages.add(c.chatId, messageId, item.id);
   }
 
   /** `POST /notifications/telegram/test`. */

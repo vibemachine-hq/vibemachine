@@ -61,6 +61,7 @@ import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN, inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
 import type { BuiltinRegistryDeps } from './registry/facet.js';
+import type { WebpushDeps } from './integrations/notify-webpush.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
 import { NodeImageBootstrapper } from './registry/build-script.js';
@@ -822,11 +823,14 @@ export async function buildApp({
   }
   // The built-in registry's facet deps (VM-834), set below once the master serves its registry.
   let builtinRegistryFacet: BuiltinRegistryDeps | undefined;
+  // The push service behind the webpush integration adapter (VM-838), set once it exists.
+  let webpushDeps: WebpushDeps | undefined;
   const registry = registerMasterBuiltins({
     env,
     vault: secretVault,
     ...(extensions ? { registry: extensions } : {}),
     builtinRegistry: () => builtinRegistryFacet,
+    webpush: () => webpushDeps,
   });
   if (git) registry.register('git', git, { replace: true });
   // Git providers (decision 59, task 411): several at once, one default for new projects, each project keeps its own.
@@ -4150,6 +4154,8 @@ export async function buildApp({
           repos: db.repos,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(telegramApi ? { api: telegramApi } : {}),
+          // Sends through the telegram integration adapter's notify facet (VM-838).
+          ...(registry.get('adapter', 'telegram') ? { adapter: registry.get('adapter', 'telegram')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'telegram'),
         });
         push.telegram = telegram;
@@ -4169,8 +4175,23 @@ export async function buildApp({
           links,
           ...(secretVault ? { vault: secretVault } : {}),
           ...(ntfyTransport ? { transport: ntfyTransport } : {}),
+          // Publishes through the ntfy integration adapter's notify facet (VM-838).
+          ...(registry.get('adapter', 'ntfy') ? { adapter: registry.get('adapter', 'ntfy')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
         });
+        // The webpush integration adapter's notify facet sends through this push service (VM-838).
+        webpushDeps = {
+          sendAll: (payload) => push.send(db.repos.pushSubscriptions.list(), payload),
+          subscriptions: () => db.repos.pushSubscriptions.list().length,
+          vapid: () => {
+            try {
+              push.vapid();
+              return { ok: true };
+            } catch (err) {
+              return { ok: false, error: (err as Error).message };
+            }
+          },
+        };
         registerPushRoutes(api, { repos: db.repos }, push);
         if (nodeService) {
           // Master-down watchdog (task VM-144): nodes keep the push channels and alert on their own; their queued

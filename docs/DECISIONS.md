@@ -3921,3 +3921,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   synthetic JSON fixtures, so the registry contract really pushes, lists and deletes. The live suites with the owner's
   test accounts are the owner check. They are not part of the read-only live smoke (`vibem integration smoke`)
   because they write.
+- **2026-12-07 — ntfy's write access is tested with a publish ntfy refuses (task VM-838).** ntfy has no read-only
+  write check and `/v1/account` does not list the ACL grants set with `ntfy access`; a test message would reach the
+  owner's phone. ntfy authorises a publish before it parses it, so Test publishes with an invalid priority: 403 means
+  the login may not write the topic, 400 means it may, and nothing is delivered. Telegram has no scopes; a chat the
+  bot is not in is reported as `send` missing `member:<chat>`. The legacy notification settings stay the source of
+  truth (like registries in VM-834): the push service sends through the adapters' `notify` facet with a config built
+  from them, so routing, digests and answers do not move.

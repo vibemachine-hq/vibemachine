@@ -202,11 +202,15 @@ describe('integrations API (VM-817)', () => {
     expect((await bad({ name: 'a/b' })).code).toBe('validation_failed');
     expect((await bad({ url: 'https://user:pw@hub.example.com' })).code).toBe('validation_failed');
     // A spec provider without an adapter here can be recorded (migration, later milestones).
-    const ntfy = await api('POST', '/integrations', { name: 'ntfy', provider: 'ntfy', url: 'https://ntfy.sh' });
-    expect(ntfy.statusCode, ntfy.body).toBe(201);
-    expect(ntfy.json()).toMatchObject({ kinds: ['notify'], adapter: false });
-    const t = (await api('POST', '/integrations/ntfy/test')).json();
-    expect(t).toMatchObject({ ok: false, error: expect.stringMatching(/no adapter for provider ntfy/) });
+    const chat = await api('POST', '/integrations', {
+      name: 'chat',
+      provider: 'discord',
+      url: 'https://discord.example.com',
+    });
+    expect(chat.statusCode, chat.body).toBe(201);
+    expect(chat.json()).toMatchObject({ kinds: ['notify'], adapter: false });
+    const t = (await api('POST', '/integrations/chat/test')).json();
+    expect(t).toMatchObject({ ok: false, error: expect.stringMatching(/no adapter for provider discord/) });
   });
 
   it('Test connection reports capabilities and missing scopes, stores them and never returns the credential', async () => {
