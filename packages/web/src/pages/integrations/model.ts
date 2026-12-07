@@ -4,8 +4,13 @@
  */
 import {
   INTEGRATION_PROVIDER_KINDS,
+  POLL_SECONDS_MAX,
+  POLL_SECONDS_MIN,
+  type IntegrationEventMode,
   type Integration,
+  type IntegrationEvents,
   type IntegrationKind,
+  type IntegrationRateLimit,
   type IntegrationProviderInfo,
   type ProjectIntegrations,
 } from '@vibem/shared';
@@ -294,4 +299,87 @@ export function allowedText(ids: readonly string[], projects: readonly { id: str
   if (ids.length === 0) return 'all projects';
   const slugs = ids.map((id) => projects.find((p) => p.id === id)?.slug ?? id.slice(-6));
   return slugs.length <= 3 ? slugs.join(', ') : `${slugs.length} projects`;
+}
+
+/** `30 s`, `5 min`, `1 h 30 min` for a poll interval. */
+export function intervalText(seconds: number): string {
+  if (seconds < 60) return `${seconds} s`;
+  const min = Math.round(seconds / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  return `${h} h${min % 60 ? ` ${min % 60} min` : ''}`;
+}
+
+/**
+ * How a git integration gets its changes (VM-859): `webhooks`, `polling every 5 min`, `polling off`, with the mode when
+ * it is forced (`polling every 5 min (always)`) and the backoff after failed polls.
+ */
+export function eventsText(e: IntegrationEvents): string {
+  if (e.active === 'off') return e.mode === 'webhook' ? 'webhooks' : 'polling off (interval 0)';
+  if (e.active === 'webhook') return e.mode === 'webhook' ? 'webhooks only' : 'webhooks (they arrive, no polling)';
+  const base = `polling every ${intervalText(e.interval_s)}${e.mode === 'poll' ? ' (always)' : ''}`;
+  return e.failures > 0 ? `${base} · backing off after ${e.failures} failed` : base;
+}
+
+/** The rate-limit budget line: `4,988 of 5,000 requests left · resets 14:05`; null when the provider sends none. */
+export function budgetText(r: IntegrationRateLimit | null, clockOf: (iso: string) => string): string | null {
+  if (!r) return null;
+  const n = (v: number) => v.toLocaleString('en-US');
+  const left =
+    r.remaining !== null && r.limit !== null
+      ? `${n(r.remaining)} of ${n(r.limit)} requests left`
+      : r.remaining !== null
+        ? `${n(r.remaining)} requests left`
+        : r.low
+          ? 'near the limit'
+          : `limit ${n(r.limit ?? 0)}`;
+  return `${left}${r.reset_at ? ` · resets ${clockOf(r.reset_at)}` : ''}`;
+}
+
+/** Tone of the budget: yellow when low, red when nothing is left. */
+export function budgetTone(r: IntegrationRateLimit): Tone {
+  if (r.remaining === 0) return 'red';
+  return r.low ? 'yellow' : 'tx2';
+}
+
+/** Labels and hints of the Changes choice (VM-859). */
+export const EVENT_MODE_LABEL: Readonly<Record<IntegrationEventMode, string>> = {
+  auto: 'Automatic',
+  webhook: 'Webhooks',
+  poll: 'Polling',
+};
+export const EVENT_MODE_HINT: Readonly<Record<IntegrationEventMode, string>> = {
+  auto: 'Webhooks while they reach this master; projects without a delivery for a day are polled.',
+  webhook: 'Only webhooks: choose this when the provider can reach the master.',
+  poll: 'Always poll (a master on a LAN that cloud webhooks cannot reach). Conditional requests within the rate limit.',
+};
+
+/** Problem of the Poll every field (blank = the global default), or null. */
+export function pollSecondsProblem(text: string): string | null {
+  if (!text) return null;
+  const n = Number(text);
+  if (!Number.isInteger(n) || n < POLL_SECONDS_MIN || n > POLL_SECONDS_MAX) {
+    return `A whole number from ${POLL_SECONDS_MIN} to ${POLL_SECONDS_MAX}, or blank for the default.`;
+  }
+  return null;
+}
+
+/**
+ * The settings to send for the Changes choice, keeping the other settings; null when nothing changes (an unchanged
+ * edit sends no settings). `auto` and a blank interval are stored as absent keys (the defaults).
+ */
+export function pollSettings(
+  current: Readonly<Record<string, unknown>>,
+  mode: IntegrationEventMode,
+  seconds: number | null,
+): Record<string, unknown> | null {
+  const next: Record<string, unknown> = { ...current };
+  delete next.events;
+  delete next.poll_seconds;
+  if (mode !== 'auto') next.events = mode;
+  if (seconds !== null && mode !== 'webhook') next.poll_seconds = seconds;
+  const same =
+    (current.events ?? 'auto') === (next.events ?? 'auto') &&
+    (current.poll_seconds ?? null) === (next.poll_seconds ?? null);
+  return same ? null : next;
 }
