@@ -857,3 +857,100 @@ describe('progress cards (VM-1001)', () => {
     },
   );
 });
+
+describe('follow-ups (VM-1002)', () => {
+  it(
+    'a controller registers a follow-up on an event and one on a time; each wakes the sleeping session with its ' +
+      'instruction, and the session reports its result on the card',
+    { timeout: 150_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['F1: {{prompt}}'] }, { steps: ['F2: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Check VM-806 after the push.' })).body
+        .id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+      const task = await w.addTask('Push through the git proxy');
+
+      // On an event: the task done. Registered with the session's own token, listed in its chat.
+      const onEvent = await w.api<ChatRequest>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        {
+          kind: 'follow_up',
+          spec: { when: { on: 'task_done', task: task.key }, instruction: 'Verify the push on main.' },
+        },
+        token,
+      );
+      expect(onEvent.status, JSON.stringify(onEvent.body)).toBe(201);
+      const listed = await w.api<{ items: ChatRequest[] }>('GET', `/runs/${id}/chat-requests?state=pending`);
+      expect(listed.body.items.map((r) => [r.kind, r.id])).toEqual([['follow_up', onEvent.body.id]]);
+
+      // The session sleeps; the owner finishes the task: the follow-up fires and wakes it with the instruction.
+      expect((await w.api<Run>('POST', `/runs/${id}/control`, { action: 'sleep' })).status).toBe(200);
+      await status(w, id, ['idle']);
+      expect((await w.api('POST', `/tasks/${task.key}/done`, {})).status).toBe(200);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some(
+            (t) =>
+              t.includes(
+                `F1: [follow-up ${onEvent.body.id} fired] Follow-up: ${task.key} done → ${task.key} is done`,
+              ) && t.includes('Verify the push on main.'),
+          ),
+        30_000,
+        'the instruction as the resumed turn',
+      );
+      // The result on the card, reported with the session's token.
+      const reported = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${onEvent.body.id}/results`,
+        { results: [{ item: 'result', status: 'applied', note: 'verified on main' }] },
+        token,
+      );
+      expect(reported.status, JSON.stringify(reported.body)).toBe(200);
+      expect(reported.body).toMatchObject({
+        state: 'answered',
+        delivered_to: id,
+        summary: `fired: ${task.key} is done · result applied: verified on main`,
+      });
+
+      // On a time: two seconds from now, asleep again; its own timer fires it.
+      const at = new Date(Date.now() + 2000).toISOString();
+      const onTime = await w.api<ChatRequest>(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { kind: 'follow_up', spec: { when: { on: 'time', at }, instruction: 'Look at the queue.' } },
+        token,
+      );
+      expect(onTime.status, JSON.stringify(onTime.body)).toBe(201);
+      await eventually(async () => (await w.api<Run>('GET', `/runs/${id}`)).body.status === 'running', 30_000, 'up');
+      expect((await w.api<Run>('POST', `/runs/${id}/control`, { action: 'sleep' })).status).toBe(200);
+      await status(w, id, ['idle']);
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes(`F2: [follow-up ${onTime.body.id} fired]`)),
+        30_000,
+        'the timed follow-up as the next turn',
+      );
+      expect((await w.api<ChatRequest>('GET', `/chat-requests/${onTime.body.id}`)).body).toMatchObject({
+        state: 'answered',
+        resolved_by: 'system',
+        answer: { met: true },
+      });
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});
