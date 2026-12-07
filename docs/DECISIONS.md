@@ -3789,3 +3789,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
   belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
   are always reported apart from work. (4) Throughput days are UTC days.
+- **2026-12-07 — Pipeline step targets: own checkout per node step, pins written into the pipeline, via_node later
+  (task VM-848).** (1) A node step is one `script.run` with its own checkout; later node steps of the run check out
+  the commits the first one got, so build and deploy see the same code. Files are not shared between steps yet, and
+  a cancel stops only the wait (the node ends the container at the step's timeout): both need node protocol (a kept
+  workspace, `script.stop`) and are VM-1152. (2) A node step's container gets only the step's env, none of the
+  project's other vault secrets (an isolated script session), so a pipeline secret list is the whole exposure.
+  (3) An SSH first-use pin (also by the dry-run) is written into every ssh step of the pipeline to that host and port
+  as a new version, so the owner sees it in the history and a revert unpins it. The run itself uses the pin at once.
+  (4) SSH and HTTP run from the master only: `via_node` and SSH-host integrations are refused at save until VM-1151
+  instead of being silently ignored. (5) Global pipelines cannot have node steps (no project repos to check out).

@@ -69,7 +69,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   commit-status webhooks need Gitea ≥ 1.23 (`VIBEM_TEST_GITEA_IMAGE=gitea/gitea:1.24`). Without Docker
   (run containers) `VIBEM_TEST_GITEA_BIN=<gitea binary>` runs the binary in a temp dir instead (task VM-178).
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
-  `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts` against it and removes it.
+  `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts`, `packages/master/test/ssh-bridge.it.test.ts` and the pipeline ssh steps
+  (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it.
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd
   (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - Provisioning probe (tasks 420/503/504): `scripts/probe-it.sh` builds the probe for this arch and

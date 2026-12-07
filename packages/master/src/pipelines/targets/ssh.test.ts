@@ -111,7 +111,7 @@ describe('SshTarget', () => {
     const secret = 'deploy-secret-value-42'; // secret-scan: allow (fake)
     const ctx = stepContext(step({}, 'echo "token=$TOKEN"; echo "version=7" >> "$VIBEM_OUTPUT"; exit 3'), {
       env: { TOKEN: secret, ODD: "a'b" },
-      secrets: { DEPLOY_KEY: '-----BEGIN OPENSSH PRIVATE KEY-----\nfake\n-----END OPENSSH PRIVATE KEY-----' },
+      secrets: { DEPLOY_KEY: 'fake key material' },
     });
     const res = await target(p).run(ctx);
     expect(res).toEqual({ exit_code: 3, output: 'version=7\n' });

@@ -19,6 +19,7 @@ import { spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { openSshPrivateKey } from '@vibem/node';
 import type { PipelineCheck, PipelineStep } from '@vibem/shared';
 import { hostPattern, lineFingerprint, sshKeyScan, type KeyScan } from '../../git/ssh.js';
 import type {
@@ -171,7 +172,8 @@ export class SshTarget implements PipelineTargetRunner {
       const env: Record<string, string> = { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: dir };
       if (t.key_secret) {
         const key = join(dir, 'id');
-        const value = ctx.secret(t.key_secret);
+        // A PKCS#8 Ed25519 key (as VibeMachine generates them) in OpenSSH's own format, which every OpenSSH reads.
+        const value = openSshPrivateKey(ctx.secret(t.key_secret).trim());
         writeFileSync(key, value.endsWith('\n') ? value : `${value}\n`, { mode: 0o600 });
         args.push(
           '-i',

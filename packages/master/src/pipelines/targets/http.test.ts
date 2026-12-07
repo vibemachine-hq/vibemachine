@@ -63,7 +63,7 @@ describe('HttpTarget', () => {
     expect(req.url).toBe(
       `/hook/${encodeURIComponent('prod/eu & "x"')}?ref=${encodeURIComponent('refs/tags/v1')}&img=${encodeURIComponent('web:1.2 "q"')}`,
     );
-    expect(req.headers.authorization).toBe('Bearer hook-token-1');
+    expect(req.headers.authorization).toBe('Bearer hook-token-1'); // secret-scan: allow (fake)
     expect(req.headers['x-env']).toBe('prod/eu & "x"');
     expect(req.headers['content-type']).toBe('application/json');
     expect(JSON.parse(req.body)).toEqual({ text: 'deployed web:1.2 "q" to prod/eu & "x"', n: 1 });

@@ -6151,6 +6151,28 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
 
+*Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
+(problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small
+wrapper that gives the command `$VIBEM_OUTPUT` and prints the file after a random marker line, so the outputs come
+back over any transport that returns output. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
+step's env reaches the container as session env (fetched by the node like a run's secrets, never in a message or the
+container config) and it is **isolated**: no other project vault secret. The command travels the same way
+(`VIBEM_STEP_COMMAND`, unset before it runs). Each step has its own checkout for now: the first node step of a run
+records the commits it checked out and later node steps check out the same ones (sharing the files, and stopping
+the container on cancel, is VM-1152); the node enforces the step's timeout (at most 2 h). A global pipeline has no
+node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
+else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. Every attempt starts with
+`ssh-keyscan` (a key exchange, no login); the pin is the step's `host_key`, else what the pipeline pinned for that
+host and port since, else what an earlier step of the run pinned. A first-use pin prefers ed25519, then ecdsa, then
+rsa, and is written into every ssh step of the pipeline to that host and port as a new version (event
+`pipeline.updated`, actor `pipeline:<id>`). The dry-run's key check pins an unpinned key the same way. `ssh` then
+trusts only that key. Keys (PKCS#8 Ed25519 converted to OpenSSH's format) and passwords (an askpass helper reading a
+file) sit in a private temp dir for the attempt. The remote runs `sh -c 'eval "$(cat)"'` and the script (export
+preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` and `via_node` are
+refused at save until VM-1151. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
+header value with a line break fails the step, a body object is sent as JSON (`content-type` default
+`application/json`), outputs `status=<code>`.
+
 #### 17.45.3 Triggers
 Each trigger fires **once per event** (dedupe key: pipeline, trigger index, event seq or delivery id), from the event
 log like automations (§17.11; the consumer starts at the newest event, never replays history):
