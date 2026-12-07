@@ -6,6 +6,7 @@
  * leaves it open for the owner and says why. When the controller cannot take it (no session can start, the project
  * has none), the item stays with the owner and says so.
  */
+import { CONTROLLER_REQUEST_CAUSE_LABELS } from '@vibem/shared';
 import type { ControllerRequestCreate, ControllerRequestResult, InboxItem, Project, Run } from '@vibem/shared';
 import type { Grant } from '../auth/tokens.js';
 import { HttpError } from '../errors.js';
@@ -52,9 +53,12 @@ export class ControllerRequests {
   ): Promise<ControllerRequestResult> {
     if (run.project_id !== project.id) throw HttpError.notFound('run not found');
     const action = body.action ? ` (${ACTION_LABEL[body.action]})` : '';
+    // Task VM-888: every request carries a cause; one sent without counts as `other`.
+    const cause = body.cause ?? 'other';
+    const causeText = `cause: ${CONTROLLER_REQUEST_CAUSE_LABELS[cause]}`;
     const context = [
       body.details?.trim() ?? '',
-      `Requested by ${runShort(run)}${action}. The controller does it when the project's rules allow, else the ` +
+      `Requested by ${runShort(run)}${action}, ${causeText}. The controller does it when the project's rules allow, else the ` +
         'owner decides.',
     ]
       .filter(Boolean)
@@ -72,9 +76,10 @@ export class ControllerRequests {
       },
       grant,
       who,
+      { cause },
     );
     const message =
-      `Request from ${runShort(run)} (inbox item ${item.id}): ${body.summary}${action}\n\n` +
+      `Request from ${runShort(run)} (inbox item ${item.id}, ${causeText}): ${body.summary}${action}\n\n` +
       (body.details?.trim() ? `${body.details.trim()}\n\n` : '') +
       'If the project rules and your permissions allow it, do it now and answer the item with what you did ' +
       `(\`vibem inbox answer ${item.id} done -m "<what you did>"\`). If not, leave it open for the owner and add why ` +

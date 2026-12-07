@@ -1,4 +1,12 @@
-import type { InboxItem, InboxOption, InboxSecretEntry, InboxStatus, InboxType, Urgency } from '@vibem/shared';
+import type {
+  ControllerRequestCause,
+  InboxItem,
+  InboxOption,
+  InboxSecretEntry,
+  InboxStatus,
+  InboxType,
+  Urgency,
+} from '@vibem/shared';
 import { and, asc, desc, eq, gt, isNull, lte } from 'drizzle-orm';
 import { inboxItems, inboxSecrets } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
@@ -24,6 +32,8 @@ export interface InboxInput {
   /** Question groups (task VM-927). */
   group_key?: string | null;
   recommended_option?: string | null;
+  /** Run requests (task VM-888): why the run needed the controller. */
+  cause?: ControllerRequestCause | null;
   auto_resolve_after?: number | null;
   auto_resolve_at?: string | null;
   /**
@@ -45,6 +55,8 @@ export interface InboxListFilter {
   created_by?: string;
   /** Items of one question group (task VM-927). */
   group_key?: string;
+  /** Run requests of one cause (task VM-888). */
+  cause?: ControllerRequestCause;
 }
 
 export function inboxRepository({ db, newId, now }: RepoContext) {
@@ -70,6 +82,7 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
           dedup_key: input.dedup_key ?? null,
           group_key: input.group_key ?? null,
           recommended_option: input.recommended_option ?? null,
+          cause: input.cause ?? null,
           has_owner_value: input.secret !== undefined,
           status: 'open',
           auto_resolve_after: input.auto_resolve_after ?? null,
@@ -135,6 +148,7 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
             filter.urgency ? eq(inboxItems.urgency, filter.urgency) : undefined,
             filter.created_by ? eq(inboxItems.created_by, filter.created_by) : undefined,
             filter.group_key ? eq(inboxItems.group_key, filter.group_key) : undefined,
+            filter.cause ? eq(inboxItems.cause, filter.cause) : undefined,
           ),
         )
         .orderBy(desc(inboxItems.created_at), desc(inboxItems.id))

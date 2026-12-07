@@ -49,6 +49,23 @@ export const GLOBAL_CONTROLLER_SKILLS: readonly string[] = [
 export const CONTROLLER_REQUEST_ACTIONS = ['cancel_task', 'reprioritise', 'merge', 'settings', 'other'] as const;
 
 /**
+ * Why a run needs the controller for a request (task VM-888, VM-803 T-cause), so new requests can be measured:
+ * `missing_right` — the run may not do it itself but should be able to; `platform` — a VibeMachine bug or gap blocks
+ * the run; `decision` — a real owner/controller decision (scope, priority, another's task); `config` — project, host
+ * or node configuration; `other` — none of these (also what a request without a cause counts as).
+ */
+export const CONTROLLER_REQUEST_CAUSES = ['missing_right', 'platform', 'decision', 'config', 'other'] as const;
+export type ControllerRequestCause = (typeof CONTROLLER_REQUEST_CAUSES)[number];
+/** Short labels of the causes (inbox chips, digest lines). */
+export const CONTROLLER_REQUEST_CAUSE_LABELS: Record<ControllerRequestCause, string> = {
+  missing_right: 'missing right',
+  platform: 'platform',
+  decision: 'decision',
+  config: 'config',
+  other: 'other',
+};
+
+/**
  * Reason of a succeeded run during which a process was killed for memory (task VM-313): the agent finished with exit
  * 0 and an ok result, so the run succeeds and is merged; `exit.oom` stays true and the run log's end step warns.
  */

@@ -844,7 +844,9 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   conflicts and failures, failed or limited runs (not chats), finished milestones — then what waits for the owner
   (open questions, decisions, approvals, owner checks, proposals, blocked/limit/node items by type with links; blocked
   tasks), system changes (account limits and invalid logins, nodes offline and back, new health items) and the
-  provider spend of the period, as flat markdown with links into the UI. It covers the time since the previous digest
+  provider spend of the period, as flat markdown with links into the UI; and per project the run → controller requests
+  of the last 7 days by cause next to the 7 days before (task VM-888; requests from before causes were stored count as
+  "no cause"; never news on its own). It covers the time since the previous digest
   (the first: 24 h). Created at `notifications.digest` (owner timezone) once the quiet hours are over; with no digest
   time, or one inside the quiet hours, when they end; neither a digest time nor quiet hours = none. A master that was
   down at that minute catches up later the same day; one per local day (`dedup_key` `digest:<YYYY-MM-DD>`). Nothing
@@ -3361,6 +3363,12 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   the project's rules and its permissions allow and answers the item, else leaves it open for the owner with the reason
   in its thread. When no controller session can take it (no node, refused start) the item stays with the owner and
   says why. The run prompt names the command; the post-run check above counts these items as filed.
+  Every request carries a **cause** (task VM-888, VM-803 T-cause) so new ones can be measured: `missing_right` (the run
+  should be able to do it itself), `platform` (a VibeMachine bug or gap), `decision` (a real decision), `config`
+  (project, host or node configuration) or `other` (also a request without one). `--cause` / the MCP field; the run
+  prompt and the `vibem-protocol` skill explain each. Stored on the item (`inbox_items.cause`, migration
+  `0107_inbox_cause`), shown on the card and in `vibem inbox ls|show`, filtered by `?cause=` (web `/inbox?cause=`,
+  `vibem inbox ls --cause`) and counted in the morning digest.
 - **Controllers at their usage limit** (task VM-645): a message to a project or the global controller is never lost to
   a usage limit. When the controller's account is known to be limited before delivery (its session's account is
   `limited`/`exhausted`, or a fresh session cannot start because every usable account is limited) the message is kept

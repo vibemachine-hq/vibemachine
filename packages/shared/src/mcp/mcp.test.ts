@@ -57,6 +57,22 @@ describe('vibem-mcp tools (task 144)', () => {
     });
   });
 
+  it('request_controller takes a cause, explained in its schema, and list_inbox filters by it (VM-888)', () => {
+    const tool = (name: string) => allMcpTools().find((x) => x.name === name)!;
+    type Props = Record<string, { properties?: Record<string, { enum?: string[]; description?: string }> }>;
+    const body = (tool('request_controller').inputSchema.properties as Props).body!;
+    expect(body.properties?.cause).toMatchObject({
+      enum: ['missing_right', 'platform', 'decision', 'config', 'other'],
+      description: expect.stringMatching(/missing_right.*platform.*decision.*config.*default other/),
+    });
+    const query = (tool('list_inbox').inputSchema.properties as Props).query!;
+    expect(query.properties?.cause?.enum).toContain('missing_right');
+    expect(toCallInput(tool('request_controller'), { id: 'R1', body: { summary: 's', cause: 'platform' } })).toEqual({
+      params: { id: 'R1' },
+      body: { summary: 's', cause: 'platform' },
+    });
+  });
+
   it('filters by group and tool name; reports the context cost', () => {
     const f = parseToolFilter('tasks, inbox,get_project');
     expect(f.groups).toEqual(['tasks', 'inbox']);

@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  ControllerRequestCause,
   FollowupFor,
   FollowupKind,
   FollowupStatus,
@@ -581,6 +582,11 @@ export const inboxItems = sqliteTable(
     /** The option the asker recommends (task VM-927); null = none (the default is drawn as recommended). */
     recommended_option: text('recommended_option'),
     /**
+     * Run requests (task VM-888): why the run needed the controller (`missing_right`, `platform`, `decision`, `config`,
+     * `other`); null = not a run request (a request stored without one gets `other`).
+     */
+    cause: text('cause').$type<ControllerRequestCause>(),
+    /**
      * Stale items (task VM-934): why nobody needs the open item any more (`VM-12 is done`, `the run that asked ended`,
      * `answered in <id>`) and since when; null = not stale. Set and cleared by the inbox sweep.
      */
@@ -603,6 +609,7 @@ export const inboxItems = sqliteTable(
     index('inbox_project_idx').on(t.project_id),
     index('inbox_auto_resolve_idx').on(t.status, t.auto_resolve_at),
     index('inbox_group_idx').on(t.group_key),
+    index('inbox_cause_idx').on(t.cause, t.created_at),
   ],
 );
 

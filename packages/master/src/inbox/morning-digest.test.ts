@@ -260,6 +260,45 @@ describe('morning digest item (task VM-200)', () => {
     expect(db.repos.inbox.get(item.id)).toMatchObject({ status: 'resolved', answer: { option: 'read', by: 'auto' } });
   });
 
+  it('counts run requests per project and cause over the last 7 days next to the week before (task VM-888)', () => {
+    const p = busyNight();
+    const q = (title: string, cause: InboxItem['cause'], iso: string) => {
+      at(iso);
+      db.repos.inbox.create({ project_id: p.id, type: 'question', title, ...(cause ? { cause } : {}) });
+    };
+    q('Run request: too old', 'decision', '2026-11-18T10:00:00.000Z'); // > 14 days before the digest
+    q('Run request: last week A', 'platform', '2026-11-22T10:00:00.000Z');
+    q('Run request: before causes', null, '2026-11-25T10:00:00.000Z');
+    q('Run request: cancel', 'missing_right', '2026-11-28T10:00:00.000Z');
+    q('Run request: merge', 'missing_right', '2026-12-01T10:00:00.000Z');
+    q('Run request: scope', 'decision', '2026-12-02T10:00:00.000Z');
+    q('Run request: older one', null, '2026-12-02T11:00:00.000Z');
+    q('Not a request', null, '2026-12-02T11:30:00.000Z');
+    at('2026-12-03T08:30:00.000Z');
+    const facts = digest().collect('2026-12-02T08:30:00.000Z', '2026-12-03T08:30:00.000Z');
+    expect(facts.requests).toEqual([
+      { slug: 'shop', name: 'Shop', week: { missing_right: 2, decision: 1, unknown: 1 }, previous: 2 },
+    ]);
+    const c = digest().tick()!.context;
+    expect(c).toContain(
+      '### Run requests by cause (last 7 days)\n\n- Shop: 4 ([missing right 2](/inbox?project=shop&cause=missing_right), ' +
+        '[decision 1](/inbox?project=shop&cause=decision), no cause 1) · the week before: 2',
+    );
+  });
+
+  it('run requests alone are not news, and a project without any in 14 days has no line (task VM-888)', () => {
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    db.repos.projects.create({ slug: 'quiet', name: 'Quiet' });
+    at('2026-11-20T10:00:00.000Z');
+    db.repos.inbox.create({ project_id: p.id, type: 'question', title: 'Run request: x', cause: 'config' });
+    at('2026-12-02T09:00:00.000Z');
+    expect(digest().collect('2026-12-02T08:00:00.000Z', '2026-12-02T09:00:00.000Z').requests).toEqual([
+      { slug: 'shop', name: 'Shop', week: {}, previous: 1 },
+    ]);
+    at('2026-12-04T08:30:00.000Z');
+    expect(digest().tick()).toBeNull();
+  });
+
   it('renders nothing for an empty period, and long lists end with a count', () => {
     const empty: DigestFacts = {
       since: '',

@@ -115,6 +115,48 @@ describe('run → controller requests (task VM-244)', () => {
   });
 });
 
+describe('request causes (task VM-888)', () => {
+  const file = (token: string, runId: string, body: object) =>
+    call<ControllerRequestResult>('POST', `/runs/${runId}/controller-request`, body, token);
+
+  it('stores the cause on the item, says it in the context, and a request without one is other', async () => {
+    const { run, token } = devRun();
+    const a = await file(token, run.id, { summary: 'Let runs cancel owner duplicates', cause: 'missing_right' });
+    expect(a.status, JSON.stringify(a.body)).toBe(201);
+    expect(a.body.item.cause).toBe('missing_right');
+    const stored = mdb.repos.inbox.get(a.body.item.id) as InboxItem;
+    expect(stored.cause).toBe('missing_right');
+    expect(stored.context).toMatch(/Requested by dev run \w{6}, cause: missing right\./);
+    const b = await file(token, run.id, { summary: 'Merge the release branch' });
+    expect(b.body.item.cause).toBe('other');
+    const bad = await file(token, run.id, { summary: 'x', cause: 'because' });
+    expect(bad.status).toBe(400);
+  });
+
+  it('GET /inbox filters by cause (?cause= and filter[cause]=a,b); POST /inbox cannot set one', async () => {
+    const { run, token } = devRun();
+    await file(token, run.id, { summary: 'Fix the git proxy', cause: 'platform' });
+    await file(token, run.id, { summary: 'Pick a scope', cause: 'decision' });
+    await file(token, run.id, { summary: 'Raise max_tasks', cause: 'config' });
+    const asked = await call<InboxItem>(
+      'POST',
+      '/inbox',
+      { type: 'question', project_id: project.id, title: 'Plain question', cause: 'platform' },
+      owner,
+    );
+    expect(asked.status).toBe(201);
+    expect(mdb.repos.inbox.get(asked.body.id)?.cause ?? null).toBeNull();
+    const titles = async (q: string) =>
+      (await call<{ items: InboxItem[] }>('GET', `/inbox?${q}`, undefined, owner)).body.items.map((i) => i.title);
+    expect(await titles('cause=platform')).toEqual(['Run request: Fix the git proxy']);
+    expect((await titles(`filter[cause]=${encodeURIComponent('decision,config')}`)).sort()).toEqual([
+      'Run request: Pick a scope',
+      'Run request: Raise max_tasks',
+    ]);
+    expect((await call('GET', '/inbox?cause=bogus', undefined, owner)).status).toBe(400);
+  });
+});
+
 describe('ControllerRequests routing (task VM-244)', () => {
   const setup = (say: (text: string) => Promise<{ id: string }>) => {
     const created: InboxItem[] = [];
@@ -148,10 +190,34 @@ describe('ControllerRequests routing (task VM-244)', () => {
     const r = await s.svc.request(s.proj, s.run, { summary: 'Raise VM-9 to P0', action: 'reprioritise' }, null, s.who);
     expect(r).toMatchObject({ routed_to: 'controller', controller_run_id: '01M8CTRL000000000000000001', reason: null });
     expect(s.said[0]).toContain(
-      'Request from dev run ABCDEF (inbox item 01M8ITEM000000000000000001): Raise VM-9 to P0',
+      'Request from dev run ABCDEF (inbox item 01M8ITEM000000000000000001, cause: other): Raise VM-9 to P0',
     );
     expect(s.said[0]).toContain('vibem inbox answer 01M8ITEM000000000000000001 done');
     expect(s.notes).toEqual([]);
+  });
+
+  it('passes the cause to the stored item and the controller message (task VM-888)', async () => {
+    let stored: unknown;
+    const svc = new ControllerRequests({
+      inbox: {
+        create: (_input, _g, _w, extra) => {
+          stored = extra;
+          return { id: 'I1', thread: [] } as unknown as InboxItem;
+        },
+        message: (i) => i,
+      },
+      send: async (_p, text) => {
+        expect(text).toContain('(inbox item I1, cause: platform)');
+        return { run: { id: 'C1' } as Run, queued: null };
+      },
+    });
+    const run = { id: '01M8RUN00000000000000ABCDEF', mode: 'dev', project_id: 'P1' } as Run;
+    await svc.request({ id: 'P1' } as Project, run, { summary: 'Proxy bug', cause: 'platform' }, null, {
+      kind: 'run',
+      actor: 'run:x',
+      runId: run.id,
+    } as never);
+    expect(stored).toEqual({ cause: 'platform' });
   });
 
   it('a controller that cannot take it leaves the item with the owner, saying why', async () => {
