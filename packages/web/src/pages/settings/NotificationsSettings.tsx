@@ -23,6 +23,7 @@ import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Segmented, Toggle } from '../controls.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
+import { ScrollX } from '../../ui/ScrollX.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
@@ -288,57 +289,59 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
           No channel is on (<span className="font-mono">notifications.channels</span>), so nothing is sent.
         </p>
       ) : null}
-      <table className="w-full text-left text-[13px]" aria-label="Notification routing">
-        <thead className="text-[12px] text-tx3">
-          <tr className="border-b border-bd">
-            <th className="px-4 py-2 font-normal">Event</th>
-            {shown.map((ch) => (
-              <th
-                key={ch}
-                className={`px-2 py-2 text-center font-normal max-md:px-0.5 max-md:text-[11px] ${
-                  shown.length > 5 ? 'w-[72px] max-md:w-[44px]' : 'w-[84px] max-md:w-[52px]'
-                }`}
-              >
-                {ROUTE_HEADERS[ch]}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-bd">
-          {NOTIFY_EVENTS.map((e) => {
-            const path = `notifications.routes.${e}`;
-            const value = (configValue(rows, editing, path) as string[] | undefined) ?? [];
-            return (
-              <tr key={e}>
-                <td className="px-4 py-2 max-md:pr-1">
-                  <span className="block">{NOTIFY_LABELS[e].label}</span>
-                  <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
-                </td>
-                {shown.map((ch) => {
-                  const on = value.includes(ch);
-                  const name = ROUTE_NAMES[ch];
-                  return (
-                    <td key={ch} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
-                      {/* A 44 px label around the checkbox on phones (VM-367): the whole cell toggles it. */}
-                      <label className="inline-flex items-center justify-center max-md:size-11">
-                        <input
-                          type="checkbox"
-                          className="size-4 accent-[var(--ac)]"
-                          checked={on}
-                          aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
-                          onChange={() =>
-                            stageValue(rows, editing, path, on ? value.filter((c) => c !== ch) : [...value, ch])
-                          }
-                        />
-                      </label>
-                    </td>
-                  );
-                })}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+      <ScrollX hint="Swipe the table for more channels">
+        <table className="w-full text-left text-[13px]" aria-label="Notification routing">
+          <thead className="text-[12px] text-tx3">
+            <tr className="border-b border-bd">
+              <th className="px-4 py-2 font-normal">Event</th>
+              {shown.map((ch) => (
+                <th
+                  key={ch}
+                  className={`px-2 py-2 text-center font-normal max-md:px-0.5 max-md:text-[11px] ${
+                    shown.length > 5 ? 'w-[72px] max-md:w-[44px]' : 'w-[84px] max-md:w-[52px]'
+                  }`}
+                >
+                  {ROUTE_HEADERS[ch]}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-bd">
+            {NOTIFY_EVENTS.map((e) => {
+              const path = `notifications.routes.${e}`;
+              const value = (configValue(rows, editing, path) as string[] | undefined) ?? [];
+              return (
+                <tr key={e}>
+                  <td className="px-4 py-2 max-md:pr-1">
+                    <span className="block">{NOTIFY_LABELS[e].label}</span>
+                    <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
+                  </td>
+                  {shown.map((ch) => {
+                    const on = value.includes(ch);
+                    const name = ROUTE_NAMES[ch];
+                    return (
+                      <td key={ch} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
+                        {/* A 44 px label around the checkbox on phones (VM-367): the whole cell toggles it. */}
+                        <label className="inline-flex items-center justify-center max-md:size-11">
+                          <input
+                            type="checkbox"
+                            className="size-4 accent-[var(--ac)]"
+                            checked={on}
+                            aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
+                            onChange={() =>
+                              stageValue(rows, editing, path, on ? value.filter((c) => c !== ch) : [...value, ch])
+                            }
+                          />
+                        </label>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </ScrollX>
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
         Each notification opens what it is about. Quiet hours and the morning digest are under General.
       </p>

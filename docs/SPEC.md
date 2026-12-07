@@ -1484,7 +1484,7 @@ inbox: {                                      # §17.24 auto-resolve: minutes un
                           proposal|blocked: { low: null, normal: null, urgent: null },
                           assumption: 2880 },        # agent decisions (vibem assume, task VM-97): auto-confirm, null = never
   pause_in_quiet_hours: false }
-notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
+notifications: { channels: [webpush], urgent_bypass_quiet: true, allow_approvals: true, allow_approvals_channels: { webpush: null, ntfy: null, telegram: null, slack: null }, digest: "08:30", digest_inbox: true, telegram: { bot_token_secret: null, chat_id: null }, ntfy: { server: "https://ntfy.sh", topic: null, token_secret: null }, discord: { secret: null, channel_id: null }, slack: { secret: null, channel_id: null, app_token_secret: null }, matrix: { homeserver: null, token_secret: null, room: null }, ui_url: null, watchdog: { enabled: true, after_minutes: 3 }, routes: { inbox_blocking: [webpush], inbox_approval: [webpush], inbox_question: [], inbox_assumption: [], run_failed: [webpush], milestone_done: [], account_limit: [webpush], node_offline: [webpush], health: [webpush], digest: [webpush] } }   # §11 routing (task 86; inbox_assumption = agent decisions, task VM-97; digest = the morning digest item, task VM-200)
 git: { poll_minutes: 5, push_max_blob_mb: 50, push_max_mb: 200, proxy_max_active: 4, proxy_max_queued: 50, proxy_queue_wait_s: 600, proxy_op_timeout_min: 30 }   # generic remotes polled for external pushes (task 334; 0 = off); agent push limits (VM-806, owner-only); git proxy load limits (VM-857, owner-only, global layer only)
 workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep / auto-archive (SPEC §17.34, task 441); null = never
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
@@ -2798,7 +2798,8 @@ event's `data.placement`.
 
 ## 11. Inbox, activity, notifications
 Notification channels send through the `notify` facet of their integration adapter (§17.44.3, tasks VM-838/839;
-`webpush`, `ntfy`, `telegram`, `discord`); the settings below stay their source of truth and routing stays in Settings.
+`webpush`, `ntfy`, `telegram`, `discord`, `slack`, `matrix`, VM-840); the settings below stay their source of truth and
+routing stays in Settings.
 - **Inbox** menu with badge (open items count, urgent highlighted); filters by project/type/urgency; mobile-first
   cards: title, project, context (collapsible), option buttons, text answer, "discuss", links to tasks/runs.
   "Discuss" (task 79) hands the item to the project controller (global items: the global controller) as a chat message
@@ -2849,6 +2850,23 @@ Notification channels send through the `notify` facet of their integration adapt
   are POST-only, and interactive buttons need a public interactions endpoint): inbox items list their options and
   are answered in VibeMachine, so `discord` has no approvals override. Routed like the others (routes, quiet hours,
   digest); `POST /notifications/discord/test` posts a test message. Not part of the master-down watchdog yet.
+  *Slack (task VM-840):* `notifications.slack {secret, channel_id, app_token_secret}`, channel `slack`: `secret` names
+  the vault secret holding an incoming webhook URL — or a bot token (`xoxb-…`, scope `chat:write`), then `channel_id`
+  (C…) is the channel it posts to. One Block Kit message (bold title linking to the item, body, notes, link unfurling
+  off, text escaped so no `<!channel>` or link markup gets through). Answer buttons need `app_token_secret`, an
+  app-level token (`xapp-…`, scope `connections:write`) of the same Slack app with Socket Mode and Interactivity on: the
+  master keeps a Socket Mode WebSocket open (`apps.connections.open`) and presses arrive over it, so no public
+  interactions endpoint is needed (like Telegram's long poll). A press is acknowledged, answers the item as the owner
+  (activity `(via slack)`; approvals only while `allow_approvals_channels.slack` allows it, checked again on the press)
+  and replaces the message through the payload's `response_url` (Slack's hooks host only) without its buttons, with
+  who answered what; already answered items, unknown items and presses from another channel than `channel_id` get an
+  ephemeral reason. Without the app token items list their options and are answered in VibeMachine.
+  `POST /notifications/slack/test` posts a test message.
+  *Matrix (task VM-840):* `notifications.matrix {homeserver, token_secret, room}`, channel `matrix`: one `m.notice`
+  per notification (plain body and `org.matrix.custom.html`, escaped) into the room (`!id:server` or `#alias:server`,
+  resolved through the room directory) that the account behind the access token has joined. Matrix has no buttons:
+  items list their options and link to the item. `POST /notifications/matrix/test` posts a test message. Slack and
+  Matrix are not part of the master-down watchdog yet.
 
 ## 12. Security
 - Owner login: password (argon2id) → session cookie (HttpOnly, SameSite=Lax; only its hash is stored). The password
@@ -6028,6 +6046,20 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   fixtures recorded from fakes of their APIs (`packages/master/test/fake-chat-apis.ts`,
   `notify-chat.contract.test.ts`); their live suites (`VIBEM_IT_TELEGRAM_TOKEN/CHAT`, `VIBEM_IT_DISCORD_WEBHOOK_URL`
   [`/BOT_TOKEN/CHANNEL`]) are an owner check and do not record (live answers carry chat and guild ids).
+  `slack` (VM-840; auth `token`; the secret is an incoming webhook URL or a bot token with setting `channel_id`; extra
+  `app_token` = the Socket Mode app token; Block Kit, `refs` = the bot message's `ts`; capability `actions` ok only when
+  the app token opens a Socket Mode connection). Test delivers nothing: a bot calls `auth.test` (`invalid_auth`,
+  `token_revoked`, `account_inactive` … = revoked; granted scopes from `x-oauth-scopes`: no `chat:write` → `send`
+  missing `chat:write`) and `conversations.info` (not found, archived, or the bot not a member without
+  `chat:write.public` → `send` missing `member:<channel>`; no `channels:read` = assumed); a webhook gets an empty post
+  that a live webhook refuses with 400 `no_text` (403/404/410 = revoked); the app token calls `apps.connections.open`
+  (the URL is never connected). `matrix` (VM-840; auth `token`, url = the homeserver, setting `room`; `refs` = the event
+  id; no buttons): Test calls `/versions` (version), `whoami` (401 `M_UNKNOWN_TOKEN` = revoked) and `joined_rooms` (the
+  room not joined → `send` missing `member:<room>`). Slack passes both contracts on synthetic fixtures from a fake Web
+  API (`notify-slack-matrix.contract.test.ts`; live: `VIBEM_IT_SLACK_WEBHOOK_URL` [`/BOT_TOKEN/CHANNEL/APP_TOKEN`], an
+  owner check); Matrix on fixtures recorded against a throwaway Conduit
+  (`node scripts/it-services.mjs run conduit -- pnpm vitest run packages/master/test/notify-slack-matrix.contract.test.ts`,
+  which also runs it live).
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
@@ -6224,7 +6256,8 @@ decision.
   registry settings/auth); `external` → a new integration `registry` (provider guessed from the host: `ghcr`,
   `dockerhub`, `harbor`, else `oci`) with url, username, secret and `pull_secret`; `none` → null. A project override of
   `registry.*` becomes a project role override (an external one creates `registry-<slug>` allowed to that project).
-- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy`, `telegram` and `discord` (VM-839)
+- **Notification channels** → `webpush` (built-in; device subscriptions unchanged), `ntfy`, `telegram`, `discord` (VM-839),
+  `slack` and `matrix` (VM-840; Slack's app token as the extra `app_token`)
   integrations with the same names, so `notifications.routes` and `allow_approvals_channels` keep their values;
   `notifications.channels` → global role `notify`. Answer tokens and the Telegram poller keep working.
 - **Accounts** → integrations kind `ai` with the **same id** and name (provider `claude`/`codex`, `auth` from

@@ -3968,3 +3968,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (2) Lifetime: `script.release` at the run's end, else 6 h idle on the node, else the node's restart reap — a master
   that crashes mid-run cannot leak checkouts for long. (3) `script.stop` stops the container (grace, then kill) and the
   result says `stopped`; older nodes keep the per-step checkout and end a cancelled step at its timeout.
+
+- **2026-12-07 — Slack answers over Socket Mode, Matrix only delivers (task VM-840).** Slack's interactive buttons
+  post to the app's Request URL, which would need a public master; Socket Mode delivers the same `block_actions` over a
+  WebSocket the master opens with an app-level token (`xapp-…`), so LAN masters get buttons like Telegram's long poll.
+  The app token is optional and a second secret (`notifications.slack.app_token_secret`, extra `app_token` on the
+  integration); without it Slack only delivers. Presses answer as the owner like Telegram's buttons, approvals per the
+  `slack` override; with a bot, only presses from its channel count (a webhook's channel is unknown to the master).
+  Matrix has no buttons in the spec, so it delivers like Discord; answering by reply over `/sync` is left for later.
+  Slack fixtures are synthetic from a fake Web API (live answers carry workspace ids); Matrix fixtures are recorded
+  against a throwaway Conduit by room alias, so replays need no live room ids. Matrix sends use a fresh transaction id
+  per message (an injected deterministic one in tests).
