@@ -33,6 +33,12 @@ export interface PortainerIntegration {
   enabled: boolean;
 }
 
+/** What a step target needs of an integration (never a credential's value): `IntegrationService.forStep`. */
+export interface StepIntegration extends PortainerIntegration {
+  /** Further credentials by purpose (vault names), e.g. a cluster's `ca`. */
+  extra: Record<string, string>;
+}
+
 export interface PortainerTargetOptions {
   node: Pick<NodeTarget, 'runOnNode'>;
   /** The integration by id or name, undefined when missing or not allowed for the project (`null`: global). */

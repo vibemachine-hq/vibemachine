@@ -27,8 +27,8 @@ import { MarkerSplitter, outputMarker, wrapCommand } from './shell.js';
 
 const DEFAULT_MEMORY_MB = 1024;
 /** `script.run.timeout_s` at most (protocol). */
-const MAX_TIMEOUT_S = 2 * 3600;
-const DEFAULT_TIMEOUT_MIN = 15;
+export const MAX_TIMEOUT_S = 2 * 3600;
+export const DEFAULT_TIMEOUT_MIN = 15;
 /** Env name the command reaches the container under. */
 export const STEP_COMMAND_ENV = 'VIBEM_STEP_COMMAND';
 

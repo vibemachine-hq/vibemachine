@@ -79,6 +79,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   starts Portainer CE 2.21.5 (512 MB) in a test machine with a throwaway admin and API token, then
   `packages/master/test/pipeline-portainer.it.test.ts` (create + rollback removes it; update, failed update, rollback to
   the previous stack file); Portainer is removed after it.
+- Pipeline kubernetes steps (task VM-851): `VIBEM_IT_NODE=<node> scripts/k8s-target-it.sh` (or `VIBEM_IT_TEST_MACHINE=<id>`)
+  downloads k3d/kubectl/helm into a test machine, starts a k3d cluster (one k3s server, 1200 MB) and runs
+  `packages/master/test/pipeline-kubernetes.it.test.ts` (manifests with a kubeconfig, Helm with a bearer token: deploy,
+  rollout wait, a rollout that never finishes, rollback); the cluster is deleted after it (~2 min of tests).
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd
   (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - Provisioning probe (tasks 420/503/504): `scripts/probe-it.sh` builds the probe for this arch and

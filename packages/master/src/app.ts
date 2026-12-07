@@ -231,6 +231,7 @@ import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './p
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
 import type { PipelineTargets } from './pipelines/targets.js';
+import { KubernetesTarget } from './pipelines/targets/kubernetes.js';
 import { PortainerTarget } from './pipelines/targets/portainer.js';
 import { DockerTarget } from './pipelines/targets/docker.js';
 import { HttpTarget } from './pipelines/targets/http.js';
@@ -3916,7 +3917,7 @@ export async function buildApp({
           pin: (id: string, host: string, port: number, fingerprint: string) =>
             pipelines.pinHostKey(id, host, port, fingerprint),
         };
-        // node and docker steps run on nodes (script.run); docker reuses the node transport (VM-849).
+        // node, docker, portainer and kubernetes steps run on nodes (script.run) through the node target (VM-849/850/851).
         const nodeTargets = (scripts: AutomationScripts): PipelineTargets => {
           const node = new NodeTarget({ scripts });
           return {
@@ -3929,6 +3930,10 @@ export async function buildApp({
             ...(integrationService
               ? {
                   portainer: new PortainerTarget({
+                    node,
+                    integration: (ref, projectId) => integrationService.forStep(ref, projectId),
+                  }),
+                  kubernetes: new KubernetesTarget({
                     node,
                     integration: (ref, projectId) => integrationService.forStep(ref, projectId),
                   }),

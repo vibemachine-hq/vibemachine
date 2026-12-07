@@ -200,17 +200,26 @@ export class IntegrationService {
   }
 
   /**
-   * What a pipeline step target needs of an integration (VM-850): provider, url, the token's vault name, enabled.
+   * What a pipeline step target needs of an integration (VM-850): provider, url, the vault names of its credentials
+   * (`secret`, `extra` by purpose), enabled.
    * Undefined when the integration does not exist or is not allowed for the project.
    */
   forStep(
     ref: string,
     projectId: string | null,
-  ): { provider: string; url: string | null; secret: string | null; enabled: boolean } | undefined {
+  ):
+    | { provider: string; url: string | null; secret: string | null; extra: Record<string, string>; enabled: boolean }
+    | undefined {
     const row = this.find(ref);
     if (!row || (projectId === null ? row.allowed_projects.length > 0 : !this.visible(row, { projectId })))
       return undefined;
-    return { provider: row.provider, url: row.url, secret: row.auth.secret ?? null, enabled: row.enabled };
+    return {
+      provider: row.provider,
+      url: row.url,
+      secret: row.auth.secret ?? null,
+      extra: { ...row.auth.extra },
+      enabled: row.enabled,
+    };
   }
 
   private row(ref: string, viewer?: IntegrationViewer): IntegrationRow {

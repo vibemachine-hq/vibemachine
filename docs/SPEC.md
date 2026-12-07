@@ -6190,7 +6190,18 @@ integration must exist, be enabled, allowed for the project and of provider `por
 first step of the run replaced (the previous stack file, or "created"); a portainer step that runs as a rollback step
 for the same integration, environment and stack puts it back (redeploys the previous file, or removes the stack the
 run created); without a recorded version a rollback step deploys its file. Outputs `stack_id`, `endpoint_id`. A stack
-from a git reference (Portainer's git stacks) is not supported yet. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
+from a git reference (Portainer's git stacks) is not supported yet. **kubernetes** (VM-851,
+`targets/kubernetes.ts`): runs like a node step with the project's tools (`kubectl`, `helm` for charts; protocol 40).
+The integration (provider `kubernetes`, enabled, allowed for the project) has a kubeconfig as `auth.secret`, or a
+bearer (service-account) token for the API server at `url` with the cluster's CA certificate as `auth.extra.ca`; the
+step writes a kubeconfig into a private dir. `manifests` (files or directories of the checkout): `kubectl apply`, then
+`kubectl rollout status` of each Deployment, StatefulSet and DaemonSet in them; `helm`: `helm upgrade --install
+--wait` (`values` a file of the checkout). The wait's timeout is the step's timeout less 20 s (at least 30 s). Before
+changing anything the step records each workload's current revision and the release's last deployed revision, or
+"created"; the target keeps the first record per object for the run, and a kubernetes step that runs as a rollback
+step in the same namespace puts them back (`kubectl rollout undo --to-revision`, `helm rollback --wait`, deletes or
+uninstalls what the run created; manifests steps restore workloads, helm steps their release). Other objects keep
+what the deploy applied. Outputs: `applied` (the manifests' objects) or `revision`. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
 header value with a line break fails the step, a body object is sent as JSON (`content-type` default
 `application/json`), outputs `status=<code>`.
 

@@ -138,6 +138,7 @@ describe('integration health (VM-817)', () => {
       provider: 'fakehub',
       url: 'https://hub.example.com',
       secret,
+      extra: {},
       enabled: true,
     });
     expect(service.forStep(open.id, null)).toMatchObject({ provider: 'fakehub' });

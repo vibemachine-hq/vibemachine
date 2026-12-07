@@ -3819,3 +3819,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   may be larger than an output. A rollback step of the same stack redeploys that file or removes the created stack.
   (3) Updates keep the stack's env and prune removed services. (4) The acceptance test runs Portainer CE in the run's
   test machine (`scripts/portainer-it.sh`), for the same reason as the docker IT.
+- **2026-12-07 — Pipeline kubernetes steps run kubectl/helm on a node; rollback by recorded revisions (task VM-851).**
+  (1) Like docker and portainer steps, on a node with the project's tools: the manifests and charts are in the
+  checkout, and the master runs no step commands. (2) The credential is a kubeconfig or a bearer token with the CA as
+  `auth.extra.ca` (no insecure TLS option). (3) Rollback restores the revisions recorded before the run's first change
+  (`rollout undo --to-revision`, `helm rollback <rev>`) instead of "one back", so a failed retry or several deploys in
+  one run still return to the state before the run. Objects the run created are deleted or uninstalled. Only
+  workloads are restored for manifests: ConfigMaps and Services have no revisions. (4) The rollout wait uses the
+  step's timeout less a 20 s margin, so the step reports a clear rollout timeout before the node kills it. (5) The
+  acceptance test runs k3d (k3s in Docker) in the run's test machine (`scripts/k8s-target-it.sh`). Its token scenario
+  uses a static API-server token: a service-account JWT read through `vibem test-machine exec` comes back redacted.
