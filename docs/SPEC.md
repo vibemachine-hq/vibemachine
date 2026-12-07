@@ -5809,6 +5809,11 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | `deploy` | environment targets (§17.12) | `ssh` host, `docker` host (SSH or TLS), `portainer`, `kubernetes` (M19); the current node script deploy stays the default target |
 | `secrets` | secret backend for secret refs | built-in vault (always), `vault` (HashiCorp, M20) |
 | `mcp` | a third-party MCP server with credentials and no core adapter | `mcp` (e.g. Sentry, Atlassian before a Jira adapter) |
+AI harnesses (VM-823 decision; `HARNESS_OF` in `packages/agent-adapters`): a provider runs on the CLI that fits it —
+`claude` and `ollama` on Claude Code, `codex` on Codex, `gemini` and `openrouter` on opencode (`OpencodeAdapter`, task
+VM-1153: `opencode run --standalone --format json --auto --model <p/m> [--title t | --session id]`, prompt on stdin,
+config in `OPENCODE_CONFIG_CONTENT` with autoupdate, the models.dev fetch and the repo's `opencode.json` off; a
+rate-limit `retry` event is a `limit` and the node stops the CLI; drift checked against `OPENCODE_OUTPUT_SCHEMA`).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 
