@@ -17,6 +17,12 @@ describe('neutral probe of in-process test nodes (VM-515)', () => {
     expect(hb.ram).toBeDefined();
   });
 
+  it('reports no load, so a busy host never makes placement refuse a test run as overloaded (VM-1070)', async () => {
+    expect(neutralProbe.loadavg()).toEqual([0, 0, 0]);
+    const hb = await new MetricsCollector({ probe: neutralProbe, slowEveryMs: 60_000 }).collect();
+    expect(hb.load).toEqual([0, 0, 0]);
+  });
+
   it('every test that starts an in-process local node passes a probe', () => {
     const root = join(import.meta.dirname, '..');
     const files: string[] = [];

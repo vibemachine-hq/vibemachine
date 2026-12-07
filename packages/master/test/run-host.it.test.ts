@@ -180,6 +180,9 @@ describe.skipIf(!enabled)('a dev run in a host unit with the mock Codex CLI (tas
       });
       await until(() => agent?.state === 'connected', 15_000);
       const node = db.repos.nodes.list().find((n) => n.name === 'pi-host')!;
+      // The real node agent reports the host's 1-minute load: a busy host must not refuse the run as overloaded
+      // (VM-1042 admission; VM-1070).
+      db.repos.nodes.update(node.id, { settings: { ...node.settings, max_load_per_core: 0 } } as never);
       // Over TLS from a non-loopback peer the channel counts as secure; over loopback it is secure anyway.
       expect(app.nodes!.channelSecure(node.id)).toBe(true);
       // The heartbeat advertises the host runtime.

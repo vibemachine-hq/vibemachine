@@ -179,11 +179,15 @@ const logs = (name: string) => {
 };
 
 /**
- * The test nodes report the host's temperature, and a busy (or just warm) host reaches the default 80 °C limit: every
- * run here is a replay, so a hot host must not refuse placement (it failed whole scenarios with `too hot`).
+ * The test nodes report the host's temperature and 1-minute load. A busy (or just warm) host reaches the default 80 °C
+ * limit and, with parallel suites, cores × max_load_per_core (VM-1042): every run here is a replay, so neither may
+ * refuse placement (they failed whole scenarios with `too hot` and `overloaded`, VM-1070).
  */
-async function ignoreHeat(nodeId: string): Promise<void> {
-  const r = await api('PATCH', `/nodes/${nodeId}`, { capacity: { max_temp_c: 120 } });
+async function ignoreHostLoad(nodeId: string): Promise<void> {
+  const r = await api('PATCH', `/nodes/${nodeId}`, {
+    capacity: { max_temp_c: 120 },
+    settings: { max_load_per_core: 0 },
+  });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
 }
 
@@ -271,7 +275,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         () => started.map((n) => `${n}:\n${logs(n)}`).join('\n'),
       );
       expect(nodes.map((n) => n.name).sort()).toEqual(['it-1', 'it-2']);
-      for (const n of nodes) await ignoreHeat(n.id);
+      for (const n of nodes) await ignoreHostLoad(n.id);
       // Docker health in the node role (task VM-454): the node agent's own check, not the master's HTTP port.
       for (const n of ['1', '2']) {
         const name = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-${n}${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
@@ -455,7 +459,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         n.name.startsWith('it-'),
       );
       expect(nodes.map((n) => n.name).sort()).toEqual(['it-1', 'it-2']);
-      for (const n of nodes) await ignoreHeat(n.id);
+      for (const n of nodes) await ignoreHostLoad(n.id);
       // One dev run per node at a time (node setting; capacity.max_runs is the scheduler's), so a busy node sends the
       // next run elsewhere.
       for (const n of nodes) {
@@ -629,7 +633,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         },
         () => logs(container),
       );
-      await ignoreHeat(node.id);
+      await ignoreHostLoad(node.id);
       // Ready in the list right after the join; the channel is up once the node's healthcheck says so.
       await until(
         () => (inspectHealth(container)?.Status === 'healthy' ? true : undefined),
@@ -1142,7 +1146,7 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
           ),
         () => logs(container),
       );
-      await ignoreHeat(node.id);
+      await ignoreHostLoad(node.id);
       const project = await api<{ slug: string }>('POST', '/projects', { name: 'Drain', key_prefix: 'DRN' });
       expect(project.status, JSON.stringify(project.body)).toBe(201);
       const slug = project.body.slug;
