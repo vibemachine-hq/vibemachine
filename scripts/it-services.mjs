@@ -306,7 +306,31 @@ export const SERVICES = {
     ready: '/-/readiness',
     heavy: true,
     readySeconds: 900,
-    exports: 'URL (root password: docker exec … cat /etc/gitlab/initial_root_password)',
+    // Tokens for the gitlab adapter's live contract suite (VM-831): an admin token with every scope the platform
+    // uses, a read_api-only one (missing_scopes) and a group vibem-it as owner. Set with gitlab-rails (documented
+    // "create a personal access token programmatically"), so the values are known without parsing output.
+    provision: async (ctx) => {
+      const token = `glpat-${pw()
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 20)}`;
+      const scoped = `glpat-${pw()
+        .replace(/[^A-Za-z0-9]/g, '')
+        .slice(0, 20)}`;
+      const ruby = [
+        "u = User.find_by_username('root')",
+        `t = u.personal_access_tokens.create(name: 'it', scopes: [:api, :read_user, :read_repository, :write_repository, :read_registry, :write_registry], expires_at: 30.days.from_now); t.set_token('${token}'); t.save!`,
+        `r = u.personal_access_tokens.create(name: 'it-read', scopes: [:read_api], expires_at: 30.days.from_now); r.set_token('${scoped}'); r.save!`,
+      ].join('; ');
+      ctx.exec([], ['gitlab-rails', 'runner', ruby]);
+      const res = await fetch(`${ctx.url}/api/v4/groups`, {
+        method: 'POST',
+        headers: { 'private-token': token, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'vibem-it', path: 'vibem-it', visibility: 'private' }),
+      });
+      if (!res.ok) throw new Error(`creating the test group answered ${res.status}`);
+      return { TOKEN: token, SCOPED_TOKEN: scoped, OWNER: 'vibem-it' };
+    },
+    exports: 'URL, TOKEN (root, all scopes), SCOPED_TOKEN (read_api), OWNER (group vibem-it)',
   },
   harbor: {
     unwired:

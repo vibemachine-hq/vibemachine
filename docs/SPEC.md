@@ -5851,6 +5851,17 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   rest is reported available with a note that GitHub checks them per repo. `scoped_tokens` and `machine_account` are
   never available with a personal token. Test also refuses an owner that does not exist or is another user. Contract
   suite on fixtures (synthetic until re-recorded with a test account: `packages/master/test/github.contract.test.ts`).
+- **GitLab (task VM-831)**: the `gitlab` adapter for gitlab.com (default URL, preset `gitlab.com`) and self-managed
+  GitLab (`<url>/api/v4`), setting `owner` = group (`group/subgroup`) or user namespace; auth an access token
+  (personal, group or project), sent as `PRIVATE-TOKEN`. Its git facet is the existing GitLab provider, and added
+  GitLab hosts are built through it. `detect` reads the token's own scopes from `/personal_access_tokens/self` (`api`
+  → all API work; `read_api` → reads; `write_repository` → push; `read_registry`/`write_registry` → registry; GitLab
+  before 15.5 does not say: capabilities are then reported available, checked on use); `scoped_tokens` and
+  `machine_account` are never available. Test reports the version (`/version`), names group/project tokens and refuses
+  an owner namespace the token cannot see. Contract suite on fixtures (synthetic until re-recorded) and live against
+  GitLab CE (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run
+  packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — nightly through the
+  heavy runbook (VM-1149), never in the gate.
 - **Capability names** (stable strings, per kind): git `repos.read`, `repos.create`, `repos.delete`, `push`,
   `scoped_tokens`, `branch_protection`, `merge`, `pull_requests`, `webhooks`, `push_events`, `deploy_keys`,
   `machine_account`; registry `registry.pull`, `registry.push`, `registry.delete`, `registry.catalog`; tracker
