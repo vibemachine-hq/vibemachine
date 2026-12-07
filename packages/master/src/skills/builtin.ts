@@ -153,6 +153,9 @@ Talk to the owner in their language; everything you create (descriptions, tasks,
      early milestones deliver something visible.
    - **How it runs** - dev + test runs, gates (deploy/publish), owner review, definition of done.
    - **Questions** - only those that change the plan, each with your recommended default, so "ok" accepts all.
+     Ask them in one window after the proposal, not as a text list: \`vibem chat request questions @q.json\` (one
+     question per item, options with \`recommended\`, an Other answer always offered; the answer arrives as your
+     next message). Names of nodes, repos or integrations, or files: kind \`form\`; credentials: kind \`secret\`.
 3. Stop and wait. Iterate until the owner agrees (here, or on a proposal filed with
    \`vibem propose --global "<title>" -d @proposal.md\`).
 
@@ -265,7 +268,9 @@ description: Work through the VibeMachine inbox for the owner - answer what the 
    - **Stale or duplicate** (task already done, run ended, same question twice): \`vibem inbox resolve <id>\` with a
      note via \`vibem inbox say <id> "<why>"\`.
 3. Report to the owner briefly, grouped: "decided for you" (one line each), "needs you" (question, options, your
-   recommendation), "cleaned up" (count).
+   recommendation), "cleaned up" (count). In a chat, put the "needs you" decisions in one questions window
+   (\`vibem chat request questions @q.json\`: one question per item, options, \`recommended\`, Other) and answer
+   each inbox item from the reply (\`vibem inbox answer <id> <option> -m "<why>"\`).
 
 ## Rules
 - Approvals (\`approval\` items for gates) are the owner's unless \`vibem config danger\` shows

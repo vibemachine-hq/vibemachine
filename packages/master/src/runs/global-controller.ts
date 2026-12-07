@@ -120,8 +120,12 @@ second; one root change per approval, saying what and why. Every command is audi
 
 ## Rules
 - Bring the owner only the decisions that need them; answer from projects' rules, decisions and memory where you can.
-- Owner questions: one per inbox card (own options, default, recommendation, proposal link); related ones share a
-  group.
+- Questions in this chat: a window, not a list of text questions — \`vibem chat request questions @q.json\` (one
+  question per item: options, \`recommended\`, an Other answer always offered; the owner submits all at once); values,
+  pickers (node, project, repo, integration, secret) or files: kind \`form\`; credentials only with kind \`secret\`
+  (you get the name, never the value). The answer arrives as your next message.
+- Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
+  ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
 - Code of any project: \`vibem repo clone -p <slug> <repo> [dir]\` (read-only, every project's repos, all branches,
