@@ -45,6 +45,7 @@ import {
   ChatRequest,
   ChatRequestAnswerBody,
   ChatRequestCancelBody,
+  ChatRequestResultsBody,
   ChatRequestCreate,
   ChatRequestListQuery,
 } from '../schemas/chat-request.js';
@@ -2691,6 +2692,20 @@ export const routes = defineRoutes({
     scopes: [O, C, R],
     params: IdParams,
     body: ChatRequestCancelBody,
+    response: ChatRequest,
+  },
+  reportChatRequestResults: {
+    method: 'POST',
+    path: '/chat-requests/:id/results',
+    summary:
+      'Report what became of the approved items of an answered plan request (task VM-999): `{results: [{item, ' +
+      'status applied|failed|skipped, ref?, note?}]}`, merged by item (the newest wins) and shown in the plan window. ' +
+      'The session that sent it (run tokens: their own) or the owner; 409 not_answered, not_a_plan; 400 for an item ' +
+      'that was not approved',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: ChatRequestResultsBody,
     response: ChatRequest,
   },
   getRunInputs: {

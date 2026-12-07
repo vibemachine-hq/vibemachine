@@ -1,6 +1,6 @@
 // Chat requests (task VM-994, API.md "Runs"): a controller or chat session asks the owner through an inline window in
 // its chat; the answer comes back as a message (and to `--wait`).
-import type { ChatRequest, ChatRequestCreate } from '@vibem/shared';
+import type { ChatRequest, ChatRequestCreate, PlanResultStatus } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { line, oneLine } from '../output.js';
@@ -9,6 +9,9 @@ import { textArg } from './inbox.js';
 /** How long `vibem chat request --wait` waits by default (seconds), and how often it looks. */
 const WAIT_S = 3600;
 const POLL_MS = 3000;
+
+/** PLAN_RESULT_STATUSES of the shared schemas, kept here so the CLI does not load zod for it. */
+const PLAN_RESULT_STATUSES: readonly PlanResultStatus[] = ['applied', 'failed', 'skipped'];
 
 const runOpt = {
   type: 'string',
@@ -89,7 +92,10 @@ export const chatRequestCommands: Command[] = [
       '→ {values: {<id>: …}}, pickers give names, files arrive as attachments of the answer message; kind ' +
       'owner_action = {title, method: POST|PUT|PATCH|DELETE, path (/api/v1/…), body?, what, why?, risk?: ' +
       'low|medium|high, diff?} for an owner-only change: the owner applies it with their rights (or rejects it with a ' +
-      'reason) → {decision: applied|failed|rejected, status?, result?, error?, reason?}; the answer ' +
+      'reason) → {decision: applied|failed|rejected, status?, result?, error?, reason?}; kind plan = {title, text?, ' +
+      'items: [{id, kind: task|lane|config|memory|inbox_answer|other, title, details?, fields?: [{key, value, ' +
+      'options?, multiline?, readonly?}], checked?}]} for several tasks or changes → {approved: [{id, kind, title, ' +
+      'fields, edited}], declined}: apply exactly the approved items with their edits, then vibem chat result; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
@@ -138,7 +144,8 @@ export const chatRequestCommands: Command[] = [
     summary:
       'answer a pending chat request (owner): the answer as JSON, e.g. {"text": "eu-west"} for a text request, ' +
       '{"answers": {"db": {"selected": ["postgres"]}}} for questions, {"values": {"host": "web-1"}} for a form, ' +
-      '{"decision": "apply"} or {"decision": "reject", "reason": "…"} for an owner action',
+      '{"decision": "apply"} or {"decision": "reject", "reason": "…"} for an owner action, ' +
+      '{"items": [{"id": "a", "approved": true, "fields": {"priority": 1}}]} for a plan',
     args: [
       { name: 'id', required: true },
       { name: 'answer', required: true },
@@ -146,6 +153,43 @@ export const chatRequestCommands: Command[] = [
     async run(ctx) {
       const answer = await jsonArg(ctx, 'answer', ctx.arg('answer'));
       const r = await ctx.call('answerChatRequest', { params: { id: ctx.arg('id') as string }, body: { answer } });
+      ctx.print(r, () => [requestLine(r)]);
+    },
+  },
+  {
+    path: ['chat', 'result'],
+    summary:
+      'report what became of an approved item of your answered plan request (shown in the plan window): status ' +
+      'applied, failed or skipped, with what it became (--ref VM-12) or why (-m); again for the same item replaces it',
+    args: [
+      { name: 'id', required: true },
+      { name: 'item', required: true },
+      { name: 'status', required: true },
+    ],
+    options: {
+      ref: { type: 'string', value: '<ref>', description: 'what it became, e.g. VM-12' },
+      note: { type: 'string', short: 'm', value: '<text>', description: 'why it failed or was skipped' },
+    },
+    async run(ctx) {
+      const status = ctx.arg('status') as string;
+      if (!(PLAN_RESULT_STATUSES as readonly string[]).includes(status)) {
+        throw new UsageError(`status: one of ${PLAN_RESULT_STATUSES.join(', ')}`, ctx.command);
+      }
+      const ref = ctx.str('ref');
+      const note = ctx.str('note');
+      const r = await ctx.call('reportChatRequestResults', {
+        params: { id: ctx.arg('id') as string },
+        body: {
+          results: [
+            {
+              item: ctx.arg('item') as string,
+              status: status as PlanResultStatus,
+              ...(ref ? { ref } : {}),
+              ...(note ? { note } : {}),
+            },
+          ],
+        },
+      });
       ctx.print(r, () => [requestLine(r)]);
     },
   },

@@ -98,6 +98,8 @@ describe('route capabilities (VM-898)', () => {
       'getRunChatRequests',
       'getChatRequest',
       'cancelChatRequest',
+      // VM-999: results of the session's own answered plan.
+      'reportChatRequestResults',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))

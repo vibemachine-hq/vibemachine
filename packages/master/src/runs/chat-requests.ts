@@ -19,6 +19,12 @@ import {
   type ChatRequestFormInput,
   type ChatRequestFormSpec,
   type ChatRequestOwnerActionInput,
+  type ChatRequestPlanAnswer,
+  type ChatRequestPlanInput,
+  type ChatRequestPlanSpec,
+  type PlanItemResult,
+  checkPlanInput,
+  mergePlanResults,
   type ChatRequestOwnerActionSpec,
   type ChatRequestQuestionsAnswer,
   type ChatRequestQuestionsSpec,
@@ -155,6 +161,16 @@ export class ChatRequests {
         value as ChatRequestQuestionsAnswer,
       ) as Record<string, unknown>;
     }
+    if (req.kind === 'plan') {
+      const checked = checkPlanInput(req.spec as ChatRequestPlanSpec, value as ChatRequestPlanInput);
+      if (checked.issues.length) {
+        throw HttpError.badRequest(`invalid answer: ${checked.issues.slice(0, 8).join('; ')}`, {
+          reason: 'invalid_answer',
+          issues: checked.issues,
+        });
+      }
+      value = checked.answer as Record<string, unknown>;
+    }
     if (req.kind === 'form') {
       // Uploads travel with the answer message as its attachments; the stored answer keeps only their names.
       const prepared = this.forms().prepareForm(req.spec as ChatRequestFormSpec, value as ChatRequestFormInput, run);
@@ -184,6 +200,34 @@ export class ChatRequests {
     });
     if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
     this.publish(done, run, actor, `answered: ${done.summary}`);
+    return done;
+  }
+
+  /**
+   * `POST /chat-requests/:id/results` (VM-999): the session reports what became of a plan's approved items; they are
+   * merged into the answer by item and the window shows them. The session that sent it or the owner.
+   */
+  results(id: string, results: readonly PlanItemResult[], grant: Grant | undefined, actor: string): ChatRequest {
+    const { req, run } = this.load(id, grant);
+    if (req.kind !== 'plan') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a plan`, { reason: 'not_a_plan' });
+    }
+    if (req.state !== 'answered' || !req.answer) {
+      throw HttpError.conflict(`chat request ${req.id} is ${req.state}: results follow the owner's approval`, {
+        reason: 'not_answered',
+      });
+    }
+    const merged = mergePlanResults(req.answer as ChatRequestPlanAnswer, results);
+    if (merged.issues.length) {
+      throw HttpError.badRequest(`invalid results: ${merged.issues.slice(0, 8).join('; ')}`, {
+        reason: 'invalid_results',
+        issues: merged.issues,
+      });
+    }
+    const summary = oneLine(CHAT_REQUEST_KIND_RULES.plan.summary(merged.answer, req.spec));
+    const done = this.deps.repos.chatRequests.updateAnswer(req.id, merged.answer as Record<string, unknown>, summary);
+    if (!done) throw this.notPending(req);
+    this.publish(done, run, actor, `results: ${summary}`);
     return done;
   }
 

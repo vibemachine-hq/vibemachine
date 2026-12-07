@@ -94,3 +94,40 @@ describe('vibem chat request (VM-994)', () => {
     expect(noRun.err.join('\n')).toMatch(/no session/);
   });
 });
+
+describe('vibem chat result (VM-999)', () => {
+  it("reports an approved plan item's result into the request", async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatplan', name: 'Chat plan' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'chat',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const req = m.db.repos.chatRequests.create({
+      project_id: project.id,
+      run_id: run.id,
+      kind: 'plan',
+      spec: { title: 'Plan', items: [{ id: 'a', kind: 'task', title: 'A', fields: [], checked: true }] },
+      created_by: `run:${run.id}`,
+      expires_at: '2099-01-01T00:00:00.000Z',
+    });
+    m.db.repos.chatRequests.resolve(req.id, {
+      state: 'answered',
+      answer: { approved: [{ id: 'a', kind: 'task', title: 'A', fields: {}, edited: [] }], declined: [] },
+      summary: '1 of 1 approved',
+      resolved_by: 'owner',
+      delivered_to: run.id,
+    });
+    const done = await vibem(['chat', 'result', req.id, 'a', 'applied', '--ref', 'CP-1'], env);
+    expect(done.code, done.err.join('\n')).toBe(0);
+    expect(done.out[0]).toMatch(/plan\s+answered\s+Plan\s+→ 1 of 1 approved · 1 applied/);
+    expect(m.db.repos.chatRequests.get(req.id)?.answer).toMatchObject({
+      results: [{ item: 'a', status: 'applied', ref: 'CP-1' }],
+    });
+    expect((await vibem(['chat', 'result', req.id, 'a', 'done'], env)).code).toBe(2);
+  });
+});

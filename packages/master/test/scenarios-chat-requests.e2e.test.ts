@@ -535,3 +535,136 @@ describe('apply as owner (VM-998)', () => {
     },
   );
 });
+
+describe('plans with checkboxes (VM-999)', () => {
+  it(
+    'the owner unticks and edits items; the session applies exactly the approved ones and reports per-item results',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({ turns: [{ steps: ['Hello.'] }, { steps: ['P: {{prompt}}'] }] });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Plan paging.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      const task = (key: string, title: string, priority: number) => ({
+        id: key,
+        kind: 'task',
+        title,
+        fields: [
+          { key: 'type', value: 'feature', options: ['feature', 'bug', 'chore'] },
+          { key: 'priority', value: priority },
+          { key: 'acceptance', value: 'Pages of 50 with a cursor', multiline: true },
+        ],
+      });
+      const plan = {
+        kind: 'plan',
+        spec: {
+          title: 'Paging for the runs list',
+          items: [
+            task('api', 'Cursor paging for GET /runs', 1),
+            task('ui', 'Load more button on the runs page', 2),
+            task('cli', 'vibem run ls --cursor', 3),
+          ],
+        },
+      };
+      const made = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, plan, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      const bad = await w.api<{ error: { message: string } }>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: { items: [{ id: 'api', approved: true, fields: { type: 'epic' } }] },
+      });
+      expect(bad.status).toBe(400);
+      expect(bad.body.error.message).toContain('api.type: epic is not an option');
+      const answered = await w.api<ChatRequest>('POST', `/chat-requests/${made.body.id}/answer`, {
+        answer: {
+          items: [
+            { id: 'api', approved: true, fields: { priority: 0 } },
+            { id: 'ui', approved: false },
+            { id: 'cli', approved: true, title: 'vibem run ls --cursor and --all' },
+          ],
+        },
+      });
+      expect(answered.status, JSON.stringify(answered.body)).toBe(200);
+      expect(answered.body.summary).toBe('2 of 3 approved (2 edited)');
+      const answer = answered.body.answer as {
+        approved: { id: string; title: string; fields: Record<string, unknown>; edited: string[] }[];
+        declined: string[];
+      };
+      expect(answer.declined).toEqual(['ui']);
+      expect(answer.approved.map((a) => [a.id, a.title, a.fields.priority, a.edited])).toEqual([
+        ['api', 'Cursor paging for GET /runs', 0, ['priority']],
+        ['cli', 'vibem run ls --cursor and --all', 3, ['title']],
+      ]);
+      await eventually(
+        async () =>
+          (await texts(w, id)).some((t) =>
+            t.includes(`P: [chat request ${made.body.id} answered] Paging for the runs list → 2 of 3 approved`),
+          ),
+        30_000,
+        'the approved items as the next turn',
+      );
+
+      // The session applies exactly the approved items (as the agent would with vibem task add) and reports back.
+      const early = await w.api('POST', `/chat-requests/${made.body.id}/results`, { results: [] }, token);
+      expect(early.status).toBe(400);
+      const created: string[] = [];
+      for (const a of answer.approved) {
+        const t = await w.api<{ key: string }>(
+          'POST',
+          '/projects/demo/tasks',
+          { title: a.title, type: a.fields.type, priority: a.fields.priority },
+          token,
+        );
+        expect(t.status, JSON.stringify(t.body)).toBe(201);
+        created.push(t.body.key);
+      }
+      const declinedResult = await w.api(
+        'POST',
+        `/chat-requests/${made.body.id}/results`,
+        { results: [{ item: 'ui', status: 'applied' }] },
+        token,
+      );
+      expect(declinedResult.status).toBe(400);
+      const reported = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${made.body.id}/results`,
+        {
+          results: [
+            { item: 'cli', status: 'failed', note: 'duplicate of an open task' },
+            { item: 'api', status: 'applied', ref: created[0] },
+          ],
+        },
+        token,
+      );
+      expect(reported.status, JSON.stringify(reported.body)).toBe(200);
+      const fixed = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${made.body.id}/results`,
+        { results: [{ item: 'cli', status: 'applied', ref: created[1] }] },
+        token,
+      );
+      expect(fixed.body.summary).toBe('2 of 3 approved (2 edited) · 2 applied');
+      expect((fixed.body.answer as { results: unknown[] }).results).toEqual([
+        { item: 'api', status: 'applied', ref: created[0] },
+        { item: 'cli', status: 'applied', ref: created[1] },
+      ]);
+      const titles = (
+        await w.api<{ items: { title: string }[] }>('GET', '/projects/demo/tasks?limit=200')
+      ).body.items.map((t) => t.title);
+      expect(titles).toContain('vibem run ls --cursor and --all');
+      expect(titles).not.toContain('Load more button on the runs page');
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});
