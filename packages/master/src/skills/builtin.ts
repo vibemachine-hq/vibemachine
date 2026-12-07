@@ -250,6 +250,10 @@ description: Read and change VibeMachine settings for a project - config layers 
 
 ## Rules
 - Explain the effect before changing anything costly (more expensive models, wider schedules, more parallel runs).
+- In a chat, show a change as a \`diff\` window before making it: \`vibem chat request diff @d.json\` with
+  \`{title, target: config|prompt|lane|pipeline, subject, format: yaml, before, after, what}\`. An owner-only change
+  carries its call as \`apply: {method, path, body}\` (the owner's Apply makes it); otherwise make the change after
+  \`approved\` and report it: \`vibem chat result <id> change applied\` (or \`failed -m "<why>"\`).
 - Security settings (danger switches, credentials, remotes, git providers, automations) are owner-only unless
   \`vibem config danger\` shows \`allow_security_changes\` on; do not ask the owner to turn it on casually.
 `;

@@ -2401,7 +2401,7 @@ event's `data.placement`.
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
   answer arrives as the session's next message. Kinds: `text` (title, optional markdown text, placeholder and up to
-  10 quick picks; answer `{text}`), `secret`, `questions`, `form`, `owner_action` and `plan` (below).
+  10 quick picks; answer `{text}`), `secret`, `questions`, `form`, `owner_action`, `plan` and `diff` (below).
 - **Secret widget** (owner 2026-12-06, task VM-995): a session that needs a credential asks with `vibem chat request
   secret '{"name": "WEB1_SSH_KEY", "type": "ssh_private_key", "description": "…", "public_key_hint": "…"}'` (types
   `ssh_private_key`, `token`, `user_password`, `text`; scope `project` (default) or `global`; the global controller
@@ -2462,6 +2462,17 @@ event's `data.placement`.
   approved items of an answered plan) — and the window shows each item with its result (created VM-12, failed: why,
   waiting for the session) and the declined ones struck through. Controllers (prompts and the roadmap-planning and
   project-setup skills) propose several tasks or changes this way.
+- **Diff previews** (owner 2026-12-06, task VM-1000): a config, prompt, lane or pipeline change shown before it is
+  made — `vibem chat request diff '{"title": "…", "target": "config|prompt|lane|pipeline|other", "subject": "gates of
+  project demo", "format": "yaml", "before": "…", "after": "…", "what": "…", "risk": "low", "apply": {"method":
+  "PATCH", "path": "/projects/demo/config", "body": {…}}}'` (before/after up to 100 000 characters each). The window
+  shows the target, the subject, the risk, who makes the change and the diff — unified (the transcript's diff view) or
+  side by side (before | after, stacked on phones) — with Apply and Reject (a reason). With `apply` (an owner-only
+  change) Apply is an owner action (VM-998): the call is checked like one at request time and made with the owner's
+  rights, and the session gets `{decision: applied|failed, status, result?, error?}`. Without it Apply answers
+  `{decision: approved}`: the session makes the change with its own rights and reports it with `vibem chat result
+  <id> change applied|failed [-m …]` (the results route, item `change`, the newest wins), shown on the window's line.
+  Reject sends `{decision: rejected, reason}`. Controllers (prompts, the project-config skill) show changes this way.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,

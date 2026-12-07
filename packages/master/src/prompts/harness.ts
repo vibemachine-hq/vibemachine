@@ -42,8 +42,9 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Ask in chat windows, not text (\`vibem chat request <kind> @f.json\`; the answer is your next message): \`questions\`
   (one question per item: options, \`recommended\`, Other), \`plan\` (several tasks or changes: apply exactly the
   approved items with their edits, then \`vibem chat result <id> <item> applied --ref <KEY>\` or \`failed -m\`),
-  \`form\` (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the
-  owner applies). Away from the chat: one question per inbox card; related ones share a group.
+  \`diff\` (before/after of a config, prompt, lane or pipeline change; \`apply\` = its owner-only call), \`form\`
+  (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the owner
+  applies). Away from the chat: one question per inbox card; related ones share a group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
@@ -220,6 +221,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'efa1a9d204a1668c66726f964956191251f4480ded1b99c12f646a5e3d4547ab', // task VM-996 (questions window in the chat)
     '911a5185f1cae6d997b4a3b4b6652b96153bbc61179935bbcc2a096c2a3963c9', // task VM-998 (propose owner-only calls to apply)
     '679e7f647f5544294c2473e73331f25baf0914becd7ce1961154cbac756c9da8', // task VM-999 (chat windows in one rule, plan)
+    'e5692c245b6485fcf240a964f4fdfabee7db5dec4056c3a2d2d13693de8f8173', // task VM-1000 (diff windows)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

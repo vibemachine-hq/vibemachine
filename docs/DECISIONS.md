@@ -3542,3 +3542,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   fields (key, value, options, multiline, readonly) instead of per-kind forms keep the widget usable for every kind
   the controller proposes; the controller fills in title, type, priority, milestone and acceptance for tasks. The
   chat-window rules of the controller prompt became one bullet (token budget 1090).
+- **2026-12-07 — Diff previews: owner-only changes reuse the owner action flow, the rest stays with the session
+  (task VM-1000).** "Apply with the controller's rights" is done by the controller itself after the approval, not by
+  the master on its behalf: the master never holds a session's token, and minting one for the apply would be a second
+  way to act as a run. So a diff without a prepared call is an approval the session acts on (and reports with the
+  results route, item `change`), and a diff with `apply` is an owner action in a diff's clothes — same checks at
+  request time (no sign-in, tokens, secret values, danger switches, shells), same replay with the owner's
+  credentials and the same audit. The diff is computed in the browser from before/after (the transcript's line diff),
+  so the session only sends the two texts it already has.

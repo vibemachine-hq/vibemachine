@@ -21,8 +21,9 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Ask in chat windows, not text (\`vibem chat request <kind> @f.json\`; the answer is your next message): \`questions\`
   (one question per item: options, \`recommended\`, Other), \`plan\` (several tasks or changes: apply exactly the
   approved items with their edits, then \`vibem chat result <id> <item> applied --ref <KEY>\` or \`failed -m\`),
-  \`form\` (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the
-  owner applies). Away from the chat: one question per inbox card; related ones share a group.
+  \`diff\` (before/after of a config, prompt, lane or pipeline change; \`apply\` = its owner-only call), \`form\`
+  (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the owner
+  applies). Away from the chat: one question per inbox card; related ones share a group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
@@ -164,6 +165,9 @@ second; one root change per approval, saying what and why. Every command is audi
 - Several tasks or changes for the owner to approve: one \`plan\` window (\`vibem chat request plan @p.json\`: items
   with kind, title and editable fields); apply exactly the approved items with their edits, then report each with
   \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`).
+- A config, prompt, lane or pipeline change: show it as a \`diff\` window (before/after, Apply/Reject); an owner-only
+  one carries its call as \`apply\`, else make the change after the approval and report it (\`vibem chat result <id>
+  change applied\`).
 - Owner questions outside the chat: one per inbox card (own options, default, recommendation, proposal link); related
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
