@@ -123,6 +123,8 @@ describe('session secrets over the node channel (task 214)', () => {
       VIBEM_RUN_ID: run.id,
       VIBEM_NODE: run.node_id,
       VIBEM_PROJECT: t.project.slug,
+      // A dev run preloads the e2e guard (task VM-1031).
+      VIBEM_E2E_GUARD: '1',
     });
     // Asking again replaces the run token (no pile-up of live tokens).
     const live = t.db.repos.apiTokens.list({ scope: `run:${run.id}` }).length;
