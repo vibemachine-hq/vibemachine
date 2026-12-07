@@ -572,12 +572,7 @@ function UsageChart({
             </Chip>
             <CsvButton
               what={`${metric === 'cost' ? 'cost' : 'tokens'} per ${unit}`}
-              name={csvName(
-                'usage',
-                'per',
-                unit,
-                period.from === period.to ? period.from : `${period.from}-${period.to}`,
-              )}
+              name={csvName('usage', 'chart', 'per', unit, periodSlug(period))}
               rows={report ? () => chartCsv(buckets, series) : null}
             />
           </span>
