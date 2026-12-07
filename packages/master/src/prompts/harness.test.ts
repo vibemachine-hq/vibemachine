@@ -193,6 +193,17 @@ describe('harness prompts (task 44)', () => {
     );
   });
 
+  it('controllers: deploys and commands on servers are pipelines, planned with the skill (VM-992)', () => {
+    for (const [name, body] of [
+      ['controller', HARNESS_DEFAULTS.controller],
+      ['global controller', GLOBAL_CONTROLLER_HARNESS],
+    ] as const) {
+      const flat = body.replace(/\s+/g, ' ');
+      expect(flat, name).toMatch(/Deploys and commands on servers[^.]*are pipelines \(`vibem pipeline ls/);
+      expect(flat, name).toContain('`pipeline-planning` skill');
+    }
+  });
+
   it('work runs file controller requests with a cause and are told what each means (task VM-888)', () => {
     for (const mode of ['dev', 'test', 'merge', 'research', 'design'] as const) {
       const body = HARNESS_DEFAULTS[mode];
@@ -216,7 +227,7 @@ describe('harness prompts (task 44)', () => {
     expect(tokens.dev).toBeLessThanOrEqual(1935); // VM-1046: subtasks join the parent's lane; VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
     expect(tokens.test).toBeLessThanOrEqual(1780); // VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.merge).toBeLessThanOrEqual(1490); // VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
-    expect(tokens.controller).toBeLessThanOrEqual(1240); // VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
+    expect(tokens.controller).toBeLessThanOrEqual(1275); // VM-992: pipelines; VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {

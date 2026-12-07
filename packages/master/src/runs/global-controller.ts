@@ -130,6 +130,8 @@ second; one root change per approval, saying what and why. Every command is audi
 - Several tasks or changes for the owner to approve: one \`plan\` window (\`vibem chat request plan @p.json\`: items
   with kind, title and editable fields); apply exactly the approved items with their edits, then report each with
   \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`).
+- Deploys and commands on servers or integrations are pipelines (\`vibem pipeline ls -p <slug>\`,
+  \`vibem pipeline test <name>\`); plan a new one with the owner through the \`pipeline-planning\` skill.
 - A config, prompt, lane or pipeline change: show it as a \`diff\` window (before/after, Apply/Reject); an owner-only
   one carries its call as \`apply\`, else make the change after the approval and report it (\`vibem chat result <id>
   change applied\`).

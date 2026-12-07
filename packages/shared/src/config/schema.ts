@@ -1466,12 +1466,19 @@ export const DEFAULT_CONFIG: Config = {
     design: ['playwright'],
   },
   // Built-in skills per mode (tasks 145, 146); a global controller session also gets project-setup,
-  // node-and-accounts, owner-checks and file-bug (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
+  // node-and-accounts, owner-checks, file-bug and pipeline-planning (GLOBAL_CONTROLLER_SKILLS in packages/master/src/skills/builtin.ts).
   skills: {
     dev: ['vibem-protocol', 'ui-testing'],
     test: ['vibem-protocol', 'ui-testing', 'test-session'],
     merge: ['vibem-protocol', 'merge-resolution'],
-    controller: ['roadmap-planning', 'project-config', 'inbox-triage', 'troubleshoot-runs', 'file-bug'],
+    controller: [
+      'roadmap-planning',
+      'project-config',
+      'inbox-triage',
+      'troubleshoot-runs',
+      'file-bug',
+      'pipeline-planning',
+    ],
     chat: [],
     research: ['vibem-protocol'],
     design: ['vibem-protocol', 'ui-testing'],

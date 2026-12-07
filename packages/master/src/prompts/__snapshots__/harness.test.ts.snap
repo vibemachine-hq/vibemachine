@@ -24,6 +24,7 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   \`diff\` (before/after of a config, prompt, lane or pipeline change; \`apply\` = its owner-only call), \`form\`
   (values, pickers, files), \`secret\` (credentials, name only), \`owner_action\` (an owner-only call the owner
   applies). Away from the chat: one question per inbox card; related ones share a group.
+- Deploys and commands on servers are pipelines (\`vibem pipeline ls\`); plan new ones with the \`pipeline-planning\` skill.
 - Long work you started (package sync, node update, manual run): \`vibem chat progress job|run <id>\` shows it live;
   the outcome is your next message.
 - Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it.
@@ -171,6 +172,8 @@ second; one root change per approval, saying what and why. Every command is audi
 - Several tasks or changes for the owner to approve: one \`plan\` window (\`vibem chat request plan @p.json\`: items
   with kind, title and editable fields); apply exactly the approved items with their edits, then report each with
   \`vibem chat result <id> <item> applied --ref <KEY>\` (or \`failed -m "<why>"\`).
+- Deploys and commands on servers or integrations are pipelines (\`vibem pipeline ls -p <slug>\`,
+  \`vibem pipeline test <name>\`); plan a new one with the owner through the \`pipeline-planning\` skill.
 - A config, prompt, lane or pipeline change: show it as a \`diff\` window (before/after, Apply/Reject); an owner-only
   one carries its call as \`apply\`, else make the change after the approval and report it (\`vibem chat result <id>
   change applied\`).

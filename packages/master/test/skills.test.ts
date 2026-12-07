@@ -111,6 +111,27 @@ describe('SkillService (task 145)', () => {
     );
   });
 
+  it('the shipped pipeline-planning skill reaches project controllers and the global controller (VM-992)', () => {
+    const shipped = new SkillService({ repos: db.repos, builtins: BUILTIN_SKILLS });
+    const shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const internal = { ...db.repos.projects.create({ slug: 'global-controller', name: 'Global controller' }) };
+    expect(shipped.forRun(shop, 'controller').skills.map((s) => s.name)).toContain('pipeline-planning');
+    const global = shipped.forRun({ ...internal, internal: true }, 'controller');
+    expect(global.missing).toEqual([]);
+    expect(global.skills.filter((s) => s.name === 'pipeline-planning')).toHaveLength(1);
+    for (const mode of ['dev', 'test', 'chat'] as const) {
+      expect(
+        shipped.forRun(shop, mode).skills.map((s) => s.name),
+        mode,
+      ).not.toContain('pipeline-planning');
+    }
+    // The global controller keeps it when the owner's global skills.controller list leaves it out.
+    db.repos.config.put({ skills: { controller: ['roadmap-planning'] } });
+    expect(shipped.forRun({ ...internal, internal: true }, 'controller').skills.map((s) => s.name)).toContain(
+      'pipeline-planning',
+    );
+  });
+
   it('validates the SKILL.md frontmatter, names per scope and the rename rule', () => {
     db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     expect(() => svc.create({ content: 'no frontmatter' }, null, 'owner')).toThrow(/frontmatter/);

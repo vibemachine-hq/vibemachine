@@ -3244,7 +3244,10 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
   `file-bug` (task VM-890: reproduce, evidence with ids, the code behind it, duplicate search, file, two lines to the
-  owner; the global controller harness section "Finding and filing VibeMachine bugs" points at it);
+  owner; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
+  `pipeline-planning` (task VM-992, §17.45: read what exists, ask only the missing target, trigger and secrets in one
+  window, draft the §17.45.1 YAML with command steps, add it disabled and dry-run it, show the plan as a `diff` window,
+  enable it after the owner's OK, offer a first manual run);
   run skills — `vibem-protocol`, `ui-testing` (Playwright rules from §16), `merge-resolution`, `test-session`.
   `node-provision` is the provisioning agent's procedure and safety rules (§17.36, task 510; carried in its first
   message).
@@ -3266,8 +3269,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`, `file-bug`; chat none. The global controller additionally gets `project-setup`,
-  `node-and-accounts`, `owner-checks` and `file-bug` (kept when the owner's global `skills.controller` list drops it)
+  `troubleshoot-runs`, `file-bug`, `pipeline-planning`; chat none. The global controller additionally gets
+  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug` and `pipeline-planning` (the last two kept when the owner's global `skills.controller` list drops it)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)
@@ -6555,6 +6558,10 @@ API `/pipelines` (`GET|POST`, `GET|PATCH|DELETE /pipelines/:id`, `/history`, `/r
 (VM-987, VM-988), UI: a Pipelines page per project and a global one (list, editor with steps, targets, secrets,
 triggers and rules, a YAML view, runs with step logs, Rerun from here, Cancel; VM-990), the controller skill
 `vibem:pipeline-planning` (VM-992).
+*Implemented (VM-992):* `pipeline-planning` in `packages/master/src/skills/builtin.ts`, a default of
+`skills.controller` and of the global controller. There is no dry-run of an unsaved definition: the skill adds the
+draft with `enabled: false` (no trigger fires, no manual run) and enables it after the owner's OK. Both controller
+harnesses say that deploys and commands on servers are pipelines.
 *Implemented (VM-990):* `packages/web/src/pages/pipelines/`. The project tab sits behind More with the other setup
 tabs (`/projects/<slug>/pipelines[/<name>[/runs[/<run>]]]`, `_new` for a new one); `/pipelines` (main navigation)
 lists every pipeline and edits the global ones. The editor sends every definition field on save (so removing

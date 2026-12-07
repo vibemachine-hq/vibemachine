@@ -3968,3 +3968,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (2) Lifetime: `script.release` at the run's end, else 6 h idle on the node, else the node's restart reap — a master
   that crashes mid-run cannot leak checkouts for long. (3) `script.stop` stops the container (grace, then kill) and the
   result says `stopped`; older nodes keep the per-step checkout and end a cancelled step at its timeout.
+- **2026-12-07 — The pipeline-planning skill dry-runs a disabled draft (task VM-992).** `vibem pipeline test` takes a
+  saved pipeline (there is no dry-run of an unsaved definition), so "dry-run, show, create after the owner's OK" is
+  done as: add the draft with `enabled: false` (no trigger fires it, a manual run is refused), test it, show the plan
+  in a `diff` window, then `vibem pipeline set <name> --enable` on approval, or `vibem pipeline rm` on a rejection.
+  The draft is visible on the Pipelines page as disabled meanwhile. A dry-run endpoint for unsaved YAML was not added:
+  the saved draft also gives the owner the editor's view and history. The skill is a `skills.controller` default and a
+  global controller skill (kept when the owner's own list drops it, like `file-bug`).

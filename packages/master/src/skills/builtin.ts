@@ -1,7 +1,7 @@
 /**
  * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
  * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
- * troubleshoot-runs; VM-460: owner-checks; VM-890: file-bug) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
+ * troubleshoot-runs; VM-460: owner-checks; VM-890: file-bug; VM-992: pipeline-planning) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
  * skill and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
@@ -260,7 +260,8 @@ description: Read and change VibeMachine settings for a project - config layers 
 - Skills per mode: \`vibem skill ls -p <slug>\` (modes and token cost), \`vibem skill enable <name> --mode dev,test\`,
   \`vibem skill disable\`. A project skill with a built-in's name overrides it for this project.
 - Schedules (owner's timezone): \`vibem schedule add "<name>" --cron '0 3 * * *' --do start_run --mode test\`
-  (\`--do create_task --title <t>\`, \`inbox\`, \`deploy --env <e>\`); \`vibem schedule ls\`, \`vibem schedule run <id>\`.
+  (\`--do create_task --title <t>\`, \`inbox\`); \`vibem schedule ls\`, \`vibem schedule run <id>\`.
+- Deploys and commands on servers are pipelines (\`vibem pipeline ls\`), planned with the \`pipeline-planning\` skill.
 - Runbooks (repeatable procedures): \`vibem runbook add "<name>" --steps @<file> --input <name> --expect "<result>"\`;
   \`vibem runbook run <id> --input <name>=<value>\` starts it as a chat; \`--on-device "<label>"\` on add/set runs it (or asks
   the owner first) whenever that device comes online.
@@ -527,6 +528,81 @@ description: Turn a VibeMachine problem into one precise, deduplicated bug - rep
 - Two lines: what is broken, the key of the bug, and whether anything needs them now.
 `;
 
+/**
+ * Task VM-992 (SPEC §17.45): the controller designs a pipeline with the owner - asks only what is missing, drafts the
+ * §17.45.1 YAML with command steps, dry-runs it as a disabled draft, shows the plan, enables it after the owner's OK
+ * and offers a manual first run.
+ */
+const PIPELINE_PLANNING = `---
+name: pipeline-planning
+description: Design a pipeline with the owner - ask only what is missing (target, secrets, trigger), draft the YAML with command steps, dry-run it, show the plan (steps, targets, trigger, approval), create it after the owner's OK and offer a first manual run. Use when the owner wants to deploy, run commands on a server or automate a step after a merge, a task or a milestone.
+---
+
+# Planning a pipeline
+
+A pipeline runs commands on targets when a trigger fires; deploys are pipelines (there are no environments or deploy
+commands). Scripts first: command steps (\`run:\`) by default; an agent step only for a check no script can do, with a
+token cap.
+
+## 1. Read what exists
+- \`vibem pipeline ls -p <slug>\` (extend one instead of a near-copy), \`vibem repo ls -p <slug>\`,
+  \`vibem integration ls\`, \`vibem secret ls\` (names only), \`vibem node ls\` and \`vibem node show <node>\` (its deploy
+  targets), \`vibem memory search deploy\`.
+- Note what the description already answers: where, what command, when.
+
+## 2. Ask only what is missing - one window
+\`vibem chat request questions @q.json\`, one item per gap, with your recommendation:
+- **Target**: \`node\` (a container with a checkout of the repos; \`docker_target\` = a deploy target the owner declared on
+  the node), \`ssh\` (host, user, key), \`docker\`, \`portainer\` or \`kubernetes\` (an integration), \`http\` (a URL).
+- **Trigger**: \`manual\`, \`merge {repo}\`, \`task {to: verified}\`, \`milestone_done\`, \`tag {pattern}\`,
+  \`schedule {cron}\`, \`webhook\`.
+- **Commands** when the repo has no script for it.
+- **Credentials**: \`vibem chat request secret '{"name":"<NAME>","type":"ssh_private_key"}'\` - you get only the name,
+  never ask for a value in the chat.
+- Never ask about approval: off by default, a per-pipeline toggle you name in the plan.
+
+## 3. Draft the YAML
+\`\`\`yaml
+name: deploy-web
+description: Build and deploy web after each merge
+enabled: false                     # a draft until the owner's OK
+triggers: [{type: merge, repo: web}]
+rules: {concurrency: queue}
+vars: {APP_URL: https://app.example.com}
+secrets: [{env: DEPLOY_KEY, secret: WEB_DEPLOY_KEY}]
+steps:
+  - {name: build, target: {node: {repos: [web]}}, run: "scripts/build.sh", timeout_minutes: 20}
+  - {name: deploy, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: WEB_DEPLOY_KEY}}, run: "./update.sh", on_failure: rollback}
+  - {name: check, target: {http: {method: GET, url: "https://app.example.com/health", expect_status: [200]}}, retries: 3}
+rollback_steps:
+  - {name: restore, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: WEB_DEPLOY_KEY}}, run: "./rollback.sh"}
+\`\`\`
+- Values reach commands as env: \`vars\`, \`secrets\` (names only, never literals), \`$VIBEM_TRIGGER_REF\`/\`_SHA\`,
+  earlier outputs (\`key=value\` lines into \`$VIBEM_OUTPUT\` become \`$VIBEM_STEP_<STEP>_<KEY>\`). Never paste trigger
+  text into a command.
+- Add a health \`check\` step after a deploy and \`rollback_steps\` when it can be undone.
+- An unknown SSH host key: leave \`host_key\` out; the dry-run pins it - show the owner the fingerprint to compare.
+
+## 4. Dry-run
+- \`vibem pipeline add -f p.yaml -p <slug>\` (disabled: nothing fires), then \`vibem pipeline test <name> -p <slug>\`
+  (\`--var k=v\`, \`--event <seq>\` for a real trigger event). Nothing runs, nothing is sent.
+- A \`FAIL\` line: fix the YAML, \`vibem pipeline set <name> -f p.yaml -p <slug>\`, test again. A save refused with 400
+  names the field. Missing secret or target: ask for it (step 2).
+
+## 5. Show the plan, then create
+- A \`diff\` window (\`vibem chat request diff @d.json\`, target \`pipeline\`, before empty, after the YAML) whose
+  \`what\` is the plan in a few lines: each step with its target and command, the trigger, approval (off - turn on with
+  \`vibem pipeline set <name> --approval\`), the dry-run's warnings.
+- Approved: \`vibem pipeline set <name> --enable -p <slug>\` (with \`--approval\` if asked), then
+  \`vibem chat result <id> change applied\`. Rejected: change the draft and show it again, or \`vibem pipeline rm <name>\`.
+
+## 6. Offer a first manual run
+- Ask; on yes \`vibem pipeline run <name> -p <slug>\` (\`--json\` gives its \`job_id\`:
+  \`vibem chat progress job <job_id>\` shows it live), then \`vibem pipeline logs <run>\`.
+- Failed: read the step log, fix the draft, then \`vibem pipeline rerun <run> --from-step <step>\`.
+- Record the owner's choices (target, trigger, why) as memory: \`vibem memory add "<title>" --kind decision\`.
+`;
+
 /** Skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills). */
 export { GLOBAL_CONTROLLER_SKILLS } from '@vibem/shared';
 
@@ -539,6 +615,7 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'node-and-accounts', content: NODE_AND_ACCOUNTS },
   { name: 'troubleshoot-runs', content: TROUBLESHOOT_RUNS },
   { name: 'file-bug', content: FILE_BUG },
+  { name: 'pipeline-planning', content: PIPELINE_PLANNING },
   { name: 'ui-testing', content: UI_TESTING },
   { name: 'merge-resolution', content: MERGE_RESOLUTION },
   { name: 'test-session', content: TEST_SESSION },
