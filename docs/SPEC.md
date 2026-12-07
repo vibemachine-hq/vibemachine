@@ -2548,6 +2548,27 @@ event's `data.placement`.
   the result; a collapsed strip above the transcript lists every waiting follow-up of the chat with Cancel — for a
   controller also those of its project's earlier controller sessions, which `GET /runs/:id/chat-requests` of a
   controller session includes (they fire into it; it may read, cancel and report on them).
+- **Login cards** (owner 2026-12-06, task VM-1005): a controller or chat session that needs an account signed in posts
+  a card instead of telling the owner to open the Accounts page: `vibem chat login device <codex account>` or `vibem
+  chat login setup-token <claude account> | --create <name> [--priority n] [--projects a,b]`, both `[--node n] [-m
+  why] [--wait]` (= kind `login`, spec `{flow device|setup_token, account?, create?: {name, priority?,
+  allowed_projects?}, node?, title?, what?}`). Checked when sent: a device login names a Codex node account (no vault
+  secret), a setup-token a Claude subscription account or a free new name, a named node exists (400 `invalid_spec`).
+  Account logins stay owner-only (§17.30.1): the card shows **Start sign-in** (with a node picker when the card names
+  no node for a device login), which calls `POST /chat-requests/:id/login {node?}` with the owner's rights — the
+  device login of task 281 or the setup-token of task 545 on a node. The master stores what the card shows in
+  `spec.session {state waiting|failed, node_id, node_name, account_id, url, code (device), login_id (setup-token),
+  started_at, expires_at, error, attempts}` (anything a session sends there is dropped). Waiting: the sign-in URL with
+  Copy/Open, the device code with Copy, or for a setup-token a password field for the code shown after sign-in,
+  submitted with `POST /chat-requests/:id/answer {answer: {code}}`: the code goes to the node, the token straight into
+  the vault of the new or existing account; neither is stored in the request, an event or the transcript. A device
+  login is answered when the node reports `account.login_done` ok for that account on that node; a failure (or a
+  refused setup-token code) marks the session `failed` with the reason and the card offers **Start again** (on the
+  same node unless the owner picks another; a waiting setup-token is stopped first), and an expired one shows
+  `expired`. Confirmed: the request is answered `{flow, ok: true, account, account_id, node_id, node_name, created?}`
+  (`cx signed in on node-a`) and the session gets `[chat request <id> answered] …` through the input path. Dismiss
+  stops a waiting setup-token. A master restart fails waiting sign-ins (their reports and the pending setup-token are
+  gone); the cards stay and show Start again.
 - **Tables and charts** (owner 2026-12-06, task VM-1003): a controller or chat session shows numbers inline instead of
   a text table: `vibem chat table|chart "<title>" --rows <json|csv|-|@file> | --dataset <name> […]` (= kinds `table`
   and `chart`, spec `{title, text?, rows? ≤ 500 | dataset?, columns?: [{key, label?, format? text|number|percent|usd|

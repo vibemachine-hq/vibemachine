@@ -3699,3 +3699,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (`image_build`, the run container's), get 403. `nodes.images_rm`/`volumes_rm` default to allow for every role, and
   the service applies the scope. An explicit allow widens a run's scope to the project's managed objects, as before
   (VM-898), and a deny closes it.
+- **2026-12-07 — Login cards: the session posts the card, the owner starts the sign-in (task VM-1005).** The task
+  text has the controller start `vibem account login` / `account setup-token start` and post the URL. Those routes
+  are owner-only (§17.30.1, the VM-803 rights matrix), and a controller starting logins would hold an account's
+  single-writer lock on a node and spend one-time codes without the owner. So the session only posts a `login` card
+  (flow, account or new name, node, why), and the owner's **Start sign-in** runs the login with the owner's rights
+  (`POST /chat-requests/:id/login`). That is one click more and no new right for controllers. The card's live state
+  (URL, device code, node, expiry, failure) is stored in the request's `spec.session` so it survives reloads. A
+  setup-token's code goes through the normal answer route as `{code}`. It is passed to the node and dropped, never
+  stored, delivered or logged (the answer names only the account). A device login is answered from the node's
+  `account.login_done`, chained after the account service's own handling.
