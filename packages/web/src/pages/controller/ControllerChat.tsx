@@ -27,7 +27,14 @@ import {
   withCompactionState,
   type Compaction,
 } from '../../transcript/model.js';
-import { deliveryKey, inputsKey, mergeByTime, ownerBlocks, useRunDelivery } from '../../transcript/owner.js';
+import {
+  deliveryKey,
+  inputsKey,
+  linkAnswers,
+  mergeByTime,
+  ownerBlocks,
+  useRunDelivery,
+} from '../../transcript/owner.js';
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
@@ -1029,7 +1036,8 @@ function ChatTranscript({
       .map(wakeBlock);
     // Requests the session sent into the chat (task VM-994) sit where they were asked.
     const owner = [
-      ...ownerBlocks(inputs.data ?? [], delivery.data?.items),
+      // Answers to its requests read as answer rows labelled from the request (VM-1150).
+      ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items), requests.data ?? []),
       ...wake,
       // Follow-ups of an earlier controller session are listed in the strip only (VM-1002).
       ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),

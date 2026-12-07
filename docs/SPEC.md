@@ -2491,8 +2491,12 @@ event's `data.placement`.
   answerable after a reload and on another device (desktop and phone). The owner's answer (`POST
   /chat-requests/:id/answer`) reaches the session as a message through the normal input path — so it wakes a sleeping
   session — as a one-line summary (`[chat request <id> answered] <title> → <answer>`) followed by the answer as JSON;
-  it is delivered before the request is marked answered, so an answer the session never got stays answerable. A
-  refreshed controller's request is answered into the project's current controller session; a chat that ended cancels
+  it is delivered before the request is marked answered, so an answer the session never got stays answerable. The
+  message's `run.input` event names the request (`data.chat_request_id`, `chat_request_kind`; VM-1150), and every chat
+  view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
+  older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
+  title and one line per question, form field or plan item (labelled from the request where the view has it, else by
+  id); the text the agent got, JSON included, opens from the row. A refreshed controller's request is answered into the project's current controller session; a chat that ended cancels
   its requests (`the chat ended`); unanswered requests expire after 7 days (`expires_in_s`, at most 30). The owner's
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the

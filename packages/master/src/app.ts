@@ -4885,12 +4885,14 @@ export async function buildApp({
               }
             : {}),
           log: (msg, data) => app.log.warn(data, msg),
-          deliver: async (run, project, text, actor, attachments = []) => {
-            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments);
+          deliver: async (run, project, text, actor, attachments = [], link) => {
+            // The request the message answers rides on its `run.input` event (VM-1150).
+            const opts = link ? { meta: { ...link } } : {};
+            if (sessionOpen(run)) return runs.controllerInput(run, text, actor, attachments, opts);
             if (run.mode === 'controller') {
               return project.internal && global
-                ? global.say(text, actor, attachments)
-                : runs.controllerSay(project, text, actor, attachments);
+                ? global.say(text, actor, attachments, opts)
+                : runs.controllerSay(project, text, actor, attachments, opts);
             }
             throw HttpError.conflict(`the chat ${run.id} ended; its requests can no longer be answered`, {
               reason: 'session_ended',

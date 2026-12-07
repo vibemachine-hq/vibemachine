@@ -31,6 +31,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
+import { chatRequestAnswerLines, type ChatRequestMessageVerb } from '@vibem/shared';
 import { createPortal } from 'react-dom';
 import { api, errorMessage } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
@@ -50,6 +51,7 @@ import {
   resultSummary,
   statsOf,
   type Block,
+  type OwnerAnswer,
   type OwnerAttachment,
   type Todo,
   type ToolImage,
@@ -673,6 +675,78 @@ function OwnerBubble({ block }: { block: OwnerBlock }) {
   );
 }
 
+const ANSWER_VERB: Record<ChatRequestMessageVerb, string> = {
+  answered: 'answered',
+  finished: 'finished',
+  dismissed: 'dismissed',
+  fired: 'follow-up fired',
+  'cannot happen': 'follow-up cannot happen',
+  expired: 'follow-up expired',
+};
+
+/**
+ * A chat request's answer as the session got it (VM-1150): a compact row — who, what happened, when, the request's
+ * title and one readable line per question, field or item — instead of the delivery text with its JSON block, which
+ * stays one tap away ("Message sent to the agent").
+ */
+export function ChatAnswerRow({ block, answer }: { block: OwnerBlock; answer: OwnerAnswer }) {
+  const lines = chatRequestAnswerLines(answer.kind, answer.answer, answer.request?.spec, answer.summary);
+  const who = block.by && block.by !== 'owner' ? block.by : 'owner';
+  const bad = answer.verb === 'dismissed' || answer.verb === 'expired' || answer.verb === 'cannot happen';
+  return (
+    <div className="flex justify-end px-1">
+      <article
+        data-chat-answer={answer.requestId}
+        className={`max-w-[min(85%,72ch)] min-w-0 rounded-lg border border-bd bg-s2 px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}
+      >
+        <p className="flex min-w-0 items-center justify-end gap-1.5 font-mono text-[11px] text-tx3">
+          {bad ? (
+            <X size={12} className="shrink-0" aria-hidden="true" />
+          ) : (
+            <CircleCheck size={12} className="shrink-0 text-green" aria-hidden="true" />
+          )}
+          <span className="min-w-0 truncate">
+            {`${who} · ${ANSWER_VERB[answer.verb]} · `}
+            <time dateTime={block.at} title={messageFullTime(block.at)}>
+              {messageTime(block.at)}
+            </time>
+          </span>
+          {block.dropped ? (
+            <span className="shrink-0 rounded-sm bg-s3 px-1 font-sans text-[11px] text-tx2">
+              not delivered · {block.dropped}
+            </span>
+          ) : null}
+        </p>
+        {answer.title ? (
+          <p className="mt-0.5 truncate text-[12px] text-tx2" title={answer.title}>
+            {answer.title}
+          </p>
+        ) : null}
+        {lines.length ? (
+          <ul className="mt-1 flex flex-col gap-0.5 text-[13px] leading-[1.45] max-md:text-[14px]">
+            {lines.map((l, i) => (
+              <li key={i} className="min-w-0 break-words">
+                {l.label ? <span className="text-tx2">{l.label} → </span> : null}
+                <span className="font-medium">
+                  <TaskKeyText text={l.value} />
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        <details className="mt-1">
+          <summary className="cursor-pointer text-[11px] text-tx3 select-none max-md:min-h-11 max-md:content-center">
+            Message sent to the agent
+          </summary>
+          <pre className="mt-1 max-h-64 overflow-auto rounded bg-s1 p-2 font-mono text-[11px] break-words whitespace-pre-wrap">
+            {block.text}
+          </pre>
+        </details>
+      </article>
+    </div>
+  );
+}
+
 /** The lowest height a fitted transcript box gets (VM-937): below it the page scrolls instead. */
 export const FIT_MIN_PX = 160;
 
@@ -846,6 +920,8 @@ function BlockRow({
       );
     case 'owner':
       // An ordinary chat message is the owner's bubble; steer notes and other actions keep the SteerEvent look (VM-368).
+      // An answer to a chat request is a compact answer row, never its raw delivery text (VM-1150).
+      if (block.answer) return <ChatAnswerRow block={block} answer={block.answer} />;
       if (ownerBlockStyle(block) === 'bubble') return <OwnerBubble block={block} />;
       return (
         <div

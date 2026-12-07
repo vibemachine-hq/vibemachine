@@ -8,6 +8,7 @@ import { expect, quiet, test, type Page, type Route, type TestInfo, type WebSock
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
+import { chatRequestMessage } from '../packages/shared/src/schemas/chat-request.js';
 import { collectSystemInfo } from '../packages/node/src/system-info.js';
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
@@ -1610,6 +1611,93 @@ test('questions window (VM-996): several questions with options, a recommended o
   await expect(card).toHaveAttribute('data-state', 'answered');
   await expect(card.getByRole('list', { name: 'Answers' })).toContainText('smoke, Other: a11y');
   await check(page, w, info, 'vm996-questions-answered', { keepLayout: true });
+});
+
+test('chat request answer (VM-1150): the delivered answer is a compact row on a phone, its JSON one tap away', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'phone', 'the raw JSON bubble filled the phone screen; desktop renders the same row');
+  const flags = { multi: false, other: true, required: false };
+  const spec = {
+    title: 'Інбокс: 2 рішення',
+    questions: [
+      {
+        id: 'nightly_heavy',
+        question: 'Nightly heavy suite?',
+        options: ['Поки ні: додати разом з M15', 'Now'],
+        ...flags,
+      },
+      {
+        id: 'smoke_accounts',
+        question: 'Smoke test accounts?',
+        options: ['Чекліст ок: закрий VM-861, акаунти створю пізніше'],
+        ...flags,
+      },
+    ],
+  };
+  const answer = {
+    answers: {
+      nightly_heavy: { selected: ['Поки ні: додати разом з M15'] },
+      smoke_accounts: { selected: ['Чекліст ок: закрий VM-861, акаунти створю пізніше'] },
+    },
+  };
+  const { chat, request } = await mockedRequest(page, '01M96Z00000000000000001150', 'questions', spec);
+  Object.assign(request, {
+    state: 'answered',
+    answer,
+    summary: 'nightly_heavy: Поки ні · smoke_accounts: Чекліст ок',
+    resolved_by: 'owner',
+    delivered_to: chat.id,
+    resolved_at: new Date(Date.now() + 2 * 3600_000 + 60_000).toISOString(),
+  });
+  const text = chatRequestMessage({ id: request.id, kind: 'questions', spec }, answer);
+  // The delivered input, linked to its request by data (no delivery record: its own text is shown).
+  await page.route(`**/api/v1/activity?*`, (r) => {
+    const q = new URL(r.request().url()).searchParams;
+    if (q.get('run') !== chat.id || q.get('type') !== 'run.input') return r.fallback();
+    return r.fulfill({
+      json: {
+        items: [
+          {
+            id: '01M96Z0000000000000000115E',
+            ts: request.resolved_at,
+            type: 'run.input',
+            actor: 'owner',
+            project_id: chat.project_id,
+            run_id: chat.id,
+            summary: 'message from owner',
+            data: {
+              text,
+              input_id: '01M96Z0000000000000000115K',
+              chat_request_id: request.id,
+              chat_request_kind: 'questions',
+            },
+          },
+        ],
+        next_cursor: null,
+      },
+    });
+  });
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const row = page.locator(`[data-chat-answer="${request.id}"]`);
+    await row.scrollIntoViewIfNeeded();
+    await expect(row).toContainText('owner · answered');
+    await expect(row).toContainText('Nightly heavy suite? → Поки ні: додати разом з M15');
+    await expect(row).toContainText('Smoke test accounts? → Чекліст ок');
+    // No JSON and no raw bubble by default; the agent's text opens from the row.
+    await expect(page.getByText('"request_id"')).toBeHidden();
+    await expect(page.locator('[data-owner-message]').filter({ hasText: '[chat request' })).toHaveCount(0);
+    const box = await row.boundingBox();
+    expect(box!.height, 'the answer row stays compact on a phone').toBeLessThan(260);
+    await check(page, w, info, `vm1150-answer-row-${theme}`, { keepLayout: true });
+    await row.getByText('Message sent to the agent').click();
+    await expect(row.locator('pre')).toContainText('"request_id"');
+  }
 });
 
 test('form window (VM-996): typed fields, a node picker and a file upload, submitted at once', async ({

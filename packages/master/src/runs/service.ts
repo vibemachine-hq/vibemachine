@@ -446,6 +446,8 @@ export class RunService {
         message?: string;
         /** Attachments of the opening message (task 537). */
         attachments?: MessageAttachment[];
+        /** Extra data of the opening message's `run.input` event (the chat request it answers, VM-1150). */
+        meta?: JsonObject;
         /** A chat's provider/model/effort the owner chose (task 80); the model policy fills the rest. */
         profile?: { provider: Provider; model?: string | undefined; effort?: Effort | undefined };
       };
@@ -840,6 +842,7 @@ export class RunService {
           text: interactive.message ?? '',
           started: true,
           mode: run.mode,
+          ...interactive.meta,
           ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
         } as unknown as JsonObject,
       });
@@ -1132,6 +1135,8 @@ export class RunService {
     actor: string,
     attachments: MessageAttachment[] = [],
     stored?: PreparedAttachments,
+    /** Extra data of its `run.input` event: the chat request it answers (VM-1150). */
+    meta?: JsonObject,
   ): Promise<Run> {
     if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
       throw HttpError.conflict(
@@ -1244,6 +1249,7 @@ export class RunService {
         state: queued ? 'queued' : 'delivered',
         resumed: run.status === 'idle',
         mode: run.mode,
+        ...meta,
         ...(queued ? { queued: true } : {}),
         ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
@@ -1523,8 +1529,9 @@ export class RunService {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
+    opts: { meta?: JsonObject } = {},
   ): Promise<Run> {
-    const sent = await this.controllerSend(project, text, actor, attachments);
+    const sent = await this.controllerSend(project, text, actor, attachments, opts);
     if (sent.run) return sent.run;
     // Held for the limit with no session to show (task VM-645): the newest controller session, ended or not.
     const last = this.lastController(project);
@@ -1545,7 +1552,7 @@ export class RunService {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { item_id?: string | null } = {},
+    opts: { item_id?: string | null; meta?: JsonObject } = {},
   ): Promise<Run> {
     const limited =
       run.mode === 'controller' &&
@@ -1553,10 +1560,12 @@ export class RunService {
       !!this.opts.repos.controllerPending &&
       !!run.account_id &&
       accountLimit(this.opts.repos.accounts?.get(run.account_id), this.now()) !== null;
-    if (!limited) return this.input(run, text, actor, attachments);
+    if (!limited) return this.input(run, text, actor, attachments, undefined, opts.meta);
     const project = this.projectOf(run);
     // Only the project's current controller session: an older one is not where held messages go.
-    if (this.controllerOf(project)?.id !== run.id) return this.input(run, text, actor, attachments);
+    if (this.controllerOf(project)?.id !== run.id) {
+      return this.input(run, text, actor, attachments, undefined, opts.meta);
+    }
     const sent = await this.controllerSend(project, text, actor, attachments, opts);
     return sent.run ?? (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
   }
@@ -1572,14 +1581,15 @@ export class RunService {
    * account is limited — known before delivery, or no account can start a session — the message is persisted as
    * pending (`queued`) and goes in after the reset; an idle session on a limited account moves to another free account
    * of the provider (a fresh session) instead. Held messages go in first, together with this one, oldest first.
-   * `text: null` only delivers what is held. `item_id`: the inbox item the message is about (gets the notes).
+   * `text: null` only delivers what is held. `item_id`: the inbox item the message is about (gets the notes). `meta`:
+   * extra data of its `run.input` event when it goes in alone (the chat request it answers, VM-1150).
    */
   async controllerSend(
     project: Project,
     text: string | null,
     actor: string,
     attachments: MessageAttachment[] = [],
-    opts: { item_id?: string | null } = {},
+    opts: { item_id?: string | null; meta?: JsonObject } = {},
   ): Promise<ControllerDelivery> {
     // The owner writes: outcomes of the controller's approved calls go in first, as context (VM-1035).
     if (text !== null && actor === 'owner' && this.controllerNotes) {
@@ -1589,7 +1599,7 @@ export class RunService {
     const store = this.opts.repos.controllerPending;
     if (!store) {
       if (text === null) return { run: null, queued: null };
-      return { run: await this.controllerSayNow(project, text, actor, attachments), queued: null };
+      return { run: await this.controllerSayNow(project, text, actor, attachments, opts.meta), queued: null };
     }
     const at = new Date(this.now()).toISOString();
     const fresh: TurnMessage[] =
@@ -1620,7 +1630,13 @@ export class RunService {
     const message = pendingMessage(held, text === null ? null : { text, actor });
     let run: Run;
     try {
-      run = await this.controllerSayNow(project, message, held.length ? 'system' : actor, attachments);
+      run = await this.controllerSayNow(
+        project,
+        message,
+        held.length ? 'system' : actor,
+        attachments,
+        held.length ? undefined : opts.meta,
+      );
     } catch (err) {
       const refused = startLimit(err, this.opts.repos.accounts?.list() ?? [], project.id, this.now());
       if (!refused) throw err;
@@ -1828,6 +1844,7 @@ export class RunService {
     text: string,
     actor: string,
     attachments: MessageAttachment[] = [],
+    meta?: JsonObject,
   ): Promise<Run> {
     let current = this.controllerOf(project);
     // A refreshed session whose stop the node has not confirmed yet (it may even report `idle` first) takes no more
@@ -1864,7 +1881,7 @@ export class RunService {
       }
     }
     if (current?.status === 'running' || current?.status === 'idle') {
-      return this.input(current, text, actor, attachments);
+      return this.input(current, text, actor, attachments, undefined, meta);
     }
     if (current) {
       throw HttpError.conflict(`the controller session is ${current.status}; send the message once it runs`, {
@@ -1872,7 +1889,9 @@ export class RunService {
         run_id: current.id,
       });
     }
-    return this.start(project, {}, actor, { interactive: { mode: 'controller', message: text, attachments } });
+    return this.start(project, {}, actor, {
+      interactive: { mode: 'controller', message: text, attachments, ...(meta ? { meta } : {}) },
+    });
   }
 
   /**

@@ -26,6 +26,7 @@ import {
   FOLLOW_UP_RESULT_ITEM,
   followUpExpiredMessage,
   type ChatRequest,
+  type ChatRequestKind,
   type ChatRequestCreate,
   type ChatRequestFormInput,
   type ChatRequestFormSpec,
@@ -75,14 +76,33 @@ import type { ChatLogins } from './chat-logins.js';
 import { FOLLOW_UP_TRIGGER_TYPES, storedTypeOf, type ChatFollowUps } from './chat-follow-ups.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
+/** The request a delivered message is about (VM-1150): `data.chat_request_id` / `data.chat_request_kind` of its input. */
+export interface ChatRequestLink {
+  chat_request_id: string;
+  chat_request_kind: ChatRequestKind;
+}
+
+const linkOf = (req: Pick<ChatRequest, 'id' | 'kind'>): ChatRequestLink => ({
+  chat_request_id: req.id,
+  chat_request_kind: req.kind,
+});
+
 export interface ChatRequestDeps {
   repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'>;
   /**
    * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
-   * `attachments`: a form's uploads (VM-996), delivered like files the owner attached to a message.
+   * `attachments`: a form's uploads (VM-996), delivered like files the owner attached to a message. `link`: the
+   * request the message answers, stored on its `run.input` event so the chat shows an answer row (VM-1150).
    */
-  deliver: (run: Run, project: Project, text: string, actor: string, attachments?: MessageAttachment[]) => Promise<Run>;
+  deliver: (
+    run: Run,
+    project: Project,
+    text: string,
+    actor: string,
+    attachments?: MessageAttachment[],
+    link?: ChatRequestLink,
+  ) => Promise<Run>;
   events?: Pick<EventBus, 'publish'>;
   /** The secret widget (VM-995); without it `secret` requests are refused. */
   secrets?: Pick<ChatSecrets, 'checkSpec' | 'prepare'>;
@@ -316,7 +336,14 @@ export class ChatRequests {
       store = prepared.store;
     }
     // Delivered first: an answer the session never got must stay answerable.
-    const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor, attachments);
+    const to = await this.deps.deliver(
+      run,
+      this.project(run),
+      chatRequestMessage(req, value),
+      actor,
+      attachments,
+      linkOf(req),
+    );
     store?.();
     const done = this.deps.repos.chatRequests.resolve(req.id, {
       state: 'answered',
@@ -447,7 +474,14 @@ export class ChatRequests {
         } as JsonObject,
       });
       try {
-        const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+        const to = await this.deps.deliver(
+          run,
+          this.project(run),
+          chatRequestMessage(req, value),
+          actor,
+          undefined,
+          linkOf(req),
+        );
         return this.deps.repos.chatRequests.delivered(req.id, to.id) ?? done;
       } catch (err) {
         // Applied is applied: the request keeps the result (the session can read it with vibem chat requests).
@@ -548,7 +582,14 @@ export class ChatRequests {
     if (!done) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
     this.publish(done, run, actor, `answered: ${summary}`);
     try {
-      const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), actor);
+      const to = await this.deps.deliver(
+        run,
+        this.project(run),
+        chatRequestMessage(req, value),
+        actor,
+        undefined,
+        linkOf(req),
+      );
       return this.deps.repos.chatRequests.delivered(req.id, to.id) ?? done;
     } catch (err) {
       this.deps.log?.('login card answer not delivered', {
@@ -693,7 +734,14 @@ export class ChatRequests {
       });
       if (!done) return;
       this.publish(done, run, 'system', `finished: ${done.summary}`);
-      const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), 'system');
+      const to = await this.deps.deliver(
+        run,
+        this.project(run),
+        chatRequestMessage(req, value),
+        'system',
+        undefined,
+        linkOf(req),
+      );
       this.deps.repos.chatRequests.delivered(req.id, to.id);
     } catch (err) {
       this.deps.log?.('progress card not finished', {
@@ -781,7 +829,14 @@ export class ChatRequests {
       });
       if (!done) return;
       this.publish(done, run, 'system', `fired: ${value.note}`);
-      const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), 'system');
+      const to = await this.deps.deliver(
+        run,
+        this.project(run),
+        chatRequestMessage(req, value),
+        'system',
+        undefined,
+        linkOf(req),
+      );
       this.deps.repos.chatRequests.delivered(req.id, to.id);
     } catch (err) {
       this.deps.log?.('follow-up not fired', {
@@ -848,7 +903,7 @@ export class ChatRequests {
     let deliveredTo: string | null = null;
     if (byOwner) {
       const to = await this.deps
-        .deliver(run, this.project(run), chatRequestDismissedMessage(req, reason), actor)
+        .deliver(run, this.project(run), chatRequestDismissedMessage(req, reason), actor, undefined, linkOf(req))
         .catch(() => null);
       deliveredTo = to?.id ?? null;
     }
@@ -891,7 +946,7 @@ export class ChatRequests {
     // A follow-up that expired tells its session (VM-1002): it waited for something that did not happen.
     if (done.kind === 'follow_up' && state === 'expired') {
       void this.deps
-        .deliver(run, this.project(run), followUpExpiredMessage(done), 'system')
+        .deliver(run, this.project(run), followUpExpiredMessage(done), 'system', undefined, linkOf(done))
         .then((to) => this.deps.repos.chatRequests.delivered(done.id, to.id))
         .catch((err: unknown) =>
           this.deps.log?.('follow-up expiry not delivered', {

@@ -4,10 +4,18 @@
  * Live tabs, e.g. after a takeover).
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ActivityEvent, RunInputList, RunInputRecord } from '@vibem/shared';
+import {
+  CHAT_REQUEST_KINDS,
+  parseChatRequestMessage,
+  type ActivityEvent,
+  type ChatRequest,
+  type ChatRequestKind,
+  type RunInputList,
+  type RunInputRecord,
+} from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
-import { attachmentsOf, type Block } from './model.js';
+import { attachmentsOf, type Block, type OwnerAnswer } from './model.js';
 
 export const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
 
@@ -30,19 +38,57 @@ export function ownerBlocks(
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
     const r = id ? byId.get(id) : undefined;
     if (r?.state === 'queued') continue;
+    const text = r ? r.text : typeof e.data.text === 'string' ? e.data.text : '';
+    const answer = answerOf(text, e.data);
     out.push({
       type: 'owner' as const,
       key: `input-${e.id}`,
       seq: 0,
       at: r?.state === 'delivered' && r.delivered_at ? r.delivered_at : e.ts,
       action: 'message',
-      text: r ? r.text : typeof e.data.text === 'string' ? e.data.text : '',
+      text,
       by: e.actor,
+      ...(answer ? { answer } : {}),
       ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
     });
   }
   return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/**
+ * The chat request a message answers (VM-1150): `data.chat_request_id` / `chat_request_kind` of its input, else (older
+ * messages) the `[chat request <id> answered] …` prefix of its text; null for an ordinary message. The text gives what
+ * happened and the answer; a linked message whose text does not read back stays an ordinary one.
+ */
+export function answerOf(text: string, data: Readonly<Record<string, unknown>>): OwnerAnswer | null {
+  const parsed = parseChatRequestMessage(text);
+  if (!parsed) return null;
+  const id = typeof data.chat_request_id === 'string' ? data.chat_request_id : parsed.request_id;
+  const linkedKind =
+    typeof data.chat_request_kind === 'string' &&
+    (CHAT_REQUEST_KINDS as readonly string[]).includes(data.chat_request_kind)
+      ? (data.chat_request_kind as ChatRequestKind)
+      : null;
+  return {
+    requestId: id,
+    kind: linkedKind ?? parsed.kind,
+    verb: parsed.verb,
+    title: parsed.title,
+    summary: parsed.summary,
+    answer: parsed.answer,
+  };
+}
+
+/** Owner blocks that answer one of `requests` get it (its spec labels the answer's items, VM-1150). */
+export function linkAnswers(blocks: readonly Block[], requests: readonly ChatRequest[]): Block[] {
+  if (requests.length === 0) return [...blocks];
+  const byId = new Map(requests.map((r) => [r.id, r]));
+  return blocks.map((b) => {
+    if (b.type !== 'owner' || !b.answer) return b;
+    const request = byId.get(b.answer.requestId);
+    return request ? { ...b, answer: { ...b.answer, request, kind: b.answer.kind ?? request.kind } } : b;
+  });
 }
 
 export const deliveryKey = (runId: string) => ['runs', runId, 'delivery'] as const;

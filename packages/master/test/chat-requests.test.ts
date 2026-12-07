@@ -12,7 +12,7 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { HttpError } from '../src/errors.js';
 import { FakeGitProvider } from '../src/git/index.js';
-import { ChatRequests } from '../src/runs/chat-requests.js';
+import { ChatRequests, type ChatRequestLink } from '../src/runs/chat-requests.js';
 import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
@@ -150,7 +150,7 @@ describe('chat requests: routes and access (task VM-994)', () => {
 });
 
 describe('chat requests: answers and their delivery (task VM-994)', () => {
-  let delivered: { run: string; text: string; actor: string }[];
+  let delivered: { run: string; text: string; actor: string; link?: ChatRequestLink | undefined }[];
   let clock: number;
   let failNext: boolean;
   let svc: ChatRequests;
@@ -161,9 +161,9 @@ describe('chat requests: answers and their delivery (task VM-994)', () => {
     svc = new ChatRequests({
       repos: mdb.repos,
       now: () => clock,
-      deliver: async (run, _project, text, actor) => {
+      deliver: async (run, _project, text, actor, _attachments, link) => {
         if (failNext) throw new HttpError(503, 'unavailable', 'node unreachable');
-        delivered.push({ run: run.id, text, actor });
+        delivered.push({ run: run.id, text, actor, link });
         return run;
       },
     });
@@ -188,6 +188,8 @@ describe('chat requests: answers and their delivery (task VM-994)', () => {
     expect(delivered).toHaveLength(1);
     expect(delivered[0]!.text.split('\n')[0]).toBe(`[chat request ${req.id} answered] Which region? → eu-west`);
     expect(delivered[0]!.text).toContain('"answer": {\n    "text": "eu-west"\n  }');
+    // The input is linked to its request by data, so the chat shows an answer row (VM-1150).
+    expect(delivered[0]!.link).toEqual({ chat_request_id: req.id, chat_request_kind: 'text' });
     await expect(svc.answer(req.id, { text: 'again' }, 'owner')).rejects.toMatchObject({ statusCode: 409 });
   });
 

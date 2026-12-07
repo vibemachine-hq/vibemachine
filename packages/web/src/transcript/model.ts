@@ -4,7 +4,7 @@
  * images, so the optional raw provider lines (`format=raw`) are reduced to `RawFacts` — tool call ids per seq,
  * tool results by id (text, error flag, images), Codex todo lists — and joined in by seq. Pure functions only.
  */
-import type { AgentUsage, ChatRequest } from '@vibem/shared';
+import type { AgentUsage, ChatRequest, ChatRequestKind, ChatRequestMessageVerb } from '@vibem/shared';
 import { diffsOfTool, type DiffFile } from './diff.js';
 
 /** One stored transcript entry in the normalised format. */
@@ -136,6 +136,8 @@ export type Block =
       attachments?: OwnerAttachment[];
       /** A message the session never got (task VM-173): why (`cancelled`, `session ended`). */
       dropped?: string;
+      /** The message delivers the answer to a chat request (VM-1150): shown as an answer row, not the raw text. */
+      answer?: OwnerAnswer;
     }
   | {
       type: 'session';
@@ -180,6 +182,21 @@ export type Block =
   | { type: 'wakeup'; key: string; seq: number; at: string; delaySeconds: number | null; reason: string }
   /** A request the session sent into its chat (task VM-994): an inline window the owner answers. */
   | { type: 'chat_request'; key: string; seq: number; at: string; request: ChatRequest };
+
+/**
+ * A chat request's answer as the session got it (VM-1150): the request (by the input's data, else the message's
+ * `[chat request <id> …]` prefix), what happened, and the answer read back from the message; `request` once linked to the
+ * stored request (its spec labels the items).
+ */
+export interface OwnerAnswer {
+  requestId: string;
+  kind: ChatRequestKind | null;
+  verb: ChatRequestMessageVerb;
+  title: string;
+  summary: string;
+  answer: unknown;
+  request?: ChatRequest;
+}
 
 export type BlockType = Block['type'];
 

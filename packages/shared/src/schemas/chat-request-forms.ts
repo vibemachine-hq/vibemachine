@@ -418,8 +418,20 @@ export function checkFormInput(
 
 /** `Host: web-1 · Port: 22 · Key file: id.pub (attached)`, labels from the spec when there is one. */
 export function formSummary(answer: ChatRequestFormAnswer, spec?: ChatRequestFormSpec): string {
+  return (
+    formAnswerLines(answer, spec)
+      .map((l) => `${l.label}: ${l.value}`)
+      .join(' · ') || 'no values'
+  );
+}
+
+/** A form's values one per field, labelled from the spec (ids without it); files by name (VM-1150). */
+export function formAnswerLines(
+  answer: ChatRequestFormAnswer,
+  spec?: ChatRequestFormSpec,
+): { label: string; value: string }[] {
   const label = new Map(spec?.fields.map((f) => [f.id, f.label]) ?? []);
-  const parts = Object.entries(answer.values).map(([id, v]) => {
+  return Object.entries(answer.values).map(([id, v]) => {
     const shown =
       typeof v === 'object' && !Array.isArray(v)
         ? `${v.name} (attached)`
@@ -430,7 +442,6 @@ export function formSummary(answer: ChatRequestFormAnswer, spec?: ChatRequestFor
               ? 'yes'
               : 'no'
             : String(v);
-    return `${label.get(id) ?? id}: ${shown}`;
+    return { label: label.get(id) ?? id, value: shown };
   });
-  return parts.join(' · ') || 'no values';
 }

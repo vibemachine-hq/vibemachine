@@ -100,6 +100,20 @@ describe('chat requests reach the session (VM-994)', () => {
         30_000,
         'the resumed turn with the answer',
       );
+      // Both inputs say which request they answer (VM-1150), delivered live and when waking the session.
+      const inputs = await w.api<{ items: { type: string; data: Record<string, unknown> }[] }>(
+        'GET',
+        `/activity?run=${id}&type=run.input&limit=50`,
+      );
+      const linked = inputs.body.items
+        .filter((e) => e.type === 'run.input' && e.data.chat_request_id)
+        .map((e) => [e.data.chat_request_id, e.data.chat_request_kind]);
+      expect(linked.sort()).toEqual(
+        [
+          [made.body.id, 'text'],
+          [second.body.id, 'text'],
+        ].sort(),
+      );
       await w.api<Run>('POST', `/runs/${id}/stop`, {});
       await w.waitEnded(id);
     },

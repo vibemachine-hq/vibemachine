@@ -11,6 +11,7 @@ import {
   ChatRequestFormSpec,
   ChatRequestQuestionsAnswer,
   ChatRequestQuestionsSpec,
+  formAnswerLines,
   formSummary,
   questionsSummary,
 } from './chat-request-forms.js';
@@ -432,4 +433,122 @@ export function chatRequestDismissedMessage(req: Pick<ChatRequest, 'id' | 'kind'
 function oneLine(s: string, max: number): string {
   const t = s.replace(/\s+/g, ' ').trim();
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+}
+
+/** What a chat-request delivery message says happened (the `[chat request <id> <verb>]` / `[follow-up …]` prefix). */
+export const CHAT_REQUEST_MESSAGE_VERBS = [
+  'answered',
+  'finished',
+  'dismissed',
+  'fired',
+  'cannot happen',
+  'expired',
+] as const;
+export type ChatRequestMessageVerb = (typeof CHAT_REQUEST_MESSAGE_VERBS)[number];
+
+/** A delivery message read back (VM-1150): the chat shows it as an answer row instead of the raw text. */
+export interface ParsedChatRequestMessage {
+  request_id: string;
+  /** From the JSON block; `follow_up` for a follow-up's message; null when the text does not tell. */
+  kind: ChatRequestKind | null;
+  verb: ChatRequestMessageVerb;
+  /** The request's title as the message names it. */
+  title: string;
+  /** The one-line answer (after `→`), or what happened (dismissed, expired). */
+  summary: string;
+  /** The answer from the JSON block, or null (follow-ups, dismissals, a block that does not parse). */
+  answer: unknown;
+  /** Text before the prefix line (e.g. notes the master put in front), trimmed; empty when none. */
+  before: string;
+}
+
+const MESSAGE_HEAD = new RegExp(
+  `^\\[(chat request|follow-up) ([0-9A-Za-z_-]{1,64}) (${CHAT_REQUEST_MESSAGE_VERBS.join('|')})\\] (.*)$`,
+  'm',
+);
+
+/**
+ * Reads a message built by {@link chatRequestMessage}, {@link followUpMessage}, {@link followUpExpiredMessage} or
+ * {@link chatRequestDismissedMessage} back (VM-1150); null for any other text.
+ */
+export function parseChatRequestMessage(text: string): ParsedChatRequestMessage | null {
+  const m = MESSAGE_HEAD.exec(text);
+  if (!m) return null;
+  const [, what, id, verb, rest] = m as unknown as [string, string, string, ChatRequestMessageVerb, string];
+  const arrow = rest.indexOf(' → ');
+  const dash = rest.indexOf(' — ');
+  const cut = verb === 'dismissed' || verb === 'expired' ? dash : arrow;
+  const title = cut >= 0 ? rest.slice(0, cut) : rest;
+  const summary = cut >= 0 ? rest.slice(cut + 3) : '';
+  let kind: ChatRequestKind | null = what === 'follow-up' ? 'follow_up' : null;
+  let answer: unknown = null;
+  const json = /```json\n([\s\S]*?)\n```/.exec(text.slice(m.index + m[0].length));
+  if (json) {
+    try {
+      const body = JSON.parse(json[1]!) as { kind?: unknown; answer?: unknown };
+      if (typeof body.kind === 'string' && (CHAT_REQUEST_KINDS as readonly string[]).includes(body.kind)) {
+        kind = body.kind as ChatRequestKind;
+      }
+      answer = body.answer ?? null;
+    } catch {
+      // Not ours after all: the summary line still says what happened.
+    }
+  }
+  return { request_id: id, kind, verb, title, summary, answer, before: text.slice(0, m.index).trim() };
+}
+
+/** One readable line of an answer: a label (question, field, item; empty for a single-line answer) and its value. */
+export interface ChatRequestAnswerLine {
+  label: string;
+  value: string;
+}
+
+const isObj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * An answer as readable lines for the chat (VM-1150): per question its picks, per form field its value, per plan item
+ * approved or declined; other kinds (and anything that does not have the expected shape) one line with the summary.
+ * `spec` (the stored request's) gives the questions', fields' and items' labels; without it their ids are used.
+ */
+export function chatRequestAnswerLines(
+  kind: ChatRequestKind | null,
+  answer: unknown,
+  spec?: unknown,
+  fallback = '',
+): ChatRequestAnswerLine[] {
+  const single = (value: string): ChatRequestAnswerLine[] => (value ? [{ label: '', value }] : []);
+  if (!kind || !isObj(answer)) return single(fallback);
+  try {
+    if (kind === 'questions' && isObj(answer.answers)) {
+      const a = answer as ChatRequestQuestionsAnswer;
+      const s = isObj(spec) && Array.isArray(spec.questions) ? (spec as ChatRequestQuestionsSpec) : undefined;
+      const ids = s ? s.questions.map((q) => q.id) : Object.keys(a.answers);
+      const label = new Map(s?.questions.map((q) => [q.id, q.question]) ?? []);
+      return ids.map((id) => {
+        const got = a.answers[id];
+        const picks = got ? [...(got.selected ?? []), ...(got.other !== undefined ? [`Other: ${got.other}`] : [])] : [];
+        return { label: label.get(id) ?? id, value: picks.length ? picks.join(', ') : 'unanswered' };
+      });
+    }
+    if (kind === 'form' && isObj(answer.values)) {
+      const s = isObj(spec) && Array.isArray(spec.fields) ? (spec as ChatRequestFormSpec) : undefined;
+      return formAnswerLines(answer as ChatRequestFormAnswer, s);
+    }
+    if (kind === 'plan' && Array.isArray(answer.approved) && Array.isArray(answer.declined)) {
+      const a = answer as ChatRequestPlanAnswer;
+      const s = isObj(spec) && Array.isArray(spec.items) ? (spec as ChatRequestPlanSpec) : undefined;
+      const title = new Map(s?.items.map((i) => [i.id, i.title]) ?? []);
+      return [
+        ...a.approved.map((i) => ({
+          label: i.title || title.get(i.id) || i.id,
+          value: i.edited.length ? 'approved (edited)' : 'approved',
+        })),
+        ...a.declined.map((id) => ({ label: title.get(id) ?? id, value: 'declined' })),
+      ];
+    }
+    const rules = CHAT_REQUEST_KIND_RULES[kind];
+    return single(oneLine(rules.summary(answer, spec), 300) || fallback);
+  } catch {
+    return single(fallback);
+  }
 }
