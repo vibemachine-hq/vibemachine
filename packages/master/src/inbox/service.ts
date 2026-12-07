@@ -644,6 +644,21 @@ export class InboxService {
     if (item.status !== 'resolved') this.atomic(() => this.resolveSilently(item, actor, 'confirmed call done'));
   }
 
+  /**
+   * The outcome of a confirmation the master executed on approval (task VM-1035): the card's context gets the Result
+   * section, the thread a line, and `inbox.updated` tells the UI. Nobody is notified or woken.
+   */
+  confirmationOutcome(item: InboxItem, context: string, note: string): InboxItem {
+    return this.atomic(() => {
+      const msg = { by: 'system', text: note.slice(0, TEXT_MAX), at: this.iso() };
+      const updated =
+        this.repos.inbox.update(item.id, { context: context.slice(0, TEXT_MAX), thread: [...item.thread, msg] }) ??
+        item;
+      this.publish('inbox.updated', updated, 'system', `${item.title}: ${note.slice(0, 200)}`);
+      return updated;
+    });
+  }
+
   /** `via` names the channel of an owner answer from outside the UI (`ntfy`, `telegram`; task 464) in the activity. */
   answer(item: InboxItem, input: InboxAnswerRequest, who: TaskActor, via?: string): InboxItem {
     if (item.status !== 'open' && item.status !== 'expired') {

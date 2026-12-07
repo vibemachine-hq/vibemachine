@@ -117,9 +117,10 @@ describe("permissions 'ask'", () => {
     const done = await call('POST', `/projects/${project.id}/memory`, run.token, body, card.id);
     expect(done.status, JSON.stringify(done.body)).toBe(201);
     expect(mdb.repos.memory.list(project.id)).toHaveLength(1);
-    // One use.
+    // One use (VM-1035: executed on approval): a repeat answers the stored result, nothing is written again.
     const again = await call('POST', `/projects/${project.id}/memory`, run.token, body, card.id);
-    expect(again.body.error?.code).toBe('confirmation_invalid');
+    expect(again.status).toBe(201);
+    expect(mdb.repos.memory.list(project.id)).toHaveLength(1);
   });
 
   it('reject refuses the call', async () => {

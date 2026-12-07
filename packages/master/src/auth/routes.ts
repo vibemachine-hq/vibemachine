@@ -105,6 +105,15 @@ export async function registerAuth(
       reply.header('access-control-allow-origin', '*');
       return;
     }
+    // The master's own replay of a call the owner approved (task VM-1035): a one-time nonce only the master issued, in
+    // memory; it acts as the original caller. Anything else carrying the header is anonymous.
+    const replay = request.headers['x-vibem-replay'];
+    if (replay !== undefined) {
+      const principal = request.server.confirmations?.takeReplay(replay);
+      request.principal = principal ?? null;
+      request.invalidToken = !principal;
+      return;
+    }
     // A bearer token wins and is never widened: a run/controller token from a trusted network stays scoped, and an
     // invalid token leaves the request anonymous. Then an explicit session (so logout/expiry are visible), then the
     // trusted-network check on the client IP (`request.ip` honours X-Forwarded-For only from trusted proxies).

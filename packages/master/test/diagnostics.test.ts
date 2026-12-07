@@ -232,8 +232,10 @@ describe('diagnose with controller (task VM-30)', () => {
     expect(applied.body.doctor).toMatchObject({ trigger: 'fix' });
     expect(applied.body.doctor!.checks.find((c) => c.id === 'node.runtime')).toMatchObject({ status: 'ok' });
     expect(runtimeCheck((await api<DoctorState>('GET', '/doctor')).body)).toMatchObject({ status: 'ok' });
-    // One use of the approval.
-    expect((await api('POST', '/diagnostics/fix', plan, ctl, itemId)).body.error?.code).toBe('confirmation_invalid');
+    // One use of the approval (VM-1035: executed on approval): a repeat answers the stored result, nothing runs again.
+    const runs = ran.length;
+    expect((await api('POST', '/diagnostics/fix', plan, ctl, itemId)).status).toBe(200);
+    expect(ran).toHaveLength(runs);
 
     // Every command is audited, in a diagnostic probe session that is closed again.
     const audit = mdb.repos.events.list({ type: 'probe.exec', limit: 20 }).map((e) => e.summary);

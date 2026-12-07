@@ -11,29 +11,77 @@
  * `ask` permissions (task VM-899) use the same card and the same repeat: a capability set to `ask` for the caller's role
  * (a run or a controller) makes the call answer `409 confirmation_required` with an approval item that names the role,
  * the capability and the deciding layer; the approved repeat runs once.
+ *
+ * Executed on approval (task VM-1035): the item stores the exact pending request (method, URL, params, query, body,
+ * the caller). When the owner approves, the master itself replays it as the caller with the confirmation attached —
+ * once (a state transition pending → running decides), only within {@link CONFIRMATION_TTL_MS} of the call and only
+ * while the stored request still matches its fingerprint. The result (HTTP status and body; exit code and output tail
+ * of a job it started) goes on the card. Nobody is woken: a caller still blocked in `GET /confirmations/:id?wait=`
+ * (the CLI's wait) gets it as that call's answer, otherwise the controller sees it as context with the owner's next
+ * message ({@link ConfirmationService.takeNotes}). A repeat with `X-Vibem-Confirm` answers the stored result instead
+ * of running the call again.
  */
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import {
   capability as capabilityOf,
+  CONFIRMATION_FINAL,
+  CONFIRMATION_TTL_MS,
   isDestructive,
+  isNegativeOption,
   ROLE_LABELS,
+  type ApiToken,
+  type Confirmation,
+  type ConfirmationRequest,
+  type ConfirmationResult,
+  type InboxItem,
+  type Job,
   type PermissionEntry,
   type RouteDef,
 } from '@vibem/shared';
-import type { Grant } from '../auth/tokens.js';
-import type { Repositories } from '../db/index.js';
+import type { Principal } from '../auth/routes.js';
+import { TERMINAL_RUN_STATUSES, type Grant } from '../auth/tokens.js';
+import type { ConfirmationRow, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { CONFIRM_GATE, type InboxService } from '../inbox/service.js';
 
-/** How long an approval can be used after the owner answered it. */
+/** How long an approval of a call from before VM-1035 (no stored request) can be used after the owner answered it. */
 export const CONFIRM_TTL_MS = 24 * 60 * 60 * 1000;
 const SHOWN_JSON_MAX = 2000;
+/** Largest response body kept for a repeat of the executed call (larger ones are cut to a note). */
+const RESULT_BODY_MAX = 256 * 1024;
+/** Output tail of a job the call started, on the card and in the result. */
+const TAIL_LINES = 30;
+const TAIL_CHARS = 3000;
+/** Header of the master's own replay of an approved call (one-time nonce, never accepted from outside). */
+export const REPLAY_HEADER = 'x-vibem-replay';
+const REPLAY_TTL_MS = 60_000;
+const RESULT_MARK = '\n\n---\n**Result**';
+const FINAL_JOB = new Set(['succeeded', 'failed', 'cancelled']);
 
-type Repos = Pick<Repositories, 'confirmations' | 'inbox' | 'projects'>;
+type Repos = Pick<Repositories, 'confirmations' | 'inbox' | 'projects'> &
+  Partial<Pick<Repositories, 'runs' | 'apiTokens' | 'jobs'>>;
+
+/** The master's replay of a stored request as `principal` (`app.inject` with {@link REPLAY_HEADER}). */
+export type ConfirmationExecutor = (
+  request: ConfirmationRequest,
+  replay: { nonce: string; confirm: string },
+) => Promise<{ status: number; body: unknown }>;
 
 export interface ConfirmationCheck {
-  /** Marks the confirmation used and resolves its item; call after the confirmed call succeeded. */
-  commit(): void;
+  /** Marks the confirmation used and resolves its item; call after the confirmed call succeeded (with its answer). */
+  commit(answer?: { status: number; body: unknown }): void;
+  /**
+   * The call was executed (or is being executed) by the master on approval (VM-1035): answer its stored result
+   * instead of running the handler again.
+   */
+  stored?: () => Promise<{ status: number; body: unknown }>;
+}
+
+/** The request facts `check` stores for the execution on approval. */
+export interface CallFacts {
+  method: string;
+  url: string;
+  tokenId: string | null;
 }
 
 /** JSON with sorted object keys (equal requests fingerprint equally regardless of key order). */
@@ -68,12 +116,26 @@ function shown(value: unknown): string {
 
 export class ConfirmationService {
   private readonly now: () => number;
+  private readonly ttlMs: number;
+  /** Executions in flight, by item id (a repeat waits for it). */
+  private readonly inflight = new Map<string, Promise<ConfirmationRow | undefined>>();
+  /** One-time replay nonces → the caller's principal. */
+  private readonly replays = new Map<string, { principal: Principal; until: number }>();
+  /** Grants of the master's replays: only they may use a stored request's approval. */
+  private readonly replayGrants = new WeakSet<Grant>();
+  /** Waiters of `GET /confirmations/:id?wait=`, by item id. */
+  private readonly waiters = new Map<string, Set<() => void>>();
+  /** Set late by the app (it needs the Fastify instance): replays a stored request. */
+  executor: ConfirmationExecutor | null = null;
 
   constructor(
     private readonly opts: {
       repos: Repos;
-      inbox: Pick<InboxService, 'raiseConfirmation' | 'closeConfirmation'>;
+      inbox: Pick<InboxService, 'raiseConfirmation' | 'closeConfirmation'> &
+        Partial<Pick<InboxService, 'confirmationOutcome'>>;
       now?: () => number;
+      /** How long a pending request waits for the approval (default {@link CONFIRMATION_TTL_MS}). */
+      ttlMs?: number;
       /**
        * Extra lines for an operation's confirmation item (task VM-461: a SQL write's dry run and row count); null or
        * undefined adds nothing.
@@ -85,6 +147,7 @@ export class ConfirmationService {
     },
   ) {
     this.now = opts.now ?? Date.now;
+    this.ttlMs = opts.ttlMs ?? CONFIRMATION_TTL_MS;
   }
 
   /**
@@ -102,6 +165,8 @@ export class ConfirmationService {
       ask?: PermissionEntry | undefined;
       /** Skip the destructive-call rule (`controllers.allow_approvals`); an `ask` still confirms. */
       skipDestructive?: boolean;
+      /** The request itself (VM-1035): stored so the approval executes it. */
+      facts?: CallFacts | undefined;
     } = {},
   ): ConfirmationCheck | undefined {
     const subject = subjectOf(grant);
@@ -110,8 +175,18 @@ export class ConfirmationService {
     if (!destructive && !opts.ask) return undefined;
     const fingerprint = confirmFingerprint(route.operationId, raw);
     const id = (Array.isArray(header) ? header[0] : header)?.trim();
-    if (!id) throw this.required(route, raw, subject.actor, fingerprint, subject.project ?? targetProject, opts.ask);
-    return this.validate(id, subject.actor, route, fingerprint);
+    if (!id) {
+      throw this.required(
+        route,
+        raw,
+        subject.actor,
+        fingerprint,
+        subject.project ?? targetProject,
+        opts.ask,
+        opts.facts,
+      );
+    }
+    return this.validate(id, subject.actor, route, fingerprint, grant);
   }
 
   /**
@@ -129,7 +204,7 @@ export class ConfirmationService {
     const id = (Array.isArray(header) ? header[0] : header)?.trim();
     if (!subject || !id) return undefined;
     try {
-      return this.validate(id, subject.actor, route, confirmFingerprint(route.operationId, raw));
+      return this.validate(id, subject.actor, route, confirmFingerprint(route.operationId, raw), grant);
     } catch {
       return undefined;
     }
@@ -142,14 +217,21 @@ export class ConfirmationService {
     raw: { params: unknown; query: unknown; body: unknown },
     entry: PermissionEntry,
     targetProject: string | null,
+    facts?: CallFacts,
   ): HttpError | undefined {
     const subject = subjectOf(grant);
     if (!subject) return undefined;
     const fingerprint = confirmFingerprint(route.operationId, raw);
-    return this.required(route, raw, subject.actor, fingerprint, subject.project ?? targetProject, entry);
+    return this.required(route, raw, subject.actor, fingerprint, subject.project ?? targetProject, entry, facts);
   }
 
-  private validate(id: string, actor: string, route: RouteDef, fingerprint: string): ConfirmationCheck {
+  private validate(
+    id: string,
+    actor: string,
+    route: RouteDef,
+    fingerprint: string,
+    grant: Grant | null | undefined,
+  ): ConfirmationCheck {
     const repos = this.opts.repos;
     const row = repos.confirmations.get(id);
     const item = row ? repos.inbox.get(id) : undefined;
@@ -163,6 +245,18 @@ export class ConfirmationService {
         `confirmation ${id} was given for another call (${row.operation_id}); repeat exactly the confirmed call or ask again without X-Vibem-Confirm`,
         { inbox_item_id: id, operation: row.operation_id },
       );
+    }
+    const replay = !!grant && this.replayGrants.has(grant);
+    // A failed execution leaves the approval usable: the caller may repeat the call (e.g. after the runs ended).
+    const retry = !!row.request && !replay && row.state === 'failed';
+    if (row.request && !replay && !retry && item.answer?.option === 'approve' && item.answer.by === 'owner') {
+      // Executed by the master on approval (VM-1035): a repeat answers the stored result, it never runs twice.
+      return { commit: () => {}, stored: async () => storedAnswer(id, await this.settle(id)) };
+    }
+    if (row.request && replay && row.state !== 'running') {
+      throw new HttpError(409, 'confirmation_invalid', `confirmation ${id} is not being executed`, {
+        inbox_item_id: id,
+      });
     }
     if (row.consumed_at) {
       throw new HttpError(409, 'confirmation_invalid', `confirmation ${id} was already used; ask again`, {
@@ -186,14 +280,24 @@ export class ConfirmationService {
         ...(answer.text ? { answer: answer.text } : {}),
       });
     }
-    if (this.now() - Date.parse(answer.at) > CONFIRM_TTL_MS) {
+    if ((!row.request || retry) && this.now() - Date.parse(answer.at) > CONFIRM_TTL_MS) {
       throw new HttpError(409, 'confirmation_invalid', `the approval in inbox item ${id} expired; ask again`, {
         inbox_item_id: id,
       });
     }
     return {
-      commit: () => {
+      commit: (done) => {
         if (!repos.confirmations.consume(id)) return;
+        if (retry && done) {
+          const updated = repos.confirmations.update(id, {
+            state: 'done',
+            result: { status: done.status, body: capBody(done.body) },
+            reason: null,
+            finished_at: this.iso(),
+          });
+          if (updated) this.cardResult(updated);
+          this.wake(id);
+        }
         const current = repos.inbox.get(id);
         if (current) this.opts.inbox.closeConfirmation(current, actor);
       },
@@ -208,20 +312,43 @@ export class ConfirmationService {
     fingerprint: string,
     projectId: string | null,
     ask?: PermissionEntry,
+    facts?: CallFacts,
   ): HttpError {
     const repos = this.opts.repos;
-    // The same call asked again while its item is open (or approved and unused): the same item, no duplicate.
+    // The same call asked again while its item is open (or approved and unused): the same item, no duplicate. One
+    // whose request expired is closed with a note and a new one raised.
     const reuse = repos.confirmations
       .findOpen(actor, fingerprint)
+      .filter((r) => !r.request || r.state === 'pending' || r.state === 'running')
+      .filter((r) => r.state === 'running' || !r.request || !this.expire(r))
       .map((r) => repos.inbox.get(r.inbox_item_id))
       .find((i) => i && (i.status === 'open' || (i.status === 'answered' && i.answer?.option === 'approve')));
+    const expiresAt = new Date(this.now() + this.ttlMs).toISOString();
+    const request: ConfirmationRequest | null = facts
+      ? {
+          method: facts.method,
+          url: facts.url,
+          params: raw.params ?? null,
+          query: raw.query ?? null,
+          body: raw.body ?? null,
+          token_id: facts.tokenId,
+          expires_at: expiresAt,
+        }
+      : null;
     const item =
       reuse ??
       this.opts.inbox.raiseConfirmation(
         {
           projectId: projectId && repos.projects.get(projectId) ? projectId : null,
           title: `${ask ? 'Allow once' : 'Confirm'}: ${route.summary.split(/[.;(]/)[0]!.trim()}${this.subject(raw)}`,
-          context: this.context(route, raw, actor, projectId ? repos.projects.get(projectId)?.name : undefined, ask),
+          context: this.context(
+            route,
+            raw,
+            actor,
+            projectId ? repos.projects.get(projectId)?.name : undefined,
+            ask,
+            request ? { request, hash: fingerprint.slice(0, 12), expiresAt } : undefined,
+          ),
           actor,
         },
         (created) =>
@@ -230,22 +357,26 @@ export class ConfirmationService {
             actor,
             operation_id: route.operationId,
             fingerprint,
+            request,
           }),
       );
     const approved = item.status === 'answered';
-    return new HttpError(
-      409,
-      'confirmation_required',
-      approved
+    const executes = !!repos.confirmations.get(item.id)?.request;
+    const message = executes
+      ? approved
+        ? `the owner already approved this call: the master executes it (inbox item ${item.id}); its result: GET /confirmations/${item.id} (vibem inbox show ${item.id})`
+        : `this call needs the owner's confirmation: inbox item ${item.id} asks for it. When the owner approves, the master executes exactly this call once as you — do not repeat it. Tell the owner what and why; the CLI waits for the answer and prints the result (--approval-wait), else read it later with vibem inbox show ${item.id} (GET /confirmations/${item.id}); you also see it with the owner's next message`
+      : approved
         ? `the owner already approved this call: repeat it with confirm ${item.id}`
-        : `this call needs the owner's confirmation: inbox item ${item.id} asks for it — tell the owner, wait for the approval, then repeat exactly this call with confirm ${item.id} (MCP argument \`confirm\`, CLI --confirm, header X-Vibem-Confirm)`,
-      {
-        inbox_item_id: item.id,
-        operation: route.operationId,
-        status: item.status,
-        ...(ask ? { reason: 'permission_ask', capability: ask.capability, role: ask.role } : {}),
-      },
-    );
+        : `this call needs the owner's confirmation: inbox item ${item.id} asks for it — tell the owner, wait for the approval, then repeat exactly this call with confirm ${item.id} (MCP argument \`confirm\`, CLI --confirm, header X-Vibem-Confirm)`;
+    return new HttpError(409, 'confirmation_required', message, {
+      inbox_item_id: item.id,
+      operation: route.operationId,
+      status: item.status,
+      actor,
+      ...(executes ? { executes_on_approval: true } : {}),
+      ...(ask ? { reason: 'permission_ask', capability: ask.capability, role: ask.role } : {}),
+    });
   }
 
   /** Path params (`shop / lib`), else the body's `name` (`probe` of a new MCP server). */
@@ -262,6 +393,7 @@ export class ConfirmationService {
     actor: string,
     projectName: string | undefined,
     ask?: PermissionEntry,
+    stored?: { request: ConfirmationRequest; hash: string; expiresAt: string },
   ): string {
     const who = actor.startsWith('run:')
       ? `${ask ? `A run (${ROLE_LABELS[ask.role]})` : 'A run'} of ${projectName ?? 'the project'}`
@@ -273,6 +405,15 @@ export class ConfirmationService {
       '',
       `- Call: \`${route.method} ${route.path}\` (\`${route.operationId}\`)`,
     ];
+    const command = commandLine(route, raw);
+    if (command) lines.push(`- Command: \`${command.command.replace(/`/g, "'")}\``, `- Runs as: ${command.target}`);
+    if (stored) {
+      lines.push(
+        `- Request: \`${stored.request.method} ${stored.request.url.slice(0, 300)}\``,
+        `- Request hash: \`${stored.hash}\``,
+        `- Expires: ${stored.expiresAt} (not executed after that)`,
+      );
+    }
     if (ask) {
       const label = capabilityOf(ask.capability)?.label ?? ask.capability;
       lines.push(
@@ -285,12 +426,398 @@ export class ConfirmationService {
     if (!isEmpty(raw.body)) lines.push('', '```json', shown(raw.body), '```');
     const preview = this.opts.preview?.(route.operationId, raw);
     if (preview) lines.push('', preview);
+    const caller = actor.startsWith('run:') ? 'the run' : 'the controller';
     lines.push(
       '',
-      `**Approve** lets ${actor.startsWith('run:') ? 'the run' : 'the controller'} make exactly this call once (within ${CONFIRM_TTL_MS / 3_600_000} h). **Reject** refuses it.`,
+      stored
+        ? `**Approve** executes exactly this call once, right away, as ${caller}; the result appears here. **Reject** refuses it.`
+        : `**Approve** lets ${caller} make exactly this call once (within ${CONFIRM_TTL_MS / 3_600_000} h). **Reject** refuses it.`,
     );
     return lines.join('\n');
   }
+
+  // ---- Execution on approval (VM-1035) ----
+
+  /** The owner answered a confirmation item (the `inbox.answered` event): approve executes, a no records why. */
+  onAnswered(item: InboxItem): void {
+    if (item.gate !== CONFIRM_GATE || !item.answer) return;
+    const row = this.opts.repos.confirmations.get(item.id);
+    if (!row?.request || row.state !== 'pending') return;
+    const answer = item.answer;
+    if (answer.option === 'approve' && answer.by === 'owner') {
+      void this.settle(item.id).catch(() => undefined);
+      return;
+    }
+    if (answer.option === 'approve') return;
+    const why = answer.text?.trim();
+    const reason = `the owner ${isNegativeOption(answer.option) || answer.option === 'reject' ? 'rejected' : 'answered'} it${why ? `: ${why}` : ''}`;
+    if (
+      this.opts.repos.confirmations.transition(item.id, 'pending', {
+        state: 'rejected',
+        reason,
+        finished_at: this.iso(),
+      })
+    ) {
+      this.wake(item.id);
+    }
+  }
+
+  /**
+   * Executes an approved confirmation's stored request once and returns the row afterwards; a second call (another
+   * approve, a repeat, the event and the answer route both) waits for the same execution or finds it done.
+   */
+  settle(id: string): Promise<ConfirmationRow | undefined> {
+    const running = this.inflight.get(id);
+    if (running) return running;
+    const p = this.execute(id).finally(() => {
+      this.inflight.delete(id);
+      this.wake(id);
+    });
+    this.inflight.set(id, p);
+    return p;
+  }
+
+  private async execute(id: string): Promise<ConfirmationRow | undefined> {
+    const repos = this.opts.repos;
+    const row = repos.confirmations.get(id);
+    if (!row?.request || row.state !== 'pending') return row;
+    const item = repos.inbox.get(id);
+    if (!item?.answer || item.answer.option !== 'approve' || item.answer.by !== 'owner') return row;
+    if (this.expire(row)) return repos.confirmations.get(id);
+    if (confirmFingerprint(row.operation_id, row.request) !== row.fingerprint) {
+      return this.notRun(
+        row,
+        'invalid',
+        'the stored request no longer matches what the owner saw (hash); it was not executed',
+      );
+    }
+    const principal = this.callerOf(row);
+    if (!principal) {
+      return this.notRun(row, 'invalid', `the caller (${row.actor}) is gone: its project was removed or the run ended`);
+    }
+    if (!this.executor) return this.notRun(row, 'invalid', 'this master cannot execute approved calls');
+    if (!repos.confirmations.transition(id, 'pending', { state: 'running' })) return repos.confirmations.get(id);
+    let res: { status: number; body: unknown };
+    try {
+      res = await this.executor(row.request, { nonce: this.issueReplay(principal), confirm: id });
+    } catch (err) {
+      res = {
+        status: 500,
+        body: { error: { code: 'internal', message: err instanceof Error ? err.message : String(err) } },
+      };
+    }
+    const ok = res.status >= 200 && res.status < 300;
+    const jobId = ok ? jobIdOf(res.body) : null;
+    const result: ConfirmationResult = {
+      status: res.status,
+      body: capBody(res.body),
+      ...(jobId ? { job_id: jobId } : {}),
+    };
+    const done =
+      repos.confirmations.update(id, {
+        state: ok ? 'done' : 'failed',
+        result,
+        job_id: jobId,
+        finished_at: this.iso(),
+      }) ?? row;
+    // A failed call leaves its approval unused (as before VM-1035): the caller may repeat it within the approval's
+    // validity; the card says so.
+    this.cardResult(done);
+    const job = jobId ? repos.jobs?.get(jobId) : undefined;
+    if (job && FINAL_JOB.has(job.status)) this.onJobFinished(job);
+    return repos.confirmations.get(id);
+  }
+
+  /** A job an executed call started has ended: exit code and output tail into the result and on the card. */
+  onJobFinished(job: Pick<Job, 'id' | 'status' | 'result' | 'error'>): void {
+    const repos = this.opts.repos;
+    const row = repos.confirmations.byJob(job.id);
+    if (!row?.result || row.result.job_status) return;
+    const code = (job.result as { exit_code?: unknown } | null)?.exit_code;
+    const lines = (repos.jobs?.logs(job.id) ?? [])
+      .map((l) => l.line.replace(/^(out|err)\| /, ''))
+      .filter((l) => !/^attempt \d+/.test(l));
+    let tail = lines.slice(-TAIL_LINES).join('\n');
+    if (tail.length > TAIL_CHARS) tail = `…${tail.slice(-TAIL_CHARS + 1)}`;
+    const result: ConfirmationResult = {
+      ...row.result,
+      job_status: job.status,
+      exit_code: typeof code === 'number' ? code : null,
+      output_tail: tail || (job.error ?? null),
+    };
+    const updated = repos.confirmations.update(row.inbox_item_id, { result }) ?? row;
+    this.cardResult(updated);
+    this.wake(row.inbox_item_id);
+  }
+
+  /** Expires a pending request past its TTL (closed with a note); true when it is (now) expired. */
+  private expire(row: ConfirmationRow): boolean {
+    if (row.state === 'expired') return true;
+    if (row.state !== 'pending' || !row.request || this.now() <= Date.parse(row.request.expires_at)) return false;
+    this.notRun(
+      row,
+      'expired',
+      `the request expired ${Math.round(this.ttlMs / 60_000)} min after it was made, before it was approved; it was not executed — the caller must ask again`,
+    );
+    return true;
+  }
+
+  private notRun(row: ConfirmationRow, state: 'expired' | 'invalid', reason: string): ConfirmationRow | undefined {
+    const repos = this.opts.repos;
+    const updated = repos.confirmations.transition(row.inbox_item_id, 'pending', {
+      state,
+      reason,
+      finished_at: this.iso(),
+    });
+    if (!updated) return repos.confirmations.get(row.inbox_item_id);
+    this.cardResult(updated);
+    const item = repos.inbox.get(row.inbox_item_id);
+    if (item) this.opts.inbox.closeConfirmation(item, 'system');
+    this.wake(row.inbox_item_id);
+    return updated;
+  }
+
+  /** The outcome on the card: a Result section in the context (replaced when the job ends) and a thread note. */
+  private cardResult(row: ConfirmationRow): void {
+    const item = this.opts.repos.inbox.get(row.inbox_item_id);
+    if (!item || !this.opts.inbox.confirmationOutcome) return;
+    const section = resultSection(row);
+    const base = item.context.includes(RESULT_MARK)
+      ? item.context.slice(0, item.context.indexOf(RESULT_MARK))
+      : item.context;
+    this.opts.inbox.confirmationOutcome(item, `${base}${RESULT_MARK}${section}`, outcomeLine(row));
+  }
+
+  /** The caller's principal for the replay: the same role as when it called (its token may be gone by now). */
+  private callerOf(row: ConfirmationRow): Principal | null {
+    const repos = this.opts.repos;
+    let grant: Grant | null = null;
+    if (row.actor === 'controller:global') grant = { kind: 'controller', project: null };
+    else if (row.actor.startsWith('controller:')) {
+      const project = row.actor.slice('controller:'.length);
+      if (repos.projects.get(project)) grant = { kind: 'controller', project };
+    } else if (row.actor.startsWith('run:')) {
+      const run = repos.runs?.get(row.actor.slice('run:'.length));
+      if (run && !TERMINAL_RUN_STATUSES.has(run.status)) grant = { kind: 'run', run: run.id, project: run.project_id };
+    }
+    if (!grant) return null;
+    this.replayGrants.add(grant);
+    const tokenId = row.request?.token_id ?? null;
+    const known = tokenId ? repos.apiTokens?.list().find((t) => t.id === tokenId) : undefined;
+    const token: ApiToken = known ?? {
+      id: tokenId ?? row.inbox_item_id,
+      version: 1,
+      name: `confirmed call ${row.inbox_item_id}`,
+      scope: row.actor,
+      expires_at: null,
+      created_at: row.created_at,
+      last_used_at: null,
+    };
+    return { via: 'token', scope: row.actor, grant, token };
+  }
+
+  private issueReplay(principal: Principal): string {
+    const now = this.now();
+    for (const [k, v] of this.replays) if (v.until < now) this.replays.delete(k);
+    const nonce = randomBytes(32).toString('base64url');
+    this.replays.set(nonce, { principal, until: now + REPLAY_TTL_MS });
+    return nonce;
+  }
+
+  /** The principal of a master replay (one use); undefined for anything else. */
+  takeReplay(nonce: string | string[] | undefined): Principal | undefined {
+    const key = Array.isArray(nonce) ? nonce[0] : nonce;
+    if (!key) return undefined;
+    const hit = this.replays.get(key);
+    this.replays.delete(key);
+    return hit && hit.until >= this.now() ? hit.principal : undefined;
+  }
+
+  // ---- Reading the outcome ----
+
+  /** `GET /confirmations/:id`: owners see every one, controllers and runs their own. */
+  async view(id: string, grant: Grant | null | undefined, waitS = 0): Promise<Confirmation> {
+    const subject = subjectOf(grant);
+    const load = () => {
+      const row = this.opts.repos.confirmations.get(id);
+      if (!row || (grant?.kind !== 'owner' && row.actor !== subject?.actor)) {
+        throw HttpError.notFound('confirmation not found');
+      }
+      return row;
+    };
+    let row = load();
+    const deadline = Date.now() + waitS * 1000;
+    while (!CONFIRMATION_FINAL.has(row.state) && Date.now() < deadline) {
+      await this.waitFor(id, deadline - Date.now());
+      row = load();
+    }
+    // A final outcome the caller read itself is delivered: it is not repeated with the owner's next message.
+    if (subject && row.actor === subject.actor && CONFIRMATION_FINAL.has(row.state) && row.request) {
+      this.opts.repos.confirmations.markDelivered(id);
+    }
+    return this.shape(row);
+  }
+
+  private shape(row: ConfirmationRow): Confirmation {
+    const path = row.request?.url.replace(/^\/api\/v1/, '') ?? null;
+    return {
+      id: row.inbox_item_id,
+      actor: row.actor,
+      operation: row.operation_id,
+      method: row.request?.method ?? null,
+      path,
+      hash: row.fingerprint.slice(0, 12),
+      state: row.state,
+      created_at: row.created_at,
+      expires_at: row.request?.expires_at ?? new Date(Date.parse(row.created_at) + CONFIRM_TTL_MS).toISOString(),
+      finished_at: row.finished_at,
+      result: row.result,
+      reason: row.reason,
+    };
+  }
+
+  /**
+   * Outcomes the controller has not seen yet, as context for the owner's next message (VM-1035: approval never
+   * wakes or messages the session); marked delivered. Null when there are none.
+   */
+  takeNotes(actor: string): string | null {
+    const rows = this.opts.repos.confirmations.undelivered(actor);
+    if (!rows.length) return null;
+    for (const r of rows) this.opts.repos.confirmations.markDelivered(r.inbox_item_id);
+    return [
+      "[VibeMachine context] Outcomes of your calls that needed the owner's confirmation (already done by the master, do not repeat them):",
+      ...rows.map((r) => `- ${noteLine(r)}`),
+    ].join('\n');
+  }
+
+  private waitFor(id: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const set = this.waiters.get(id) ?? new Set<() => void>();
+      this.waiters.set(id, set);
+      const done = () => {
+        clearTimeout(timer);
+        set.delete(done);
+        if (!set.size) this.waiters.delete(id);
+        resolve();
+      };
+      const timer = setTimeout(done, Math.max(0, Math.min(ms, 1000)));
+      set.add(done);
+    });
+  }
+
+  private wake(id: string): void {
+    for (const w of [...(this.waiters.get(id) ?? [])]) w();
+  }
+
+  private iso(): string {
+    return new Date(this.now()).toISOString();
+  }
+}
+
+/** A node exec's command and where it runs, for the card. */
+function commandLine(
+  route: RouteDef,
+  raw: { params: unknown; body: unknown },
+): { command: string; target: string } | null {
+  if (route.operationId !== 'execNode') return null;
+  const body = (raw.body ?? {}) as { command?: unknown; as?: unknown };
+  if (typeof body.command !== 'string') return null;
+  const node = String((raw.params as { id?: unknown } | null)?.id ?? '?');
+  return {
+    command: body.command.length > 1000 ? `${body.command.slice(0, 999)}…` : body.command,
+    target: body.as === 'host' ? `**root on the host** of node \`${node}\`` : `the node user of node \`${node}\``,
+  };
+}
+
+function jobIdOf(body: unknown): string | null {
+  const b = body as { job_id?: unknown; job?: { id?: unknown } } | null;
+  if (typeof b?.job_id === 'string') return b.job_id;
+  if (typeof b?.job?.id === 'string') return b.job.id;
+  return null;
+}
+
+function capBody(body: unknown): unknown {
+  const text = JSON.stringify(body ?? null);
+  return text.length > RESULT_BODY_MAX ? { truncated: true, preview: text.slice(0, 2000) } : (body ?? null);
+}
+
+function errorOf(body: unknown): string {
+  const e = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+  return e ? `${String(e.code ?? 'error')}: ${String(e.message ?? '')}`.slice(0, 500) : '';
+}
+
+/** The Result section of the card. */
+function resultSection(row: ConfirmationRow): string {
+  if (row.state === 'expired' || row.state === 'invalid' || row.state === 'rejected') {
+    return `: **not executed** (${row.state}) — ${row.reason ?? ''}`;
+  }
+  const r = row.result;
+  if (!r) return ': running…';
+  const lines = [
+    `: ${row.state === 'done' ? 'executed' : '**failed**'} at ${row.finished_at ?? ''} — HTTP ${r.status}`,
+  ];
+  if (row.state === 'failed') {
+    lines.push(
+      '',
+      errorOf(r.body) || shown(r.body),
+      '',
+      `The approval stays usable for ${CONFIRM_TTL_MS / 3_600_000} h: the caller may repeat exactly this call once it can succeed.`,
+    );
+  } else if (r.job_id) {
+    lines.push(
+      '',
+      r.job_status
+        ? `Job \`${r.job_id}\` ${r.job_status}${r.exit_code !== null && r.exit_code !== undefined ? `, exit code **${r.exit_code}**` : ''}`
+        : `Job \`${r.job_id}\` started; its exit code and output follow here when it ends.`,
+    );
+    if (r.output_tail) lines.push('', '```text', r.output_tail.replace(/```/g, "'''"), '```');
+  } else lines.push('', '```json', shown(r.body), '```');
+  return lines.join('\n');
+}
+
+/** One line for the thread. */
+function outcomeLine(row: ConfirmationRow): string {
+  const r = row.result;
+  if (!r) return `Not executed (${row.state}): ${row.reason ?? ''}`;
+  if (r.job_status)
+    return `Job ${r.job_id} ${r.job_status}${typeof r.exit_code === 'number' ? `, exit code ${r.exit_code}` : ''}.`;
+  return row.state === 'done'
+    ? `Executed on approval: HTTP ${r.status}${r.job_id ? `, job ${r.job_id} started` : ''}.`
+    : `Executed on approval and failed: HTTP ${r.status} ${errorOf(r.body)}`;
+}
+
+/** One line of the controller's context. */
+function noteLine(row: ConfirmationRow): string {
+  const call = `${row.request?.method ?? ''} ${row.request?.url.replace(/^\/api\/v1/, '') ?? row.operation_id}`;
+  const head = `inbox ${row.inbox_item_id} (${call.trim()})`;
+  const r = row.result;
+  if (row.state === 'done' && r) {
+    const job = r.job_id
+      ? `; job ${r.job_id} ${r.job_status ?? 'running'}${typeof r.exit_code === 'number' ? `, exit ${r.exit_code}` : ''}${r.output_tail ? `; output tail:\n${r.output_tail.split('\n').slice(-10).join('\n')}` : ''}`
+      : '';
+    return `${head}: approved and executed, HTTP ${r.status}${job}. Details: vibem inbox show ${row.inbox_item_id}`;
+  }
+  if (row.state === 'failed' && r) return `${head}: approved, executed and failed: HTTP ${r.status} ${errorOf(r.body)}`;
+  return `${head}: not executed (${row.state}): ${row.reason ?? ''}`;
+}
+
+/** The answer of a repeat of an executed call: its stored result, or why it did not run. */
+function storedAnswer(id: string, row: ConfirmationRow | undefined): { status: number; body: unknown } {
+  if (row && (row.state === 'done' || row.state === 'failed') && row.result) {
+    return { status: row.result.status, body: row.result.body };
+  }
+  if (row?.state === 'rejected') {
+    throw new HttpError(403, 'confirmation_rejected', `the owner rejected this call (inbox item ${id})`, {
+      inbox_item_id: id,
+      ...(row.reason ? { answer: row.reason } : {}),
+    });
+  }
+  throw new HttpError(
+    409,
+    'confirmation_invalid',
+    `confirmation ${id} was not executed${row?.reason ? `: ${row.reason}` : row?.state === 'running' ? ' (it was interrupted)' : ''}`,
+    { inbox_item_id: id, ...(row ? { state: row.state } : {}) },
+  );
 }
 
 /** The audit actor and own project of a confirmable caller: controllers and runs (VM-899); null otherwise. */

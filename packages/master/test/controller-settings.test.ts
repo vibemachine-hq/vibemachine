@@ -235,10 +235,10 @@ describe('owner confirmation of destructive controller calls (task 147)', () => 
     expect((await call('DELETE', '/projects/shop/repos/lib', undefined, ctl, id)).status).toBe(200);
     expect(repoNames()).not.toContain('lib');
     expect(item(id).status).toBe('resolved');
-    // One use.
-    expect((await call('DELETE', '/projects/shop/repos/lib', undefined, ctl, id)).body.error.code).toBe(
-      'confirmation_invalid',
-    );
+    // One use (VM-1035: the master executed it on approval): a repeat answers the stored result, nothing runs again.
+    const repeat = await call('DELETE', '/projects/shop/repos/lib', undefined, ctl, id);
+    expect(repeat.status).toBe(200);
+    expect(mdb.repos.events.list({ types: ['repo.deleted'], limit: 10 })).toHaveLength(1);
 
     const activity = await call<{ items: ActivityEvent[] }>(
       'GET',
