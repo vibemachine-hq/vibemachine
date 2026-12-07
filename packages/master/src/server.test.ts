@@ -55,7 +55,7 @@ describe('startMaster', () => {
     expect(await res.json()).toMatchObject({ status: 'ok', role: 'master+node' });
 
     const exit = vi.fn();
-    installShutdown(master, 5_000, exit as unknown as (code: number) => never);
+    installShutdown(master, 5_000, exit as unknown as typeof process.exit);
     process.emit('SIGTERM', 'SIGTERM');
     await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
     // Its server is closed. (Not "the port refuses": another vitest worker may bind the freed port at once, VM-725.)
