@@ -35,6 +35,7 @@ import type {
 import {
   CLOSED_BEFORE_LOGIN,
   HostKeys,
+  HostKeyUnchecked,
   hostPublicKeyProblem,
   penaltyHint,
   RETRY_DELAYS_MS,
@@ -114,7 +115,8 @@ export class SshTarget implements PipelineTargetRunner {
       }
       return [{ check: 'host key', status: 'ok', detail: `${t.host} offers the pinned ${chosen.fingerprint}` }];
     } catch (err) {
-      return [{ check: 'host key', status: 'error', detail: err instanceof Error ? err.message : String(err) }];
+      const status = err instanceof HostKeyUnchecked ? 'warn' : 'error';
+      return [{ check: 'host key', status, detail: err instanceof Error ? err.message : String(err) }];
     }
   }
 

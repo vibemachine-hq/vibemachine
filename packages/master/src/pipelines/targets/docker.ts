@@ -30,7 +30,7 @@ import type {
 } from '../targets.js';
 import type { NodeTarget } from './node.js';
 import { parseOutputsText, shellQuote } from './shell.js';
-import { HostKeys, hostPublicKeyProblem, type SshHostKeyPins } from './host-keys.js';
+import { HostKeys, HostKeyUnchecked, hostPublicKeyProblem, type SshHostKeyPins } from './host-keys.js';
 
 export interface DockerTargetOptions {
   /** The node transport (the node target's `script.run`). */
@@ -219,7 +219,8 @@ export class DockerTarget implements PipelineTargetRunner {
       }
       return [{ check: 'host key', status: 'ok', detail: `${endpoint.host} offers the pinned ${chosen.fingerprint}` }];
     } catch (err) {
-      return [{ check: 'host key', status: 'error', detail: err instanceof Error ? err.message : String(err) }];
+      const status = err instanceof HostKeyUnchecked ? 'warn' : 'error';
+      return [{ check: 'host key', status, detail: err instanceof Error ? err.message : String(err) }];
     }
   }
 

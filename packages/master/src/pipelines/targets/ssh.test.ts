@@ -343,6 +343,37 @@ describe('PerSourcePenalties-friendly host keys (VM-1203)', () => {
     expect(server.state.types).toEqual(['ed25519', 'ecdsa', 'ecdsa']);
   });
 
+  it('a pinned key type that gave no answer (sshd dropped it: MaxStartups) is "could not check", not "changed" (VM-1204)', async () => {
+    const ed = sshKey('ssh-ed25519');
+    const ecdsa = sshKey('ecdsa-sha2-nistp256');
+    // The ed25519 connection is dropped without a word; the ecdsa one answers.
+    const server = sshd([ecdsa]);
+    const pipeline = { id: 'P1', project_id: null, name: 'x' };
+    const keyed = new SshTarget({
+      pins: pins({ '192.0.2.10:22': { fingerprint: fp(ed), key: ed } }),
+      keyscan: server.keyscan,
+    });
+    const checks = await keyed.dryRun(step({}), pipeline, new AbortController().signal);
+    expect(checks).toEqual([
+      {
+        check: 'host key',
+        status: 'warn',
+        detail: `could not check the host key of 192.0.2.10: no answer for key type ed25519 (pinned ${fp(ed)}); sshd may have dropped the connection (MaxStartups, PerSourcePenalties) or no longer has that key type`,
+      },
+    ]);
+    expect(server.state.types).toEqual(['ed25519', 'ecdsa', 'rsa']);
+    // A fingerprint-only pin: the type is unknown, so any silent type makes it unchecked; a run fails without ssh.
+    const fpOnly = new SshTarget({
+      pins: pins({ '192.0.2.10:22': { fingerprint: fp(ed), key: null } }),
+      keyscan: server.keyscan,
+      sshBin: fakeSsh,
+    });
+    await expect(run(fpOnly, step({}))).rejects.toThrow(
+      'could not check the host key of 192.0.2.10: no answer for key type ed25519, rsa',
+    );
+    expect(existsSync(argsFile)).toBe(false);
+  });
+
   it('a key scan sshd closes is retried after a backoff, with the hint in the log', async () => {
     const key = sshKey('ssh-ed25519');
     let calls = 0;

@@ -41,7 +41,7 @@ export const RETRY_DELAYS_MS = [16_000, 32_000];
 
 /** sshd closed the connection before any login: MaxStartups or PerSourcePenalties may refuse the source. */
 export const CLOSED_BEFORE_LOGIN =
-  /kex_exchange_identification|banner exchange|Connection (closed|reset) by (remote host|peer|\S+ port \d+)|maxstartups|penalty/i;
+  /kex_exchange_identification|ssh_exchange_identification|banner exchange|broken pipe|Connection (closed|reset) by (remote host|peer|\S+ port \d+)|maxstartups|penalty/i;
 /** The host is not there: no point in another key type or a retry. */
 const UNREACHABLE = /connection refused|timed out|no route to host|network is unreachable|not known|could not resolve/i;
 
@@ -74,6 +74,19 @@ export function chooseHostKey(
     );
   }
   return { key: match.key, fingerprint: match.fingerprint, fresh: false };
+}
+
+/**
+ * The host offered no key with the pinned fingerprint, but some key types gave no answer (sshd may have dropped those
+ * connections): not a proven change. A run fails without connecting; the dry-run shows it as a warning.
+ */
+export class HostKeyUnchecked extends Error {
+  constructor(host: string, pinned: string, types: readonly string[]) {
+    super(
+      `could not check the host key of ${host}: no answer for key type ${types.join(', ')} (pinned ${pinned}); ` +
+        `sshd may have dropped the connection (MaxStartups, PerSourcePenalties) or no longer has that key type`,
+    );
+  }
 }
 
 /** Why a step's own `host_public_key` cannot be used, or undefined. */
@@ -168,7 +181,14 @@ export class HostKeys {
     const types = [...SCAN_TYPES].sort((a, b) => Number(b === first) - Number(a === first));
     const fits = (keys: string[]) =>
       fingerprint ? keys.some((k) => sameFingerprint(lineFingerprint(k), fingerprint)) : keys.length > 0;
-    const offered = await this.scan(q.host, q.port, types, fits, q);
+    const { keys: offered, silent } = await this.scan(q.host, q.port, types, fits, q);
+    // A key type that gave no answer may be one sshd dropped (MaxStartups, VM-1204): the pin may be that key, so a
+    // mismatch is "could not check", never "changed", when the pinned key's type (or, unknown, any type) was silent.
+    if (fingerprint && !fits(offered)) {
+      const pinnedType = match ? scanType(match.split(' ')[0]!) : null;
+      const unanswered = pinnedType ? silent.filter((t) => t === pinnedType) : silent;
+      if (unanswered.length) throw new HostKeyUnchecked(q.host, fingerprint, unanswered);
+    }
     const chosen = chooseHostKey(q.host, offered, fingerprint);
     if (runKey) this.runKeys.set(runKey, chosen.key);
     if (q.pipelineId) this.opts.pins.pin(q.pipelineId, q.host, q.port, chosen.fingerprint, chosen.key);
@@ -199,12 +219,15 @@ export class HostKeys {
     types: readonly string[],
     fits: (keys: string[]) => boolean,
     q: HostKeyQuery,
-  ): Promise<string[]> {
+  ): Promise<{ keys: string[]; silent: string[] }> {
     const found = new Set<string>();
+    const silent: string[] = [];
     let lastError: Error | undefined;
     for (const type of types) {
       try {
-        for (const key of await this.scanOne(host, port, type, q)) found.add(key);
+        const keys = await this.scanOne(host, port, type, q);
+        if (!keys.length) silent.push(type);
+        for (const key of keys) found.add(key);
       } catch (err) {
         lastError = err as Error;
         if (UNREACHABLE.test(lastError.message) || CLOSED_BEFORE_LOGIN.test(lastError.message)) throw lastError;
@@ -212,7 +235,7 @@ export class HostKeys {
       if (fits([...found])) break;
     }
     if (found.size === 0) throw lastError ?? new Error(`ssh-keyscan ${host}:${port} found no host keys`);
-    return [...found].sort();
+    return { keys: [...found].sort(), silent };
   }
 
   /** One key type of a host, shared within the run or dry-run, one scan of a host at a time, retried when sshd closes early. */

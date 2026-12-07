@@ -6520,7 +6520,9 @@ extra connection**: `ssh` trusts only that key (`StrictHostKeyChecking=yes`, a k
 connection that logs in, and a changed key fails there ("… changed (pinned …): Host key verification failed; not
 logged in"). Without the key (unpinned, or a fingerprint the owner set) `ssh-keyscan` runs **once per host** per run
 or dry-run, one key type per connection (ed25519, then ecdsa, then rsa, the pinned key's type first) until a key fits,
-never two scans of a host at once; the run's later steps and the dry-run's other steps reuse the answer, and the key
+never two scans of a host at once (VM-1204: a key type that gave no answer may be a connection sshd dropped, so a
+mismatch with the pinned key's type silent, or any type silent for a fingerprint-only pin, is "could not check the
+host key", a warning in the dry-run and a failed step without connecting, not "changed"); the run's later steps and the dry-run's other steps reuse the answer, and the key
 is recorded beside the fingerprint (`targets/host-keys.ts`). A first-use pin prefers ed25519, then ecdsa, then rsa,
 and is written into every ssh step of the pipeline to that host and port as a new version (event `pipeline.updated`,
 actor `pipeline:<id>`); steps pinning that fingerprint get the missing key the same way. The dry-run's key check pins
