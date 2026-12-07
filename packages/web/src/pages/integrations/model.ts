@@ -4,6 +4,7 @@
  */
 import {
   INTEGRATION_PROVIDER_KINDS,
+  INTEGRATION_SETTING_FIELDS,
   POLL_SECONDS_MAX,
   POLL_SECONDS_MIN,
   type IntegrationEventMode,
@@ -118,17 +119,82 @@ export interface ProviderChoice {
   needsUrl: boolean;
   /** Auth methods offered, first = default. */
   auth: readonly AuthChoice[];
+  /** Provider settings the dialog asks for (VM-1176). */
+  settings: readonly SettingField[];
+  /** Settings a preset fixes (e.g. its owner); merged under the fields. */
+  presetSettings?: Readonly<Record<string, unknown>>;
+}
+
+/** One provider setting of the dialog (VM-1176): `GET /integration-providers` `settings_fields`. */
+export type SettingField = NonNullable<IntegrationProviderInfo['settings_fields']>[number];
+
+/** The provider's settings fields: the master's list, else the shared table (older masters, no list loaded). */
+export function settingFieldsOf(i: Pick<IntegrationProviderInfo, 'provider' | 'settings_fields'>): SettingField[] {
+  if (i.settings_fields) return [...i.settings_fields];
+  return (INTEGRATION_SETTING_FIELDS[i.provider] ?? []).map((f) => ({
+    key: f.key,
+    label: f.label,
+    help: f.help ?? null,
+    placeholder: f.placeholder ?? null,
+    required: f.required ?? false,
+  }));
+}
+
+/** Text values of the fields from stored settings (non-strings and absent keys → ''). */
+export function settingValues(
+  fields: readonly SettingField[],
+  settings: Readonly<Record<string, unknown>> | undefined,
+): Record<string, string> {
+  return Object.fromEntries(
+    fields.map((f) => {
+      const v = settings?.[f.key];
+      return [f.key, typeof v === 'string' ? v : ''];
+    }),
+  );
+}
+
+/** A required field left empty: its message; null = fine. */
+export function settingProblem(field: SettingField, value: string): string | null {
+  if (field.required && !value.trim()) return `${field.label} is required.`;
+  if (value.length > 255) return `${field.label} is at most 255 characters.`;
+  return null;
+}
+
+/** Two settings objects hold the same keys and values (key order aside). */
+export function sameSettings(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>): boolean {
+  const norm = (o: Readonly<Record<string, unknown>>) =>
+    JSON.stringify(Object.entries(o).sort(([x], [y]) => (x < y ? -1 : 1)));
+  return norm(a) === norm(b);
+}
+
+/**
+ * The settings after the dialog's fields (VM-1176): a filled field is stored trimmed, an empty one removed; other keys
+ * stay as they are.
+ */
+export function withSettingFields(
+  current: Readonly<Record<string, unknown>>,
+  fields: readonly SettingField[],
+  values: Readonly<Record<string, string>>,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...current };
+  for (const f of fields) {
+    const v = (values[f.key] ?? '').trim();
+    if (v) next[f.key] = v;
+    else delete next[f.key];
+  }
+  return next;
 }
 
 export type AuthChoice = 'token' | 'basic' | 'none';
 
 /** Presets (§17.44.2): public services that are a provider at a fixed URL. */
-const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth'> & { auth?: readonly AuthChoice[] })[] = [
-  { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org' },
-  { id: 'github.com', label: 'GitHub', provider: 'github', url: 'https://github.com' },
-  { id: 'gitlab.com', label: 'GitLab.com', provider: 'gitlab', url: 'https://gitlab.com' },
-  { id: 'ntfy.sh', label: 'ntfy.sh', provider: 'ntfy', url: 'https://ntfy.sh', auth: ['none', 'token'] },
-];
+const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth' | 'settings'> & { auth?: readonly AuthChoice[] })[] =
+  [
+    { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org' },
+    { id: 'github.com', label: 'GitHub', provider: 'github', url: 'https://github.com' },
+    { id: 'gitlab.com', label: 'GitLab.com', provider: 'gitlab', url: 'https://gitlab.com' },
+    { id: 'ntfy.sh', label: 'ntfy.sh', provider: 'ntfy', url: 'https://ntfy.sh', auth: ['none', 'token'] },
+  ];
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
 const NO_URL = new Set(['webpush', 'claude', 'codex', 'gemini', 'openrouter', 'telegram', 'dockerhub', 'ghcr']);
@@ -187,6 +253,7 @@ export function providerChoices(
       url: DEFAULT_URL[i.provider] ?? '',
       needsUrl: needsUrlOf(i),
       auth: authOf(i),
+      settings: settingFieldsOf(i),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const byProvider = new Map(serving.map((i) => [i.provider, i]));
@@ -194,11 +261,20 @@ export function providerChoices(
     ...PRESETS.filter((x) => byProvider.has(x.provider)).map((x) => ({
       ...x,
       auth: x.auth ?? authOf(byProvider.get(x.provider)!),
+      settings: settingFieldsOf(byProvider.get(x.provider)!),
     })),
     ...serving.flatMap((i) =>
       i.presets
         .filter((p) => !PRESETS.some((x) => x.id === p.id))
-        .map((p) => ({ id: p.id, label: p.label, provider: i.provider, url: p.url ?? '', auth: authOf(i) })),
+        .map((p) => ({
+          id: p.id,
+          label: p.label,
+          provider: i.provider,
+          url: p.url ?? '',
+          auth: authOf(i),
+          settings: settingFieldsOf(i),
+          ...(Object.keys(p.settings).length ? { presetSettings: p.settings } : {}),
+        })),
     ),
   ].map((x) => ({ ...x, label: `${x.label} (${providerLabel(x.provider)})`, needsUrl: true }));
   return [...presets, ...plain];

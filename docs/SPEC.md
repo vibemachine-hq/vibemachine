@@ -6112,7 +6112,7 @@ Implemented so far (VM-1037): the page `/integrations/<tab>` (`/integrations` â†
 eight tabs, cards (provider, URL, health, kinds, capability badges with missing scopes, allowed projects, global roles
 and the projects whose roles resolve to it, enabled switch, MCP-for-agents state, Test with its result), an add/edit
 dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, GitLab.com, ntfy.sh, plus adapter
-presets; auth token/basic/none with a vault secret field; allowed projects) and remove (optionally with its secret).
+presets; auth token/basic/none with a vault secret field; the provider's settings as text fields â€” Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; allowed projects) and remove (optionally with its secret).
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
 test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.

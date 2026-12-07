@@ -7,12 +7,14 @@ import { ExtensionRegistry, type Integration } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
+import { z } from 'zod';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
+import { settingsFields } from '../src/integrations/service.js';
 import { Redactor } from '../src/redact.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
@@ -180,6 +182,39 @@ describe('integrations API (VM-817)', () => {
       needs_url: null,
     });
     expect(items.map((i) => i.provider)).toEqual([...items.map((i) => i.provider)].sort());
+    // Provider settings for the dialog (VM-1176): the provider's list, with or without an adapter.
+    const fields = (p: string) =>
+      (items as { provider: string; settings_fields: { key: string; required: boolean }[] }[]).find(
+        (i) => i.provider === p,
+      )!.settings_fields;
+    expect(fields('harbor').map((f) => [f.key, f.required])).toEqual([
+      ['project', true],
+      ['pull_robot', false],
+    ]);
+    expect(fields('forgejo')).toEqual([expect.objectContaining({ key: 'owner', label: 'Owner', required: false })]);
+    expect(fields('bitbucket')).toEqual([
+      expect.objectContaining({ key: 'owner', label: 'Workspace', required: true }),
+    ]);
+    expect(fields('ntfy')).toEqual([]);
+  });
+
+  it("offers an adapter schema's text settings the provider list misses, never events/poll_seconds (VM-1176)", () => {
+    const schema = z
+      .object({
+        project: z.string().max(255).optional(),
+        namespace: z.string().describe('Path prefix of the images'),
+        pull_robot: z.string().optional(),
+        events: z.string().optional(),
+        max_blob_mb: z.number().optional(),
+      })
+      .passthrough();
+    const listed = [{ key: 'project', label: 'Project', required: true }];
+    expect(settingsFields(listed, schema)).toEqual([
+      { key: 'project', label: 'Project', help: null, placeholder: null, required: true },
+      { key: 'namespace', label: 'Namespace', help: 'Path prefix of the images', placeholder: null, required: true },
+      { key: 'pull_robot', label: 'Pull robot', help: null, placeholder: null, required: false },
+    ]);
+    expect(settingsFields([], undefined)).toEqual([]);
   });
 
   it('validates provider, kinds, auth, settings and allowed projects', async () => {

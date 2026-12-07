@@ -12,6 +12,9 @@ import {
   SCHEDULED_MODES,
   type Config,
   INTEGRATION_PROVIDER_KINDS,
+  INTEGRATION_RESERVED_SETTINGS,
+  INTEGRATION_SETTING_FIELDS,
+  type IntegrationSettingFieldDef,
   INTEGRATION_ROLE_NAMES,
   INTEGRATION_ROLES,
   POLLED_PROVIDERS,
@@ -42,6 +45,7 @@ import {
   type SecretInput,
   type UnusedSecrets,
 } from '@vibem/shared';
+import { z, type ZodType } from 'zod';
 import type { Repositories } from '../db/index.js';
 import { newId } from '../db/ids.js';
 import { UNKNOWN_HEALTH, type IntegrationRow } from '../db/repositories/integrations.js';
@@ -151,6 +155,46 @@ export function checkRunModes(
 
 /** Legacy tables whose records report their own secret uses (`InlineSecrets` sources); their mirrors do not. */
 const MIRRORED_TABLES = new Set(['git_providers', 'accounts', 'config']);
+/**
+ * The dialog's provider settings (VM-1176): the listed fields, then the text properties of the adapter's settings
+ * schema that the list misses (labelled by their key, required when the schema requires them). Settings with their own
+ * controls (`events`, `poll_seconds`) are left out.
+ */
+export function settingsFields(
+  listed: readonly IntegrationSettingFieldDef[],
+  schema: ZodType | undefined,
+): NonNullable<IntegrationProviderInfo['settings_fields']> {
+  const out = listed.map((f) => ({
+    key: f.key,
+    label: f.label,
+    help: f.help ?? null,
+    placeholder: f.placeholder ?? null,
+    required: f.required ?? false,
+  }));
+  if (!schema) return out;
+  let json: { properties?: Record<string, { type?: unknown; description?: unknown }>; required?: unknown };
+  try {
+    json = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' }) as typeof json;
+  } catch {
+    return out;
+  }
+  const required = Array.isArray(json.required) ? (json.required as unknown[]) : [];
+  for (const [key, prop] of Object.entries(json.properties ?? {})) {
+    if (prop.type !== 'string' || INTEGRATION_RESERVED_SETTINGS.includes(key) || out.some((f) => f.key === key)) {
+      continue;
+    }
+    const words = key.replace(/_/g, ' ');
+    out.push({
+      key,
+      label: words.charAt(0).toUpperCase() + words.slice(1),
+      help: typeof prop.description === 'string' ? prop.description : null,
+      placeholder: null,
+      required: required.includes(key),
+    });
+  }
+  return out;
+}
+
 export class IntegrationService {
   /** Health checks in flight (one per integration). */
   private readonly checking = new Set<string>();
@@ -201,6 +245,10 @@ export class IntegrationService {
         adapter: adapter !== undefined,
         auth_methods: [...(adapter?.authMethods ?? [])],
         needs_url: adapter ? (adapter.needsUrl ?? false) : null,
+        settings_fields: settingsFields(
+          adapter?.settingsFields ?? INTEGRATION_SETTING_FIELDS[provider] ?? [],
+          adapter?.settingsSchema,
+        ),
         presets: (adapter?.presets ?? []).map((p) => ({
           id: p.id,
           label: p.label,

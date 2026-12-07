@@ -11,6 +11,7 @@ import type {
   IntegrationCapability,
   IntegrationKind,
   IntegrationOpArg,
+  IntegrationSettingFieldDef,
 } from '../schemas/integration.js';
 import type { GitProvider } from './git.js';
 import type { NotificationChannel } from './notification.js';
@@ -104,6 +105,11 @@ export interface IntegrationAdapter extends Extension<IntegrationAdapterCapabili
   readonly presets?: readonly IntegrationPreset[];
   /** Schema of `settings`; absent = any object (still checked for secret-looking literals). */
   readonly settingsSchema?: ZodType;
+  /**
+   * The settings the add/edit dialog asks for (VM-1176); absent = the provider's `INTEGRATION_SETTING_FIELDS`. Text
+   * properties of `settingsSchema` that neither lists are offered too, labelled by their key.
+   */
+  readonly settingsFields?: readonly IntegrationSettingFieldDef[];
   /** Whether `url` is required (false for Claude subscriptions, web push, …). */
   readonly needsUrl?: boolean;
   /** Capabilities the credential has now (§17.44.3 names), with missing scopes. */
