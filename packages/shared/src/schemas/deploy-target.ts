@@ -10,7 +10,6 @@ export const DeployTargetName = z
   .string()
   .regex(/^[a-z][a-z0-9-]{0,31}$/, 'expected a deploy target name: lower-case letters, digits and -');
 
-
 /**
  * A health check the deploying node runs beside the deploy (VM-258), after the deploy command succeeded: `http` = the
  * node GETs `url` (e.g. `http://127.0.0.1:3100/api/v1/health` — the node's own view, which the master may not reach)

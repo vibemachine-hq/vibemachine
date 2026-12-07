@@ -1,7 +1,6 @@
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { AutomationService } from '../automations/index.js';
-import { HttpError } from '../errors.js';
 import { actorOf } from './actor.js';
 import { ownerOnlyFields, permissionOpens } from './owner-only.js';
 import { pageList } from './list.js';

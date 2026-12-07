@@ -62,10 +62,7 @@ export const RUNBOOK_SNOOZE_MS = 24 * 60 * 60_000;
 export interface ScheduleServiceDeps {
   repos: Pick<Repositories, 'schedules' | 'projects' | 'config' | 'inbox'>;
   runbooks?: ScheduleRunbooks;
-  actions: Pick<
-    AutomationActions,
-    'createTask' | 'createInbox' | 'startRun' | 'reportFailure' | 'resolveFailure'
-  >;
+  actions: Pick<AutomationActions, 'createTask' | 'createInbox' | 'startRun' | 'reportFailure' | 'resolveFailure'>;
   /** Live smoke tests of cloud providers (task VM-822), for `integration_smoke` actions. */
   smoke?: { run(providers: LiveSmokeProvider[] | undefined, actor: string): Promise<LiveSmokeReport> };
   events?: EventBus;

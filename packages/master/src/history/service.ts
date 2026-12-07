@@ -41,10 +41,7 @@ function taskStatusAction(from: string, to: unknown): TaskAction | undefined {
   }
 }
 
-type Repos = Pick<
-  Repositories,
-  'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills' | 'pipelines'
->;
+type Repos = Pick<Repositories, 'history' | 'tasks' | 'projects' | 'milestones' | 'config' | 'skills' | 'pipelines'>;
 
 export interface HistoryServiceOptions {
   db: Pick<MasterDatabase, 'transaction'> & { repos: Repos };

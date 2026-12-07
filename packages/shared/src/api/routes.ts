@@ -117,12 +117,7 @@ import {
 import { ActivityEvent, ActivityListQuery } from '../schemas/event.js';
 import { BrowserOpenRequest, BrowserSession } from '../schemas/browser.js';
 import { Terminal, TerminalOpenRequest } from '../schemas/terminal.js';
-import {
-  Automation,
-  AutomationCreate,
-  AutomationExecution,
-  AutomationPatch,
-} from '../schemas/automation.js';
+import { Automation, AutomationCreate, AutomationExecution, AutomationPatch } from '../schemas/automation.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
 import {
