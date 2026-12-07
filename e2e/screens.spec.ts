@@ -5485,9 +5485,56 @@ test("settings about: the master's own memory history over 24 h and 30 d (VM-723
     path: join(SHOTS, info.project.name, 'master-history-24h.png'),
   });
   await check(page, w, info, 'master-history-24h');
-  await page.getByRole('radio', { name: '30d' }).click();
+  // The Database card below has a range switch of its own (VM-1137).
+  await page.getByRole('radiogroup', { name: 'History range' }).getByRole('radio', { name: '30d' }).click();
   await expect(page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 30d: latest/ })).toBeVisible();
   await check(page, w, info, 'master-history-30d');
+  expect(w.problems).toEqual([]);
+});
+
+test('settings about: database size, WAL, latency charts, tables, unbounded tables and slow statements (VM-1137)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings?section=about`);
+  const card = page.getByRole('heading', { name: 'Database', exact: true }).locator('xpath=ancestor::section[1]');
+  await expect(card.getByTestId('db-size')).toContainText(/\d+(\.\d)? [KMG]?B/);
+  // The title is never cut at 390 px: the range switch wraps below it.
+  const title = card.getByRole('heading', { name: 'Database', exact: true });
+  expect(await title.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  // The seeded 24 h: four small multiples with lines.
+  for (const name of ['Database size', 'WAL (highest)', 'Write transaction p95', 'Read p95']) {
+    const chart = card.getByRole('img', { name: new RegExp(`^${name.replace(/[()]/g, '\\$&')}, 24h: latest `) });
+    await expect(chart).toBeVisible();
+    expect(await chart.locator('path').count()).toBeGreaterThan(0);
+  }
+  // Hover the slow spell 6 hours ago: write p95 in the tens of ms.
+  const write = card.getByRole('img', { name: /^Write transaction p95, 24h/ });
+  await write.scrollIntoViewIfNeeded();
+  const box = (await write.boundingBox())!;
+  await write.hover({ position: { x: box.width * (1 - 6.25 / 24), y: box.height / 2 } });
+  await expect(card.getByTestId('db-history-at')).toHaveText(/^\d{1,2}:\d{2}|^yesterday/);
+  await expect(card.getByTestId('db-history-write')).toHaveText(/^\d{2} ms$/);
+  await card.getByRole('region', { name: 'Write transaction p95 history' }).screenshot({
+    path: join(SHOTS, info.project.name, 'db-write-p95.png'),
+  });
+  // Tables, the unbounded ones with their setting link, and the slow statements of this master.
+  await expect(card.getByRole('cell', { name: 'events', exact: true })).toBeVisible();
+  const unbounded = card.getByTestId('db-unbounded');
+  await expect(unbounded).toContainText('activity log');
+  await expect(unbounded.getByRole('link', { name: 'history.retention_days' })).toHaveAttribute(
+    'href',
+    '/settings?setting=history.retention_days',
+  );
+  await expect(card.getByTestId('db-queries').locator('li').first()).toBeVisible();
+  // Nothing in the card is wider than it (long SQL wraps on a phone).
+  expect(await card.evaluate((e) => e.scrollWidth <= e.clientWidth + 1)).toBe(true);
+  await check(page, w, info, 'settings-database-24h');
+  await card.getByRole('radio', { name: '30d' }).click();
+  await expect(card.getByRole('img', { name: /^Database size, 30d: latest / })).toBeVisible();
+  await check(page, w, info, 'settings-database-30d');
+  await card.getByRole('button', { name: 'Reset' }).click();
+  await expect(card.getByText(/distinct statements/)).toBeVisible();
   expect(w.problems).toEqual([]);
 });
 

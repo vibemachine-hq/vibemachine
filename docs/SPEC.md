@@ -3467,6 +3467,11 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   number literals → `?`, `IN (?, ?)` → `(?…)`, at most 1000 statements, the rest as `(other statements)`): count,
   total, mean, p95 and max since the start or `POST /system/db/queries/reset` (owner; `vibem admin db reset-queries`);
   the stats show the 10 with the most total time.
+  UI (task VM-1137): Settings › About › Database, under the master's memory: tiles (size with growth per day, WAL,
+  free pages, the last minute's write p95/max, read p95, lock failures), small multiples of size, highest WAL, write p95
+  and read p95 over 24 h / 7 d / 30 d (one measure per chart on its own scale, a shared crosshair), the 10 biggest
+  tables with growth per day, the tables growing with use with their retention (unbounded ones labelled, a link to
+  the setting), and the slowest statements with Reset.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,

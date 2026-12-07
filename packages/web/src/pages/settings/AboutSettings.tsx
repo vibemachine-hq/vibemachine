@@ -1,7 +1,7 @@
 /**
  * Settings › About (task 371, mockup `About.dc.html`): the master's version, commit (dirty flag), build time (UTC and
  * local), image, node protocol and uptime from `GET /version`; the master's own memory history (task VM-723,
- * `MasterHistoryCard`); the nodes with their VibeMachine versions, protocol, runtimes and connection (task VM-26);
+ * `MasterHistoryCard`) and the database statistics (task VM-1137, `DatabaseCard`); the nodes with their VibeMachine versions, protocol, runtimes and connection (task VM-26);
  * licence and third-party notices; "Copy diagnostics" puts all of it on the clipboard as plain text.
  */
 import { useQuery } from '@tanstack/react-query';
@@ -15,6 +15,7 @@ import { Card, CardHeader, NodeStatePill, Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { nodeState, useNodeList } from '../NodesPage.js';
 import { MasterHistoryCard } from './MasterHistoryCard.js';
+import { DatabaseCard } from './DatabaseCard.js';
 import { bytes } from '../containers/model.js';
 
 export const VERSION_KEY = ['system', 'version'] as const;
@@ -233,6 +234,7 @@ export function AboutSettings() {
         </dl>
       </Card>
       <MasterHistoryCard />
+      <DatabaseCard />
       <AppCard />
       <Card>
         <CardHeader title="Nodes" right={<span className="font-mono">{list.length || ''}</span>} />
