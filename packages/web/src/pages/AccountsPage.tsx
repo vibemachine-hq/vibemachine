@@ -103,6 +103,7 @@ export function windowUsage(w: UsageWindow, spanMs: number, now = Date.now()) {
 export const PLAN_CHOICES: Record<Account['provider'], string[]> = {
   claude: ['pro', 'max_5x', 'max_20x', 'team', 'enterprise'],
   codex: ['plus', 'pro', 'team', 'business', 'enterprise', 'edu'],
+  gemini: [], // API keys only (VM-1155)
 };
 
 /** `claude · Max 20x` once the plan is known, else `claude · subscription` / `claude · API key` (VM-970). */

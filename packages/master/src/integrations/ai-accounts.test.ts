@@ -117,6 +117,17 @@ describe('claude/codex integration adapters (VM-824)', () => {
     expect((await codex.test(cfg({ id: '0' }))).error).toContain('checked on a node');
   });
 
+  it('gemini (VM-1155): the Gemini API model list with x-goog-api-key', async () => {
+    const gemini = new AccountIntegrationAdapter('gemini', { account: () => undefined, fetch });
+    expect(await gemini.test(cfg({ id: '0', secret: KEY }))).toMatchObject({ ok: true, identity: 'api key' });
+    expect(calls.at(-1)).toEqual({
+      url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+      headers: { 'x-goog-api-key': KEY },
+    });
+    status = 400; // the Gemini API answers a bad key with 400 API_KEY_INVALID
+    expect((await gemini.test(cfg({ id: '0', secret: KEY }))).error).toContain('refused the API key (HTTP 400)');
+  });
+
   it('health: the account state only, never the network', async () => {
     let state: Account['state'] = 'limited';
     const a = new AccountIntegrationAdapter('claude', {

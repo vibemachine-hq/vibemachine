@@ -12,7 +12,14 @@
  *   `notify` → `notifications.channels`, `registry` → `registry.*` (project roles stay integration-side; projects keep
  *   their provider, decision 59).
  */
-import type { IntegrationCreate, IntegrationPatch, JsonObject, SecretInput, UnusedSecrets } from '@vibem/shared';
+import type {
+  IntegrationCreate,
+  IntegrationPatch,
+  JsonObject,
+  Provider,
+  SecretInput,
+  UnusedSecrets,
+} from '@vibem/shared';
 import { resolveConfig } from '@vibem/shared';
 import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
@@ -42,7 +49,7 @@ export interface LegacyBridgeDeps {
   now?: () => number;
 }
 
-const ACCOUNT_PROVIDERS = new Set(['claude', 'codex']);
+const ACCOUNT_PROVIDERS = new Set(['claude', 'codex', 'gemini']);
 const GIT_PROVIDERS = new Set(['gitea', 'github', 'gitlab']);
 const SETTING_OF: Record<string, string> = {
   'notifications.ntfy': 'notifications.ntfy.*',
@@ -84,7 +91,7 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
               : 'subscription';
         const account = deps.accounts.create(
           {
-            provider: body.provider as 'claude' | 'codex',
+            provider: body.provider as Provider,
             name: body.name,
             kind,
             ...(body.allowed_projects ? { allowed_projects: body.allowed_projects } : {}),

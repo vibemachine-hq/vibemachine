@@ -3789,3 +3789,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the return (earlier attempts were already judged). (3) Cost per finished task is all-time (work before the period
   belongs to the task), split equally among a run's tasks; controller and chat sessions never count as task cost and
   are always reported apart from work. (4) Throughput days are UTC days.
+- **2026-12-07 — Gemini provider: an API-key account on opencode, protocol 40, no price table entries yet (task
+  VM-1155).** (1) `gemini` joins `PROVIDERS` as an account provider (the legacy bridge creates an `api_key` account for
+  a gemini integration), so selection, usage windows, budgets and the accounts pages work unchanged; a subscription
+  is refused (no node login). (2) Node protocol 40: `run.start.provider` may be `gemini`; the master accepts N-1 nodes,
+  so placement refuses protocol-39 nodes for gemini runs instead of failing at dispatch. (3) No Gemini prices: current
+  per-token prices could not be confirmed, so the run cost is opencode's own per-step `cost`; context windows use the
+  default. (4) Vertex AI credentials and gemini chats are left for follow-up tasks.

@@ -4726,8 +4726,8 @@ describe('RunExecutor: opencode-harness runs (VM-1154)', () => {
     runtime.script({ output: opencodeFixture('recorded-tool-call'), exitCode: 0 });
     await ex.start(
       run({
-        // The gemini provider itself comes with VM-1155: RunStart.provider is still claude|codex.
-        provider: 'gemini' as RunStart['provider'],
+        // A gemini run (a provider since VM-1155); openrouter below is not one yet, hence its cast.
+        provider: 'gemini',
         model: 'gemini-3-pro',
         needs: ['opencode'],
         mcp_servers: [

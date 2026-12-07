@@ -5834,6 +5834,17 @@ unknown id would start an empty session), gets the run's MCP servers inline (`mc
 opencode takes every server of the run) and its skills under `OPENCODE_CONFIG_DIR=/tmp/vibem-opencode` (`skills/`).
 opencode's Claude Code compatibility (`CLAUDE.md`, `.claude/skills`) stays on. Node logins are Claude's and Codex's
 only; an opencode provider's key comes with the session env (VM-1155).
+**Gemini** (VM-1155): `gemini` is a provider (`PROVIDERS`); a gemini integration (or the deprecated `vibem account add
+--provider gemini`) is an account of kind `api_key` only (a subscription is refused: no node login) whose vault secret
+reaches the run as `GEMINI_API_KEY` and `GOOGLE_GENERATIVE_AI_API_KEY` (opencode 2.4.5 sends either as
+`x-goog-api-key`); Test = the Gemini API model list (`GET generativelanguage.googleapis.com/v1beta/models?pageSize=1`
+with the key; 400/401/403 = refused key); default run modes chat, research, dev; egress
+`generativelanguage.googleapis.com`; models `gemini-4-hydrogen` (default, `model_policy.providers.gemini`),
+`gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite` (opencode's own list; `modelProvider` maps `gemini-*` and
+`google/gemini-*` to gemini); effort is accepted and not passed. Selection, usage windows and cost work as for Claude
+accounts; the cost is opencode's per-step `cost` (the price table has no Gemini entries yet). Gemini runs need nodes
+of protocol ≥ 40 (placement refuses older ones). Not yet: Vertex AI (service-account credentials), chats on gemini
+(opencode takes no live input).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 

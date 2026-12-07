@@ -285,7 +285,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     adapters: {
       claude: new ClaudeCodeAdapter(),
       codex: new CodexAdapter(),
-      // Providers whose harness is opencode (VM-1154; the providers themselves come with VM-1155).
+      // Providers whose harness is opencode (VM-1154): gemini (VM-1155); openrouter is not a provider yet.
       gemini: new OpencodeAdapter({ modelProvider: 'google' }),
       openrouter: new OpencodeAdapter({ modelProvider: 'openrouter' }),
     },

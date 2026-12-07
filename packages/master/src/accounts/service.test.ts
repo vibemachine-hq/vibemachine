@@ -162,6 +162,22 @@ describe('AccountService credential in one step (task 527)', () => {
 });
 
 describe('AccountService selection (SPEC §9)', () => {
+  it('gemini (VM-1155): an API key only, delivered as GEMINI_API_KEY + GOOGLE_GENERATIVE_AI_API_KEY, selected for gemini', () => {
+    vault.put({ name: 'GEMINI_KEY', value: 'AIza-fake-gemini-0123456789' });
+    expect(() => svc.create({ provider: 'gemini', name: 'g-sub', kind: 'subscription' }, 'owner')).toThrow(/API key/);
+    const g = svc.create({ provider: 'gemini', name: 'gemini-key', kind: 'api_key', secret: 'GEMINI_KEY' }, 'owner');
+    expect(svc.sessionEnv(runOf(g.id))).toEqual({
+      GEMINI_API_KEY: 'AIza-fake-gemini-0123456789',
+      GOOGLE_GENERATIVE_AI_API_KEY: 'AIza-fake-gemini-0123456789',
+    });
+    vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
+    svc.create({ provider: 'claude', name: 'claude-v', kind: 'subscription', secret: 'TOK' }, 'owner');
+    const n = node('pi');
+    // A vault key works on every node; a claude account never serves a gemini run.
+    expect(svc.select({ provider: 'gemini', projectId: project.id, nodeId: n.id })?.name).toBe('gemini-key');
+    expect(svc.select({ provider: 'claude', projectId: project.id, nodeId: n.id })?.name).toBe('claude-v');
+  });
+
   it('picks the first usable account in priority order: state, project, node availability', () => {
     vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
     const n1 = node('pi');

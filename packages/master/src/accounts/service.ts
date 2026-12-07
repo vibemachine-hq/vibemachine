@@ -42,7 +42,17 @@ export const ACCOUNT_SECRET_PREFIX = 'VIBEM_ACCOUNT_';
 export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly string[]>> = {
   claude: { subscription: ['CLAUDE_CODE_OAUTH_TOKEN'], api_key: ['ANTHROPIC_API_KEY'] },
   codex: { subscription: [], api_key: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
+  // opencode's google provider (VM-1155; 2.4.5 sends either as `x-goog-api-key`). No subscription form.
+  gemini: { subscription: [], api_key: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'] },
 };
+
+/** Providers with node logins (a CLI login dir on the node): Claude and Codex; gemini is an API key only (VM-1155). */
+export function nodeLoginProvider(provider: Provider): 'claude' | 'codex' {
+  if (provider === 'claude' || provider === 'codex') return provider;
+  throw HttpError.badRequest(`a ${provider} account has no node login: it is an API key in the vault`, {
+    reason: 'invalid_spec',
+  });
+}
 
 const EMPTY_WINDOW: UsageWindow = {
   window_start: null,
@@ -1241,6 +1251,9 @@ export class AccountService {
   private checkCredential(provider: Provider, kind: Account['kind'], secret: string | null, created = false): void {
     if (kind === 'api_key' && !secret) {
       throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
+    }
+    if (provider === 'gemini' && kind !== 'api_key') {
+      throw HttpError.badRequest('a gemini account is an API key (kind api_key with the key in the vault, VM-1155)');
     }
     if (provider === 'codex' && kind === 'subscription' && secret) {
       throw HttpError.badRequest(

@@ -1901,7 +1901,9 @@ export class RunExecutor {
     try {
       const session = await this.opts.dataDir.sessionData({
         projectId,
-        ...(account ? { account: account.lease, provider: account.provider } : {}),
+        ...(account && (account.provider === 'claude' || account.provider === 'codex')
+          ? { account: account.lease, provider: account.provider }
+          : {}),
       });
       return { env: session.env, mounts: session.mounts };
     } catch (err) {

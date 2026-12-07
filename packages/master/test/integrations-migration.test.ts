@@ -195,6 +195,18 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
         },
       }),
     );
+    // The gemini adapter likewise (VM-1155): the Gemini API's model list, faked.
+    registry.registerBuiltin(
+      'adapter',
+      new AccountIntegrationAdapter('gemini', {
+        account: (id) => db.repos.accounts.get(id),
+        fetch: async (url, init) => {
+          modelCalls.push(url);
+          const ok = init.headers['x-goog-api-key'] === 'value-of-gemini_key';
+          return { ok, status: ok ? 200 : 400 };
+        },
+      }),
+    );
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
       logger: pino({ level: 'silent' }),
@@ -204,7 +216,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
     await app.ready();
     await tick();
-    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY']) {
+    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY', 'GEMINI_KEY']) {
       const s = await api('POST', '/secrets', { name, value: `value-of-${name.toLowerCase()}` });
       expect(s.statusCode, s.body).toBe(201);
     }
@@ -336,6 +348,38 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(modelCalls).toEqual(['https://api.anthropic.com/v1/models?limit=1']);
     expect(key.body).not.toContain('value-of-claude_key');
     expect((await integration('key-b'))?.last_test).toMatchObject({ ok: true });
+  });
+
+  it('a gemini integration (VM-1155): an API key secret ref, Test against the models API, the dev provider', async () => {
+    const sub = await api('POST', '/integrations', { name: 'gem-sub', provider: 'gemini', kinds: ['ai'] });
+    expect(sub.statusCode, sub.body).toBe(400);
+    const add = await api('POST', '/integrations', {
+      name: 'gem',
+      provider: 'gemini',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'GEMINI_KEY' },
+    });
+    expect(add.statusCode, add.body).toBe(201);
+    expect(add.json()).toMatchObject({
+      provider: 'gemini',
+      adapter: true,
+      allowed_modes: ['chat', 'research', 'dev'],
+    });
+    // The account behind it (same id): an API key whose secret goes to gemini runs.
+    const account = db.repos.accounts.get((add.json() as Integration).id);
+    expect(account).toMatchObject({ provider: 'gemini', kind: 'api_key', secret: 'GEMINI_KEY' });
+    const test = await api('POST', '/integrations/gem/test');
+    expect(test.json()).toMatchObject({
+      ok: true,
+      identity: 'api key',
+      capabilities: [{}, { name: 'models', ok: true }],
+    });
+    expect(modelCalls).toEqual(['https://generativelanguage.googleapis.com/v1beta/models?pageSize=1']);
+    expect(test.body).not.toContain('value-of-gemini_key');
+    const dev = await api('PATCH', '/config', { modes: { dev: { provider: 'gemini', model: 'gemini-4-hydrogen' } } });
+    expect(dev.statusCode, dev.body).toBe(200);
+    // Gemini's default run modes leave out test runs.
+    expect((await api('PATCH', '/config', { modes: { test: { provider: 'gemini' } } })).statusCode).toBe(400);
   });
 
   it('run_modes (VM-903): owner-only, defaults per provider, config refuses a mode no integration serves', async () => {

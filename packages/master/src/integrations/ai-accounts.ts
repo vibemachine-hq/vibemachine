@@ -1,5 +1,6 @@
 /**
- * Claude and Codex accounts as AI integrations (SPEC §17.44, task VM-824): the `claude` and `codex` integration adapters.
+ * Claude, Codex and Gemini accounts as AI integrations (SPEC §17.44, tasks VM-824, VM-1155): the `claude`, `codex` and
+ * `gemini` integration adapters (a Gemini account is an API key only; its runs go through opencode).
  * The account (same id as its integration row, VM-819) stays what runs are placed on — selection, session env, state
  * from transcripts and re-login items are the account service's — so the adapter only reports on it:
  *
@@ -30,7 +31,7 @@ export interface AccountAdapterOptions {
   timeoutMs?: number;
 }
 
-type AiProvider = 'claude' | 'codex';
+type AiProvider = 'claude' | 'codex' | 'gemini';
 
 /** The provider's model list: cheapest authenticated call of each API. */
 const MODELS: Record<AiProvider, { url: string; headers: (key: string) => Record<string, string> }> = {
@@ -41,6 +42,11 @@ const MODELS: Record<AiProvider, { url: string; headers: (key: string) => Record
   codex: {
     url: 'https://api.openai.com/v1/models',
     headers: (key) => ({ authorization: `Bearer ${key}` }),
+  },
+  // Gemini API (VM-1155): the key in `x-goog-api-key`, as opencode sends it.
+  gemini: {
+    url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
+    headers: (key) => ({ 'x-goog-api-key': key }),
   },
 };
 
@@ -145,7 +151,8 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
       if (res.ok) {
         return { ok: true, reachable: true, detail: null };
       }
-      if (res.status === 401 || res.status === 403) {
+      // The Gemini API answers an invalid key with 400 API_KEY_INVALID.
+      if (res.status === 401 || res.status === 403 || (this.name === 'gemini' && res.status === 400)) {
         return { ok: false, reachable: true, detail: `the provider refused the API key (HTTP ${res.status})` };
       }
       return { ok: false, reachable: true, detail: `model list answered HTTP ${res.status}` };

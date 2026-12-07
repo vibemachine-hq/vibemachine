@@ -1618,9 +1618,9 @@ export async function buildApp({
       })
     : undefined;
   if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
-  // Claude and Codex accounts as AI integrations (VM-824): Test and health report on the account of the same id.
+  // Claude, Codex and Gemini accounts as AI integrations (VM-824, VM-1155): Test and health report on the account.
   if (db) {
-    for (const provider of ['claude', 'codex'] as const) {
+    for (const provider of ['claude', 'codex', 'gemini'] as const) {
       registry.registerBuiltin(
         'adapter',
         new AccountIntegrationAdapter(provider, { account: (id) => db.repos.accounts.get(id) }),
@@ -2123,7 +2123,12 @@ export async function buildApp({
           : {}),
         ...(accountService ? { accounts: accountService } : {}),
         ...(bus ? { events: bus } : {}),
-        ...(nodeService ? { connectedNodes: () => nodeService.connectedNodes() } : {}),
+        ...(nodeService
+          ? {
+              connectedNodes: () => nodeService.connectedNodes(),
+              protocolOf: (id) => nodeService.protocolOf(id) ?? undefined,
+            }
+          : {}),
         // Run stamps name builds, not bare versions (task VM-533): `0.4.0+3ecb144f`.
         buildStamps: (node: Node) => {
           const live = nodeService?.liveBuild(node.id);
