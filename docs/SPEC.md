@@ -3657,6 +3657,8 @@ existing endpoints are brought in line by the foundation tasks (149–158).
     router/dnsmasq, Pi-hole, AdGuard Home, Umbrel and VPN clients.
 
 ### 17.11 Automations (hooks)
+*The `deploy` and `script` actions and the `deploy-dev` template are replaced by Pipelines (§17.45) and removed by
+VM-991; the other actions stay.*
 Rules `when <event filter> [if <condition>] then <action>` per project or global, evaluated from the outbox.
 Events: run ended (mode, status), task status changed, milestone done, test session passed/failed, inbox answered,
 schedule tick, git push to a branch, node up/down. Actions: run a script in a run environment (e.g.
@@ -3689,6 +3691,8 @@ it ended). Master jobs run one at a time, so a long script delays other master j
 task 97); the deploy action (§17.12) and the settings UI are follow-up tasks.
 
 ### 17.12 Environments and deployments
+*Replaced by Pipelines (§17.45, owner 2026-12-06): removed without aliases by VM-991 (§17.45.8); node deploy targets
+stay.*
 Project entity `environment {name (dev|staging|prod|…), target node(s), deploy action (script/compose/systemd),
 health check, url, gate (none|approval), secrets scope}`; `deployment {env, commit per repo, run/automation, status,
 logs, started/ended}`. Deploys are actions (automation, controller, owner button) — never free-form prompt text;
@@ -5241,7 +5245,8 @@ update dependencies", "every Monday at 9 ask me for the weekly review".
   `@yearly`, evaluated in the owner's timezone (`schedule.timezone`, null = the master host's). A DST gap skips the
   missing minutes; a repeated hour fires once. A timezone change recomputes every next fire.
 - **Action** (one): `create_task {title, description?, priority?}`, `inbox {title, context?}`, `start_run {mode?}`,
-  `deploy {environment}` (one of the project's environments), `runbook {runbook_id, inputs?}` (ask-first by default,
+  `deploy {environment}` (one of the project's environments; removed by VM-991, a pipeline's `schedule` trigger
+  replaces it, §17.45), `runbook {runbook_id, inputs?}` (ask-first by default,
   §17.34) or `event` (nothing but the event). Project actions need a
   project schedule. Every fire publishes `schedule.fired` (`data.schedule {id, name, cron, action}`), so automation
   rules (§17.11) add scripts or webhooks on top: `when: {events: ["schedule.fired"], if: {"data.schedule.name": "nightly"}}`.
@@ -5967,3 +5972,169 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
 5. **Credential isolation**: tests that no provider token appears in run env, files or mounts, API answers, events or
    logs (VM-817/821).
 6. **UI**: e2e of the Integrations tabs with a fake provider at 1280 and 390 px, light and dark (VM-820).
+
+### 17.45 Pipelines (task VM-986, owner 2026-12-06; planned, milestone M19)
+A **pipeline** connects to a server or an integration and runs commands, triggered by what happens in VibeMachine (a
+task verified, a milestone closed, a merge, a tag, a schedule, a webhook, a button). It replaces environments,
+deployments and deploy targets (§17.12) and the automation `deploy`/`script` actions (§17.11): there is no prod/dev
+split, only pipelines and their rules. The controller plans pipelines with the owner (VM-992). Owner principles:
+**scripts first** (command steps are the default in templates, the editor and the planning skill; agent steps only
+for checks a script cannot do, VM-993); **approval off by default**, a per-pipeline toggle (the global `deploy` gate
+goes away); old commands are **removed, not aliased** (no environment, deployment or deploy automation is configured
+in any project, checked 2026-12-06).
+
+#### 17.45.1 Model
+`pipeline {id, project_id (null = global, owner-only), name (slug, unique per project), description, enabled,
+triggers[], rules, vars {k: v}, secrets [{env, secret}], steps[], rollback_steps[], approval (false), runs_may_run
+(false), version}`. Definitions are versioned with history and revert like prompts (§17.18) and can be written as YAML
+(`vibem pipeline add|set -f pipeline.yaml`, the controller's drafts):
+```yaml
+name: deploy-web
+triggers: [{type: merge, repo: web}]                  # merge into the repo's merge_to
+rules: {concurrency: replace, windows: [{days: mon-fri, from: "08:00", to: "20:00"}], approval: false}
+vars: {APP_URL: https://app.example.com}
+secrets: [{env: DEPLOY_KEY, secret: WEB_DEPLOY_KEY}]
+steps:
+  - {name: build, target: {node: {repos: [web], docker_target: web}}, run: "scripts/build.sh", timeout_minutes: 20}
+  - {name: deploy, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: WEB_DEPLOY_KEY}}, run: "./update.sh"}
+  - {name: check, target: {http: {method: GET, url: "https://app.example.com/health", expect_status: [200]}}, retries: 3}
+rollback_steps:
+  - {name: restore, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: WEB_DEPLOY_KEY}}, run: "./rollback.sh"}
+```
+**Step** `{name (unique in the pipeline), target, run (command) | request (HTTP) | instruction (agent), env {k: v},
+timeout_minutes (15), retries (0) + retry_delay_seconds (30), on_failure stop | continue | rollback (stop)}`.
+**Values reach steps as environment variables, never as text pasted into a command**: `vars`, the pipeline's
+`secrets`, the trigger (`VIBEM_TRIGGER_TYPE`, `VIBEM_TRIGGER_REF`, `VIBEM_TRIGGER_SHA`, `VIBEM_TRIGGER_JSON` — event
+text is agent-written, so it is never interpolated into shell text), the run (`VIBEM_PIPELINE`, `VIBEM_PIPELINE_RUN`)
+and earlier steps' outputs: a step appends `key=value` lines to the file `$VIBEM_OUTPUT`, later steps get them as
+`VIBEM_STEP_<STEP>_<KEY>` (at most 64 keys, 4 KiB each). HTTP steps may use `{{vars.x}}`, `{{trigger.ref}}`,
+`{{steps.build.outputs.image}}` in the URL (URL-encoded), headers and a JSON body (JSON-escaped). Validation at save
+(VM-987) rejects unknown targets and integrations, unknown or unusable secrets (by name; never values), secret-looking
+literals in `vars`, `env`, URLs and headers (as integration settings, §17.44.4), invalid triggers and rules, duplicate
+step names and placeholders that name no earlier step.
+
+#### 17.45.2 Targets
+A target says where a step runs; targets reuse integrations (§17.44, kind `deploy`, facet `DeployTarget`) where one
+exists, else take inline settings with secret references. One interface (`PipelineTarget {validate, dryRun, run,
+cancel}`, VM-848) serves the executor; every target has a fake for unit tests.
+- **`node`** (VM-848): a container on a node with a fresh checkout of the project's repos (all, or `repos`) at the
+  trigger's commits (`ref`: the trigger's ref and sha, or `branch`/`tag`/`commit`), like today's deployment job
+  (§17.12: `script.run`, the run image, `memory_mb` 1024, 1 CPU, a read-only git credential per pipeline run, revoked
+  after; nothing is pushed). Steps of one pipeline run that use the same node share the checkout (build, then deploy)
+  and it is removed when the run ends. `node` picks a node by name, else the first ready one that has what the step
+  needs. `docker_target` names a **node deploy target** the owner declared in the node's `deploy-targets.json`
+  (§17.12, unchanged and still owner-only on the node): the container gets that target's filtered Docker socket, its
+  env and the registry access, as deployments do today. An instance never deploys itself through its own node (the
+  node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
+  (VM-1025).
+- **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
+  via_node?}`. Connections start from the master (`via_node`: from that node, for hosts only it reaches). The host key
+  is **pinned**: the first connection (or the dry-run) records it on the pipeline (an owner-visible change in its
+  history); a different key later fails the step with "host key of <host> changed (pinned SHA256:…, got SHA256:…)"
+  and never connects. The command runs with `sh -c`; variables go in an `export` preamble with shell-quoted values,
+  inside the encrypted channel, never logged.
+- **`docker`** (VM-849): a remote Docker engine over TLS (client cert and key from secrets) or SSH (as `ssh`): compose
+  up of a file from the checkout, or run an image; the image tags it replaced are recorded so `rollback` redeploys the
+  previous tag.
+- **`portainer`** (VM-850): a Portainer integration (API token), environment (endpoint) and stack: deploy the stack
+  (file from the checkout or a git reference) and roll back to the previous stack version.
+- **`kubernetes`** (VM-851): a Kubernetes integration (kubeconfig or service-account token from secrets), namespace:
+  apply manifests from the checkout or a Helm chart (`release`, `values`), wait for the rollout (`rollout status`,
+  timeout = the step's), roll back with `helm rollback` / `kubectl rollout undo`.
+- **`http`** (VM-848): `{method, url, headers (values may be `{secret: NAME}`), body, expect_status ([200]),
+  timeout_seconds (30), via_node?}`, sent by the master; redirects are not followed; the status and the first 4 KiB of
+  the (redacted) answer go into the step log.
+- **`agent`** (VM-993, the exception): `{mode research|test|chat, instruction, inputs (names of vars/outputs),
+  timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
+  passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
+  the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
+
+#### 17.45.3 Triggers
+Each trigger fires **once per event** (dedupe key: pipeline, trigger index, event seq or delivery id), from the event
+log like automations (§17.11; the consumer starts at the newest event, never replays history):
+- `manual` — the UI's Run, `vibem pipeline run <name> [--from-step N] [--var k=v]`, the controller; runs only when
+  `runs_may_run` is on (`vibem pipeline run <name> --wait`).
+- `task {to: verified|done, labels?, type?, milestone?}` — a task reaches the status (`task.updated` with `data.to`,
+  `task.done`).
+- `milestone_done {milestone?}` — `milestone.done`.
+- `merge {repo?, branch?}` — a repo's merge branch moved: `run.merged` (post-run merges and merge runs: VibeMachine's
+  own merges, which `repo.pushed` leaves out) or `repo.pushed` on `merge_to` (the owner's or another client's pushes);
+  `branch` overrides `merge_to`; `VIBEM_TRIGGER_SHA` is the new head.
+- `tag {repo?, pattern (glob)}` — a tag was pushed (`repo.tagged`, new with VM-989: the built-in server's hook and the
+  provider webhooks report tag refs).
+- `schedule {cron}` — the §17.38 cron syntax and timezone, evaluated by the schedules tick (missed fires collapse into
+  one); the pipeline owns its cron (no separate schedule row).
+- `webhook` — `POST /api/v1/pipelines/:id/hooks` with an HMAC-SHA256 signature of the body (header
+  `X-VibeMachine-Signature`, key from the vault, `webhook_secret`); the JSON body is `VIBEM_TRIGGER_JSON` (at most
+  64 KiB); a bad signature answers 401 and starts nothing.
+Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
+
+#### 17.45.4 Rules
+- **Conditions** `if {path: value | [values]}` on the trigger's event data, the automations syntax (§17.11).
+- **Concurrency** per pipeline: `queue` (default: one run at a time, the next waits), `replace` (a new trigger
+  cancels the waiting and the running run, then starts) or `skip` (a trigger while one runs is skipped and recorded).
+- **Windows** `[{days (mon-fri, sat,sun, …), from, to}]` in the owner's timezone (`schedule.timezone`); a trigger
+  outside them waits for the next window (`window_policy: wait`, default) or is skipped (`skip`).
+- **Approval** (`approval`, default false): when on, a run first opens one approval inbox card with the planned steps
+  (targets, commands or requests, the resolved commits and trigger); only the owner answers; approved → it runs,
+  anything else → `rejected`. Turning approval off on a pipeline that has it on is owner-only.
+- **Loop guard** `max_per_hour` (default 10): more triggers in a rolling hour are skipped and reported once.
+
+#### 17.45.5 Runs
+`pipeline_run {id, pipeline_id, pipeline_version, trigger {type, event_seq?, data}, vars, status queued |
+waiting_window | waiting_approval | running | succeeded | failed | cancelled | rejected | skipped, steps [{name,
+status pending|running|succeeded|failed|skipped|cancelled, attempts, exit_code, started_at, ended_at, outputs}],
+rerun_of, from_step, error}`. Each run is a job (`pipeline_run`, §17.20) in a queue of its own, so it does not wait
+behind other master jobs; at most `pipelines.max_parallel` (2) run at once on the master.
+- Steps run in order. A failed step is retried `retries` times; then `on_failure` decides: `stop` (the run fails),
+  `continue` (the next step runs; the run still ends failed) or `rollback` (the `rollback_steps` run with
+  `VIBEM_FAILED_STEP`, then the run fails). A step's timeout stops it (container stop, SSH channel close, HTTP abort).
+- **Logs**: per step, output tail 256 KiB (job log), secret values and everything the redactor knows replaced before
+  anything is stored or streamed; logs never hold credentials.
+- **Cancel** stops the current step and runs nothing else (no rollback). **Rerun from a step** starts a new run of the
+  same pipeline version with the same trigger, commits and vars, copying earlier steps' outputs.
+- **Dry-run** (`vibem pipeline test <name> [--event <seq>|--var k=v]`, the editor's Test): resolves the trigger
+  (a sample or a given event), conditions, windows, approval, targets (integration exists and is healthy, a node with
+  the deploy target is ready, an SSH host's key compared to the pin by a key-exchange-only connection), secrets (by
+  name) and placeholders and shows the plan; nothing runs, nothing is sent.
+- **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
+  open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
+
+#### 17.45.6 Security
+- **Keys only from secrets**: SSH keys and passwords, TLS client keys, kubeconfigs, Portainer and HTTP tokens are vault
+  references (scoped to the project or global; owner-only global ones); a definition never holds a value. A pipeline
+  of a project uses its project's secrets and those allowed for it.
+- **Host keys pinned** (ssh, docker over SSH), never "accept any".
+- **No provider tokens for agents**: pipeline steps never get provider credentials (Claude/Codex accounts, the git
+  provider's admin or push tokens; the node-target checkout uses a read-only per-run credential). An agent step's run
+  gets the normal run credentials of its mode and none of the pipeline's secrets.
+- **Who**: the owner manages every pipeline. A project controller creates, edits, dry-runs and runs its project's
+  pipelines when its permissions allow it (`pipelines.edit`, `pipelines.run`, §12 permission matrix, VM-803); it
+  cannot turn approval off or `runs_may_run` on. Runs start only `manual` runs of pipelines with `runs_may_run`.
+  Global pipelines are owner-only.
+- Node deploy targets stay the boundary for host Docker (owner's file on the node, §17.12).
+
+#### 17.45.7 Interfaces
+API `/pipelines` (`GET|POST`, `GET|PATCH|DELETE /pipelines/:id`, `/history`, `/revert`, `POST /pipelines/:id/run`,
+`/test`, `/hooks`; `GET /pipelines/:id/runs`, `GET /pipeline-runs/:id` with step logs, `POST /pipeline-runs/:id/cancel`,
+`/rerun {from_step}`), the generated MCP tools, CLI `vibem pipeline ls|add|set|show|rm|run|test|runs|logs|cancel|rerun`
+(VM-987, VM-988), UI: a Pipelines page per project and a global one (list, editor with steps, targets, secrets,
+triggers and rules, a YAML view, runs with step logs, Rerun from here, Cancel; VM-990), the controller skill
+`vibem:pipeline-planning` (VM-992).
+
+#### 17.45.8 Removal of environments and deploy (VM-991)
+Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
+- §17.12 environments and deployments: tables `environments`, `deployments` (and their history), `/environments*`
+  and `/deployments*` endpoints, the generated MCP tools, `vibem env`, `vibem deploy`, `vibem rollback`, the project
+  page's environments card and deploy dialogs, the `deploy` block of dev and test run prompts and
+  `environment.runs_may_deploy` (now `runs_may_run`), job kind `deployment`.
+- §17.11 automation actions `deploy` and `script`, the template `deploy-dev` (a pipeline template "deploy on merge"
+  replaces it), job kind `automation_script`. Automations keep create task, inbox item, start run and webhook.
+- §17.38 schedule action `deploy` (a pipeline's own `schedule` trigger replaces it).
+- The `deploy` gate in the default `gates` and `gate_hooks.deploy` (the owner changes an existing global `gates`
+  value; per-pipeline approval replaces the gate).
+- Kept: node deploy targets (`deploy-targets.json`, the deploy Docker proxy, `capabilities.deploy_targets`), the
+  node's `script.run` (the `node` target's transport) and runbooks (§17.34).
+- The DB migration drops the tables only when they are empty and no automation or schedule has a `deploy`/`script`
+  action; otherwise it refuses to start the master with a message naming them and the manual conversion (write a
+  pipeline, then delete them).

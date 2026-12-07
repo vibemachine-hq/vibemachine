@@ -3744,3 +3744,20 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   1.22 and 1.24. The Gitea adapter keeps the spec's kinds (git, registry, tracker), so project roles are unchanged. The
   built-in adapter's facet looks the `builtin` provider up on every call, so its token store and merge queue stay a
   single instance.
+- **2026-12-07 — Pipelines spec: values as env vars, own job queue, node deploy targets kept (task VM-986).** SPEC
+  §17.45 puts the owner's 2026-12-06 pipeline decisions into the spec. Choices made while writing it:
+  (1) Event text is agent-written. Trigger data, vars, secrets and step outputs therefore reach commands only as
+  environment variables, as the script action already did. Placeholders are allowed only in HTTP steps, escaped for
+  their position.
+  (2) Pipeline runs get a job queue of their own (at most `pipelines.max_parallel`, 2). Master jobs run one at a time,
+  so a long deploy would otherwise hold every other job.
+  (3) The `merge` trigger listens to `run.merged` and `repo.pushed` on the merge branch, because `repo.pushed` leaves
+  out VibeMachine's own merges. `tag` needs a new `repo.tagged` event.
+  (4) The owner-only node file `deploy-targets.json` stays the boundary for host Docker. Pipelines use it through the
+  `node` target's `docker_target`. A node still refuses its own instance, so VibeMachine updates itself through an
+  `ssh` step or `vibem self-update` (VM-1025).
+  (5) Turning approval off and turning `runs_may_run` on are owner-only, so a controller cannot open the way to a
+  server on its own.
+  (6) Removal (§17.45.8) also covers `vibem rollback`, the schedule action `deploy`, `gate_hooks.deploy` and the
+  `deploy` prompt block. The migration refuses to drop non-empty tables.
+  Each M19 task got a "Spec check" note in its description.
