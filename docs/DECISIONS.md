@@ -3799,3 +3799,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   as a new version, so the owner sees it in the history and a revert unpins it. The run itself uses the pin at once.
   (4) SSH and HTTP run from the master only: `via_node` and SSH-host integrations are refused at save until VM-1151
   instead of being silently ignored. (5) Global pipelines cannot have node steps (no project repos to check out).
+- **2026-12-07 — Pipeline docker steps run on a node against the remote engine; rollback images kept per run (task
+  VM-849).** (1) A docker step is a node step (fresh checkout, so compose files are there) with the project's tools
+  mounted and `DOCKER_HOST` at the remote engine, not Engine API calls from the master: the master never runs step
+  commands, and compose needs the CLI. Mounting the tools without a deploy target needs node protocol 40
+  (`script.run.tools`). (2) Plain `tcp://` without TLS is refused; `ssh://` uses the ssh target's pins (one pin per
+  host and port per pipeline). (3) The images a docker step replaced are kept by the target for the rest of the run
+  and handed to later docker steps as `VIBEM_PREVIOUS_IMAGE_<NAME>`, because the executor drops the outputs of a
+  failed step, and a failed deploy is exactly when the rollback needs them. The first image a container had in the
+  run wins, so a retry or the rollback itself does not overwrite it. (4) The acceptance test runs against
+  docker-in-docker inside the run's test machine (the only place a run gets a privileged container); the test
+  machine is not reachable from the run's network, so the test executes the target's commands there
+  (`scripts/docker-target-it.sh`).

@@ -71,6 +71,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts`, `packages/master/test/ssh-bridge.it.test.ts` and the pipeline ssh steps
   (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it.
+- Pipeline docker steps (task VM-849): `VIBEM_IT_NODE=<node> scripts/docker-target-it.sh` (or
+  `VIBEM_IT_TEST_MACHINE=<id>`) needs a test machine (below): `docker:dind` (1 GiB) in it with TLS on 2376 and sshd on
+  2222, then `packages/master/test/pipeline-docker.it.test.ts` (deploy, failed deploy, rollback to the recorded image,
+  over TLS and SSH; a changed host key) runs the docker target's commands in the machine; dind is removed after it.
 - Host runtime (task 466): `scripts/host-it.sh` runs `packages/node/test/host.it.test.ts` against the host's real systemd
   (needs `sudo -n`; units `vibem-run-it-*`, 48–128 MB, stopped and reset afterwards).
 - Provisioning probe (tasks 420/503/504): `scripts/probe-it.sh` builds the probe for this arch and

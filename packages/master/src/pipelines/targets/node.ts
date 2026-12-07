@@ -38,7 +38,7 @@ export interface NodeTargetOptions {
   newId?: () => string;
 }
 
-type NodeSettings = NonNullable<PipelineStep['target']['node']>;
+export type NodeSettings = NonNullable<PipelineStep['target']['node']>;
 
 function settings(step: PipelineStep): NodeSettings {
   const t = step.target.node;
@@ -82,10 +82,22 @@ export class NodeTarget implements PipelineTargetRunner {
     return out;
   }
 
-  async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
-    const t = settings(ctx.step);
+  run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
+    return this.runOnNode(ctx, settings(ctx.step));
+  }
+
+  /**
+   * One step as `script.run` (also the docker target's transport, VM-849): `extra.prelude` and `extra.epilogue` are
+   * shell text around the command inside the wrapper (the epilogue runs whatever the command's exit and may append to
+   * `$VIBEM_OUTPUT`), `extra.env` adds session env, `extra.tools` mounts the project's tools.
+   */
+  async runOnNode(
+    ctx: PipelineStepContext,
+    t: NodeSettings,
+    extra: { prelude?: string; epilogue?: string; env?: Record<string, string>; tools?: boolean; what?: string } = {},
+  ): Promise<PipelineStepResult> {
     const projectId = ctx.run.project_id;
-    if (!projectId) throw new Error('a node step needs a project to check out');
+    if (!projectId) throw new Error(`a ${extra.what ?? 'node'} step needs a project to check out`);
     // A step's own ref wins; else the commits earlier node steps of the run got (for the repos it checks out).
     const earlier = Object.entries(this.commits.get(ctx.run.id) ?? {}).filter(([r]) => !t.repos || t.repos.includes(r));
     const checkout: ScriptCheckout | null =
@@ -95,7 +107,13 @@ export class NodeTarget implements PipelineTargetRunner {
     if (minutes * 60 > MAX_TIMEOUT_S) ctx.log(`vibem: the node stops a step after ${MAX_TIMEOUT_S / 3600} h\n`);
     const marker = outputMarker();
     const command = wrapCommand(
-      `vibem_cmd="$${STEP_COMMAND_ENV}"; unset ${STEP_COMMAND_ENV}; sh -c "$vibem_cmd"`,
+      [
+        extra.prelude,
+        `vibem_cmd="$${STEP_COMMAND_ENV}"; unset ${STEP_COMMAND_ENV}; sh -c "$vibem_cmd"`,
+        ...(extra.epilogue ? ['vibem_step_rc=$?', extra.epilogue, '(exit "$vibem_step_rc")'] : []),
+      ]
+        .filter(Boolean)
+        .join('\n'),
       marker,
     );
     const noted = (line: string) => ctx.log(`vibem: ${line}\n`);
@@ -112,10 +130,11 @@ export class NodeTarget implements PipelineTargetRunner {
         ...(checkout ? { checkout } : {}),
         ...(t.repos ? { repos: t.repos } : {}),
         ...(t.node ? { node: t.node } : {}),
-        session_env: { ...ctx.env, [STEP_COMMAND_ENV]: ctx.step.run ?? 'true' },
+        ...(extra.tools ? { tools: true } : {}),
+        session_env: { ...ctx.env, ...extra.env, [STEP_COMMAND_ENV]: ctx.step.run ?? 'true' },
         isolated: true,
       },
-      'pipeline node steps',
+      `pipeline ${extra.what ?? 'node'} steps`,
       { registry: t.docker_target !== undefined },
     );
     if (res.commits && Object.keys(res.commits).length) {

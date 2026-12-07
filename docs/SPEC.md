@@ -6169,7 +6169,19 @@ rsa, and is written into every ssh step of the pipeline to that host and port as
 trusts only that key. Keys (PKCS#8 Ed25519 converted to OpenSSH's format) and passwords (an askpass helper reading a
 file) sit in a private temp dir for the attempt. The remote runs `sh -c 'eval "$(cat)"'` and the script (export
 preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` and `via_node` are
-refused at save until VM-1151. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
+refused at save until VM-1151. **docker** (VM-849, `targets/docker.ts`): runs like a node step (a container on a
+node with a fresh checkout, so a compose file of the repo is at hand) with the project's tools mounted
+(`script.run.tools`, node protocol 40: the docker CLI and compose from the `docker-client` tool) and `DOCKER_HOST` at
+the remote engine; the node's own Docker is never reachable. `tcp://` needs TLS (`ca_secret`, `cert_secret`,
+`key_secret` as files in a private dir, `DOCKER_TLS_VERIFY=1`; plain tcp is refused); `ssh://user@host[:port]` takes
+`key_secret` and the host key pinned exactly like the ssh target (same pins, shared with ssh steps to that host and
+port), enforced by an `ssh` wrapper first on PATH (`StrictHostKeyChecking=yes`, one known_hosts line). The private
+dir is the first of HOME, the workspace and TMPDIR where a file may execute (/tmp is often noexec). The wrapper lists
+the engine's running containers before and after the command: changed or removed ones are output as
+`replaced_images` and `previous_image_<name>`, and the target keeps the first image each container had in the run,
+so every later docker step of the run, rollback steps after a failed deploy included (whose outputs the executor
+drops), gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES` to redeploy it. Docker-host integrations
+come with VM-1157. **http**: `fetch` with `redirect: manual`, the query left out of the log line, a
 header value with a line break fails the step, a body object is sent as JSON (`content-type` default
 `application/json`), outputs `status=<code>`.
 

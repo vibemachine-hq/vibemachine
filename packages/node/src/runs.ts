@@ -1388,6 +1388,12 @@ export class RunExecutor {
           COMPOSE_DOCKER_CLI_BUILD: '0',
           VIBEM_DEPLOY_TARGET: target.name,
         };
+      } else if (spec.tools) {
+        // A pipeline docker step (protocol 40, VM-849): the project's tools (the docker CLI and compose from
+        // `docker-client`) for a remote engine; no Docker socket of this node.
+        const session = await this.terminalSession(spec.project_id);
+        deploy.mounts = session.mounts;
+        deploy.env = { ...session.env };
       }
       const startSpec = {
         runId: spec.id,
@@ -1395,8 +1401,8 @@ export class RunExecutor {
         argv: ['sh', '-c', spec.command],
         // The container sees the project's vault secrets and the read-only git token, never node-only credentials.
         ...splitSecretEnv(ws.env, containerSecrets(secrets), {
-          ...(target ? {} : (spec.env ?? {})),
           ...deploy.env,
+          ...(target ? {} : (spec.env ?? {})),
           VIBEM_SCRIPT_ID: spec.id,
           ...registryContainerEnv(secrets),
         }),

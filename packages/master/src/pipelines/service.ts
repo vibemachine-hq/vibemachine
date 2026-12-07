@@ -34,6 +34,7 @@ import type { EventBus } from '../events/index.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
+import { dockerEndpoint } from './targets/docker.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -215,31 +216,32 @@ export class PipelineService {
 
   // ── ssh host keys (VM-848) ─────────────────────────────────────────────────
 
-  /** The host key the pipeline's current definition pins for host:port (any of its ssh steps), or null. */
+  /** The host key the pipeline's current definition pins for host:port (its ssh and ssh:// docker steps), or null. */
   hostKeyPin(pipelineId: string, host: string, port: number): string | null {
     const row = this.repo.get(pipelineId);
     if (!row) return null;
-    const same = (s: PipelineStep) =>
-      s.target.ssh?.host.toLowerCase() === host.toLowerCase() && (s.target.ssh.port ?? 22) === port;
-    return (
-      [...row.steps, ...row.rollback_steps].find((s) => same(s) && s.target.ssh?.host_key)?.target.ssh?.host_key ?? null
-    );
+    for (const s of [...row.steps, ...row.rollback_steps]) {
+      const e = sshEndpointOf(s);
+      if (e && e.host_key && e.host === host.toLowerCase() && e.port === port) return e.host_key;
+    }
+    return null;
   }
 
   /**
-   * Pins a host key on first use (§17.45.2): every ssh step of the pipeline to host:port without a `host_key` gets it,
-   * as a new version (its history shows the change); `pipeline.updated` with actor `pipeline:<id>`. A pipeline that
-   * pins the host already, or is gone, stays as it is.
+   * Pins a host key on first use (§17.45.2): every ssh step (and ssh:// docker step, VM-849) of the pipeline to
+   * host:port without a `host_key` gets it, as a new version (its history shows the change); `pipeline.updated` with
+   * actor `pipeline:<id>`. A pipeline that pins the host already, or is gone, stays as it is.
    */
   pinHostKey(pipelineId: string, host: string, port: number, fingerprint: string): void {
     const row = this.repo.get(pipelineId);
     if (!row || this.hostKeyPin(pipelineId, host, port)) return;
     const pin = (steps: PipelineStep[]) =>
-      steps.map((s) =>
-        s.target.ssh && s.target.ssh.host.toLowerCase() === host.toLowerCase() && (s.target.ssh.port ?? 22) === port
-          ? { ...s, target: { ssh: { ...s.target.ssh, host_key: fingerprint } } }
-          : s,
-      );
+      steps.map((s) => {
+        const e = sshEndpointOf(s);
+        if (!e || e.host !== host.toLowerCase() || e.port !== port) return s;
+        if (s.target.ssh) return { ...s, target: { ssh: { ...s.target.ssh, host_key: fingerprint } } };
+        return { ...s, target: { docker: { ...s.target.docker, host_key: fingerprint } } };
+      });
     const updated = this.repo.update(row.id, { steps: pin(row.steps), rollback_steps: pin(row.rollback_steps) });
     if (updated && updated.version !== row.version) {
       this.publish(
@@ -787,6 +789,25 @@ function globMatch(pattern: string, text: string): boolean {
 }
 
 /** One line per step: where it runs and what it does. */
+/** The SSH endpoint a step connects to (an ssh step, or a docker step with an ssh:// url), host lower-cased. */
+function sshEndpointOf(s: PipelineStep): { host: string; port: number; host_key: string | null } | null {
+  if (s.target.ssh) {
+    return {
+      host: s.target.ssh.host.toLowerCase(),
+      port: s.target.ssh.port ?? 22,
+      host_key: s.target.ssh.host_key ?? null,
+    };
+  }
+  const url = s.target.docker?.url;
+  if (!url?.startsWith('ssh://')) return null;
+  try {
+    const e = dockerEndpoint(url);
+    return { host: e.host.toLowerCase(), port: e.port, host_key: s.target.docker?.host_key ?? null };
+  } catch {
+    return null;
+  }
+}
+
 export function summary(s: PipelineStep): string {
   const t = s.target;
   const cmd = s.run ? `: ${s.run.split('\n')[0]!.slice(0, 120)}` : '';

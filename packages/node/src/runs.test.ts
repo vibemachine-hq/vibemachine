@@ -3557,6 +3557,18 @@ describe('automation scripts (task 356)', () => {
     expect(runtime.started.at(-1)!.env).toMatchObject({ APP_MODE: 'staging', VIBEM_SCRIPT_ID: SCRIPT });
   });
 
+  it('tools (protocol 40, VM-849): the project tools are mounted without any Docker socket; not without it', async () => {
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.script(spec({ tools: true, env: { STEP: 'x' } }));
+    const withTools = runtime.started.at(-1)!;
+    expect((withTools.mounts ?? []).map((m) => m.target)).toEqual(expect.arrayContaining(['/vibem/tools']));
+    expect((withTools.mounts ?? []).some((m) => m.target === '/var/run/docker.sock')).toBe(false);
+    expect(withTools.env).toMatchObject({ STEP: 'x' });
+    runtime.script({ output: [], exitCode: 0 });
+    await executor.script(spec());
+    expect((runtime.started.at(-1)!.mounts ?? []).map((m) => m.target)).not.toContain('/vibem/tools');
+  });
+
   it('reports a failing exit and stops the container after its timeout', async () => {
     runtime.script({ output: ['boom'], exitCode: 3 });
     expect(await executor.script(spec())).toMatchObject({ exit_code: 3, output: 'boom', timed_out: false });

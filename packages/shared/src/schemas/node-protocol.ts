@@ -1499,8 +1499,16 @@ export const NodeScriptRunMessage = z.object({
     health_checks: z.array(NodeHealthCheck).max(10).optional(),
     /** A deployment's environment variables (protocol 32, VM-259): container env below the deploy target's. */
     env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(4000)).optional(),
+    /**
+     * The project's tools in the container (protocol 40, VM-849: pipeline docker steps), as a deploy target gets them
+     * (Nix profiles: the docker CLI and compose from `docker-client`), without any Docker socket of the node.
+     */
+    tools: z.boolean().optional(),
   }),
 });
+
+/** First protocol whose `script.run` takes `tools` (VM-849). */
+export const SCRIPT_TOOLS_PROTOCOL = 40;
 export type NodeScriptRunMessage = z.infer<typeof NodeScriptRunMessage>;
 
 /** `command.result.result` of a `script.run`. */

@@ -231,6 +231,7 @@ import { PIPELINE_APPROVAL_KEY, PIPELINE_RUN_JOB, PipelineRunService } from './p
 import { PipelineTriggers } from './pipelines/triggers.js';
 import { PipelineService } from './pipelines/service.js';
 import type { PipelineTargets } from './pipelines/targets.js';
+import { DockerTarget } from './pipelines/targets/docker.js';
 import { HttpTarget } from './pipelines/targets/http.js';
 import { NodeTarget } from './pipelines/targets/node.js';
 import { SshTarget, type SshTargetOptions } from './pipelines/targets/ssh.js';
@@ -3909,16 +3910,30 @@ export async function buildApp({
               }
             : {}),
         });
+        const hostKeyPins = {
+          get: (id: string, host: string, port: number) => pipelines.hostKeyPin(id, host, port),
+          pin: (id: string, host: string, port: number, fingerprint: string) =>
+            pipelines.pinHostKey(id, host, port, fingerprint),
+        };
+        // node and docker steps run on nodes (script.run); docker reuses the node transport (VM-849).
+        const nodeTargets = (scripts: AutomationScripts): PipelineTargets => {
+          const node = new NodeTarget({ scripts });
+          return {
+            node,
+            docker: new DockerTarget({
+              node,
+              pins: hostKeyPins,
+              ...(pipelineSsh?.keyscan ? { keyscan: pipelineSsh.keyscan } : {}),
+            }),
+          };
+        };
         stepTargets = pipelineTargets ?? {
           ssh: new SshTarget({
             ...pipelineSsh,
-            pins: {
-              get: (id, host, port) => pipelines.hostKeyPin(id, host, port),
-              pin: (id, host, port, fingerprint) => pipelines.pinHostKey(id, host, port, fingerprint),
-            },
+            pins: hostKeyPins,
           }),
           http: new HttpTarget(),
-          ...(automationScripts ? { node: new NodeTarget({ scripts: automationScripts }) } : {}),
+          ...(automationScripts ? nodeTargets(automationScripts) : {}),
         };
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({

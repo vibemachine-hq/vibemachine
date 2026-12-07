@@ -16,6 +16,7 @@ import {
   JOB_TERMINAL,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
+  SCRIPT_TOOLS_PROTOCOL,
   type JsonObject,
   type Node,
   type NodeHealthCheck,
@@ -120,6 +121,8 @@ export interface ScriptDispatch {
   isolated?: boolean;
   /** The command as the log shows it (default `command`). */
   display?: string;
+  /** The project's tools in the container (a pipeline docker step, VM-849; protocol 40). */
+  tools?: boolean;
 }
 
 export class AutomationScripts {
@@ -326,7 +329,7 @@ export class AutomationScripts {
     const node = this.pickNode(
       what,
       params.deploy_target,
-      params.checkout || params.health_checks ? 32 : 17,
+      params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout || params.health_checks ? 32 : 17,
       params.node,
     );
     const id = params.id;
@@ -373,6 +376,7 @@ export class AutomationScripts {
           ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
           ...(params.checkout ? { checkout: params.checkout } : {}),
           ...(params.health_checks ? { health_checks: params.health_checks } : {}),
+          ...(params.tools ? { tools: true } : {}),
           ...(params.environment?.vars && Object.keys(params.environment.vars).length
             ? { env: params.environment.vars }
             : {}),

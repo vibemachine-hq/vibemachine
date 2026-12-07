@@ -92,3 +92,13 @@ export class MarkerSplitter {
     return this.captured ?? '';
   }
 }
+
+/** `key=value` lines of an outputs text as a map (the last value of a key wins); other lines are skipped. */
+export function parseOutputsText(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of text.split('\n')) {
+    const eq = line.indexOf('=');
+    if (eq > 0) out[line.slice(0, eq).trim()] = line.slice(eq + 1).replace(/\r$/, '');
+  }
+  return out;
+}
