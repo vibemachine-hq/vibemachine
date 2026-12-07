@@ -6202,7 +6202,7 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    **Light and heavy (VM-860).** Light = Gitea, Forgejo, `registry:2`, ntfy, Conduit, Mailpit, Vault, Portainer, sshd
    (≤ 512 MB, ≤ 256 pids each): they fit the default `docker_in_run.mem_limit_mb` and may run in any test run or dev run
    that needs them; the gate itself starts none. Heavy = GitLab CE (4 GB, 4096 pids), later Harbor and Plane: never in
-   the gate or an ordinary test run. They run from a **runbook that reserves them**: `requires.resources`
+   the gate or an ordinary test run (Harbor, 1152 MB, is heavy but fits a 2 GB run budget). They run from a **runbook that reserves them**: `requires.resources`
    (`memory_mb`, `pids`, `cpus`; `vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`) is added to the
    run's requests on top of its own (capped) requests and recorded as `resources.services`, so placement takes only a
    node whose allocatable resources hold the run and its services (otherwise `no_placement` names what is short); an
@@ -6216,8 +6216,16 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    run itself reports its own pids limit hits as before (VM-758).
    `scripts/it-services.mjs up|run|down <svc…>` starts them (Gitea, Forgejo, `registry:2` with htpasswd, ntfy,
    Conduit, Mailpit, Vault dev, Portainer CE and sshd in runs; docker-in-docker and kind need a privileged container,
-   so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Harbor and Plane are multi-container and not wired
-   yet). Ollama was dropped from the plan (owner 2026-12-06).
+   so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Plane is multi-container and not wired yet).
+   **Harbor (VM-1177)** is wired as a heavy multi-container service: Harbor 2.11.2 from its goharbor images without the
+   installer — Harbor's own `prepare` writes the configs and secrets into two named volumes, eight components (db,
+   redis, registry, registryctl, core, portal, jobservice, proxy) mount their files from them with `volume-subpath`
+   (no bind mounts, no privileges) on a network of their own; the proxy is the service's container. The caps add up to
+   1152 MB (idle ~180 MB), so it fits a 2 GB Docker-in-run budget; it still needs `--heavy`. Provisioned: project
+   `vibem`, robots `rw` (repository pull/push/delete/list, artifact read/list/delete, tag list) and `ro` (pull), both
+   with project read; exports `VIBEM_IT_HARBOR_URL`, `_PROJECT`, `_USER`/`_PASSWORD`, `_SCOPED_USER`/`_SCOPED_PASSWORD`,
+   `_ADMIN_PASSWORD` for `packages/master/test/harbor.contract.test.ts`. Ollama was dropped from the plan (owner
+   2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Codeberg (VM-829), Bitbucket, Docker Hub, Jira
    Cloud, Slack, Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
    spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,

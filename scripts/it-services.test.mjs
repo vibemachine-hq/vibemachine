@@ -2,8 +2,12 @@
 // has a free test port of its own in 3101–3119, and the refusals (heavy, privileged in runs, not wired) say why.
 import { describe, expect, it } from 'vitest';
 import {
+  HARBOR_COMPONENTS,
   IN_RUN,
   SERVICES,
+  harborComponentArgs,
+  harborConfig,
+  parseEnvFile,
   budgetRefusal,
   containerName,
   memoryMb,
@@ -54,7 +58,9 @@ describe('it-services catalog (VM-822)', () => {
   it('refuses heavy services without --heavy, unwired ones and unknown names with a reason', () => {
     expect(refusal('gitlab', SERVICES.gitlab, { heavy: false })).toMatch(/heavy .*nightly.*--heavy/);
     expect(refusal('gitlab', SERVICES.gitlab, { heavy: true })).toBeNull();
-    expect(refusal('harbor', SERVICES.harbor, { heavy: true })).toMatch(/not wired yet/);
+    expect(refusal('harbor', SERVICES.harbor, { heavy: true })).toBeNull();
+    expect(refusal('harbor', SERVICES.harbor, { heavy: false })).toMatch(/heavy/);
+    expect(refusal('plane', SERVICES.plane, { heavy: true })).toMatch(/not wired yet/);
     expect(refusal('nope', undefined, { heavy: false })).toMatch(/unknown service nope/);
     const dind = refusal('dind', SERVICES.dind, { heavy: false });
     if (IN_RUN) expect(dind).toMatch(/test machine/);
@@ -103,5 +109,63 @@ describe('heavy services and the run budget (VM-860)', () => {
     );
     expect(pidsProblem('gitlab', { events: '', exitCode: 134, limit: 4096 })).toMatch(/exited 134 \(SIGABRT\)/);
     expect(pidsProblem('gitlab', { events: 'max 0\n', exitCode: 0, limit: 4096 })).toBeNull();
+  });
+});
+
+describe('harbor (VM-1177)', () => {
+  it("memory is the components' caps together; pids the largest cap; it fits a 2 GB run budget", () => {
+    const caps = Object.values(HARBOR_COMPONENTS);
+    expect(memoryMb(SERVICES.harbor.memory)).toBe(caps.reduce((n, [, m]) => n + memoryMb(m), 0));
+    expect(SERVICES.harbor.pids).toBe(Math.max(...caps.map(([, , p]) => p)));
+    expect(budgetRefusal(['harbor'], { memMb: 2048, maxPids: 1024 })).toBeNull();
+    expect(budgetRefusal(['harbor'], { memMb: 1024, maxPids: 1024 })).toMatch(/needs 1152 MB/);
+  });
+
+  it('harbor.yml: plain http on the given host and port, quoted passwords (a leading - is no YAML list)', () => {
+    const yml = harborConfig({ host: 'vibem-test-harbor-x', port: 8080, adminPassword: '-a"b', dbPassword: '_c' });
+    expect(yml).toContain('hostname: vibem-test-harbor-x\nhttp:\n  port: 8080\n');
+    expect(yml).toContain('harbor_admin_password: "-a\\"b"');
+    expect(yml).toContain('  password: "_c"');
+    expect(yml).toMatch(/^_version: 2\.11\.0$/m);
+    expect(yml).not.toMatch(/^https:/m);
+  });
+
+  it('components mount from the two volumes (no bind mounts), capped, aliased as the configs expect', () => {
+    for (const c of Object.keys(HARBOR_COMPONENTS)) {
+      const args = harborComponentArgs(c);
+      const [alias, memory] = HARBOR_COMPONENTS[c];
+      expect(args.slice(0, 3)).toEqual([
+        'create',
+        '--name',
+        c === 'proxy' ? containerName('harbor') : expect.stringMatching(/^vibem-test-harbor-/),
+      ]);
+      expect(args).toEqual(
+        expect.arrayContaining(['--network-alias', alias, '--memory', memory, '--memory-swap', memory]),
+      );
+      expect(args.filter((a) => a === '-v')).toEqual([]);
+      for (const m of args.filter((a, i) => args[i - 1] === '--mount'))
+        expect(m).toMatch(/^type=volume,src=vibem-test-harbor-(cfg|data)/);
+    }
+    expect(harborComponentArgs('core')).toEqual(
+      expect.arrayContaining([expect.stringMatching(/volume-subpath=core\/app\.conf$/)]),
+    );
+    // The portal's nginx.conf comes in as its directory (a file subpath onto an image file fails) with -c.
+    expect(harborComponentArgs('portal').slice(-5)).toEqual([
+      'nginx',
+      '-c',
+      '/etc/harbor-portal/nginx.conf',
+      '-g',
+      'daemon off;',
+    ]);
+    expect(harborComponentArgs('proxy', { publish: '127.0.0.1:3115:3115' })).toEqual(
+      expect.arrayContaining(['-p', '127.0.0.1:3115:3115']),
+    );
+    expect(harborComponentArgs('db', { env: { POSTGRES_PASSWORD: 'x' } })).toEqual(
+      expect.arrayContaining(['-e', 'POSTGRES_PASSWORD=x', '--shm-size', '128m']),
+    );
+  });
+
+  it('env files: KEY=value lines, values with = kept, blanks and comments skipped', () => {
+    expect(parseEnvFile('A=1\n\n# c\nB=x=y\nlower=no\nC=')).toEqual({ A: '1', B: 'x=y', C: '' });
   });
 });
