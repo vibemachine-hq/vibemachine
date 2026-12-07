@@ -82,7 +82,12 @@ export const chatRequestCommands: Command[] = [
       'ask the owner through a window in your chat (controller and chat sessions): kind text = {title, text?, ' +
       'placeholder?, options?}; kind secret = {name, type: ssh_private_key|token|user_password|text, ' +
       'scope?: project|global, description?, public_key_hint?, project?} — you get only {name, scope, type, ' +
-      'public_key?}, never the value; the answer arrives as a message with a summary line and the answer as JSON',
+      'public_key?}, never the value; kind questions = {title, text?, questions: [{id, question, options?, multi?, ' +
+      'recommended?, other?, required?}]} for decisions (one question per item, options plus an Other answer, all ' +
+      'answered at once) → {answers: {<id>: {selected, other?}}}; kind form = {title, text?, fields: [{id, label, ' +
+      'type: text|number|select|toggle|node|project|repo|integration|secret|file, required?, options?, default?, …}]} ' +
+      '→ {values: {<id>: …}}, pickers give names, files arrive as attachments of the answer message; the answer ' +
+      'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
       { name: 'spec', required: true },
@@ -127,7 +132,9 @@ export const chatRequestCommands: Command[] = [
   },
   {
     path: ['chat', 'answer'],
-    summary: 'answer a pending chat request (owner): the answer as JSON, e.g. {"text": "eu-west"} for a text request',
+    summary:
+      'answer a pending chat request (owner): the answer as JSON, e.g. {"text": "eu-west"} for a text request, ' +
+      '{"answers": {"db": {"selected": ["postgres"]}}} for questions, {"values": {"host": "web-1"}} for a form',
     args: [
       { name: 'id', required: true },
       { name: 'answer', required: true },
