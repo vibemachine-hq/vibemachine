@@ -15,7 +15,7 @@ describe.skipIf(!url || !token)('Gitea per-run MCP tokens (VM-1207, live)', () =
     url,
     settings: { owner },
     auth: { method: 'token', secret: token },
-  } as IntegrationConfig;
+  } as unknown as IntegrationConfig;
   const api = (path: string, auth: string, init: RequestInit = {}) =>
     fetch(`${url}/api/v1${path}`, {
       ...init,
