@@ -16100,7 +16100,7 @@ test('board lanes: an expanded lane collapses on an outside click; the counter o
     const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
     await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
     await expect.poll(async () => (await now()).order_policy).toBe(policy);
-    await order.getByRole('checkbox', { name: 'wait for merge' }).setChecked(!before.wait_for_merge);
+    await order.getByRole('checkbox', { name: 'wait for merge' }).click(); // controlled: flips once the master answers
     await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
     await order.getByRole('button', { name: 'Unordered' }).click();
     await expect.poll(async () => (await now()).ordered).toBe(false);
