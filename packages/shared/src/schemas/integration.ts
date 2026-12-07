@@ -234,14 +234,17 @@ const IntegrationUrl = z
 const IntegrationSettings = z.record(z.string().min(1).max(100), z.unknown());
 
 /**
- * "MCP for agents" (SPEC §17.44.6, task VM-821): a third-party MCP server attached to runs of the integration's allowed
- * projects through the master's proxy (`/integrations/:ref/mcp`), the credential added by the master. `server.url` is
- * the remote Streamable HTTP endpoint; the credential goes into `auth_header` as `auth_prefix` + secret. `modes` are
- * the run modes that get it; `tool_allowlist` (empty = every tool) narrows its tools; `write_tools` off hides tools not
- * annotated read-only. A stdio server in a node sidecar and per-run tokens are later forms (not accepted yet).
+ * "MCP for agents" (SPEC §17.44.6, tasks VM-821, VM-1058): a third-party MCP server attached to runs of the
+ * integration's allowed projects through the master's proxy (`/integrations/:ref/mcp`), the credential added by the
+ * master. Remote form (`transport: http`): `url` is the Streamable HTTP endpoint; the credential goes into
+ * `auth_header` as `auth_prefix` + secret. stdio form (`transport: stdio`): `command` + `args` run in a memory-capped
+ * sidecar container of the run image on a node (`node`, empty = any connected node), outside every run container, with
+ * the credential in its env as `credential_env`; `env` holds plain values only. `modes` are the run modes that get it;
+ * `tool_allowlist` (empty = every tool) narrows its tools; `write_tools` off hides tools not annotated read-only.
+ * Per-run tokens are a later form (not accepted yet).
  */
-export const IntegrationMcpServer = named(
-  'IntegrationMcpServer',
+export const IntegrationMcpHttpServer = named(
+  'IntegrationMcpHttpServer',
   z.strictObject({
     transport: z.literal('http'),
     url: z
@@ -259,6 +262,36 @@ export const IntegrationMcpServer = named(
     /** Before the credential in `auth_header`; default `Bearer ` (stored filled in). */
     auth_prefix: z.string().max(40).optional(),
   }),
+);
+export type IntegrationMcpHttpServer = z.infer<typeof IntegrationMcpHttpServer>;
+
+const McpEnvName = z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,127}$/, { message: 'expected an env variable name' });
+
+/** Memory of a stdio sidecar when the toggle names none (task VM-1058). */
+export const MCP_SIDECAR_DEFAULT_MEMORY_MB = 256;
+
+export const IntegrationMcpStdioServer = named(
+  'IntegrationMcpStdioServer',
+  z.strictObject({
+    transport: z.literal('stdio'),
+    /** The server's command in the run image (e.g. `npx`, or a tool installed on the node). */
+    command: z.string().trim().min(1).max(500),
+    args: z.array(z.string().max(1000)).max(64).optional(),
+    /** Plain env of the server (never a secret: the credential goes to `credential_env`). */
+    env: z.record(McpEnvName, z.string().max(2000)).optional(),
+    /** Env variable that gets the integration's credential; default `MCP_TOKEN` (stored filled in). */
+    credential_env: McpEnvName.optional(),
+    /** Memory cap of the sidecar container; default 256 MB (stored filled in). */
+    memory_mb: z.number().int().min(64).max(4096).optional(),
+    /** Node (name or id) that runs the sidecar; empty = any connected node. */
+    node: z.string().min(1).max(100).nullable().optional(),
+  }),
+);
+export type IntegrationMcpStdioServer = z.infer<typeof IntegrationMcpStdioServer>;
+
+export const IntegrationMcpServer = named(
+  'IntegrationMcpServer',
+  z.discriminatedUnion('transport', [IntegrationMcpHttpServer, IntegrationMcpStdioServer]),
 );
 export type IntegrationMcpServer = z.infer<typeof IntegrationMcpServer>;
 

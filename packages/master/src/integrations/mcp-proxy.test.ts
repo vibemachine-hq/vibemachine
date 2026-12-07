@@ -1,7 +1,7 @@
 // "MCP for agents" proxy (SPEC §17.44.6, task VM-821) against a scripted remote MCP server: the master adds the
 // integration's credential, runs see only allowlisted tools (read-only ones unless writes are on and allowed), tool
 // calls are refused, rate-limited and audited, SSE answers are read up to the response, and no credential comes back.
-import { ExtensionRegistry } from '@vibem/shared';
+import { ExtensionRegistry, type NodeMcpSidecarSpec } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
@@ -187,5 +187,156 @@ describe('MCP for agents proxy (VM-821)', () => {
     service.patch('hub', { mcp: { enabled: false } }, undefined, 'owner');
     expect(proxy.entries(projectId, 'dev')).toEqual([]);
     await expect(rpc(runGrant(), 'tools/list')).rejects.toMatchObject({ statusCode: 404 });
+  });
+
+  describe('stdio server in a node sidecar (VM-1058)', () => {
+    type Sent = { nodeId: string; spec: NodeMcpSidecarSpec; message: Record<string, unknown> };
+    let sent: Sent[];
+    let stopped: [string, string][];
+    let nodes: { id: string; name: string; secure: boolean }[];
+    let failWith: Error | null;
+
+    beforeEach(() => {
+      sent = [];
+      stopped = [];
+      failWith = null;
+      nodes = [
+        { id: 'N2', name: 'beta', secure: true },
+        { id: 'N1', name: 'alpha', secure: true },
+      ];
+      proxy.attachSidecars({
+        nodes: () => [...nodes].sort((a, b) => a.name.localeCompare(b.name)),
+        send: (nodeId, spec, message) => {
+          sent.push({ nodeId, spec, message });
+          if (failWith) return Promise.reject(failWith);
+          if (message.id === undefined) return Promise.resolve(null);
+          const result =
+            message.method === 'tools/list'
+              ? { tools: TOOLS }
+              : { content: [{ type: 'text', text: `called (echo ${TOKEN})` }] };
+          return Promise.resolve({ jsonrpc: '2.0', id: message.id, result });
+        },
+        stop: (nodeId, key) => {
+          stopped.push([nodeId, key]);
+          return Promise.resolve(true);
+        },
+      });
+      service.patch(
+        'hub',
+        {
+          mcp: {
+            enabled: true,
+            server: { transport: 'stdio', command: 'npx', args: ['-y', 'hub-mcp'], env: { HUB_REGION: 'eu' } },
+          },
+        },
+        undefined,
+        'owner',
+      );
+    });
+
+    it('stores the defaults and refuses a secret in the plain env', () => {
+      expect(service.rowOf('hub').mcp.server).toEqual({
+        transport: 'stdio',
+        command: 'npx',
+        args: ['-y', 'hub-mcp'],
+        env: { HUB_REGION: 'eu' },
+        credential_env: 'MCP_TOKEN',
+        memory_mb: 256,
+        node: null,
+      });
+      expect(() =>
+        service.patch(
+          'hub',
+          { mcp: { enabled: true, server: { transport: 'stdio', command: 'x', env: { API_TOKEN: 'abcdefgh12345' } } } },
+          undefined,
+          'owner',
+        ),
+      ).toThrow(/looks like a secret/);
+      expect(proxy.entries(projectId, 'dev')[0]).toMatchObject({ name: 'integration-hub', transport: 'http' });
+    });
+
+    it('forwards over the node channel with the credential only in the secret env; filters, audits and scrubs', async () => {
+      const run = runGrant();
+      const init = await rpc(run, 'initialize', { protocolVersion: '2025-06-18' });
+      expect(init.status).toBe(200);
+      expect((await rpc(run, 'notifications/initialized', undefined, null)).status).toBe(202);
+      expect(toolNames(await rpc(run, 'tools/list'))).toEqual(['search_issues', 'get_file']);
+      const ok = await rpc(run, 'tools/call', { name: 'get_file' });
+      expect(JSON.stringify(ok.body)).not.toContain(TOKEN);
+      const refused = await rpc(run, 'tools/call', { name: 'delete_repo' });
+      expect(refused.body).toMatchObject({ error: { code: -32602 } });
+      expect(seen).toEqual([]); // nothing went to the http fetch
+      expect(sent.map((s) => [s.nodeId, s.message.method])).toEqual([
+        ['N1', 'initialize'],
+        ['N1', 'notifications/initialized'],
+        ['N1', 'tools/list'],
+        ['N1', 'tools/call'],
+      ]);
+      const spec = sent[0]!.spec;
+      expect(spec).toMatchObject({
+        key: service.rowOf('hub').id,
+        command: 'npx',
+        args: ['-y', 'hub-mcp'],
+        env: { HUB_REGION: 'eu' },
+        secret_env: { MCP_TOKEN: TOKEN },
+        memory_mb: 256,
+      });
+      expect(JSON.stringify(spec.env)).not.toContain(TOKEN);
+      expect(audit()).toEqual([
+        ['mcp:get_file', 'ok'],
+        ['mcp:delete_repo', 'refused'],
+      ]);
+    });
+
+    it('keeps the node while it stays connected; honours the toggle node; needs a secure channel', async () => {
+      const run = runGrant();
+      await rpc(run, 'tools/list');
+      nodes.push({ id: 'N0', name: 'aaa', secure: true });
+      await rpc(run, 'tools/list');
+      expect(sent.map((s) => s.nodeId)).toEqual(['N1', 'N1']);
+      nodes = nodes.filter((n) => n.id !== 'N1');
+      await rpc(run, 'tools/list');
+      expect(sent.at(-1)!.nodeId).toBe('N0');
+
+      service.patch(
+        'hub',
+        { mcp: { enabled: true, server: { transport: 'stdio', command: 'npx', node: 'beta' } } },
+        undefined,
+        'owner',
+      );
+      await rpc(run, 'tools/list');
+      expect(sent.at(-1)!.nodeId).toBe('N2');
+      nodes = nodes.map((n) => ({ ...n, secure: false }));
+      await expect(rpc(run, 'tools/list')).rejects.toMatchObject({ statusCode: 409, details: { reason: 'insecure' } });
+      nodes = [];
+      await expect(rpc(run, 'tools/list')).rejects.toMatchObject({
+        statusCode: 409,
+        details: { reason: 'node_unavailable' },
+      });
+    });
+
+    it('reports a node failure scrubbed and audits it', async () => {
+      const run = runGrant();
+      await rpc(run, 'tools/list');
+      failWith = new Error(`the MCP server of hub exited (1): bad token ${TOKEN}`);
+      const err = await rpc(run, 'tools/call', { name: 'get_file' }).catch((e: Error) => e);
+      expect(err).toMatchObject({ statusCode: 502 });
+      expect(String((err as Error).message)).not.toContain(TOKEN);
+      expect(audit().at(-1)).toEqual(['mcp:get_file', '502 unavailable']);
+    });
+
+    it('stops the sidecar when the toggle goes off or back to http', async () => {
+      await rpc(runGrant(), 'tools/list');
+      await proxy.syncSidecars();
+      expect(stopped).toEqual([]);
+      service.patch(
+        'hub',
+        { mcp: { enabled: true, server: { transport: 'http', url: 'https://mcp.hub.example.com/mcp' } } },
+        undefined,
+        'owner',
+      );
+      await proxy.syncSidecars();
+      expect(stopped).toEqual([['N1', service.rowOf('hub').id]]);
+    });
   });
 });

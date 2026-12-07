@@ -529,7 +529,9 @@ export const integrationCommands: Command[] = [
     path: ['integration', 'mcp'],
     summary:
       '"MCP for agents" (owner): attach the integration\'s MCP server to runs of its allowed projects through the ' +
-      'master (the credential stays there): --enable --server <url> [--modes dev,test] [--tools a,b] [--write-tools] | --disable',
+      'master (the credential stays there): --enable --server <url> | --command <cmd> [--arg a]… [--env K=V]… ' +
+      '[--credential-env NAME] [--memory MB] [--node <node>] (a stdio server in a node sidecar) ' +
+      '[--modes dev,test] [--tools a,b] [--write-tools] | --disable',
     args: [{ name: 'integration', required: true }],
     write: true,
     options: {
@@ -538,6 +540,25 @@ export const integrationCommands: Command[] = [
       server: { type: 'string', value: '<url>', description: 'the remote MCP endpoint (Streamable HTTP)' },
       'auth-header': { type: 'string', value: '<name>', description: 'header for the credential (Authorization)' },
       'auth-prefix': { type: 'string', value: '<text>', description: "before the credential ('Bearer ')" },
+      command: {
+        type: 'string',
+        value: '<cmd>',
+        description: 'a stdio server: its command in the run image, run in a memory-capped sidecar on a node',
+      },
+      arg: { type: 'string', value: '<arg>', multiple: true, description: 'an argument of --command (repeat)' },
+      env: {
+        type: 'string',
+        value: '<K=V>',
+        multiple: true,
+        description: 'plain env of --command (repeat; no secrets)',
+      },
+      'credential-env': {
+        type: 'string',
+        value: '<NAME>',
+        description: 'env variable of --command that gets the credential (MCP_TOKEN)',
+      },
+      memory: { type: 'string', value: '<MB>', description: 'memory cap of the sidecar (256)' },
+      node: { type: 'string', value: '<node>', description: 'node that runs the sidecar (default: any connected one)' },
       modes: {
         type: 'string',
         value: '<mode,…>',
@@ -559,6 +580,16 @@ export const integrationCommands: Command[] = [
               .map((x) => x.trim())
               .filter(Boolean);
       const url = ctx.str('server');
+      const command = ctx.str('command');
+      if (url && command) throw new UsageError('--server or --command, not both', ctx.command);
+      const env: Record<string, string> = {};
+      for (const kv of ctx.strs('env')) {
+        const eq = kv.indexOf('=');
+        if (eq < 1) throw new UsageError(`--env ${kv}: expected K=V`, ctx.command);
+        env[kv.slice(0, eq)] = kv.slice(eq + 1);
+      }
+      const memory = ctx.str('memory');
+      if (memory !== undefined && !/^\d+$/.test(memory)) throw new UsageError('--memory: megabytes', ctx.command);
       const server = url
         ? {
             transport: 'http' as const,
@@ -566,7 +597,17 @@ export const integrationCommands: Command[] = [
             ...(ctx.str('auth-header') ? { auth_header: ctx.str('auth-header') } : {}),
             ...(ctx.str('auth-prefix') !== undefined ? { auth_prefix: ctx.str('auth-prefix') } : {}),
           }
-        : undefined;
+        : command
+          ? {
+              transport: 'stdio' as const,
+              command,
+              args: ctx.strs('arg'),
+              env,
+              ...(ctx.str('credential-env') ? { credential_env: ctx.str('credential-env') } : {}),
+              ...(memory !== undefined ? { memory_mb: Number(memory) } : {}),
+              ...(ctx.str('node') ? { node: ctx.str('node') } : {}),
+            }
+          : undefined;
       const modes = split(ctx.str('modes'));
       const tools = split(ctx.str('tools'));
       const body = {
@@ -579,10 +620,19 @@ export const integrationCommands: Command[] = [
         },
       };
       const i = await ctx.call('patchIntegration', { params: { ref: current.id }, body: body as never });
-      const m = i.mcp as { enabled: boolean; modes?: string[]; server?: { url: string } | null };
+      const m = i.mcp as {
+        enabled: boolean;
+        modes?: string[];
+        server?: { transport: string; url?: string; command?: string; args?: string[]; node?: string | null } | null;
+      };
+      const where = !m.server
+        ? '(catalog entry)'
+        : m.server.transport === 'stdio'
+          ? `${[m.server.command, ...(m.server.args ?? [])].join(' ')} in a sidecar on ${m.server.node ?? 'any connected node'}`
+          : m.server.url;
       ctx.print(i.mcp, () => [
         m.enabled
-          ? `MCP for agents on: ${m.server?.url ?? '(catalog entry)'} for ${(m.modes ?? []).join(', ')} runs of its allowed projects`
+          ? `MCP for agents on: ${where} for ${(m.modes ?? []).join(', ')} runs of its allowed projects`
           : `MCP for agents off for ${i.name}`,
       ]);
     },

@@ -401,8 +401,17 @@ export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'co
 /** The toggle as the card reads it: the stored `mcp` object with the master's defaults filled in. */
 export interface McpToggleView {
   enabled: boolean;
-  /** Remote Streamable HTTP endpoint; null = none set yet. */
+  /** The server's form: remote http, a stdio command in a node sidecar (VM-1058), null = none set yet. */
+  transport: 'http' | 'stdio' | null;
+  /** Remote Streamable HTTP endpoint; null = none (or a stdio server). */
   url: string | null;
+  /** stdio: the command, its arguments and plain env, the credential's env name, the memory cap, the node. */
+  command: string | null;
+  args: string[];
+  env: Record<string, string>;
+  credentialEnv: string;
+  memoryMb: number;
+  node: string | null;
   authHeader: string;
   authPrefix: string;
   modes: RunMode[];
@@ -414,10 +423,29 @@ export interface McpToggleView {
 
 export function mcpView(i: Pick<Integration, 'mcp'>): McpToggleView {
   const m = i.mcp as Record<string, unknown>;
-  const server = (m.server ?? null) as { url?: string; auth_header?: string; auth_prefix?: string } | null;
+  const server = (m.server ?? null) as {
+    transport?: string;
+    url?: string;
+    auth_header?: string;
+    auth_prefix?: string;
+    command?: string;
+    args?: string[];
+    env?: Record<string, string>;
+    credential_env?: string;
+    memory_mb?: number;
+    node?: string | null;
+  } | null;
+  const stdio = server?.transport === 'stdio' && typeof server.command === 'string';
   return {
     enabled: m.enabled === true,
-    url: server?.url ?? null,
+    transport: stdio ? 'stdio' : server?.url ? 'http' : null,
+    url: stdio ? null : (server?.url ?? null),
+    command: stdio ? server.command! : null,
+    args: stdio && Array.isArray(server.args) ? server.args : [],
+    env: stdio && server.env ? server.env : {},
+    credentialEnv: (stdio && server.credential_env) || 'MCP_TOKEN',
+    memoryMb: (stdio && server.memory_mb) || MCP_SIDECAR_MEMORY_MB,
+    node: stdio ? (server.node ?? null) : null,
     authHeader: server?.auth_header ?? 'Authorization',
     authPrefix: server?.auth_prefix ?? 'Bearer ',
     modes: Array.isArray(m.modes) ? (m.modes as RunMode[]) : [...DEFAULT_MCP_MODES],
@@ -447,6 +475,49 @@ export function toolListProblem(tools: readonly string[]): string | null {
   if (tools.length > 200) return 'At most 200 tools.';
   const long = tools.find((t) => t.length > 100);
   return long ? `Too long: ${long.slice(0, 30)}…` : null;
+}
+
+/** Memory cap of a stdio sidecar when none is set (the master's `MCP_SIDECAR_DEFAULT_MEMORY_MB`). */
+export const MCP_SIDECAR_MEMORY_MB = 256;
+
+/** The command line of a stdio server as the card shows it. */
+export function stdioCommandLine(view: Pick<McpToggleView, 'command' | 'args'>): string {
+  return [view.command ?? '', ...view.args.map((a) => (/[\s"']/.test(a) || a === '' ? JSON.stringify(a) : a))]
+    .join(' ')
+    .trim();
+}
+
+/** `K=V` lines of the env box → the env object; the first problem instead when a line is not `NAME=value`. */
+export function parseEnvLines(text: string): { env: Record<string, string>; problem: string | null } {
+  const env: Record<string, string> = {};
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    const eq = line.indexOf('=');
+    const name = eq > 0 ? line.slice(0, eq).trim() : '';
+    if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(name)) return { env, problem: `Not NAME=value: ${line.slice(0, 30)}` };
+    env[name] = line.slice(eq + 1);
+  }
+  return { env, problem: Object.keys(env).length > 64 ? 'At most 64 variables.' : null };
+}
+
+/** What is wrong with a stdio server's fields (null = fine); mirrors `IntegrationMcpStdioServer`. */
+export function stdioProblem(f: {
+  command: string;
+  args: readonly string[];
+  credentialEnv: string;
+  memoryMb: string;
+}): string | null {
+  if (!f.command.trim()) return 'The command is required.';
+  if (f.command.length > 500) return 'The command has at most 500 characters.';
+  if (f.args.length > 64) return 'At most 64 arguments.';
+  if (f.args.some((a) => a.length > 1000)) return 'An argument has at most 1000 characters.';
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(f.credentialEnv.trim())) {
+    return 'The credential variable is an env name, e.g. MCP_TOKEN.';
+  }
+  const mb = Number(f.memoryMb);
+  if (!/^\d+$/.test(f.memoryMb.trim()) || mb < 64 || mb > 4096) return 'Memory: 64–4096 MB.';
+  return null;
 }
 
 /** What is wrong with the MCP server URL (null = fine); mirrors `IntegrationMcpServer.url`. */

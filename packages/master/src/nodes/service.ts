@@ -92,6 +92,8 @@ import {
   nodeSetting,
   OWNER_ONLY_NODE_SETTINGS,
   TEST_MACHINE_PROTOCOL,
+  MCP_SIDECAR_PROTOCOL,
+  type NodeMcpSidecarSpec,
   nodeSettingIssue,
   nodeSettingMeta,
   nodeSettingsProblems,
@@ -291,6 +293,8 @@ export const DOCKER_ACTION_TIMEOUT_MS = 60_000;
 export const RUN_MONITOR_TIMEOUT_MS = 20_000;
 /** An MCP check may install nothing but still starts a container. */
 export const MCP_CHECK_TIMEOUT_MS = 90_000;
+/** On top of a sidecar message's own budget: starting (and initializing) the sidecar first (task VM-1058). */
+const MCP_SIDECAR_START_MS = 75_000;
 /** `du` and image removal on a big node take a while. */
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
 /** Login + build + push + pull of a 1-byte image (task VM-206). */
@@ -1363,6 +1367,61 @@ export class NodeService {
       ms: typeof r.ms === 'number' ? Math.max(0, Math.round(r.ms)) : 0,
       error: typeof r.error === 'string' ? r.error.slice(0, 2000) : null,
     };
+  }
+
+  /**
+   * Connected nodes that can run stdio MCP sidecars (protocol 43, task VM-1058), by name; `secure` = the channel may
+   * carry the integration's credential.
+   */
+  mcpSidecarNodes(allowInsecure = false): { id: string; name: string; secure: boolean }[] {
+    return this.connectedNodeIds(MCP_SIDECAR_PROTOCOL)
+      .map((id) => ({
+        id,
+        name: this.repos.nodes.get(id)?.name ?? id,
+        secure: allowInsecure || this.channelSecure(id),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /**
+   * `mcp.sidecar` (protocol 43, task VM-1058): one JSON-RPC message to an integration's stdio MCP sidecar on the node;
+   * resolves with the server's answer (null for a notification). 502 with the node's error otherwise.
+   */
+  async mcpSidecar(
+    nodeId: string,
+    sidecar: NodeMcpSidecarSpec,
+    message: Record<string, unknown>,
+    timeoutMs: number,
+  ): Promise<unknown> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      MCP_SIDECAR_PROTOCOL,
+      'MCP sidecars',
+      timeoutMs + MCP_SIDECAR_START_MS,
+      (request_id) => ({ type: 'mcp.sidecar', request_id, sidecar, message, timeout_ms: timeoutMs }),
+    );
+    if (!res.ok) {
+      const code = res.error?.code ?? 'failed';
+      throw new HttpError(
+        code === 'unsupported' || code === 'insecure' ? 409 : 502,
+        code === 'unsupported' || code === 'insecure' ? 'conflict' : 'unavailable',
+        res.error?.message ?? 'the node could not run the MCP sidecar',
+        { reason: code === 'unsupported' ? 'node_unsupported' : code === 'failed' ? 'integration_failed' : code },
+      );
+    }
+    return res.result?.answer ?? null;
+  }
+
+  /** `mcp.sidecar_stop` (protocol 43, task VM-1058): stops an integration's sidecar; whether one ran. */
+  async mcpSidecarStop(nodeId: string, key: string): Promise<boolean> {
+    const res = await this.request<NodeCommandResultMessage>(
+      nodeId,
+      MCP_SIDECAR_PROTOCOL,
+      'MCP sidecars',
+      30_000,
+      (request_id) => ({ type: 'mcp.sidecar_stop', request_id, key }),
+    );
+    return res.ok && res.result?.stopped === true;
   }
 
   /** `run.start` on the run's node (protocol 7, task 268); rejects with the node's error. */

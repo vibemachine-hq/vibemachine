@@ -42,6 +42,7 @@ export {
   type McpCheckResult,
   type McpCheckTarget,
 } from './mcp-check.js';
+export { McpSidecars, type McpSidecarOptions, type McpSidecarSpec } from './mcp-sidecar.js';
 export {
   JoinError,
   joinMaster,

@@ -22,7 +22,10 @@ import {
   integrationMcpName,
   mcpUrlProblem,
   mcpView,
+  parseEnvLines,
   parseToolList,
+  stdioCommandLine,
+  stdioProblem,
   tabFor,
   toolListProblem,
   healthText,
@@ -333,10 +336,65 @@ describe('MCP for agents on the card (VM-1057)', () => {
     expect(off).not.toContain('integration-linear-team<');
   });
 
+  it('a stdio server shows its command and node (VM-1058)', () => {
+    const stdioRow = {
+      ...mcpRow,
+      mcp: {
+        enabled: true,
+        modes: ['dev'],
+        server: {
+          transport: 'stdio',
+          command: 'npx',
+          args: ['-y', '@example/linear-mcp@1.0.0'],
+          env: {},
+          credential_env: 'LINEAR_TOKEN',
+          memory_mb: 384,
+          node: 'pi',
+        },
+      },
+    };
+    const html = render('/integrations/trackers', [stdioRow]);
+    expect(html).toContain('npx -y @example/linear-mcp@1.0.0');
+    expect(html).toContain('stdio sidecar on pi · 384 MB');
+    expect(html).toContain('only in the sidecar&#x27;s LINEAR_TOKEN');
+    expect(html).not.toContain('No MCP server set yet');
+  });
+
+  it('model: stdio view, command line, env lines and field checks (VM-1058)', () => {
+    const v = mcpView({
+      mcp: { enabled: true, server: { transport: 'stdio', command: 'srv', args: ['a b', 'c'], memory_mb: 128 } },
+    });
+    expect(v).toMatchObject({
+      transport: 'stdio',
+      url: null,
+      command: 'srv',
+      credentialEnv: 'MCP_TOKEN',
+      memoryMb: 128,
+    });
+    expect(stdioCommandLine(v)).toBe('srv "a b" c');
+    expect(
+      mcpView({ mcp: { enabled: true, server: { transport: 'http', url: 'https://x.example.com' } } }).transport,
+    ).toBe('http');
+    expect(parseEnvLines('A=1\n\n B = two=2 \n')).toEqual({ env: { A: '1', B: ' two=2' }, problem: null });
+    expect(parseEnvLines('nope').problem).toMatch(/NAME=value/);
+    const ok = { command: 'npx', args: [], credentialEnv: 'MCP_TOKEN', memoryMb: '256' };
+    expect(stdioProblem(ok)).toBeNull();
+    expect(stdioProblem({ ...ok, command: ' ' })).toMatch(/required/);
+    expect(stdioProblem({ ...ok, credentialEnv: '1X' })).toMatch(/env name/);
+    expect(stdioProblem({ ...ok, memoryMb: '32' })).toMatch(/64/);
+  });
+
   it('model: view with defaults, entry name, generated source, tool list and checks', () => {
     expect(mcpView({ mcp: { enabled: false } })).toEqual({
       enabled: false,
+      transport: null,
       url: null,
+      command: null,
+      args: [],
+      env: {},
+      credentialEnv: 'MCP_TOKEN',
+      memoryMb: 256,
+      node: null,
       authHeader: 'Authorization',
       authPrefix: 'Bearer ',
       modes: ['dev', 'test', 'chat', 'controller'],

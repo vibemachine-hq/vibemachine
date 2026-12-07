@@ -2144,6 +2144,24 @@ export async function buildApp({
           onError: (err) => app.log.error({ err }, 'node channel error'),
         })
       : undefined;
+  // stdio MCP servers of integrations run in node sidecars (VM-1058); integration writes stop the ones switched off.
+  if (integrationMcp && nodeService) {
+    integrationMcp.attachSidecars({
+      nodes: () => nodeService.mcpSidecarNodes(env.nodeSecretsInsecure === true),
+      send: (nodeId, spec, message, timeoutMs) => nodeService.mcpSidecar(nodeId, spec, message, timeoutMs),
+      stop: (nodeId, key) => nodeService.mcpSidecarStop(nodeId, key),
+    });
+    if (bus) {
+      const off = bus.subscribe((event) => {
+        // Integration events travel as `activity` envelopes carrying the stored row.
+        const type = event.type === 'activity' ? (event.data as { type?: unknown }).type : event.type;
+        if (type === 'integration.updated' || type === 'integration.deleted') {
+          void integrationMcp.syncSidecars().catch(() => undefined);
+        }
+      });
+      app.addHook('onClose', async () => void off());
+    }
+  }
   if (accountService && nodeService) {
     accountProbes = new AccountProbes({
       accounts: accountService,

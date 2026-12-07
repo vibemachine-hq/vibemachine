@@ -112,6 +112,7 @@ import type {
   RunMonitorSnapshot,
 } from '@vibem/shared';
 import type { McpCheckResult, McpCheckTarget } from './mcp-check.js';
+import type { McpSidecars } from './mcp-sidecar.js';
 
 /** The part of the WHATWG WebSocket the agent uses (Node's global WebSocket, or a fake in tests). */
 export interface WebSocketLike {
@@ -234,6 +235,11 @@ export interface NodeAgentOptions {
   runMonitor?: (runId: string) => Promise<RunMonitorSnapshot>;
   /** `mcp.check` (protocol 6, task 137): starts an MCP server and lists its tools; without it `unsupported`. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
+  /**
+   * `mcp.sidecar` / `mcp.sidecar_stop` (protocol 43, task VM-1058): stdio MCP servers of integrations in memory-capped
+   * sidecars; without it `unsupported`.
+   */
+  mcpSidecars?: Pick<McpSidecars, 'send' | 'stop'>;
   /** `mcp.install` (protocol 9, task 257): installs an MCP server's pinned version into the node data dir. */
   mcpInstall?: (server: NodeMcpInstallSpec) => Promise<{ tool: string; version: string; installed: boolean }>;
   /** `disk.gc` (protocol 6, task 132): frees disk in the SPEC §4.7.1 order; without it answered `unsupported`. */
@@ -424,6 +430,8 @@ export function secureMasterUrl(master: string): boolean {
 const OPEN = 1;
 /** Transcript bytes of a run sent but not yet acknowledged (task VM-592); the rest waits in the spool. */
 export const RUN_EVENT_WINDOW_BYTES = 4 * 1024 * 1024;
+/** Largest answer of an MCP sidecar sent back to the master (as the master reads from remote servers). */
+export const MCP_SIDECAR_ANSWER_MAX = 4 * 1024 * 1024;
 /** A heartbeat waits this long for the full collection, then goes out with the quick values (VM-1043). */
 export const HEARTBEAT_DEADLINE_MS = 5_000;
 /** Largest `run.event` message (at least one entry). */
@@ -825,6 +833,42 @@ export class NodeAgent {
       const check = this.opts.mcpCheck;
       const server = msg.server;
       void this.command(ws, msg.request_id, check && (() => check(server)), 'this node cannot check MCP servers');
+      return;
+    }
+    if (msg.type === 'mcp.sidecar') {
+      const sidecars = this.opts.mcpSidecars;
+      const { sidecar, message, timeout_ms } = msg;
+      const handler =
+        sidecars &&
+        (async () => {
+          // The credential travels in the message: only over a secure channel (or the explicit opt-in), like secrets.
+          if (
+            Object.keys(sidecar.secret_env).length > 0 &&
+            !this.opts.allowInsecureSecrets &&
+            !secureMasterUrl(this.opts.master)
+          ) {
+            throw Object.assign(new Error('the MCP sidecar credential needs a secure channel to the master'), {
+              code: 'insecure',
+            });
+          }
+          const answer = await sidecars.send(sidecar, message, timeout_ms);
+          if (answer !== null && JSON.stringify(answer).length > MCP_SIDECAR_ANSWER_MAX) {
+            throw Object.assign(new Error('the MCP server answered too much'), { code: 'result_too_large' });
+          }
+          return { answer };
+        });
+      void this.command(ws, msg.request_id, handler, 'this node cannot run MCP sidecars');
+      return;
+    }
+    if (msg.type === 'mcp.sidecar_stop') {
+      const sidecars = this.opts.mcpSidecars;
+      const key = msg.key;
+      void this.command(
+        ws,
+        msg.request_id,
+        sidecars && (async () => ({ stopped: await sidecars.stop(key) })),
+        'this node cannot run MCP sidecars',
+      );
       return;
     }
     if (msg.type === 'mcp.install') {

@@ -43,6 +43,7 @@ import {
 } from './disk.js';
 import type { TunnelResolver } from './tunnel.js';
 import { checkOnNode, type McpCheckResult, type McpCheckTarget } from './mcp-check.js';
+import { McpSidecars } from './mcp-sidecar.js';
 import { probeAccount, type AccountProbeOptions } from './account-probe.js';
 import { SETUP_TOKEN_TTL_MS, SetupTokenLogins } from './setup-token.js';
 import { DockerRuntime } from './docker/runtime.js';
@@ -91,6 +92,7 @@ export type NodeCapabilityOptions = Required<
     | 'purgeProject'
     | 'pruneSessions'
     | 'mcpCheck'
+    | 'mcpSidecars'
     | 'mcpInstall'
     | 'runMonitor'
     | 'files'
@@ -135,6 +137,7 @@ export const NODE_CAPABILITIES = [
   'purgeProject',
   'pruneSessions',
   'mcpCheck',
+  'mcpSidecars',
   'mcpInstall',
   'runMonitor',
   'files',
@@ -177,6 +180,8 @@ export interface NodeCapabilitiesInput {
   diskDocker?: DiskDocker;
   /** MCP checks (tests); default: stdio servers in the run image through the Docker runtime. */
   mcpCheck?: (server: McpCheckTarget) => Promise<McpCheckResult>;
+  /** stdio MCP sidecars (tests); default: run-image containers through the Docker runtime (task VM-1058). */
+  mcpSidecars?: NodeCapabilityOptions['mcpSidecars'];
   /** Run monitor engine (tests); default: the local Docker engine. */
   monitorEngine?: MonitorEngine;
   /** Master URL of the node; runs reach it as `VIBEM_API` unless `VIBEM_RUN_MASTER_URL` says otherwise. */
@@ -515,6 +520,14 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           },
           timeoutMs: 60_000,
         })),
+    mcpSidecars:
+      input.mcpSidecars ??
+      new McpSidecars({
+        runtime: new DockerRuntime({ engine: engine(60_000) }),
+        image: () => runImageState.current(),
+        ...(input.nodeId ? { nodeId: input.nodeId } : {}),
+        ...(input.log ? { log: input.log } : {}),
+      }),
     mcpInstall: (server) =>
       tools.ensureMcp(server).then((r) => {
         if (!r) throw new Error(`${server.name} has no node install (preinstalled or remote)`);

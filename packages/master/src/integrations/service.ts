@@ -36,6 +36,7 @@ import {
   type IntegrationHealthOutcome,
   type IntegrationKind,
   IntegrationMcpServer,
+  MCP_SIDECAR_DEFAULT_MEMORY_MB,
   type IntegrationMcpInput,
   type IntegrationPatch,
   type RunMode,
@@ -114,8 +115,9 @@ export function nextHealth(prev: IntegrationHealth, outcome: IntegrationHealthOu
 export const DEFAULT_MCP_MODES: readonly RunMode[] = ['dev', 'test', 'chat', 'controller'];
 
 /**
- * The stored "MCP for agents" toggle from a write (VM-821): enabling needs a server (a remote http one; the stdio
- * sidecar form comes later), except on a legacy row whose toggle maps a catalog entry (the built-in gitea server).
+ * The stored "MCP for agents" toggle from a write (VM-821): enabling needs a server — a remote http one or a stdio one
+ * for a node sidecar (VM-1058), defaults filled in — except on a legacy row whose toggle maps a catalog entry (the
+ * built-in gitea server).
  */
 export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['mcp']): IntegrationRow['mcp'] {
   const given = input.server === undefined ? (current.server ?? null) : input.server;
@@ -125,15 +127,11 @@ export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['m
       field: 'mcp.server',
     });
   }
-  const server = parsed?.data
-    ? {
-        ...parsed.data,
-        auth_header: parsed.data.auth_header ?? 'Authorization',
-        auth_prefix: parsed.data.auth_prefix ?? 'Bearer ',
-      }
-    : null;
+  const server = parsed?.data ? mcpServerDefaults(parsed.data) : null;
   if (input.enabled && !server && typeof current.catalog !== 'string') {
-    throw HttpError.badRequest('MCP for agents needs mcp.server (the remote MCP endpoint)', { field: 'mcp.server' });
+    throw HttpError.badRequest('MCP for agents needs mcp.server (a remote MCP endpoint or a stdio command)', {
+      field: 'mcp.server',
+    });
   }
   return {
     ...current,
@@ -142,6 +140,34 @@ export function mcpToggle(input: IntegrationMcpInput, current: IntegrationRow['m
     modes: [...new Set(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES)],
     tool_allowlist: [...(input.tool_allowlist ?? (current.tool_allowlist as string[] | undefined) ?? [])],
     write_tools: input.write_tools ?? (current.write_tools as boolean | undefined) ?? false,
+  };
+}
+
+/** A server with its defaults filled in; a stdio server's plain env must not hold a secret (VM-1058). */
+function mcpServerDefaults(server: IntegrationMcpServer): IntegrationMcpServer {
+  if (server.transport === 'http') {
+    return {
+      ...server,
+      auth_header: server.auth_header ?? 'Authorization',
+      auth_prefix: server.auth_prefix ?? 'Bearer ',
+    };
+  }
+  for (const [key, value] of Object.entries(server.env ?? {})) {
+    if (looksSecret(key, value)) {
+      throw HttpError.badRequest(
+        `mcp.server.env.${key} looks like a secret: put the credential in the integration's auth (credential_env)`,
+        { field: `mcp.server.env.${key}`, reason: 'secret_literal' },
+      );
+    }
+  }
+  return {
+    transport: 'stdio',
+    command: server.command,
+    args: [...(server.args ?? [])],
+    env: { ...server.env },
+    credential_env: server.credential_env ?? 'MCP_TOKEN',
+    memory_mb: server.memory_mb ?? MCP_SIDECAR_DEFAULT_MEMORY_MB,
+    node: server.node ?? null,
   };
 }
 
