@@ -590,7 +590,8 @@ r.runs.update(auditRun.id, {
     permissions: {
       role: 'research',
       at: iso(300),
-      global: { runs: { read: 'allow' } },
+      // A global widening that is not a default (runs.read is allowed for every role since VM-883, VM-1117).
+      global: { artifacts: { delete: 'allow' } },
       project: { nodes: { host_exec: 'allow' }, memory: { write: 'deny' } },
       until: { global: null, project: { 'nodes.host_exec': iso(-60) } },
     },

@@ -14909,7 +14909,7 @@ test('run details: a research run that raised its task limit shows "Task limit r
   await expect(perms).toContainText('nodes.host_exec allow');
   await expect(perms).toContainText('dangerous');
   await expect(perms).toContainText('memory.write deny');
-  await expect(perms).toContainText('runs.read allow · global');
+  await expect(perms).toContainText('artifacts.delete allow · global');
   await check(page, w, info, 'run-permissions');
 });
 
