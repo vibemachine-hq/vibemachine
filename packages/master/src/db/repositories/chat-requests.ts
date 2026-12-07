@@ -62,6 +62,31 @@ export function chatRequestsRepository({ db, newId, now }: RepoContext) {
         .map(row);
     },
 
+    /** Pending requests of one kind, oldest first (VM-1001: the progress cards a finished job or run answers). */
+    listPending(kind: ChatRequestKind): ChatRequest[] {
+      return db
+        .select()
+        .from(chatRequests)
+        .where(and(eq(chatRequests.state, 'pending'), eq(chatRequests.kind, kind)))
+        .orderBy(asc(chatRequests.created_at), asc(chatRequests.id))
+        .all()
+        .map(row);
+    },
+
+    /**
+     * Back to pending with a new spec (VM-1001: a retried progress card follows the retried job or the new run); only
+     * from answered, so a concurrent retry loses.
+     */
+    reopen(id: string, spec: Record<string, unknown>): ChatRequest | undefined {
+      const r = db
+        .update(chatRequests)
+        .set({ spec, state: 'pending', answer: null, summary: null, resolved_by: null, resolved_at: null })
+        .where(and(eq(chatRequests.id, id), eq(chatRequests.state, 'answered')))
+        .returning()
+        .get();
+      return r ? row(r) : undefined;
+    },
+
     /** Resolves a pending request; undefined when it is no longer pending (a concurrent answer won). */
     resolve(id: string, res: ChatRequestResolution): ChatRequest | undefined {
       const r = db

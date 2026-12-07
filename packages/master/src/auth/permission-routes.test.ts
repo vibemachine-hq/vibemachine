@@ -100,6 +100,8 @@ describe('route capabilities (VM-898)', () => {
       'cancelChatRequest',
       // VM-999: results of the session's own answered plan.
       'reportChatRequestResults',
+      // VM-1001: the status of the session's own progress card (its job or run was checked at create time).
+      'getChatRequestProgress',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))

@@ -28,8 +28,16 @@ import { ChatRequestPlanAnswer, ChatRequestPlanInput, ChatRequestPlanSpec, planS
 export * from './chat-request-owner-action.js';
 import { ChatRequestDiffAnswer, ChatRequestDiffInput, ChatRequestDiffSpec, diffSummary } from './chat-request-diff.js';
 
+import {
+  ChatRequestProgressAnswer,
+  ChatRequestProgressSpec,
+  progressSummary,
+  progressTitle,
+} from './chat-request-progress.js';
+
 export * from './chat-request-plan.js';
 export * from './chat-request-diff.js';
+export * from './chat-request-progress.js';
 
 /**
  * Kinds of request. `text`: a prompt with a free answer and optional quick picks. `secret` (VM-995): the owner creates,
@@ -38,9 +46,21 @@ export * from './chat-request-diff.js';
  * typed fields (text, number, select, toggle, pickers, a file that arrives as an attachment). `owner_action` (VM-998):
  * an owner-only API call the session prepared; the owner applies it with their own rights or rejects it. `plan`
  * (VM-999): several proposed items with checkboxes and editable fields; the session applies the approved ones and
- * reports a result per item. `diff` (VM-1000): a prepared change as before/after with Apply and Reject.
+ * reports a result per item. `diff` (VM-1000): a prepared change as before/after with Apply and Reject. `progress`
+ * (VM-1001): a live card of a job or run; nobody answers it, the master does with the outcome when it ends.
  */
-export const CHAT_REQUEST_KINDS = ['text', 'secret', 'questions', 'form', 'owner_action', 'plan', 'diff'] as const;
+export const CHAT_REQUEST_KINDS = [
+  'text',
+  'secret',
+  'questions',
+  'form',
+  'owner_action',
+  'plan',
+  'diff',
+  'progress',
+] as const;
+/** Kinds the owner does not answer: the master answers them (a progress card's outcome). */
+export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = ['progress'];
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -213,6 +233,12 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (a, s) => diffSummary(a as ChatRequestDiffAnswer, s as ChatRequestDiffSpec | undefined),
     title: (s) => (s as ChatRequestDiffSpec).title,
   },
+  progress: {
+    spec: ChatRequestProgressSpec,
+    answer: ChatRequestProgressAnswer,
+    summary: (a) => progressSummary(a as ChatRequestProgressAnswer),
+    title: (s) => progressTitle(s as ChatRequestProgressSpec),
+  },
 };
 
 export const ChatRequestCreate = named(
@@ -222,7 +248,8 @@ export const ChatRequestCreate = named(
     /**
      * What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`:
      * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
-     * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec).
+     * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec, `progress`:
+     * ChatRequestProgressSpec).
      */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
@@ -296,7 +323,7 @@ export function chatRequestMessage(req: Pick<ChatRequest, 'id' | 'kind' | 'spec'
   const rules = CHAT_REQUEST_KIND_RULES[req.kind];
   const summary = oneLine(rules.summary(answer, req.spec), 300);
   return (
-    `[chat request ${req.id} answered] ${oneLine(rules.title(req.spec), 120)} → ${summary}\n` +
+    `[chat request ${req.id} ${req.kind === 'progress' ? 'finished' : 'answered'}] ${oneLine(rules.title(req.spec), 120)} → ${summary}\n` +
     '```json\n' +
     JSON.stringify({ request_id: req.id, kind: req.kind, answer }, null, 2) +
     '\n```'

@@ -12,6 +12,7 @@ import {
   CHAT_REQUEST_EXPIRY_S,
   CHAT_REQUEST_KIND_RULES,
   CHAT_REQUEST_STATES,
+  CHAT_REQUEST_UNANSWERABLE,
   chatRequestDismissedMessage,
   chatRequestMessage,
   type ChatRequest,
@@ -23,6 +24,9 @@ import {
   type ChatRequestDiffInput,
   type ChatRequestDiffSpec,
   DIFF_RESULT_ITEM,
+  type ChatProgressStatus,
+  type ChatRequestProgressSpec,
+  type EventEnvelope,
   type ChatRequestPlanAnswer,
   type ChatRequestPlanInput,
   type ChatRequestPlanSpec,
@@ -46,7 +50,13 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ChatForms } from './chat-forms.js';
-import type { ChatOwnerActions, OwnerCall, ProposedCall } from './chat-owner-actions.js';
+import {
+  ownerActionRequestId,
+  type ChatOwnerActions,
+  type OwnerCall,
+  type ProposedCall,
+} from './chat-owner-actions.js';
+import { endedRefOf, type ChatProgress } from './chat-progress.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
 export interface ChatRequestDeps {
@@ -64,6 +74,8 @@ export interface ChatRequestDeps {
   forms?: Pick<ChatForms, 'checkFormSpec' | 'checkQuestions' | 'prepareForm'>;
   /** Apply as owner (VM-998); without it `owner_action` requests are refused. */
   ownerActions?: Pick<ChatOwnerActions, 'checkSpec' | 'apply'>;
+  /** Progress cards (VM-1001); without it `progress` requests are refused. */
+  progress?: Pick<ChatProgress, 'checkSpec' | 'status' | 'outcome' | 'retryCall'>;
   /** Where a delivery that failed after an applied action is reported. */
   log?: (msg: string, data: Record<string, unknown>) => void;
   now?: () => number;
@@ -105,6 +117,10 @@ export class ChatRequests {
     }
     const prepared = body.kind === 'diff' ? (specData as ChatRequestDiffSpec).apply : undefined;
     if (prepared) this.ownerActions().checkSpec(prepared);
+    if (body.kind === 'progress') {
+      const { retries: _set_by_the_master, ...own } = specData as ChatRequestProgressSpec;
+      specData = this.progress().checkSpec(own, run, this.project(run)) as Record<string, unknown>;
+    }
     const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     const req = this.deps.repos.chatRequests.create({
       project_id: run.project_id,
@@ -116,6 +132,8 @@ export class ChatRequests {
       expires_at: new Date(this.now() + expiresIn * 1000).toISOString(),
     });
     this.publish(req, run, actor, `asks: ${rules.title(req.spec)}`);
+    // Already over (a quick job): answered with its outcome right away, after the card exists.
+    if (req.kind === 'progress') queueMicrotask(() => void this.finishProgress(req.id));
     return req;
   }
 
@@ -146,6 +164,11 @@ export class ChatRequests {
   ): Promise<ChatRequest> {
     const { req: stored, run } = this.load(id, { kind: 'owner' });
     const req = this.pending(this.settle(stored, run));
+    if (CHAT_REQUEST_UNANSWERABLE.includes(req.kind)) {
+      throw HttpError.conflict(`a ${req.kind} request is answered by the master when its work ends`, {
+        reason: 'not_answerable',
+      });
+    }
     const rules = CHAT_REQUEST_KIND_RULES[req.kind];
     const parsed = (rules.input ?? rules.answer).safeParse(answer);
     if (!parsed.success) {
@@ -333,6 +356,113 @@ export class ChatRequests {
     }
   }
 
+  /** `GET /chat-requests/:id/progress` (VM-1001): what a progress card shows now. */
+  progressStatus(id: string, grant: Grant | undefined): ChatProgressStatus {
+    const { req } = this.load(id, grant);
+    if (req.kind !== 'progress') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not progress`, {
+        reason: 'not_progress',
+      });
+    }
+    return this.progress().status((req.spec as ChatRequestProgressSpec).ref);
+  }
+
+  /**
+   * A job or run ended (`job.finished`, `run.ended`): the progress cards following it are answered with the outcome
+   * and their sessions get the finish message.
+   */
+  onEvent(event: Pick<EventEnvelope, 'type' | 'data'>): void {
+    const ref = endedRefOf(event);
+    if (!ref || !this.deps.progress) return;
+    for (const req of this.deps.repos.chatRequests.listPending('progress')) {
+      const own = (req.spec as ChatRequestProgressSpec).ref;
+      if (own.type === ref.type && own.id === ref.id) void this.finishProgress(req.id);
+    }
+  }
+
+  /** At start: cards whose job or run ended while the master was down. */
+  async sweepProgress(): Promise<void> {
+    if (!this.deps.progress) return;
+    for (const req of this.deps.repos.chatRequests.listPending('progress')) await this.finishProgress(req.id);
+  }
+
+  /**
+   * Answers a pending progress card whose job or run ended — stored first, so a failed delivery never sends it twice
+   * — then delivers the finish message to the session.
+   */
+  private async finishProgress(id: string): Promise<void> {
+    try {
+      const req = this.deps.repos.chatRequests.get(id);
+      if (!req || req.state !== 'pending' || req.kind !== 'progress') return;
+      const run = this.run(req.run_id);
+      const settled = this.settle(req, run);
+      if (settled.state !== 'pending') return;
+      const spec = req.spec as ChatRequestProgressSpec;
+      const outcome = this.progress().outcome(spec.ref, spec.retries ?? 0);
+      if (!outcome) return;
+      const value = outcome as unknown as Record<string, unknown>;
+      const done = this.deps.repos.chatRequests.resolve(req.id, {
+        state: 'answered',
+        answer: value,
+        summary: oneLine(CHAT_REQUEST_KIND_RULES.progress.summary(value, req.spec)),
+        resolved_by: 'system',
+        delivered_to: null,
+      });
+      if (!done) return;
+      this.publish(done, run, 'system', `finished: ${done.summary}`);
+      const to = await this.deps.deliver(run, this.project(run), chatRequestMessage(req, value), 'system');
+      this.deps.repos.chatRequests.delivered(req.id, to.id);
+    } catch (err) {
+      this.deps.log?.('progress card not finished', {
+        request_id: id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  /**
+   * `POST /chat-requests/:id/retry` (owner, VM-1001): a progress card whose job or run ended without success retries it
+   * with the owner's own rights — the job again, or a new run with the same mode, task and lane — and follows that.
+   */
+  async retry(id: string, actor: string, ownerCall: OwnerCall | undefined): Promise<ChatRequest> {
+    const { req, run } = this.load(id, { kind: 'owner' });
+    if (req.kind !== 'progress') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not progress`, {
+        reason: 'not_progress',
+      });
+    }
+    if (!ownerCall) throw HttpError.conflict('this call cannot retry', { reason: 'not_supported' });
+    if (req.state !== 'answered') {
+      throw HttpError.conflict(`chat request ${req.id} is ${req.state}: only a finished card retries`, {
+        reason: 'not_retryable',
+      });
+    }
+    const spec = req.spec as ChatRequestProgressSpec;
+    const call = this.progress().retryCall(spec.ref);
+    const res = await ownerCall(
+      { method: call.method, url: call.path, ...(call.body ? { body: call.body } : {}) },
+      ownerActionRequestId(req.id),
+    );
+    if (res.status >= 400) {
+      const err = (res.body as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
+      throw new HttpError(
+        res.status,
+        (err?.code ?? 'conflict') as never,
+        `retry failed: ${err?.message ?? `HTTP ${res.status}`}`,
+        err?.details,
+      );
+    }
+    const newId = spec.ref.type === 'job' ? spec.ref.id : (res.body as { id?: unknown } | null)?.id;
+    if (typeof newId !== 'string') throw new HttpError(502, 'internal' as never, 'retry answered without a run id');
+    const next = { ...spec, ref: { type: spec.ref.type, id: newId }, retries: (spec.retries ?? 0) + 1 };
+    const reopened = this.deps.repos.chatRequests.reopen(req.id, next as Record<string, unknown>);
+    if (!reopened) throw this.notPending(this.deps.repos.chatRequests.get(req.id) ?? req);
+    this.publish(reopened, run, actor, `retried: ${spec.ref.type} ${newId}`);
+    // A retry that is over already (refused at once) answers again right away.
+    queueMicrotask(() => void this.finishProgress(req.id));
+    return reopened;
+  }
+
   /**
    * `POST /chat-requests/:id/cancel`: the session that sent it withdraws it, or the owner dismisses it — then the
    * session is told, so it does not wait for an answer that never comes.
@@ -399,6 +529,11 @@ export class ChatRequests {
       throw HttpError.conflict('this master cannot apply owner actions', { reason: 'not_supported' });
     }
     return this.deps.ownerActions;
+  }
+
+  private progress(): NonNullable<ChatRequestDeps['progress']> {
+    if (!this.deps.progress) throw HttpError.conflict('this master has no progress cards', { reason: 'not_supported' });
+    return this.deps.progress;
   }
 
   private forms(): NonNullable<ChatRequestDeps['forms']> {
