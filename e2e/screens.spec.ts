@@ -5583,8 +5583,11 @@ test("settings about: the master's own memory history over 24 h and 30 d (VM-723
     path: join(SHOTS, info.project.name, 'master-history-24h.png'),
   });
   await check(page, w, info, 'master-history-24h');
-  // The Database card below has a range switch of its own (VM-1137).
-  await page.getByRole('radiogroup', { name: 'History range' }).getByRole('radio', { name: '30d' }).click();
+  // The Database card below has a range switch of its own (VM-1137), named apart (VM-1142).
+  await page
+    .getByRole('radiogroup', { name: 'Master memory history range', exact: true })
+    .getByRole('radio', { name: '30d' })
+    .click();
   await expect(page.getByRole('img', { name: /^Master( \+ node agent)? heap use, 30d: latest/ })).toBeVisible();
   await check(page, w, info, 'master-history-30d');
   expect(w.problems).toEqual([]);

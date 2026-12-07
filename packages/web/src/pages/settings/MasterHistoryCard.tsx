@@ -71,7 +71,11 @@ export function MasterHistoryCard() {
   const metrics = masterMetrics(samples);
   return (
     <Card>
-      <CardHeader wrap title="Master memory" right={<HistoryRangeSwitch range={range} onChange={setRange} />} />
+      <CardHeader
+        wrap
+        title="Master memory"
+        right={<HistoryRangeSwitch range={range} onChange={setRange} label="Master memory history range" />}
+      />
       {q.error ? (
         <Note tone="red">{errorMessage(q.error)}</Note>
       ) : !h ? (

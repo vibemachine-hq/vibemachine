@@ -214,9 +214,20 @@ export function NodeHistoryCard({ node: n }: { node: Node }) {
   );
 }
 
-/** The range switch of a history card's header. */
-export function HistoryRangeSwitch({ range, onChange }: { range: HistoryRange; onChange: (r: HistoryRange) => void }) {
-  return <Segmented label="History range" value={range} options={HISTORY_RANGES} onChange={onChange} />;
+/**
+ * The range switch of a history card's header; `label` names it apart from other range switches on the same page
+ * (Settings › About has the master's memory and the Database card, VM-1142).
+ */
+export function HistoryRangeSwitch({
+  range,
+  onChange,
+  label = 'History range',
+}: {
+  range: HistoryRange;
+  onChange: (r: HistoryRange) => void;
+  label?: string;
+}) {
+  return <Segmented label={label} value={range} options={HISTORY_RANGES} onChange={onChange} />;
 }
 
 /**
