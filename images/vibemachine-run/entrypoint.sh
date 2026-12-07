@@ -44,6 +44,14 @@ if [ "${VIBEM_SECRETS_STDIN:-}" = 1 ]; then
   fi
   unset vibem_secrets vibem_script
 fi
+# Dev runs verify without e2e (task VM-1031): with VIBEM_E2E_GUARD=1 (the master's session env of a dev run, unless the
+# owner set prompt_builder.dev.allow_e2e) every Node process preloads the guard, which ends `playwright test` and
+# `cypress run|open` with a message. An image without the guard file runs as before.
+guard=${VIBEM_E2E_GUARD_FILE:-/usr/local/lib/vibem/e2e-guard.cjs}
+if [ "${VIBEM_E2E_GUARD:-}" = 1 ] && [ -r "$guard" ]; then
+  export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--require $guard"
+fi
+unset guard
 # OOM report (task 368): Docker does not always publish the cgroup's oom event when the container exits right after the
 # kill (a build/test child killed, the command exits 137), so the node would report a plain exit 137. While the
 # container still lives, the cgroup's own `oom_kill` counter is exact: the command runs as a foreground child (same

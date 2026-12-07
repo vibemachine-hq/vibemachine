@@ -195,34 +195,45 @@ function step(n: number, text: string): string {
   return out.join('\n');
 }
 
-const DEV_STEP3_DEFAULT = `3. Implement it with tests; its test strategy is its acceptance. Before each commit run the tests covering your
-   change and lint/typecheck the changed files. Run the project's full quality gate once before you finish and fix
-   what it finds; if you cannot, say so in the handoff.`;
-
 /** Dev runs stop taking tasks at a full review queue (task VM-88): `vibem next` answers 409 `review_queue_full`. */
 const REVIEW_GATE =
   ' If it answers that the review queue is full, take no new task and end the run: a test run verifies the queue first.';
 
 function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
   const options: string[] = [];
-  let step3 = DEV_STEP3_DEFAULT;
-  if (!o.targeted_tests || o.full_gate !== 'always') {
-    options.push('prompt_builder.dev.targeted_tests', 'prompt_builder.dev.full_gate');
-    const parts = ['Implement it with tests; its test strategy is its acceptance.'];
-    if (o.targeted_tests) {
-      parts.push('Before each commit run the tests covering your change and lint/typecheck the changed files.');
-    }
-    if (o.full_gate === 'always') {
-      parts.push("Run the project's full quality gate once before you finish and fix what it finds;");
-      parts.push('if you cannot, say so in the handoff.');
-    } else if (o.full_gate === 'if_code_changed') {
-      parts.push("If you changed code, run the project's full quality gate once before you finish and fix what it");
-      parts.push('finds; if you cannot, say so in the handoff.');
-    } else {
-      parts.push('Do not run the full quality gate; test runs do.');
-    }
-    step3 = step(3, parts.join(' '));
+  const d = DEFAULT_CONFIG.prompt_builder.dev;
+  const keys = ['targeted_tests', 'verification', 'allow_e2e', 'full_gate'] as const;
+  if (keys.some((k) => o[k] !== d[k])) options.push(...keys.map((k) => `prompt_builder.dev.${k}`));
+  // What a dev run verifies (task VM-1031, owner 2026-12-06): what its change needs, never e2e; test runs run the
+  // full suites and the e2e specs the handoffs name.
+  const parts = ['Implement it with tests; its test strategy is its acceptance.'];
+  parts.push(
+    o.targeted_tests
+      ? 'Before each commit verify only what your change needs: typecheck, the tests covering your change (the ' +
+          'files and packages you touched, never the whole suite) and lint of the changed files, one test command at ' +
+          'a time in the foreground.'
+      : 'Before each commit typecheck and lint the changed files.',
+  );
+  if (o.verification === 'full') parts.push('Run the full unit suite once before you finish.');
+  if (o.full_gate === 'always') {
+    parts.push("Run the project's full quality gate once before you finish and fix what it finds;");
+    parts.push('if you cannot, say so in the handoff.');
+  } else if (o.full_gate === 'if_code_changed') {
+    parts.push("If you changed code, run the project's full quality gate once before you finish and fix what it");
+    parts.push('finds; if you cannot, say so in the handoff.');
   }
+  if (!o.allow_e2e) {
+    parts.push(
+      o.full_gate === 'never'
+        ? "The full quality gate and e2e/Playwright tests are the test runs' job (the run container refuses e2e)."
+        : "e2e/Playwright tests are the test runs' job (the run container refuses them).",
+    );
+    parts.push('In the handoff list what you ran and which e2e specs the test run should cover.');
+  } else {
+    if (o.full_gate === 'never') parts.push('Do not run the full quality gate; test runs do.');
+    parts.push('In the handoff list what you ran.');
+  }
+  const step3 = step(3, parts.join(' '));
   const gate = reviewGate ? REVIEW_GATE : '';
   if (!reviewGate) options.push('alternation.review_gate');
   // Dev runs keep going through the backlog (task 532): one session start pays for many tasks.

@@ -1905,8 +1905,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
 - Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
-  history and provenance like every key): `extra` (all modes), `dev {targeted_tests, full_gate always|if_code_changed|
-  never, ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[], extra}`,
+  history and provenance like every key): `extra` (all modes), `dev {targeted_tests, verification targeted|full,
+  allow_e2e, full_gate always|if_code_changed|never (default never), ui_checks changed_pages|off, max_tasks (default
+  10, null = while there is work), subagents, forbid[], extra}`,
   `test {max_tasks (review tasks per run, default 10), full_suite every_session|
   when_review, browser_checks always|never, may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
   product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
@@ -1923,6 +1924,23 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist. Because they feed
   these runtime guarantees, removing `network`/`sudo`/`system_packages` from the effective forbid list of a mode is
   owner-only like `network`/`run_as` (a controller patch that does it → 403; adding them stays allowed; task 312).
+- **Dev runs verify only what they changed** (task VM-1031, owner decision 2026-12-06; seen the same day: four dev
+  runs running vitest and e2e at once starved a node). The default dev step 3 says: typecheck, the tests covering the
+  change (the touched files and packages, never the whole suite) and lint of the changed files, one test command at a
+  time in the foreground. The full quality gate and e2e/Playwright are the test runs' job. The handoff lists what ran
+  and which e2e specs the test run should cover. `prompt_builder.dev.verification` `targeted` (default) | `full`
+  (also the full unit suite once before finishing, still no e2e). `full_gate` defaults to `never`; the owner may
+  still set `always`/`if_code_changed`.
+  - **Enforced in the container**, not only in the prompt. For a `dev` run the master's session env carries
+    `VIBEM_E2E_GUARD=1`, unless `prompt_builder.dev.allow_e2e` is true (owner, per project). The run image's entrypoint
+    then adds `--require /usr/local/lib/vibem/e2e-guard.cjs` to `NODE_OPTIONS`. In every Node process the guard ends
+    `playwright test` (the `@playwright/test`/`playwright` CLI, directly, via `npx`, a package script or
+    `node_modules/.bin`) and `cypress run|open` with exit 1 and the message "e2e tests run only in test runs
+    (VM-1031)…". Other commands are untouched. An older image without the file ignores the variable. Host-runtime
+    runs (no entrypoint) have the prompt rule only.
+  - Test runs get `## e2e specs the dev handoffs name — run them besides the full suites` in their context: every
+    `*.spec.*` / `*.cy.*` file named in the whole handoff of the run's task and its review queue, with the naming
+    tasks (`handoffSpecs`, `packages/master/src/runs/context.ts`).
 
 ### 6.4 Progress, stall and limits
 - Progress = new commits, task status change, or memory/handoff written. `stall.limit` runs without progress →
@@ -2022,6 +2040,32 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   (the hold end is the time the oldest spend leaves the window). Answering `continue` allows runs for 24 h; dismissing
   the item lifts that hold (more spend that moves the hold end is a new hold); raising/removing the budget ends it.
   A manual `vibem run start` during a hold gets 409 `{reason: budget_exceeded}` with the hold end.
+- **Failure diagnosis** (task VM-1022, owner 2026-12-06; config `failures.auto_diagnose` `act` (default) | `notify` |
+  `off`, `failures.diagnoses_per_hour` 6; `packages/master/src/runs/diagnoses.ts`). Failures are no longer left for
+  the owner to find in the morning digest. These count: a run that ended `failed` or `lost` (not `stopped`, `limited`
+  or `yielded`, not a chat, not a run the OOM retry starts again), a failed merge (`run.merge_failed`), and a merge
+  run's own conflict (`run.merge_conflict` of a `merge`-mode run). A first conflict is not one: it becomes a merge
+  task, the platform's normal path. Each becomes a **diagnosis** (table `diagnoses`) with the facts: run, mode,
+  status, reason, task keys, node, the last 8 steps of the run's system log (the failed step always included) and,
+  for merges, branch, repo, base and merge task. It is grouped by **cause**: kind, mode (runs) or repo (merges), and
+  the reason with ULIDs, hashes, task keys and numbers stripped. A repeat of a cause seen in the last 24 h joins that
+  diagnosis (`count`, `run_ids`, `last_seen_at`; an open notice's title gets ` (×N)`) and is never sent again.
+  - `act`: a new cause goes to the project controller as a message (queued for its usage limit like any controller
+    message). Platform-level failures go to the global controller: a lost run, a failed controller session, a
+    failure in an internal project, or a failed `placement`, `dispatch`, `secrets`, `tools`, `image` or `container`
+    step. The message asks the controller to classify the cause and act: flaky or transient → retry once; a
+    platform or code bug → file it; the task's own problem → reopen it with a note; configuration → propose the fix
+    to the owner; else none. It then reports with `vibem diagnosis done <id> --outcome retry|bug|reopen|fix|none -m
+    "<one line>" [--ref <KEY>]` (`POST /diagnoses/:id/outcome`). The outcome is recorded (`status` `done`) and the
+    owner gets one notice (`Failure diagnosed, <outcome> (<ref>): <title>`, the note and the facts), linked to the
+    failed run's tasks and the ref. At most `failures.diagnoses_per_hour` new causes per project go to a controller
+    in an hour. Further ones, causes with no controller to ask, and the global controller's own failures (never sent
+    back to it) are `held`: the owner gets their facts as a notice instead.
+  - `notify`: every new cause is `held` (the facts as a notice, no controller turn). `off`: nothing; the morning
+    digest still counts failed runs and merge problems.
+  - Events `diagnosis.opened` / `diagnosis.done` `{diagnosis {id, kind, status, outcome, title, count}}`.
+    `vibem diagnosis ls` lists a project's diagnoses. Capabilities `diagnosis.read` and `diagnosis.report` belong to
+    controllers (runs: deny).
 
 ### 6.5 Git and merge
 - One active run per project (v1). Manual chats work on their own `vibem/chat-<id>` branches (task 80).

@@ -153,6 +153,19 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  /** A failure diagnosis (task VM-1022): opened (sent to a controller or held for the owner), or its outcome recorded. */
+  .define(
+    v1(
+      'diagnosis.opened',
+      loose({ diagnosis: loose({ id: Ulid, kind: z.string(), status: z.string(), title: z.string() }) }),
+    ),
+  )
+  .define(
+    v1(
+      'diagnosis.done',
+      loose({ diagnosis: loose({ id: Ulid, kind: z.string(), outcome: z.string().nullable(), title: z.string() }) }),
+    ),
+  )
   /** A notice (task VM-882): the item. */
   .define(v1('notice.created', InboxItem))
   .define(

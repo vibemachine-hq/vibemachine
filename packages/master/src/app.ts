@@ -76,6 +76,8 @@ import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
 import { loadBuildInfo, type BuildInfo } from './build-info.js';
 import { FollowupService } from './tasks/followups.js';
+import { DiagnosisService } from './runs/diagnoses.js';
+import { registerDiagnosisRoutes } from './api/diagnoses.js';
 import Fastify, {
   LogController,
   type FastifyBaseLogger,
@@ -496,6 +498,8 @@ declare module 'fastify' {
     inbox: InboxService | undefined;
     /** Deferred follow-ups (task VM-887); absent without a database. */
     followups?: FollowupService;
+    /** Automatic failure diagnosis (task VM-1022); absent without a database. */
+    diagnoses?: DiagnosisService;
     /** Provisioning probes (task 503): the provisioning/diagnostic sessions open sessions and run commands here. */
     probes: ProbeService | undefined;
     /** Provisioning sessions (task 509); undefined without node TLS / a database. */
@@ -3419,6 +3423,23 @@ export async function buildApp({
         app.addHook('onClose', async () => followups.stop());
         app.decorate('followups', followups);
         registerTaskRoutes(api, { repos: db.repos, now }, taskService, inbox, ownerCheckBuilds, followups);
+        // Automatic failure diagnosis (task VM-1022): failed runs and merge problems go to the controller.
+        const diagnoses = new DiagnosisService({
+          repos: db.repos,
+          ...(bus ? { events: bus } : {}),
+          notice: (projectId, text, taskIds) =>
+            inbox.notice(projectId, { text, tasks: taskIds }, { kind: 'controller', actor: 'system' }),
+          ...(runService
+            ? { sendProject: (project: Project, text: string) => runService.controllerSend(project, text, 'system') }
+            : {}),
+          ...(globalController ? { sendGlobal: (text: string) => globalController.say(text, 'system') } : {}),
+          now,
+          onError: (err) => app.log.warn({ err }, 'failure diagnosis failed'),
+        });
+        app.addHook('onReady', async () => diagnoses.start());
+        app.addHook('onClose', async () => diagnoses.stop());
+        app.decorate('diagnoses', diagnoses);
+        registerDiagnosisRoutes(api, { repos: db.repos }, diagnoses);
         // Environments and deployments (SPEC §17.12, task 160): deploy actions run like automation scripts.
         const deployments = jobs
           ? new DeploymentService({

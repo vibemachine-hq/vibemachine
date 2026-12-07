@@ -1,0 +1,345 @@
+// Automatic failure diagnosis (task VM-1022): a failed run or merge problem becomes a diagnosis request for the
+// controller with the facts; the controller's outcome reaches the owner as one notice; repeats of a cause are grouped;
+// failures.auto_diagnose off|notify|act and failures.diagnoses_per_hour control it.
+import type { Diagnosis, InboxItem, Project, Run, Task } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { causeOf, type DiagnosisService } from '../src/runs/diagnoses.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let app: FastifyInstance;
+let bus: EventBus;
+let tokens: TokenService;
+let owner: string;
+let project: Project;
+let clock: number;
+let sent: { to: 'project' | 'global'; text: string }[];
+
+beforeEach(async () => {
+  clock = Date.parse('2026-12-07T08:00:00Z');
+  mdb = memoryDb();
+  tokens = new TokenService({ repos: mdb.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+  bus = new EventBus({ repos: mdb.repos, transaction: mdb.transaction, now: () => clock });
+  app = await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db: mdb,
+    tokens,
+    events: bus,
+    git: new FakeGitProvider(),
+    now: () => clock,
+  });
+  await app.ready();
+  sent = [];
+  // The controllers are fakes here: what they would receive is recorded.
+  const opts = (app.diagnoses as unknown as { opts: Record<string, unknown> }).opts;
+  opts.sendProject = async (_p: Project, text: string) => void sent.push({ to: 'project', text });
+  opts.sendGlobal = async (text: string) => void sent.push({ to: 'global', text });
+});
+afterEach(async () => {
+  await app.close();
+  mdb.close();
+});
+
+async function call<T>(method: 'GET' | 'POST' | 'PATCH', url: string, payload?: object, bearer = owner) {
+  const res = await app.inject({
+    method,
+    url: `/api/v1${url}`,
+    headers: { authorization: `Bearer ${bearer}` },
+    ...(payload ? { payload } : {}),
+  });
+  return { status: res.statusCode, body: res.json() as T };
+}
+
+async function task(title: string): Promise<Task> {
+  return (await call<Task>('POST', '/projects/shop/tasks', { title, allow_duplicate: true })).body;
+}
+
+/** A run that ended `status` with `reason`, its system log and its `run.ended` event. */
+function endRun(
+  reason: string,
+  opts: { status?: Run['status']; mode?: Run['mode']; tasks?: Task[]; failedStep?: string; oomRetry?: boolean } = {},
+): Run {
+  const run = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: opts.mode ?? 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+    task_ids: (opts.tasks ?? []).map((t) => t.id),
+  });
+  const at = new Date(clock).toISOString();
+  mdb.repos.runLog.append({
+    run_id: run.id,
+    step: 'queued',
+    state: 'ok',
+    at,
+    duration_ms: null,
+    source: 'master',
+    detail: null,
+    output: null,
+    hint: null,
+  } as never);
+  mdb.repos.runLog.append({
+    run_id: run.id,
+    step: (opts.failedStep ?? 'session') as never,
+    state: 'failed',
+    at,
+    duration_ms: null,
+    source: 'node',
+    detail: `exit code 1 in ${run.id}`,
+    output: null,
+    hint: null,
+  } as never);
+  const ended = mdb.repos.runs.update(run.id, { status: opts.status ?? 'failed', reason }) as unknown as Run;
+  bus.publish({
+    type: 'run.ended',
+    actor: 'system',
+    project_id: project.id,
+    run_id: run.id,
+    summary: `run ${ended.status}: ${reason}`,
+    data: { run: ended, reason, ...(opts.oomRetry ? { oom_retry: { retry: true } } : {}) } as never,
+  });
+  return ended;
+}
+
+const list = async (q = '') => (await call<{ items: Diagnosis[] }>('GET', `/projects/shop/diagnoses${q}`)).body.items;
+const notices = () => mdb.repos.inbox.list({ type: 'notice' } as never) as InboxItem[];
+const setConfig = async (failures: object) =>
+  expect((await call('PATCH', '/projects/shop/config', { failures })).status).toBe(200);
+
+describe('a failure becomes a diagnosis request (VM-1022)', () => {
+  it('a failed dev run goes to the project controller with the facts', async () => {
+    const t = await task('checkout page');
+    const run = endRun('agent exited with code 1', { tasks: [t] });
+    const [d] = await list();
+    expect(d).toMatchObject({
+      kind: 'run_failed',
+      status: 'sent',
+      target: 'project',
+      count: 1,
+      run_ids: [run.id],
+      outcome: null,
+      facts: { run_id: run.id, mode: 'dev', status: 'failed', reason: 'agent exited with code 1', task_keys: [t.key] },
+    });
+    expect(d!.facts.log.at(-1)).toContain('session failed: exit code 1');
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.to).toBe('project');
+    expect(sent[0]!.text).toContain(`Failure diagnosis ${d!.id}`);
+    expect(sent[0]!.text).toContain(`- run: ${run.id} (dev)`);
+    expect(sent[0]!.text).toContain(`- tasks: ${t.key}`);
+    expect(sent[0]!.text).toContain(`vibem diagnosis done ${d!.id} --outcome retry|bug|reopen|fix|none`);
+    // Nothing for the owner yet: the controller reports first.
+    expect(notices()).toHaveLength(0);
+  });
+
+  it('platform failures (a lost run, a failed placement or image step) go to the global controller', async () => {
+    endRun('node steamdeck lost', { status: 'lost' });
+    endRun('image build failed', { failedStep: 'image' });
+    expect(sent.map((s) => s.to)).toEqual(['global', 'global']);
+    expect((await list()).every((d) => d.target === 'global')).toBe(true);
+  });
+
+  it("the global controller's own failure goes to the owner, never back to it", async () => {
+    mdb.repos.projects.update(project.id, { internal: true } as never);
+    project = mdb.repos.projects.get(project.id) as Project;
+    endRun('controller session crashed', { mode: 'controller' });
+    const [d] = await list();
+    expect(d).toMatchObject({ target: 'global', status: 'held' });
+    expect(sent).toEqual([]);
+    expect(notices()[0]!.context).toContain('the global controller itself failed');
+  });
+
+  it('stopped, limited, chat and OOM-retried runs are not failures to diagnose', async () => {
+    endRun('stopped by owner', { status: 'stopped' });
+    endRun('usage limit', { status: 'limited' });
+    endRun('session crashed', { mode: 'chat' });
+    endRun('killed for memory', { oomRetry: true });
+    expect(await list()).toEqual([]);
+    expect(sent).toEqual([]);
+  });
+
+  it("a failed merge and a merge run's own conflict are diagnosed; a first conflict is routine", async () => {
+    const conflict = (run: Run, task: string | null) =>
+      bus.publish({
+        type: 'run.merge_conflict',
+        actor: 'system',
+        project_id: project.id,
+        run_id: run.id,
+        summary: 'conflict',
+        data: { branch: `vibem/run-${run.id}`, repo: 'app', base: 'main', task, result: { status: 'conflict' } },
+      } as never);
+    // A dev run's conflict becomes a merge task (the platform's own path): nothing to diagnose.
+    const dev = endRun('done', { status: 'succeeded' });
+    conflict(dev, 'SHOP-9');
+    expect(await list()).toEqual([]);
+    // The merge run of that task conflicts again: the merge task did not resolve it.
+    const merge = endRun('done', { status: 'succeeded', mode: 'merge' });
+    conflict(merge, 'SHOP-10');
+    bus.publish({
+      type: 'run.merge_failed',
+      actor: 'system',
+      project_id: project.id,
+      run_id: dev.id,
+      summary: 'failed',
+      data: {
+        branch: `vibem/run-${dev.id}`,
+        repo: 'app',
+        base: 'main',
+        result: { status: 'error', message: 'push refused' },
+      },
+    } as never);
+    const items = await list();
+    expect(items.map((d) => d.kind).sort()).toEqual(['merge_conflict', 'merge_failed']);
+    const failed = items.find((d) => d.kind === 'merge_failed')!;
+    expect(failed.facts.merge).toEqual({ branch: `vibem/run-${dev.id}`, repo: 'app', base: 'main', task: null });
+    expect(failed.facts.reason).toContain('push refused');
+    expect(items.find((d) => d.kind === 'merge_conflict')!.facts.mode).toBe('merge');
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.text).toContain('merge task SHOP-10');
+  });
+});
+
+describe('outcome and grouping', () => {
+  it('the outcome is recorded and reaches the owner as one notice line', async () => {
+    const t = await task('flaky checkout test');
+    endRun('vitest: 1 failed', { tasks: [t] });
+    const [d] = await list();
+    const bug = await task('checkout.spec is flaky');
+    const res = await call<Diagnosis>('POST', `/diagnoses/${d!.id}/outcome`, {
+      outcome: 'bug',
+      note: 'checkout.spec times out under load; filed',
+      ref: bug.key,
+    });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      status: 'done',
+      outcome: 'bug',
+      ref: bug.key,
+      note: 'checkout.spec times out under load; filed',
+    });
+    const [n] = notices();
+    expect(n!.title).toBe(`Failure diagnosed, bug filed (${bug.key}): ${d!.title}`);
+    expect(n!.context).toContain('checkout.spec times out under load; filed');
+    expect(res.body.notice_id).toBe(n!.id);
+    // Linked to the failed run's task and the filed bug.
+    expect(n!.task_ids.sort()).toEqual([t.id, bug.id].sort());
+    expect((await list('?filter[status]=done')).map((x) => x.id)).toEqual([d!.id]);
+  });
+
+  it('repeats of the same cause within a day are grouped: counted, never sent again', async () => {
+    const a = endRun('vitest: 3 failed in 01M979WWWRNAZH1HMVQTEZXSWT');
+    clock += 3_600_000;
+    const b = endRun('vitest: 5 failed in 01M979WWWRNAZH1HMVQTEZXSA0');
+    const [d] = await list();
+    expect(await list()).toHaveLength(1);
+    expect(d).toMatchObject({ count: 2, run_ids: [a.id, b.id], last_seen_at: new Date(clock).toISOString() });
+    expect(sent).toHaveLength(1);
+    // After the outcome the owner's notice shows the count of later repeats.
+    await call('POST', `/diagnoses/${d!.id}/outcome`, { outcome: 'retry', note: 'flaky under load, retried once' });
+    expect(notices()[0]!.title).toMatch(/ \(×2\)$/);
+    endRun('vitest: 9 failed in 01M979WWWRNAZH1HMVQTEZXSA1');
+    expect(notices()[0]!.title).toMatch(/: dev run \w+ failed: vitest: 3 failed in \w+ \(×3\)$/);
+    // A day later the same cause is a new diagnosis.
+    clock += 25 * 3_600_000;
+    endRun('vitest: 1 failed in 01M979WWWRNAZH1HMVQTEZXSA2');
+    expect(await list()).toHaveLength(2);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('the cause strips ids, hashes, keys and numbers but keeps the kind and mode', () => {
+    const facts = (reason: string, mode = 'dev') => ({ kind: 'run_failed' as const, facts: { reason, mode } as never });
+    expect(causeOf(facts('VM-12 failed at abc1234f after 31 s'))).toBe(
+      causeOf(facts('VM-99 failed at 9f8e7d6c after 2 s')),
+    );
+    expect(causeOf(facts('agent exited'))).not.toBe(causeOf(facts('agent exited', 'test')));
+    expect(causeOf(facts('agent exited'))).not.toBe(causeOf(facts('image build failed')));
+  });
+});
+
+describe('failures.auto_diagnose and the hourly limit', () => {
+  it('off: nothing happens', async () => {
+    await setConfig({ auto_diagnose: 'off' });
+    endRun('agent exited with code 1');
+    expect(await list()).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(notices()).toEqual([]);
+  });
+
+  it('notify: the owner gets the facts as a notice, no controller turn', async () => {
+    await setConfig({ auto_diagnose: 'notify' });
+    const run = endRun('agent exited with code 1');
+    const [d] = await list();
+    expect(d!.status).toBe('held');
+    expect(sent).toEqual([]);
+    const [n] = notices();
+    expect(n!.title).toBe(`Failure: ${d!.title}`);
+    expect(n!.context).toContain(`- run: ${run.id} (dev)`);
+    expect(n!.context).toContain('failures.auto_diagnose notify');
+    expect(d!.notice_id).toBe(n!.id);
+  });
+
+  it('act: at most diagnoses_per_hour causes go to the controller, the rest reach the owner', async () => {
+    await setConfig({ diagnoses_per_hour: 2 });
+    endRun('cause one');
+    endRun('cause two');
+    endRun('cause three');
+    const items = await list();
+    expect(items.map((d) => d.status).sort()).toEqual(['held', 'sent', 'sent']);
+    expect(sent).toHaveLength(2);
+    expect(notices()[0]!.context).toContain('failures.diagnoses_per_hour');
+    // An hour later the controller is asked again.
+    clock += 61 * 60_000;
+    endRun('cause four');
+    expect(sent).toHaveLength(3);
+  });
+});
+
+describe('API access', () => {
+  it("a project controller reads and reports its own project's diagnoses; a run token cannot", async () => {
+    endRun('agent exited with code 1');
+    const [d] = await list();
+    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
+    expect((await call('GET', '/projects/shop/diagnoses', undefined, ctl)).status).toBe(200);
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    const runTok = tokens.create({ scope: `run:${run.id}` }).secret;
+    expect(
+      (await call('POST', `/diagnoses/${d!.id}/outcome`, { outcome: 'none', note: 'nothing' }, runTok)).status,
+    ).toBe(403);
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const otherCtl = tokens.create({ scope: `controller:${other.id}` }).secret;
+    expect(
+      (await call('POST', `/diagnoses/${d!.id}/outcome`, { outcome: 'none', note: 'nothing' }, otherCtl)).status,
+    ).toBe(403);
+    expect(
+      (await call<Diagnosis>('POST', `/diagnoses/${d!.id}/outcome`, { outcome: 'none', note: 'already fixed' }, ctl))
+        .body.status,
+    ).toBe('done');
+    expect(
+      (await call('POST', '/diagnoses/01M979WWWRNAZH1HMVQTEZXSZZ/outcome', { outcome: 'none', note: 'x y z' })).status,
+    ).toBe(404);
+  });
+});
+
+// The service is reachable for other code (the morning digest, the UI later).
+it('is decorated on the app', () => {
+  expect((app.diagnoses as DiagnosisService | undefined)?.list(project.id)).toEqual([]);
+});

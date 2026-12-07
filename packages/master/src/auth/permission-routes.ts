@@ -52,6 +52,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   createRequest: 'controller.request',
   addNotice: 'notice.create',
   addFollowup: 'followup.create',
+  listDiagnoses: 'diagnosis.read',
+  reportDiagnosis: 'diagnosis.report',
   // Runs and jobs
   getRun: 'runs.read_own',
   getRunGit: 'runs.read_own',

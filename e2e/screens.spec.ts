@@ -392,7 +392,8 @@ test('settings cosmetics: General, Notifications, Security, Git, Registry, Tools
       // Every section in one picker, the count labelled.
       const picker = page.getByRole('combobox', { name: 'Settings section' });
       await expect(picker).toBeVisible();
-      await expect(picker.locator('option')).toHaveCount(18);
+      // 15 since Git, Registry and MCP moved to Integrations (VM-1038, VM-1091).
+      await expect(picker.locator('option')).toHaveCount(15);
       await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
     }
     await check(page, w, info, `vm732-general-${theme}`);
@@ -10177,7 +10178,8 @@ test('settings search: test cadence on the platform and in a project, jump with 
   const w = watch(page);
   const results = page.getByRole('list', { name: 'Settings search results' });
   const row = page.locator('[data-setting="alternation.test_max_hours"]');
-  await page.goto(`${base()}/settings/git`);
+  // /settings/git redirects to Integrations, which has no settings search (VM-1038, VM-1091).
+  await page.goto(`${base()}/settings/general`);
   await settle(page);
   await page.getByLabel('Search settings').fill('test');
   await expect(results).toContainText('Test when this many tasks wait in review');

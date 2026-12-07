@@ -849,11 +849,21 @@ export class NodeRunDispatcher implements RunDispatcher {
         : `run:${run.id}`;
     const { secret } = this.opts.tokens.create({ scope, name: `run ${run.id}` });
     this.addOwnSecret(run.id, secret);
+    // Dev runs verify without e2e (task VM-1031): the run image's entrypoint preloads the e2e guard into every Node
+    // process, unless the owner allowed e2e in dev runs (prompt_builder.dev.allow_e2e).
+    const guardE2e =
+      mode === 'dev' &&
+      project !== undefined &&
+      !resolveConfig({
+        global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
+        project: project.config_overrides as ConfigOverrides,
+      }).config.prompt_builder.dev.allow_e2e;
     return {
       ...this.gitEnv.get(run.id),
       VIBEM_TOKEN: secret,
       VIBEM_RUN_ID: run.id,
       VIBEM_NODE: run.node_id,
+      ...(guardE2e ? { VIBEM_E2E_GUARD: '1' } : {}),
       // The global controller has no default project: it names one per command (`-p <slug>`).
       ...(project && !global ? { VIBEM_PROJECT: project.slug } : {}),
     };

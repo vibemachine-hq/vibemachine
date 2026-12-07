@@ -25,6 +25,11 @@ import type {
   ControllerRequestCause,
   FollowupFor,
   FollowupKind,
+  DiagnosisFacts,
+  DiagnosisKind,
+  DiagnosisOutcome,
+  DiagnosisStatus,
+  DiagnosisTarget,
   FollowupStatus,
   ConfirmationRequest,
   ConfirmationResult,
@@ -355,6 +360,36 @@ export const taskNotes = sqliteTable(
     created_at: text('created_at').notNull(),
   },
   (t) => [index('task_notes_task_idx').on(t.task_id, t.created_at)],
+);
+
+/** Failure diagnoses (task VM-1022, SPEC §6.4 "Failure diagnosis"): failed runs and merge problems sent to the controller, per cause. */
+export const diagnoses = sqliteTable(
+  'diagnoses',
+  {
+    id: text('id').primaryKey(),
+    project_id: text('project_id')
+      .notNull()
+      .references(() => projects.id, { onDelete: 'cascade' }),
+    kind: text('kind').$type<DiagnosisKind>().notNull(),
+    cause: text('cause').notNull(),
+    title: text('title').notNull(),
+    facts: text('facts', { mode: 'json' }).$type<DiagnosisFacts>().notNull(),
+    target: text('target').$type<DiagnosisTarget>().notNull(),
+    status: text('status').$type<DiagnosisStatus>().notNull(),
+    count: integer('count').notNull(),
+    run_ids: text('run_ids', { mode: 'json' }).$type<string[]>().notNull(),
+    outcome: text('outcome').$type<DiagnosisOutcome>(),
+    note: text('note'),
+    ref: text('ref'),
+    notice_id: text('notice_id'),
+    created_at: text('created_at').notNull(),
+    last_seen_at: text('last_seen_at').notNull(),
+    done_at: text('done_at'),
+  },
+  (t) => [
+    index('diagnoses_cause_idx').on(t.project_id, t.cause, t.last_seen_at),
+    index('diagnoses_created_idx').on(t.project_id, t.created_at),
+  ],
 );
 
 /** Deferred follow-ups (task VM-887, SPEC §4.3 "Follow-ups"): a backlog task waiting for a trigger. */

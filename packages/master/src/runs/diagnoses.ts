@@ -1,0 +1,433 @@
+/**
+ * Automatic failure diagnosis (task VM-1022, SPEC §6.4 "Failure diagnosis"). A failed or lost run (not one the owner stopped, not a chat,
+ * not one the OOM retry starts again), a failed merge and a merge run's own conflict (a first conflict is routine: it
+ * becomes a merge task) become a diagnosis: the facts (run, mode,
+ * status, reason, tasks, node, the last steps of the system log, the merge) go to the project controller — to the
+ * global controller when the failure is the platform's (a lost run, a failed controller, a placement, dispatch, image
+ * or container step) — which classifies it (flaky → retry once, platform bug → file it, task problem → reopen it with
+ * a note, config → propose a fix to the owner, else none) and reports the outcome with `vibem diagnosis done`. The
+ * owner gets one notice line per cause: the outcome, or the facts when the controller is not asked.
+ *
+ * `failures.auto_diagnose`: `act` (default) as above · `notify` the owner gets the facts as a notice, no controller
+ * turn · `off` nothing. Repeats of a cause within {@link GROUP_WINDOW_MS} are grouped into the same diagnosis (count,
+ * runs; its notice's title shows ×N) and never sent again. At most `failures.diagnoses_per_hour` new causes per project
+ * go to a controller in an hour; the rest are held: the owner gets their facts.
+ */
+import {
+  resolveConfig,
+  type ActivityEvent,
+  type ConfigOverrides,
+  type Diagnosis,
+  type DiagnosisFacts,
+  type DiagnosisKind,
+  type DiagnosisOutcomeRequest,
+  type DiagnosisTarget,
+  type EventEnvelope,
+  type InboxItem,
+  type JsonObject,
+  type Project,
+  type Run,
+} from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import { HttpError } from '../errors.js';
+import type { EventBus } from '../events/bus.js';
+
+/** Repeats of a cause seen within this window join its diagnosis. */
+export const GROUP_WINDOW_MS = 24 * 3_600_000;
+/** Runs kept per diagnosis. */
+const RUN_IDS_MAX = 20;
+/** System log entries in the facts. */
+const LOG_LINES = 8;
+const LINE_MAX = 300;
+
+/** Steps whose failure is the platform's, not the task's (the global controller diagnoses those). */
+const PLATFORM_STEPS = new Set(['placement', 'dispatch', 'secrets', 'tools', 'image', 'container']);
+
+export const OUTCOME_LABELS: Record<NonNullable<Diagnosis['outcome']>, string> = {
+  retry: 'retried',
+  bug: 'bug filed',
+  reopen: 'task reopened',
+  fix: 'fix proposed',
+  none: 'nothing to do',
+};
+
+export interface DiagnosisServiceOptions {
+  repos: Pick<Repositories, 'diagnoses' | 'runs' | 'runLog' | 'tasks' | 'projects' | 'config' | 'inbox' | 'nodes'>;
+  events?: EventBus;
+  /** A notice to the owner (`InboxService.notice`). */
+  notice: (projectId: string, text: string, taskIds: string[]) => InboxItem;
+  /** A message to the project controller (`RunService.controllerSend`). */
+  sendProject?: (project: Project, text: string) => Promise<unknown>;
+  /** A message to the global controller (`GlobalController.say`). */
+  sendGlobal?: (text: string) => Promise<unknown>;
+  now?: () => number;
+  onError?: (err: unknown) => void;
+}
+
+/** A failure seen on the event stream, before grouping. */
+export interface Failure {
+  project: Project;
+  kind: DiagnosisKind;
+  facts: DiagnosisFacts;
+  target: DiagnosisTarget;
+}
+
+export class DiagnosisService {
+  private off: (() => void) | undefined;
+
+  constructor(private readonly opts: DiagnosisServiceOptions) {}
+
+  private get repos() {
+    return this.opts.repos;
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  start(): void {
+    if (this.off || !this.opts.events) return;
+    this.off = this.opts.events.subscribe((e) => {
+      try {
+        const failure = this.failureOf(e);
+        if (failure) this.open(failure);
+      } catch (err) {
+        this.opts.onError?.(err);
+      }
+    });
+  }
+
+  stop(): void {
+    this.off?.();
+    this.off = undefined;
+  }
+
+  private config(project: Project) {
+    return resolveConfig({
+      global: (this.repos.config.get()?.data ?? {}) as ConfigOverrides,
+      project: project.config_overrides as ConfigOverrides,
+    }).config.failures;
+  }
+
+  /** The failure an event reports, or null (stored events arrive as `activity` envelopes carrying the row). */
+  failureOf(e: EventEnvelope): Failure | null {
+    const row = (e.type === 'activity' ? e.data : e) as unknown as Partial<ActivityEvent> & { data?: JsonObject };
+    const type = row.type;
+    if (type === 'run.ended') return this.runFailure(row.data as { run?: Run; oom_retry?: { retry?: boolean } });
+    if (type === 'run.merge_conflict' || type === 'run.merge_failed') {
+      return this.mergeFailure(type, row.project_id ?? null, row.run_id ?? null, row.data as MergeData);
+    }
+    return null;
+  }
+
+  private runFailure(data: { run?: Run; oom_retry?: { retry?: boolean } } | undefined): Failure | null {
+    const run = data?.run;
+    // `stopped` is the owner's (or a controller's) stop, `limited` a usage limit: neither is a failure to diagnose.
+    if (!run || (run.status !== 'failed' && run.status !== 'lost')) return null;
+    // Chats are the owner's own sessions; a run the OOM retry starts again is being handled (VM-322).
+    if (run.mode === 'chat' || data?.oom_retry?.retry) return null;
+    const project = this.repos.projects.get(run.project_id) as Project | undefined;
+    if (!project || project.status === 'deleted') return null;
+    const log = this.repos.runLog.list(run.id);
+    const failedStep = [...log].reverse().find((l) => l.state === 'failed');
+    const lines = log.slice(-LOG_LINES).map((l) => clip(`${l.step} ${l.state}${l.detail ? `: ${l.detail}` : ''}`));
+    if (failedStep && !log.slice(-LOG_LINES).includes(failedStep)) {
+      lines.unshift(clip(`${failedStep.step} failed${failedStep.detail ? `: ${failedStep.detail}` : ''}`));
+    }
+    const platform =
+      run.status === 'lost' ||
+      run.mode === 'controller' ||
+      project.internal === true ||
+      (failedStep !== undefined && PLATFORM_STEPS.has(failedStep.step));
+    const taskKeys = (run.task_ids ?? [])
+      .map((id) => this.repos.tasks.get(id)?.key)
+      .filter((k): k is string => Boolean(k));
+    return {
+      project,
+      kind: 'run_failed',
+      target: platform ? 'global' : 'project',
+      facts: {
+        run_id: run.id,
+        mode: run.mode,
+        status: run.status,
+        reason: clip(run.reason ?? 'no reason recorded'),
+        task_keys: taskKeys,
+        node: run.node_id ? (this.repos.nodes.get(run.node_id)?.name ?? run.node_id) : null,
+        log: lines,
+        merge: null,
+      },
+    };
+  }
+
+  private mergeFailure(
+    type: 'run.merge_conflict' | 'run.merge_failed',
+    projectId: string | null,
+    runId: string | null,
+    data: MergeData | undefined,
+  ): Failure | null {
+    if (!projectId || !data?.result || data.terminal_id) return null;
+    const project = this.repos.projects.get(projectId) as Project | undefined;
+    if (!project || project.status === 'deleted') return null;
+    const r = data.result;
+    const reason =
+      type === 'run.merge_conflict'
+        ? `${data.branch} conflicts with ${data.base}`
+        : `${data.branch} could not be merged into ${data.base}: ${r.message ?? r.status}`;
+    const run = runId ? (this.repos.runs.get(runId) as Run | undefined) : undefined;
+    // A first conflict is routine: the platform files a merge task and a merge run resolves it. Only a merge run's own
+    // conflict (the merge task did not resolve it) is a problem to diagnose.
+    if (type === 'run.merge_conflict' && run?.mode !== 'merge') return null;
+    return {
+      project,
+      kind: type === 'run.merge_conflict' ? 'merge_conflict' : 'merge_failed',
+      target: project.internal ? 'global' : 'project',
+      facts: {
+        run_id: runId,
+        mode: run?.mode ?? null,
+        status: r.status ?? (type === 'run.merge_conflict' ? 'conflict' : 'error'),
+        reason: clip(reason),
+        task_keys: (run?.task_ids ?? [])
+          .map((id) => this.repos.tasks.get(id)?.key)
+          .filter((k): k is string => Boolean(k)),
+        node: null,
+        log: [],
+        merge: { branch: data.branch ?? '', repo: data.repo ?? '', base: data.base ?? '', task: data.task ?? null },
+      },
+    };
+  }
+
+  /** Groups the failure into its cause's diagnosis, or opens one (sent to a controller, or held for the owner). */
+  open(f: Failure): Diagnosis | null {
+    const cfg = this.config(f.project);
+    if (cfg.auto_diagnose === 'off') return null;
+    const now = this.now();
+    const cause = causeOf(f);
+    const title = titleOf(f);
+    const existing = this.repos.diagnoses.latestOfCause(
+      f.project.id,
+      cause,
+      new Date(now - GROUP_WINDOW_MS).toISOString(),
+    );
+    if (existing) return this.group(existing, f, now);
+
+    const sentLastHour = this.repos.diagnoses
+      .list(f.project.id, { since: new Date(now - 3_600_000).toISOString(), limit: 500 })
+      .filter((d) => d.status !== 'held').length;
+    const controller = f.target === 'global' ? this.opts.sendGlobal : this.opts.sendProject;
+    // The global controller's own failure is never sent to it (it would diagnose itself in a loop): the owner gets it.
+    const selfFailure = f.target === 'global' && f.project.internal === true && f.facts.mode === 'controller';
+    const why =
+      cfg.auto_diagnose === 'notify'
+        ? null
+        : selfFailure
+          ? 'the global controller itself failed'
+          : !controller
+            ? 'no controller to diagnose it'
+            : sentLastHour >= cfg.diagnoses_per_hour
+              ? `${sentLastHour} failures already went to the controller this hour (failures.diagnoses_per_hour)`
+              : undefined;
+    const held = why !== undefined;
+    let d = this.repos.diagnoses.create({
+      at: new Date(now).toISOString(),
+      project_id: f.project.id,
+      kind: f.kind,
+      cause,
+      title,
+      facts: f.facts,
+      target: f.target,
+      status: held ? 'held' : 'sent',
+      count: 1,
+      run_ids: f.facts.run_id ? [f.facts.run_id] : [],
+      outcome: null,
+      note: null,
+      ref: null,
+      notice_id: null,
+    });
+    if (held) {
+      const notice = this.opts.notice(f.project.id, heldNotice(d, why), this.taskIds(f.project.id, f.facts));
+      d = this.repos.diagnoses.update(d.id, { notice_id: notice.id }) ?? d;
+    } else {
+      const text = requestMessage(d, f.project);
+      const sent = f.target === 'global' ? this.opts.sendGlobal!(text) : this.opts.sendProject!(f.project, text);
+      void sent.catch((err: unknown) => this.opts.onError?.(err));
+    }
+    this.publish('diagnosis.opened', d, `failure ${held ? 'noted' : 'sent for diagnosis'}: ${d.title}`);
+    return d;
+  }
+
+  /** A repeat of a known cause: counted on its diagnosis (and its notice's title), never sent again. */
+  private group(d: Diagnosis, f: Failure, now: number): Diagnosis {
+    const runIds = f.facts.run_id && !d.run_ids.includes(f.facts.run_id) ? [...d.run_ids, f.facts.run_id] : d.run_ids;
+    const updated =
+      this.repos.diagnoses.update(d.id, {
+        count: d.count + 1,
+        run_ids: runIds.slice(-RUN_IDS_MAX),
+        last_seen_at: new Date(now).toISOString(),
+      }) ?? d;
+    if (updated.notice_id) {
+      const item = this.repos.inbox.get(updated.notice_id);
+      if (item && item.status === 'open') {
+        this.repos.inbox.update(item.id, { title: withCount(item.title, updated.count) });
+      }
+    }
+    return updated;
+  }
+
+  list(projectId: string, filter: { status?: Diagnosis['status']; limit?: number } = {}): Diagnosis[] {
+    return this.repos.diagnoses.list(projectId, filter);
+  }
+
+  get(id: string): Diagnosis {
+    const d = this.repos.diagnoses.get(id);
+    if (!d) throw HttpError.notFound('diagnosis not found');
+    return d;
+  }
+
+  /** The controller's outcome: recorded, and one notice line for the owner (a held one's notice gets it too). */
+  report(id: string, input: DiagnosisOutcomeRequest, actor: string): Diagnosis {
+    const d = this.get(id);
+    const at = new Date(this.now()).toISOString();
+    const ref = input.ref?.trim() || null;
+    let updated =
+      this.repos.diagnoses.update(d.id, {
+        status: 'done',
+        outcome: input.outcome,
+        note: input.note.trim(),
+        ref,
+        done_at: at,
+      }) ?? d;
+    const line = outcomeLine(updated);
+    const previous = updated.notice_id ? this.repos.inbox.get(updated.notice_id) : undefined;
+    if (previous && previous.status === 'open') {
+      this.repos.inbox.update(previous.id, { title: line.split('\n')[0]!, context: line });
+    } else {
+      const notice = this.opts.notice(d.project_id, line, this.taskIds(d.project_id, d.facts, ref));
+      updated = this.repos.diagnoses.update(d.id, { notice_id: notice.id }) ?? updated;
+    }
+    this.publish('diagnosis.done', updated, `failure diagnosed by ${actor}: ${updated.title}`);
+    return updated;
+  }
+
+  private taskIds(projectId: string, facts: DiagnosisFacts, ref: string | null = null): string[] {
+    return [...facts.task_keys, ...(ref ? [ref] : [])]
+      .map((k) => this.repos.tasks.resolve(k))
+      .filter((t) => t !== undefined && t.project_id === projectId)
+      .map((t) => t!.key);
+  }
+
+  private publish(type: 'diagnosis.opened' | 'diagnosis.done', d: Diagnosis, summary: string): void {
+    this.opts.events?.publish({
+      type,
+      actor: 'system',
+      project_id: d.project_id,
+      ...(d.facts.run_id ? { run_id: d.facts.run_id } : {}),
+      summary,
+      data: {
+        diagnosis: { id: d.id, kind: d.kind, status: d.status, outcome: d.outcome, title: d.title, count: d.count },
+      } as never,
+    });
+  }
+}
+
+interface MergeData {
+  branch?: string;
+  repo?: string;
+  base?: string;
+  task?: string | null;
+  terminal_id?: string;
+  result?: { status?: string; message?: string };
+}
+
+const clip = (text: string, max = LINE_MAX) => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
+
+/**
+ * The grouping key: the kind, the mode (runs) or repo (merges), and the reason with what differs between repeats of
+ * one cause stripped (ULIDs, hashes, task keys, numbers, paths of runs).
+ */
+export function causeOf(f: Pick<Failure, 'kind' | 'facts'>): string {
+  const reason = f.facts.reason
+    .toLowerCase()
+    .replace(/\b[0-9a-hjkmnp-tv-z]{26}\b/g, '<id>')
+    .replace(/\bvibem\/(?:run|chat)-[^\s:]+/g, '<branch>')
+    .replace(/\b[0-9a-f]{7,64}\b/g, '<sha>')
+    .replace(/\b[a-z][a-z0-9]*-\d+\b/g, '<key>')
+    .replace(/\d+(?:\.\d+)?/g, '#')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 200);
+  const where = f.kind === 'run_failed' ? (f.facts.mode ?? '') : (f.facts.merge?.repo ?? '');
+  return `${f.kind}:${where}:${reason}`;
+}
+
+function titleOf(f: Failure): string {
+  const run = f.facts.run_id ? ` ${f.facts.run_id.slice(-6)}` : '';
+  if (f.kind === 'run_failed')
+    return clip(`${f.facts.mode ?? 'run'} run${run} ${f.facts.status}: ${f.facts.reason}`, 200);
+  return clip(`merge of run${run}: ${f.facts.reason}`, 200);
+}
+
+/** `title (×3)`: the count of grouped failures in a notice title. */
+function withCount(title: string, count: number): string {
+  const base = title.replace(/ \(×\d+\)$/, '');
+  return count > 1 ? `${base} (×${count})` : base;
+}
+
+function factLines(d: Diagnosis): string[] {
+  const f = d.facts;
+  const lines = [
+    f.run_id ? `- run: ${f.run_id}${f.mode ? ` (${f.mode})` : ''}${f.node ? ` on node ${f.node}` : ''}` : null,
+    `- status: ${f.status}`,
+    `- reason: ${f.reason}`,
+    f.task_keys.length ? `- tasks: ${f.task_keys.join(', ')}` : null,
+    f.merge
+      ? `- merge: ${f.merge.branch} (${f.merge.repo}) into ${f.merge.base}${f.merge.task ? `, merge task ${f.merge.task}` : ''}`
+      : null,
+    f.log.length ? `- system log (last steps):\n${f.log.map((l) => `    ${l}`).join('\n')}` : null,
+  ];
+  return lines.filter((l): l is string => l !== null);
+}
+
+/** The diagnosis request a controller gets. */
+export function requestMessage(d: Diagnosis, project: Project): string {
+  const where = d.target === 'global' ? `platform-level, project ${project.slug}` : `project ${project.slug}`;
+  return [
+    `[VibeMachine] Failure diagnosis ${d.id} (${where}): ${d.title}`,
+    '',
+    ...factLines(d),
+    '',
+    'Diagnose it: read the run (`vibem run show <run>`, `vibem run log <run>`, its tasks) and classify the cause:',
+    '- flaky or transient (a test that passes alone, a lost connection, a busy node) → retry it once;',
+    '- a platform or code bug → file it (`vibem task add "<title>" --type bug -d "<steps, run, log>"`);',
+    "- the task's own problem (unclear acceptance, wrong approach) → reopen the task with a note;",
+    '- configuration (limits, image, credentials, settings) → propose the fix to the owner (an owner action);',
+    '- already handled or nothing to do → none.',
+    'Repeats of the same cause within a day are grouped into this diagnosis: do not file them twice.',
+    `Then report it, one line for the owner: \`vibem diagnosis done ${d.id} --outcome retry|bug|reopen|fix|none ` +
+      '-m "<cause and what you did>" [--ref <task key>]`.',
+  ].join('\n');
+}
+
+function heldNotice(d: Diagnosis, why: string | null): string {
+  const head = `Failure: ${d.title}`;
+  const note = why
+    ? `Not sent to a controller: ${why}.`
+    : 'Not diagnosed automatically (failures.auto_diagnose notify).';
+  return [head, '', ...factLines(d), '', note, `Diagnosis ${d.id}.`].join('\n');
+}
+
+/** The owner's line for a diagnosed failure. */
+export function outcomeLine(d: Diagnosis): string {
+  const outcome = d.outcome ? OUTCOME_LABELS[d.outcome] : 'open';
+  const ref = d.ref ? ` (${d.ref})` : '';
+  return [
+    withCount(`Failure diagnosed, ${outcome}${ref}: ${d.title}`, d.count),
+    '',
+    d.note ?? '',
+    '',
+    ...factLines(d),
+    d.count > 1 ? `Seen ${d.count} times since ${d.created_at.slice(0, 16).replace('T', ' ')} Z.` : '',
+    `Diagnosis ${d.id}.`,
+  ]
+    .filter((l, i, all) => l !== '' || (i > 0 && all[i - 1] !== ''))
+    .join('\n');
+}

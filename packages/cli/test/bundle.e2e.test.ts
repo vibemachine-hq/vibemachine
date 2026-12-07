@@ -57,8 +57,8 @@ describe('bundled vibem CLI (task 227)', () => {
     // command words, lanes; growth spread over the commands, the largest workspace input is the route manifest at
     // ~43 KB), ~666 KB more with VM-809's waits (run, node, provision, job, artifact wait), ~770 KB at VM-1095 (task
     // notes, duplicates, revert, chat requests, integrations, approval waits; CLI sources ~640 KB, shared ~125 KB, no
-    // dependency); zod would add far more.
-    expect(main.length).toBeLessThan(800_000);
+    // dependency), ~800 KB at VM-1022/VM-985 (diagnosis commands; still zod-free); zod would add far more.
+    expect(main.length).toBeLessThan(850_000);
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {

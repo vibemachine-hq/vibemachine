@@ -3709,3 +3709,26 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   setup-token's code goes through the normal answer route as `{code}`. It is passed to the node and dropped, never
   stored, delivered or logged (the answer names only the account). A device login is answered from the node's
   `account.login_done`, chained after the account service's own handling.
+- **2026-12-07 — Failed runs and merge problems go to the controller for a diagnosis (task VM-1022).** The owner
+  asked for this after a morning digest reported "12 merge problems, 3 runs failed" that nobody had looked at. The
+  rules are in SPEC §6.4 "Failure diagnosis". `failures.auto_diagnose` defaults to `act`, as the owner asked, and is
+  configurable globally and per project. `notify` means only the owner gets the facts as a notice, with no controller
+  turn and no cost. Repeats of a cause within 24 h are grouped (a counter, never a second message). New causes are
+  capped per project and hour (`failures.diagnoses_per_hour`, 6), so a broken setup cannot flood the controller.
+  A first merge conflict is not diagnosed: the platform already turns it into a merge task. Only a merge run's own
+  conflict, or a failed merge, means the normal path did not work. Platform-level failures go to the global
+  controller. The global controller's own failures never go back to it (that would loop): they reach the owner. The
+  controller reports with `vibem diagnosis done`, and the owner gets one notice line per cause. The controller still
+  does the action itself (retry, file a bug, reopen, an owner action for a config fix); the platform only records it.
+  Jobs that fail repeatedly (mentioned in the request) are not covered yet: follow-up task.
+- **2026-12-07 — Dev runs verify only what they changed; the container refuses e2e (task VM-1031).** This makes the
+  owner's 2026-12-06 decision a product default (it had been a hand-written `dev.extra` paragraph in one project) and
+  enforces it outside the prompt. The new dev step 3: typecheck, targeted tests and lint, one test command at a time;
+  no gate and no e2e; the handoff names the e2e specs. `prompt_builder.dev.full_gate` now defaults to `never`, which
+  changes the effective prompt of every project that kept the default. `prompt_builder.dev.verification
+  targeted|full` and `allow_e2e` are new. The enforcement is a Node `--require` guard that the run image's entrypoint
+  preloads when the master sets `VIBEM_E2E_GUARD=1` for dev runs. We chose it over a `playwright` shim on PATH because
+  `pnpm e2e` and `npx` resolve `node_modules/.bin` first. Matching the CLI's script path catches every entry point
+  and costs nothing in other Node processes. Cypress is covered the same way. Host-runtime runs have no entrypoint and
+  keep the prompt rule only. Test runs list the specs the dev handoffs name, taken from the whole handoff (the queue
+  view clips it).

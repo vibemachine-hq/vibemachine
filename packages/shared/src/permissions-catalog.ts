@@ -160,6 +160,11 @@ const CATALOG: Record<string, Record<string, Spec>> = {
   followup: {
     create: all('File deferred follow-ups (when merged, deployed or answered)'),
   },
+  // VM-1022: failed runs and merge problems sent to the controller for a diagnosis.
+  diagnosis: {
+    read: ctl('Read failure diagnoses', { read: true }),
+    report: ctl('Record the outcome of a failure diagnosis'),
+  },
   runs: {
     read_own: all('Read its own run, log and transcript', { read: true }),
     // VM-883: every role; the scope is the service's (dev, test and merge runs: related runs, sharing a task they hold;

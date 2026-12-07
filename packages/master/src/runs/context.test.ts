@@ -2,7 +2,7 @@
 // answers on it, clipped so the queue fits the budget.
 import type { InboxItem, Task } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { assembleContext, deadlineLine, nodeLine, reposBlock } from './context.js';
+import { assembleContext, deadlineLine, handoffSpecs, nodeLine, reposBlock } from './context.js';
 
 const task = (key: string, over: Partial<Task> = {}): Task =>
   ({
@@ -85,6 +85,54 @@ describe('test run queue (task VM-140)', () => {
     expect(line.endsWith('…')).toBe(true);
     const answer = ctx.prompt.split('\n').find((l) => l.includes('→ yyy'))!;
     expect(answer.length).toBeLessThan(320);
+  });
+});
+
+describe('e2e specs named in dev handoffs (task VM-1031)', () => {
+  it('a test run lists the specs of its task and queue, from the whole handoff', () => {
+    const long = `${'x'.repeat(2000)}\nTest run: e2e/inbox-answers.spec.ts and e2e/settings.spec.ts.`;
+    const ctx = assembleContext({
+      ...base,
+      task: task('SH-0', { handoff: 'Cover `e2e/inbox-answers.spec.ts` (inbox page).' }),
+      queue: [task('SH-1', { handoff: long }), task('SH-2', { handoff: 'No UI change; files.e2e.test.ts green.' })],
+      budgetTokens: 10_000,
+    });
+    expect(ctx.prompt).toContain(
+      [
+        '## e2e specs the dev handoffs name — run them besides the full suites',
+        '- e2e/inbox-answers.spec.ts — SH-0, SH-1',
+        '- e2e/settings.spec.ts — SH-1',
+      ].join('\n'),
+    );
+    // Dev runs get no such list; nor does a test run whose handoffs name none.
+    expect(
+      assembleContext({
+        ...base,
+        run: { id: 'R2', mode: 'dev' },
+        task: task('SH-0', { handoff: 'e2e/a.spec.ts' }),
+        budgetTokens: 10_000,
+      }).prompt,
+    ).not.toContain('e2e specs the dev handoffs name');
+    expect(assembleContext({ ...base, task: task('SH-2'), budgetTokens: 10_000 }).prompt).not.toContain(
+      'e2e specs the dev handoffs name',
+    );
+  });
+
+  it('finds Playwright and Cypress specs, not vitest files', () => {
+    const t = (key: string, handoff: string) => ({ key, handoff });
+    expect(
+      handoffSpecs([
+        t(
+          'A-1',
+          'specs: board.spec.ts, e2e/runs/run-page.spec.tsx, cypress/e2e/login.cy.js; vitest: x.test.ts, y.e2e.test.ts',
+        ),
+        t('A-2', 'again board.spec.ts'),
+      ]),
+    ).toEqual([
+      ['board.spec.ts', ['A-1', 'A-2']],
+      ['e2e/runs/run-page.spec.tsx', ['A-1']],
+      ['cypress/e2e/login.cy.js', ['A-1']],
+    ]);
   });
 });
 
