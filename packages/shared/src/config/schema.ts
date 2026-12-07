@@ -13,6 +13,8 @@ export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
+/** `failures.auto_diagnose` (task VM-1022). */
+export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
 export const ACCOUNT_STRATEGIES = ['order', 'balanced', 'pace'] as const;
 export const NOTIFICATION_CHANNELS = ['webpush', 'telegram', 'ntfy'] as const;
@@ -314,6 +316,15 @@ function build() {
       window_minutes: z.number().int().min(0).max(1440),
     }),
     stall: obj({ limit: z.number().int().positive(), cooldown_minutes: z.number().int().nonnegative() }),
+    /**
+     * Automatic failure diagnosis (task VM-1022): a failed run or merge problem goes to the controller (`act`), only
+     * to the owner as a notice (`notify`), or nowhere (`off`); at most `diagnoses_per_hour` new causes per project
+     * reach the controller, the rest go to the owner.
+     */
+    failures: obj({
+      auto_diagnose: z.enum(AUTO_DIAGNOSE_MODES),
+      diagnoses_per_hour: z.number().int().min(1).max(100),
+    }),
     limits: obj({
       on_limit: z.enum(ON_LIMIT_POLICIES),
       /** Fallback provider per mode (`none` = no fallback). */
@@ -1230,6 +1241,7 @@ export const DEFAULT_CONFIG: Config = {
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
   duplicates: { enabled: true, threshold: 0.85, window_minutes: 10 },
   stall: { limit: 3, cooldown_minutes: 60 },
+  failures: { auto_diagnose: 'act', diagnoses_per_hour: 6 },
   limits: {
     on_limit: 'wait',
     fallback: { dev: 'codex', test: 'none', merge: 'none', research: 'none', design: 'none' },

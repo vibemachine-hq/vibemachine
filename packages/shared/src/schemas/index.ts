@@ -7,6 +7,7 @@ export * from './project.js';
 export * from './repo.js';
 export * from './task.js';
 export * from './followup.js';
+export * from './diagnosis.js';
 export * from './milestone.js';
 export * from './lane.js';
 export * from './inbox.js';

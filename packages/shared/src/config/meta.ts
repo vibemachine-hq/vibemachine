@@ -16,6 +16,7 @@ import {
   NETWORK_POLICIES,
   NOTIFICATION_CHANNELS,
   ON_LIMIT_POLICIES,
+  AUTO_DIAGNOSE_MODES,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
@@ -722,6 +723,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'first. 0 = retry right away.',
       control: minutes,
       unit: 'min',
+    },
+    'failures.auto_diagnose': {
+      label: 'Diagnose failures',
+      description:
+        'A failed run (not one you stopped) or a merge problem: act = the controller gets the facts, classifies it ' +
+        '(retry a flaky one once, file a bug, reopen the task, propose a config fix) and you get one line per cause; ' +
+        'notify = you get the facts as a notice, no controller turn; off = nothing (the morning digest still counts ' +
+        'them). Repeats of the same cause within a day are grouped.',
+      control: sel(AUTO_DIAGNOSE_MODES),
+      effect: 'immediate',
+    },
+    'failures.diagnoses_per_hour': {
+      label: 'Diagnoses per hour',
+      description:
+        'At most this many new failure causes per project go to the controller in an hour; further ones reach you ' +
+        'as notices only, so a broken setup does not flood the controller.',
+      control: { kind: 'slider', min: 1, max: 30, step: 1 },
+      unit: 'per hour',
+      effect: 'immediate',
     },
   }),
 

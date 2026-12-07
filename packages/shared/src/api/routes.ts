@@ -175,6 +175,13 @@ import {
 import { InboxAnswerRequest, InboxBulkRequest, InboxBulkResult, InboxCreate, NoticeCreate } from '../schemas/inbox.js';
 import { FollowupCreate, FollowupCreated } from '../schemas/followup.js';
 import {
+  DIAGNOSIS_KINDS,
+  DIAGNOSIS_OUTCOMES,
+  DIAGNOSIS_STATUSES,
+  Diagnosis,
+  DiagnosisOutcomeRequest,
+} from '../schemas/diagnosis.js';
+import {
   ControllerRequestCreate,
   ControllerRequestResult,
   InboxDiscussResult,
@@ -1758,6 +1765,37 @@ export const routes = defineRoutes({
     body: NoticeCreate,
     response: InboxItem,
     status: 201,
+  },
+  listDiagnoses: {
+    method: 'GET',
+    path: '/projects/:id/diagnoses',
+    summary:
+      "The project's failure diagnoses, newest first: failed runs and merge problems sent to the controller, grouped " +
+      'per cause, with the outcome (task VM-1022)',
+    tags: ['runs'],
+    scopes: [O, C, CG],
+    params: ProjectParams,
+    query: listQuery({
+      kind: DIAGNOSIS_KINDS,
+      status: DIAGNOSIS_STATUSES,
+      outcome: DIAGNOSIS_OUTCOMES,
+      target: ['project', 'global'],
+      created_at: 'time',
+      last_seen_at: 'time',
+    }),
+    response: listOf(Diagnosis),
+  },
+  reportDiagnosis: {
+    method: 'POST',
+    path: '/diagnoses/:id/outcome',
+    summary:
+      "Record a failure diagnosis' outcome (retry, bug, reopen, fix, none) with one line for the owner, who gets it as " +
+      'a notice (task VM-1022)',
+    tags: ['runs'],
+    scopes: [O, C, CG],
+    params: IdParams,
+    body: DiagnosisOutcomeRequest,
+    response: Diagnosis,
   },
   requestController: {
     method: 'POST',
