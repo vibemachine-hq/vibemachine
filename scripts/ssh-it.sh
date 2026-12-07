@@ -50,7 +50,7 @@ VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER
 # One after the other: both change the container's host keys.
 VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
   pnpm vitest run packages/master/test/ssh-bridge.it.test.ts
-# VM-1203: a second sshd with a harsh PerSourcePenalties (one connection without login blocks the source for 15 s)
+# VM-1203: a second sshd with a harsh PerSourcePenalties (two connections without login block the source for ~30 s)
 # for the pipeline ssh steps. Only where its port is reachable: inside a run (by container name; on the host only the
 # first port is published) and with an OpenSSH that has penalties (>= 9.8).
 penalty_port=""

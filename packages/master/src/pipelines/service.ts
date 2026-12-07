@@ -238,20 +238,20 @@ export class PipelineService {
   /**
    * Pins a host key on first use (§17.45.2): every ssh step (and ssh:// docker step, VM-849) of the pipeline to
    * host:port without a `host_key` gets it, with the key itself in `host_public_key` (VM-1203); steps that pin that
-   * fingerprint already get the missing public key. A new version (its history shows the change); `pipeline.updated`
-   * with actor `pipeline:<id>`. A pipeline that pins another key for the host, or is gone, stays as it is.
+   * fingerprint already get the missing public key (also when other steps pin another key type of the host). A new
+   * version (its history shows the change); `pipeline.updated` with actor `pipeline:<id>`.
    */
   pinHostKey(pipelineId: string, host: string, port: number, fingerprint: string, key: string): void {
     const row = this.repo.get(pipelineId);
     if (!row || !sameFingerprint(lineFingerprint(key), fingerprint)) return;
     const existing = this.hostKeyPin(pipelineId, host, port);
-    if (existing && !sameFingerprint(existing.fingerprint, fingerprint)) return;
+    // Unpinned steps take it only when the pipeline pins nothing else for host:port.
+    const pinsOther = !!existing && !sameFingerprint(existing.fingerprint, fingerprint);
     const pin = (steps: PipelineStep[]) =>
       steps.map((s) => {
         const e = sshEndpointOf(s);
         if (!e || e.host !== host.toLowerCase() || e.port !== port) return s;
-        if (e.host_key && !sameFingerprint(e.host_key, fingerprint)) return s;
-        if (e.host_key && e.host_public_key) return s;
+        if (e.host_key ? !sameFingerprint(e.host_key, fingerprint) || e.host_public_key : pinsOther) return s;
         const patch = { host_key: e.host_key ?? fingerprint, host_public_key: key };
         if (s.target.ssh) return { ...s, target: { ssh: { ...s.target.ssh, ...patch } } };
         return { ...s, target: { docker: { ...s.target.docker, ...patch } } };

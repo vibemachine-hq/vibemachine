@@ -200,6 +200,27 @@ describe('ssh and http steps (VM-848)', () => {
     expect(scans).toBe(4);
   });
 
+  it('steps that pinned different key types of a host (an older dry-run) each get their own key recorded', async () => {
+    const ed = hostKey();
+    const rsa = `ssh-rsa ${ed.split(' ')[1]!.split('').reverse().join('')}`;
+    offer([ed, rsa]);
+    await call('POST', '/pipelines', {
+      project: 'shop',
+      yaml: `
+name: mixed
+steps:
+  - {name: a, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: DEPLOY_KEY, host_key: "${fp(ed)}"}}, run: 'true'}
+  - {name: b, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: DEPLOY_KEY, host_key: "${fp(rsa)}"}}, run: 'true'}
+`,
+    });
+    expect((await runToEnd('mixed')).status).toBe('succeeded');
+    const p = (await call('GET', '/pipelines/mixed?project=shop')).body as unknown as Pipeline;
+    expect(p.steps.map((s) => s.target.ssh!.host_public_key)).toEqual([ed, rsa]);
+    const before = scans;
+    expect((await runToEnd('mixed')).status).toBe('succeeded');
+    expect(scans).toBe(before);
+  });
+
   it('the dry-run compares the key (and pins an unpinned one); save refuses what the targets cannot do', async () => {
     await call('POST', '/pipelines', { project: 'shop', yaml: yaml('dry') });
     const plan = (await call('POST', '/pipelines/dry/test?project=shop', {})).body as unknown as PipelinePlan;

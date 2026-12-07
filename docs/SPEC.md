@@ -6473,10 +6473,10 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
   (VM-1025).
 - **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
-  via_node?}`. Connections start from the master (`via_node`: from that node, for hosts only it reaches). The host key
-  is **pinned**: the first connection (or the dry-run) records it on the pipeline (an owner-visible change in its
-  history); a different key later fails the step with "host key of <host> changed (pinned SHA256:…, got SHA256:…)"
-  and never connects. The command runs with `sh -c`; variables go in an `export` preamble with shell-quoted values,
+  host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from that
+  node, for hosts only it reaches). The host key is **pinned**: the first connection (or the dry-run) records its
+  fingerprint and the key itself on the pipeline (an owner-visible change in its history); a different key later
+  fails the step with "host key of <host> changed (pinned SHA256:…, …)" before any login. The command runs with `sh -c`; variables go in an `export` preamble with shell-quoted values,
   inside the encrypted channel, never logged.
 - **`docker`** (VM-849): a remote Docker engine over TLS (client cert and key from secrets) or SSH (as `ssh`): compose
   up of a file from the checkout, or run an image; the image tags it replaced are recorded so `rollback` redeploys the
@@ -6512,12 +6512,22 @@ end (`cleanup`) sends `script.release` to every node it used; a node removes a s
 step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
 container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
-else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. Every attempt starts with
-`ssh-keyscan` (a key exchange, no login); the pin is the step's `host_key`, else what the pipeline pinned for that
-host and port since, else what an earlier step of the run pinned. A first-use pin prefers ed25519, then ecdsa, then
-rsa, and is written into every ssh step of the pipeline to that host and port as a new version (event
-`pipeline.updated`, actor `pipeline:<id>`). The dry-run's key check pins an unpinned key the same way. `ssh` then
-trusts only that key. Keys (PKCS#8 Ed25519 converted to OpenSSH's format) and passwords (an askpass helper reading a
+else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. The pin is the step's
+`host_key`, else what the pipeline pinned for that host and port since, else what an earlier step of the run pinned.
+*VM-1203 (OpenSSH >= 9.8 `PerSourcePenalties` counts every connection without a login, e.g. a key scan, against the
+master's address, and `MaxStartups` drops parallel ones):* a pin recorded with its key (`host_public_key`) opens **no
+extra connection**: `ssh` trusts only that key (`StrictHostKeyChecking=yes`, a known_hosts file of one line) in the
+connection that logs in, and a changed key fails there ("… changed (pinned …): Host key verification failed; not
+logged in"). Without the key (unpinned, or a fingerprint the owner set) `ssh-keyscan` runs **once per host** per run
+or dry-run, one key type per connection (ed25519, then ecdsa, then rsa, the pinned key's type first) until a key fits,
+never two scans of a host at once; the run's later steps and the dry-run's other steps reuse the answer, and the key
+is recorded beside the fingerprint (`targets/host-keys.ts`). A first-use pin prefers ed25519, then ecdsa, then rsa,
+and is written into every ssh step of the pipeline to that host and port as a new version (event `pipeline.updated`,
+actor `pipeline:<id>`); steps pinning that fingerprint get the missing key the same way. The dry-run's key check pins
+an unpinned key the same way and checks a pinned one with one scan of its type. A connection sshd closes before any
+login (`kex_exchange_identification`, `Connection closed by … port …`) — key scan or login — is retried after 16 s
+and 32 s (the default penalty is 15 s), logged with the likely cause (PerSourcePenalties or MaxStartups); nothing ran
+on the host then. `ssh` then trusts only that key. Keys (PKCS#8 Ed25519 converted to OpenSSH's format) and passwords (an askpass helper reading a
 file) sit in a private temp dir for the attempt. The remote runs `sh -c 'eval "$(cat)"'` and the script (export
 preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` and `via_node` are
 refused at save until VM-1151. **docker** (VM-849, `targets/docker.ts`): runs like a node step (a container on a
@@ -6525,8 +6535,8 @@ node with a fresh checkout, so a compose file of the repo is at hand) with the p
 (`script.run.tools`, node protocol 40: the docker CLI and compose from the `docker-client` tool) and `DOCKER_HOST` at
 the remote engine; the node's own Docker is never reachable. `tcp://` needs TLS (`ca_secret`, `cert_secret`,
 `key_secret` as files in a private dir, `DOCKER_TLS_VERIFY=1`; plain tcp is refused); `ssh://user@host[:port]` takes
-`key_secret` and the host key pinned exactly like the ssh target (same pins, shared with ssh steps to that host and
-port), enforced by an `ssh` wrapper first on PATH (`StrictHostKeyChecking=yes`, one known_hosts line). The private
+`key_secret` and the host key pinned exactly like the ssh target (same pins and scans, shared with ssh steps to that
+host and port; a pin with its key needs no scan), enforced by an `ssh` wrapper first on PATH (`StrictHostKeyChecking=yes`, one known_hosts line). The private
 dir is the first of HOME, the workspace and TMPDIR where a file may execute (/tmp is often noexec). The wrapper lists
 the engine's running containers before and after the command: changed or removed ones are output as
 `replaced_images` and `previous_image_<name>`, and the target keeps the first image each container had in the run,

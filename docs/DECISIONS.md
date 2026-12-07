@@ -4040,3 +4040,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   not on legacy-backed rows (accounts, git providers), whose records keep plain vault names until their migration; a
   secrets integration's own credential stays local (no chains, no loops). AppRole's role id goes in `auth.username`
   (not a secret by Vault's design), the secret id in the vault.
+- 2026-12-07 (task VM-1203): **pipeline SSH pins carry the host public key; no key scan before a pinned login.** SPEC
+  §17.45.2 said every ssh attempt starts with `ssh-keyscan`; OpenSSH >= 9.8 `PerSourcePenalties` counts each such
+  connection without a login against the master's address and `MaxStartups` drops parallel ones, so the owner's
+  dry-run pinned mixed key types and runs failed with "Connection closed". Now a pin records `host_public_key` beside
+  `host_key` and `ssh` checks it in the connection that logs in (a changed key fails there, before login, rather than
+  before connecting); a scan runs only without the key, once per host per run or dry-run, one key type per connection,
+  never two at once; connections sshd closes before login are retried after 16 s and 32 s with
+  PerSourcePenalties/MaxStartups named as the likely cause.

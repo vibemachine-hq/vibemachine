@@ -153,12 +153,14 @@ steps:
     expect(changed.logs.remote ?? '').not.toContain('user=git');
   }, 180_000);
 
-  // VM-1203: a second sshd in the container with a harsh PerSourcePenalties (one connection without login blocks the
-  // source for 15 s). ssh-it.sh starts it only where its port is reachable (inside a run: by container name).
+  // VM-1203: a second sshd in the container with a harsh PerSourcePenalties (`noauth:15 min:15`: two connections
+  // without login block the source for about 30 s). ssh-it.sh starts it only where its port is reachable (inside a run: by container name).
   it.skipIf(!penaltyPort)(
     'sshd PerSourcePenalties: one key scan per host, the refused login retried, later steps log in at once',
     async () => {
-      // The penalty is real: right after a key scan the same source is refused.
+      // The penalty is real: two key scans put it above `min` (sshd: "activating ipv4 penalty of 30 seconds"), the
+      // next connection is dropped. The run below starts inside that penalty, like the owner's after a dry-run.
+      await sshKeyScan(host!, penaltyPort, 'ed25519');
       await sshKeyScan(host!, penaltyPort, 'ed25519');
       await expect(sshKeyScan(host!, penaltyPort, 'ed25519')).rejects.toThrow(/found no host keys/);
       const step = (name: string) => `
@@ -170,9 +172,9 @@ steps:
         yaml: `name: penalised\nsteps:${step('one')}${step('two')}${step('three')}\n`,
       });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
-      const run = await runToEnd('penalised', 120_000);
+      const run = await runToEnd('penalised', 200_000);
       expect(run.status, JSON.stringify(run)).toBe('succeeded');
-      // The scan (and the first login) hit the penalty: the step waited and said why; the others needed no scan.
+      // The scan (or the login after it) hit the penalty: the step waited and said why; the others needed no scan.
       expect(run.logs.one).toContain("sshd's PerSourcePenalties (OpenSSH >= 9.8) or MaxStartups may be refusing");
       expect(run.logs.two).not.toContain('again in');
       expect(run.logs.three).not.toContain('again in');
