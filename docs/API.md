@@ -761,8 +761,9 @@ after an integration write that disables the toggle, the integration or the stdi
 and refuses requests the server sends to the client (sampling, roots: -32601). A restarted node removes its leftover
 sidecars. **Inside run containers** (the exception, task VM-1205): `server {transport: container, command, args?, env?
 (plain), token_env? (default `MCP_TOKEN`), ttl_minutes? (10–1440, default 120)}` — only for providers whose adapter
-mints per-run tokens (else 400 `run_tokens_unsupported`; core only: the fake adapter mints, GitLab/Gitea/GitHub App
-follow), and switching it on needs `confirm_token_in_runs: true` once (400 `confirmation_required`; stored as
+mints per-run tokens (else 400 `run_tokens_unsupported`): `gitlab` (VM-1206: a project access token on the project's
+workspace or first repo on the integration, `read_api` at Reporter or `api` at Developer, expiring the day after the
+lifetime ends; the integration's token needs Maintainer and `api`); Gitea/Forgejo and GitHub App follow), and switching it on needs `confirm_token_in_runs: true` once (400 `confirmation_required`; stored as
 `mcp.token_in_runs {confirmed_by, confirmed_at}`, dropped when the form changes). The generated entry is then a stdio
 entry run in the run container with `env.<token_env> = ${VIBEM_MCP_TOKEN_<integration id>}`; when the run's node asks
 for the session secrets the master mints a token for that variable (scoped to the project's repos on the integration,

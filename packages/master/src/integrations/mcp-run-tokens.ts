@@ -48,12 +48,16 @@ export class McpRunTokens {
     });
   }
 
-  /** Provider names of the project's repos hosted on the integration. */
+  /**
+   * Provider names of the project's repos hosted on the integration, the workspace repo first (a provider that scopes a
+   * token to one repo, like GitLab, takes the first).
+   */
   private reposOn(row: IntegrationRow, projectId: string): string[] {
     const base = row.url?.replace(/\/+$/, '').toLowerCase();
     return this.deps.repos.repos
       .list(projectId)
       .filter((r) => !base || r.remote.toLowerCase().startsWith(`${base}/`))
+      .sort((a, b) => Number(b.role === 'workspace') - Number(a.role === 'workspace'))
       .map((r) => remoteName(r))
       .filter((n): n is string => !!n);
   }
