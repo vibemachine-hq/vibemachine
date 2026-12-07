@@ -190,12 +190,12 @@ describe('loop scenarios (task 218)', () => {
       world = await createWorld({ config: { guards: { run: { dev: { tasks_created: 3 } } } } });
       await world.addTask('Plan the work');
       world.queue = ['loop-runaway'];
-      const started = Date.now();
       const [run] = await world.tick();
-      expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'stopped' });
-      expect(run!.reason).toMatch(/guard/);
-      // Stopped long before the session's 20 s delay ended.
-      expect(Date.now() - started).toBeLessThan(15_000);
+      expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'stopped', reason: 'guard' });
+      // Stopped by the guard itself, not ended by the session (load-independent, VM-1173: a wall-clock bound failed
+      // under CPU load): the only end event is the guard's, at the 4th task.
+      const ends = world.db.repos.events.list({ type: 'run.ended', run_id: run!.id });
+      expect(ends.map((e) => (e.data as { guard?: string }).guard)).toEqual(['tasks_created']);
       const titles = world.db.repos.tasks.list(world.project.id).map((t) => t.title);
       expect(titles.filter((t) => t.startsWith('Follow-up'))).toEqual(['Follow-up 1', 'Follow-up 2', 'Follow-up 3']);
       const [item] = world.inbox('health');
