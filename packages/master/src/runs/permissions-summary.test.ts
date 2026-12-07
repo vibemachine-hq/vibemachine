@@ -26,7 +26,7 @@ describe('permissionsSummary (task VM-902)', () => {
     const text = permissionsSummary('dev', effectivePermissions(layers, 'dev'), { runId: 'R2' });
     expect(text).toMatch(/- May: tasks \([^)]*note/);
     expect(text).toContain('- Must ask: git (push_own).');
-    expect(text).toContain('`--confirm <id>`');
+    expect(text).toContain('the master runs exactly that call once as you');
     expect(text).toContain('secrets (all)');
     expect(text).toContain(
       '- Changed by the owner from the defaults: tasks.note deny → allow (global), git.push_own allow → ask (project), secrets.use allow → deny (project).',

@@ -2229,7 +2229,10 @@ event's `data.placement`.
   Implemented (task 147): registry routes carry a `destructive` flag; a controller's destructive call is refused with
   409 `confirmation_required` plus an owner-only `approval` inbox item (gate `confirm`) shown as Approve/Reject cards
   above the controller chat and in the Inbox; the same call repeated with `X-Vibem-Confirm: <item id>` (MCP `confirm`,
-  CLI `--confirm`) runs once (API.md "Owner confirmation"). Destructive: archive project, remove repo/volume, applied
+  CLI `--confirm`) runs once (API.md "Owner confirmation"). Since task VM-1035 the owner's Approve executes the stored
+  call at once (the master replays it as the caller, once, unchanged, within 30 min) and puts the result on the card;
+  the controller is not woken: its waiting CLI call (`--approval-wait`, default 120 s) prints the result, otherwise it
+  gets the outcome as context with the owner's next message (`GET /confirmations/:id`). Destructive: archive project, remove repo/volume, applied
   prune/disk GC, MCP catalog changes. The global controller also manages the MCP catalog and node tools, prune and
   disk GC. Owner-only by decision (no controller tool): secrets, tokens, logins, danger switches, accounts (task 427),
   automations (decision 60), git providers (59), repo credentials/remotes, known hosts, deploy and push keys (58),
@@ -2699,8 +2702,8 @@ Planned (§17.44): notification channels become integrations of kind `notify`; r
   `deny` refuses it with 403 `details.reason: permission_denied` (capability, role, value, source layer, key), and
   `ask` asks the owner (VM-899). The call answers 409 `confirmation_required` and raises an owner-only approval card
   (gate `confirm`, title `Allow once: …`) naming the caller, role, capability, layer and the exact call. After
-  approval the caller repeats exactly that call with `X-Vibem-Confirm` (CLI `--confirm`, MCP `confirm`) and it runs
-  once, within 24 h. A reject answers 403 `confirmation_rejected`. A capability that a service resolves asks the same
+  approval the master executes exactly that call once as the caller (task VM-1035; the caller's own repeat with
+  `X-Vibem-Confirm` answers the stored result). A reject answers 403 `confirmation_rejected`. A capability that a service resolves asks the same
   way: the guard runs the approved repeat in a request context that the service checks. The shipped default keeps the existing check, and
   a unit test proves that default ⇔ route scope for every mapped route and role; the rights test (§12.1) asserts the
   same matrix before and after. The finer rules resolve their capability in the services: task actions

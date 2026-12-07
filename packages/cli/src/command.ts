@@ -43,6 +43,8 @@ export interface Command {
   show?: boolean;
   /** More help lines after the options (e.g. the node settings catalog, task VM-134). */
   details?: () => string[];
+  /** A command option that is an alias of `--approval-wait` (task VM-1035: `vibem node exec --wait <s>`). */
+  approvalWaitOption?: string;
   /** Deprecated command (task VM-862, docs/COMPATIBILITY.md): a warning on stderr on every use. */
   deprecated?: Deprecation;
   run(ctx: Context): Promise<number | void>;
@@ -66,6 +68,12 @@ export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
     type: 'string',
     value: '<inbox-id>',
     description: "controllers: the owner's approval of a destructive call (default $VIBEM_CONFIRM)",
+  },
+  'approval-wait': {
+    type: 'string',
+    value: '<s>',
+    description:
+      "a call that needs the owner's approval: wait up to <s> s for it and print the result (controllers: 120 by default, 0 = do not wait; $VIBEM_APPROVAL_WAIT)",
   },
 };
 

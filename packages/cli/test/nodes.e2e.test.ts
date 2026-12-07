@@ -585,6 +585,49 @@ describe('vibem device set --projects (task VM-39)', () => {
       expect((await vibem(['node', 'exec', 'exec-pi', '--as', 'root', '--', 'id'])).code).toBe(2);
       const detached = await vibem(['node', 'exec', 'exec-pi', '--detach', '--', 'uptime']);
       expect(detached.out[0]).toMatch(/^[0-9A-Z]{26} {2}started \(vibem job logs /);
+
+      // A controller's root command (task VM-1035): --wait blocks until the owner approves; the master runs it, the
+      // CLI streams its output and exits with its code — the controller never repeats the call.
+      await m.app.inject({
+        method: 'PATCH',
+        url: '/api/v1/nodes/exec-pi',
+        headers: { authorization: `Bearer ${m.owner}` },
+        payload: { settings: { 'runtime.allow_host_exec': true } },
+      });
+      const ctl = m.tokens.create({ scope: 'controller:global' }).secret;
+      const asController = async (argv: string[]) => {
+        const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: ctl } });
+        const code = await main(argv, io);
+        return { code, out: io.stdout, err: io.stderr };
+      };
+      const before = asked.length;
+      const openItem = () =>
+        m.db.repos.inbox
+          .list({ status: 'open' })
+          .find((i) => i.gate === 'confirm' && i.created_by === 'controller:global');
+      const blocked = asController(['node', 'exec', 'exec-pi', '--as', 'host', '--wait', '20', '--', 'id']);
+      for (let i = 0; i < 250 && !openItem(); i++) await new Promise((r) => setTimeout(r, 20));
+      const item = openItem()!;
+      expect(item.context).toContain('- Command: `id`');
+      expect(asked).toHaveLength(before);
+      const answered = await m.app.inject({
+        method: 'POST',
+        url: `/api/v1/inbox/${item.id}/answer`,
+        headers: { authorization: `Bearer ${m.owner}` },
+        payload: { option: 'approve' },
+      });
+      expect(answered.statusCode).toBe(200);
+      const approved = await blocked;
+      expect(approved.code, approved.err.join('\n')).toBe(2);
+      expect(approved.out).toEqual(['/dev/root  29G']);
+      expect(approved.err.join('\n')).toContain(`waiting up to 20s for the owner's approval of inbox item ${item.id}`);
+      expect(asked.slice(before)).toMatchObject([{ command: 'id', as: 'host' }]);
+
+      // Nobody answers: after the wait it says the approval is pending and that the master runs it later.
+      const timedOut = await asController(['node', 'exec', 'exec-pi', '--as', 'host', '--wait', '1', '--', 'uptime']);
+      expect(timedOut.code).not.toBe(0);
+      expect(timedOut.err.join('\n')).toMatch(/confirmation_pending: pending approval [0-9A-Z]{26}/);
+      expect(asked).toHaveLength(before + 1);
     } finally {
       agent.stop();
     }

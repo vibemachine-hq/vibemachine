@@ -43,8 +43,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
   group.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
-  \`409 confirmation_required\` with an inbox item: tell the owner what and why, wait for their approval (Inbox or
-  chat card), then repeat exactly that call with \`confirm\` (MCP) or \`--confirm <id>\` (CLI).
+  \`409 confirmation_required\` with an inbox item: tell the owner what and why. On approval the master runs exactly
+  that call once — never repeat it; the CLI waits and prints the result (later: \`vibem inbox show <id>\`).
 - Files the owner sends you are in your workspace under \`attachments/<date>/\`. When they show what a task is about,
   attach them (\`vibem task attach <KEY> <path>…\`, \`task add … --attach <path>\`, or MCP \`add_task_attachments\`
   with \`{path}\` items) so the run on the task gets them.
@@ -210,6 +210,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '0fc71b83161d98bf5042bb16bde3da6b6eed9bdc66f2f14b9f267081101ea90a', // task VM-804 (git reads: fetch sees later branches, vibem repo clone/fetch)
     'd0c61021fbc744d86caba7440a34d77f5c418bbb6ab242accfd5e70cfff5cc96', // task VM-806 (agents git push their own run branch)
     '74e5e12e7505769359c25f670b808ba907092e20e5c5352178f31191406657d1', // task VM-927 (one question per inbox card, question groups)
+    'db76769c1522059a394135a3c345b146fa5fab5e88f5a1a19cd460ed725c079b', // task VM-1035 (approved calls run by the master)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

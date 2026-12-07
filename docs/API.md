@@ -140,6 +140,23 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   `Allow once: …` and names the caller, its role, the capability and the layer and key that set `ask`. The approved
   repeat runs once. This holds for route capabilities and for those a service resolves (task actions and fields,
   config security keys). An `ask` on a visibility capability (`inbox.read_project`) acts as `deny`.
+  **Executed on approval** (task VM-1035): the item stores the exact request (method, URL, params, query, body, the
+  caller, `expires_at` = made + 30 min). The card shows the full call, for `execNode` the command and its target (node
+  user or root on the host of a node), the request hash and the expiry; the 409's `details` add `actor` and
+  `executes_on_approval: true`. When the owner approves, **the master executes it** in-process as the caller (same
+  role and audit actor, the confirmation attached) — once, unchanged (the stored request must still match its
+  fingerprint) and before `expires_at`; otherwise it is not executed (`expired` / `invalid`) and the card says why. The
+  result goes on the card (a Result section and a thread line: HTTP status and body; a started job's exit code and
+  output tail when it ends) and into **`GET /confirmations/:id`** `?wait=<s ≤ 60>` → `Confirmation {id, actor,
+  operation, method, path, hash, state: pending|running|done|failed|rejected|expired|invalid, created_at, expires_at,
+  finished_at, result {status, body, job_id?, job_status?, exit_code?, output_tail?}, reason}` (O; C/R: their own;
+  `inbox.read_own`). Approval never wakes or messages a session: a caller still waiting on that route gets it as the
+  answer; otherwise a project/global controller gets the outcomes it has not read (also declines with the owner's
+  reason) as context in front of the owner's next message, once. A repeat with `X-Vibem-Confirm` answers the stored
+  result (nothing runs again); a failed execution leaves the approval usable for a repeat within 24 h, as before. A
+  second approve is a 409 (the item is resolved). The CLI waits on a `confirmation_required` that executes on approval:
+  `--approval-wait <s>` (`$VIBEM_APPROVAL_WAIT`; default 120 for controller tokens, 0 = no wait; `vibem node exec
+  --wait <s>`) and prints the executed call's answer as its own, or `confirmation_pending: pending approval <id>`.
   Exception: a controller with both `controllers.allow_all` and `controllers.allow_approvals` on skips it (VM-290).
 - `controllers.allow_all` (SPEC §10 "Allow everything", task VM-290): while the owner's switch is on for a controller
   (its project's effective config; the global config for `controller:global`), owner-only routes (scope **O**) answer
@@ -460,6 +477,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 |---|---|---|---|
 | GET | /inbox `?status&project (slug, ULID or global)&type&urgency&mine&group` + list conventions (newest first; `group=<id>` or `filter[group_key]=<id>` lists one question group, VM-927; `filter[task_ids]=<task id>` lists a task's items; `type=digest` lists the morning digests — created by the master only, once a day, option `read`, VM-200); every item read (`GET /inbox`, `GET /inbox/:id`) carries `project {id, slug, name}` (null: global or gone) and `tasks [{id, key, title, status}]` (the linked tasks in `task_ids` order, gone ones left out) so the inbox groups by project and task, VM-929 | O C, R(own items and items linked to tasks of its project, task VM-140) | `vibem inbox ls` / `vibem inbox mine`; `vibem task show` prints a task's answered items |
 | GET | /inbox/:id | O C, R(own items) | `vibem inbox show <id>` |
+| GET | /confirmations/:id `?wait=<s ≤ 60>` → `Confirmation` — the stored call of a confirmation item, its state and its result once the master executed it on approval (task VM-1035, "Owner confirmation" above); reading its own final outcome marks it delivered (no context with the next owner message) | O, C R (own) | `vibem` waits on it (`--approval-wait`); `vibem inbox show <id>` shows the card |
 | GET | /inbox/:id/secret → `InboxSecret {item_id, entries: [{label, value}]}` — the owner-only value of an item with `has_owner_value` (task VM-437: a join token or bootstrap line the global controller created, e.g. `Join token`, `On the node`, `Or with Docker …`; `On the new machine`). Stored apart from the item (never in item reads, lists, events or notifications) and deleted when the item closes; 404 then or when the item has none. Never opened by `allow_all` | O | web inbox "Show the line" |
 | POST | /inbox/:id/messages `{text}` — append to the thread | O C, R(own items) | `vibem inbox say <id> "…"` |
 | POST | /inbox `{type, title, context, options, default, recommended, group, urgency, blocking, task_ids, auto_resolve_after}` — **one question per item** (VM-927): a `question`/`decision` that packs several (two or more `Q1:`/`Question 2` markers, two or more numbered lines ending in `?`, numbered questions in the title, option keys of several questions like `q1a`/`q2b`) is refused with 400 `validation_failed` `{questions: ["Q1","Q2"]}` and a message to file one item per question in a shared group. `recommended`: the key of the option the asker recommends (stored as `recommended_option`; 400 when it is not an option). `group`: question group id (`[A-Za-z0-9][A-Za-z0-9._:-]*`, ≤ 80; stored as `group_key`), e.g. `VM-823-ai-setup`: the inbox shows the group together, each item is answered, defaulted and auto-resolved on its own; a task blocked by several items of a group goes back to `ready` with the last answer | O C R | `vibem ask "<q>" --opt a="…" --opt b="…" --default a [--recommend b] [--group <id>] [--blocking] [--urgent\|--low] [--task K]… [--auto-resolve 30m\|2h\|1d\|never] [-c ctx]` · `vibem inbox ls --group <id>` · `vibem inbox wait <id…> \| --group <id> [--timeout s]` (polls until every item is answered, auto-resolved or resolved: exit 0, prints the answers; 1 = still open at the timeout, default 3600 s) |

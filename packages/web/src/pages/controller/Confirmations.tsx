@@ -1,11 +1,14 @@
 /**
  * Owner confirmations of a controller's destructive calls (task 147), answered right in the controller chat: the
  * master refused the call with `confirmation_required` and raised an approval inbox item (gate `confirm`); Approve
- * lets the controller repeat exactly that call once, Reject refuses it. The same items are in the Inbox.
+ * makes the master execute exactly that call once as the controller (task VM-1035), Reject refuses it. An item the
+ * owner approved here stays until dismissed and shows the outcome: running, done (exit code of a job), failed, or why
+ * it was not executed, with the card's Result section. The same items are in the Inbox.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { InboxItem } from '@vibem/shared';
-import { ShieldAlert } from 'lucide-react';
+import { CONFIRMATION_FINAL, type Confirmation, type InboxItem } from '@vibem/shared';
+import { ShieldAlert, X } from 'lucide-react';
+import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { Markdown } from '../../transcript/markdown.js';
@@ -19,6 +22,63 @@ export function openConfirmations(items: readonly InboxItem[], actor: string): I
 }
 
 const key = (actor: string) => ['inbox', 'confirmations', actor] as const;
+const confirmationKey = (id: string) => ['inbox', 'confirmation', id] as const;
+
+/** One line for an approved call's outcome (task VM-1035). */
+export function outcomeText(c: Confirmation | undefined): string {
+  if (!c || c.state === 'pending') return 'Approved — starting…';
+  if (c.state === 'running') return 'Approved — running…';
+  const r = c.result;
+  if (c.state === 'done' && r) {
+    if (r.job_id && !r.job_status) return `Approved — executed (HTTP ${r.status}), job running…`;
+    if (r.job_status) {
+      return `Approved — job ${r.job_status}${typeof r.exit_code === 'number' ? `, exit code ${r.exit_code}` : ''}`;
+    }
+    return `Approved — executed (HTTP ${r.status})`;
+  }
+  if (c.state === 'failed') return `Approved — the call failed (HTTP ${r?.status ?? '?'})`;
+  if (c.state === 'rejected') return 'Rejected';
+  return `Not executed (${c.state})${c.reason ? `: ${c.reason}` : ''}`;
+}
+
+/** Whether nothing more will change: final, and a started job has ended. */
+const settled = (c: Confirmation | undefined) =>
+  !!c && CONFIRMATION_FINAL.has(c.state) && !(c.result?.job_id && !c.result.job_status);
+
+function ApprovedRow({ id, title, onDismiss }: { id: string; title: string; onDismiss: () => void }) {
+  const conf = useQuery({
+    queryKey: confirmationKey(id),
+    queryFn: async () => (await api.ops.getConfirmation({ params: { id }, query: {} })) as Confirmation,
+    refetchInterval: (q) => (settled(q.state.data) ? false : 2000),
+  });
+  const item = useQuery({
+    queryKey: ['inbox', 'item', id],
+    queryFn: async () => (await api.ops.getInboxItem({ params: { id } })) as InboxItem,
+    enabled: settled(conf.data),
+  });
+  const text = outcomeText(conf.data);
+  const bad = conf.data && ['failed', 'expired', 'invalid'].includes(conf.data.state);
+  return (
+    <li className="flex min-w-0 flex-col gap-1.5 px-4 py-2.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <ShieldAlert size={15} aria-hidden="true" className="shrink-0 text-tx3" />
+        <span className="min-w-0 flex-1 text-[13px] font-semibold [overflow-wrap:anywhere]">{title}</span>
+        <span role="status" className={`text-[12px] [overflow-wrap:anywhere] ${bad ? 'text-red' : 'text-tx2'}`}>
+          {text}
+        </span>
+        <Button square onClick={onDismiss} label={`Dismiss: ${title}`} title="Dismiss">
+          <X size={14} aria-hidden="true" />
+        </Button>
+      </div>
+      {item.data ? (
+        <details className="text-[12px] text-tx2">
+          <summary className="cursor-pointer text-tx3">Request and result</summary>
+          <Markdown text={item.data.context} className="mt-1 [overflow-wrap:anywhere]" breaks />
+        </details>
+      ) : null}
+    </li>
+  );
+}
 
 export function Confirmations({ actor }: { actor: string }) {
   const qc = useQueryClient();
@@ -31,16 +91,29 @@ export function Confirmations({ actor }: { actor: string }) {
   useEventListener((e) => {
     if (e.type.startsWith('inbox.')) void qc.invalidateQueries({ queryKey: key(actor) });
   });
+  // Items approved here (task VM-1035): shown with their outcome until dismissed.
+  const [approved, setApproved] = useState<{ id: string; title: string }[]>([]);
   const answer = useMutation({
-    mutationFn: (v: { id: string; option: 'approve' | 'reject' }) =>
+    mutationFn: (v: { id: string; title: string; option: 'approve' | 'reject' }) =>
       api.ops.answerInboxItem({ params: { id: v.id }, body: { option: v.option } }),
-    onSuccess: () => void qc.invalidateQueries({ queryKey: ['inbox'] }),
+    onSuccess: (_res, v) => {
+      if (v.option === 'approve') setApproved((a) => [...a.filter((x) => x.id !== v.id), { id: v.id, title: v.title }]);
+      void qc.invalidateQueries({ queryKey: ['inbox'] });
+    },
   });
   const open = openConfirmations(items.data ?? [], actor);
-  if (!open.length) return null;
+  if (!open.length && !approved.length) return null;
   return (
     <section aria-label="Confirmations" className="border-b border-bd bg-yellow/5">
       <ul className="divide-y divide-bd">
+        {approved.map((a) => (
+          <ApprovedRow
+            key={a.id}
+            id={a.id}
+            title={a.title}
+            onDismiss={() => setApproved((list) => list.filter((x) => x.id !== a.id))}
+          />
+        ))}
         {open.map((i) => (
           <li key={i.id} className="flex min-w-0 flex-col gap-1.5 px-4 py-2.5">
             <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -49,21 +122,21 @@ export function Confirmations({ actor }: { actor: string }) {
               <Button
                 kind="primary"
                 disabled={answer.isPending}
-                onClick={() => answer.mutate({ id: i.id, option: 'approve' })}
+                onClick={() => answer.mutate({ id: i.id, title: i.title, option: 'approve' })}
                 label={`Approve: ${i.title}`}
               >
                 Approve
               </Button>
               <Button
                 disabled={answer.isPending}
-                onClick={() => answer.mutate({ id: i.id, option: 'reject' })}
+                onClick={() => answer.mutate({ id: i.id, title: i.title, option: 'reject' })}
                 label={`Reject: ${i.title}`}
               >
                 Reject
               </Button>
             </div>
             <details className="text-[12px] text-tx2">
-              <summary className="cursor-pointer text-tx3">What it will do</summary>
+              <summary className="cursor-pointer text-tx3">What it will do (Approve runs it at once)</summary>
               <Markdown text={i.context} className="mt-1 [overflow-wrap:anywhere]" breaks />
             </details>
           </li>
