@@ -1,6 +1,6 @@
 // Follow-ups (task VM-1002): a chat request kind. A controller or chat session asks to be woken when something
 // happens — a run pushed or ended, a task reached review/verified/done or was merged, an inbox item was answered, a
-// job finished, a deployment succeeded — or at a time (once, or the next match of a cron expression), with an
+// job finished, a pipeline run succeeded — or at a time (once, or the next match of a cron expression), with an
 // instruction for then. Nobody answers it: the master does when the condition holds, and the instruction reaches the
 // session as a message (which wakes a sleeping one). The session posts the result in the chat and on the card
 // (`vibem chat follow-up result`). The owner cancels it from the card.
@@ -14,7 +14,7 @@ import { followUpWhenText } from './follow-up-when.js';
 export * from './follow-up-when.js';
 
 const TaskRef = z.string().trim().min(1).max(64);
-const EnvName = z
+const PipelineName = z
   .string()
   .trim()
   .regex(/^[A-Za-z0-9_.-]{1,64}$/);
@@ -24,8 +24,9 @@ const EnvName = z
  * UTC) after it was registered; the master sets `at`. `run_pushed`: the run pushed after the follow-up was registered;
  * `run_ended`: the run ended. `task_*`: the task reached that status or a later one (`review` < `verified` < `done`);
  * `task_merged`: a run of the task was merged into its merge branch after the follow-up was registered, or it is
- * verified or done. `inbox_answered`: the item has an answer. `job_finished`: the job ended. `deployed`: a deployment
- * (of `env`, else any environment of the project) succeeded after the follow-up was registered. A condition that can
+ * verified or done. `inbox_answered`: the item has an answer. `job_finished`: the job ended. `deployed`: a pipeline run
+ * (of `pipeline`, else any pipeline of the project) succeeded after the follow-up was registered (VM-991: pipelines
+ * replace environments). A condition that can
  * no longer hold (the task was cancelled, the run or item is gone) fires too, with `met: false`.
  */
 export const FollowUpWhen = named(
@@ -49,7 +50,7 @@ export const FollowUpWhen = named(
     }),
     z.strictObject({ on: z.literal('inbox_answered'), item: Ulid }),
     z.strictObject({ on: z.literal('job_finished'), job: Ulid }),
-    z.strictObject({ on: z.literal('deployed'), env: EnvName.optional() }),
+    z.strictObject({ on: z.literal('deployed'), pipeline: PipelineName.optional() }),
   ]),
   'When a follow-up fires: a time, a cron match or an event',
 );

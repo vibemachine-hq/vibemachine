@@ -11,7 +11,6 @@ const SECRET_FIELD = /^(secret|token|script|password|private_key|join_token)$/;
 /** `operationId path` of fields that hold the NAME of a vault secret, not a value. */
 const SECRET_NAMES = new Set([
   'createAutomation .then|3.secret',
-  'createAutomationFromTemplate .then|3.secret',
   // Project templates (VM-777): a webhook rule's secret name, never a value.
   'createTemplate .bundle.automations[].then|3.secret',
   'saveProjectTemplate .bundle.automations[].then|3.secret',

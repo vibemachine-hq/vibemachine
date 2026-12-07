@@ -1007,7 +1007,7 @@ function build() {
       vuln_report: z.enum(VULN_REPORTS),
     }),
     /**
-     * Config as code (SPEC §17.25, task VM-24): two-way sync of the project's config, automations, environments
+     * Config as code (SPEC §17.25, task VM-24): two-way sync of the project's config, automations
      * (and milestones with `milestones`) with `.vibemachine/project.yaml` in the workspace repo. Never synced itself.
      */
     config_sync: obj({ enabled: z.boolean(), milestones: z.boolean() }),
@@ -1476,7 +1476,7 @@ export const DEFAULT_CONFIG: Config = {
     },
   },
   preview: { ports: [3000, 4173, 5173, 8000, 8080], host: null },
-  gates: ['deploy', 'publish', 'push_public', 'delete_data', 'hardware_write'],
+  gates: ['publish', 'push_public', 'delete_data', 'hardware_write'],
   gate_hooks: {},
   context: { dynamic_budget_tokens: 6000, repo_map_tokens: 1500, code_search_tokens: 1000 },
   prompt_builder: {

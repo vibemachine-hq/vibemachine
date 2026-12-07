@@ -23,8 +23,6 @@ export const JOB_KINDS = [
   'restore',
   'node_update',
   'prune',
-  'automation_script',
-  'deployment',
   'node.image_build',
   'docker.prune',
   'packages_update',

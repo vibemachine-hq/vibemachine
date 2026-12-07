@@ -27,7 +27,6 @@ export const PROJECT_ARCHIVE_ENTITIES = [
   'skills',
   'mcp_servers',
   'automations',
-  'environments',
   'runbooks',
   'schedules',
   'pause_points',
@@ -47,8 +46,8 @@ export const ProjectArchiveSecret = named(
   'ProjectArchiveSecret',
   z.object({
     name: z.string(),
-    /** Where it is used: `project` (scoped to the project), `environment` (to one of its environments), `reference`. */
-    used_as: z.array(z.enum(['project', 'environment', 'repo_credential', 'mirror_credential', 'reference'])),
+    /** Where it is used: `project` (scoped to the project), credentials, `reference`. */
+    used_as: z.array(z.enum(['project', 'repo_credential', 'mirror_credential', 'reference'])),
   }),
 );
 export type ProjectArchiveSecret = z.infer<typeof ProjectArchiveSecret>;

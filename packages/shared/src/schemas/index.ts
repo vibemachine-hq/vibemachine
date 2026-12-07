@@ -38,7 +38,7 @@ export * from './packages.js';
 export * from './files.js';
 export * from './automation.js';
 export * from './pause-point.js';
-export * from './environment.js';
+export * from './deploy-target.js';
 export * from './pipeline.js';
 export * from './skill.js';
 export * from './browser.js';

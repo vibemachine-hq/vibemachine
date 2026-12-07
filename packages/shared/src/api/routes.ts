@@ -121,18 +121,8 @@ import {
   Automation,
   AutomationCreate,
   AutomationExecution,
-  AutomationFromTemplate,
   AutomationPatch,
 } from '../schemas/automation.js';
-import {
-  Deployment,
-  DeployRequest,
-  Environment,
-  EnvironmentCreate,
-  EnvironmentPatch,
-  DeploymentRecord,
-  RollbackRequest,
-} from '../schemas/environment.js';
 import { ProjectSkill, Skill, SkillCreate, SkillPatch } from '../schemas/skill.js';
 import { Runbook, RunbookCreate, RunbookPatch, RunbookRunRequest } from '../schemas/runbook.js';
 import {
@@ -757,7 +747,7 @@ export const routes = defineRoutes({
     method: 'GET',
     path: '/projects/:id/export',
     summary:
-      'Export a project as an archive (SPEC §17.16): JSON rows per entity type with versions, memory, prompts, config, MCP/skills, automations, environments; artifact manifest and transcripts optional; secret names only, never values',
+      'Export a project as an archive (SPEC §17.16): JSON rows per entity type with versions, memory, prompts, config, MCP/skills, automations; artifact manifest and transcripts optional; secret names only, never values',
     tags: ['projects'],
     scopes: [O],
     params: ProjectParams,
@@ -799,7 +789,7 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/templates',
     summary:
-      'Add a custom project template from a bundle (files, repos, config, automations, environments, milestones, skills, prompts); `replace` overwrites a custom one',
+      'Add a custom project template from a bundle (files, repos, config, automations, milestones, skills, prompts); `replace` overwrites a custom one',
     tags: ['projects'],
     scopes: [O],
     body: ProjectTemplateCreate,
@@ -819,7 +809,7 @@ export const routes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/template',
     summary:
-      'Save a project as a custom template: its config, milestones, automations, environments, skills and prompts, workspace files from the body or the workspace repo',
+      'Save a project as a custom template: its config, milestones, automations, skills and prompts, workspace files from the body or the workspace repo',
     tags: ['projects'],
     scopes: [O],
     params: ProjectParams,
@@ -2746,7 +2736,7 @@ export const routes = defineRoutes({
       '{title, method, path, body?, what, why?, risk?, diff?} the owner applies with their own rights or rejects, you ' +
       'get the result or the reason, never the right to make the call; kind plan: several items with checkboxes and ' +
       'editable fields, you get the approved ones and report results; kind diff: a before/after preview with ' +
-      "Apply/Reject, an owner-only change carries its call as apply; kind login: {flow: device|setup_token, account? (device: the Codex node account; setup_token: re-login of a Claude subscription account), create?: {name, priority?, allowed_projects?} (setup_token: a new account), node?, title?, what?}, an account sign-in the owner starts and completes in the chat (URL, code, live status), you get the account and node, never a credential; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends; kind follow_up: {when: {on: time, at} | {on: cron, cron, tz?} | {on: run_pushed|run_ended, run} | {on: task_review|task_merged|task_verified|task_done, task} | {on: inbox_answered, item} | {on: job_finished, job} | {on: deployed, env?}, instruction, title?}, answered by the master when the condition holds (or can no longer hold) — the instruction arrives as a message and wakes you; report what you did with POST /chat-requests/:id/results item result; kinds table and chart: {title, text?, rows: [{col: value}] | dataset: {name: account_usage, range?: 24h|7d|30d, metric?: cost|tokens} | {name: account_limits} | {name: node_history, node, range?: 1h|24h|7d|30d, metrics?} | {name: run_stats, group_by?, range?}, columns?: [{key, label?, format?: text|number|percent|usd|tokens|mb|duration_ms|time}]}, a table also sort?: {key, dir}, a chart also type?: line|bar|stacked, x?, series?; shown inline as a sortable table or a chart with tooltips, answered at once, nothing comes back); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      "Apply/Reject, an owner-only change carries its call as apply; kind login: {flow: device|setup_token, account? (device: the Codex node account; setup_token: re-login of a Claude subscription account), create?: {name, priority?, allowed_projects?} (setup_token: a new account), node?, title?, what?}, an account sign-in the owner starts and completes in the chat (URL, code, live status), you get the account and node, never a credential; kind progress: {ref: {type: job|run, id}, title?, what?}, a live card of a job or run of your project with Stop/Retry/Open, answered by the master with the outcome when it ends; kind follow_up: {when: {on: time, at} | {on: cron, cron, tz?} | {on: run_pushed|run_ended, run} | {on: task_review|task_merged|task_verified|task_done, task} | {on: inbox_answered, item} | {on: job_finished, job} | {on: deployed, pipeline?}, instruction, title?}, answered by the master when the condition holds (or can no longer hold) — the instruction arrives as a message and wakes you; report what you did with POST /chat-requests/:id/results item result; kinds table and chart: {title, text?, rows: [{col: value}] | dataset: {name: account_usage, range?: 24h|7d|30d, metric?: cost|tokens} | {name: account_limits} | {name: node_history, node, range?: 1h|24h|7d|30d, metrics?} | {name: run_stats, group_by?, range?}, columns?: [{key, label?, format?: text|number|percent|usd|tokens|mb|duration_ms|time}]}, a table also sort?: {key, dir}, a chart also type?: line|bar|stacked, x?, series?; shown inline as a sortable table or a chart with tooltips, answered at once, nothing comes back); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],
@@ -3255,18 +3245,6 @@ export const routes = defineRoutes({
     response: Automation,
     status: 201,
   },
-  createAutomationFromTemplate: {
-    method: 'POST',
-    path: '/automations/from-template',
-    summary:
-      'Add a built-in rule (VM-27): `deploy-dev` = after every run or terminal whose work was merged (`run.integrated`), ' +
-      'deploy the project to `environment` (default dev); 404 an unknown project, 400 an environment it does not have',
-    tags: ['automations'],
-    scopes: [O],
-    body: AutomationFromTemplate,
-    response: Automation,
-    status: 201,
-  },
   patchAutomation: {
     method: 'PATCH',
     path: '/automations/:id',
@@ -3545,108 +3523,6 @@ export const routes = defineRoutes({
     params: z.object({ id: Ulid }),
     query: listQuery({ status: 'enum', event_type: 'string', started_at: 'time' }),
     response: listOf(AutomationExecution),
-  },
-  listEnvironments: {
-    method: 'GET',
-    path: '/projects/:id/environments',
-    summary: "A project's deploy environments (SPEC §17.12, task 160) with their last deployment",
-    tags: ['environments'],
-    scopes: [O, C, R],
-    params: ProjectParams,
-    query: listQuery({ name: 'string' }),
-    response: listOf(Environment),
-  },
-  createEnvironment: {
-    method: 'POST',
-    path: '/projects/:id/environments',
-    summary: 'Add an environment: deploy action (a shell command run in a fresh checkout on a node), URL, health, gate',
-    tags: ['environments'],
-    scopes: [O],
-    params: ProjectParams,
-    body: EnvironmentCreate,
-    response: Environment,
-    status: 201,
-  },
-  patchEnvironment: {
-    method: 'PATCH',
-    path: '/environments/:id',
-    summary: 'Change an environment (If-Match)',
-    tags: ['environments'],
-    scopes: [O],
-    params: z.object({ id: Ulid }),
-    body: EnvironmentPatch,
-    response: Environment,
-  },
-  deleteEnvironment: {
-    method: 'DELETE',
-    path: '/environments/:id',
-    summary: 'Remove an environment and its deployment history',
-    tags: ['environments'],
-    scopes: [O],
-    params: z.object({ id: Ulid }),
-    response: OkResponse,
-  },
-  deployEnvironment: {
-    method: 'POST',
-    path: '/environments/:id/deploy',
-    summary:
-      "Deploy now: queued as job `deployment` (gate `approval`: waits for the owner's approval item first). 409 while " +
-      'another deployment of the environment is pending, queued or running. `source` (VM-255): a branch, a tag, ' +
-      'commits per repo or a previous deployment (its recorded commits); default the merge branch heads. Run tokens ' +
-      '(VM-260) only where the environment lets runs deploy (`runs_may_deploy`, default on for gate `none`): 403 ' +
-      "`runs_may_not_deploy` otherwise; their deployment gets only the environment's own vault secrets",
-    tags: ['environments'],
-    scopes: [O, C, R],
-    params: z.object({ id: Ulid }),
-    body: DeployRequest,
-    response: Deployment,
-    status: 202,
-  },
-  recordDeployment: {
-    method: 'POST',
-    path: '/environments/:id/deployments/record',
-    summary:
-      'Record a deployment run outside VibeMachine (VM-261: the owner’s prod script, CI with an owner token): stored with ' +
-      'source `{external}`, nothing executed; 400 `unknown_repo` for a repo the project lacks',
-    tags: ['environments'],
-    scopes: [O],
-    params: z.object({ id: Ulid }),
-    body: DeploymentRecord,
-    response: Deployment,
-    status: 201,
-  },
-  rollbackEnvironment: {
-    method: 'POST',
-    path: '/environments/:id/rollback',
-    summary:
-      'Roll back (VM-256): re-deploy a succeeded deployment of the environment (`to`, default the one before the newest ' +
-      'succeeded) with its commits and the environment version it ran with; the gate applies. 409 `no_rollback_target` ' +
-      'when there is none, `deployment_active` while another deployment is pending, queued or running',
-    tags: ['environments'],
-    scopes: [O, C],
-    params: z.object({ id: Ulid }),
-    body: RollbackRequest,
-    response: Deployment,
-    status: 202,
-  },
-  listDeployments: {
-    method: 'GET',
-    path: '/projects/:id/deployments',
-    summary: "A project's deployments, newest first",
-    tags: ['environments'],
-    scopes: [O, C, R],
-    params: ProjectParams,
-    query: listQuery({ environment: 'string', status: 'enum', created_at: 'time' }),
-    response: listOf(Deployment),
-  },
-  getDeployment: {
-    method: 'GET',
-    path: '/deployments/:id',
-    summary: 'One deployment (its job has the log)',
-    tags: ['environments'],
-    scopes: [O, C, R],
-    params: z.object({ id: Ulid }),
-    response: Deployment,
   },
   listSkills: {
     method: 'GET',

@@ -203,10 +203,6 @@ function group(g: SettingGroup, entries: Record<string, Entry>): Record<string, 
 
 /** The shipped gates (config `gates`) and what each holds back (VM-870: the settings checkboxes). */
 export const GATE_INFO: Readonly<Record<string, { label: string; description: string }>> = {
-  deploy: {
-    label: 'Deploy',
-    description: 'Deploying to an environment (e.g. staging, production) waits for your approval.',
-  },
   publish: {
     label: 'Publish',
     description: 'Publishing a release, package or image to a registry or store waits for your approval.',
@@ -971,8 +967,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     gates: {
       label: 'Gated actions',
       description:
-        'Actions agents must get your approval for before doing them, e.g. deploy, publish, push_public, ' +
-        'delete_data, hardware_write. Removing one lets agents do it without asking.',
+        'Actions agents must get your approval for before doing them, e.g. publish, push_public, ' +
+        'delete_data, hardware_write (pipelines ask for approval per pipeline instead). Removing one lets agents do it without asking.',
       control: {
         kind: 'chips',
         options: Object.keys(GATE_INFO),
@@ -2207,7 +2203,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.deploy': {
       label: 'Deploy target',
       description:
-        'Default deploy target integration of new environments (kind deploy). Empty = the node script. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'Default deploy integration (kind deploy) offered to new pipeline steps. Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
       control: text,
       effect: 'immediate',
       nullLabel: 'not set',
@@ -2348,7 +2344,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'config_sync.enabled': {
       label: 'Config as code',
       description:
-        'Two-way sync of this project’s settings, automations and environments with .vibemachine/project.yaml in ' +
+        'Two-way sync of this project’s settings and automations with .vibemachine/project.yaml in ' +
         'the workspace repo: edits pushed to the file are applied as new versions, changes made here are committed ' +
         'by VibeMachine; edits on both sides at once become an inbox item. Secrets are never written to the file; ' +
         'security settings change only here.',
