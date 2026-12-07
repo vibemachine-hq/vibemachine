@@ -11,6 +11,7 @@
 import {
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
+  SCRIPT_SHARED_PROTOCOL,
   SCRIPT_TOOLS_PROTOCOL,
   type Node,
   type NodeHealthCheck,
@@ -45,7 +46,7 @@ export interface ScriptGit {
 export interface NodeScriptsDeps {
   repos: Pick<Repositories, 'projects' | 'repos'>;
   nodes: Pick<NodeService, 'runScript' | 'connectedNodes' | 'protocolOf'> &
-    Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo'>>;
+    Partial<Pick<NodeService, 'deployTargetsOf' | 'deployTargetsInfo' | 'stopScript'>>;
   git?: ScriptGit;
   /** The master's git proxy (task VM-971): scripts clone their repos in their container through it. */
   readProxy?: Pick<GitReadProxy, 'issue' | 'revoke'>;
@@ -96,6 +97,11 @@ export interface ScriptDispatch {
   display?: string;
   /** The project's tools in the container (a pipeline docker step, VM-849; protocol 40). */
   tools?: boolean;
+  /**
+   * A checkout shared with the other scripts of this key on the node (VM-1152, protocol 42: `script.run.workspace_key`);
+   * dropped for an older node (the script gets its own checkout: {@link dispatch}'s `shared` says which).
+   */
+  workspace_key?: string;
 }
 
 export class NodeScripts {
@@ -195,14 +201,16 @@ export class NodeScripts {
   /**
    * Sends `script.run` for a command in a fresh checkout on a node and waits for its end (git token, read proxy token
    * and session env issued for the script id, revoked after it); resolves with the node's raw result whatever the exit.
-   * Rejects when nothing ran (no node, no project) or `ctx.signal` aborted (the node then ends it at its timeout).
+   * Rejects when nothing ran (no node, no project) or `ctx.signal` aborted (a node of protocol 42 is told to stop the
+   * script, VM-1152; an older one ends it at its timeout). `shared`: the script ran in the shared workspace
+   * `params.workspace_key` (the node speaks protocol 42).
    */
   async dispatch(
     ctx: Pick<JobContext, 'log' | 'progress' | 'signal'>,
     params: ScriptDispatch,
     what = 'scripts',
     opts: ScriptExecuteOptions = {},
-  ): Promise<{ res: ScriptRunResult; node: Node }> {
+  ): Promise<{ res: ScriptRunResult; node: Node; shared: boolean }> {
     const project = this.deps.repos.projects.get(params.project_id);
     if (!project) throw new Error(`project ${params.project_id} no longer exists`);
     const all = this.deps.repos.repos.list(project.id);
@@ -218,6 +226,9 @@ export class NodeScripts {
     );
     const id = params.id;
     const tokenName = scriptGitToken(id);
+    const proto = this.deps.nodes.protocolOf(node.id);
+    const sharedProto = proto !== null && proto >= SCRIPT_SHARED_PROTOCOL;
+    const shared = params.workspace_key !== undefined && sharedProto;
     ctx.log(`$ ${params.display ?? params.command}`);
     ctx.log(
       `node ${node.name}${params.deploy_target ? ` · deploy target ${params.deploy_target}` : ''} · ` +
@@ -260,9 +271,21 @@ export class NodeScripts {
           ...(params.checkout ? { checkout: params.checkout } : {}),
           ...(params.health_checks ? { health_checks: params.health_checks } : {}),
           ...(params.tools ? { tools: true } : {}),
+          ...(shared ? { workspace_key: params.workspace_key } : {}),
         }),
         ctx.signal,
       );
+    } catch (err) {
+      // A cancel stops the container on the node (VM-1152) instead of letting it run to its timeout.
+      if (ctx.signal.aborted && sharedProto && this.deps.nodes.stopScript) {
+        void this.deps.nodes.stopScript(node.id, id).catch((e: unknown) =>
+          this.deps.log?.('the script could not be stopped on its node', {
+            job_id: id,
+            error: e instanceof Error ? e.message : String(e),
+          }),
+        );
+      }
+      throw err;
     } finally {
       this.active.delete(id);
       this.deps.readProxy?.revoke(id);
@@ -275,13 +298,13 @@ export class NodeScripts {
         );
       }
     }
-    return { res, node };
+    return { res, node, shared };
   }
 }
 
 /**
- * Rejects when the job is cancelled or the master shuts down. The node is not told: its container ends at the
- * script's own timeout (there is no `script.stop` message yet).
+ * Rejects when the job is cancelled or the master shuts down. {@link NodeScripts.dispatch} then sends the node
+ * `script.stop` (protocol 42, VM-1152); an older node ends the container at the script's own timeout.
  */
 function abortable<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) return Promise.reject(abortError(signal));

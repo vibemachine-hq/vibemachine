@@ -390,6 +390,10 @@ export interface NodeAgentOptions {
     input?(runId: string, text: string, attachments?: readonly NodeAttachment[]): Promise<void>;
     /** An automation script (protocol 17, task 356): resolves with its exit and output tail. */
     script?(spec: NodeScriptRunMessage['script']): Promise<object>;
+    /** `script.release` (protocol 42, VM-1152). */
+    releaseScriptWorkspace?(key: string): Promise<object>;
+    /** `script.stop` (protocol 42, VM-1152). */
+    stopScript?(id: string): Promise<object>;
   };
 }
 
@@ -731,6 +735,23 @@ export class NodeAgent {
       const script = this.opts.runs?.script?.bind(this.opts.runs);
       const spec = msg.script;
       void this.command(ws, msg.request_id, script && (() => script(spec)), 'this node cannot run automation scripts');
+      return;
+    }
+    if (msg.type === 'script.release') {
+      const release = this.opts.runs?.releaseScriptWorkspace?.bind(this.opts.runs);
+      const { key } = msg;
+      void this.command(
+        ws,
+        msg.request_id,
+        release && (() => release(key)),
+        'this node has no shared script workspaces',
+      );
+      return;
+    }
+    if (msg.type === 'script.stop') {
+      const stop = this.opts.runs?.stopScript?.bind(this.opts.runs);
+      const { id } = msg;
+      void this.command(ws, msg.request_id, stop && (() => stop(id)), 'this node cannot stop automation scripts');
       return;
     }
     if (msg.type === 'run.input') {

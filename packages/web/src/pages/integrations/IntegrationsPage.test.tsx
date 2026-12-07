@@ -29,10 +29,15 @@ import {
   managedElsewhere,
   nameProblem,
   providerChoices,
+  sameSettings,
+  settingFieldsOf,
+  settingProblem,
+  settingValues,
   suggestName,
   tabOf,
   urlProblem,
   usedBy,
+  withSettingFields,
 } from './model.js';
 
 const now = new Date().toISOString();
@@ -428,5 +433,66 @@ describe('webhooks or polling and the API budget (VM-859)', () => {
     expect(pollSettings({ owner: 'acme', events: 'poll', poll_seconds: 120 }, 'auto', null)).toEqual({ owner: 'acme' });
     expect(pollSettings({ owner: 'acme', events: 'webhook' }, 'webhook', 90)).toBeNull();
     expect(pollSettings({ owner: 'acme' }, 'auto', null)).toBeNull();
+  });
+});
+
+describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
+  const harbor = {
+    provider: 'harbor',
+    kinds: ['registry' as const],
+    adapter: true,
+    auth_methods: ['basic' as const, 'token' as const],
+    needs_url: true,
+    presets: [],
+    settings_fields: [
+      { key: 'project', label: 'Project', help: 'Harbor project', placeholder: null, required: true },
+      { key: 'namespace', label: 'Namespace', help: null, placeholder: null, required: false },
+    ],
+  };
+
+  it("choices carry the master's fields, else the shared table (gitea owner, harbor project, oci namespace)", () => {
+    expect(providerChoices('registry', [harbor])[0]!.settings.map((f) => f.key)).toEqual(['project', 'namespace']);
+    const registry = providerChoices('registry');
+    expect(registry.find((c) => c.provider === 'harbor')?.settings).toEqual([
+      expect.objectContaining({ key: 'project', label: 'Project', required: true }),
+      expect.objectContaining({ key: 'pull_robot', required: false }),
+    ]);
+    expect(registry.find((c) => c.provider === 'oci')?.settings.map((f) => f.key)).toEqual(['namespace']);
+    const git = providerChoices('git');
+    expect(git.find((c) => c.id === 'codeberg')?.settings.map((f) => f.label)).toEqual(['Owner']);
+    expect(git.find((c) => c.provider === 'bitbucket')?.settings[0]).toMatchObject({
+      label: 'Workspace',
+      required: true,
+    });
+    expect(providerChoices('notify').find((c) => c.provider === 'ntfy')?.settings).toEqual([]);
+    // A preset's own settings prefill the fields.
+    const withPreset = providerChoices('registry', [
+      {
+        ...harbor,
+        presets: [{ id: 'h', label: 'Our Harbor', url: 'https://h.example.com', settings: { project: 'apps' } }],
+      },
+    ]);
+    expect(withPreset[0]).toMatchObject({ id: 'h', presetSettings: { project: 'apps' } });
+  });
+
+  it('values, checks and the settings sent', () => {
+    const fields = settingFieldsOf(harbor);
+    expect(settingValues(fields, { project: 'apps', namespace: 7, events: 'poll' })).toEqual({
+      project: 'apps',
+      namespace: '',
+    });
+    expect(settingProblem(fields[0]!, '  ')).toBe('Project is required.');
+    expect(settingProblem(fields[0]!, 'apps')).toBeNull();
+    expect(settingProblem(fields[1]!, '')).toBeNull();
+    expect(settingProblem(fields[1]!, 'x'.repeat(256))).toMatch(/at most 255/);
+    // Filled fields trimmed, empty ones removed, other keys (events, poll_seconds) kept.
+    expect(
+      withSettingFields({ namespace: 'old', events: 'poll', poll_seconds: 60 }, fields, {
+        project: ' apps ',
+        namespace: '',
+      }),
+    ).toEqual({ project: 'apps', events: 'poll', poll_seconds: 60 });
+    expect(sameSettings({ a: 1, b: 'x' }, { b: 'x', a: 1 })).toBe(true);
+    expect(sameSettings({ a: 1 }, { a: 2 })).toBe(false);
   });
 });

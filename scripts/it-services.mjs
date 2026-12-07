@@ -133,6 +133,333 @@ const gitea = giteaLike('gitea', 'GITEA');
 const forgejo = giteaLike('forgejo', 'FORGEJO');
 
 /**
+ * Harbor (task VM-1177): one pinned release from its goharbor images, without the installer's bind mounts. Harbor's
+ * own `prepare` tool writes the component configs into a named volume (`…-cfg`) and its secrets into another
+ * (`…-data`, also the registry storage and the database); each component mounts the files it needs from them with
+ * `volume-subpath` (Docker ≥ 26). The components join a network of their own under the names the configs use
+ * (`core`, `registry`, `postgresql`, …); the proxy is the service's container (`vibem-test-harbor[-<run>]`), the only
+ * one reached from outside. Measured idle: ~180 MB in all; the caps add up to {@link SERVICES}.harbor.memory.
+ */
+export const HARBOR_VERSION = process.env.VIBEM_TEST_HARBOR_VERSION ?? 'v2.11.2';
+/** Component → [network alias, memory cap, pids cap, image]; `proxy` is started last and is the service container. */
+export const HARBOR_COMPONENTS = {
+  db: ['postgresql', '320m', 128, 'harbor-db'],
+  redis: ['redis', '48m', 64, 'redis-photon'],
+  reg: ['registry', '128m', 128, 'registry-photon'],
+  registryctl: ['registryctl', '64m', 64, 'harbor-registryctl'],
+  core: ['core', '320m', 128, 'harbor-core'],
+  portal: ['portal', '32m', 32, 'harbor-portal'],
+  jobservice: ['jobservice', '192m', 128, 'harbor-jobservice'],
+  proxy: ['proxy', '48m', 64, 'nginx-photon'],
+};
+const harborNames = () => {
+  const sfx = RUN_SUFFIX ? `-${RUN_SUFFIX}` : '';
+  return {
+    network: `vibem-test-harbor-net${sfx}`,
+    cfg: `vibem-test-harbor-cfg${sfx}`,
+    data: `vibem-test-harbor-data${sfx}`,
+    // The proxy is the service's container; the others get the component in the name before the run suffix, so
+    // `down --all` (run suffix at the end; on the host no 8-character last segment) finds them.
+    container: (c) => (c === 'proxy' ? containerName('harbor') : `vibem-test-harbor-${c}${sfx}`),
+  };
+};
+
+/** The `harbor.yml` Harbor's prepare reads: plain HTTP on `host:port`, no Trivy, jobs logged to stdout. */
+export function harborConfig({ host, port, adminPassword, dbPassword }) {
+  return [
+    `hostname: ${host}`,
+    'http:',
+    `  port: ${port}`,
+    `harbor_admin_password: ${JSON.stringify(adminPassword)}`,
+    'database:',
+    `  password: ${JSON.stringify(dbPassword)}`,
+    '  max_idle_conns: 5',
+    '  max_open_conns: 20',
+    'data_volume: /data',
+    'trivy:',
+    '  skip_update: true',
+    '  skip_java_db_update: true',
+    '  offline_scan: true',
+    'jobservice:',
+    '  max_job_workers: 2',
+    '  job_loggers:',
+    '    - STD_OUTPUT',
+    '  logger_sweeper_duration: 1',
+    'notification:',
+    '  webhook_job_max_retry: 3',
+    '  webhook_job_http_client_timeout: 3',
+    'log:',
+    '  level: warning',
+    '  local:',
+    '    rotate_count: 2',
+    '    rotate_size: 50M',
+    '    location: /var/log/harbor',
+    `_version: ${HARBOR_VERSION.replace(/^v/, '').replace(/\.\d+$/, '.0')}`,
+    'upload_purging:',
+    '  enabled: false',
+    'cache:',
+    '  enabled: false',
+    '',
+  ].join('\n');
+}
+
+/**
+ * `docker create` arguments of one component: its mounts from the two volumes (as in Harbor's generated compose file),
+ * env files read from the config volume (`env`), caps, the network alias. The portal's nginx.conf goes in as its
+ * directory: a file subpath onto a file the image has fails.
+ */
+export function harborComponentArgs(c, { env = {}, publish = null } = {}) {
+  const n = harborNames();
+  const [alias, memory, pids, image] = HARBOR_COMPONENTS[c];
+  const cfg = (sub, dst) => ['--mount', `type=volume,src=${n.cfg},dst=${dst},volume-subpath=${sub}`];
+  const data = (sub, dst) => ['--mount', `type=volume,src=${n.data},dst=${dst},volume-subpath=${sub}`];
+  const trust = cfg('shared/trust-certificates', '/harbor_cust_cert');
+  const mounts = {
+    db: data('database', '/var/lib/postgresql/data'),
+    redis: data('redis', '/var/lib/redis'),
+    reg: [
+      ...data('registry', '/storage'),
+      ...cfg('registry', '/etc/registry'),
+      ...data('secret/registry/root.crt', '/etc/registry/root.crt'),
+      ...trust,
+    ],
+    registryctl: [
+      ...data('registry', '/storage'),
+      ...cfg('registry', '/etc/registry'),
+      ...cfg('registryctl/config.yml', '/etc/registryctl/config.yml'),
+      ...trust,
+    ],
+    core: [
+      ...data('ca_download', '/etc/core/ca'),
+      '--mount',
+      `type=volume,src=${n.data},dst=/data`,
+      ...cfg('core/certificates', '/etc/core/certificates'),
+      ...cfg('core/app.conf', '/etc/core/app.conf'),
+      ...data('secret/core/private_key.pem', '/etc/core/private_key.pem'),
+      ...data('secret/keys/secretkey', '/etc/core/key'),
+      ...trust,
+    ],
+    portal: cfg('portal', '/etc/harbor-portal'),
+    jobservice: [
+      ...data('job_logs', '/var/log/jobs'),
+      ...cfg('jobservice/config.yml', '/etc/jobservice/config.yml'),
+      ...trust,
+    ],
+    proxy: [...cfg('nginx', '/etc/nginx'), ...trust],
+  }[c];
+  return [
+    'create',
+    '--name',
+    n.container(c),
+    '--label',
+    `${LABEL}=harbor`,
+    '--network',
+    n.network,
+    '--network-alias',
+    alias,
+    '--memory',
+    memory,
+    '--memory-swap',
+    memory,
+    '--pids-limit',
+    String(pids),
+    ...(c === 'db' ? ['--shm-size', '128m'] : []),
+    ...(publish ? ['-p', publish] : []),
+    ...Object.entries(env).flatMap(([k, v]) => ['-e', `${k}=${v}`]),
+    ...mounts,
+    `goharbor/${image}:${HARBOR_VERSION}`,
+    ...(c === 'portal' ? ['nginx', '-c', '/etc/harbor-portal/nginx.conf', '-g', 'daemon off;'] : []),
+  ];
+}
+
+/** `KEY=value` lines of a generated env file → an object (comments and blanks skipped). */
+export function parseEnvFile(text) {
+  const out = {};
+  for (const line of String(text).split('\n')) {
+    const m = /^([A-Z_][A-Z0-9_]*)=(.*)$/.exec(line.trim());
+    if (m) out[m[1]] = m[2];
+  }
+  return out;
+}
+
+function harborHealth(name) {
+  try {
+    const s = JSON.parse(docker(['inspect', '--format', '{{json .State}}', name]));
+    if (!s.Running) return 'exited';
+    return s.Health?.Status ?? 'running';
+  } catch {
+    return 'gone';
+  }
+}
+
+async function harborWaitHealthy(c, seconds) {
+  const name = harborNames().container(c);
+  const deadline = Date.now() + seconds * 1000;
+  for (;;) {
+    const h = harborHealth(name);
+    if (h === 'healthy') return;
+    if (h === 'exited' || h === 'gone' || Date.now() > deadline) {
+      throw new Error(`harbor ${c} is ${h === 'exited' || h === 'gone' ? h : `not healthy after ${seconds} s (${h})`}`);
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+}
+
+const harborStack = {
+  /** Generates the configs and starts the components in dependency order; the proxy last. */
+  async start({ host, port, prep }) {
+    const n = harborNames();
+    harborStack.stop();
+    docker(['network', 'create', '--label', `${LABEL}=network`, n.network]);
+    for (const v of [n.cfg, n.data]) docker(['volume', 'create', '--label', `${LABEL}=harbor`, v]);
+    const yml = Buffer.from(
+      harborConfig({ host, port, adminPassword: prep.secrets.ADMIN_PASSWORD, dbPassword: prep.dbPassword }),
+    ).toString('base64');
+    const prepName = `vibem-test-harbor-prep-${randomBytes(4).toString('hex')}`;
+    docker([
+      'create',
+      '--name',
+      prepName,
+      '--label',
+      `${LABEL}=harbor`,
+      '--memory',
+      '256m',
+      '--memory-swap',
+      '256m',
+      '--pids-limit',
+      '64',
+      '-v',
+      `${n.cfg}:/config`,
+      '-v',
+      `${n.data}:/data`,
+      '--entrypoint',
+      'sh',
+      `goharbor/prepare:${HARBOR_VERSION}`,
+      '-c',
+      `mkdir -p /input /compose_location && echo ${yml} | base64 -d > /input/harbor.yml && cd /usr/src/app && python3 main.py prepare >/tmp/prepare.log 2>&1 || { tail -20 /tmp/prepare.log; exit 1; }; for f in core db jobservice registryctl; do printf '\\n### %s\\n' "$f"; cat /config/$f/env; done`,
+    ]);
+    let envs;
+    try {
+      envs = docker(['start', '-a', prepName], { maxBuffer: 1 << 20 });
+    } finally {
+      removeContainer(prepName);
+    }
+    const envOf = Object.fromEntries(
+      envs
+        .split(/^### /m)
+        .filter(Boolean)
+        .map((part) => {
+          const [head, ...rest] = part.split('\n');
+          return [head.trim(), parseEnvFile(rest.join('\n'))];
+        }),
+    );
+    const start = (c, opts = {}) => {
+      docker(harborComponentArgs(c, opts));
+      docker(['start', harborNames().container(c)]);
+    };
+    start('db', { env: envOf.db });
+    start('redis');
+    start('reg');
+    start('registryctl', { env: envOf.registryctl });
+    await harborWaitHealthy('db', 120);
+    await harborWaitHealthy('redis', 60);
+    start('core', { env: envOf.core });
+    start('portal');
+    await harborWaitHealthy('core', 240);
+    start('jobservice', { env: envOf.jobservice });
+    start('proxy', IN_RUN ? {} : { publish: `127.0.0.1:${port}:${port}` });
+  },
+  /** Removes the components, the volumes and the network (none of them may be there). */
+  stop() {
+    const n = harborNames();
+    for (const c of Object.keys(HARBOR_COMPONENTS)) removeContainer(n.container(c));
+    for (const v of [n.cfg, n.data]) {
+      try {
+        docker(['volume', 'rm', '-f', v]);
+      } catch {
+        /* not there */
+      }
+    }
+    try {
+      docker(['network', 'rm', n.network]);
+    } catch {
+      /* not there */
+    }
+  },
+  /** The proxy's last log lines, for a failed start. */
+  logs() {
+    return Object.keys(HARBOR_COMPONENTS)
+      .filter((c) => harborHealth(harborNames().container(c)) !== 'healthy')
+      .map((c) => {
+        try {
+          return `--- ${c}\n${docker(['logs', '--tail', '15', harborNames().container(c)], { stdio: ['ignore', 'pipe', 'pipe'] })}`;
+        } catch {
+          return `--- ${c}: no logs`;
+        }
+      })
+      .join('\n');
+  },
+};
+
+/**
+ * Harbor's test identity (VM-1177): project `vibem` and two project robots — `rw` (repository pull, push, delete, list
+ * plus artifact read/list/delete and tag list, which listing and deleting artifacts need) and `ro` (pull) — both with
+ * project read, which the harbor adapter's Test needs for `GET /projects/<name>` (a robot without it gets 403 there).
+ * Robot names come back as `robot$vibem+rw`.
+ */
+async function harborProvision(ctx, prep) {
+  const api = `${ctx.url}/api/v2.0`;
+  const auth = `Basic ${Buffer.from(`admin:${prep.secrets.ADMIN_PASSWORD}`).toString('base64')}`;
+  const post = async (path, body) => {
+    const res = await fetch(`${api}${path}`, {
+      method: 'POST',
+      headers: { authorization: auth, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const text = await res.text();
+    if (!res.ok) throw new Error(`harbor POST ${path} answered ${res.status}: ${text.slice(0, 200)}`);
+    return text ? JSON.parse(text) : {};
+  };
+  await post('/projects', { project_name: 'vibem', public: false });
+  const robot = async (name, access) =>
+    post('/robots', {
+      name,
+      level: 'project',
+      duration: -1,
+      permissions: [
+        {
+          kind: 'project',
+          namespace: 'vibem',
+          access: [
+            { resource: 'project', action: 'read' },
+            ...access.map(([resource, action]) => ({ resource, action })),
+          ],
+        },
+      ],
+    });
+  const rw = await robot('rw', [
+    ['repository', 'pull'],
+    ['repository', 'push'],
+    ['repository', 'delete'],
+    ['repository', 'list'],
+    // Listing and deleting a repository's artifacts are permissions of their own in Harbor (403 without them).
+    ['artifact', 'read'],
+    ['artifact', 'list'],
+    ['artifact', 'delete'],
+    ['tag', 'list'],
+  ]);
+  const ro = await robot('ro', [['repository', 'pull']]);
+  return {
+    PROJECT: 'vibem',
+    USER: rw.name,
+    PASSWORD: rw.secret,
+    SCOPED_USER: ro.name,
+    SCOPED_PASSWORD: ro.secret,
+    ADMIN_PASSWORD: prep.secrets.ADMIN_PASSWORD,
+  };
+}
+
+/**
  * The catalog. `port` = the service's own port, `testPort` = its port on the host (3101–3119), `ready` = an HTTP path
  * that answers when it is up (`tcp` = a TCP connect suffices), `provision` = test identity → extra env.
  * `privileged` services cannot start in runs (the run's Docker proxy refuses them): use a test machine
@@ -370,10 +697,21 @@ export const SERVICES = {
     exports: 'URL, TOKEN (root, all scopes), SCOPED_TOKEN (read_api), OWNER (group vibem-it)',
   },
   harbor: {
-    unwired:
-      'multi-container (installer + compose); once wired it runs nightly from a runbook that reserves it (VM-860)',
+    image: `goharbor/* ${HARBOR_VERSION}`,
+    port: 8080,
+    testPort: 3115,
+    // The components' caps together (idle they use ~180 MB); pids = the largest per-container cap.
+    memory: '1152m',
+    pids: 128,
+    ready: '/api/v2.0/ping',
+    readySeconds: 120,
     heavy: true,
-    memory: '4g',
+    multi: harborStack,
+    prepare: () => ({ secrets: { ADMIN_PASSWORD: pw() }, dbPassword: pw() }),
+    provision: harborProvision,
+    exports:
+      'URL, PROJECT (vibem), USER + PASSWORD (robot: pull, push, delete, list + artifact/tag listing and delete), ' +
+      'SCOPED_USER + SCOPED_PASSWORD (robot: pull), both with project read; ADMIN_PASSWORD',
   },
   plane: {
     unwired: 'multi-container (api, worker, web, postgres, redis, minio); wired with the tracker milestone (M18)',
@@ -595,6 +933,7 @@ export async function up(svc, opts = {}) {
     }
   }
   const prep = def.prepare ? def.prepare() : {};
+  if (def.multi) return upMulti(svc, def, { name, host, port, url, prep });
   const env = def.env ? def.env(url, def.port, prep) : {};
   const args = [
     'create',
@@ -648,8 +987,37 @@ export async function up(svc, opts = {}) {
   }
 }
 
+/** A service of several containers (Harbor, VM-1177): its stack starts them; ready and provision as for one. */
+async function upMulti(svc, def, { name, host, port, url, prep }) {
+  try {
+    await def.multi.start({ host, port, prep });
+    await waitReady(def, host, port, url);
+    const ctx = {
+      name,
+      host,
+      port,
+      url,
+      exec: (a, cmd) => docker(['exec', ...a, name, ...cmd]),
+      callbackHost: () => '',
+    };
+    const extra = def.provision ? await def.provision(ctx, prep) : {};
+    const out = { [envKey(svc, 'HOST')]: host, [envKey(svc, 'PORT')]: String(port), [envKey(svc, 'URL')]: url };
+    for (const [k, v] of Object.entries(extra)) out[envKey(svc, k)] = String(v ?? '');
+    return out;
+  } catch (err) {
+    const logs = def.multi.logs();
+    def.multi.stop();
+    throw new Error(`${svc}: ${err instanceof Error ? err.message : String(err)}${logs ? `\n${logs}` : ''}`, {
+      cause: err,
+    });
+  }
+}
+
 /** Removes services (all of this run's / host's when `svcs` is empty) and the run's network once nothing is left. */
 export function down(svcs) {
+  // Several containers, volumes and a network of their own (Harbor): their stack removes them.
+  for (const [svc, def] of Object.entries(SERVICES))
+    if (def.multi && (!svcs.length || svcs.includes(svc))) def.multi.stop();
   const names = svcs.length
     ? svcs.map(containerName)
     : docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', '{{.Names}}'])

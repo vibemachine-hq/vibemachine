@@ -195,7 +195,8 @@ export class HarborRegistryAdapter implements IntegrationAdapter {
   readonly settingsSchema = z
     .object({
       project: z.string().max(255).optional(),
-      namespace: z.string().max(255).optional(),
+      // Alias of `project` for migrated settings only: deprecated, so the dialog does not offer it (VM-1176).
+      namespace: z.string().max(255).optional().meta({ deprecated: true }),
       pull_robot: z.string().max(255).optional(),
     })
     .passthrough();

@@ -3950,3 +3950,21 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `script.run` transport moves into `pipelines/node-scripts.ts` (`NodeScripts`) for the pipeline `node`, docker,
   portainer and kubernetes steps; the node side and deploy targets are unchanged. (6) The browser pane's quick links
   only listed environment URLs and left with them.
+- **2026-12-07 — Account usage windows are re-summed from the usage buckets; implausible capacities are discarded
+  (task VM-1163).** claude-trofa's weekly counter held $2.84 of a $524 week (start = the provider's, counts since a 5 h
+  restart), so its capacity looked like $5 and `balanced` never picked it. (1) The running counters are no longer
+  trusted alone: a re-cut to the provider's window sums again from `usage_buckets` (a usage event no longer empties a
+  window of ours that ran into the provider's; without the usage repository the counts are kept), and every account's
+  windows are summed again at the master's start and, per account, at most every 10 minutes on a provider report — so a
+  counter that lost usage for any reason heals by itself (the exact path of the wipe could not be read back from
+  production; both emptying paths are closed). (2) The strategy discards a measured capacity below 1/5 of its
+  reference (same-provider peers per plan unit, else the plan's nominal) and uses the reference; the reason says so.
+  Larger estimates are not capped: a broken peer would otherwise drag a healthy account down.
+- **2026-12-07 — Pipeline node steps share one checkout per run and node; a cancel stops the step (task VM-1152).**
+  (1) The node keeps a script workspace under a key the master chooses (`script.run.workspace_key`, protocol 42) instead
+  of the pipeline uploading files between steps: one per pipeline run, node and repo set (`pipe-<run>-<digest>`), so a
+  step limited to other repos or with its own `ref` keeps a fresh checkout and never sees a different tree. The first
+  script with the key checks out; the others' `checkout` is ignored there (the commits are pinned by the run anyway).
+  (2) Lifetime: `script.release` at the run's end, else 6 h idle on the node, else the node's restart reap — a master
+  that crashes mid-run cannot leak checkouts for long. (3) `script.stop` stops the container (grace, then kill) and the
+  result says `stopped`; older nodes keep the per-step checkout and end a cancelled step at its timeout.

@@ -223,6 +223,13 @@ describe('integrations migration (VM-819)', () => {
     // Removed by the owner: not recreated while the legacy record is unchanged.
     r.integrations.delete(r.integrations.byName('telegram')!.id);
     expect(syncLegacyIntegrations(db).created).toEqual([]);
+    // An owner cleared on the legacy record leaves the row too; the row's own settings stay (VM-1176).
+    r.gitProviders.update('gitea-lab', { owner: 'team' });
+    syncLegacyIntegrations(db);
+    expect(r.integrations.byName('gitea-lab')!.settings).toEqual({ note: 'kept', owner: 'team' });
+    r.gitProviders.update('gitea-lab', { owner: null });
+    syncLegacyIntegrations(db);
+    expect(r.integrations.byName('gitea-lab')!.settings).toEqual({ note: 'kept' });
   });
 
   describe('safety (VM-858)', () => {

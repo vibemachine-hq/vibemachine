@@ -31,6 +31,14 @@ export interface WindowView {
   /** The run's expected share of the window (expected cost / capacity); 0 when either is unknown. */
   share: number;
   resets_at: string | null;
+  /**
+   * The measured estimate that was set aside as implausible (VM-1163): below 1/{@link CAPACITY_PLAUSIBLE_FACTOR} of what
+   * the account's peers (same provider, per plan unit) or its plan's nominal capacity say; `capacity_usd` is then that
+   * reference. Absent when the estimate was used.
+   */
+  discarded_usd?: number;
+  /** Where the reference came from: `peers` (same-provider accounts of the pool) or `plan` (nominal capacity). */
+  discarded_for?: 'peers' | 'plan';
 }
 
 /** Why one candidate ranked where it did (run details, `vibem run show`). */
@@ -81,6 +89,34 @@ function windowView(a: Scorable, key: UsageWindowKey, now: number, expectedCost:
   };
 }
 
+/**
+ * A measured capacity below 1/this of the reference is discarded (VM-1163): our counter lost usage (a wiped window) or
+ * usage outside VibeMachine raised the provider's utilization, so the estimate says nothing about the account.
+ */
+export const CAPACITY_PLAUSIBLE_FACTOR = 5;
+
+const providerOf = (a: Scorable) => a.provider ?? 'claude';
+
+/**
+ * What a measured window capacity of `v` is checked against (VM-1163): the median capacity per plan unit of the other
+ * measured accounts of the same provider times its plan ratio; without a plan, the median of the others with no plan;
+ * without such peers, its plan's nominal capacity. Null when there is nothing to compare with.
+ */
+function capacityReference(
+  v: { a: Scorable },
+  peers: readonly { a: Scorable; capacity: number }[],
+  key: 'five' | 'week',
+): { usd: number; from: 'peers' | 'plan' } | null {
+  const ratioOf = (a: Scorable) => planRatio({ provider: providerOf(a), plan: a.plan ?? null });
+  const ratio = ratioOf(v.a);
+  const same = peers.filter((p) => p.a !== v.a && providerOf(p.a) === providerOf(v.a));
+  const peer = ratio
+    ? median(same.flatMap((p) => (ratioOf(p.a) ? [(p.capacity / ratioOf(p.a)!) * ratio] : [])))
+    : median(same.filter((p) => !p.a.plan).map((p) => p.capacity));
+  if (peer) return { usd: peer, from: 'peers' };
+  return ratio ? { usd: NOMINAL_BASE_CAPACITY_USD[key] * ratio, from: 'plan' } : null;
+}
+
 /** Median of the known values, null when none. */
 function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -110,11 +146,32 @@ export function rankAccounts<A extends Scorable>(
     five: windowView(a, 'five_hour', now, expectedCostUsd),
     week: windowView(a, 'weekly', now, expectedCostUsd),
   }));
+  // Implausibly small estimates (VM-1163): a counter that lost usage, or usage outside VibeMachine, makes a window look
+  // tiny and a run a huge step on it, so the account is never picked and the estimate never corrects itself. Below
+  // 1/CAPACITY_PLAUSIBLE_FACTOR of the reference (peers per plan unit, else the plan's nominal) it gives way to it.
+  for (const key of ['five', 'week'] as const) {
+    const measured = views.flatMap((v) =>
+      v[key].capacity_usd !== null ? [{ a: v.a, capacity: v[key].capacity_usd! }] : [],
+    );
+    for (const v of views) {
+      const own = v[key].capacity_usd;
+      if (own === null) continue;
+      const ref = capacityReference(v, measured, key);
+      if (!ref || own * CAPACITY_PLAUSIBLE_FACTOR >= ref.usd) continue;
+      v[key] = {
+        ...v[key],
+        capacity_usd: ref.usd,
+        share: expectedCostUsd ? expectedCostUsd / ref.usd : 0,
+        discarded_usd: own,
+        discarded_for: ref.from,
+      };
+    }
+  }
   // Accounts without an estimate (VM-970): with plans known, the measured capacity per plan unit of the others times
   // their own plan ratio, or the nominal base capacity times it when nothing is measured yet — so one run counts as a
   // 5 times smaller step on a Max 5x account than on a Pro one; without a plan, the median capacity of the others.
   for (const key of ['five', 'week'] as const) {
-    const measured = views.filter((v) => v[key].capacity_usd !== null);
+    const measured = views.filter((v) => v[key].capacity_usd !== null && v[key].discarded_usd === undefined);
     const common = median(measured.map((v) => v[key].capacity_usd!));
     const perUnit = median(
       measured.flatMap((v) => {
@@ -141,10 +198,12 @@ export function rankAccounts<A extends Scorable>(
     // Pace: how far the weekly use is ahead of the elapsed share of the week (negative = below pace).
     if (subscription && strategy === 'pace') score = u7 + v.week.share - (elapsed ?? 0);
     const round = (x: number) => Math.round(x * 1000) / 1000;
+    const usd = (x: number) => Math.round(x * 100) / 100;
     const view = (w: WindowView): WindowView => ({
       ...w,
       share: round(w.share),
-      capacity_usd: w.capacity_usd === null ? null : Math.round(w.capacity_usd * 100) / 100,
+      capacity_usd: w.capacity_usd === null ? null : usd(w.capacity_usd),
+      ...(w.discarded_usd !== undefined ? { discarded_usd: usd(w.discarded_usd) } : {}),
     });
     return {
       a: v.a,
@@ -174,6 +233,14 @@ export function rankAccounts<A extends Scorable>(
 }
 
 const pct = (x: number | null) => (x === null ? '?' : `${Math.round(x * 100)}%`);
+const dollars = (x: number) => `$${x < 10 ? x.toFixed(2) : Math.round(x)}`;
+
+/** ` [capacity $5.07 discarded, $1099 of peers]` when the window's estimate was set aside (VM-1163). */
+function discarded(v: WindowView): string {
+  if (v.discarded_usd === undefined || v.capacity_usd === null) return '';
+  const of = v.discarded_for === 'plan' ? 'plan nominal' : 'peers';
+  return ` [capacity ${dollars(v.discarded_usd)} discarded, ${dollars(v.capacity_usd)} of ${of}]`;
+}
 
 /**
  * One line for run details: the strategy, the chosen account and every candidate's score, e.g.
@@ -187,11 +254,11 @@ export function explainChoice(
   if (strategy === 'order') return 'order: first usable account in the account order';
   const part = (s: AccountScore) => {
     const w = (label: string, v: WindowView) =>
-      `${label} ${pct(v.utilization)}${v.share >= 0.005 ? ` +${pct(v.share)}` : ''}`;
+      `${label} ${pct(v.utilization)}${v.share >= 0.005 ? ` +${pct(v.share)}` : ''}${discarded(v)}`;
     if (s.score === null) return `${s.name} (API key, after subscriptions)`;
     const pace = strategy === 'pace' ? `, week ${pct(s.weekly_elapsed)} elapsed${s.hot ? ', 5h hot' : ''}` : '';
     return `${s.name} ${s.score.toFixed(2)} (${w('5h', s.five_hour)}, ${w('7d', s.weekly)}${pace})`;
   };
   const cost = expectedCostUsd ? `; run ≈ $${expectedCostUsd.toFixed(2)}` : '';
-  return `${strategy}: ${scores.map(part).join(' · ')}${cost}`.slice(0, 600);
+  return `${strategy}: ${scores.map(part).join(' · ')}${cost}`.slice(0, 800);
 }

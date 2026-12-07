@@ -1984,7 +1984,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   an account without reports 0); `share` = the run's expected cost (median of the last 20 ended runs of the project and
   mode that cost anything, else of the mode in any project) / the window's estimated capacity (our `usage_windows` cost
   / the provider's utilization, only from 10 % utilization and when our window lies in the provider's; an account
-  without an estimate takes the median of the others — or, when plans are known (VM-970), the others' measured capacity per plan unit times its own plan ratio, and the nominal base capacity ($10 per 5 h, $100 per week) times the ratio while nothing is measured yet; ratios Claude Pro 1, Max 5x 5, Max 20x 20, ChatGPT Plus 1, Pro 6), so one run is a bigger step on a smaller plan and balancing
+  without an estimate takes the median of the others — or, when plans are known (VM-970), the others' measured capacity per plan unit times its own plan ratio, and the nominal base capacity ($10 per 5 h, $100 per week) times the ratio while nothing is measured yet; ratios Claude Pro 1, Max 5x 5, Max 20x 20, ChatGPT Plus 1, Pro 6; a measured estimate below 1/5 of its reference — the median capacity per plan unit of the other measured accounts of the same provider times its plan ratio, without a plan the median of the others without one, without such peers the plan's nominal capacity — is discarded for the reference (VM-1163: a counter that lost usage or usage outside VibeMachine made a window look tiny and the account never picked), shown in the reason as `7d 42% +1% [capacity $5.10 discarded, $1100 of peers]`), so one run is a bigger step on a smaller plan and balancing
   the percentages gives a bigger plan proportionally more work; `pace` = the lowest `u7d + share7d − elapsed share of
   the weekly window` (furthest below its weekly pace), accounts at ≥ 80 % of their 5 h window after the others while
   one has room. Scores within 0.01 tie and keep the order; API-key accounts (no windows) are not scored and follow the
@@ -2015,7 +2015,7 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   placement refusal names why: `no usable claude account (design runs use only claude-b (limits.accounts.design):
   claude-b limited until …)`. The Accounts page shows each account's roles (chips, `reserved` marked), Settings ›
   Limits a per-mode account list and the reserved accounts; `vibem account ls` prints `roles: …`. History reverts write stored versions as they were; the next start cleans them. Account `usage_windows` (`five_hour`, `weekly`) add every
-  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account strategy divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
+  usage event and count ended runs; a window restarts at the first usage after it elapsed — unless the provider reported that window (VM-969): then ours starts where the provider's started (`resets_at` minus its length, Codex `window_minutes`) and restarts with it, and a report showing a window that starts more than a minute from ours re-cuts ours: tokens and cost summed again from the usage buckets since the provider's start, runs from the account's runs ended since. A re-cut never loses counted usage (VM-1163): a window of ours that began before the provider's but runs into it is summed again (without the usage repository its counts are kept); only one that fully elapsed before the provider's began starts empty. The usage buckets are the source of truth: at the master's start, and per account at most every 10 minutes on a provider report, the windows are summed again from them and the account's ended runs (`resyncWindows`). **Capacity** per window (`windowCapacity`, shared) = our cost in the aligned window / the provider's utilization, from 10 % utilization on and while the reported window has not reset; the Accounts page shows it under each limit bar ("holds about $10") and `vibem account show` as `capacity: about $10 per 5 h, $60 per week`; the account strategy divides a run's expected cost by it. **Plan** (VM-970): a subscription account's `plan` (`pro`, `max_5x`, `max_20x`, `plus`, …) is read by the node from the login it already checks (Claude `.credentials.json` `subscriptionType` + `rateLimitTier`, Codex `auth.json` id-token claim `chatgpt_plan_type`; only those fields, reported as heartbeat `account_plans`) (`plan_source: provider`), or set by the owner (`plan_source: owner`, wins; Edit dialog of the Accounts page, `vibem account set --plan <plan|auto>`; `auto`/null hands it back to the login). The Accounts page shows it in place of `subscription` (`claude · Max 20x`), `vibem account show` as `plan: Max 20x (from the login; 20× the base plan)`. These are **VibeMachine's
   share only**. The account-wide truth is `provider_limits` (task 528): the windows the provider reports on every
   session event (Claude stream-json `rate_limit_event.rate_limit_info.unifiedWindows.<name>` → `{name, utilization
   0–1, resets_at, status}`; the adapter emits a `rate_windows` event, the master stores the newest value per window
@@ -6170,7 +6170,7 @@ Implemented so far (VM-1037): the page `/integrations/<tab>` (`/integrations` �
 eight tabs, cards (provider, URL, health, kinds, capability badges with missing scopes, allowed projects, global roles
 and the projects whose roles resolve to it, enabled switch, MCP-for-agents state, Test with its result), an add/edit
 dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, GitLab.com, ntfy.sh, plus adapter
-presets; auth token/basic/none with a vault secret field; allowed projects) and remove (optionally with its secret).
+presets; auth token/basic/none with a vault secret field; the provider's settings as text fields — Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; allowed projects) and remove (optionally with its secret).
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
 test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.
@@ -6259,7 +6259,7 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    **Light and heavy (VM-860).** Light = Gitea, Forgejo, `registry:2`, ntfy, Conduit, Mailpit, Vault, Portainer, sshd
    (≤ 512 MB, ≤ 256 pids each): they fit the default `docker_in_run.mem_limit_mb` and may run in any test run or dev run
    that needs them; the gate itself starts none. Heavy = GitLab CE (4 GB, 4096 pids), later Harbor and Plane: never in
-   the gate or an ordinary test run. They run from a **runbook that reserves them**: `requires.resources`
+   the gate or an ordinary test run (Harbor, 1152 MB, is heavy but fits a 2 GB run budget). They run from a **runbook that reserves them**: `requires.resources`
    (`memory_mb`, `pids`, `cpus`; `vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`) is added to the
    run's requests on top of its own (capped) requests and recorded as `resources.services`, so placement takes only a
    node whose allocatable resources hold the run and its services (otherwise `no_placement` names what is short); an
@@ -6273,8 +6273,16 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    run itself reports its own pids limit hits as before (VM-758).
    `scripts/it-services.mjs up|run|down <svc…>` starts them (Gitea, Forgejo, `registry:2` with htpasswd, ntfy,
    Conduit, Mailpit, Vault dev, Portainer CE and sshd in runs; docker-in-docker and kind need a privileged container,
-   so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Harbor and Plane are multi-container and not wired
-   yet). Ollama was dropped from the plan (owner 2026-12-06).
+   so they run on a test machine (§17.43); GitLab CE needs `--heavy`; Plane is multi-container and not wired yet).
+   **Harbor (VM-1177)** is wired as a heavy multi-container service: Harbor 2.11.2 from its goharbor images without the
+   installer — Harbor's own `prepare` writes the configs and secrets into two named volumes, eight components (db,
+   redis, registry, registryctl, core, portal, jobservice, proxy) mount their files from them with `volume-subpath`
+   (no bind mounts, no privileges) on a network of their own; the proxy is the service's container. The caps add up to
+   1152 MB (idle ~180 MB), so it fits a 2 GB Docker-in-run budget; it still needs `--heavy`. Provisioned: project
+   `vibem`, robots `rw` (repository pull/push/delete/list, artifact read/list/delete, tag list) and `ro` (pull), both
+   with project read; exports `VIBEM_IT_HARBOR_URL`, `_PROJECT`, `_USER`/`_PASSWORD`, `_SCOPED_USER`/`_SCOPED_PASSWORD`,
+   `_ADMIN_PASSWORD` for `packages/master/test/harbor.contract.test.ts`. Ollama was dropped from the plan (owner
+   2026-12-06).
 3. **Live smoke tests** for cloud providers (GitHub/GHCR, GitLab.com, Codeberg (VM-829), Bitbucket, Docker Hub, Jira
    Cloud, Slack, Discord, Telegram, Gemini, OpenRouter) with owner-provided test accounts and tokens under fixed secret names, with
    spend caps for paid APIs (checklist VM-861: `docs/LIVE-SMOKE.md` lists per service the test account, minimal scopes,
@@ -6393,9 +6401,15 @@ wrapper that gives the command `$VIBEM_OUTPUT` and prints the file after a rando
 back over any transport that returns output. **node**: the node's `script.run` (`AutomationScripts.dispatch`); the
 step's env reaches the container as session env (fetched by the node like a run's secrets, never in a message or the
 container config) and it is **isolated**: no other project vault secret. The command travels the same way
-(`VIBEM_STEP_COMMAND`, unset before it runs). Each step has its own checkout for now: the first node step of a run
-records the commits it checked out and later node steps check out the same ones (sharing the files, and stopping
-the container on cancel, is VM-1152); the node enforces the step's timeout (at most 2 h). A global pipeline has no
+(`VIBEM_STEP_COMMAND`, unset before it runs). The first node step of a run records the commits it checked out and
+later node steps check out the same ones. *VM-1152 (node protocol 42):* the steps of a run without their own `ref`
+that check out the same repos on the same node share **one checkout** (`script.run.workspace_key` =
+`pipe-<run id>-<digest of the repo set>`): the first one checks out, later ones run in the same directory (files a
+step leaves, e.g. a build's output, are there for the next; a later step's own checkout is ignored there). The run's
+end (`cleanup`) sends `script.release` to every node it used; a node removes a shared workspace nobody released after
+6 h without a script, and at its restart. A cancel (or master shutdown) sends `script.stop`: the node stops the
+step's container (grace, then kill) and its result says `stopped`. Older nodes: a fresh checkout per step, and the
+container ends at the step's timeout. The node enforces the step's timeout (at most 2 h). A global pipeline has no
 node steps (no repos). Without `ref` a tag trigger checks out the tag, a merge with a known repo its commit there,
 else the trigger's branch, else the merge branch heads. **ssh**: OpenSSH from the master. Every attempt starts with
 `ssh-keyscan` (a key exchange, no login); the pin is the step's `host_key`, else what the pipeline pinned for that

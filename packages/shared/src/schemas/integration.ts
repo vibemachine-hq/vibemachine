@@ -54,6 +54,65 @@ export const INTEGRATION_PROVIDER_KINDS: Readonly<Record<string, readonly Integr
   mcp: ['mcp'],
 };
 
+/**
+ * A provider setting the add/edit dialog asks for (VM-1176): a text field stored as `settings.<key>`. `required` =
+ * the adapter cannot work without it (its Test says so); empty optional fields are not stored.
+ */
+export interface IntegrationSettingFieldDef {
+  key: string;
+  label: string;
+  help?: string;
+  placeholder?: string;
+  required?: boolean;
+}
+
+const OWNER_HELP = "Organization or user that holds the projects' repositories; empty = the token's own user.";
+
+/**
+ * Provider settings the dialog offers per provider (VM-1176), before what an adapter's `settingsSchema` adds. Keys
+ * are the ones the adapters read; `events`/`poll_seconds` have their own controls (VM-859).
+ */
+export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly IntegrationSettingFieldDef[]>> = {
+  gitea: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
+  forgejo: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
+  github: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
+  gitlab: [
+    {
+      key: 'owner',
+      label: 'Group',
+      help: "Group or subgroup path that holds the projects' repositories; empty = the token's own user.",
+      placeholder: 'my-group/sub',
+    },
+  ],
+  bitbucket: [
+    { key: 'owner', label: 'Workspace', help: 'Workspace slug that holds the repositories.', required: true },
+  ],
+  harbor: [
+    { key: 'project', label: 'Project', help: 'Harbor project the images are pushed to.', required: true },
+    {
+      key: 'pull_robot',
+      label: 'Pull robot',
+      help: 'Robot account that runs and nodes pull with; empty = the sign-in account.',
+      placeholder: 'robot$project+pull',
+    },
+  ],
+  oci: [
+    {
+      key: 'namespace',
+      label: 'Namespace',
+      help: 'Path prefix of the images in the registry; empty = none.',
+      placeholder: 'team/apps',
+    },
+  ],
+  ghcr: [{ key: 'owner', label: 'Owner', help: "User or organization of the packages; empty = the token's own user." }],
+  dockerhub: [
+    { key: 'namespace', label: 'Namespace', help: 'Docker Hub user or organization; empty = the sign-in user.' },
+  ],
+};
+
+/** Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176). */
+export const INTEGRATION_RESERVED_SETTINGS: readonly string[] = ['events', 'poll_seconds'];
+
 /** Stable capability names per kind (§17.44.3). Features check these, never provider names. */
 export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly string[]>> = {
   git: [
@@ -419,6 +478,18 @@ export const IntegrationProviderInfo = named(
     auth_methods: z.array(IntegrationAuthMethod),
     /** The adapter needs a URL; null = not known without an adapter. */
     needs_url: z.boolean().nullable(),
+    /** Provider settings the add/edit dialog asks for (VM-1176): the provider's list plus the adapter schema's. */
+    settings_fields: z
+      .array(
+        z.object({
+          key: z.string(),
+          label: z.string(),
+          help: z.string().nullable(),
+          placeholder: z.string().nullable(),
+          required: z.boolean(),
+        }),
+      )
+      .optional(),
     presets: z.array(
       z.object({
         id: z.string(),

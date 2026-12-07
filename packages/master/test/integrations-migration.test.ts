@@ -466,7 +466,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       provider: 'gitea',
       url: 'https://new.example.com',
       auth: { method: 'token', secret: 'HOME_TOKEN' },
-      settings: { owner: 'team' },
+      settings: { owner: 'team', events: 'poll', poll_seconds: 120 },
     });
     expect(git.statusCode, git.body).toBe(201);
     expect(db.repos.gitProviders.get('gitea-new')).toMatchObject({
@@ -475,6 +475,16 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       token_secret: 'HOME_TOKEN',
     });
     expect((git.json() as Integration).migrated_from).toEqual({ table: 'git_providers', key: 'gitea-new' });
+    // Settings the git provider record has no column for stay on the row (VM-1176: they were dropped).
+    expect((git.json() as Integration).settings).toEqual({ owner: 'team', events: 'poll', poll_seconds: 120 });
+    // Settings are replaced: a cleared owner goes from the row and the record (the dialog's empty Owner field).
+    const cleared = await api('PATCH', '/integrations/gitea-new', { settings: { events: 'poll' } });
+    expect(cleared.statusCode, cleared.body).toBe(200);
+    expect((cleared.json() as Integration).settings).toEqual({ events: 'poll' });
+    expect(db.repos.gitProviders.get('gitea-new')?.owner).toBeNull();
+    const owned = await api('PATCH', '/integrations/gitea-new', { settings: { owner: 'team-b', events: 'poll' } });
+    expect((owned.json() as Integration).settings).toEqual({ owner: 'team-b', events: 'poll' });
+    expect(db.repos.gitProviders.get('gitea-new')?.owner).toBe('team-b');
     const moved = await api('PATCH', '/integrations/gitea-new', { url: 'https://moved.example.com' });
     expect(moved.statusCode, moved.body).toBe(200);
     expect(db.repos.gitProviders.get('gitea-new')?.url).toBe('https://moved.example.com');

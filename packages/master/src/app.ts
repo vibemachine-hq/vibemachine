@@ -1707,7 +1707,19 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
       })
     : undefined;
-  if (accountService) modeAccountProblems = (config) => accountService.modeAccountProblems(config);
+  if (accountService) {
+    modeAccountProblems = (config) => accountService.modeAccountProblems(config);
+    // Usage window counters summed again from the usage buckets at start (VM-1163): heals a counter that lost usage.
+    app.addHook('onReady', async () => {
+      try {
+        const changed = accountService.resyncWindows();
+        if (changed.length)
+          app.log.info({ accounts: changed }, 'account usage windows summed again from usage buckets');
+      } catch (err) {
+        app.log.warn({ err }, 'account usage window resync failed');
+      }
+    });
+  }
   // Claude, Codex and Gemini accounts as AI integrations (VM-824, VM-1155): Test and health report on the account.
   if (db) {
     for (const provider of ['claude', 'codex', 'gemini'] as const) {
@@ -3927,7 +3939,14 @@ export async function buildApp({
         };
         // node, docker, portainer and kubernetes steps run on nodes (script.run) through the node target (VM-849/850/851).
         const nodeTargets = (scripts: NodeScripts): PipelineTargets => {
-          const node = new NodeTarget({ scripts });
+          const node = new NodeTarget({
+            scripts,
+            // A run's shared step checkouts go at its end (VM-1152).
+            ...(nodeService
+              ? { release: (nodeId: string, key: string) => nodeService.releaseScriptWorkspace(nodeId, key) }
+              : {}),
+            log: (msg, data) => app.log.warn(data ?? {}, msg),
+          });
           return {
             node,
             docker: new DockerTarget({

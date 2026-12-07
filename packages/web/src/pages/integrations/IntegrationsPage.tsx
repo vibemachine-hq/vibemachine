@@ -56,8 +56,13 @@ import {
   projectRolesKey,
   providerChoices,
   providerLabel,
+  sameSettings,
+  settingFieldsOf,
+  settingProblem,
+  settingValues,
   suggestName,
   tabOf,
+  withSettingFields,
   urlProblem,
   usedBy,
   type AuthChoice,
@@ -464,6 +469,7 @@ function IntegrationDialog({
         url: entry.url ?? '',
         needsUrl: entry.url !== null,
         auth: [entry.auth.method === 'basic' || entry.auth.method === 'none' ? entry.auth.method : 'token'],
+        settings: settingFieldsOf({ provider: entry.provider }),
       })
     : choices[0];
   const [choice, setChoice] = useState<ProviderChoice | undefined>(initial);
@@ -480,6 +486,11 @@ function IntegrationDialog({
   const [username, setUsername] = useState(entry?.auth.username ?? '');
   const [secret, setSecret] = useState<SecretInput | null>(null);
   const [allowed, setAllowed] = useState<string[]>(entry?.allowed_projects ?? []);
+  // Provider settings (VM-1176): Harbor project, OCI namespace, the git host's owner, … as text fields.
+  const [values, setValues] = useState<Record<string, string>>(() =>
+    settingValues(initial?.settings ?? [], entry?.settings ?? initial?.presetSettings),
+  );
+  const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
   // Webhooks or polling (VM-859): the mode and an own interval (blank = the global integrations.poll_seconds).
   const [eventMode, setEventMode] = useState<IntegrationEventMode>(
     (INTEGRATION_EVENT_MODES as readonly unknown[]).includes(entry?.settings.events)
@@ -489,6 +500,7 @@ function IntegrationDialog({
   const [pollSeconds, setPollSeconds] = useState(
     typeof entry?.settings.poll_seconds === 'number' ? String(entry.settings.poll_seconds) : '',
   );
+  const fields = choice?.settings ?? [];
   const pollable = (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
   const pollErr = pollSecondsProblem(pollSeconds.trim());
   const pick = (id: string) => {
@@ -497,6 +509,12 @@ function IntegrationDialog({
     if (!url.trim() || url.trim() === choice?.url) setUrl(next.url);
     if (!nameTouched) setName(suggestName(next, taken));
     if (!next.auth.includes(method)) setMethod(next.auth[0] ?? 'token');
+    // Keep what was typed into a field the next provider has too (owner from Gitea to Forgejo).
+    setValues((prev) => {
+      const fresh = settingValues(next.settings, next.presetSettings);
+      for (const f of next.settings) if (prev[f.key]) fresh[f.key] = prev[f.key]!;
+      return fresh;
+    });
     setChoice(next);
   };
   const save = useMutation({
@@ -509,13 +527,13 @@ function IntegrationDialog({
               ...(secret ? { secret } : {}),
               ...(method === 'basic' ? { username: username.trim() || null } : {}),
             };
-      const events = pollable
-        ? pollSettings(entry?.settings ?? {}, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null)
-        : null;
+      const base = withSettingFields(entry?.settings ?? choice?.presetSettings ?? {}, fields, values);
+      const events = pollable ? pollSettings(base, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null) : null;
+      const settings = events ?? base;
       if (entry) {
         const body: IntegrationPatch = {
           ...(name !== entry.name ? { name } : {}),
-          ...(events ? { settings: events } : {}),
+          ...(sameSettings(settings, entry.settings) ? {} : { settings }),
           url: url.trim() || null,
           allowed_projects: allowed,
           ...(secret || method !== entry.auth.method || (method === 'basic' && username !== (entry.auth.username ?? ''))
@@ -529,7 +547,7 @@ function IntegrationDialog({
         provider: choice!.provider,
         ...(url.trim() ? { url: url.trim() } : {}),
         auth: auth as IntegrationCreate['auth'],
-        ...(events ? { settings: events } : {}),
+        ...(Object.keys(settings).length ? { settings } : {}),
         ...(allowed.length ? { allowed_projects: allowed } : {}),
       };
       const created = (await api.ops.createIntegration({ body })) as Integration;
@@ -547,7 +565,14 @@ function IntegrationDialog({
   const nameErr = nameProblem(name, taken, entry?.name);
   const urlErr = urlProblem(url.trim(), needsUrl);
   const needsSecret = !entry && method !== 'none' && secret === null;
-  const ok = choice !== undefined && nameErr === null && urlErr === null && !needsSecret && !(pollable && pollErr);
+  const fieldErrs = Object.fromEntries(fields.map((f) => [f.key, settingProblem(f, values[f.key] ?? '')]));
+  const ok =
+    choice !== undefined &&
+    nameErr === null &&
+    urlErr === null &&
+    !needsSecret &&
+    !(pollable && pollErr) &&
+    Object.values(fieldErrs).every((e) => e === null);
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
@@ -650,6 +675,30 @@ function IntegrationDialog({
               hint="Stored in the vault; the integration keeps only the secret's name."
             />
           ) : null}
+          {fields.map((f) => {
+            const err = fieldErrs[f.key];
+            const shown = err && (touched.has(f.key) || (values[f.key] ?? '') !== '');
+            return (
+              <label key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+                <span>
+                  {f.label}
+                  {f.required ? <span className="text-tx3"> (required)</span> : null}
+                </span>
+                <input
+                  className={`${field} font-mono`}
+                  value={values[f.key] ?? ''}
+                  maxLength={255}
+                  placeholder={f.placeholder ?? ''}
+                  onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                  onBlur={() => setTouched((t) => new Set(t).add(f.key))}
+                  aria-invalid={shown ? true : undefined}
+                  aria-required={f.required || undefined}
+                />
+                {shown ? <span className="text-red">{err}</span> : null}
+                {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
+              </label>
+            );
+          })}
           {pollable ? (
             <fieldset className="flex flex-col gap-1 text-[12px] text-tx2">
               <legend className="mb-1">Changes (pushes, issues, pull requests)</legend>

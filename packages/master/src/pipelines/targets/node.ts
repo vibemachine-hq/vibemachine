@@ -7,14 +7,19 @@
  * - **What is checked out**: `ref` (`branch`, `tag`, or `commit` in every repo the step checks out), else the
  *   trigger's (a tag; a merge's commit in its repo, the branch elsewhere), else the merge branch heads. Every later
  *   node step of the same pipeline run checks out the **commits the first one got**, so build and deploy see the same
- *   code. (Files a step leaves are not shared yet: each step has its own checkout, VM-1152.)
+ *   code.
+ * - **One checkout per run and node** (VM-1152, nodes of protocol 42): the steps without their own `ref` that check
+ *   out the same repos on the same node share one workspace (`script.run.workspace_key`), so files a step leaves
+ *   (a build's output) are there for the next one. `cleanup(runId)` sends `script.release` to every node the run
+ *   used; a node removes a workspace nobody released after 6 h idle. Older nodes: a fresh checkout per step.
  * - **Env**: the step's env reaches the container like a run's secrets (the node fetches it with `secrets.request`;
  *   never in the container config, a message or a log), and **only** it: no other project vault secret. The command
  *   itself travels the same way (`VIBEM_STEP_COMMAND`, unset before it runs) inside the `$VIBEM_OUTPUT` wrapper.
- * - **Timeout**: the step's, enforced by the node (at most 2 h). An abort (cancel, shutdown) stops waiting; the node
- *   ends the container at that timeout (no `script.stop` yet, VM-1152).
+ * - **Timeout**: the step's, enforced by the node (at most 2 h). An abort (cancel, shutdown) stops waiting and sends
+ *   `script.stop` (VM-1152): the node stops the container; an older node ends it at that timeout.
  */
 import type { PipelineStep, ScriptCheckout } from '@vibem/shared';
+import { createHash } from 'node:crypto';
 import { ulid } from 'ulid';
 import type { NodeScripts } from '../../pipelines/node-scripts.js';
 import type {
@@ -34,6 +39,9 @@ export const STEP_COMMAND_ENV = 'VIBEM_STEP_COMMAND';
 
 export interface NodeTargetOptions {
   scripts: Pick<NodeScripts, 'dispatch'>;
+  /** `script.release` of a run's shared workspaces at cleanup (VM-1152; `NodeService.releaseScriptWorkspace`). */
+  release?: (nodeId: string, key: string) => Promise<unknown>;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
   /** Script ids (tests pass fixed ones). */
   newId?: () => string;
 }
@@ -66,9 +74,20 @@ export function stepCheckout(
   return null;
 }
 
+/**
+ * The shared workspace key of a run's steps that check out `repos` (VM-1152): lower-case run id and a digest of the
+ * sorted repo set (all repos: `*`); within `script.run.workspace_key`'s pattern.
+ */
+export function sharedWorkspaceKey(runId: string, repos: readonly string[] | undefined): string {
+  const set = repos?.length ? [...new Set(repos)].sort().join('\n') : '*';
+  return `pipe-${runId.toLowerCase()}-${createHash('sha256').update(set).digest('hex').slice(0, 10)}`;
+}
+
 export class NodeTarget implements PipelineTargetRunner {
   /** Commits the first node step of a run checked out (later steps use them). */
   private readonly commits = new Map<string, Record<string, string>>();
+  /** Shared workspaces per run: node id → keys (released at cleanup). */
+  private readonly workspaces = new Map<string, Map<string, Set<string>>>();
 
   constructor(private readonly opts: NodeTargetOptions) {}
 
@@ -125,7 +144,9 @@ export class NodeTarget implements PipelineTargetRunner {
       marker,
     );
     const noted = (line: string) => ctx.log(`vibem: ${line}\n`);
-    const { res, node } = await this.opts.scripts.dispatch(
+    // A step with its own ref gets its own checkout; the others share one per repo set and node.
+    const key = t.ref ? undefined : sharedWorkspaceKey(ctx.run.id, t.repos);
+    const { res, node, shared } = await this.opts.scripts.dispatch(
       { log: noted, progress: () => undefined, signal: ctx.signal },
       {
         id: (this.opts.newId ?? ulid)(),
@@ -139,12 +160,22 @@ export class NodeTarget implements PipelineTargetRunner {
         ...(t.repos ? { repos: t.repos } : {}),
         ...(t.node ? { node: t.node } : {}),
         ...(extra.tools ? { tools: true } : {}),
+        ...(key ? { workspace_key: key } : {}),
         session_env: { ...ctx.env, ...extra.env, [STEP_COMMAND_ENV]: extra.command?.script ?? ctx.step.run ?? 'true' },
         isolated: true,
       },
       `pipeline ${extra.what ?? 'node'} steps`,
       { registry: t.docker_target !== undefined },
     );
+    if (shared && key) {
+      const nodes = this.workspaces.get(ctx.run.id) ?? new Map<string, Set<string>>();
+      const keys = nodes.get(node.id) ?? new Set<string>();
+      if (!keys.has(key)) noted(`the checkout on ${node.name} stays for the later node steps of this run`);
+      else noted(`in the checkout earlier steps of this run used on ${node.name}`);
+      keys.add(key);
+      nodes.set(node.id, keys);
+      this.workspaces.set(ctx.run.id, nodes);
+    }
     if (res.commits && Object.keys(res.commits).length) {
       const known = this.commits.get(ctx.run.id) ?? {};
       const fresh = Object.entries(res.commits).filter(([r]) => !(r in known));
@@ -165,8 +196,26 @@ export class NodeTarget implements PipelineTargetRunner {
     return { exit_code: res.exit_code ?? 1, ...(output ? { output } : {}) };
   }
 
-  cleanup(runId: string): Promise<void> {
+  /** Forgets the run's commits and releases its shared workspaces on their nodes (best effort, never throws). */
+  async cleanup(runId: string): Promise<void> {
     this.commits.delete(runId);
-    return Promise.resolve();
+    const nodes = this.workspaces.get(runId);
+    this.workspaces.delete(runId);
+    if (!nodes || !this.opts.release) return;
+    const release = this.opts.release;
+    await Promise.all(
+      [...nodes].flatMap(([nodeId, keys]) =>
+        [...keys].map((key) =>
+          release(nodeId, key).catch((err: unknown) =>
+            this.opts.log?.('a pipeline run workspace could not be released (the node removes it when idle)', {
+              run_id: runId,
+              node_id: nodeId,
+              key,
+              error: err instanceof Error ? err.message : String(err),
+            }),
+          ),
+        ),
+      ),
+    );
   }
 }
