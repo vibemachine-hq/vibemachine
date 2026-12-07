@@ -1,0 +1,105 @@
+import type { ChatRequest } from '@vibem/shared';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { renderToString } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { ChatRequestCard } from './ChatRequestCard.js';
+import { FollowUpStrip } from './FollowUpRequestCard.js';
+
+const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
+  id: '01M97Z0000000000000000000A',
+  project_id: '01M97Z0000000000000000000P',
+  run_id: '01M97Z0000000000000000000R',
+  kind: 'follow_up',
+  spec: {
+    when: { on: 'task_merged', task: 'VM-806', task_id: '01M97Z0000000000000000000T' },
+    instruction: 'Verify the **push** on main and tell the owner.',
+  },
+  state: 'pending',
+  answer: null,
+  summary: null,
+  resolved_by: null,
+  delivered_to: null,
+  created_by: 'controller:01M97Z0000000000000000000P',
+  created_at: '2026-12-07T01:00:00.000Z',
+  resolved_at: null,
+  expires_at: '2026-12-14T01:00:00.000Z',
+  ...over,
+});
+
+function render(node: ReactNode) {
+  return renderToString(
+    <MemoryRouter>
+      <QueryClientProvider client={new QueryClient()}>{node}</QueryClientProvider>
+    </MemoryRouter>,
+  );
+}
+
+const text = (html: string) => html.replace(/<[^>]+>/g, '').replace(/&quot;/g, '"');
+
+describe('follow-up card (VM-1002)', () => {
+  it('waiting: the condition, the instruction and Cancel', () => {
+    const html = render(<ChatRequestCard request={req()} />);
+    expect(html).toContain('data-kind="follow_up"');
+    expect(html).toContain('data-state="pending"');
+    const t = text(html);
+    expect(t).toContain('Follow-up: VM-806 merged');
+    expect(t).toContain('When: VM-806 merged');
+    expect(t).toContain('waiting');
+    expect(html).toMatch(/<strong[^>]*>push<\/strong>/);
+    expect(t).toMatch(/stops waiting 14 Dec 2026, \d\d:00/);
+    expect(t).toContain('Cancel follow-up');
+  });
+
+  it('fired: what happened and the result once the session reported it; no Cancel', () => {
+    const fired = req({
+      state: 'answered',
+      title: undefined,
+      answer: { fired_at: '2026-12-07T02:00:00.000Z', met: true, note: 'VM-806 is merged: run 01M… into main' },
+      summary: 'fired: VM-806 is merged',
+      resolved_by: 'system',
+      resolved_at: '2026-12-07T02:00:00.000Z',
+    } as Partial<ChatRequest>);
+    let t = text(render(<ChatRequestCard request={fired} />));
+    expect(t).toContain('fired');
+    expect(t).toContain('VM-806 is merged: run 01M… into main');
+    expect(t).toContain('Result:not reported yet');
+    expect(t).not.toContain('Cancel');
+    const reported = req({
+      ...fired,
+      answer: {
+        ...(fired.answer as object),
+        results: [{ item: 'result', status: 'applied', note: 'verified on main' }],
+      },
+    });
+    t = text(render(<ChatRequestCard request={reported} />));
+    expect(t).toContain('Result:doneverified on main');
+
+    const cannot = req({
+      ...fired,
+      answer: { fired_at: '2026-12-07T02:00:00.000Z', met: false, note: 'VM-806 was cancelled' },
+    });
+    expect(text(render(<ChatRequestCard request={cannot} />))).toContain('cannot happen');
+  });
+
+  it('cancelled or expired: one line', () => {
+    const t = text(render(<ChatRequestCard request={req({ state: 'expired', summary: 'expired unanswered' })} />));
+    expect(t).toContain('Follow-up: VM-806 merged — expired: expired unanswered');
+  });
+
+  it("the strip lists the chat's waiting follow-ups with Cancel, including an earlier session's", () => {
+    expect(render(<FollowUpStrip requests={[req({ state: 'answered' })]} />)).toBe('');
+    const earlier = req({
+      id: '01M97Z0000000000000000000B',
+      run_id: '01M97Z0000000000000000000S',
+      spec: { when: { on: 'time', at: '2026-12-07T09:00:00.000Z' }, instruction: 'Look at the queue.' },
+    });
+    const html = render(<FollowUpStrip requests={[req(), earlier, req({ kind: 'text', spec: { title: 'x' } })]} />);
+    const t = text(html);
+    expect(t).toContain('2 follow-ups waiting');
+    expect(t).toContain('VM-806 merged — Verify the **push** on main and tell the owner.');
+    expect(t).toContain('at 2026-12-07 09:00 UTC — Look at the queue.');
+    expect(t.match(/Cancel/g)).toHaveLength(2);
+  });
+});
