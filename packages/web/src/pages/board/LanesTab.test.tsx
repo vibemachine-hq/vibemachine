@@ -1,0 +1,130 @@
+// The project's Lanes tab (task VM-1014): every lane setting in one place; the Board's lane counter links to it.
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { LaneView, Project, Task } from '@vibem/shared';
+import { renderToString } from 'react-dom/server';
+import { StaticRouter } from 'react-router';
+import { describe, expect, it } from 'vitest';
+import { milestonesKey } from '../ProjectsPage.js';
+import { BoardPage } from './BoardPage.js';
+import { lanesKey } from './Lanes.js';
+import { LanesTab, settingsPatch } from './LanesTab.js';
+import { boardKey } from './model.js';
+
+const P = '01JPROJ0000000000000000001';
+const now = new Date().toISOString();
+const project = {
+  id: P,
+  slug: 'shop',
+  name: 'Shop',
+  key_prefix: 'SH',
+  status: 'active',
+  version: 1,
+} as unknown as Project;
+const task = (n: number, over: Partial<Task> = {}) =>
+  ({
+    id: `01JTASK${String(n).padStart(19, '0')}`,
+    key: `SH-${n}`,
+    project_id: P,
+    title: `Task ${n}`,
+    status: 'ready',
+    priority: 2,
+    source: 'owner',
+    mode: 'any',
+    labels: [],
+    depends_on: [],
+    type: 'feature',
+    updated_at: now,
+    created_at: now,
+    ...over,
+  }) as unknown as Task;
+const tasks = [task(1), task(2), task(3)];
+const lane = (key: string, name: string, over: Partial<LaneView> = {}) =>
+  ({
+    id: `01JLANE${key.padStart(19, '0')}`,
+    version: 3,
+    key,
+    name,
+    status: 'open',
+    task_ids: [tasks[0]!.id],
+    ordered: true,
+    order_policy: 'skip',
+    wait_for_merge: true,
+    owned_paths: ['packages/web/**', 'docs/DESIGN.md'],
+    model: 'opus',
+    node: 'pi',
+    justification: 'Web touches only its own package',
+    paused: null,
+    tasks: [{ id: tasks[0]!.id, key: 'SH-1', title: 'Task 1', status: 'ready', priority: 2 }],
+    progress: { total: 1, done: 0, open: 1 },
+    ...over,
+  }) as unknown as LaneView;
+
+function client(lanes: LaneView[], max: number) {
+  const c = new QueryClient();
+  c.setQueryData(boardKey(P), tasks);
+  c.setQueryData(milestonesKey(P), []);
+  c.setQueryData(lanesKey(P), lanes);
+  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { max_lanes: max } });
+  c.setQueryData(['runs', 'project', P, 'lanes'], []);
+  c.setQueryData(['nodes', 'names'], [{ id: 'n1', name: 'pi' }]);
+  return c;
+}
+const render = (el: React.ReactElement, lanes: LaneView[], max = 3, path = '/projects/shop/lanes') =>
+  renderToString(
+    <QueryClientProvider client={client(lanes, max)}>
+      <StaticRouter location={path}>{el}</StaticRouter>
+    </QueryClientProvider>,
+  );
+
+describe('Lanes tab (VM-1014)', () => {
+  it('shows the owner-set limit with where to change it, + Lane, and every setting of each open lane', () => {
+    const html = render(<LanesTab project={project} />, [lane('A', 'Web'), lane('B', 'Node', { ordered: false })]);
+    expect(html).toContain('2 of 3');
+    expect(html).toContain('(owner-set)');
+    expect(html).toContain('parallel.max_lanes');
+    expect(html).toContain('href="/projects/shop/settings?section=models"');
+    expect(html).toContain('+ Lane</button>');
+    expect(html).toContain('aria-label="Lane A settings"');
+    expect(html).toContain('aria-label="Lane B settings"');
+    // Name, paths, model, node as inputs with the lane's values.
+    expect(html).toMatch(/aria-label="Lane A name"[^>]*value="Web"|value="Web"[^>]*aria-label="Lane A name"/);
+    expect(html).toContain('packages/web/**\ndocs/DESIGN.md');
+    expect(html).toMatch(/value="opus"/);
+    expect(html).toMatch(/value="pi"/);
+    // Order, policy, wait-for-merge, add and remove: the lane order editor; Close lane; the justification.
+    expect(html).toContain('aria-label="Lane A task order"');
+    expect(html).toContain('strict: runs take the first unfinished task');
+    expect(html).toContain('Close lane…');
+    expect(html).toContain('Web touches only its own package');
+    // Save stays off until something changed.
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>Save<\/button>/);
+  });
+
+  it('without lanes: a hint, and how to allow them when the limit is 1', () => {
+    expect(render(<LanesTab project={project} />, [], 1)).toContain('Raise parallel.max_lanes above 1');
+    expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
+  });
+
+  it('the Board lane counter opens the Lanes tab', () => {
+    const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
+    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/lanes"[^>]*>.*1 of 2/);
+  });
+});
+
+describe('settingsPatch (VM-1014)', () => {
+  const l = { name: 'Web', owned_paths: ['a/**', 'b/**'], model: 'opus', node: null };
+  const form = { name: 'Web', paths: 'a/**\nb/**', model: 'opus', node: '' };
+  it('nothing changed → null; blank lines and spaces do not count', () => {
+    expect(settingsPatch(l, form)).toBeNull();
+    expect(settingsPatch(l, { ...form, paths: ' a/**\n\nb/** \n', name: ' Web ' })).toBeNull();
+  });
+  it('only what changed; blank model/node clear the preference; empty name or paths are not sent', () => {
+    expect(settingsPatch(l, { ...form, name: 'Web UI', model: '', node: 'pi' })).toEqual({
+      name: 'Web UI',
+      model: null,
+      node: 'pi',
+    });
+    expect(settingsPatch(l, { ...form, paths: 'b/**\na/**' })).toEqual({ owned_paths: ['b/**', 'a/**'] });
+    expect(settingsPatch(l, { ...form, name: '', paths: '' })).toBeNull();
+  });
+});

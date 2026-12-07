@@ -30,6 +30,7 @@ import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
+import { LanesTab } from './board/LanesTab.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { InboxPage } from './InboxPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
@@ -46,6 +47,7 @@ export const PROJECT_TABS = [
   { path: 'controller', label: 'Controller', task: 76, what: 'The pinned chat with the project controller.' },
   { path: 'board', label: 'Board', task: 63, what: 'Tasks by status with filters and the task drawer.' },
   { path: 'milestones', label: 'Milestones', task: 64, what: 'Milestones with progress and acceptance.' },
+  { path: 'lanes', label: 'Lanes', task: 1014, what: 'Parallel lanes with all their settings.' },
   { path: 'runs', label: 'Runs', task: 66, what: 'Runs of this project, live, with transcripts.' },
   { path: 'inbox', label: 'Inbox', task: 1027, what: 'What this project’s runs and controller asked of you.' },
   { path: 'chats', label: 'Chats', task: 80, what: 'Manual chats with Claude or Codex in the project.' },
@@ -212,6 +214,8 @@ function ProjectView({
         <BoardPage project={project} />
       ) : tab.path === 'milestones' ? (
         <MilestonesPage project={project} />
+      ) : tab.path === 'lanes' ? (
+        <LanesTab project={project} />
       ) : tab.path === 'repos' ? (
         <ReposPage project={project} />
       ) : tab.path === 'memory' ? (

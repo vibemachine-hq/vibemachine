@@ -15969,6 +15969,109 @@ test('board: an ordered lane lists its tasks in order, the next one marked; drag
   }
 });
 
+test('board lanes: an expanded lane collapses on an outside click; the counter opens the Lanes tab with every lane setting (VM-1014)', async ({
+  page,
+}, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  type L = {
+    version: number;
+    name: string;
+    owned_paths: string[];
+    model: string | null;
+    node: string | null;
+    ordered: boolean;
+    order_policy: string;
+    wait_for_merge: boolean;
+    tasks: { key: string }[];
+  };
+  const before = await api<L>(page, '/projects/sync-music/lanes/A');
+  await page.goto(`${base()}/projects/sync-music/board`);
+  await page.evaluate(() => localStorage.setItem('vm-lanes-panel', 'open'));
+  await page.reload();
+  await settle(page);
+  const panel = page.getByRole('region', { name: 'Lanes' });
+  await panel
+    .getByRole('list', { name: 'Open lanes' })
+    .getByRole('listitem')
+    .first()
+    .getByRole('button')
+    .first()
+    .click();
+  const details = panel.getByRole('article', { name: 'Lane A details' });
+  await expect(details).toBeVisible();
+  // A click inside the details keeps them; one outside the panel collapses them.
+  await details.getByRole('region', { name: 'Lane A task order' }).click({ position: { x: 5, y: 5 } });
+  await expect(details).toBeVisible();
+  // Outside: the page body (a pointer press on no control of the panel).
+  await page.locator('body').dispatchEvent('pointerdown');
+  await expect(details).toBeHidden();
+  await check(page, w, info, 'vm1014-lane-collapsed');
+
+  // The counter opens the Lanes tab.
+  await panel.getByRole('link', { name: /parallel lanes/ }).click();
+  await expect(page).toHaveURL(/\/projects\/sync-music\/lanes$/);
+  const tab = page.getByRole('region', { name: 'Lanes tab' });
+  await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
+  await expect(tab.getByRole('link', { name: 'Settings → Models' })).toBeVisible();
+  const a = tab.getByRole('article', { name: 'Lane A settings' });
+  await expect(a).toBeVisible();
+  await settle(page);
+  await check(page, w, info, 'vm1014-lanes-tab');
+  const now = async () => api<L>(page, '/projects/sync-music/lanes/A');
+  try {
+    // Name, owned paths, preferred model and node, saved together.
+    await a.getByRole('textbox', { name: 'Lane A name' }).fill(`${before.name} renamed`);
+    await a
+      .getByRole('textbox', { name: 'Lane A owned paths' })
+      .fill([...before.owned_paths, 'docs/lane-a.md'].join('\n'));
+    await a.getByRole('combobox', { name: 'Lane A preferred node' }).fill('');
+    await a.getByRole('textbox', { name: 'Lane A preferred model' }).fill('claude-haiku-5-5');
+    await a.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect
+      .poll(async () => {
+        const l = await now();
+        return [l.name, l.owned_paths.at(-1), l.model];
+      })
+      .toEqual([`${before.name} renamed`, 'docs/lane-a.md', 'claude-haiku-5-5']);
+    await expect(a.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+    // Order settings: policy and wait-for-merge, then unordered and ordered again.
+    const order = a.getByRole('region', { name: 'Lane A task order' });
+    const policy = before.order_policy === 'stop' ? 'skip' : 'stop';
+    await order.getByRole('combobox', { name: 'When the first task is held' }).selectOption(policy);
+    await expect.poll(async () => (await now()).order_policy).toBe(policy);
+    await order.getByRole('checkbox', { name: 'wait for merge' }).setChecked(!before.wait_for_merge);
+    await expect.poll(async () => (await now()).wait_for_merge).toBe(!before.wait_for_merge);
+    await order.getByRole('button', { name: 'Unordered' }).click();
+    await expect.poll(async () => (await now()).ordered).toBe(false);
+    await order.getByRole('button', { name: 'Run in this order' }).click();
+    await expect.poll(async () => (await now()).ordered).toBe(true);
+    // Close lane… asks first; Cancel keeps it open.
+    await a.getByRole('button', { name: 'Close lane…' }).click();
+    const dialog = page.getByRole('dialog', { name: /Close lane A/ });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(a).toBeVisible();
+  } finally {
+    // The seeded lane back for the other tests of this worker's master.
+    const l = await now();
+    const res = await page.request.patch(`${base()}/api/v1/projects/sync-music/lanes/A`, {
+      data: {
+        name: before.name,
+        owned_paths: before.owned_paths,
+        model: before.model,
+        node: before.node,
+        ordered: before.ordered,
+        order_policy: before.order_policy,
+        wait_for_merge: before.wait_for_merge,
+        tasks: before.tasks.map((t) => t.key),
+      },
+      headers: { 'if-match': `"${l.version}"` },
+    });
+    expect(res.ok()).toBe(true);
+  }
+});
+
 test('inbox: the morning digest is one calm item with sections and links into the app; Read closes it (VM-200)', async ({
   page,
 }, info) => {
