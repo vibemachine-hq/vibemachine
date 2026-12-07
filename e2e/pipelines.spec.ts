@@ -96,7 +96,7 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
     const testDialog = page.getByRole('dialog');
     await testDialog.getByRole('button', { name: 'Test', exact: true }).click();
     const plan = testDialog.getByRole('list', { name: 'Planned steps' });
-    await expect(plan.getByRole('listitem')).toHaveCount(2);
+    await expect(plan.locator(':scope > li')).toHaveCount(2);
     await expect(plan).toContainText('/api/v1/health');
     await shot(page, info, `pipelines-test-${theme}`);
     await page.keyboard.press('Escape');
@@ -110,7 +110,7 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
     const runSteps = page.getByRole('region', { name: 'Steps' });
     await expect(runSteps.getByRole('listitem', { name: 'Step check: succeeded' })).toBeVisible({ timeout: 30_000 });
     await runSteps.getByRole('button', { name: 'Show log of ping' }).click();
-    await expect(page.getByLabel('Log of ping')).toContainText('HTTP 200');
+    await expect(page.getByLabel('Log of ping', { exact: true })).toContainText('HTTP 200');
     await shot(page, info, `pipelines-run-${theme}`);
 
     // Rerun from the second step: a new run whose first step is skipped with copied outputs.
