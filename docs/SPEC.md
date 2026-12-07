@@ -6348,7 +6348,8 @@ rollback_steps:
   - {name: restore, target: {ssh: {host: 192.0.2.10, user: deploy, key_secret: WEB_DEPLOY_KEY}}, run: "./rollback.sh"}
 ```
 **Step** `{name (unique in the pipeline), target, run (command) | request (HTTP) | instruction (agent), env {k: v},
-timeout_minutes (15), retries (0) + retry_delay_seconds (30), on_failure stop | continue | rollback (stop)}`.
+timeout_minutes (15), retries (0) + retry_delay_seconds (30), on_failure stop | continue | rollback (stop),
+resume_after_restart (false; VM-1025: a step safe to repeat, see §17.45.5)}`.
 **Values reach steps as environment variables, never as text pasted into a command**: `vars`, the pipeline's
 `secrets`, the trigger (`VIBEM_TRIGGER_TYPE`, `VIBEM_TRIGGER_REF`, `VIBEM_TRIGGER_SHA`, `VIBEM_TRIGGER_JSON` — event
 text is agent-written, so it is never interpolated into shell text), the run (`VIBEM_PIPELINE`, `VIBEM_PIPELINE_RUN`)
@@ -6524,6 +6525,11 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Results**: events `pipeline.started|succeeded|failed|cancelled` (notifications route them); a failed run keeps one
   open, non-blocking inbox item per pipeline (updated by later failures, resolved by the next success).
 
+- **Resume after a restart** (VM-1025): a run that a master shutdown or crash interrupts in a step marked
+  `resume_after_restart` (a wait or a check, safe to repeat), with every earlier main step succeeded or skipped and no
+  rollback started, goes back to `queued` at that step (event `pipeline.resumed`) and continues on the restarted
+  master with the earlier results and outputs; any other step still fails the run.
+
 *Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
 `JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel
 and retry to it); `pipelines.max_parallel` is read on every tick. A pipeline holds one job at a time: the next queued
@@ -6572,6 +6578,22 @@ takes its default. Test and Run use the saved version (disabled while there are 
 name from the vault (never a value); node and docker-target pickers come from the nodes, portainer/kubernetes from
 the integrations. Active runs refresh every 2 s (no per-step event); Rerun from here shows on the main steps of an
 ended run whose earlier steps succeeded or were skipped, as the master allows.
+
+#### 17.45.9 Updating VibeMachine itself (VM-1025)
+The self-update pipeline replaces the manual redeploy: `docs/pipelines/self-update.yaml` (global, approval on, manual
+trigger with `--var TAG=<tag>`) runs `scripts/self-update.sh` on the master's host through `ssh` steps (a node never
+deploys its own instance, §17.12): `backup` (`POST /backup` with an owner token from the vault, waits for the job),
+`update` (records the running tag as output `previous`, starts the update detached so the master's restart does not
+end it), `wait` (`resume_after_restart`: the update's result; the script itself rolls back an unhealthy start by
+restoring the backup with `vibem-master restore --force` and starting the previous tag), `health` and `web` (http
+checks, resumable, `on_failure: rollback`) and the rollback step `restore` (the same restore and previous tag,
+detached). The update is `docker compose up -d` of the master service with `VIBEM_TAG=<tag>` (the compose project,
+directory and files from the container's labels), after an optional pull of a registry image per tag; healthy means
+the image's own health check (`images/vibemachine/healthcheck.sh`). Installation-specific builds replace the update
+and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). Nodes keep their own update path
+(§17.12, the node page's Update node). Runbook: `docs/OPERATIONS.md` "Upgrade through a pipeline". Scenario:
+`packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
+update, unhealthy image, failed smoke check).
 
 #### 17.45.8 Removal of environments and deploy (VM-991, done)
 Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):

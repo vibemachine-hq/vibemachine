@@ -3975,3 +3975,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   The draft is visible on the Pipelines page as disabled meanwhile. A dry-run endpoint for unsaved YAML was not added:
   the saved draft also gives the owner the editor's view and history. The skill is a `skills.controller` default and a
   global controller skill (kept when the owner's own list drops it, like `file-bug`).
+- **2026-12-07 — VibeMachine updates itself through a pipeline that survives its own restart (task VM-1025).** The
+  master that runs the pipeline is the one being replaced, and a run interrupted by a restart failed (a deploy step
+  must never run twice unasked). Steps now take `resume_after_restart`: only a step that is safe to repeat (a wait,
+  a check) puts the run back in the queue when a shutdown or crash interrupts it. The update itself runs detached on
+  the host (`scripts/self-update.sh start`), so the SSH session ending with the master does not stop it; the resumable
+  `wait` step reads its result. A rollback restores the backup taken first, not only the previous image, because an
+  older version cannot read a database a newer one migrated. The template is global and has approval on (an update
+  of the platform is the owner's call); it is a file to edit (`docs/pipelines/self-update.yaml`), not a built-in
+  pipeline, because hosts, users and image sources are installation-specific.
