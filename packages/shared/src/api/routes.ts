@@ -2,7 +2,7 @@ import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
-import { DbStats, DbStatsQuery } from '../schemas/db-stats.js';
+import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
 import {
   INTEGRATION_SOURCES,
   Integration,
@@ -3905,6 +3905,16 @@ export const routes = defineRoutes({
     scopes: [O, CG, C],
     query: DbStatsQuery,
     response: DbStats,
+  },
+  resetDbQueries: {
+    method: 'POST',
+    path: '/system/db/queries/reset',
+    summary:
+      'Forget the per-statement query timing of `GET /system/db` (task VM-1136): the slow statement list starts again ' +
+      'from now; the per-minute history stays. Owner only',
+    tags: ['system'],
+    scopes: [O],
+    response: DbQueriesReset,
   },
   getGitProxyStats: {
     method: 'GET',

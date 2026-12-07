@@ -50,6 +50,42 @@ export const DbUnboundedTable = named(
 );
 export type DbUnboundedTable = z.infer<typeof DbUnboundedTable>;
 
+/**
+ * Query timing of a bucket (task VM-1136): write transactions (an outermost transaction, or a writing statement outside
+ * one — SQLite holds the write lock for all of it, so `write_max_ms` is the longest writer lock hold), reads, and the
+ * statements that failed with SQLITE_BUSY/SQLITE_LOCKED after SQLite's busy wait. null = not timed.
+ */
+const DbTimingFields = z.object({
+  write_count: z.number().int().nullable(),
+  write_p50_ms: z.number().nullable(),
+  write_p95_ms: z.number().nullable(),
+  write_max_ms: z.number().nullable(),
+  read_count: z.number().int().nullable(),
+  read_p95_ms: z.number().nullable(),
+  lock_failures: z.number().int().nullable(),
+});
+
+export const DbTiming = named('DbTiming', DbTimingFields);
+export type DbTiming = z.infer<typeof DbTiming>;
+
+/** One normalized statement (literals → `?`) since the start or the last reset. */
+export const DbQueryStats = named(
+  'DbQueryStats',
+  z.object({
+    sql: z.string(),
+    kind: z.enum(['read', 'write']),
+    count: z.number().int(),
+    total_ms: z.number(),
+    mean_ms: z.number(),
+    p95_ms: z.number().nullable(),
+    max_ms: z.number(),
+  }),
+);
+export type DbQueryStats = z.infer<typeof DbQueryStats>;
+
+export const DbQueriesReset = named('DbQueriesReset', z.object({ since: Timestamp }));
+export type DbQueriesReset = z.infer<typeof DbQueriesReset>;
+
 /** One bucket: the last values sampled in it (`wal_max_bytes` the highest WAL seen). */
 export const DbStatsSample = named(
   'DbStatsSample',
@@ -61,6 +97,7 @@ export const DbStatsSample = named(
     wal_max_bytes: z.number().int(),
     page_count: z.number().int(),
     freelist_pages: z.number().int(),
+    ...DbTimingFields.shape,
   }),
 );
 export type DbStatsSample = z.infer<typeof DbStatsSample>;
@@ -92,6 +129,10 @@ export const DbStats = named(
     file_bytes_per_day: z.number().nullable(),
     /** What collecting costs on the master's event loop, ms: the last minute sample and the last table measurement. */
     cost_ms: z.object({ sample: z.number().nullable(), tables: z.number().nullable() }),
+    /** The last full minute of query timing; null when timing is off or no minute has passed yet. */
+    timing: DbTiming.nullable(),
+    /** The 10 statements with the most total time since `since` (start or reset); null when timing is off. */
+    queries: z.object({ since: Timestamp, statements: z.number().int(), top: z.array(DbQueryStats) }).nullable(),
     history: z.object({
       range: z.enum(DB_STATS_RANGES),
       by: z.enum(NODE_HISTORY_RESOLUTIONS),

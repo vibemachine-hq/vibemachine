@@ -17,14 +17,17 @@ import {
   NODE_HISTORY_STEP_MS,
   type Config,
   type DbStats,
+  type DbQueryStats,
   type DbStatsRange,
   type DbTableStats,
+  type DbTiming,
   type DbUnboundedTable,
   type NodeHistoryResolution,
 } from '@vibem/shared';
 import type Database from 'better-sqlite3';
 import type { DbSampleInput, DbSampleRepository } from '../db/repositories/db-samples.js';
 import { bucketStart } from '../nodes/resource-history.js';
+import { mergeWindow, newWindow, type QueryTiming, type QueryStat, type TimingWindow } from '../db/timing.js';
 
 export const DB_STATS_SAMPLE_MS = 60_000;
 /** Table sizes are measured this often (a full page walk with dbstat). */
@@ -111,6 +114,8 @@ export interface DbStatsOptions {
   now?: () => number;
   everyMs?: number;
   tablesEveryMs?: number;
+  /** Query timing of the connection (task VM-1136); absent = timing off. */
+  timing?: QueryTiming | undefined;
   /** Test hook: pretend SQLite has no dbstat. */
   noDbstat?: boolean;
   onError?: (err: unknown) => void;
@@ -124,6 +129,33 @@ const fileSize = (path: string) => {
     return 0;
   }
 };
+
+/** The bucket values of a timing window. */
+export function timingOf(w: TimingWindow): DbTiming {
+  return {
+    write_count: w.write.count,
+    write_p50_ms: w.write.quantile(0.5),
+    write_p95_ms: w.write.quantile(0.95),
+    write_max_ms: w.write.count ? Math.round(w.write.max * 1000) / 1000 : null,
+    read_count: w.read.count,
+    read_p95_ms: w.read.quantile(0.95),
+    lock_failures: w.lock_failures,
+  };
+}
+
+const ms3 = (ms: number) => Math.round(ms * 1000) / 1000;
+
+export function queryStatsOf(q: QueryStat): DbQueryStats {
+  return {
+    sql: q.sql,
+    kind: q.kind,
+    count: q.hist.count,
+    total_ms: ms3(q.hist.total),
+    mean_ms: q.hist.count ? ms3(q.hist.total / q.hist.count) : 0,
+    p95_ms: q.hist.quantile(0.95),
+    max_ms: ms3(q.hist.max),
+  };
+}
 
 /** Growth per day between two points; null under {@link GROWTH_MIN_SPAN_MS}. */
 function perDay(from: { at: number; v: number } | undefined, to: { at: number; v: number } | undefined) {
@@ -139,6 +171,9 @@ export class DbStatsService {
   private costSample: number | null = null;
   private costTables: number | null = null;
   private dbstat: boolean | undefined;
+  /** Timing of the bucket being filled, per resolution (a 15m bucket merges its minutes). */
+  private readonly buckets = new Map<NodeHistoryResolution, { at: string; window: TimingWindow }>();
+  private lastMinute: DbTiming | null = null;
 
   constructor(private readonly opts: DbStatsOptions) {
     this.now = opts.now ?? Date.now;
@@ -233,7 +268,22 @@ export class DbStatsService {
         this.costTables = Math.round((performance.now() - t1) * 100) / 100;
         input.tables = this.lastTables.tables;
       }
-      for (const by of NODE_HISTORY_RESOLUTIONS) this.opts.repo.add(by, bucketStart(ms, by), input);
+      const minute = this.opts.timing?.takeWindow();
+      if (minute) this.lastMinute = timingOf(minute);
+      for (const by of NODE_HISTORY_RESOLUTIONS) {
+        const at = bucketStart(ms, by);
+        let timing: DbTiming | undefined;
+        if (minute) {
+          let b = this.buckets.get(by);
+          if (b?.at !== at) {
+            b = { at, window: newWindow() };
+            this.buckets.set(by, b);
+          }
+          mergeWindow(b.window, minute);
+          timing = timingOf(b.window);
+        }
+        this.opts.repo.add(by, at, { ...input, timing });
+      }
     } catch (err) {
       this.opts.onError?.(err);
     }
@@ -298,6 +348,8 @@ export class DbStatsService {
         v: f.file_bytes,
       }),
       cost_ms: { sample: this.costSample, tables: this.costTables },
+      timing: this.opts.timing ? this.lastMinute : null,
+      queries: this.queries(),
       history: {
         range,
         by,
@@ -306,6 +358,17 @@ export class DbStatsService {
         samples,
       },
     };
+  }
+
+  /** The 10 statements with the most total time since the start or the last reset; null when timing is off. */
+  queries(): DbStats['queries'] {
+    const t = this.opts.timing?.top(10);
+    return t ? { since: t.since, statements: t.statements, top: t.top.map(queryStatsOf) } : null;
+  }
+
+  /** Forgets the per-statement numbers; null when timing is off. */
+  resetQueries(): string | null {
+    return this.opts.timing?.reset() ?? null;
   }
 
   /** Removes buckets past their resolution's retention; returns how many per resolution. */

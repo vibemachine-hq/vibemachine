@@ -1257,6 +1257,7 @@ export async function buildApp({
             return undefined;
           }
         },
+        timing: db.timing,
         now,
         onError: (err) => app.log.warn({ err }, 'database statistics sample failed'),
       })
@@ -4639,8 +4640,14 @@ export async function buildApp({
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
-        if (dbStats)
+        if (dbStats) {
           registerRoute(api, routes.getDbStats, { repos: db.repos }, ({ query }) => dbStats.get(query.range));
+          registerRoute(api, routes.resetDbQueries, { repos: db.repos }, () => {
+            const since = dbStats.resetQueries();
+            if (!since) throw HttpError.conflict('database query timing is off (VIBEM_DB_TIMING=0)');
+            return { since };
+          });
+        }
       }
       if (provision && db) {
         registerProvisionApi(api, { repos: db.repos }, provision, bus, () => inboxService);

@@ -57,6 +57,8 @@ export async function startMaster(
   try {
     db = createMasterDatabase({
       path: env.dbPath,
+      // Query timing (task VM-1136): on unless VIBEM_DB_TIMING=0.
+      timing: processEnv.VIBEM_DB_TIMING !== '0',
       backupDir: join(env.dataDir, 'backups'),
       onBackup: (file, info) => logger.info({ file, ...info }, 'database backed up before migrations'),
       onMigrated: ({ applied, outOfOrder }) => {

@@ -31,6 +31,7 @@ import {
 } from './repositories/nodes.js';
 import { masterSampleRepository } from './repositories/master-samples.js';
 import { dbSampleRepository } from './repositories/db-samples.js';
+import { QueryTiming } from './timing.js';
 import { masterUpdateRepository } from './repositories/master-updates.js';
 import { runbookRepository } from './repositories/runbooks.js';
 import { projectRepository } from './repositories/projects.js';
@@ -176,18 +177,25 @@ export interface MasterDatabase extends DatabaseHandle {
   transaction: <T>(fn: () => T) => T;
   /** The clock the repositories stamp rows with (ms; a fake one in tests), for code comparing stored times. */
   clock?: () => number;
+  /** Query timing of the connection (task VM-1136); absent when turned off (`VIBEM_DB_TIMING=0`). */
+  timing?: QueryTiming;
 }
 
 export interface CreateMasterDatabaseOptions extends OpenDatabaseOptions {
   /** Clock in ms (tests). */
   clock?: () => number;
   newId?: IdGenerator;
+  /** Time every statement and transaction (task VM-1136; default true). */
+  timing?: boolean;
 }
 
 /** Opens the database, applies migrations and builds the repositories. */
 export function createMasterDatabase(opts: CreateMasterDatabaseOptions): MasterDatabase {
   const handle = openDatabase(opts);
   const clock = opts.clock ?? Date.now;
+  // Before the repositories prepare their statements: those prepared earlier (migrations) are not timed.
+  const timing = opts.timing === false ? undefined : new QueryTiming(clock);
+  timing?.instrument(handle.sqlite);
   const ctx: RepoContext = {
     db: handle.db,
     newId: opts.newId ?? createIdGenerator(clock),
@@ -199,5 +207,6 @@ export function createMasterDatabase(opts: CreateMasterDatabaseOptions): MasterD
     repos: createRepositories(ctx),
     transaction: (fn) => handle.sqlite.transaction(fn)(),
     clock,
+    ...(timing ? { timing } : {}),
   };
 }

@@ -1241,6 +1241,14 @@ export const dbSamples = sqliteTable(
     page_count: integer('page_count').notNull().default(0),
     freelist_pages: integer('freelist_pages').notNull().default(0),
     tables: text('tables'),
+    // Query timing of the bucket (task VM-1136); null = not timed (VIBEM_DB_TIMING=0, or before it existed).
+    write_count: integer('write_count'),
+    write_p50: real('write_p50'),
+    write_p95: real('write_p95'),
+    write_max: real('write_max'),
+    read_count: integer('read_count'),
+    read_p95: real('read_p95'),
+    lock_failures: integer('lock_failures'),
   },
   (t) => [primaryKey({ columns: [t.by, t.at] })],
 );

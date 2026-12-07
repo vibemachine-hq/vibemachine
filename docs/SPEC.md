@@ -3456,6 +3456,17 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `idempotency_keys` (until expiry). `GET /system/db?range=24h|7d|30d` and `vibem admin db stats [--range] [--json]`;
   capability `system.db_stats` (both controllers by default; the owner always), unlike the `/admin/db/*` repairs. The
   report carries the cost of the last sample and table measurement (`cost_ms`).
+  Query timing (task VM-1136): the master's connection is wrapped when it opens (`VIBEM_DB_TIMING=0` turns it off):
+  every statement's `run`/`get`/`all`/`iterate` and every outermost transaction is timed into fixed log-scale
+  histograms (about 0.2 µs per statement on amd64, no allocation per call). A write transaction is an outermost
+  `transaction()` or a writing statement outside one (`readonly` false, so `INSERT … RETURNING` is a write); SQLite holds
+  the write lock for all of it, so its max is the longest writer lock hold. Per bucket: write count, p50/p95/max,
+  read count and p95, lock failures (statements that still failed with SQLITE_BUSY/SQLITE_LOCKED after SQLite's own
+  5 s busy wait, which is not visible apart from the time it adds; there is no retry layer of our own). A 15-minute
+  bucket merges its minutes (a restart starts a bucket's timing afresh). Per normalized statement (string, hex and
+  number literals → `?`, `IN (?, ?)` → `(?…)`, at most 1000 statements, the rest as `(other statements)`): count,
+  total, mean, p95 and max since the start or `POST /system/db/queries/reset` (owner; `vibem admin db reset-queries`);
+  the stats show the 10 with the most total time.
 - **Transcript retention** (task VM-7): every finished transcript is gzip-compressed when its run ends (§3.3). The
   `gc` job (daily, an hour after the start, and `POST /system/gc`) keeps per project and mode the transcripts of the
   newest `transcripts.keep_per_mode` finished runs (default 100; null = keep all), of every live run (queued,

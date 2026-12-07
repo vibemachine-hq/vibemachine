@@ -2,7 +2,7 @@
  * Database statistics history (task VM-1135): one row per resolution and bucket; each minute sample overwrites the
  * bucket's values (sizes are levels, not rates), the WAL keeps its highest, table sizes stay once measured in it.
  */
-import type { NodeHistoryResolution } from '@vibem/shared';
+import type { DbTiming, NodeHistoryResolution } from '@vibem/shared';
 import { and, asc, eq, gte, isNotNull, lt, sql } from 'drizzle-orm';
 import { dbSamples } from '../schema.js';
 import type { RepoContext } from './context.js';
@@ -14,9 +14,11 @@ export interface DbSampleInput {
   freelist_pages: number;
   /** Table sizes when measured with this sample: name → [rows, bytes or null]. */
   tables?: Record<string, [number, number | null]> | undefined;
+  /** Query timing of the whole bucket so far (task VM-1136): replaces the stored one. */
+  timing?: DbTiming | undefined;
 }
 
-export interface DbSampleRow {
+export interface DbSampleRow extends DbTiming {
   at: string;
   samples: number;
   file_bytes: number;
@@ -32,6 +34,16 @@ export function dbSampleRepository({ db }: RepoContext) {
     /** Folds one sample into the bucket starting at `at` (ISO) of resolution `by`. */
     add(by: NodeHistoryResolution, at: string, input: DbSampleInput): void {
       const tables = input.tables ? JSON.stringify(input.tables) : null;
+      const tm = input.timing;
+      const timing = {
+        write_count: tm?.write_count ?? null,
+        write_p50: tm?.write_p50_ms ?? null,
+        write_p95: tm?.write_p95_ms ?? null,
+        write_max: tm?.write_max_ms ?? null,
+        read_count: tm?.read_count ?? null,
+        read_p95: tm?.read_p95_ms ?? null,
+        lock_failures: tm?.lock_failures ?? null,
+      };
       db.insert(t)
         .values({
           by,
@@ -43,6 +55,7 @@ export function dbSampleRepository({ db }: RepoContext) {
           page_count: input.page_count,
           freelist_pages: input.freelist_pages,
           tables,
+          ...timing,
         })
         .onConflictDoUpdate({
           target: [t.by, t.at],
@@ -54,6 +67,7 @@ export function dbSampleRepository({ db }: RepoContext) {
             page_count: sql`excluded.page_count`,
             freelist_pages: sql`excluded.freelist_pages`,
             tables: sql`coalesce(excluded.tables, ${t.tables})`,
+            ...(tm ? timing : {}),
           },
         })
         .run();
@@ -75,6 +89,13 @@ export function dbSampleRepository({ db }: RepoContext) {
           wal_max_bytes: r.wal_max,
           page_count: r.page_count,
           freelist_pages: r.freelist_pages,
+          write_count: r.write_count,
+          write_p50_ms: r.write_p50,
+          write_p95_ms: r.write_p95,
+          write_max_ms: r.write_max,
+          read_count: r.read_count,
+          read_p95_ms: r.read_p95,
+          lock_failures: r.lock_failures,
         }));
     },
 

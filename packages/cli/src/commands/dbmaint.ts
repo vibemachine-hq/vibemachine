@@ -47,6 +47,31 @@ function tableLine(t: DbTableStats, extra?: string): string {
   );
 }
 
+const ms = (v: number | null) => (v === null ? '-' : `${v} ms`);
+
+/** Query timing (task VM-1136): the last minute and the statements with the most total time. */
+function timingLines(s: DbStats): string[] {
+  if (!s.queries) return ['query timing: off (VIBEM_DB_TIMING=0)'];
+  const t = s.timing;
+  return [
+    t
+      ? `last minute: ${t.write_count ?? 0} write tx p50 ${ms(t.write_p50_ms)} p95 ${ms(t.write_p95_ms)} max ${ms(t.write_max_ms)}; ` +
+        `${t.read_count ?? 0} reads p95 ${ms(t.read_p95_ms)}; lock failures ${t.lock_failures ?? 0}`
+      : 'last minute: no full minute sampled yet',
+    `slowest statements by total time since ${s.queries.since} (${s.queries.statements} distinct):`,
+    ...s.queries.top.map((q) =>
+      line(
+        `  ${q.kind}`,
+        `${q.count}×`,
+        `total ${ms(q.total_ms)}`,
+        `p95 ${ms(q.p95_ms)}`,
+        `max ${ms(q.max_ms)}`,
+        clean(q.sql),
+      ),
+    ),
+  ];
+}
+
 /** The `admin db stats` text: file, WAL, pages, growth, the biggest and the unbounded tables, the cost. */
 export function dbStatsLines(s: DbStats): string[] {
   const free = s.freelist_pages * s.page_size;
@@ -62,11 +87,20 @@ export function dbStatsLines(s: DbStats): string[] {
     ...s.unbounded.map((u) =>
       tableLine(u, `${u.label}; ${u.bounded ? '' : 'unbounded: '}${u.retention}${u.setting ? ` [${u.setting}]` : ''}`),
     ),
+    ...timingLines(s),
     `cost: sample ${s.cost_ms.sample ?? '-'} ms, tables ${s.cost_ms.tables ?? '-'} ms; ${s.history.samples.length} sample(s) of ${s.history.by}`,
   ];
 }
 
 export const dbMaintenanceCommands: Command[] = [
+  {
+    path: ['admin', 'db', 'reset-queries'],
+    summary: 'start the slow statement list of `admin db stats` again from now (owner)',
+    async run(ctx) {
+      const r = await ctx.call('resetDbQueries', {});
+      ctx.print(r, () => [`query timing reset at ${r.since}`]);
+    },
+  },
   {
     path: ['admin', 'db', 'stats'],
     summary: 'database size, WAL, pages, biggest tables, growth per day and unbounded tables (no SQL; controllers too)',

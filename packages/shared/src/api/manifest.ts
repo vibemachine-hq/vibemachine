@@ -330,6 +330,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getMasterStorage: { operationId: 'getMasterStorage', method: 'GET', path: '/system/storage', body: false },
   getMasterUpdates: { operationId: 'getMasterUpdates', method: 'GET', path: '/system/updates', body: false },
   getDbStats: { operationId: 'getDbStats', method: 'GET', path: '/system/db', body: false },
+  resetDbQueries: { operationId: 'resetDbQueries', method: 'POST', path: '/system/db/queries/reset', body: false },
   getGitProxyStats: { operationId: 'getGitProxyStats', method: 'GET', path: '/system/git-proxy', body: false },
   getMasterHistory: { operationId: 'getMasterHistory', method: 'GET', path: '/system/history', body: false },
   runBackup: { operationId: 'runBackup', method: 'POST', path: '/backup', body: true },
