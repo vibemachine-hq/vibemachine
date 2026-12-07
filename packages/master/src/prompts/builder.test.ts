@@ -55,6 +55,16 @@ describe('renderHarness (task 142)', () => {
     expect(render('merge', D)).not.toContain('wait-owner');
   });
 
+  it('dev and test runs read an item’s or task’s state before asking the owner about it (task VM-1074)', () => {
+    for (const mode of ['dev', 'test'] as const) {
+      const text = render(mode, D).replace(/\s+/g, ' ');
+      expect(text).toContain(
+        'Before asking about an item or task, read its state now (`vibem inbox show <id>`, `vibem task show <KEY>`): ' +
+          'never ask for an answer that exists.',
+      );
+    }
+  });
+
   it('every option value renders its own block text', () => {
     const variants: [SeededMode, Partial<Builder[SeededMode]>, RegExp][] = [
       [

@@ -785,6 +785,13 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   The mark goes away with the reason (a task reopened). `inbox.stale: auto` (default) resolves them with a note
   `inbox.stale_resolve_minutes` (default 60) after the mark, `mark` keeps them; the inbox header shows "N stale ·
   Clear" (`POST /inbox/stale/clear`), cards are dashed with the reason. System items never go stale.
+- **Items naming items** (task VM-1074): an item whose title or context names other inbox items by id (a full id, or
+  a prefix of at least 10 characters cut with `…` that names one item of the project) carries `refs[]` on every read
+  — each named item's status and answer as they are now; the card shows them as chips ("answered b (One shared secret)
+  · owner", "still open"), `vibem inbox show` as lines. A run or controller creating an item or an owner check
+  (`wait-owner`) that asks the owner to answer an item that is no longer open gets 409 `already_answered` with that
+  answer. Owner checks list the acceptance criteria of the task's cancelled subtasks under "Dropped with cancelled
+  subtasks" with the cancel reason, so they never read as pending on the owner.
 - **Bulk actions** (task VM-933): *Select* (or `x` on a focused card) turns on selection mode: checkboxes on cards,
   task groups and project heads (a head selects its visible cards), and a **Select ▾** menu (all visible, all FYI,
   with a recommended option, stale, one type). The bar names the selection per type and offers *Accept recommended ·
@@ -5973,14 +5980,17 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   pair); setting `project` (the images' namespace; `namespace` is accepted, as an external setting on a host named
   `harbor…` migrates with it); a read-only robot for joining machines = setting `pull_robot` + `auth.extra.pull_secret`.
   Test checks the server (`/api/v2.0/systeminfo`: `harbor_version`), the project (a missing project or no access is
-  the Test error; it is not created) and reads the login's rights from Harbor's permission API
-  (`/users/current/permissions?scope=/project/<id>&relative=true`: `repository` `pull`, `push`, `delete`, `list` →
-  `registry.pull|push|delete|catalog`, a missing one named `repository:<action>`); a Harbor that refuses that call
+  the Test error; it is not created; a robot without `project` `read` — as Harbor's UI creates them — is refused
+  `/projects/<name>` and found by the exact name match of `/projects?name=`, VM-1181) and reads the login's rights
+  from Harbor's permission API (`/users/current/permissions?scope=/project/<id>&relative=true`: `repository:pull` →
+  `registry.pull`, `repository:push` → `registry.push`, `artifact:delete` → `registry.delete`, `repository:list` (or
+  `pull`) + `artifact:list` + `artifact:read` → `registry.catalog` — the Harbor API's artifact calls check the
+  `artifact` resource, VM-1181 —, a missing one named `<resource>:<action>`); a Harbor that refuses that call
   falls back to listing the project (push assumed, delete unknown). A tag retention policy on the project
   (`metadata.retention_id`) is named on `registry.delete`: Harbor deletes images by it too. The registry facet's
   catalog and the cleanup use the Harbor API, not `/v2/_catalog` (robots cannot list it): repositories of the
   project, artifacts with tags (`extra_attrs.created`; Harbor's artifact size counts the manifest too), delete by
-  digest (403 = `unsupported`, naming the delete permission). Contract suites against a fake Harbor over the real
+  digest (403 = `unsupported`, naming the artifact delete permission). Contract suites against a fake Harbor over the real
   built-in registry (`packages/master/test/fake-harbor.ts`) in the gate and live against a real Harbor when
   `VIBEM_IT_HARBOR_*` is set (wiring Harbor into the test kit: VM-1177).
 - **GHCR and Docker Hub (task VM-836)**: `ghcr` (github.com only; auth a **classic** GitHub token — fine-grained

@@ -139,7 +139,8 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   const toast = page.getByTestId('undo-toast');
   await expect(toast).toContainText('Answered C · Ask me at deploy time');
   await expect(toast).toContainText(`${task.key} · Undo within 5 s`);
-  await shot(page, info, 'vm930-inbox-answered', false);
+  // Undo at once: two screenshots here could outlast the 5 s window under load, the answer would go out and the Undo
+  // button vanish (VM-1073). The answered state is photographed in the Approve step below, where sending is expected.
   await toast.getByRole('button', { name: 'Undo' }).click();
   await expect(row).toHaveCount(0);
   await expect(toast).toHaveCount(0);
@@ -148,6 +149,8 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   // Approve with one click: sent after the window (this also proves the undone answer never went out).
   await card('Merge the checkout branch').getByRole('button', { name: 'Approve' }).click();
   await expect(page.getByTestId('answered-row').filter({ hasText: 'Approve' })).toBeVisible();
+  await expect(toast).toContainText('Approve');
+  await shot(page, info, 'vm930-inbox-answered', false);
   await expect.poll(async () => (await get(page, approval.id)).answer?.option, { timeout: 20_000 }).toBe('approve');
   expect(sent.get(q.id) ?? 0, 'the undone answer reached the master').toBe(0);
   expect((await get(page, q.id)).status).toBe('open');

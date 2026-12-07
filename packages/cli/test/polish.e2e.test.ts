@@ -124,6 +124,30 @@ describe('CLI polish (task 303)', () => {
     expect(res.out, res.out.join('\n')).toContainEqual(expect.stringMatching(new RegExp(`^tasks: +${task.key}$`)));
   });
 
+  it('inbox show lists the items the text names with their live status (VM-1074)', async () => {
+    const project = m.db.repos.projects.resolve('shop')!;
+    const asked = m.db.repos.inbox.create({
+      project_id: project.id,
+      type: 'question',
+      title: 'Which region?',
+      options: [{ key: 'b', label: 'Frankfurt' }],
+    });
+    m.db.repos.inbox.update(asked.id, {
+      status: 'answered',
+      answer: { option: 'b', text: null, by: 'owner', at: '2026-12-06T20:24:00.000Z' },
+    });
+    const item = m.db.repos.inbox.create({
+      project_id: project.id,
+      type: 'question',
+      title: 'Which bucket?',
+      context: `The region was settled in ${asked.id}.`,
+    });
+    const res = await vibem(['inbox', 'show', item.id]);
+    const out = res.out.join('\n');
+    expect(out).toContain('names items (live):');
+    expect(out).toContain(`  ${asked.id}: answered  b (Frankfurt)  by owner  2026-12-06 20:24 — "Which region?"`);
+  });
+
   it('prompt ls lists the effective prompts: own and inherited global ones, with their scope', async () => {
     const put = await fetch(`${m.url}/api/v1/projects/shop/prompts/merge-rules`, {
       method: 'PUT',

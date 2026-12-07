@@ -98,7 +98,7 @@ describe('global controller standing rights (task VM-346)', () => {
     expect((await call('DELETE', '/tools/catalog/custom/cowsay', undefined, global)).status).toBe(200);
   });
 
-  it('automations: the global controller writes rules, never deploy rules or pasted secret values', async () => {
+  it('automations: the global controller writes rules, never pasted secret values', async () => {
     const rule = {
       project: 'shop',
       name: 'follow up',
@@ -110,9 +110,10 @@ describe('global controller standing rights (task VM-346)', () => {
     expect(db.repos.events.list({ type: 'automation.created' })[0]?.actor).toBe('controller:global');
     const id = created.body.id as string;
     expect((await call('PATCH', `/automations/${id}`, { enabled: false }, global)).status).toBe(200);
+    // Deploy actions are gone (VM-991: pipelines deploy): the kind is invalid for every caller.
     const deploy = { ...rule, name: 'redeploy', then: { kind: 'deploy', environment: 'dev' } };
-    expect((await call('POST', '/automations', deploy, global)).status).toBe(403);
-    expect((await call('PATCH', `/automations/${id}`, { then: deploy.then }, global)).status).toBe(403);
+    expect((await call('POST', '/automations', deploy, global)).status).toBe(400);
+    expect((await call('PATCH', `/automations/${id}`, { then: deploy.then }, global)).status).toBe(400);
     const hook = { kind: 'webhook', url: 'https://hooks.example.com/x', secret: { value: 'pasted' } };
     expect((await call('POST', '/automations', { ...rule, name: 'hook', then: hook }, global)).status).toBe(403);
     expect((await call('DELETE', `/automations/${id}?delete_secret=true`, undefined, global)).status).toBe(403);

@@ -135,6 +135,43 @@ describe('inbox screen (task 67)', () => {
     expect(html).toContain('Not tied to a project');
   });
 
+  it('a card naming other inbox items shows each one’s live status as a chip (VM-1074)', () => {
+    const html = render('/inbox', [
+      item({
+        context: 'AC1 waits on 01M96CYM1QX3V5B7N9P2R4T6W8.',
+        refs: [
+          {
+            id: '01M96CYM1QX3V5B7N9P2R4T6W8',
+            title: 'Which signing secret?',
+            type: 'question',
+            status: 'answered',
+            answer: 'b (One shared secret)',
+            answered_by: 'owner',
+            answered_at: '2026-12-06T20:24:00.000Z',
+          },
+          {
+            id: '01M96K1DCQ0000000000000000',
+            title: 'Which region?',
+            type: 'question',
+            status: 'open',
+            answer: null,
+            answered_by: null,
+            answered_at: null,
+          },
+        ],
+      }),
+    ]);
+    expect(html).toContain('data-testid="inbox-refs"');
+    expect(html).toMatch(
+      /data-inbox-ref="01M96CYM1QX3V5B7N9P2R4T6W8"[^>]*title="[^"]*answered b \(One shared secret\) by owner/,
+    );
+    expect(html).toContain('01M96CYM1Q…');
+    expect(html).toContain('answered b (One shared secret)');
+    expect(html).toContain('still open');
+    expect(html).toContain('border-color:var(--green)');
+    expect(html).toContain('border-color:var(--yellow)');
+  });
+
   it('header counters, the toolbar, type chips of both sets and the project filter are present (VM-929)', () => {
     const html = render('/inbox', [question, approval]);
     for (const s of [

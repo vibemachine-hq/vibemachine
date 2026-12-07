@@ -11,6 +11,9 @@
 ## Development
 - pnpm via corepack (`corepack enable --install-directory ~/.local/bin`), Node 22.
 - `pnpm build`, `pnpm test`, `pnpm lint`, `pnpm typecheck`, `pnpm license:check`; the full gate is `scripts/gate.sh`.
+  `pnpm typecheck` builds the packages (`tsc -b`) before it checks the tests: `tsconfig.tests.json` references the
+  packages, so a test's `../src/…` import reads the built declarations instead of re-checking every source (VM-1061:
+  2.1 GB heap instead of 3.2 GB). Run `tsc -p tsconfig.tests.json` alone only after `tsc -b`.
 - The gate also runs:
   - **secrets** — `node scripts/secret-scan.mjs --staged` scans every `fixtures/`, `__fixtures__/` and `recordings/`
     directory under `packages/` plus the files staged in git for secret-looking values (the `Redactor` token shapes:

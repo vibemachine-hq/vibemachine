@@ -3,8 +3,10 @@
  * (`systeminfo`, projects by name, the permission API, repositories, artifacts with tags and `extra_attrs.created`,
  * artifact delete) and the distribution API at `/v2/`, both over the master's **real built-in registry** (VM-292) in
  * process — so pushes, digests, sizes and deletes are real. Logins are Harbor-style accounts (users or robot
- * accounts `robot$…`) with repository permissions in the one project; a wrong login is 401 like Harbor's, an action
- * outside the permissions 403. Not a Harbor: the live suite runs against a real one (`VIBEM_IT_HARBOR_*`).
+ * accounts `robot$…`) with repository permissions in the one project plus `project`/`artifact` ones (VM-1181: like
+ * Harbor, `/projects/<name>` needs project read — `/projects?name=` lists it to anyone with a permission there — and
+ * the artifact calls check artifact read/list/delete); a wrong login is 401 like Harbor's, an action outside the
+ * permissions 403. Not a Harbor: the live suite runs against a real one (`VIBEM_IT_HARBOR_*`).
  */
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -18,10 +20,27 @@ import { MANIFEST_ACCEPT } from '../src/registry/tags.js';
 
 export type HarborAction = 'pull' | 'push' | 'delete' | 'list';
 
+/** Permissions on other resources of the project, `resource:action` as Harbor's permission API lists them. */
+export type HarborPermission = 'project:read' | 'artifact:read' | 'artifact:list' | 'artifact:delete';
+
 export interface FakeHarborAccount {
   secret: string;
+  /** Repository actions. */
   actions: readonly HarborAction[];
+  /**
+   * Default: project read, artifact read + list, and artifact delete with repository delete (what the kit's robots
+   * carry). `[]` = a robot as Harbor's UI creates it with repository permissions only.
+   */
+  permissions?: readonly HarborPermission[];
 }
+
+const permissionsOf = (acc: FakeHarborAccount): readonly HarborPermission[] =>
+  acc.permissions ?? [
+    'project:read',
+    'artifact:read',
+    'artifact:list',
+    ...(acc.actions.includes('delete') ? (['artifact:delete'] as const) : []),
+  ];
 
 export interface FakeHarbor {
   origin: string;
@@ -97,6 +116,12 @@ export async function startFakeHarbor(opts: {
     };
   };
 
+  const projectBody = () => ({
+    project_id: 3,
+    name: opts.project,
+    metadata: { public: 'false', ...(opts.retentionId ? { retention_id: String(opts.retentionId) } : {}) },
+  });
+
   const api = async (method: string, u: URL, init: RequestInit): Promise<Response> => {
     const path = u.pathname.slice('/api/v2.0'.length);
     const acc = who(init);
@@ -104,26 +129,27 @@ export async function startFakeHarbor(opts: {
     if (path === '/systeminfo') return json(200, { harbor_version: 'v2.11.1-6b7ecba1', auth_mode: 'db_auth' });
     if (acc === 'none') return unauthorized();
     const can = (a: HarborAction) => acc.actions.includes(a);
+    const may = (p: HarborPermission) => permissionsOf(acc).includes(p);
     const project = /^\/projects\/([^/]+)(\/.*)?$/.exec(path);
     if (path === '/users/current/permissions') {
       if (opts.noPermissionApi) return forbidden();
       if (u.searchParams.get('scope') !== '/project/3' || u.searchParams.get('relative') !== 'true')
         return json(200, []);
-      return json(
-        200,
-        acc.actions.map((action) => ({ resource: 'repository', action })),
-      );
+      return json(200, [
+        ...acc.actions.map((action) => ({ resource: 'repository', action })),
+        ...permissionsOf(acc).map((p) => ({ resource: p.split(':')[0], action: p.split(':')[1] })),
+      ]);
+    }
+    // The listing shows the project to any account with a permission in it (Harbor: a fuzzy name match).
+    if (path === '/projects' && method === 'GET') {
+      const q = u.searchParams.get('name') ?? '';
+      const visible = acc.actions.length + permissionsOf(acc).length > 0 && opts.project.includes(q);
+      return json(200, visible ? [projectBody()] : []);
     }
     if (!project) return json(404, { errors: [{ code: 'NOT_FOUND', message: 'not found' }] });
     if (decodeURIComponent(project[1]!) !== opts.project) return json(404, { errors: [{ code: 'NOT_FOUND' }] });
     const rest = project[2] ?? '';
-    if (!rest && method === 'GET') {
-      return json(200, {
-        project_id: 3,
-        name: opts.project,
-        metadata: { public: 'false', ...(opts.retentionId ? { retention_id: String(opts.retentionId) } : {}) },
-      });
-    }
+    if (!rest && method === 'GET') return may('project:read') ? json(200, projectBody()) : forbidden();
     if (rest === '/repositories' && method === 'GET') {
       if (!can('list') && !can('pull')) return forbidden();
       const cat = (await (await reg('_catalog?n=1000')).json()) as { repositories: string[] };
@@ -142,12 +168,12 @@ export async function startFakeHarbor(opts: {
     const name = `${opts.project}/${decodeURIComponent(decodeURIComponent(art[1]!))}`;
     const ref = art[2] ? decodeURIComponent(art[2]) : null;
     if (method === 'DELETE' && ref) {
-      if (!can('delete')) return forbidden();
+      if (!may('artifact:delete')) return forbidden();
       const res = await reg(`${name}/manifests/${ref}`, { method: 'DELETE' });
       return res.status === 202 ? json(200, {}) : json(404, { errors: [{ code: 'NOT_FOUND' }] });
     }
     if (method !== 'GET') return json(405, {});
-    if (!can('pull')) return forbidden();
+    if (!may(ref ? 'artifact:read' : 'artifact:list')) return forbidden();
     if (ref) {
       const a = await artifact(name, ref);
       return a ? json(200, a) : json(404, { errors: [{ code: 'NOT_FOUND' }] });

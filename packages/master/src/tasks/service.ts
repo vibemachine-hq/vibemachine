@@ -72,11 +72,18 @@ import {
 } from './design-variants.js';
 import type { EventBus } from '../events/bus.js';
 import { PermissionService } from '../auth/permissions.js';
+import { inboxRefLookup } from '../inbox/context.js';
+import { refuseAnsweredAsk } from '../inbox/refs.js';
 
 const ACTIVE_RUN = ['queued', 'starting', 'running', 'idle'] as const;
 
 type Repos = Pick<Repositories, 'projects' | 'tasks' | 'milestones' | 'runs' | 'inbox'> &
-  Partial<Pick<Repositories, 'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes'>>;
+  Partial<
+    Pick<
+      Repositories,
+      'history' | 'pausePoints' | 'config' | 'devices' | 'nodes' | 'artifacts' | 'taskNotes' | 'events'
+    >
+  >;
 
 export interface TaskServiceOptions {
   db: Pick<MasterDatabase, 'transaction' | 'clock'> & { repos: Repos };
@@ -2482,10 +2489,16 @@ export class TaskService {
         action: 'wait_owner',
       });
     }
+    // Never ask the owner to answer an item that is answered already (VM-1074): the run gets the answer instead.
+    if (who.kind !== 'owner') {
+      refuseAnsweredAsk(`${input.steps}\n${input.verified ?? ''}`, task.project_id, inboxRefLookup(this.repos));
+    }
     const from = task.status;
+    const dropped = this.droppedCriteria(task);
     const context = [
       `## Steps for the owner\n${input.steps.trim()}`,
       input.verified?.trim() ? `## Already verified by ${who.actor}\n${input.verified.trim()}` : '',
+      dropped,
       `Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
     ]
       .filter(Boolean)
@@ -2523,6 +2536,25 @@ export class TaskService {
       waiting_on: item.id,
     });
     return updated;
+  }
+
+  /**
+   * Acceptance criteria of the task's cancelled subtasks (task VM-1074): an owner check lists them as dropped with the
+   * cancel reason, so nobody reads them as pending on the owner. Empty when there are none.
+   */
+  droppedCriteria(task: Pick<Task, 'id'>): string {
+    const lines: string[] = [];
+    for (const child of this.repos.tasks.children(task.id)) {
+      if (child.status !== 'cancelled' || child.acceptance.length === 0) continue;
+      const cancel = this.repos.events
+        ?.list({ type: 'task.updated', task_id: child.id, limit: 50 })
+        .find((e) => (e.data as { to?: unknown }).to === 'cancelled');
+      const note = (cancel?.data as { note?: unknown } | undefined)?.note;
+      const reason = typeof note === 'string' && note.trim() ? note.trim().replace(/\s+/g, ' ').slice(0, 300) : null;
+      const why = reason ? `dropped (${reason})` : 'dropped (cancelled, no reason given)';
+      for (const ac of child.acceptance) lines.push(`- ${child.key}: ${ac} — ${why}`);
+    }
+    return lines.length ? `## Dropped with cancelled subtasks (not for the owner)\n${lines.join('\n')}` : '';
   }
 
   /**

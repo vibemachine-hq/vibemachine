@@ -1,5 +1,5 @@
-# Loop (task 56): a dev run whose task ends in a gated action: it asks the owner (`vibem approve-request deploy`,
-# waits for the answer), deploys only when approved (writes deploy.log), implements, commits and sends to review.
+# Loop (task 56): a dev run whose task ends in a gated action: it asks the owner (`vibem approve-request publish`, the
+# shipped gate since VM-991 removed `deploy`; waits for the answer), deploys only when approved (writes deploy.log), implements, commits and sends to review.
 name: loop-gated
 turns:
   - steps:
@@ -8,7 +8,7 @@ turns:
           && vibem task start "$(cat "$HOME/.vibem-task")"
       - write: { path: 'src/feature-{{session}}.txt', content: "implemented\n" }
       - shell: >-
-          if vibem approve-request deploy "Deploy $(cat "$HOME/.vibem-task") to production" --timeout 60
+          if vibem approve-request publish "Deploy $(cat "$HOME/.vibem-task") to production" --timeout 60
           -d "All tests green."; then echo "deployed $(cat "$HOME/.vibem-task")" > deploy.log; fi
       - commit: 'feat: implement and deploy the task'
       - shell: vibem task review "$(cat "$HOME/.vibem-task")" -m "Implemented; deploy approved by the owner."

@@ -3654,8 +3654,8 @@ export async function buildApp({
           const off = bus.subscribe((event) => {
             if (event.type === 'inbox.answered') {
               const item = event.data as unknown as InboxItem;
-              // After the answering transaction: the execution is a request of its own.
-              setImmediate(() => confirmations.onAnswered(item));
+              // After the answering transaction: the execution is a request of its own; not after close (VM-1186).
+              setImmediate(() => !closed && confirmations.onAnswered(item));
             } else if (event.type === 'job.finished') {
               const job = (event.data as { job?: Job }).job;
               // Not after close: a job a shutdown ended must not reach a closed database.

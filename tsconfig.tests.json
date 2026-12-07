@@ -6,5 +6,12 @@
     "types": ["node", "vitest/globals"]
   },
   "include": ["packages/*/src/**/*.test.ts", "packages/*/test/**/*.ts", "vitest.config.ts"],
-  "exclude": ["packages/web/**"]
+  "exclude": ["packages/web/**"],
+  "references": [
+    { "path": "packages/shared" },
+    { "path": "packages/agent-adapters" },
+    { "path": "packages/node" },
+    { "path": "packages/master" },
+    { "path": "packages/cli" }
+  ]
 }
