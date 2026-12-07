@@ -668,3 +668,124 @@ describe('plans with checkboxes (VM-999)', () => {
     },
   );
 });
+
+describe('diff previews (VM-1000)', () => {
+  it(
+    "an owner-only diff applies with the owner's rights; a plain one is approved, made by the session and reported",
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({
+        providers: ['claude'],
+        config: {
+          modes: { dev: CLAUDE },
+          controller: { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low' },
+        },
+      });
+      const w = world;
+      let token = '';
+      w.onSessionStart = (spec) => {
+        if (spec.labels?.['vibem.mode'] === 'controller') token = w.runToken(spec);
+      };
+      w.byMode.controller = JSON.stringify({
+        turns: [{ steps: ['Hello.'] }, { steps: ['D1: {{prompt}}'] }, { steps: ['D2: {{prompt}}'] }],
+      });
+      const id = (await w.api<Run>('POST', '/projects/demo/controller', { text: 'Tune the config.' })).body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Hello.')), 30_000, 'turn 1');
+
+      // 1. Owner-only (git.push_max_mb): the prepared call goes through the owner action flow.
+      const ownerOnly = {
+        kind: 'diff',
+        spec: {
+          title: 'Push limit of demo',
+          target: 'config',
+          subject: 'git.push_max_mb of project demo',
+          format: 'yaml',
+          before: 'git:\n  push_max_mb: 200\n',
+          after: 'git:\n  push_max_mb: 400\n',
+          apply: { method: 'PATCH', path: '/projects/demo/config', body: { git: { push_max_mb: 400 } } },
+        },
+      };
+      const refused = await w.api(
+        'POST',
+        `/runs/${id}/chat-requests`,
+        { ...ownerOnly, spec: { ...ownerOnly.spec, apply: { method: 'POST', path: '/config/danger', body: {} } } },
+        token,
+      );
+      expect(refused.status).toBe(400);
+      const first = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ownerOnly, token);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      const applied = await w.api<ChatRequest>('POST', `/chat-requests/${first.body.id}/answer`, {
+        answer: { decision: 'apply' },
+      });
+      expect(applied.status, JSON.stringify(applied.body)).toBe(200);
+      expect(applied.body).toMatchObject({
+        summary: 'applied: PATCH /projects/demo/config → 200',
+        answer: { decision: 'applied', status: 200 },
+      });
+      expect(JSON.stringify((await w.api('GET', '/projects/demo/config')).body)).toContain('"push_max_mb":400');
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes(`D1: [chat request ${first.body.id} answered]`)),
+        30_000,
+        'the result as the next turn',
+      );
+
+      // 2. No prepared call: Apply approves, the session makes the change with its own rights and reports it.
+      const plain = {
+        kind: 'diff',
+        spec: {
+          title: 'Duplicate threshold',
+          target: 'config',
+          subject: 'duplicates.threshold of project demo',
+          before: 'duplicates:\n  threshold: 0.85\n',
+          after: 'duplicates:\n  threshold: 0.9\n',
+        },
+      };
+      const second = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, plain, token);
+      const early = await w.api(
+        'POST',
+        `/chat-requests/${second.body.id}/results`,
+        { results: [{ item: 'change', status: 'applied' }] },
+        token,
+      );
+      expect(early.status).toBe(409);
+      const approved = await w.api<ChatRequest>('POST', `/chat-requests/${second.body.id}/answer`, {
+        answer: { decision: 'apply' },
+      });
+      expect(approved.body).toMatchObject({ summary: 'approved', answer: { decision: 'approved' } });
+      await eventually(
+        async () =>
+          (await texts(w, id)).some((t) =>
+            t.includes(`D2: [chat request ${second.body.id} answered] Duplicate threshold → approved`),
+          ),
+        30_000,
+        'the approval as the next turn',
+      );
+      const made = await w.api('PATCH', '/projects/demo/config', { duplicates: { threshold: 0.9 } }, token);
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+      const reported = await w.api<ChatRequest>(
+        'POST',
+        `/chat-requests/${second.body.id}/results`,
+        { results: [{ item: 'change', status: 'applied', note: 'config version 3' }] },
+        token,
+      );
+      expect(reported.status, JSON.stringify(reported.body)).toBe(200);
+      expect(reported.body.summary).toBe('approved · applied: config version 3');
+      const wrongItem = await w.api(
+        'POST',
+        `/chat-requests/${second.body.id}/results`,
+        { results: [{ item: 'other', status: 'applied' }] },
+        token,
+      );
+      expect(wrongItem.status).toBe(400);
+
+      // 3. Reject: the reason goes to the session; nothing changes.
+      const third = await w.api<ChatRequest>('POST', `/runs/${id}/chat-requests`, ownerOnly, token);
+      const rejected = await w.api<ChatRequest>('POST', `/chat-requests/${third.body.id}/answer`, {
+        answer: { decision: 'reject', reason: 'keep 400' },
+      });
+      expect(rejected.body.summary).toBe('rejected: keep 400');
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+});

@@ -2635,7 +2635,9 @@ export const routes = defineRoutes({
       'option and an Other answer, submitted at once; kind form: typed fields with node/project/repo/integration/' +
       'secret pickers and file uploads that arrive as attachments; kind owner_action: an owner-only API call ' +
       '{title, method, path, body?, what, why?, risk?, diff?} the owner applies with their own rights or rejects, you ' +
-      "get the result or the reason, never the right to make the call); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
+      'get the result or the reason, never the right to make the call; kind plan: several items with checkboxes and ' +
+      'editable fields, you get the approved ones and report results; kind diff: a before/after preview with ' +
+      "Apply/Reject, an owner-only change carries its call as apply); the owner's answer arrives as a message with a one-line summary and the answer as JSON, waking a sleeping " +
       'session. Controller and chat sessions only; run tokens: their own run',
     tags: ['runs'],
     scopes: [O, C, R],

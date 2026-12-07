@@ -26,7 +26,10 @@ export * from './chat-request-forms.js';
 import { ChatRequestPlanAnswer, ChatRequestPlanInput, ChatRequestPlanSpec, planSummary } from './chat-request-plan.js';
 
 export * from './chat-request-owner-action.js';
+import { ChatRequestDiffAnswer, ChatRequestDiffInput, ChatRequestDiffSpec, diffSummary } from './chat-request-diff.js';
+
 export * from './chat-request-plan.js';
+export * from './chat-request-diff.js';
 
 /**
  * Kinds of request. `text`: a prompt with a free answer and optional quick picks. `secret` (VM-995): the owner creates,
@@ -35,9 +38,9 @@ export * from './chat-request-plan.js';
  * typed fields (text, number, select, toggle, pickers, a file that arrives as an attachment). `owner_action` (VM-998):
  * an owner-only API call the session prepared; the owner applies it with their own rights or rejects it. `plan`
  * (VM-999): several proposed items with checkboxes and editable fields; the session applies the approved ones and
- * reports a result per item.
+ * reports a result per item. `diff` (VM-1000): a prepared change as before/after with Apply and Reject.
  */
-export const CHAT_REQUEST_KINDS = ['text', 'secret', 'questions', 'form', 'owner_action', 'plan'] as const;
+export const CHAT_REQUEST_KINDS = ['text', 'secret', 'questions', 'form', 'owner_action', 'plan', 'diff'] as const;
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -203,6 +206,13 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (a) => planSummary(a as ChatRequestPlanAnswer),
     title: (s) => (s as ChatRequestPlanSpec).title,
   },
+  diff: {
+    spec: ChatRequestDiffSpec,
+    answer: ChatRequestDiffAnswer,
+    input: ChatRequestDiffInput,
+    summary: (a, s) => diffSummary(a as ChatRequestDiffAnswer, s as ChatRequestDiffSpec | undefined),
+    title: (s) => (s as ChatRequestDiffSpec).title,
+  },
 };
 
 export const ChatRequestCreate = named(
@@ -212,7 +222,7 @@ export const ChatRequestCreate = named(
     /**
      * What the window shows; its shape depends on the kind (`text`: ChatRequestTextSpec, `secret`:
      * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
-     * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec).
+     * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec).
      */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
@@ -228,7 +238,7 @@ export const ChatRequestAnswerBody = named(
      * The owner's answer; its shape depends on the kind (`text`: ChatRequestTextAnswer, `secret`:
      * ChatRequestSecretInput — the master stores a value and keeps only the name; `questions`:
      * ChatRequestQuestionsAnswer; `form`: ChatRequestFormInput — uploads become attachments of the answer message;
-     * `owner_action`: `{decision: apply}` | `{decision: reject, reason}`; `plan`: ChatRequestPlanInput).
+     * `owner_action` and `diff`: `{decision: apply}` | `{decision: reject, reason}`; `plan`: ChatRequestPlanInput).
      */
     answer: z.record(z.string(), z.unknown()),
   }),

@@ -81,12 +81,18 @@ export function operationOf(method: string, path: string): { operation: string; 
   return hit ? { operation: hit.operation, public: hit.public } : undefined;
 }
 
+/** The call a proposal carries (an owner action's spec, a diff's prepared `apply`). */
+export type ProposedCall = Pick<ChatRequestOwnerActionSpec, 'method' | 'path' | 'body'>;
+
 /** The request id every event of an applied proposal carries. */
 export const ownerActionRequestId = (requestId: string): string => `chat-request.${requestId}`;
 
 export class ChatOwnerActions {
-  /** At request time: the call must exist in the API and not be one of the refused kinds. */
-  checkSpec(spec: ChatRequestOwnerActionSpec): ChatRequestOwnerActionSpec {
+  /**
+   * At request time: the call must exist in the API and not be one of the refused kinds. Also checks the prepared
+   * call of a `diff` request (VM-1000), which applies like an owner action.
+   */
+  checkSpec<T extends ProposedCall>(spec: T): T {
     const op = operationOf(spec.method, spec.path);
     if (!op) {
       throw HttpError.badRequest(`no API call ${spec.method} ${spec.path.slice(0, 120)}`, { reason: 'invalid_spec' });
@@ -102,7 +108,11 @@ export class ChatOwnerActions {
   }
 
   /** Makes the call with the owner's credentials and turns its answer into what the session gets. */
-  async apply(id: string, spec: ChatRequestOwnerActionSpec, call: OwnerCall): Promise<ChatRequestOwnerActionAnswer> {
+  async apply(
+    id: string,
+    spec: ProposedCall,
+    call: OwnerCall,
+  ): Promise<Pick<ChatRequestOwnerActionAnswer, 'status' | 'result' | 'error'> & { decision: 'applied' | 'failed' }> {
     this.checkSpec(spec); // the API may have changed since the proposal
     const res = await call(
       { method: spec.method, url: spec.path, ...(spec.body !== undefined ? { body: spec.body } : {}) },

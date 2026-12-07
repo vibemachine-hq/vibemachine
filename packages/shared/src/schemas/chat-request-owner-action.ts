@@ -16,7 +16,7 @@ export const OWNER_ACTION_DIFF_MAX = 20_000;
 export const OWNER_ACTION_RESULT_MAX = 4000;
 
 /** An API path relative to `/api/v1` (the prefix is accepted and dropped), with an optional query. */
-const ApiPath = z
+export const ApiPath = z
   .string()
   .trim()
   .max(500)

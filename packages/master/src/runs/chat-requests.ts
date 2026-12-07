@@ -19,6 +19,10 @@ import {
   type ChatRequestFormInput,
   type ChatRequestFormSpec,
   type ChatRequestOwnerActionInput,
+  type ChatRequestDiffAnswer,
+  type ChatRequestDiffInput,
+  type ChatRequestDiffSpec,
+  DIFF_RESULT_ITEM,
   type ChatRequestPlanAnswer,
   type ChatRequestPlanInput,
   type ChatRequestPlanSpec,
@@ -42,7 +46,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { ChatForms } from './chat-forms.js';
-import type { ChatOwnerActions, OwnerCall } from './chat-owner-actions.js';
+import type { ChatOwnerActions, OwnerCall, ProposedCall } from './chat-owner-actions.js';
 import type { ChatSecrets } from './chat-secrets.js';
 
 export interface ChatRequestDeps {
@@ -99,6 +103,8 @@ export class ChatRequests {
     if (body.kind === 'owner_action') {
       specData = this.ownerActions().checkSpec(specData as ChatRequestOwnerActionSpec) as Record<string, unknown>;
     }
+    const prepared = body.kind === 'diff' ? (specData as ChatRequestDiffSpec).apply : undefined;
+    if (prepared) this.ownerActions().checkSpec(prepared);
     const expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     const req = this.deps.repos.chatRequests.create({
       project_id: run.project_id,
@@ -147,11 +153,20 @@ export class ChatRequests {
       throw HttpError.badRequest(`invalid answer: ${issues(parsed.error)}`, { reason: 'invalid_answer' });
     }
     if (req.kind === 'owner_action' && (parsed.data as ChatRequestOwnerActionInput).decision === 'apply') {
-      return this.applyOwnerAction(req, run, actor, opts.ownerCall);
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall, req.spec as ChatRequestOwnerActionSpec);
+    }
+    // A diff with its prepared owner-only call applies like an owner action (VM-1000); without one the session makes
+    // the change itself after the approval.
+    const diffCall = req.kind === 'diff' ? (req.spec as ChatRequestDiffSpec).apply : undefined;
+    if (diffCall && (parsed.data as ChatRequestDiffInput).decision === 'apply') {
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall, diffCall);
     }
     let value = parsed.data as Record<string, unknown>;
-    if (req.kind === 'owner_action') {
-      value = { decision: 'rejected', reason: (parsed.data as { reason: string }).reason };
+    if (req.kind === 'owner_action' || req.kind === 'diff') {
+      value =
+        (parsed.data as ChatRequestDiffInput).decision === 'apply'
+          ? { decision: 'approved' }
+          : { decision: 'rejected', reason: (parsed.data as { reason: string }).reason };
     }
     let store: (() => void) | undefined;
     let attachments: MessageAttachment[] = [];
@@ -209,14 +224,17 @@ export class ChatRequests {
    */
   results(id: string, results: readonly PlanItemResult[], grant: Grant | undefined, actor: string): ChatRequest {
     const { req, run } = this.load(id, grant);
-    if (req.kind !== 'plan') {
-      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a plan`, { reason: 'not_a_plan' });
+    if (req.kind !== 'plan' && req.kind !== 'diff') {
+      throw HttpError.conflict(`chat request ${req.id} is a ${req.kind} request, not a plan or diff`, {
+        reason: 'not_a_plan',
+      });
     }
     if (req.state !== 'answered' || !req.answer) {
       throw HttpError.conflict(`chat request ${req.id} is ${req.state}: results follow the owner's approval`, {
         reason: 'not_answered',
       });
     }
+    if (req.kind === 'diff') return this.diffResult(req, run, results, actor);
     const merged = mergePlanResults(req.answer as ChatRequestPlanAnswer, results);
     if (merged.issues.length) {
       throw HttpError.badRequest(`invalid results: ${merged.issues.slice(0, 8).join('; ')}`, {
@@ -226,6 +244,26 @@ export class ChatRequests {
     }
     const summary = oneLine(CHAT_REQUEST_KIND_RULES.plan.summary(merged.answer, req.spec));
     const done = this.deps.repos.chatRequests.updateAnswer(req.id, merged.answer as Record<string, unknown>, summary);
+    if (!done) throw this.notPending(req);
+    this.publish(done, run, actor, `results: ${summary}`);
+    return done;
+  }
+
+  /** The session's result of an approved diff it applied itself (item `change`; the newest wins). */
+  private diffResult(req: ChatRequest, run: Run, results: readonly PlanItemResult[], actor: string): ChatRequest {
+    const answer = req.answer as ChatRequestDiffAnswer;
+    if (answer.decision !== 'approved') {
+      throw HttpError.conflict(`chat request ${req.id} was ${answer.decision}: nothing for the session to report`, {
+        reason: 'not_answered',
+      });
+    }
+    const wrong = results.filter((r) => r.item !== DIFF_RESULT_ITEM);
+    if (wrong.length) {
+      throw HttpError.badRequest(`a diff has one item, ${DIFF_RESULT_ITEM}`, { reason: 'invalid_results' });
+    }
+    const next = { ...answer, results: [results[results.length - 1]!] };
+    const summary = oneLine(CHAT_REQUEST_KIND_RULES.diff.summary(next, req.spec));
+    const done = this.deps.repos.chatRequests.updateAnswer(req.id, next as Record<string, unknown>, summary);
     if (!done) throw this.notPending(req);
     this.publish(done, run, actor, `results: ${summary}`);
     return done;
@@ -241,6 +279,7 @@ export class ChatRequests {
     run: Run,
     actor: string,
     ownerCall: OwnerCall | undefined,
+    spec: ProposedCall,
   ): Promise<ChatRequest> {
     if (!ownerCall) throw HttpError.conflict('this call cannot apply actions', { reason: 'not_supported' });
     const actions = this.ownerActions();
@@ -249,9 +288,8 @@ export class ChatRequests {
     }
     this.applying.add(req.id);
     try {
-      const spec = req.spec as ChatRequestOwnerActionSpec;
       const value = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
-      const summary = oneLine(CHAT_REQUEST_KIND_RULES.owner_action.summary(value, spec));
+      const summary = oneLine(CHAT_REQUEST_KIND_RULES[req.kind].summary(value, req.spec));
       const done = this.deps.repos.chatRequests.resolve(req.id, {
         state: 'answered',
         answer: value,

@@ -95,7 +95,11 @@ export const chatRequestCommands: Command[] = [
       'reason) → {decision: applied|failed|rejected, status?, result?, error?, reason?}; kind plan = {title, text?, ' +
       'items: [{id, kind: task|lane|config|memory|inbox_answer|other, title, details?, fields?: [{key, value, ' +
       'options?, multiline?, readonly?}], checked?}]} for several tasks or changes → {approved: [{id, kind, title, ' +
-      'fields, edited}], declined}: apply exactly the approved items with their edits, then vibem chat result; the answer ' +
+      'fields, edited}], declined}: apply exactly the approved items with their edits, then vibem chat result; kind ' +
+      'diff = {title, target: config|prompt|lane|pipeline|other, subject, format?: text|yaml|json|markdown, before, ' +
+      'after, what?, risk?, apply?: {method, path, body}} → {decision: approved|applied|failed|rejected}: with apply ' +
+      "the owner's Apply makes that owner-only call, without it make the change yourself after approved and report " +
+      'it with vibem chat result <id> change applied|failed; the answer ' +
       'arrives as a message with a summary line and the answer as JSON',
     args: [
       { name: 'kind', required: true },
@@ -159,7 +163,8 @@ export const chatRequestCommands: Command[] = [
   {
     path: ['chat', 'result'],
     summary:
-      'report what became of an approved item of your answered plan request (shown in the plan window): status ' +
+      'report what became of an approved item of your answered plan request, or of an approved diff (item change), ' +
+      'shown in its window: status ' +
       'applied, failed or skipped, with what it became (--ref VM-12) or why (-m); again for the same item replaces it',
     args: [
       { name: 'id', required: true },
