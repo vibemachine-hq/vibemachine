@@ -166,18 +166,60 @@ export function runMigrations(
   const result: MigrationResult = { applied: [], outOfOrder: [] };
   if (pending.length === 0) return result;
   const record = sqlite.prepare('INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)');
-  sqlite.transaction(() => {
-    for (const m of pending) {
-      // A destructive migration's guard (VM-991) refuses it; the throw rolls the whole batch back.
-      const refused = guards[m.tag]?.(sqlite);
-      if (refused) throw new Error(`migration ${m.tag} refused: ${refused}`);
-      for (const stmt of m.statements) if (stmt.trim()) sqlite.exec(stmt);
-      record.run(m.hash, m.when);
-      result.applied.push(m.tag);
-      if (m.when < maxApplied) result.outOfOrder.push(m.tag);
-    }
-  })();
+  // Foreign keys off for the batch (VM-1269): SQLite ignores `PRAGMA foreign_keys` inside a transaction, so the
+  // OFF/ON lines drizzle-kit writes around a table rebuild did nothing and the rebuild's DROP TABLE cascaded into the
+  // child tables. They are checked before the commit instead: a violation the batch left rolls it back.
+  const enforced = sqlite.pragma('foreign_keys', { simple: true }) === 1;
+  const before = enforced ? fkViolations(sqlite) : undefined;
+  if (enforced) sqlite.pragma('foreign_keys = OFF');
+  try {
+    sqlite.transaction(() => {
+      for (const m of pending) {
+        // A destructive migration's guard (VM-991) refuses it; the throw rolls the whole batch back.
+        const refused = guards[m.tag]?.(sqlite);
+        if (refused) throw new Error(`migration ${m.tag} refused: ${refused}`);
+        for (const stmt of m.statements) if (stmt.trim()) sqlite.exec(stmt);
+        record.run(m.hash, m.when);
+        result.applied.push(m.tag);
+        if (m.when < maxApplied) result.outOfOrder.push(m.tag);
+      }
+      if (before) {
+        const added = newViolations(before, fkViolations(sqlite));
+        if (added.length) {
+          throw new Error(
+            `migrations ${result.applied.join(', ')} refused: they leave foreign-key violations (${added.join('; ')})`,
+          );
+        }
+      }
+    })();
+  } finally {
+    if (enforced) sqlite.pragma('foreign_keys = ON');
+  }
   return result;
+}
+
+/** Foreign-key violations by `child → parent` (rows per pair; `PRAGMA foreign_key_check`). */
+function fkViolations(sqlite: Database.Database): Map<string, number> {
+  const out = new Map<string, number>();
+  const rows = sqlite.pragma('foreign_key_check') as { table: string; parent: string }[];
+  for (const r of rows) {
+    const key = `${r.table} → ${r.parent}`;
+    out.set(key, (out.get(key) ?? 0) + 1);
+  }
+  return out;
+}
+
+/**
+ * Violations a migration batch added: pairs with more rows than before. Ones a database already had (orphans written
+ * by an older release) are not the batch's doing and must not stop the master from starting.
+ */
+function newViolations(before: ReadonlyMap<string, number>, after: ReadonlyMap<string, number>): string[] {
+  const out: string[] = [];
+  for (const [key, n] of after) {
+    const was = before.get(key) ?? 0;
+    if (n > was) out.push(`${key}: ${n - was} row${n - was === 1 ? '' : 's'}`);
+  }
+  return out;
 }
 
 /**

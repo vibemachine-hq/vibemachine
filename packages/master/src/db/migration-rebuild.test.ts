@@ -1,0 +1,149 @@
+// VM-1269 (found by the VM-1223 backend bug hunt): runMigrations applies the pending migrations in ONE transaction,
+// and `PRAGMA foreign_keys=OFF` is a no-op inside a transaction (SQLite docs). Before the fix the drizzle-kit
+// table-rebuild pattern (`PRAGMA foreign_keys=OFF; CREATE __new_x; INSERT …; DROP TABLE x; ALTER … RENAME`) ran its
+// DROP TABLE with foreign keys enforced, so the implicit DELETE cascaded into child tables. Real case: 0002_versions
+// rebuilds `nodes`, which deleted every `devices` row and nulled every `runs.node_id`. Now the batch runs with foreign
+// keys off and `PRAGMA foreign_key_check` before the commit rolls back a batch that leaves new violations.
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import Sqlite from 'better-sqlite3';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { MIGRATIONS_DIR, openDatabase, runMigrations } from './database.js';
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'vibem-db-repro-'));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+function journalUpTo(migrations: string, tag: string, full: { entries: { tag: string }[] }) {
+  const at = full.entries.findIndex((e) => e.tag === tag);
+  writeFileSync(
+    join(migrations, 'meta', '_journal.json'),
+    JSON.stringify({ ...full, entries: full.entries.slice(0, at + 1) }),
+  );
+}
+
+it('a table-rebuild migration keeps the rows of child tables (devices, runs.node_id)', () => {
+  const migrations = join(dir, 'drizzle');
+  cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+  const journalPath = join(migrations, 'meta', '_journal.json');
+  const full = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+
+  // openDatabase's pragmas (WAL, foreign_keys = ON, busy timeout); migrations applied by hand below.
+  const { sqlite } = openDatabase({ path: join(dir, 'master.db'), migrate: false });
+  try {
+    // A database of release 0001 with a node, a device on it and a run placed on it.
+    journalUpTo(migrations, '0001_auth', full);
+    runMigrations(sqlite, migrations);
+    sqlite
+      .prepare(
+        "INSERT INTO nodes (id, name, arch, labels, taints, capacity, work_windows) VALUES ('n1', 'pi', 'arm64', '{}', '[]', '{}', '[]')",
+      )
+      .run();
+    sqlite.prepare("INSERT INTO devices (id, node_id, kind, match) VALUES ('d1', 'n1', 'usb', 'vid:pid')").run();
+    sqlite
+      .prepare(
+        "INSERT INTO projects (id, slug, key_prefix, name, created_at, config_overrides) VALUES ('p1', 'shop', 'SHOP', 'shop', '2026-11-25T10:00:00Z', '{}')",
+      )
+      .run();
+    sqlite
+      .prepare(
+        "INSERT INTO runs (id, project_id, mode, node_id, provider, model, effort, task_ids, created_at, usage, branches, commits) VALUES ('r1', 'p1', 'dev', 'n1', 'codex', 'm', 'low', '[]', '2026-11-25T10:00:00Z', '{}', '[]', '[]')",
+      )
+      .run();
+
+    // Upgrade by one migration: 0002_versions rebuilds `nodes` (drizzle-kit's PRAGMA foreign_keys=OFF pattern).
+    journalUpTo(migrations, '0002_versions', full);
+    const result = runMigrations(sqlite, migrations);
+    expect(result.applied).toEqual(['0002_versions']);
+
+    expect(sqlite.prepare("SELECT id FROM nodes WHERE id = 'n1'").get()).toBeTruthy();
+    const devices = sqlite.prepare('SELECT id FROM devices').all();
+    const run = sqlite.prepare("SELECT node_id FROM runs WHERE id = 'r1'").get() as { node_id: string | null };
+    expect({ devices: devices.length, runNode: run.node_id }).toEqual({ devices: 1, runNode: 'n1' });
+  } finally {
+    sqlite.close();
+  }
+});
+
+/** A migrations folder with these `[tag, sql]` entries in journal order. */
+function folder(name: string, entries: [string, string][]): string {
+  const d = join(dir, name);
+  mkdirSync(join(d, 'meta'), { recursive: true });
+  for (const [tag, sql] of entries) writeFileSync(join(d, `${tag}.sql`), sql);
+  const journal = {
+    version: '7',
+    dialect: 'sqlite',
+    entries: entries.map(([tag], idx) => ({ idx, version: '6', when: 100 * (idx + 1), tag, breakpoints: true })),
+  };
+  writeFileSync(join(d, 'meta', '_journal.json'), JSON.stringify(journal));
+  return d;
+}
+
+const BASE: [string, string] = [
+  '0001_base',
+  'CREATE TABLE parent (id text PRIMARY KEY);\n--> statement-breakpoint\n' +
+    'CREATE TABLE child (id text PRIMARY KEY, parent_id text REFERENCES parent(id) ON DELETE CASCADE);',
+];
+
+function seeded(): Sqlite.Database {
+  const sqlite = new Sqlite(join(dir, 'fk.db'));
+  sqlite.pragma('foreign_keys = ON');
+  runMigrations(sqlite, folder('base', [BASE]));
+  sqlite.exec("INSERT INTO parent VALUES ('p1'); INSERT INTO child VALUES ('c1', 'p1');");
+  return sqlite;
+}
+
+it('a migration that leaves a foreign-key violation rolls the whole batch back, foreign keys stay on', () => {
+  const sqlite = seeded();
+  try {
+    const migrations = folder('bad', [
+      BASE,
+      ['0002_fine', 'CREATE TABLE extra (id integer);'],
+      ['0003_orphans', "DELETE FROM parent WHERE id = 'p1';"],
+    ]);
+    expect(() => runMigrations(sqlite, migrations)).toThrow(/foreign-key violations \(child → parent: 1 row\)/);
+    // Rolled back: no table of 0002, the parent and its child are still there, nothing recorded.
+    expect(sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'extra'").get()).toBeUndefined();
+    expect(sqlite.prepare('SELECT count(*) AS n FROM child').get()).toEqual({ n: 1 });
+    expect(sqlite.prepare('SELECT count(*) AS n FROM parent').get()).toEqual({ n: 1 });
+    expect(sqlite.prepare('SELECT count(*) AS n FROM __drizzle_migrations').get()).toEqual({ n: 1 });
+    expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+  } finally {
+    sqlite.close();
+  }
+});
+
+it('a rebuild of a referenced table keeps its children; orphans the database already had do not block it', () => {
+  const sqlite = seeded();
+  try {
+    // An orphan written by an older release (foreign keys off at the time).
+    sqlite.pragma('foreign_keys = OFF');
+    sqlite.exec("INSERT INTO child VALUES ('c0', 'gone');");
+    sqlite.pragma('foreign_keys = ON');
+    const migrations = folder('rebuild', [
+      BASE,
+      [
+        '0002_rebuild',
+        [
+          'PRAGMA foreign_keys=OFF;',
+          'CREATE TABLE __new_parent (id text PRIMARY KEY, name text);',
+          'INSERT INTO __new_parent (id) SELECT id FROM parent;',
+          'DROP TABLE parent;',
+          'ALTER TABLE __new_parent RENAME TO parent;',
+          'PRAGMA foreign_keys=ON;',
+        ].join('\n--> statement-breakpoint\n'),
+      ],
+    ]);
+    expect(runMigrations(sqlite, migrations).applied).toEqual(['0002_rebuild']);
+    expect(sqlite.prepare('SELECT id, parent_id FROM child ORDER BY id').all()).toEqual([
+      { id: 'c0', parent_id: 'gone' },
+      { id: 'c1', parent_id: 'p1' },
+    ]);
+    expect(sqlite.pragma('foreign_keys', { simple: true })).toBe(1);
+  } finally {
+    sqlite.close();
+  }
+});

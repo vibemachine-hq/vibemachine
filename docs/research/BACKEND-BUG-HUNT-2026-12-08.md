@@ -35,7 +35,7 @@ precise bug with a reproduction. Examples of the kind wanted: VM-1163, VM-1074, 
 
 | Task | Prio | Milestone | Area | Finding | Reproduction |
 |---|---|---|---|---|---|
-| VM-1269 | P2 | M8 | DB / migrations | runMigrations applies migrations inside one transaction with foreign keys on: a table-rebuild migration's PRAGMA foreign_keys=OFF is ignored and DROP TABLE cascade-deletes / nulls child rows | `repro/db-migration-rebuild-cascade.test.ts` |
+| VM-1269 | P2 | M8 | DB / migrations | runMigrations applies migrations inside one transaction with foreign keys on: a table-rebuild migration's PRAGMA foreign_keys=OFF is ignored and DROP TABLE cascade-deletes / nulls child rows | `packages/master/src/db/migration-rebuild.test.ts` (moved, VM-1269) |
 | VM-1270 | P2 | M21 | Inbox / confirmations | Owner confirmations stay 'pending' for ever when their card is resolved/dismissed or expires unanswered; the controller's wait times out and it never learns the outcome | `repro/inbox-confirmation-pending-forever.test.ts` |
 | VM-1271 | P1 | M15 | Git / push checks | Push secret scan misses a secret added to a file the upstream already has: thin-pack deltas are scanned only by their inserted bytes, so a private key filled into an existing template is accepted | fixed: `packages/master/src/git/receive-pack.test.ts`, `read-proxy.test.ts`, `ssh-bridge.test.ts` (VM-1271) |
 | VM-1272 | P1 | M19 | Pipelines / redaction | Pipeline step log stores the first part of a secret: an ignored $VIBEM_OUTPUT line is cut to 80 characters before redaction, so the cut value is no longer recognised | fixed: `packages/master/test/pipeline-runs.test.ts` (step log cut points), `targets/http.test.ts`, `targets/via-node.test.ts` (VM-1272) |
