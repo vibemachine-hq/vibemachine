@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  nodeSecretRefs,
   effectivePermissions,
   INTERACTIVE_IDLE_MINUTES,
   isSideMode,
@@ -85,6 +86,10 @@ import {
   unmergedDependency,
   unmergedReview,
 } from '../tasks/test-scope.js';
+
+/** `record` with every value mapped by `fn`. */
+const mapValues = (record: Readonly<Record<string, string>>, fn: (v: string) => string): Record<string, string> =>
+  Object.fromEntries(Object.entries(record).map(([k, v]) => [k, fn(v)]));
 
 export interface NodeRunDispatcherOptions {
   repos: Pick<Repositories, 'runs' | 'projects' | 'repos' | 'config' | 'tasks' | 'accounts'> &
@@ -1420,8 +1425,9 @@ export class NodeRunDispatcher implements RunDispatcher {
           args: [...e.args],
           url: e.url,
           // A run's own mode's servers and vibem tool set (controller/chat: `mcp.controller`, task 76).
-          env: sessionMcpEnv(e, config, run.mode, { global: project.internal }),
-          headers: { ...e.headers },
+          // External secret refs (VM-1217) reach the node under their session env name (`secretEnvName`).
+          env: mapValues(sessionMcpEnv(e, config, run.mode, { global: project.internal }), nodeSecretRefs),
+          headers: mapValues(e.headers, nodeSecretRefs),
           tool_allowlist: [...e.tool_allowlist],
         })),
       ),

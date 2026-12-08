@@ -37,7 +37,8 @@ const SERVER_OPTIONS: Record<string, OptionSpec> = {
     type: 'string',
     multiple: true,
     value: '<K=V>',
-    description: 'env of the server; secrets as {{secret:NAME}} (vault), run env as ${VAR} (repeatable)',
+    description:
+      'env of the server; secrets as {{secret:NAME}} (vault) or {{secret:<integration>:<mount>/<path>#<key>}}, run env as ${VAR} (repeatable)',
   },
   header: {
     type: 'string',

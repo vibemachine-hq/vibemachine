@@ -8,10 +8,15 @@
  * Secrets: env/header values are literals, `${VAR}` run-env references or `{{secret:NAME}}` vault references. Literal
  * secret-looking values are refused (they would be stored and shown in plain text); `{{secret:NAME}}` must name an
  * existing vault secret and is delivered only into the session env of runs that get the server (task 214 channel).
+ * NAME may also be an external ref `<integration>:<mount>/<path>#<key>` into a `secrets` integration (VM-1217): it must
+ * name an existing one on write, is read (async, project-scoped) before a run's session env is answered and reaches the
+ * node as `{{secret:VIBEM_EXT_…}}` (`secretEnvName`); a backend that is down leaves it out, never a stale value.
  */
 import {
   MCP_SECRET_REF,
+  parseExternalSecretRef,
   Redactor,
+  secretEnvName,
   resolveConfig,
   type ConfigOverrides,
   type JsonObject,
@@ -131,7 +136,7 @@ export function looksSecret(key: string, value: string): boolean {
 
 const hasRef = (v: string) => v.includes('${') || v.includes('{{secret:');
 
-/** Vault secret names referenced by `{{secret:NAME}}` in env and header values. */
+/** Vault secret names and external refs (VM-1217) referenced by `{{secret:…}}` in env and header values. */
 export function mcpSecretRefs(servers: readonly Pick<McpServer, 'env' | 'headers'>[]): string[] {
   const names = new Set<string>();
   for (const s of servers) {
@@ -567,6 +572,8 @@ export class McpService {
       }
       return this.checks(name);
     }
+    // External refs (VM-1217) are read first: the sync substitution below serves them from the resolver's cache.
+    await this.warm(mcpSecretRefs([entry]));
     for (const node of targets) {
       const secure = this.deps.allowInsecureSecrets === true || nodes.channelSecure(node.id);
       const { server, skipped } = this.checkTarget(entry, secure);
@@ -721,14 +728,52 @@ export class McpService {
     const project = this.repos.projects.resolve(run.project_id);
     if (!project) return {};
     const env: Record<string, string> = {};
-    for (const name of mcpSecretRefs(this.forProject(project, mode, run.provider).servers)) {
+    for (const ref of mcpSecretRefs(this.forProject(project, mode, run.provider).servers)) {
       try {
-        env[name] = this.deps.vault.reveal(name);
+        // An external ref (VM-1217): the value {@link warmSessionSecrets} read, scoped to the run's project.
+        env[secretEnvName(ref)] = parseExternalSecretRef(ref)
+          ? this.deps.vault.reveal(ref, { projectId: project.id })
+          : this.deps.vault.reveal(ref);
       } catch {
-        // missing or unreadable: the server is skipped at render time
+        // missing or unreadable (a backend down: no stale value): the server is skipped at render time
       }
     }
     return env;
+  }
+
+  /**
+   * Reads the external refs (VM-1217) of the run's MCP servers before its session env is built, so the sync
+   * {@link sessionSecrets} finds them fresh. Answers the refs that could not be read with the reason (the server is
+   * then skipped on the node); never throws.
+   */
+  async warmSessionSecrets(run: {
+    project_id: string;
+    mode: string;
+    provider: Provider;
+  }): Promise<{ ref: string; error: string }[]> {
+    if (!this.deps.vault || !(RUN_MODES as readonly string[]).includes(run.mode)) return [];
+    const project = this.repos.projects.resolve(run.project_id);
+    if (!project) return [];
+    const refs = mcpSecretRefs(this.forProject(project, run.mode as RunMode, run.provider).servers);
+    return this.warm(refs, project.id);
+  }
+
+  /** Resolves the external refs among `refs` (cached by the resolver); the failures with their reason. */
+  private async warm(refs: readonly string[], projectId?: string): Promise<{ ref: string; error: string }[]> {
+    const vault = this.deps.vault;
+    if (!vault) return [];
+    const failed: { ref: string; error: string }[] = [];
+    await Promise.all(
+      refs
+        .filter((r) => parseExternalSecretRef(r))
+        .map((ref) =>
+          vault.resolve(ref, projectId ? { projectId } : {}).then(
+            () => undefined,
+            (err: unknown) => void failed.push({ ref, error: err instanceof Error ? err.message : String(err) }),
+          ),
+        ),
+    );
+    return failed.sort((a, b) => a.ref.localeCompare(b.ref));
   }
 
   private projectId(ref: string): string {
@@ -763,7 +808,9 @@ export class McpService {
     }
     for (const ref of mcpSecretRefs([{ env: e.env ?? {}, headers: e.headers ?? {} }])) {
       if (pendingSecrets.has(ref)) continue;
-      if (!this.deps.vault?.get(ref)) problems.push(`secret ${ref} is not in the vault`);
+      // A vault secret must exist; an external ref (VM-1217) must name an existing secrets integration.
+      const problem = this.deps.vault ? this.deps.vault.refProblem(ref) : `secret ${ref} is not in the vault`;
+      if (problem) problems.push(problem);
     }
     if (problems.length > 0) throw HttpError.badRequest(problems.join('; '), { problems });
   }

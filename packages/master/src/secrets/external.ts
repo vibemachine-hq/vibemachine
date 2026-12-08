@@ -119,6 +119,19 @@ export class ExternalSecrets {
     return { parts, row };
   }
 
+  /**
+   * Why `ref` cannot be written into a reference (write-time check, VM-1217): null when its integration exists and
+   * serves `secrets`. Being disabled or not allowed for a project is a use-time error, not a write-time one.
+   */
+  problem(ref: string): string | null {
+    const parts = parseExternalSecretRef(ref);
+    if (!parts) return `${ref}: expected <integration>:<mount>/<path>#<key>`;
+    const row = this.deps.integration(parts.integration);
+    if (!row) return `${ref}: no integration named ${parts.integration}`;
+    if (!row.kinds.includes('secrets')) return `${ref}: ${row.name} is not a secrets integration`;
+    return null;
+  }
+
   /** The value of `ref`: cached when younger than the TTL, else read from the backend now. */
   async resolve(ref: string, opts: { projectId?: string } = {}): Promise<string> {
     const { parts, row } = this.check(ref, opts);

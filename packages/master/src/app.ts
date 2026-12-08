@@ -2182,6 +2182,17 @@ export async function buildApp({
                       mcpRunTokens && db.repos.runs.get(runId)
                         ? { ...env, ...(await mcpRunTokens.forRun(runId)) }
                         : env;
+                    // External secret refs of the run's MCP servers (VM-1217) are read first (async, the run's
+                    // project scope), so the sync sources of `forRun` find them; one that fails is left out.
+                    const row = db.repos.runs.get(runId);
+                    if (!salvage && mcpService && row && row.node_id === nodeId) {
+                      return mcpService.warmSessionSecrets(row).then((failed) => {
+                        for (const f of failed) {
+                          app.log.warn({ run_id: runId, ref: f.ref, err: f.error }, 'MCP secret ref not delivered');
+                        }
+                        return withTokens(sessions.forRun(nodeId, runId, channel));
+                      });
+                    }
                     return salvage
                       ? salvage.then(() => sessions.forRun(nodeId, runId, channel))
                       : withTokens(sessions.forRun(nodeId, runId, channel));

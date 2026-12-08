@@ -39,7 +39,7 @@ export class SecretVault {
   /** Plain values currently registered with the redactor, by secret name. */
   private readonly registered = new Map<string, string>();
   /** Resolver of external refs `<integration>:<mount>/<path>#<key>` (task VM-852), attached once integrations exist. */
-  private external: Pick<ExternalSecrets, 'peek' | 'resolve'> | undefined;
+  private external: Pick<ExternalSecrets, 'peek' | 'resolve' | 'problem'> | undefined;
 
   constructor(opts: SecretVaultOptions) {
     if (opts.key.length !== MASTER_KEY_BYTES) throw new Error(`master key must be ${MASTER_KEY_BYTES} bytes`);
@@ -67,7 +67,7 @@ export class SecretVault {
   }
 
   /** Attaches the resolver of external secret refs (VM-852). */
-  attachExternal(external: Pick<ExternalSecrets, 'peek' | 'resolve'>): void {
+  attachExternal(external: Pick<ExternalSecrets, 'peek' | 'resolve' | 'problem'>): void {
     this.external = external;
   }
 
@@ -80,7 +80,17 @@ export class SecretVault {
     return this.reveal(name, opts);
   }
 
-  private externalOf(name: string): Pick<ExternalSecrets, 'peek' | 'resolve'> {
+  /**
+   * Why `name` cannot be referenced by a stored setting (write-time check, VM-1217): a vault secret must exist; an
+   * external ref needs an existing `secrets` integration. null = fine.
+   */
+  refProblem(name: string): string | null {
+    if (!parseExternalSecretRef(name)) return this.get(name) ? null : `secret ${name} is not in the vault`;
+    if (!this.external) return `secret ${name}: no secrets integrations on this master`;
+    return this.external.problem(name);
+  }
+
+  private externalOf(name: string): Pick<ExternalSecrets, 'peek' | 'resolve' | 'problem'> {
     if (!this.external) throw HttpError.notFound(`secret ${name}: no secrets integrations on this master`);
     return this.external;
   }

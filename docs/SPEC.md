@@ -6172,6 +6172,11 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   Sync users of the vault (`SecretVault.reveal`) get the cached value or 503 while it is being read; the master reads
   every integration credential that is an external ref at start and every ref used in the last hour again once it is
   half a TTL old (a 15 s pass). Values are registered with the redactor.
+  MCP servers (task VM-1217): env/header values take `{{secret:<ref>}}` (and `{"secret": ref}`) too, checked on
+  write like credentials. A run's refs are read (async, scoped to its project) before its session env is answered and
+  delivered under `VIBEM_EXT_<INTEGRATION>_<KEY>_<hash>` (`secretEnvName`); run.start carries that name in place of the
+  ref, so nodes render it like any `{{secret:NAME}}`. A ref that cannot be read is left out (logged with the reason, the
+  server skipped on the node), never served stale. MCP checks read the entry's refs first.
   Web (task VM-1194): the add/edit dialog's credential field has a fourth source, **Secrets integration** (offered
   when an enabled `secrets` integration exists and the API would take a ref: not for a secrets integration itself or a
   legacy-backed provider): pick the integration, type `mount/path#key` (checked as typed; Add/Save stay off while it is
