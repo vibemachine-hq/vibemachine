@@ -67,7 +67,7 @@ precise bug with a reproduction. Examples of the kind wanted: VM-1163, VM-1074, 
 | VM-1298 | P2 | M5 | Follow-ups | A 'deployed' chat follow-up never fires for the deploy already running when it is registered: succeededSince compares the pipeline run's start, not its end, with the registration time | fixed: `packages/master/test/chat-follow-ups.test.ts` (VM-1298) |
 | VM-1299 | P2 | M7 | Node / start-up cleanup | Node start-up cleanup deletes the session directory of a run dispatched while the cleanup is still running (it uses the active-run list taken at its start) | `repro/node-reap-removes-new-session-dir.test.ts` (fixed: moved to `packages/node/src/runs-reap-live.test.ts`) |
 | VM-1300 | P3 | M12 | Run holds | A controller or chat waking from sleep lifts the setup-failure hold of the work loop without any fix; two more dev runs fail in setup and another blocked item opens, over and over | `repro/node-setup-hold-lifted-by-controller-wake.test.ts` |
-| VM-1302 | P3 | M7 | Node run monitor | Run monitor: a process command line containing a line that starts with '--' (SQL comment in psql -c, multi-line bash -c) hides every later process and the listening-port owners | `repro/node-monitor-cmdline-section-marker.test.ts` |
+| VM-1302 | P3 | M7 | Node run monitor | Run monitor: a process command line containing a line that starts with '--' (SQL comment in psql -c, multi-line bash -c) hides every later process and the listening-port owners | `packages/node/src/run-monitor-cmdline.test.ts` (moved, VM-1302) |
 
 ### The P1s in short
 

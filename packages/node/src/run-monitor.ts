@@ -21,7 +21,8 @@ export const PROC_SCRIPT = [
   '  p=${d#/proc/}',
   '  [ -r "$d/stat" ] || continue',
   '  stat=$(cat "$d/stat" 2>/dev/null) || continue',
-  '  cmd=$(tr "\\000" " " < "$d/cmdline" 2>/dev/null)',
+  // NULs, newlines and tabs become spaces (VM-1302): one line per process, whatever its arguments hold.
+  '  cmd=$(tr "\\000\\n\\r\\t" "    " < "$d/cmdline" 2>/dev/null)',
   '  rss=0',
   '  while read -r k v rest; do [ "$k" = "VmRSS:" ] && rss=$v; done < "$d/status" 2>/dev/null',
   '  socks=""',
@@ -59,7 +60,13 @@ export interface ProcSnapshot {
   listening: ListenSocket[];
 }
 
-/** Parses the output of {@link PROC_SCRIPT}. */
+/** The section markers {@link PROC_SCRIPT} prints; any other line, even one starting with `--`, is data. */
+const SECTIONS = new Set(['--procs', '--uptime', '--tcp']);
+
+/**
+ * Parses the output of {@link PROC_SCRIPT}. A line in the procs section that does not start with a pid and a tab is the
+ * rest of the previous process's command line (a newline in an argument from a script without VM-1302's `tr`).
+ */
 export function parseProcSnapshot(text: string): ProcSnapshot {
   const procs: ProcSample[] = [];
   const listening: ListenSocket[] = [];
@@ -67,12 +74,17 @@ export function parseProcSnapshot(text: string): ProcSnapshot {
   let section = '';
   for (const raw of text.split('\n')) {
     const line = raw.replace(/\r$/, '');
-    if (line.startsWith('--')) {
+    if (SECTIONS.has(line)) {
       section = line.slice(2);
       continue;
     }
     if (!line.trim()) continue;
     if (section === 'procs') {
+      const last = procs.at(-1);
+      if (!/^\d+\t/.test(line)) {
+        if (last) last.cmd = `${last.cmd} ${line.trim()}`.trim().slice(0, 1000);
+        continue;
+      }
       const [pid, stat, rss, socks, ...rest] = line.split('\t');
       const p = parseStat(Number(pid), stat ?? '');
       if (!p) continue;
