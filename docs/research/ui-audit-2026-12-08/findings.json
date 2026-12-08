@@ -1,0 +1,1010 @@
+[
+ {
+  "id": "r-node-down-header",
+  "refs": [
+   "runs0"
+  ],
+  "kind": "bug",
+  "title": "Run page of a live run on an unreachable node: plain 'running' pill, green pulsing 'live' and an open composer — no node warning (the run header part of VM-683)",
+  "screen": "run-dev-running-5R1XEA, run-test-running-05TFXZ, run-dev-running-XVERPC (+ -transcript/-live)",
+  "path": "/projects/sync-music/runs/01M99JAG4VAR1TCYPZP15R1XEA",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "steps": "While the seeded node is unreachable and a run is still 'running' (before the 10 min lost timeout), open /projects/sync-music/runs/<running run> at 1280 or 390; compare with /projects/sync-music/runs (row shows 'node offline').",
+  "wrong": "With pi5-master unreachable (project header: 'node pi5-master unreachable · last seen 7 min ago'; Runs list row: red 'node offline' pill beside 'running'), the run page header of run p15r1xea shows only the blue 'running' pill and 'node pi5-master' in the meta line; the transcript toolbar shows a pulsing green 'live' dot; the Read-only banner still says 'Send a note below to steer it (the agent reads it at its next turn)' over an enabled composer. Only the Live tab's right column says 'The node is not connected'. Same for a605tfxz (Kvartyrna) and the Shop run.",
+  "expected": "VM-683 (done; its title names the 'run header') and VM-608: an active run whose node does not report gets the red 'node offline'/'node X unreachable · last seen …' marker (runNodeDown/nodeDownText in ui/nodeDown.ts) like the Runs list and Dashboard; the live dot should not pulse and the steer hint should say the note waits for the node. DESIGN §2 red = urgent.",
+  "cause": "packages/web/src/pages/runs/RunPage.tsx:149 (header shows StatusPill only; RunPage.tsx never calls runNodeDown/NodeDownPill, unlike RunsPage.tsx:349/401-407); RunPage.tsx:241 passes live={LIVE_STATUSES.has(status)} so Transcript.tsx:211-213 pulses 'live'; ReadOnlyBanner RunPage.tsx:468",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "runs"
+  ],
+  "regression_of": "VM-683",
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/runs/f1-run-header-no-node-offline.png",
+   "/tmp/audit/runs/f1-runs-list-node-offline.png"
+  ],
+  "acc": [
+   "VM-683 (done; its title names the 'run header') and VM-608: an active run whose node does not report gets the red 'node offline'/'node X unreachable · last seen …' marker (runNodeDown/nodeDownText in ui/nodeDown.ts) like the Runs list and Dashboard; the live dot should not pulse and the steer hint should say the note waits for the node. DESIGN §2 red = urgent.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "r-empty-log-link",
+  "refs": [
+   "runs1"
+  ],
+  "kind": "bug",
+  "title": "Lost/failed run with no log steps: the empty Transcript sends the owner to the Log ('— see the Log.'), which is empty ('No system log was recorded for this run.')",
+  "screen": "run-merge-lost-936AAP (default tab) and run-merge-lost-936AAP-log",
+  "path": "/projects/sync-music/runs/01M99JAG4NWHP3G2SZB8936AAP",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /projects/sync-music/runs/<936AAP run> → click 'Log' in the empty-transcript text.",
+  "wrong": "Run b8936aap (merge, lost, reason 'the node restarted; the session is gone') opens on Transcript (because its log is empty) and says 'The run failed before its agent wrote anything — see the Log.' with a link; the Log tab says 'No system log was recorded for this run.' — a dead end loop. Also 'failed' for a run whose pill says 'lost'.",
+  "expected": "VM-390 (done) acceptance: a failed run without log steps shows run.reason as the cause and offers 'no link to an empty log'; RunPage.tsx:84-89 already falls back to Transcript for exactly this case. The empty text should name the reason (already in the header) and drop the Log link when the log has no items; wording 'lost' for lost runs.",
+  "cause": "packages/web/src/pages/runs/RunPage.tsx:247-258 (empty text always links ?tab=log for isFailedLike, ignoring log.data.items.length which is known at :88)",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "runs"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/runs/f2-transcript-points-to-log.png",
+   "/tmp/audit/runs/f2-log-empty.png"
+  ],
+  "acc": [
+   "VM-390 (done) acceptance: a failed run without log steps shows run.reason as the cause and offers 'no link to an empty log'; RunPage.tsx:84-89 already falls back to Transcript for exactly this case. The empty text should name the reason (already in the header) and drop the Log link when the log has no items; wording 'lost' for lost runs.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "r-fit-800",
+  "refs": [
+   "runs2"
+  ],
+  "kind": "bug",
+  "title": "Live run page at 1280×800 does not fit: transcript box shrinks to its 160 px minimum and the steer composer is pushed below the fold (page scrolls 84 px)",
+  "screen": "run-test-running-05TFXZ, run-dev-running-XVERPC (Transcript tab)",
+  "path": "/projects/kvartyrna-bukhhalteriia/runs/01M99JAF8SCBJZ0YP1A605TFXZ",
+  "variants": [
+   "light-d",
+   "dark-d"
+  ],
+  "steps": "1280×800 viewport, open the Kvartyrna (two-line project name) or Shop running run's Transcript tab; the composer's toolbar/Send button is below the window until the page is scrolled.",
+  "wrong": "Measured at 1280×800: Kvartyrna run a605tfxz — #main scrolls 84 px, transcript-box 160 px tall (about 4 rows), composer bottom at 822 px (> 800); Shop run — scroll 36 px, composer bottom 774 with a 160 px box. The audit screenshot of a605tfxz is 910 px tall instead of 800. At 1280×900 both fit (the e2e only checks 900).",
+  "expected": "e2e/screens.spec.ts:691-782 'run page layout … the run page fits at ≥1024' (VM-937/943: 'the box ends above the composer and the page does not scroll') and DESIGN §3 'Full-height tools (… run transcript)' — 1280×800 is the audit/desktop reference size. The header stack (scheduler banner, two-line project title, status line, run header, over-limit time bar, two-line Read-only banner, chips, stats) leaves no room; e.g. collapse the project header/banner on the run page or let the read-only banner shrink.",
+  "cause": "packages/web/src/transcript/Transcript.tsx:751 (FIT_MIN_PX = 160, below it the page scrolls) with the header stack of RunPage.tsx:131-228; e2e only at height 900 (e2e/screens.spec.ts:745)",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "runs"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/runs/f3-composer-below-fold-1280x800.png",
+   "/tmp/audit/shots/light-d/run-test-running-05TFXZ.png"
+  ],
+  "acc": [
+   "e2e/screens.spec.ts:691-782 'run page layout … the run page fits at ≥1024' (VM-937/943: 'the box ends above the composer and the page does not scroll') and DESIGN §3 'Full-height tools (… run transcript)' — 1280×800 is the audit/desktop reference size. The header stack (scheduler banner, two-line project title, status line, run header, over-limit time bar, two-line Read-only banner, chips, stats) ",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "r-compare-no-twin",
+  "refs": [
+   "runs3"
+  ],
+  "kind": "bug",
+  "title": "Screenshots 'Compare with run…' lists earlier runs that have no screenshot of the same name; choosing one only shows 'No screenshot named … in run …'",
+  "screen": "run-design-succeeded-NADAXX-artifacts",
+  "path": "/projects/sync-music/runs/01M99JAG62RSQSA0XQ66NADAXX?tab=artifacts",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open the design run's Artifacts tab → Compare with run… → pick any option.",
+  "wrong": "Design run 66nadaxx (playlist-export-390/1280.png) offers 'run jkahwrb0 · 16 min ago' and 'run z7a2q7t0' (test runs with library-*/devices-page-* only); picking jkahwrb0 shows an empty right pane 'No screenshot named playlist-export-390.png in run jkahwrb0.' for every screenshot of the run.",
+  "expected": "DESIGN §5 Run · Artifacts: '\"Compare with run #…\" (opens ImageCompare)' and the page's own hint 'puts the same-named screenshot of an earlier run beside it': offer only runs that have at least one screenshot with a name of this run (or none → no select).",
+  "cause": "packages/web/src/pages/runs/RunArtifacts.tsx:50-59 (compareRuns collects every earlier run with any screenshot, no name match); used at :351",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "runs"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/runs/f4-compare-no-twin.png"
+  ],
+  "acc": [
+   "DESIGN §5 Run · Artifacts: '\"Compare with run #…\" (opens ImageCompare)' and the page's own hint 'puts the same-named screenshot of an earlier run beside it': offer only runs that have at least one screenshot with a name of this run (or none → no select).",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "r-phone-targets",
+  "refs": [
+   "runs4"
+  ],
+  "kind": "bug",
+  "title": "Phone: run page and dialog controls under 44 px ('All runs' 32×32, every dialog's close × 16×16, Log Download 36 px, Details task row 28 px, 'All containers' link 15 px)",
+  "screen": "all run-* pages (phone), run-*-live, run-*-log, run-*-details, Stop dialog, chat-stopped-CP2ACY",
+  "path": "/projects/sync-music/runs/<id>",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "390 px phone, open a run page; open Stop (Cancel), the Log, Details and Live tabs; a stopped chat.",
+  "wrong": "Measured at 390×844 (touch): link 'All runs' 32×32 on every run page; Stop/Kill/Limits dialogs' close button 16×16; System log Download 36 px high; Details/side Task link 28 px high; 'All containers of Sync Music' 160×15; chat-stopped 'Expand all tool calls' 40×40. No `hit` enlargement on any of them.",
+  "expected": "DESIGN §6 'Touch targets ≥ 44 px on phone'; e2e/screens.spec.ts:6058-6066 smallTargets (VM-367) — the run page is not in TOUCH_SCREENS (:6128-6138), so nothing guards it.",
+  "cause": "packages/web/src/pages/runs/RunPage.tsx:139-140 (size-8, no max-md size); packages/web/src/pages/controls.tsx:258 (Dialog close button, bare 16 px icon); RunLog.tsx:214 (max-md:h-9); RunPage.tsx:882 (task link py-1); RunLive.tsx:760-762; transcript/Transcript.tsx:264 (max-md:size-10)",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "runs",
+   "phone"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/runs/f5-phone-back-32px.png",
+   "/tmp/audit/runs/f5-phone-dialog-close-16px.png"
+  ],
+  "acc": [
+   "DESIGN §6 'Touch targets ≥ 44 px on phone'; e2e/screens.spec.ts:6058-6066 smallTargets (VM-367) — the run page is not in TOUCH_SCREENS (:6128-6138), so nothing guards it.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "r-cosmetics",
+  "refs": [
+   "runs5",
+   "runs6"
+  ],
+  "kind": "cosmetic",
+  "title": "Run page cosmetics round 3: lost run ends with a yellow End warn step, todo list shown twice under two names, Subagent calls 0 while disconnected, three duration formats, Usage 0 / 0",
+  "screen": "Run page (Log, Live, Details)",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Let a running run on the unreachable node pass VIBEM_NODE_LOST_AFTER (or open any lost run) → Log tab. / Open the Live tab of a running run with a todo list while the node is unreachable; open Details of a run that failed before its agent started.",
+  "wrong": "- [ ] **A lost run's Log ends with a yellow 'End warn' step while the run is shown as a red 'lost' failure** (`/projects/sync-music/runs/01M99JAG4VAR1TCYPZP15R1XEA?tab=log`): Run p15r1xea: header pill red 'lost', Diagnose offered, opens on Log; the only log row is '01:04:25 ● End warn — lost: node pi5-master unreachable for 10 min; the session is gone (uncommitted work stays on that node) (by system)' with a yellow dot. _Cause: packages/master/src/runs/service.ts:2200-2207 (end step state: anything not succeeded/failed → 'warn', so lost gets warn)_\n- [ ] **Run Live/Details cosmetics: the agent's todo list shown twice under two names ('Todos 1/1 done' and 'Agent's plan 1/1'), 'Subagent calls 0' while the node is not connected, three duration formats, Usage '0 / 0' for a run that never started** (`/projects/kvartyrna-bukhhalteriia/runs/01M99JAF8SCBJZ0YP1A605TFXZ?tab=live`): Live tab of a605tfxz: left transcript card 'TODOS 1/1 done · read note' and right card 'Agent's plan 1/1 · read note' on the same screen; Now card 'Subagent calls 0' while every other card says 'Not available: no live data from the node.' / '–'; header '1h 48m', control bar 'ran 108 min', time bar '108 / 60 min'. Details of p35reh2r (failed before start): Input 0, Output 0, Cache read / write 0 / 0 while the runs list shows '–' for such runs. _Cause: packages/web/src/pages/runs/RunLive.tsx:861 vs transcript/Transcript.tsx:1482 (two titles); RunLive.tsx:623 (subagent_calls printed even when m.error); RunLive.tsx:398 (`ran N min`) vs model.ts:79-89 runDuration; RunPage.tsx:766-776 (Details Usage ignores noUsage)_",
+  "expected": "- A lost run's Log ends with a yellow 'End warn' step while the run is shown as a red 'lost' failure: VM-390/VM-400 (done): a lost run is a failure the owner has to notice (red like failed); DESIGN §5 Run · Log: red dot for failed, yellow for warn. The End step of a lost (and probably killed) run should be 'failed' (red).\n- Run Live/Details cosmetics: the agent's todo list shown twice under two names ('Todos 1/1 done' and 'Agent's plan 1/1'), 'Subagent calls 0' while the node is not connected, three duration formats, Usage '0 / 0' for a run that never started: DESIGN §5 Run: right panel 'task, agent todo list' (one name, one place); §6 numbers consistent; VM-373 (no measured-looking zero when disconnected); VM-393 / model.ts:104 noUsage ('–', not 0 / 0, for a run that ended before it started).",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "runs"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/runs/f6-lost-end-warn.png",
+   "/tmp/audit/runs/f7-live-todos-vs-plan-a.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-activity-pipelines",
+  "refs": [
+   "global0"
+  ],
+  "kind": "bug",
+  "title": "Activity: pipeline and integration events have no filter chip, no link and a gray square; a failed job is drawn green",
+  "screen": "activity",
+  "path": "/activity",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /activity, scroll to 00:54 (rows job.finished 'job pipeline_run failed', inbox.created, pipeline.failed). Try to filter to pipelines or integrations: there is no chip. GET /api/v1/activity?limit=500 counts the types.",
+  "wrong": "141 events on the seeded master, 31 of them pipeline.* or integration.* (pipeline.started/succeeded/failed, integration.health/created). No chip filters them (chips: All, Tasks, Runs, Inbox, Limits, Nodes, Config & prompts, Jobs, Tests, Automations; no Deployments/Pipelines/Integrations). 'pipeline deploy-web-production-eu-west-with-a-long-name failed: step deploy failed: exit code 1' has a gray square and no link to the pipeline run; its actor reads 'pipeline:01M99JAQDR21XYDRW95RV20FJZ'. The row above it, 'job pipeline_run failed' (job.finished), has a GREEN square like the succeeded ones.",
+  "expected": "DESIGN.md §5 Activity (line 350): type chips include Deployments (deploys are pipelines since VM-991) and ActivityRows have contextual links; §4 JobRow/StatusPill: failed = red. A failed pipeline/job is red, pipeline rows link to the pipeline run, actors are readable.",
+  "cause": "packages/web/src/pages/ActivityPage.tsx:23-38 (DOMAIN_OF_PREFIX has no pipeline/integration → 'other', gray), :45-57 (ACTIVITY_GROUPS has no pipeline/integration chip), :90 (case 'job' always green, ignores the job's failed status), :104-160 activityLink (no pipeline branch); packages/web/src/ui/format.ts:109-114 actorLabel (no 'pipeline:' case)",
+  "priority": 2,
+  "milestone": "M19",
+  "labels": [
+   "activity",
+   "pipelines"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-activity-pipeline-failed.png"
+  ],
+  "acc": [
+   "DESIGN.md §5 Activity (line 350): type chips include Deployments (deploys are pipelines since VM-991) and ActivityRows have contextual links; §4 JobRow/StatusPill: failed = red. A failed pipeline/job is red, pipeline rows link to the pipeline run, actors are readable.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-jobs-pipeline-name",
+  "refs": [
+   "global1"
+  ],
+  "kind": "bug",
+  "title": "Jobs: five 'pipeline_run' rows with no pipeline name or link; the owner cannot tell smoke-health from the failed deploy",
+  "screen": "activity-jobs",
+  "path": "/activity/jobs",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /activity/jobs (1280 and 390); click a pipeline_run row (or /activity/jobs?job=01M99JB447MWYV1PSVPC2DEF2M). Compare with GET /api/v1/jobs params.pipeline.",
+  "wrong": "Table rows read 'pipeline_run 2def2m', 'pipeline_run y134qk', 'pipeline_run yhh5k9', 'pipeline_run gv0ca5', 'pipeline_run 5dsemq' (the failed one). The API has params.pipeline ('smoke-health', 'nightly-health', 'release', 'deploy-web-production-eu-west-with-a-long-name') and params.run_id, but neither list, phone card nor the logs drawer shows them (drawer header 'pipeline_run succeeded shop'; the name appears only inside the log text) and nothing links to the pipeline run. Phone cards drop even the short id, so four identical 'pipeline_run · shop' cards stack. On phones the Sort bar wraps 'Progress' onto a second 44 px row on its own.",
+  "expected": "DESIGN.md §4 JobRow (line 142): 'kind tag, title, scope, …' — a job shows a human title (here the pipeline name) and, for pipeline runs, a link to the run page; §4 SortHeader/SortBar: 'a small Sort row'.",
+  "cause": "packages/web/src/pages/JobsPage.tsx:193-201 and :233 render only j.kind (+ id slice), never j.params; JobDrawer :341 same; SortBar row at :223",
+  "priority": 2,
+  "milestone": "M19",
+  "labels": [
+   "activity",
+   "pipelines"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-jobs-pipeline-list.png",
+   "/tmp/audit/global/F-jobs-pipeline-drawer.png",
+   "/tmp/audit/global/F-jobs-phone-sortbar.png"
+  ],
+  "acc": [
+   "DESIGN.md §4 JobRow (line 142): 'kind tag, title, scope, …' — a job shows a human title (here the pipeline name) and, for pipeline runs, a link to the run page; §4 SortHeader/SortBar: 'a small Sort row'.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-usage-trend-blank",
+  "refs": [
+   "global2"
+  ],
+  "kind": "bug",
+  "title": "Usage › Efficiency › Per day: 'Cost per finished task' trend is blank when a day's value stands alone (one finished task in the range)",
+  "screen": "usage",
+  "path": "/usage",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /usage (7 days) or /usage?range=30d, scroll to the Per day card.",
+  "wrong": "Tile says 'Cost per finished task $0.60 · median · mean $0.60 · 1 task' and the by-type table shows feature $0.60, but the trend chart under 'Cost per finished task — median of the tasks done / the day's work per done task' is an empty 96 px box: no line, no dot.",
+  "expected": "SPEC §Usage (docs/SPEC.md:3614) 'the cost per finished task as a trend'; e2e/screens.spec.ts:13712 expects usage-cost-trend visible when a day has done > 0 — it is in the DOM but draws nothing. A lone point needs a marker (circle) so a single day shows.",
+  "cause": "packages/web/src/pages/usage/EfficiencySection.tsx:60-76 trendSegments emits a bare 'M x,y' path for an isolated value (no L), which SVG strokes as nothing; rendered at :292-313",
+  "priority": 3,
+  "milestone": "M22",
+  "labels": [
+   "usage"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-usage-trend-empty.png"
+  ],
+  "acc": [
+   "SPEC §Usage (docs/SPEC.md:3614) 'the cost per finished task as a trend'; e2e/screens.spec.ts:13712 expects usage-cost-trend visible when a day has done > 0 — it is in the DOM but draws nothing. A lone point needs a marker (circle) so a single day shows.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-usage-cosmetics",
+  "refs": [
+   "global3",
+   "global4"
+  ],
+  "kind": "cosmetic",
+  "title": "Usage cosmetics: hourly axis '00:00 · 01:00 · 01:00', 'previous 1 hours', two lists of the same top runs with nothing saying how they differ",
+  "screen": "Usage",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Open /usage, click Today (or Custom with both days = today) shortly after midnight (2 hourly buckets). / Open /usage, compare the Most expensive runs card with Top runs by cost in the range (Where the money goes).",
+  "wrong": "- [ ] **Usage: hourly chart labels '00:00 · 01:00 · 01:00' (middle = end) and 'compared with the previous 1 hours'** (`/usage?range=today`): Range Today (and Custom 8 Dec–8 Dec) early in the day: chart 'Cost per hour · today' axis reads '00:00 … 01:00 … 01:00'. Custom 8 Dec: the period line reads '8 Dec · changes compared with the previous 1 hours'. _Cause: packages/web/src/pages/UsagePage.tsx:670-672 (buckets[Math.floor(len/2)] is the last bucket when len = 2); packages/web/src/pages/usage/period.tsx:157 (`the previous ${Math.max(1, h)} hours`)_\n- [ ] **Usage: two lists of the same top runs ('Most expensive runs' and 'Top runs by cost in the range') with nothing saying how they differ** (`/usage`): Both list the same 10 runs in the same order with the same costs ($1.80, $1.28, $0.96, $0.84 …). 'Most expensive runs' has no subtitle; per SPEC it is the newest 200 runs' all-time totals, while the other counts only cost inside the range — the page never says so (its 'of the newest 200' note shows only at ≥ 200 runs). _Cause: packages/web/src/pages/UsagePage.tsx:901-990 TopRuns (title 'Most expensive runs') vs packages/web/src/pages/usage/SpendSection.tsx:480_",
+  "expected": "- Usage: hourly chart labels '00:00 · 01:00 · 01:00' (middle = end) and 'compared with the previous 1 hours': DESIGN.md §5 Usage (line 395): 'start/middle/end labels' — no duplicate label (skip the middle one with fewer than 3 buckets); correct singular 'previous hour'.\n- Usage: two lists of the same top runs ('Most expensive runs' and 'Top runs by cost in the range') with nothing saying how they differ: No duplicate content/controls (brief); SPEC docs/SPEC.md:3609-3611 distinguishes them — either drop the older card (VM-309) now that VM-1009's list exists, or label it ('all-time cost of runs started in the range').",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M22",
+  "labels": [
+   "usage"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-usage-today-labels.png",
+   "/tmp/audit/global/F-usage-dup-a.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-raw-ids",
+  "refs": [
+   "global5"
+  ],
+  "kind": "cosmetic",
+  "title": "Activity: summaries show raw ULIDs and raw API errors ('controller proposal 01M99JAQ6N…: failed: PATCH /projects/shop/config → 400 validation_failed')",
+  "screen": "activity",
+  "path": "/activity",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /activity (All, and the Config & prompts chip) or the Dashboard Recent activity card.",
+  "wrong": "Rows: 'owner via controller proposal 01M99JAQ6N6187K37W72CDA69C: failed: PATCH /projects/shop/config → 400 validation_failed: invalid project config'; 'chat request 01M99JAPZ96BD45AT07G4CMSDG finished: lost after 44m 4s …'; Config & prompts: 'secret INTEGRATION_PLANE_TRACKER_TOKEN created for integration:01M99JB467WPD57NY92XY30HKQ' (×8). Same rows on the Dashboard's Recent activity.",
+  "expected": "Brief 'raw error strings / raw enums / raw JSON shown to the owner'; DESIGN.md §6 line 432 (ids mono) — names instead of 26-char ids (integration name, chat request kind/title), or the id in mono and short.",
+  "cause": "packages/master/src/runs/chat-requests.ts:464 and :1055 (summary with req.id), packages/master/src/secrets/inline.ts:164 (`created for ${key}` = integration:<ULID>); packages/web/src/ui/format.ts:123 readableSummary does not shorten ids",
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "activity"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-activity-raw-ids.png",
+   "/tmp/audit/global/F-activity-raw-ids2.png"
+  ],
+  "acc": [
+   "Brief 'raw error strings / raw enums / raw JSON shown to the owner'; DESIGN.md §6 line 432 (ids mono) — names instead of 26-char ids (integration name, chat request kind/title), or the id in mono and short.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-palette-history",
+  "refs": [
+   "global6"
+  ],
+  "kind": "bug",
+  "title": "Command palette: typing 'history' does not jump to History — four settings come first and Enter opens 'Keep task history'",
+  "screen": "command palette",
+  "path": "/ (Ctrl K)",
+  "variants": [
+   "light-d"
+  ],
+  "steps": "On any page press Ctrl K, type history, press Enter.",
+  "wrong": "Query 'history': Jump to = Keep task history / Keep project history / Keep milestone history / Keep config history (settings); 'History & undo' sits under Actions with hint 'page'. Enter opens the setting. 'jobs' and 'activity' do jump to their tab as the first hit.",
+  "expected": "DESIGN.md line 271-274: 'the command palette still jumps to Activity, Jobs and History by name' — History belongs in Jump to like Activity and Jobs.",
+  "cause": "packages/web/src/shell/nav.ts:44-48 NAV_TARGETS has Activity and Jobs but no '/activity/history' entry; History exists only as action:history in packages/web/src/shell/CommandPalette.tsx:127",
+  "priority": 3,
+  "milestone": "M12",
+  "labels": [
+   "shell"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-palette-history.png"
+  ],
+  "acc": [
+   "DESIGN.md line 271-274: 'the command palette still jumps to Activity, Jobs and History by name' — History belongs in Jump to like Activity and Jobs.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-naming",
+  "refs": [
+   "global7"
+  ],
+  "kind": "cosmetic",
+  "title": "Activity hub and phone navigation name/draw the same thing two ways: 'History' vs 'History & undo', duplicate History link, two icons, 'Home' vs 'Dashboard'",
+  "screen": "Activity hub, More, phone tab bar",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Open /activity, /activity/history (1280); /more and the bottom tab bar (390).",
+  "wrong": "- [ ] **Activity hub and phone navigation name/icon the same things two ways (History vs 'History & undo', pulse vs clock icon, 'Home' vs 'Dashboard')** (`/activity/history, /more`): Tab 'History' opens a page titled 'History & undo' (palette also says 'History & undo'); the Activity card header still carries a 'History & undo' link that duplicates the History tab right above it; the sidebar entry 'Activity · Jobs · History' uses the Activity (pulse) icon, the More page's same entry a History (clock-rotate) icon; the phone tab bar says 'Home' for the page titled 'Dashboard'. _Cause: packages/web/src/shell/nav.ts:69 titleOf ('History & undo'); packages/web/src/pages/ActivityPage.tsx:502 (History & undo link); packages/web/src/pages/Pages.tsx:105 (History icon vs NAV_LOW.icon Activity at shell/nav.ts:41); packages/web/src/shell/Shell.tsx:624 ('Dashboard' → 'Home')_",
+  "expected": "- Activity hub and phone navigation name/icon the same things two ways (History vs 'History & undo', pulse vs clock icon, 'Home' vs 'Dashboard'): DESIGN.md §3 line 61: bottom tab bar '(Dashboard, Inbox ·N, Projects, Nodes, More)'; line 271: one entry 'Activity · Jobs · History' with the three as tabs — one name and one icon per destination.",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M12",
+  "labels": [
+   "shell"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/hist-d.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "g-inbox-cosmetics",
+  "refs": [
+   "global8"
+  ],
+  "kind": "cosmetic",
+  "title": "Inbox cosmetics: digest reference chips are bare ULID prefixes, 'Answered' empty state 'Nothing here.', phone 'Add note' alignment differs between card kinds",
+  "screen": "Inbox",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Open /inbox (digest card); choose Answered in the view select; at 390 px compare Add note under the Kvartyrna question card and the Shop approval card.",
+  "wrong": "- [ ] **Inbox: digest reference chips are bare ULID prefixes; 'Answered' view empty state is 'Nothing here.'; phone 'Add note' left-aligned on option cards** (`/inbox`): Morning digest card: six chips '01M99JAFFK… still open', '01M99JAFFJ… still open', '01M99JAFFH… still open', '01M99JAFFW… resolved' … — all start '01M99JAF', the item they mean only in a tooltip. View 'Answered' with no answered items: '0 answered' + card 'Nothing here.' while a 'Showing Answered ×' filter tag and Clear filters are shown (no '…with these filters', nothing about what appears there). Phone: on the question and limit cards 'Add note' sits at the left under full-width options; on approval/agent-decision cards it is centred. _Cause: packages/web/src/pages/InboxPage.tsx:1782-1800 RefChips (r.id.slice(0,10)); :1211-1215 empty note; packages/web/src/pages/inbox/CardAnswers.tsx:356-363 (max-md:justify-center only takes effect in the pair grid)_",
+  "expected": "- Inbox: digest reference chips are bare ULID prefixes; 'Answered' view empty state is 'Nothing here.'; phone 'Add note' left-aligned on option cards: DESIGN.md §6 line 432 (ids mono, but a reference should name its item) and line 435 'Empty states say what will appear and offer the one next action'; VM-928 README (docs/design/proposals/VM-928/README.md:98-101) '\"Add note\" is centred under the buttons'.",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M21",
+  "labels": [
+   "inbox"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/global/F-inbox-digest-refs.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-account-missing-secret",
+  "refs": [
+   "config0"
+  ],
+  "kind": "bug",
+  "title": "Account whose vault credential is missing: Diagnostics says 'ok, usable on every node'; the AI tab shows only a 'health degraded' pill with the reason in a tooltip",
+  "screen": "integrations-ai / settings-diagnostics",
+  "path": "/integrations/ai",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /settings/diagnostics (Master > Account claude-max), then /integrations/ai (claude-max row, State column). Hover the 'health degraded' pill to see the reason.",
+  "wrong": "claude-max uses vault secret CLAUDE_SETUP_TOKEN, which does not exist (Settings > Secrets lists 9 secrets, none of them it; GET /integrations: claude-max health {state: degraded, error: 'vault secret CLAUDE_SETUP_TOKEN not found'}). Settings > Diagnostics: green 'ok' 'Account claude-max (claude) ok, vault credential, usable on every node'. Integrations > AI: the State column shows a green 'ok' pill and below it 'health degraded'; the reason appears only in the pill's native title tooltip, so it is invisible on phones.",
+  "expected": "A run started on claude-max fails with the missing secret, so the self-test should warn or fail for an account whose `secret` is missing from the vault, as it already does for invalid logins (doctor/checks.ts). The account card should show the health error as text, like integration cards do (IntegrationsPage.tsx:340 prints health.error in red). DESIGN.md:76/430 principle that state is visible on phones; brief: wrong or stale data.",
+  "cause": "packages/master/src/doctor/checks.ts:378-400 (only checks `a.secret` is set, never that the vault has it); packages/web/src/pages/integrations/AccountIntegration.tsx:36-43 (error only in title=)",
+  "priority": 2,
+  "milestone": "M14",
+  "labels": [
+   "integrations",
+   "accounts"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-account-ai.png",
+   "/tmp/audit/config/f-account-diag.png"
+  ],
+  "acc": [
+   "A run started on claude-max fails with the missing secret, so the self-test should warn or fail for an account whose `secret` is missing from the vault, as it already does for invalid logins (doctor/checks.ts). The account card should show the health error as text, like integration cards do (IntegrationsPage.tsx:340 prints health.error in red). DESIGN.md:76/430 principle that state is visible on p",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-vapid-actions",
+  "refs": [
+   "config1"
+  ],
+  "kind": "bug",
+  "title": "Settings > Secrets offers Rename, Replace and Delete on VIBEM_VAPID_KEYS; the master refuses all three (409), and its message says 'delete it to rotate'",
+  "screen": "settings-secrets",
+  "path": "/settings/secrets",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /settings/secrets, find VIBEM_VAPID_KEYS (last row). Code: master/src/api/secrets.ts refuseSystemSecret is called by putSecret, patchSecret and deleteSecret. Not clicked through: the brief forbids mutating requests.",
+  "wrong": "Row VIBEM_VAPID_KEYS: 'by name only', Used by '—', Rename (pencil), Replace and Delete buttons like an owner secret. The API refuses PUT, PATCH and DELETE of this name with 409 '...holds the master's Web Push keys and is generated by it; delete it to rotate', but DELETE is refused by the same check. Project deploy keys get a 'system · deploy key of …' pill and no buttons; the Web Push keys (and VIBEM_ANSWER_KEY when present) do not.",
+  "expected": "Generated system secrets should be marked like deploy keys ('system · Web Push keys', with what uses them) and offer no action that can only fail. The 409 text should name a rotation path that actually works. Brief: broken behaviour / raw errors. Precedent: VaultSettings.tsx:142-157 deploy-key handling.",
+  "cause": "packages/web/src/pages/settings/VaultSettings.tsx:142 (system = only the VIBEM_DEPLOY_KEY_ prefix), :198-212; packages/master/src/api/secrets.ts:21-35, 61, 93-94, 121",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "settings"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-vapid.png"
+  ],
+  "acc": [
+   "Generated system secrets should be marked like deploy keys ('system · Web Push keys', with what uses them) and offer no action that can only fail. The 409 text should name a rotation path that actually works. Brief: broken behaviour / raw errors. Precedent: VaultSettings.tsx:142-157 deploy-key handling.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-notify-integration-unroutable",
+  "refs": [
+   "config2"
+  ],
+  "kind": "bug",
+  "title": "A notify integration added on Integrations > Notifications (ntfy-phone) cannot be routed or switched on anywhere; its card just says 'Used by —'",
+  "screen": "integrations-notifications / settings-notifications",
+  "path": "/integrations/notifications",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /integrations/notifications (Other integrations > ntfy-phone), then /settings/notifications (Routing) and /settings/general (Notification channels).",
+  "wrong": "The ntfy-phone card (ntfy, all projects, enabled) shows 'Used by —'. Settings > Notifications > Routing has fixed columns Web push / Telegram / ntfy / Discord (plus Slack/Matrix/Email/Webhook once on), and Settings > General 'Notification channels' offers the same 8 fixed names. ntfy-phone appears in neither. The ntfy sender reads only the legacy `notifications.ntfy` setting ('the source of truth until roles take over'). Lead check: the project's Settings › Integrations › Notify role (and the global role) list ntfy-phone as a choice, but picking it changes nothing: packages/master/src/integrations/legacy-bridge.ts:220-231 maps only builtin/migrated rows to notifications.channels.",
+  "expected": "SPEC §17.44.5: 'notification routing (`notifications.routes`, now by integration name)', and §17.44.7 'Add flow per provider'. An added notify integration should get a routing column, or the Add dialog and card should say it is not used yet and how to use it. VM-819 (migration) is done.",
+  "cause": "packages/web/src/pages/settings/NotificationsSettings.tsx:265-288 (ROUTE_NAMES fixed); packages/shared/src/config/schema.ts:22-31 (NOTIFICATION_CHANNELS enum); packages/master/src/push/service.ts:297-301; packages/master/src/push/ntfy.ts:149",
+  "priority": 2,
+  "milestone": "M17",
+  "labels": [
+   "integrations",
+   "notifications"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-ntfy-phone.png",
+   "/tmp/audit/config/f-route-head.png"
+  ],
+  "acc": [
+   "SPEC §17.44.5: 'notification routing (`notifications.routes`, now by integration name)', and §17.44.7 'Add flow per provider'. An added notify integration should get a routing column, or the Add dialog and card should say it is not used yet and how to use it. VM-819 (migration) is done.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-integrations-cosmetics",
+  "refs": [
+   "config3",
+   "config4",
+   "global9",
+   "project1"
+  ],
+  "kind": "cosmetic",
+  "title": "Integrations cosmetics: test error shown twice with nested '(host not found (DNS))', 'Add a ai integration', 'GitHub (GitHub)', Registry Add opens on a git preset, two primary buttons on AI, raw role names 'Repo Host'/'Ai' in project Settings",
+  "screen": "Integrations pages, project Settings › Integrations",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "/integrations/registry > registry-home > Test (as the brief allows); wait ~3 s. / Open each /integrations/<tab> and click Add; on /integrations/git also click '+ Provider'. Cancel. / Open /accounts (redirects to /integrations/ai) at 1280. / Open /projects/shop/settings?section=integrations and compare with /integrations/ai, /integrations/trackers.",
+  "wrong": "- [ ] **Integration card shows the same failure twice after Test (health error + test result); error texts read '(host not found (DNS))' and start in lower case** (`/integrations/registry`): registry-home after Test: two identical red lines 'the registry is unreachable (host not found (DNS))'. Other cards say 'ntfy is unreachable (host not found (DNS))' and 'Gitea unreachable (host not found (DNS))'. The texts use nested parentheses and inconsistent subjects and case ('the registry…', 'Gitea unreachable', 'Vault at https://… is unreachable'). _Cause: packages/web/src/pages/integrations/IntegrationsPage.tsx:340-349; packages/master/src/git/fetch.ts:24 + registry/oci-adapter.ts:73, integrations/secrets-vault.ts:136, notify-ntfy.ts:169_\n- [ ] **Integration Add dialog: 'Add a ai/notifications/trackers/secrets integration', a 'GitHub (GitHub)' option, and on Registry/Trackers it opens on the Codeberg git preset with git-only fields** (`/integrations/registry`): Titles: 'Add a ai integration', 'Add a notifications integration', 'Add a trackers integration', 'Add a secrets integration'. Provider options include 'GitHub (GitHub)' next to 'GitHub', plus 'Codeberg (Forgejo)' and 'GitLab.com (GitLab)'. On the Registry tab the dialog defaults to 'Codeberg (Forgejo)' and shows 'Owner: Organization or user that holds the projects' repositories' and 'Changes (pushes, issues, pull requests) Automatic/Webhooks/Polling'. On the Git tab, '+ Add' and the Git providers card's '+ Provider' open two different add dialogs for the same thing: Add lists Codeberg/GitHub/GitLab/Bitbucket/Forgejo/Gitea; Provider lists only Gitea/GitHub/GitLab. _Cause: packages/web/src/pages/integrations/IntegrationsPage.tsx:591 (`Add a ${tab.label.toLowerCase()} integration`), :511 (pollable by provider, not by tab kind); packages/web/src/pages/integrations/model.ts:192-198, 275-295 (presets always first; label `${label} (${providerLabel})` → 'GitHub (GitHub)')_\n- [ ] **/integrations/ai (where /accounts lands): two orange primary buttons, '+ Add' and '+ Account', one above the other** (`/accounts → /integrations/ai`): Header '+ Add' (IntegrationsPage) and '+ Account' beside Limits view/Logins per node are both filled orange primaries; which one adds an account is unclear. _Cause: packages/web/src/pages/integrations/IntegrationsPage.tsx:135 and packages/web/src/pages/AccountsPage.tsx:284 (both kind=\"primary\")_\n- [ ] **Project Settings › Integrations: role names are raw enums capitalised by CSS ('Repo Host', 'Issue Sources', 'Notify', 'Ai') and differ from the Integrations tabs (Git, Trackers, Notifications, AI)** (`/projects/shop/settings?section=integrations`): Row titles 'Repo Host', 'Registry', 'Issue Sources', 'Notify', 'Ai', 'Deploy'. The 'All integrations' link in the same card leads to tabs named Git / Registry / Notifications / AI / Trackers / Deploy. 'Ai' is a broken acronym. Screen readers get the lowercase raw text ('ai for this project', 'issue sources for this project'). _Cause: packages/web/src/pages/integrations/model.ts:364 roleLabel = role.replace(/_/g,' ') + `capitalize` class at packages/web/src/pages/integrations/ProjectRoles.tsx:143; the same roleLabel feeds the 'Used by' lines (model.ts:374,386)._",
+  "expected": "- Integration card shows the same failure twice after Test (health error + test result); error texts read '(host not found (DNS))' and start in lower case: One error line per cause: hide health.error while a fresh test result says the same thing. Brief: duplicate controls/text. Consistent wording (brief: same thing named two ways).\n- Integration Add dialog: 'Add a ai/notifications/trackers/secrets integration', a 'GitHub (GitHub)' option, and on Registry/Trackers it opens on the Codeberg git preset with git-only fields: Grammatical singular titles ('Add an AI integration', 'Add a notification channel'). Presets of the tab's kind first (SPEC §17.44.7: 'Add flow per provider with presets'), and only the fields that matter to that kind. One add entry per thing on a tab (brief: duplicate controls). The Git one is transitional per §17.44.7/VM-1038 but should at least be labelled apart.\n- /integrations/ai (where /accounts lands): two orange primary buttons, '+ Add' and '+ Account', one above the other: DESIGN.md §4 Button (line 85): 'primary (orange, one per view)'.\n- Project Settings › Integrations: role names are raw enums capitalised by CSS ('Repo Host', 'Issue Sources', 'Notify', 'Ai') and differ from the Integrations tabs (Git, Trackers, Notifications, AI): Same thing named one way (brief: inconsistent wording); the integration tab labels in packages/web/src/pages/integrations/model.ts:30-44 (INTEGRATION_TABS: 'Git', 'Notifications', 'AI', 'Trackers') are the established names; DESIGN line 104 ConfigTable: 'human label' for settings rows (raw keys only as the mono key line).",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M13",
+  "labels": [
+   "integrations"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-dup-error.png",
+   "/tmp/audit/config/f-add-registry.png",
+   "/tmp/audit/global/F-ai-two-primary.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-pipeline-rollback-option",
+  "refs": [
+   "config5"
+  ],
+  "kind": "bug",
+  "title": "Pipeline editor offers 'On failure: rollback' on rollback steps (and on steps of a pipeline with no rollback steps), which Save then rejects",
+  "screen": "pipeline editor (pipeline-shop-*, shop-pipelines-new, pipeline-global-*)",
+  "path": "/projects/shop/pipelines/deploy-web-production-eu-west-with-a-long-name",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open the deploy-web-production… pipeline, expand Rollback steps > undo, look at On failure. Also open New pipeline (no rollback steps): the build step still offers 'rollback'. Not saved.",
+  "wrong": "The rollback step 'undo' shows the segmented control 'On failure: stop | continue | rollback'. The master's validation refuses it ('a rollback step cannot fail over to rollback'), and 'rollback' on a main step when rollback_steps is empty (service.ts:381). The editor offers both choices everywhere.",
+  "expected": "Form controls should not offer values the server rejects (brief: broken behaviour). SPEC §17.45.1 step `on_failure stop | continue | rollback`; §17.45 'A failed rollback step stops the rollback unless it says continue'. Rollback steps: stop | continue only. Main steps: rollback disabled, with a reason, while there are no rollback steps.",
+  "cause": "packages/web/src/pages/pipelines/PipelineEditor.tsx:986-992 (same options for both zones); packages/master/src/pipelines/service.ts:381, 455-457",
+  "priority": 3,
+  "milestone": "M19",
+  "labels": [
+   "pipelines"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-rollback.png"
+  ],
+  "acc": [
+   "Form controls should not offer values the server rejects (brief: broken behaviour). SPEC §17.45.1 step `on_failure stop | continue | rollback`; §17.45 'A failed rollback step stops the rollback unless it says continue'. Rollback steps: stop | continue only. Main steps: rollback disabled, with a reason, while there are no rollback steps.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-pipeline-cosmetics",
+  "refs": [
+   "config6",
+   "config7",
+   "config9",
+   "config10"
+  ],
+  "kind": "cosmetic",
+  "title": "Pipelines cosmetics: failed HTTP step 'exit code 1', raw cron 'schedule 0 3 * * *', Approval help says every run waits (owner runs skip it), raw squashed YAML parser error",
+  "screen": "Pipelines",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Open the failed run of deploy-web-production-eu-west-with-a-long-name. / Open /pipelines and the deploy-web-production… pipeline (Triggers). Compare with /settings/automations > Schedules. / Open /projects/shop/pipelines/release (General > Approval), then its succeeded run. / New pipeline > YAML, replace the text with an unclosed '[', click Form. Not saved.",
+  "wrong": "- [ ] **Failed HTTP pipeline step is summarised as 'exit code 1' / 'exit 1' instead of the status mismatch** (`/projects/shop/pipelines/deploy-web-production-eu-west-with-a-long-name/runs/<id>`): Run header 'Error: step deploy failed: exit code 1'; step row 'exit 1', and 'exit code 1' above the log, for an http step. Only the log says 'HTTP 200 OK — expected 418'. Successful http steps show 'exit 0'. _Cause: packages/master/src/pipelines/targets.ts:35 (http steps map to 0/1), executor.ts:950 (`exit code ${res.exit_code}`); packages/web/src/pages/pipelines/PipelineRuns.tsx:302_\n- [ ] **Pipelines show schedule triggers as raw cron ('schedule 0 3 * * *'), while Automations > Schedules says 'every Monday at 09:00' with the next time** (`/pipelines`): Pipeline list: 'manual · schedule 0 3 * * * · 2 steps'. Editor trigger row: a bare '0 3 * * *' input with no reading or next run. Settings > Automations: '0 9 * * 1  every Monday at 09:00 … next Mon 14 Dec, 09:00'. _Cause: packages/web/src/pages/pipelines/model.ts:343-344_\n- [ ] **Approval toggle help says 'Each run waits for your approval in the inbox first', but the owner's own Run skips approval by design, and the run page does not say so** (`/projects/shop/pipelines/release`): release has Approval on. Help text: 'Each run waits for your approval in the inbox first.' The owner-started run went straight to 'succeeded', and its summary shows only 'Trigger manual by owner', with no 'approved by starting it'. This matches SPEC §17.45 ('The owner's own manual start of a pipeline with approval on is its approval (no card)'), so the behaviour is correct, but the UI text contradicts it. _Cause: packages/web/src/pages/pipelines/PipelineEditor.tsx:211_\n- [ ] **Pipeline YAML view shows the yaml library's raw message with its code frame squashed into one line ('… at line 2, column 9: steps: [ ^.')** (`/projects/shop/pipelines/_new`): Typing 'name: x / steps: [' and switching to Form shows: 'Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 9: steps: [ ^.' _Cause: packages/web/src/pages/pipelines/PipelineEditor.tsx:135-137 (errorMessage(e) of the yaml error), :173-176 (<p> collapses the frame's newlines)_",
+  "expected": "- Failed HTTP pipeline step is summarised as 'exit code 1' / 'exit 1' instead of the status mismatch: HTTP steps have no process exit code: the error should read e.g. 'step deploy failed: HTTP 200, expected 418' and the row should show the status, not 'exit 0/1'. Brief: raw/wrong data shown to the owner. DESIGN.md:325: the failure view jumps to the failed step's error lines and hint.\n- Pipelines show schedule triggers as raw cron ('schedule 0 3 * * *'), while Automations > Schedules says 'every Monday at 09:00' with the next time: Same thing shown the same way (brief: inconsistent wording). Reuse describeCron (ui/SettingField.tsx:120) in triggerText and beside the editor's cron input, as the schedules section does.\n- Approval toggle help says 'Each run waits for your approval in the inbox first', but the owner's own Run skips approval by design, and the run page does not say so: SPEC §17.45 executor paragraph (VM-989). Help e.g. 'Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval.' The run summary should note 'approval: started by the owner'.\n- Pipeline YAML view shows the yaml library's raw message with its code frame squashed into one line ('… at line 2, column 9: steps: [ ^.'): Brief: raw error strings. Show 'YAML error at line 2, column 9' with the parser message, and keep the code frame preformatted (or mark the line in the textarea).",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M19",
+  "labels": [
+   "pipelines"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-exitcode.png",
+   "/tmp/audit/config/f-cron-list.png",
+   "/tmp/audit/config/f-approval-help.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-pipeline-phone-targets",
+  "refs": [
+   "config8"
+  ],
+  "kind": "bug",
+  "title": "Phone pipeline list: the only links in a row (name, last-run pill) are 19–20 px tall",
+  "screen": "pipelines / shop-pipelines (phone)",
+  "path": "/pipelines",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /pipelines or /projects/shop/pipelines at 390 px; measure the <a> boxes in ul[aria-label='Pipeline list'].",
+  "wrong": "At 390 px the measured link boxes are 'nightly-health' 112×19, 'release' 56×19, 'smoke-health' 96×19, and last-run links 'succeeded 15 min ago' 144×20. The rest of the row is not clickable.",
+  "expected": "DESIGN.md:49 'control height … 44–48 (phone, touch)'. VM-367 fixed the same for card and activity links: make the whole row the link, or pad the links to 44 px.",
+  "cause": "packages/web/src/pages/pipelines/PipelinesPage.tsx:121-149 (name Link), :175-177 (LastRun Link)",
+  "priority": 3,
+  "milestone": "M19",
+  "labels": [
+   "pipelines",
+   "phone"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-phone-pipelines.png"
+  ],
+  "acc": [
+   "DESIGN.md:49 'control height … 44–48 (phone, touch)'. VM-367 fixed the same for card and activity links: make the whole row the link, or pad the links to 44 px.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "c-db-card-phone",
+  "refs": [
+   "config11"
+  ],
+  "kind": "cosmetic",
+  "title": "Phone Database card: Biggest tables cuts names to 7 characters ('node_sa…', 'prompt_…') while the Growth column sits off-screen behind an uncued horizontal scroll",
+  "screen": "settings-about (Database card, phone)",
+  "path": "/settings/about",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /settings/about at 390 px and scroll to Database > Biggest tables.",
+  "wrong": "At 390 px the table is min-w 420 px inside a 358 px card. Names show 'node_sa…', 'db_samp…', 'master_…', 'entity_…', 'inbox_i…' (the name cell is max-w-0). Rows and Size take wide columns, and Growth is cut at the card edge ('-3…'), with no fade or hint.",
+  "expected": "DESIGN.md:430 lets tables scroll in their own box, but the table name is the key column and should not be the one truncated. Give the name column priority (wrap or break-all) and drop or stack Growth on phones, or add the scroll fade used elsewhere (ScrollX hint).",
+  "cause": "packages/web/src/pages/settings/DatabaseCard.tsx:226-239",
+  "priority": 3,
+  "milestone": "M8",
+  "labels": [
+   "settings",
+   "phone"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/config/f-phone-dbtables.png"
+  ],
+  "acc": [
+   "DESIGN.md:430 lets tables scroll in their own box, but the table name is the key column and should not be the one truncated. Give the name column priority (wrap or break-all) and drop or stack Growth on phones, or add the scroll fade used elsewhere (ScrollX hint).",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "p-ai-role-none",
+  "refs": [
+   "project0"
+  ],
+  "kind": "bug",
+  "title": "Project Settings › Integrations: the AI role reads 'none · platform default' although an empty ai role means every allowed account is used",
+  "screen": "shop-settings-integrations",
+  "path": "/projects/shop/settings?section=integrations",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /projects/shop/settings?section=integrations (1280 or 390 px), look at the Ai row.",
+  "wrong": "Row 'Ai': 'none' + 'platform default' pill, 'Use the default' checked, claude-max / codex-pi / openrouter-key unchecked. GET /api/v1/projects/shop/integrations → ai {value: [], source: 'default', effective: []}. Shop's runs do run on claude-max (Runs tab: every run 'pi5-master · claude-max'). The owner reads it as 'this project has no AI integration'.",
+  "expected": "SPEC §17.44 role table (docs/SPEC.md:6201): ai = 'list of names, in order (empty = every allowed account)'; SPEC VM-1039 (docs/SPEC.md:6297): the section lists 'every role with its effective integrations'. Empty ai should read like 'every allowed account (N)' (or list them), not 'none'.",
+  "cause": "packages/web/src/pages/integrations/ProjectRoles.tsx:144-157 renders 'none' whenever r.effective is empty, for every role; the master also returns effective: [] for an empty ai role (packages/master/src/integrations/service.ts roles(), ~:1011) instead of the accounts that apply.",
+  "priority": 2,
+  "milestone": "M13",
+  "labels": [
+   "integrations",
+   "project-settings"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/project/f-integrations-roles-light-d.png",
+   "/tmp/audit/project/f-integrations-ai-light-p.png"
+  ],
+  "acc": [
+   "SPEC §17.44 role table (docs/SPEC.md:6201): ai = 'list of names, in order (empty = every allowed account)'; SPEC VM-1039 (docs/SPEC.md:6297): the section lists 'every role with its effective integrations'. Empty ai should read like 'every allowed account (N)' (or list them), not 'none'.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "p-start-run-409",
+  "refs": [
+   "project2"
+  ],
+  "kind": "bug",
+  "title": "Start-run confirm dialogs log 'Failed to load resource: 409' to the console when no node can take the run (expected state handled by the dialog)",
+  "screen": "shop-board-drawer (Run this task now…) / shop header Run now › Choose task, node…",
+  "path": "/projects/shop/board?task=SHO-1",
+  "variants": [
+   "light-d",
+   "light-p"
+  ],
+  "steps": "390 or 1280 px, master with no ready node: /projects/shop/board?task=SHO-1 › Run this task now… (or header Run now ▾ › Choose task, node…); watch the console; Cancel.",
+  "wrong": "Opening 'Run this task now…' in the task drawer, or Run now ▾ › 'Choose task, node…', with the only node unreachable: the dialog correctly shows 'No node can take the run: pi5-master: unreachable.', but the browser console gets '409 POST /api/v1/projects/<id>/runs/preview' + 'Failed to load resource: the server responded with a status of 409 (Conflict)' — once per dialog open and per field change.",
+  "expected": "VM-616 (done) rule: expected states answer 200 with a state field so the console stays clean — e2e and click-QA treat console errors as failures (docs/design/CLICK-QA.md:7,14). API.md:440 documents runs/preview's refusals as 409s, so the preview could answer 200 {refused: {code, message, forceable}} instead.",
+  "cause": "packages/web/src/pages/board/StartRun.tsx:285-291 (preview query) against POST /projects/:id/runs/preview (packages/master/src/runs/service.ts:1471) which throws the start's 409 no_placement.",
+  "priority": 3,
+  "milestone": "M23",
+  "labels": [
+   "board"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/project/f-start-run-409-light-d.png"
+  ],
+  "acc": [
+   "VM-616 (done) rule: expected states answer 200 with a state field so the console stays clean — e2e and click-QA treat console errors as failures (docs/design/CLICK-QA.md:7,14). API.md:440 documents runs/preview's refusals as 409s, so the preview could answer 200 {refused: {code, message, forceable}} instead.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "p-export-environments",
+  "refs": [
+   "project4"
+  ],
+  "kind": "bug",
+  "title": "Project Settings › Export promises 'environments' in the archive; environments are gone and the export holds neither environments nor pipelines",
+  "screen": "shop-settings-general (Export card)",
+  "path": "/projects/shop/settings",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Open /projects/shop/settings (General), read the Export card.",
+  "wrong": "'The whole project as one file — tasks, milestones, memory, prompts with their versions, config, skills, MCP servers, automations, environments and history — …'. The exporter writes repos, milestones, tasks, lanes, memories, prompts, prompt_versions, skills, mcp_servers, automations, runbooks, schedules, pause_points, history (+ optional artifacts/runs): no environments, no pipelines (which replaced them).",
+  "expected": "SPEC §17.44 role table (docs/SPEC.md:6202, deploy row): 'environments are gone (VM-991)'. The text should list what the archive really holds (runbooks, schedules, lanes…); whether project pipelines should be exported is for the lead to decide (they are not today).",
+  "cause": "packages/web/src/pages/projects/ProjectArchive.tsx:96-98 (text); packages/master/src/projects/export.ts:101-126 (entities written).",
+  "priority": 3,
+  "milestone": "M19",
+  "labels": [
+   "project-settings"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/project/f-export-environments-light-d.png"
+  ],
+  "acc": [
+   "SPEC §17.44 role table (docs/SPEC.md:6202, deploy row): 'environments are gone (VM-991)'. The text should list what the archive really holds (runbooks, schedules, lanes…); whether project pipelines should be exported is for the lead to decide (they are not today).",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "p-phone-more-tab",
+  "refs": [
+   "project7"
+  ],
+  "kind": "bug",
+  "title": "Phone: when the current tab sits behind More, the main tab row stays scrolled to its start and the highlighted More tab is off-screen",
+  "screen": "workshop-board / workshop-runs (also every workshop More tab; products' Repos/Automations/Runbooks/Containers/Pipelines)",
+  "path": "/projects/tcl-tv-cleanup/board",
+  "variants": [
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "390 px: open /projects/tcl-tv-cleanup/board (or /runs, /inbox, /repos) or /projects/shop/repos; look at the first tab row.",
+  "wrong": "Workshop Board/Runs at 390 px: main row shows 'Chat Files Runbooks Memory Terminal' with no tab marked current; the underlined 'More' (current) and 'Settings' are scrolled out to the right. Shop › Repos: main row shows 'Controller Board 2 Milestones Lanes Runs…' from the start, More off-screen. Only the second pill row shows where you are. Measured on the live master at 390 px, /projects/shop/repos: nav[aria-label='Project sections'] scrollLeft 0, scrollWidth 882, the current 'More' button at x 795–870 (viewport 390).",
+  "expected": "DESIGN §ProjectTabs (line 109): header and tabs stay on screen, the More row is 'open while one of them is current'; the active tab is kept in view (VM-353, ui/scroll.ts useActiveInView). The More toggle is the current item of the main row and should be scrolled into view like any active tab.",
+  "cause": "packages/web/src/pages/ProjectPage.tsx:366-377 — the More <button> never gets aria-current, and ui/scroll.ts:5 bringActiveIntoView only looks for [aria-current=\"page\"], so with a More tab current the main row finds nothing to scroll to.",
+  "priority": 2,
+  "milestone": "M23",
+  "labels": [
+   "phone",
+   "project"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/project/b/more-row-phone.png",
+   "/tmp/audit/project/b/wru-p-tabs.png"
+  ],
+  "acc": [
+   "DESIGN §ProjectTabs (line 109): header and tabs stay on screen, the More row is 'open while one of them is current'; the active tab is kept in view (VM-353, ui/scroll.ts useActiveInView). The More toggle is the current item of the main row and should be scrolled into view like any active tab.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "p-lane-plus-enabled",
+  "refs": [
+   "project8"
+  ],
+  "kind": "bug",
+  "title": "Lanes tab with parallel.max_lanes = 1: '+ Lane' is enabled although the master refuses every lane, and the chip reads '0 of 1 parallel lanes' as if one lane were allowed",
+  "screen": "long-lanes (and shop-lanes: every project with the default parallel.max_lanes = 1)",
+  "path": "/projects/kvartyrna-bukhhalteriia/lanes",
+  "variants": [
+   "light-d",
+   "light-p",
+   "dark-d",
+   "dark-p"
+  ],
+  "steps": "Open /projects/kvartyrna-bukhhalteriia/lanes (max_lanes default 1); '+ Lane' is clickable (compare Sync Music: '+ Lane (limit reached)' disabled).",
+  "wrong": "Chip '0 of 1 parallel lanes (owner-set)' in the accent (limit) style, an enabled '+ Lane' button, and below it 'No lanes open … Raise parallel.max_lanes above 1 in Settings to allow lanes.' The button only has a hover title 'Raise parallel.max_lanes in Settings first' (nothing on phones); submitting the dialog gets 409 lanes_disabled from the master.",
+  "expected": "SPEC §17.35 / DESIGN line 109: lanes exist only once the owner allows more than 1; the master refuses with lanes_disabled (packages/master/src/lanes/service.ts:458). The button should be disabled (or a link to the setting) when maxLanes ≤ 1, like the limit-reached state, and the counter should not suggest one lane is available.",
+  "cause": "packages/web/src/pages/board/LanesTab.tsx:85 (full = open.length >= maxLanes) and :110-115 (disabled={full} only; title-only hint for maxLanes <= 1); same pattern in Lanes.tsx:329-334.",
+  "priority": 3,
+  "milestone": "M23",
+  "labels": [
+   "lanes"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/project/b/long-lanes-plus.png"
+  ],
+  "acc": [
+   "SPEC §17.35 / DESIGN line 109: lanes exist only once the owner allows more than 1; the master refuses with lanes_disabled (packages/master/src/lanes/service.ts:458). The button should be disabled (or a link to the setting) when maxLanes ≤ 1, like the limit-reached state, and the counter should not suggest one lane is available.",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "p-cosmetics",
+  "refs": [
+   "project3",
+   "project5",
+   "project6",
+   "project9",
+   "project10"
+  ],
+  "kind": "cosmetic",
+  "title": "Project pages cosmetics: Repos link says 'Settings › Git', project Inbox wraps everything in a 'Shop' group, 'sleeping' vs 'idle' for one chat, stuck lane as plain yellow text, dormant workshop 'Status active'",
+  "screen": "Project tabs (Repos, Inbox, Chats/Runs, Lanes, workshop Settings)",
+  "path": "",
+  "variants": [
+   "dark-d",
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Open /projects/shop/repos (More › Repos), click 'Settings › Git'. / Open /projects/shop/inbox (also /projects/kvartyrna-bukhhalteriia/inbox) at 1280 or 390 px. / Compare /projects/shop/chats with /projects/shop/runs (chat rows). / Open /projects/sync-music/lanes and compare lane B's paused line with the Board's Lanes panel (/projects/sync-music/board). / Open /projects/tcl-tv-cleanup/settings (a dormant workshop).",
+  "wrong": "- [ ] **Repos tab: the git provider line links 'Settings › Git' but the link opens Integrations › Git (the section moved)** (`/projects/shop/repos`): 'provider Built-in git server http://127.0.0.1:3101/git/ owner vibemachine reachable Settings › Git' — the link goes to /integrations/git; there is no Settings › Git any more (sidebar: Integrations). _Cause: packages/web/src/pages/repos/ReposPage.tsx:80-82 (label) — also the stale comment at :43._\n- [ ] **Project Inbox tab: a collapsible 'Shop' project group repeats the page's project name and the counts shown right above it** (`/projects/shop/inbox`): Under the project header 'Shop' and the summary '1 need you 2 FYI 0 urgent' the list starts with a group header '⌄ ● Shop 1 need you 2 FYI ⚠ 1 blocking  ✓ OK all 2 FYI' wrapping every item. Collapsing it (one tap) empties the whole tab. On phones it costs a row before the first item. _Cause: packages/web/src/pages/InboxPage.tsx:1218-1230 renders ProjectGroupView for project-scoped pages too (only inboxHref is suppressed when `scope` is set)._\n- [ ] **An idle chat is 'sleeping' in the Chats list but 'idle' in the Runs tab (same session, two names)** (`/projects/shop/chats`): Chats: 'Why does the checkout pag… sleeping'; Runs tab row for the same chat run ht222w42: status 'idle' (the project has two chats, stopped + idle in Runs, stopped + sleeping in Chats). _Cause: packages/web/src/pages/chats/ChatsPage.tsx:131 (and pages/controller/ControllerChat.tsx:512) map idle → 'sleeping'; the Runs list uses the plain StatusPill (packages/web/src/pages/runs/RunsPage.tsx:333)._\n- [ ] **Lanes tab: a stuck lane's paused line is plain yellow text — the merge task key is not a link and 'stuck' is not red, unlike the Board's lane strip** (`/projects/sync-music/lanes`): Lane B: 'paused: merge conflict: SM-7 (stuck: its run was lost (SM-7 in review))' all yellow, SM-7 not a link, nested double parentheses. The Board's lane item for the same lane shows 'paused (stuck): merge conflict: SM-7' with SM-7 as an underlined link and '(stuck)' in red. _Cause: packages/web/src/pages/board/LanesTab.tsx:263 renders pausedText(lane) as plain text; the Board uses PausedReason/Stuck (packages/web/src/pages/board/Lanes.tsx:395-410)._\n- [ ] **Workshop Settings › General shows Status 'active' while the header of the same page says 'dormant'** (`/projects/tcl-tv-cleanup/settings`): Header pill 'dormant'; the Project card right below: 'Status [active]'. _Cause: packages/web/src/pages/settings/ProjectSettings.tsx:264-266 renders <StatusPill status={project.status}/> without the dormant_since check used in ProjectPage.tsx:479-481._",
+  "expected": "- Repos tab: the git provider line links 'Settings › Git' but the link opens Integrations › Git (the section moved): SPEC VM-1039 block (docs/SPEC.md:6295-6300): git providers live under Integrations (/integrations/<tab>); label the link 'Integrations › Git' like the rest of the app.\n- Project Inbox tab: a collapsible 'Shop' project group repeats the page's project name and the counts shown right above it: DESIGN line 109 (Inbox, VM-1027): 'the inbox page fixed to the items this project's runs, controller and jobs sent' — one project, so no project grouping (brief: duplicate headers). Keep the task groups; move 'OK all 2 FYI' next to Select.\n- An idle chat is 'sleeping' in the Chats list but 'idle' in the Runs tab (same session, two names): One word per state across the app (brief: inconsistent wording); DESIGN line 35 names the state 'idle' (gray: backlog, idle, disconnected); VM-957 chose 'sleeping' for chats — the Runs list StatusPill should say the same for chat/controller runs (or both 'idle').\n- Lanes tab: a stuck lane's paused line is plain yellow text — the merge task key is not a link and 'stuck' is not red, unlike the Board's lane strip: DESIGN 'Board with lanes' (line ~616-623): 'paused: <reason>' with its task key as a link to the merge task; VM-159: task keys in text are links. The Lanes tab (DESIGN line 109, VM-1014) should show the same state the same way.\n- Workshop Settings › General shows Status 'active' while the header of the same page says 'dormant': VM-423 rule (ProjectPage.tsx:478 comment): 'a dormant workshop is \"dormant\", not \"active\"'; one state per project across the page (DESIGN line 605: workshop header with workshop + dormant pills).",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M23",
+  "labels": [
+   "project"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/project/f-repos-settings-git-light-d.png",
+   "/tmp/audit/project/f-project-inbox-group-header-light-d.png",
+   "/tmp/audit/project/f-chats-sleeping-light-d.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ },
+ {
+  "id": "l-widget-cosmetics",
+  "refs": [],
+  "kind": "cosmetic",
+  "title": "Chat widgets: phone tables squeeze text columns to 4-5 letters ('merg / e'), follow-up cards mix date formats and show raw cron, chart axis drops the date, Chart/Table toggle moves",
+  "screen": "Controller and chat widgets (table, chart, follow_up)",
+  "path": "",
+  "variants": [
+   "dark-p",
+   "light-d",
+   "light-p"
+  ],
+  "steps": "Seed a table request with a long text value (docs/research/ui-audit-2026-12-08/seed-widgets.mjs), open /projects/shop/controller at 390 px. / Open /projects/shop/controller with the two follow-ups of seed-widgets.mjs. / Open /projects/shop/controller, the node_history and run_stats charts of seed-widgets.mjs.",
+  "wrong": "- [ ] **Table widget on phones squeezes text columns to a few characters** (`/projects/shop/controller`): Chat table 'Runs per mode, last 7 days' at 390 px: the Mode column is ~5 characters wide while the numeric columns stay on one line, so 'merge' breaks as 'merg / e' and a long value takes ~30 lines of 4-5 letters ('resea / rch- / chec / kout- …'); 'Time' is behind the horizontal scroll ('More columns to the right' is shown). _Cause: packages/web/src/transcript/DataRequestCard.tsx:211 (text cells `max-w-[40ch] [overflow-wrap:anywhere]` with no min width)_\n- [ ] **Follow-up card mixes date formats and shows a raw cron** (`/projects/shop/controller`): One card reads 'stops waiting 15 Dec 2026, 00:54' and 'When: at 2026-12-09 12:54 UTC' (ISO + UTC suffix); a cron follow-up reads 'When: cron 0 9 * * 1 (Europe/Kyiv), at 2026-12-14 07:00 UTC' — the raw expression, while Settings › Automations says 'every Monday at 09:00'. _Cause: packages/web/src/transcript/FollowUpRequestCard.tsx:51,174 use the shared followUpWhenText (packages/shared/src/schemas/follow-up-when.ts), which is also the text sent to the agent_\n- [ ] **Chart widget cosmetics: x-axis drops the date, toggle position varies** (`/projects/shop/controller`): Node history chart axis: '7 Dec 00:57 · 7 Dec 12:45 · 00:54' (the last label is 8 Dec but shows only the time); the Chart/Table toggle sits right of the note in one chart and on its own line at the left in the others (justify-between + wrap). _Cause: packages/web/src/transcript/DataRequestCard.tsx:121-134 (toggle row), axis labels in the same file (~430)_",
+  "expected": "- Table widget on phones squeezes text columns to a few characters: DESIGN §6: text is truncated with an ellipsis or wraps at word boundaries; short words never break. Give text columns a minimum width (e.g. 12ch) and let the table scroll, or wrap at word boundaries only.\n- Follow-up card mixes date formats and shows a raw cron: One date format per screen (DESIGN §6 numbers/times consistent); cron described like Automations › Schedules (describeCron) with the next time in the viewer's format.\n- Chart widget cosmetics: x-axis drops the date, toggle position varies: Axis labels of one chart use one format (a label after midnight carries its date); the toggle keeps one place (DESIGN §4 consistent controls).",
+  "cause": null,
+  "priority": 3,
+  "milestone": "M5",
+  "labels": [
+   "chat"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/lead/L1-phone-table-squeezed.png",
+   "/tmp/audit/lead/L1-followup-dates.png",
+   "/tmp/audit/lead/L1-chart-axis.png"
+  ],
+  "acc": [
+   "Every checklist item fixed or answered with a reason in the handoff",
+   "Checked at 1280 and 390 px in light and dark; a unit test or an e2e test (e2e/screens.spec.ts style, both viewports) covers it"
+  ]
+ }
+]
