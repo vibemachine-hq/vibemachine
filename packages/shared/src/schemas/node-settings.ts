@@ -11,6 +11,7 @@ import {
   nodeSettingMeta,
   nodeSettingProblem,
   type AUTO_UPDATE_CHANNELS,
+  type NODE_MEMORY_MODES,
   type NETWORK_CEILINGS,
   type NODE_RUNTIMES,
   type NodeRunMode,
@@ -35,6 +36,7 @@ export interface NodeSettingValues {
   'max_runs_per_mode.terminal': number | null;
   'max_runs_per_mode.research': number | null;
   'max_runs_per_mode.design': number | null;
+  'placement.memory_mode': (typeof NODE_MEMORY_MODES)[number];
   max_load_per_core: number;
   thermal_policy: (typeof THERMAL_POLICIES)[number];
   'disk.gc_threshold_pct': number;

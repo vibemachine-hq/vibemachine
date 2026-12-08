@@ -194,6 +194,76 @@ describe('WebSocket /events', () => {
     expect(forbidden.statusCode).toBe(403);
   });
 
+  it('streams run transcripts and logs to a run token only for runs it may read (VM-1284)', async () => {
+    const p = project('alpha');
+    const task = (title: string) => mdb.repos.tasks.create({ project_id: p.id, title, created_by: 'owner' } as never);
+    const [mine, theirs, later] = [task('mine'), task('theirs'), task('later')];
+    const run = (mode: 'dev' | 'test' | 'research', taskIds: string[]) =>
+      mdb.repos.runs.create({
+        project_id: p.id,
+        mode,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+        task_ids: taskIds,
+      } as never);
+    const dev = run('dev', [mine.id]);
+    const related = run('test', [mine.id]);
+    const unrelated = run('dev', [theirs.id]);
+    const research = run('research', []);
+    const publishAll = () => {
+      for (const r of [dev, related, unrelated]) {
+        bus.publish({ type: 'run.event', actor: 'node:n', project_id: p.id, run_id: r.id, data: { run_id: r.id } });
+        bus.publish({ type: 'run.log', actor: 'system', project_id: p.id, run_id: r.id, data: { run_id: r.id } });
+      }
+      bus.publish({ type: 'task.updated', actor: 'owner', project_id: p.id, data: { end: true } });
+    };
+    const runsSeen = async (secret: string) => {
+      const c = await connect('?topics=run.event,run.log,task.updated', secret);
+      publishAll();
+      const got = await c.until(1);
+      while (got.at(-1)?.type !== 'task.updated') await c.until(got.length + 1);
+      c.ws.terminate();
+      return got
+        .filter((e) => e.type !== 'task.updated')
+        .map((e) => `${e.type}:${(e.data as { run_id: string }).run_id}`);
+    };
+    const both = (...ids: string[]) => ids.flatMap((id) => [`run.event:${id}`, `run.log:${id}`]);
+
+    const devSecret = tokens.create({ scope: `run:${dev.id}` }).secret;
+    expect(await runsSeen(devSecret)).toEqual(both(dev.id, related.id));
+    // Owner, controllers and research runs read the whole project.
+    expect(await runsSeen(owner())).toEqual(both(dev.id, related.id, unrelated.id));
+    expect(await runsSeen(tokens.create({ scope: 'controller:alpha' }).secret)).toEqual(
+      both(dev.id, related.id, unrelated.id),
+    );
+    expect(await runsSeen(tokens.create({ scope: `run:${research.id}` }).secret)).toEqual(
+      both(dev.id, related.id, unrelated.id),
+    );
+    // A task the dev run takes while subscribed relates the runs holding it.
+    const c = await connect('?topics=run.event', devSecret);
+    mdb.repos.runs.update(dev.id, { task_ids: [mine.id, later.id] });
+    const another = run('test', [later.id]);
+    bus.publish({
+      type: 'run.event',
+      actor: 'node:n',
+      project_id: p.id,
+      run_id: unrelated.id,
+      data: { run_id: unrelated.id },
+    });
+    bus.publish({
+      type: 'run.event',
+      actor: 'node:n',
+      project_id: p.id,
+      run_id: another.id,
+      data: { run_id: another.id },
+    });
+    const got = await c.until(1);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(got.map((e) => (e.data as { run_id: string }).run_id)).toEqual([another.id]);
+  });
+
   it('rejects anonymous, node and malformed subscriptions before the upgrade', async () => {
     const get = (url: string, secret?: string) =>
       app.inject({ method: 'GET', url, headers: secret ? { authorization: `Bearer ${secret}` } : {} });

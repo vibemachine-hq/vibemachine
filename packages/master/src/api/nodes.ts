@@ -5,6 +5,7 @@ import {
   routes,
   type JsonObject,
   type Node,
+  type Run,
   type NodeToolChange,
   type PruneRequest,
 } from '@vibem/shared';
@@ -70,6 +71,8 @@ export function registerNodeRoutes(
   logs?: NodeLogService,
   /** The owner's inbox: join tokens of the global controller go there (task VM-437); absent = 503 for it. */
   inbox?: () => InboxService | undefined,
+  /** How placement counts a node's run memory (VM-1311, `runs_resources.memory`); absent = not shown. */
+  memoryAccount?: (node: Node, active: readonly Run[]) => NonNullable<Node['runs_resources']>['memory'],
 ): void {
   const docker = new DockerActionService(nodes, events, api.permissions, deps.repos.runs);
   /** Enqueues a `docker.prune` job (task 247). */
@@ -212,7 +215,10 @@ export function registerNodeRoutes(
     const live = nodes.liveBuild(node.id);
     const full: Node = {
       ...node,
-      runs_resources: withTaskKeys(nodeRunResources(node, active), active),
+      runs_resources: withTaskKeys(
+        { ...nodeRunResources(node, active), ...(memoryAccount ? { memory: memoryAccount(node, active) } : {}) },
+        active,
+      ),
       // The in-process node of a master+node master reports its memory as the master's (VM-600, VM-794).
       role: node.last_heartbeat?.agent_memory?.with_master ? 'master+node' : 'node',
       // The live connection (VM-26): its protocol and since when; null while not connected.

@@ -1369,6 +1369,58 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       related: ['placement.{1}.prefer'],
     },
+    'placement.memory_mode': {
+      label: 'Memory counting for placement',
+      description:
+        'How placement counts the memory of a node’s active runs. reserved = their memory requests (a node takes as ' +
+        'many runs as their requests fit). used = their recent peak use plus headroom, so more runs fit while they ' +
+        'use less than they reserve; runs not measured yet count their request, every run keeps its memory limit, ' +
+        'and a node with a recent OOM kill counts reserved again for a while. A node can override it (node setting ' +
+        'placement.memory_mode).',
+      control: sel(['reserved', 'used']),
+      related: [
+        'placement.memory_headroom_pct',
+        'placement.memory_floor_mb',
+        'placement.memory_window_min',
+        'placement.memory_oom_fallback_min',
+        'placement.memory_swap_max_pct',
+      ],
+    },
+    'placement.memory_headroom_pct': {
+      label: 'Headroom on used memory',
+      description: 'In used mode a run counts its peak use over the window plus this share.',
+      control: num(0, 500),
+      unit: '%',
+    },
+    'placement.memory_floor_mb': {
+      label: 'Least memory counted per run',
+      description: 'In used mode a measured run counts at least this much, however little it uses.',
+      control: num(64, 65536),
+      unit: 'MB',
+    },
+    'placement.memory_window_min': {
+      label: 'Peak window',
+      description:
+        'In used mode a run counts its highest use over this many minutes, not its last sample, so a run between two ' +
+        'builds is not counted as small.',
+      control: num(1, 120),
+      unit: 'minutes',
+    },
+    'placement.memory_oom_fallback_min': {
+      label: 'Reserved after an OOM kill',
+      description:
+        'After a run on a node was killed for memory (or lost a process to the OOM killer), the node counts reserved ' +
+        'memory for this many minutes even in used mode. 0 = no fallback.',
+      control: num(0, 1440),
+      unit: 'minutes',
+    },
+    'placement.memory_swap_max_pct': {
+      label: 'Swap pressure limit',
+      description:
+        'In used mode a node whose swap is more than this share used takes no new run (it is under memory pressure).',
+      control: num(1, 100),
+      unit: '%',
+    },
     'placement.*.prefer': {
       label: 'Preferred node labels ({1} runs)',
       description:

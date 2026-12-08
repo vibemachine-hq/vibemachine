@@ -1,16 +1,16 @@
-// VM-1223 bug hunt (steer/input): a sleeping chat is resumed with message A; message B, sent while it resumes, is
+// VM-1297 (bug hunt VM-1223, steer/input): a sleeping chat is resumed with message A; message B, sent while it resumes, is
 // held (VM-172). The provider no longer has the conversation (VM-252): end() → continueLost() starts a fresh session
 // with A only, and endRecord() drops B ('session ended'). VM-252's promise "a fresh one gets the same message;
 // nothing is lost" holds only for the first message.
 import { randomBytes } from 'node:crypto';
 import type { Node, Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { RunService, type RunDispatcher } from '../../../../packages/master/src/runs/service.js';
+import { memoryDb } from '../../test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SecretVault } from '../secrets/vault.js';
+import { RunService, type RunDispatcher } from './service.js';
 
 let mdb: MasterDatabase;
 let svc: RunService;
@@ -23,7 +23,10 @@ beforeEach(() => {
   const vault = new SecretVault({ repos: mdb.repos, key: randomBytes(32) });
   vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
   const accounts = new AccountService({ db: mdb, repos: mdb.repos, vault, events });
-  accounts.create({ provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' }, 'owner');
+  accounts.create(
+    { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+    'owner',
+  );
   project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
   connected = new Set();
   svc = new RunService({

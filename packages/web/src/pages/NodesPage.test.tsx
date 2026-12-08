@@ -34,6 +34,7 @@ import {
   removeBlocked,
   nodeRunCounts,
   nodeRunsText,
+  memoryCountedText,
 } from './NodesPage.js';
 
 const NOW = Date.now();
@@ -196,6 +197,29 @@ describe('nodes helpers', () => {
     expect(amount('disk', 218)).toBe('218 GB');
     expect(amount('cpus', 2.25)).toBe('2.3');
     expect(amount('pids', null)).toBe('—');
+  });
+
+  it('says how placement counts the run memory (VM-1311)', () => {
+    const rr = (memory: NonNullable<Node['runs_resources']>['memory'], active_runs = 4) =>
+      ({ runs_resources: { active_runs, requested: {}, runs: [], memory } }) as unknown as Node;
+    const used = {
+      mode: 'used',
+      fallback: null,
+      reserved_mb: 12288,
+      counted_mb: 2048,
+      used_mb: 864,
+      measured: 4,
+    } as const;
+    expect(memoryCountedText(rr({ ...used, headroom_pct: 30 }))).toBe(
+      'Placement counts 2048 MB of 12288 MB reserved · used mode: peak 864 MB + 30 %',
+    );
+    expect(
+      memoryCountedText(
+        rr({ ...used, mode: 'reserved', fallback: 'OOM kill of run R', counted_mb: 12288, headroom_pct: null }),
+      ),
+    ).toBe('Placement counts 12288 MB of 12288 MB reserved · reserved mode for now: OOM kill of run R');
+    expect(memoryCountedText(rr({ ...used, headroom_pct: 30 }, 0))).toBeNull();
+    expect(memoryCountedText(rr(undefined))).toBeNull();
   });
 });
 

@@ -1,5 +1,6 @@
 import { boundedSet } from '../bounded-map.js';
 import {
+  nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
   RUN_GROUP_FIELDS,
@@ -73,12 +74,17 @@ import {
   requestShare,
   resourceRefusal,
   resourceShortfall,
+  memoryAccount,
+  memoryFitNote,
   type LiveMemory,
+  type MemoryAccount,
+  type MemoryCounting,
   runResources,
   type WantedResources,
 } from './resources.js';
 import { gitStatusFromNode, gitStatusFromRun, recordPushedTip, type PushedRuns } from './git-status.js';
 import { measuredMemory, memorySetBy, withMeasuredMemory } from './memory-stats.js';
+import { RunMemoryWindow } from './memory-window.js';
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
 import { gateSuccessor, gateTakeoverMessage, testRoleFor } from './test-gate.js';
@@ -274,6 +280,13 @@ interface HeldInput {
   created_at: string;
 }
 
+/** Held messages' stored files as message attachments for a fresh session (VM-1297). */
+function heldAsMessageAttachments(held: readonly HeldInput[]): MessageAttachment[] {
+  return held.flatMap((m) =>
+    m.attachments.map((a) => ({ name: a.path.split('/').pop() || a.path, mime: a.mime, data: a.data })),
+  );
+}
+
 /** Delivered/dropped messages kept per run for `GET /runs/:id/inputs`. */
 const INPUT_HISTORY = 50;
 /** Runs whose message history is kept (VM-688): the most recently messaged ones, not every run since the start. */
@@ -288,6 +301,9 @@ const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
 
 /** A node's refusal of a message that the session takes once it is idle (it is answering or letting go). */
 const RESUMABLE_REFUSAL = /take no live input|went idle/;
+
+/** The node refuses a start of a run it is already running (`run.start` of an active run). */
+export const ALREADY_ACTIVE = /is already active on this node/;
 
 /**
  * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules and
@@ -356,6 +372,88 @@ export class RunService {
   constructor(private readonly opts: RunServiceOptions) {
     this.dispatcher = opts.dispatcher;
     this.now = opts.now ?? Date.now;
+    this.memoryWindow = new RunMemoryWindow(() => this.now());
+    // Recent memory peaks of active runs for placement's used mode (VM-1311), from the nodes' heartbeats.
+    opts.events?.subscribe((event) => this.memoryWindow.onEvent(event));
+  }
+
+  /** Live memory samples of active runs (VM-1311). */
+  readonly memoryWindow: RunMemoryWindow;
+
+  /**
+   * How placement counts the memory of `node`'s active runs (VM-1311): the node setting `placement.memory_mode`, else
+   * the config's; `used` falls back to reserved after a recent OOM kill on the node and reports swap pressure.
+   */
+  memoryCounting(node: Node, config: Pick<Config, 'placement'>): MemoryCounting {
+    const p = config.placement;
+    const own = nodeSetting(node.settings, 'placement.memory_mode');
+    const mode = own === 'reserved' || own === 'used' ? own : p.memory_mode;
+    const windowMs = p.memory_window_min * 60_000;
+    const hb = node.last_heartbeat;
+    const at = hb?.at ? Date.parse(hb.at) : NaN;
+    const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
+    const swap = fresh ? hb?.system?.swap : null;
+    const swapPct = swap && swap.total_mb > 0 ? ((swap.total_mb - swap.free_mb) / swap.total_mb) * 100 : null;
+    return {
+      mode,
+      headroomPct: p.memory_headroom_pct,
+      floorMb: p.memory_floor_mb,
+      windowMin: p.memory_window_min,
+      peakMb: (runId) => this.memoryWindow.peakMb(runId, windowMs),
+      fallback: mode === 'used' ? this.recentOomKill(node, p.memory_oom_fallback_min) : null,
+      pressure:
+        swapPct !== null && swapPct > p.memory_swap_max_pct
+          ? `swap ${Math.round(swapPct)} % used > placement.memory_swap_max_pct ${p.memory_swap_max_pct} %`
+          : null,
+    };
+  }
+
+  /**
+   * Live memory of `node` for placement (VM-973): its last heartbeat while fresh — per-run use and free RAM; idle
+   * sessions; how active runs' memory counts under `config` (VM-1311).
+   */
+  liveMemory(node: Node, config: Pick<Config, 'placement'>): LiveMemory {
+    const hb = node.last_heartbeat;
+    const at = hb?.at ? Date.parse(hb.at) : NaN;
+    const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
+    const stats = fresh ? (hb?.run_stats ?? {}) : {};
+    return {
+      usedMb: (id) => stats[id]?.memory_mb ?? null,
+      idle: (run) =>
+        (run.mode === 'controller' || run.mode === 'chat') &&
+        this.opts.repos.runs.get(run.id)?.status === 'running' &&
+        (this.opts.turnEnded?.(run.id) ?? false),
+      freeMb: fresh && hb?.ram ? hb.ram.free_mb : null,
+      minFreeMb: node.capacity.min_free_ram_mb,
+      counting: this.memoryCounting(node, config),
+    };
+  }
+
+  /**
+   * How placement counts the memory of `node`'s active runs under the global config (VM-1311; `GET /nodes`
+   * `runs_resources.memory`): projects that set their own `placement.memory_mode` count their runs their way.
+   */
+  nodeMemoryAccount(node: Node, active: readonly Run[]): MemoryAccount {
+    const global = resolveConfig({ global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides }).config;
+    return memoryAccount(active, this.liveMemory(node, global));
+  }
+
+  /** A run on the node killed for memory (or that lost a process to the OOM killer) in the last `minutes`, said. */
+  private recentOomKill(node: Pick<Node, 'id' | 'name'>, minutes: number): string | null {
+    if (minutes <= 0) return null;
+    const since = this.now() - minutes * 60_000;
+    // The newest runs of the node: one that ended within the window started among them.
+    for (const r of this.opts.repos.runs.list({ node_id: node.id, limit: 50 }) as Run[]) {
+      const ended = r.ended_at ? Date.parse(r.ended_at) : NaN;
+      if (!Number.isFinite(ended) || ended < since) continue;
+      if (!isOomFailure(r) && !r.reason?.includes(OOM_CHILD_NOTE)) continue;
+      const until = new Date(ended + minutes * 60_000).toISOString().slice(11, 16);
+      return (
+        `OOM kill of run ${r.id} on ${node.name} at ${(r.ended_at ?? '').slice(11, 16)} UTC ` +
+        `(placement.memory_oom_fallback_min ${minutes}: until ${until} UTC)`
+      );
+    }
+    return null;
   }
 
   /** Late binding: the node channel is built after the service (task 268). */
@@ -1173,7 +1271,7 @@ export class RunService {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
     // A session resuming (`starting` with a provider session) takes messages too: they wait for its turn (VM-172).
-    const resuming = run.status === 'starting' && !!run.session_ref && !stored;
+    let resuming = run.status === 'starting' && !!run.session_ref && !stored;
     if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
@@ -1188,6 +1286,20 @@ export class RunService {
     // already has the note about them).
     const prepared =
       stored ?? (await this.prepareAttachments(run, this.validate(this.projectOf(run), attachments), actor));
+    if (!stored) {
+      // Storing the files awaited: another message may have resumed the session meanwhile (VM-1296). Decide on the
+      // run as it is now, so only one message resumes it and the other is held for its turn (VM-172).
+      const now = this.opts.repos.runs.get(run.id);
+      if (now && now.status !== run.status) {
+        run = now;
+        resuming = run.status === 'starting' && !!run.session_ref;
+        if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
+          throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
+            reason: 'not_running',
+          });
+        }
+      }
+    }
     const message = stored ? text : messageWithAttachments(text, prepared.refs);
     const files = prepared.node.length ? [prepared.node] : [];
     let queued = false;
@@ -1215,16 +1327,34 @@ export class RunService {
         });
       }
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
+      // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
+      const held = stored ? [] : this.takeHeld(run.id);
+      const heldFiles = held.flatMap((m) => m.attachments);
+      const resumeFiles = [...heldFiles, ...prepared.node];
       try {
-        await dispatcher.resume(run, message, ...files);
+        await dispatcher.resume(
+          run,
+          [...held.map((m) => m.text), message].join('\n\n'),
+          ...(resumeFiles.length ? [resumeFiles] : []),
+        );
         this.busy.add(run.id);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
-        this.resumedWith.set(run.id, { text, actor, attachments: stored ? [] : attachments });
+        this.resumedWith.set(run.id, {
+          text: [...held.map((m) => m.text), text].join('\n\n'),
+          actor,
+          attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
+        });
         this.resumeLost.delete(run.id);
+        if (held.length) this.delivered(run, held);
       } catch (err) {
-        // The node was not reachable: the session stays resumable.
-        this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+        // Back in front of anything that came in meanwhile: the next resume takes them.
+        if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
+        // The node was not reachable: the session stays resumable. A node already running it (a resume from
+        // elsewhere) keeps it: the run is not idle (VM-1296).
+        if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
+          this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+        }
         throw err instanceof HttpError
           ? err
           : HttpError.conflict(
@@ -1262,7 +1392,7 @@ export class RunService {
       actor,
       project_id: run.project_id,
       run_id: run.id,
-      node_id: run.node_id,
+      node_id: run.node_id ?? undefined,
       summary:
         `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : queued ? 'message queued from' : 'message from'} ${actor}: ${text
           .replace(/\s+/g, ' ')
@@ -2158,6 +2288,13 @@ export class RunService {
     return updated;
   }
 
+  /** Takes the messages held for a session out of its queue (they are delivered or put back by the caller). */
+  private takeHeld(runId: string): HeldInput[] {
+    const list = this.queuedInput.get(runId) ?? [];
+    this.queuedInput.delete(runId);
+    return list;
+  }
+
   /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
   private resumeQueued(run: Run): void {
     const list = this.queuedInput.get(run.id);
@@ -2364,6 +2501,16 @@ export class RunService {
     },
   ): Run {
     const why = cause.why;
+    // Messages held while it resumed (VM-1297) go to the fresh session after the one it was resumed with, not dropped
+    // with the old session (VM-252: nothing is lost).
+    const held = this.takeHeld(run.id);
+    if (held.length) {
+      pending = {
+        ...pending,
+        text: [pending.text, ...held.map((m) => m.text)].join('\n\n'),
+        attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
+      };
+    }
     if (run.mode === 'controller') {
       try {
         this.opts.controllerRefreshSummary?.(run, why);
@@ -2411,13 +2558,16 @@ export class RunService {
             },
           });
     void start.then(
-      (fresh) =>
+      (fresh) => {
+        if (held.length) this.delivered(run, held);
         publish(`${runLabel(run)}: ${why}; the message went to a new session ${fresh.id}`, {
           continued_in: fresh.id,
           reason: why,
-        }),
+        });
+      },
       (err: unknown) => {
         const error = err instanceof Error ? err.message : String(err);
+        if (held.length) this.dropped(run, held, `a new session could not start: ${error}`, 'system');
         this.opts.runLog?.record(run.id, {
           step: 'end',
           state: 'failed',
@@ -2438,10 +2588,11 @@ export class RunService {
     try {
       const project = this.projectOf(run);
       const setting = this.config(project).resources.oom_retry;
+      // Planned before the run is recorded as ended: its own request is no longer held (VM-1274).
       const active = (nodeId: string) =>
-        (['queued', 'starting', 'running'] as const).flatMap((s) =>
-          this.opts.repos.runs.list({ node_id: nodeId, status: s }),
-        );
+        (['queued', 'starting', 'running'] as const)
+          .flatMap((s) => this.opts.repos.runs.list({ node_id: nodeId, status: s }))
+          .filter((r) => r.id !== run.id);
       return planOomRetry(run, setting, this.opts.repos.nodes.list(), active);
     } catch (err) {
       this.opts.log?.('OOM retry not planned', {
@@ -2626,24 +2777,14 @@ export class RunService {
         .map((r) => r.node_id)
         .filter((id): id is string => !!id),
     );
-    // Live memory (VM-973): the node's last heartbeat while fresh — per-run use and free RAM; idle sessions.
+    // Live memory (VM-973): the node's last heartbeat while fresh — per-run use and free RAM; idle sessions; how
+    // active runs' memory counts (VM-1311: the project's placement.memory_* and the node's override).
+    const projectConfig = this.config(project);
     const liveCache = new Map<string, LiveMemory>();
     const live = (node: Node): LiveMemory => {
       let view = liveCache.get(node.id);
       if (!view) {
-        const hb = node.last_heartbeat;
-        const at = hb?.at ? Date.parse(hb.at) : NaN;
-        const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
-        const stats = fresh ? (hb?.run_stats ?? {}) : {};
-        view = {
-          usedMb: (id) => stats[id]?.memory_mb ?? null,
-          idle: (run) =>
-            (run.mode === 'controller' || run.mode === 'chat') &&
-            repos.runs.get(run.id)?.status === 'running' &&
-            (this.opts.turnEnded?.(run.id) ?? false),
-          freeMb: fresh && hb?.ram ? hb.ram.free_mb : null,
-          minFreeMb: node.capacity.min_free_ram_mb,
-        };
+        view = this.liveMemory(node, projectConfig);
         liveCache.set(node.id, view);
       }
       return view;
@@ -2724,7 +2865,10 @@ export class RunService {
     const explain = explainPlacement(result);
     if (result.chosen) {
       const { node } = result.chosen;
-      const resources = resolveRunResources(node, wanted);
+      const fitted = resolveRunResources(node, wanted);
+      // How the memory fit was counted (VM-1311): in the run's resource notes (run log), in used mode only.
+      const fitNote = memoryFitNote(node, fitted, active(node.id), live(node));
+      const resources = fitNote ? { ...fitted, notes: [...(fitted.notes ?? []), fitNote] } : fitted;
       const overcommit = force ? resourceShortfall(node, resources, active(node.id), live(node)) : null;
       return {
         node,

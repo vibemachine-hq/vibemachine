@@ -4,6 +4,9 @@ import type { WebSocket } from 'ws';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import type { PermissionService } from '../auth/permissions.js';
+import type { Grant } from '../auth/tokens.js';
+import { inRunScope, runReadScope } from '../runs/read-scope.js';
 import { matches, REPLAY_LIMIT, type EventBus, type EventFilter } from './bus.js';
 
 /** Close codes (4000–4999 are application-defined). */
@@ -23,13 +26,57 @@ const KNOWN_TOPICS = new Set<string>([...EVENT_TYPES, ...EVENT_TYPES.map((t) => 
 
 export interface EventsWsOptions {
   bus: EventBus;
-  repos: Pick<Repositories, 'projects'>;
+  repos: Pick<Repositories, 'projects' | 'runs'>;
+  /** `runs.read` overrides (VM-898); without it run tokens read only related runs, like the REST reads. */
+  permissions?: PermissionService | undefined;
   pingIntervalMs?: number;
 }
 
 interface Subscription {
   filter: EventFilter;
   sinceSeq: number | undefined;
+  /** Drops transcript and system-log events of runs the caller may not read; undefined = no run restriction. */
+  readsRun: ((runId: string) => boolean) | undefined;
+}
+
+/** Events that carry another run's transcript or system log: subject to `runs.read` (VM-1284). */
+const RUN_CONTENT_EVENTS: ReadonlySet<string> = new Set(['run.event', 'run.log']);
+
+/**
+ * The run read rule of `GET /runs/:id/transcript` and `/log` (VM-883, `assertReadsRun`) for a run token's event
+ * stream (VM-1284): dev, test and merge runs see only their own and related runs' transcripts; an explicit `deny` or an
+ * unapproved `ask` of `runs.read` leaves only their own run. The reader's tasks are read per event: a dev run takes
+ * further tasks while it is subscribed. Owner and controller streams stay project-wide.
+ */
+function runReadFilter(
+  repos: EventsWsOptions['repos'],
+  permissions: PermissionService | undefined,
+  grant: Grant,
+): ((runId: string) => boolean) | undefined {
+  if (grant.kind !== 'run') return undefined;
+  const self = grant.run;
+  let related = true;
+  try {
+    if (runReadScope(repos, permissions, grant).kind === 'all') return undefined;
+  } catch {
+    related = false;
+  }
+  return (runId) => {
+    if (runId === self) return true;
+    if (!related) return false;
+    const target = repos.runs.get(runId);
+    if (!target) return false;
+    const reader = repos.runs.get(self);
+    return inRunScope({ kind: 'related', runId: self, taskIds: new Set(reader?.task_ids ?? []) }, target);
+  };
+}
+
+function allowed(event: EventEnvelope, sub: Subscription): boolean {
+  if (!matches(event, sub.filter)) return false;
+  if (!sub.readsRun || !RUN_CONTENT_EVENTS.has(event.type)) return true;
+  // The envelope carries the run only in its payload (`{ run_id, entries | entry }`); none = not readable.
+  const runId = (event.data as { run_id?: unknown } | undefined)?.run_id;
+  return typeof runId === 'string' && sub.readsRun(runId);
 }
 
 function first(value: unknown): string | undefined {
@@ -37,7 +84,11 @@ function first(value: unknown): string | undefined {
 }
 
 /** Parses and authorises `?topics=&project=&since_seq=` for the caller (throws HttpError before the upgrade). */
-function subscriptionFor(request: FastifyRequest, repos: EventsWsOptions['repos']): Subscription {
+function subscriptionFor(
+  request: FastifyRequest,
+  repos: EventsWsOptions['repos'],
+  permissions: PermissionService | undefined,
+): Subscription {
   const grant = request.principal?.grant;
   if (!grant) {
     throw new HttpError(
@@ -74,17 +125,18 @@ function subscriptionFor(request: FastifyRequest, repos: EventsWsOptions['repos'
   return {
     filter: { ...(topics.length ? { topics } : {}), ...(projects ? { projects } : {}) },
     sinceSeq: since === undefined ? undefined : Number(since),
+    readsRun: runReadFilter(repos, permissions, grant),
   };
 }
 
 /**
  * `GET /api/v1/events` WebSocket (API.md "WebSocket events"): owner, controllers and run tokens; project-confined
- * tokens only see their project's events. With `since_seq`, durable events after it are replayed first, then live
+ * tokens only see their project's events, and run tokens only the transcripts and system logs of runs they may read. With `since_seq`, durable events after it are replayed first, then live
  * events follow; ephemeral events (`run.event`, `node.heartbeat`) are live only and repeat the last durable seq.
  * Requires `@fastify/websocket` on the root instance (see `buildApp`).
  */
 export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): void {
-  const { bus, repos } = opts;
+  const { bus, repos, permissions } = opts;
   const pingMs = opts.pingIntervalMs ?? PING_INTERVAL_MS;
   const subs = new WeakMap<FastifyRequest, Subscription>();
 
@@ -94,7 +146,7 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
       websocket: true,
       // Runs before the upgrade, so failures are plain HTTP errors in the API error format.
       preValidation: async (request) => {
-        subs.set(request, subscriptionFor(request, repos));
+        subs.set(request, subscriptionFor(request, repos, permissions));
       },
     },
     (socket: WebSocket, request) => {
@@ -115,10 +167,10 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
           socket.close(WS_CLOSE.resyncRequired, 'too far behind; reload state and reconnect without since_seq');
           return;
         }
-        for (const event of backlog) send(event);
+        for (const event of backlog) if (allowed(event, sub)) send(event);
       }
       const unsubscribe = bus.subscribe((event) => {
-        if (matches(event, sub.filter)) send(event);
+        if (allowed(event, sub)) send(event);
       });
 
       let alive = true;
