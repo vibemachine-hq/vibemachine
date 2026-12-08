@@ -383,8 +383,8 @@ describe('docker actions over the node channel (task 233)', () => {
 
   it('a node of protocol N-1 keeps Docker actions (4) and browser sessions (15)', async () => {
     const t = await setup({ proto: PROTOCOL_VERSION - 1 });
-    // Protocol 44 (task VM-1313) only adds the openrouter provider to run.start; a 43 node keeps every other message.
-    expect(PROTOCOL_VERSION - 1).toBe(43);
+    // Protocol 45 (task VM-1314) only adds OpenRouter routing settings to run.start; a 44 node keeps every other message.
+    expect(PROTOCOL_VERSION - 1).toBe(44);
     expect((await t.call('POST', '/nodes/pi/containers/vibem-run-1/stop')).status).toBe(200);
     expect(t.app.nodes!.protocolOf(t.nodeId)).toBe(PROTOCOL_VERSION - 1);
     // Browser commands reach it (this fake node answers them `unsupported`: 502, not 409 node_outdated).
