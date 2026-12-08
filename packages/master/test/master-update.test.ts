@@ -38,7 +38,7 @@ const source: ReleaseSource = {
     published_at: '2026-12-08T10:00:00Z',
     commit: null,
   }),
-  commits: async () => [],
+  commit: async () => null,
   compare: async () => null,
 };
 
@@ -213,10 +213,16 @@ describe('master update check (VM-1334)', () => {
   });
 
   it('the channel and the check are global config', async () => {
-    const patched = await call('PATCH', '/config', owner, { updates: { check: false, channel: 'main' } });
+    const patched = await call('PATCH', '/config', owner, { updates: { check: false, channel: 'prerelease' } });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
     const s = (await call('GET', '/system/update', owner)).body as unknown as MasterUpdateStatus;
-    expect(s).toMatchObject({ check: false, channel: 'main', next_check_at: null });
+    expect(s).toMatchObject({ check: false, channel: 'prerelease', next_check_at: null });
+    // The old name main is still accepted and reads as prerelease (VM-1360).
+    const old = await call('PATCH', '/config', owner, { updates: { channel: 'main' } });
+    expect(old.status, JSON.stringify(old.body)).toBe(200);
+    expect(((await call('GET', '/system/update', owner)).body as unknown as MasterUpdateStatus).channel).toBe(
+      'prerelease',
+    );
   });
 
   it('runs and project controllers may not check or apply', async () => {

@@ -5,16 +5,18 @@
  *
  * - Channel `stable`: the newest `vX.Y.Z` tag of the image on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, anonymous
  *   pull token, no GitHub token) and its GitHub release notes; newer = a higher version than the running build's.
- * - Channel `main`: the newest default-branch commit (GitHub API) whose `sha-<8 hex>` image is published; newer = the
- *   GitHub compare says it is ahead of the running commit (or the commits differ when that is unknown). Its notes are
- *   the commit subjects since the running build.
+ * - Channel `prerelease` (task VM-1360; `main` is its old name): the newest by semver of the stable tags, the release
+ *   candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop (`.github/workflows/nightly.yml`),
+ *   so never older than the newest stable. A release or rc has its GitHub release notes; a nightly's commit is the git
+ *   tag `nightly` (moved by the workflow once its images are out) and its notes are the commit subjects since the
+ *   running build. Newer = a higher version than the running build's (build metadata `+<sha>` ignored).
  * - "Available" is recomputed against the running build on every read, so a master that was just updated stops
  *   offering its own version before the next check.
  * Nothing is installed by the check; `updates.auto_apply` (off by default) hands a new release to `onRelease`.
  */
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { compareVersions } from '@vibem/node';
-import type { MasterRelease, MasterUpdateChannel } from '@vibem/shared';
+import { masterUpdateChannel, type MasterRelease, type MasterUpdateChannel } from '@vibem/shared';
 
 export const DEFAULT_UPDATE_IMAGE = 'ghcr.io/vibemachine-hq/vibemachine';
 export const DEFAULT_UPDATE_REPO = 'vibemachine-hq/vibemachine';
@@ -27,10 +29,15 @@ const MAX_TAG_PAGES = 10;
 const USER_AGENT = 'VibeMachine-update-check';
 
 const STABLE_TAG = /^v(\d+\.\d+\.\d+)$/;
+const RC_TAG = /^v(\d+\.\d+\.\d+-rc\.\d+)$/;
+const NIGHTLY_TAG = /^(\d+\.\d+\.\d+-nightly\.(\d{4})(\d{2})(\d{2}))$/;
+/** The git tag on the newest nightly's commit (`.github/workflows/nightly.yml`). */
+export const NIGHTLY_REF = 'nightly';
 
 export interface UpdatesConfig {
   check: boolean;
-  channel: MasterUpdateChannel;
+  /** `main` (the old name of `prerelease`) is read as `prerelease`. */
+  channel: MasterUpdateChannel | 'main';
   interval_hours: number;
   auto_apply: boolean;
 }
@@ -40,7 +47,7 @@ export interface RunningBuild {
   commit: string | null;
 }
 
-/** A default-branch commit. */
+/** A commit of the repo. */
 export interface SourceCommit {
   sha: string;
   message: string;
@@ -57,8 +64,8 @@ export interface ReleaseSource {
     tag: string,
     signal?: AbortSignal,
   ): Promise<{ notes: string | null; url: string | null; published_at: string | null; commit: string | null } | null>;
-  /** The newest commits of the default branch, newest first. */
-  commits(signal?: AbortSignal): Promise<SourceCommit[]>;
+  /** The commit a ref (a branch or tag such as `nightly`) points at; null when there is no such ref. */
+  commit(ref: string, signal?: AbortSignal): Promise<SourceCommit | null>;
   /** How `head` relates to `base` (null: unknown, e.g. `base` is no commit of the repo) and the commits in between. */
   compare(
     base: string,
@@ -79,7 +86,6 @@ export interface GitHubReleaseSourceOptions {
   /** `<owner>/<repo>` on GitHub (default {@link DEFAULT_UPDATE_REPO}). */
   repo?: string;
   api?: string;
-  branch?: string;
   fetch?: Fetch;
 }
 
@@ -107,7 +113,6 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
   const path = image.slice(slash + 1);
   const repo = opts.repo ?? DEFAULT_UPDATE_REPO;
   const api = (opts.api ?? DEFAULT_GITHUB_API).replace(/\/+$/, '');
-  const branch = opts.branch ?? 'main';
   const plain: Fetch = opts.fetch ?? ((url, init) => fetch(url, init));
   // "fetch failed" says nothing: name the host and the cause (ECONNREFUSED, ENOTFOUND, a timeout).
   const doFetch: Fetch = async (url, init) => {
@@ -205,12 +210,12 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
         commit: target,
       };
     },
-    async commits(signal) {
-      const list = await githubJson<Parameters<typeof commit>[0][]>(
-        `/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=30`,
+    async commit(ref, signal) {
+      const c = await githubJson<Parameters<typeof commit>[0]>(
+        `/repos/${repo}/commits/${encodeURIComponent(ref)}`,
         signal,
       );
-      return (list ?? []).map(commit);
+      return c ? commit(c) : null;
     },
     async compare(base, head, signal) {
       const c = await githubJson<{
@@ -230,7 +235,7 @@ export interface ReleaseCheckState {
   /** The channel it looked at. */
   channel: MasterUpdateChannel | null;
   latest: MasterRelease | null;
-  /** main: the compare said `ahead` (stable recomputes it from the versions). */
+  /** Unused since VM-1360 (versions decide); kept for state files of older builds. */
   ahead: boolean | null;
   error: string | null;
   /** The tag `auto_apply` last started (once per tag). */
@@ -285,18 +290,40 @@ export function newestStable(tags: readonly string[]): { tag: string; version: s
   return best;
 }
 
-export const shaTag = (sha: string) => `sha-${sha.slice(0, 8)}`;
+/** A version without build metadata (`0.6.1-nightly.20261209+1a2b3c4d` → `0.6.1-nightly.20261209`). */
+const semver = (v: string) => v.replace(/\+.*$/, '');
 
-/** `latest` is newer than the running build (pure). */
-export function isNewer(latest: MasterRelease | null, ahead: boolean | null, build: RunningBuild): boolean {
-  if (!latest) return false;
-  if (latest.channel === 'stable') return compareVersions(latest.version, build.version) > 0;
-  if (!latest.commit || (build.commit && build.commit.startsWith(latest.commit.slice(0, 8)))) return false;
-  return ahead ?? true;
+/** A tag of the prerelease channel, or null for others (`sha-…`, `main`, `latest`, `nightly`). */
+export function prereleaseTag(
+  tag: string,
+): { tag: string; version: string; kind: MasterRelease['kind']; nightly: string | null } | null {
+  const stable = STABLE_TAG.exec(tag);
+  if (stable) return { tag, version: stable[1]!, kind: 'release', nightly: null };
+  const rc = RC_TAG.exec(tag);
+  if (rc) return { tag, version: rc[1]!, kind: 'rc', nightly: null };
+  const n = NIGHTLY_TAG.exec(tag);
+  if (n) return { tag, version: n[1]!, kind: 'nightly', nightly: `${n[2]}-${n[3]}-${n[4]}` };
+  return null;
 }
 
-/** The release notes of a main build: the subjects of the commits since the running one, newest first. */
-function mainNotes(commits: readonly SourceCommit[]): string | null {
+/** The newest tag of the prerelease channel (releases, rcs and nightlies by semver); null: none. */
+export function newestPrerelease(tags: readonly string[]): ReturnType<typeof prereleaseTag> {
+  let best: ReturnType<typeof prereleaseTag> = null;
+  for (const tag of tags) {
+    const t = prereleaseTag(tag);
+    if (t && (!best || compareVersions(t.version, best.version) > 0)) best = t;
+  }
+  return best;
+}
+
+/** `latest` is newer than the running build (pure; build metadata is ignored). */
+export function isNewer(latest: MasterRelease | null, _ahead: boolean | null, build: RunningBuild): boolean {
+  if (!latest) return false;
+  return compareVersions(semver(latest.version), semver(build.version)) > 0;
+}
+
+/** A nightly's release notes: the subjects of the commits since the running build, newest first. */
+function nightlyNotes(commits: readonly SourceCommit[]): string | null {
   if (commits.length === 0) return null;
   const lines = [...commits].reverse().map((c) => `- ${subject(c.message)} (${c.sha.slice(0, 8)})`);
   return lines.join('\n').slice(0, NOTES_MAX);
@@ -327,6 +354,11 @@ export class MasterReleaseCheck {
     return (this.deps.now ?? Date.now)();
   }
 
+  /** The configured channel (`main` read as `prerelease`, VM-1360). */
+  private channel(): MasterUpdateChannel {
+    return masterUpdateChannel(this.deps.config().channel);
+  }
+
   state(): ReleaseCheckState {
     return this.deps.store.read() ?? EMPTY;
   }
@@ -339,7 +371,7 @@ export class MasterReleaseCheck {
   /** The newest release of the configured channel when it is newer than the running build; else null. */
   available(): MasterRelease | null {
     const s = this.state();
-    if (!s.latest || s.channel !== this.deps.config().channel) return null;
+    if (!s.latest || s.channel !== this.channel()) return null;
     return isNewer(s.latest, s.ahead, this.deps.build) ? s.latest : null;
   }
 
@@ -357,7 +389,7 @@ export class MasterReleaseCheck {
     if (!cfg.check) return false;
     const s = this.state();
     // A changed channel is looked at again at once.
-    if (!s.checked_at || s.channel !== cfg.channel) return true;
+    if (!s.checked_at || s.channel !== this.channel()) return true;
     return this.now() - Date.parse(s.checked_at) >= cfg.interval_hours * 3_600_000;
   }
 
@@ -368,14 +400,15 @@ export class MasterReleaseCheck {
   }
 
   private async run(): Promise<ReleaseCheckState> {
-    const cfg = this.deps.config();
+    const cfg = { ...this.deps.config(), channel: this.channel() };
     const before = this.state();
     const at = new Date(this.now()).toISOString();
     let next: ReleaseCheckState;
     try {
       if (!this.deps.source) throw new Error('no release source on this master');
-      const found = cfg.channel === 'stable' ? await this.stable(this.deps.source) : await this.main(this.deps.source);
-      next = { ...before, checked_at: at, channel: cfg.channel, latest: found.latest, ahead: found.ahead, error: null };
+      const found =
+        cfg.channel === 'stable' ? await this.stable(this.deps.source) : await this.prerelease(this.deps.source);
+      next = { ...before, checked_at: at, channel: cfg.channel, latest: found.latest, ahead: null, error: null };
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // A failed check keeps what the one before found (of the same channel).
@@ -402,44 +435,52 @@ export class MasterReleaseCheck {
     return next;
   }
 
-  private async stable(source: ReleaseSource): Promise<{ latest: MasterRelease | null; ahead: null }> {
+  private async stable(source: ReleaseSource): Promise<{ latest: MasterRelease | null }> {
     const newest = newestStable(await source.tags());
-    if (!newest) return { latest: null, ahead: null };
-    const rel = await source.release(newest.tag).catch(() => null);
+    if (!newest) return { latest: null };
+    return { latest: await this.released(source, { ...newest, kind: 'release', nightly: null }, 'stable') };
+  }
+
+  /** A release or release candidate with its GitHub release (notes, commit) when there is one. */
+  private async released(
+    source: ReleaseSource,
+    t: NonNullable<ReturnType<typeof prereleaseTag>>,
+    channel: MasterUpdateChannel,
+  ): Promise<MasterRelease> {
+    const rel = await source.release(t.tag).catch(() => null);
+    return {
+      version: t.version,
+      tag: t.tag,
+      channel,
+      kind: t.kind,
+      nightly: null,
+      commit: rel?.commit ?? null,
+      published_at: rel?.published_at ?? null,
+      notes: rel?.notes ?? null,
+      url: rel?.url ?? null,
+    };
+  }
+
+  private async prerelease(source: ReleaseSource): Promise<{ latest: MasterRelease | null }> {
+    const newest = newestPrerelease(await source.tags());
+    if (!newest) return { latest: null };
+    if (newest.kind !== 'nightly') return { latest: await this.released(source, newest, 'prerelease') };
+    // The nightly's commit: the `nightly` git tag the workflow moves after publishing (best effort).
+    const head = await source.commit(NIGHTLY_REF).catch(() => null);
+    const base = this.deps.build.commit;
+    const cmp = head && base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;
     return {
       latest: {
         version: newest.version,
         tag: newest.tag,
-        channel: 'stable',
-        commit: rel?.commit ?? null,
-        published_at: rel?.published_at ?? null,
-        notes: rel?.notes ?? null,
-        url: rel?.url ?? null,
+        channel: 'prerelease',
+        kind: 'nightly',
+        nightly: newest.nightly,
+        commit: head?.sha ?? null,
+        published_at: head?.date ?? null,
+        notes: cmp ? nightlyNotes(cmp.commits) : head?.message ? `- ${subject(head.message)}` : null,
+        url: cmp?.url ?? head?.url ?? null,
       },
-      ahead: null,
-    };
-  }
-
-  private async main(source: ReleaseSource): Promise<{ latest: MasterRelease | null; ahead: boolean | null }> {
-    const [tags, commits] = await Promise.all([source.tags(), source.commits()]);
-    const published = new Set(tags);
-    // The newest commit whose image CI has published already (a fresh merge's image takes a while).
-    const head = commits.find((c) => published.has(shaTag(c.sha)));
-    if (!head) return { latest: null, ahead: null };
-    const base = this.deps.build.commit;
-    const cmp = base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;
-    const ahead = base === head.sha ? false : cmp ? cmp.status === 'ahead' : null;
-    return {
-      latest: {
-        version: `main@${head.sha.slice(0, 8)}`,
-        tag: shaTag(head.sha),
-        channel: 'main',
-        commit: head.sha,
-        published_at: head.date,
-        notes: cmp ? mainNotes(cmp.commits) : head.message ? `- ${subject(head.message)}` : null,
-        url: cmp?.url ?? head.url,
-      },
-      ahead,
     };
   }
 

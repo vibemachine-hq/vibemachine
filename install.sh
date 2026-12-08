@@ -8,7 +8,8 @@
 #
 # Options:
 #   --role master|node  what to install (default master); the master's Nodes › Add node prints the node line
-#   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), or main / sha-<short>;
+#   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), vX.Y.Z-rc.N, a nightly
+#                     X.Y.Z-nightly.YYYYMMDD or nightly (the newest), or main / sha-<short>;
 #                     a node takes its master's (the Add node line pins it)
 #   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node): compose files,
 #                     .env, the node's data dir

@@ -7,6 +7,8 @@
 #   sha-<short>       every push to main and every release tag (8 hex digits, as in the build identity)
 #   main              a push to main
 #   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version)
+#   nightly + X.Y.Z-nightly.YYYYMMDD   a nightly of develop: .github/workflows/nightly.yml calls this workflow with
+#                     `sha` and `nightly_version` (VM-1360); the images are stamped with that version
 # scripts/image-release.mjs computes the tags and the build stamp (labels revision/version via scripts/build-info.mjs).
 # Every pushed image carries SBOM and provenance attestations (BuildKit, provenance mode=max). Pull requests that touch
 # the images build and smoke-test both arches without pushing. Forks never push.
@@ -17,6 +19,17 @@ on:
   push:
     branches: [main]
     tags: ['v*.*.*']
+  # The nightly of develop (VM-1360): nightly.yml decides and calls this with the commit and the version.
+  workflow_call:
+    inputs:
+      sha:
+        description: The develop commit to build
+        type: string
+        required: true
+      nightly_version:
+        description: X.Y.Z-nightly.YYYYMMDD (scripts/nightly.mjs)
+        type: string
+        required: true
   pull_request:
     paths:
       - images/vibemachine/**
@@ -47,6 +60,7 @@ jobs:
     outputs:
       commit: ${{ steps.release.outputs.commit }}
       tags: ${{ steps.release.outputs.tags }}
+      version: ${{ steps.release.outputs.version }}
       release: ${{ steps.release.outputs.release }}
       ident: ${{ steps.release.outputs.ident }}
       built_at: ${{ steps.release.outputs.built_at }}
@@ -55,6 +69,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A nightly builds the develop commit nightly.yml chose (package.json's version is read from it).
+          ref: ${{ inputs.sha || '' }}
           persist-credentials: false
 
       - name: Node
@@ -67,8 +83,9 @@ jobs:
         id: release
         run: node scripts/image-release.mjs
         env:
-          # Pull requests build the head commit, not GitHub's merge commit.
-          GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Pull requests build the head commit, not GitHub's merge commit; a nightly the commit it was given.
+          GITHUB_SHA: ${{ inputs.sha || github.event.pull_request.head.sha || github.sha }}
+          NIGHTLY_VERSION: ${{ inputs.nightly_version || '' }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
 
   build:
@@ -122,6 +139,7 @@ jobs:
             VIBEM_BUILD_TIME=${{ needs.meta.outputs.built_at }}
             VIBEM_BUILD_RELEASE=${{ needs.meta.outputs.release == 'true' && '1' || '0' }}
             VIBEM_BUILD_VERSION=${{ needs.meta.outputs.ident }}
+            VIBEM_BUILD_PACKAGE_VERSION=${{ needs.meta.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}
@@ -147,6 +165,7 @@ jobs:
             VIBEM_BUILD_TIME=${{ needs.meta.outputs.built_at }}
             VIBEM_BUILD_RELEASE=${{ needs.meta.outputs.release == 'true' && '1' || '0' }}
             VIBEM_BUILD_VERSION=${{ needs.meta.outputs.ident }}
+            VIBEM_BUILD_PACKAGE_VERSION=${{ needs.meta.outputs.version }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.url=${{ github.server_url }}/${{ github.repository }}

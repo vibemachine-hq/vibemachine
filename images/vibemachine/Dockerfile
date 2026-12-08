@@ -32,6 +32,8 @@ ARG VIBEM_BUILD_COMMIT=""
 ARG VIBEM_BUILD_DIRTY=""
 ARG VIBEM_BUILD_TIME=""
 ARG VIBEM_BUILD_RELEASE=""
+# The version of a nightly (VM-1360, scripts/build-info.mjs); empty = package.json's.
+ARG VIBEM_BUILD_PACKAGE_VERSION=""
 # Packages built at once and Node options of the build (task VM-920): 2 and none by default. Inside runs the run's
 # Docker proxy caps a build at docker_in_run.mem_limit_mb (2 GB by default), master's tsc -b alone peaks ~1.7 GB and
 # Node sizes its default heap from that cgroup limit, so scripts/image-build.sh passes 1 and a larger heap there.

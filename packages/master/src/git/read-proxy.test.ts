@@ -14,6 +14,7 @@ import { BuiltinGitProvider } from './builtin.js';
 import { registerGitHttp } from './http.js';
 import {
   GitReadProxy,
+  nodeProxyRepos,
   projectReadProxyUpstream,
   registerGitReadProxy,
   type ProxyPushAudit,
@@ -467,5 +468,30 @@ describe('SSH remotes: the repo key or the deploy key (VM-833)', () => {
   it('an unreadable key or no vault: not served (404), never the deploy key instead', async () => {
     expect(await upstreamOf(vault).resolve(target('gone'))).toBeUndefined();
     expect(await upstreamOf(undefined).resolve(target('own'))).toBeUndefined();
+  });
+});
+
+describe('nodeProxyRepos (VM-1355)', () => {
+  it("names the provider's http(s) repos the node reaches through the proxy: no own credential, no SSH, safe names", () => {
+    const r = (name: string, remote: string, over: { credential?: string; provider_access?: boolean } = {}) => ({
+      name,
+      remote,
+      credential: over.credential ?? null,
+      provider_access: over.provider_access ?? true,
+    });
+    const repos = [
+      r('workspace', 'https://github.com/acme/app.git'),
+      r('internal', 'https://github.com/acme/app-internal'),
+      r('generic', 'https://git.example.com/x.git', { credential: 'X_CRED' }),
+      r('foreign', 'https://github.com/other/lib.git', { provider_access: false }),
+      r('ssh', 'git@github.com:acme/ssh.git'),
+      r('-bad', 'https://github.com/acme/bad.git'),
+    ];
+    expect(nodeProxyRepos(repos, { gitCredentialExpires: () => true })).toEqual(['workspace', 'internal']);
+    // A credential that does not expire (a personal token, Gitea) or a provider that does not say: the node keeps its
+    // own copy, as before.
+    expect(nodeProxyRepos(repos, { gitCredentialExpires: () => false })).toEqual([]);
+    expect(nodeProxyRepos(repos, {})).toEqual([]);
+    expect(nodeProxyRepos(repos, undefined)).toEqual([]);
   });
 });

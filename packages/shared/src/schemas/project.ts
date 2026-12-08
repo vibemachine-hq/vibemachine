@@ -76,6 +76,50 @@ export const ProjectCreate = named(
 );
 export type ProjectCreate = z.input<typeof ProjectCreate>;
 
+/**
+ * `POST /projects/:id/git-provider` (owner, task VM-1355): the project's repos were moved to another provider by hand
+ * (mirror → push → change remote, decision 59); this switches the project over to it. Every repo the old provider
+ * served must be one the new provider hosts; `dry_run` only reports.
+ */
+export const ProjectGitProviderMove = named(
+  'ProjectGitProviderMove',
+  z.object({
+    provider: z.string().min(1).max(40),
+    dry_run: z.boolean().optional(),
+  }),
+);
+export type ProjectGitProviderMove = z.input<typeof ProjectGitProviderMove>;
+
+export const ProjectGitProviderMoveRepo = named(
+  'ProjectGitProviderMoveRepo',
+  z.object({
+    name: z.string(),
+    remote: z.string(),
+    /** The new provider hosts this remote (checked through its API). */
+    hosted: z.boolean(),
+    /** Whether the repo had / gets the provider's credential (false for repos with their own credential). */
+    provider_access_before: z.boolean(),
+    provider_access: z.boolean(),
+  }),
+);
+export type ProjectGitProviderMoveRepo = z.infer<typeof ProjectGitProviderMoveRepo>;
+
+export const ProjectGitProviderMoveResult = named(
+  'ProjectGitProviderMoveResult',
+  z.object({
+    dry_run: z.boolean(),
+    from: z.string(),
+    to: z.string(),
+    repos: z.array(ProjectGitProviderMoveRepo),
+    /** Repos the old provider served that the new one does not host: the move is refused while there are any. */
+    blocking: z.array(z.string()),
+    /** Pull request and issue links of the old provider dropped (their numbers mean other objects on the new one). */
+    links_removed: z.int(),
+    project: Project,
+  }),
+);
+export type ProjectGitProviderMoveResult = z.infer<typeof ProjectGitProviderMoveResult>;
+
 /** `PATCH /projects/:id` — the slug is immutable. */
 export const ProjectPatch = named(
   'ProjectPatch',
@@ -87,8 +131,7 @@ export const ProjectPatch = named(
       definition_of_done: BodyText,
       /** Not patchable (task 415): a project keeps the provider it was created with (decision 59). */
       git_provider: z.never({
-        error:
-          'a project keeps the git provider it was created with (moving projects between providers is not supported)',
+        error: 'the git provider is not patched: move the repos, then POST /projects/:id/git-provider (task VM-1355)',
       }),
     })
     .partial(),

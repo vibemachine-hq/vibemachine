@@ -69,6 +69,12 @@ export function registerProjectRoutes(
   registerRoute(api, routes.updateProject, deps, ({ params, body, principal, expectVersion }) =>
     service.update(expectVersion(load(params.id)), body, actorOf(principal)),
   );
+  registerRoute(api, routes.moveProjectGitProvider, deps, ({ params, body, principal, expectVersion }) =>
+    service.moveGitProvider(expectVersion(load(params.id)), body.provider, {
+      dryRun: body.dry_run === true,
+      actor: actorOf(principal),
+    }),
+  );
 
   const action =
     (name: ProjectAction) =>

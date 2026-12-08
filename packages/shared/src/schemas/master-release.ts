@@ -8,8 +8,13 @@ import { PIPELINE_RUN_STATUSES, PipelineRun } from './pipeline.js';
  * `updates.*`), shows it in Settings › Updates & backups and the Updates inbox item, and "Update now" starts the global
  * self-update pipeline (VM-1025) with `TAG`.
  */
-export const MASTER_UPDATE_CHANNELS = ['stable', 'main'] as const;
+export const MASTER_UPDATE_CHANNELS = ['stable', 'prerelease'] as const;
 export type MasterUpdateChannel = (typeof MASTER_UPDATE_CHANNELS)[number];
+
+/** The config value of `updates.channel`: `main` is the old name of `prerelease` (task VM-1360), still accepted. */
+export function masterUpdateChannel(value: string): MasterUpdateChannel {
+  return value === 'stable' ? 'stable' : 'prerelease';
+}
 
 /** An image tag the self-update pipeline may deploy: `vX.Y.Z`, `sha-<8 hex>`, `main`, `latest`. */
 export const MasterImageTag = z
@@ -22,17 +27,22 @@ export const MasterImageTag = z
 export const MasterRelease = named(
   'MasterRelease',
   z.object({
-    /** `0.6.0` (stable) or `main@1a2b3c4d` (main). */
+    /** `0.6.0` (a release), `0.6.0-rc.1` (a release candidate) or `0.6.1-nightly.20261209` (a nightly, VM-1360). */
     version: z.string(),
-    /** The image tag to deploy: `v0.6.0` or `sha-1a2b3c4d`. */
+    /** The image tag to deploy: `v0.6.0`, `v0.6.0-rc.1` or `0.6.1-nightly.20261209`. */
     tag: z.string(),
+    /** The channel it was found on (`stable` offers releases only; `prerelease` the newest of all three). */
     channel: z.enum(MASTER_UPDATE_CHANNELS),
-    /** The commit, when known (main: always; stable: from the release, else null). */
+    /** What it is (VM-1360). */
+    kind: z.enum(['release', 'rc', 'nightly']),
+    /** A nightly's date (`2026-12-09`, UTC), else null. */
+    nightly: z.string().nullable(),
+    /** The commit, when known (from the GitHub release, or the `nightly` git tag), else null. */
     commit: z.string().nullable(),
     published_at: Timestamp.nullable(),
-    /** Release notes (Markdown, from the GitHub release; main: the commit messages since the running build). */
+    /** Release notes (Markdown, from the GitHub release; a nightly: the commit messages since the running build). */
     notes: z.string().nullable(),
-    /** The release page (or the compare view on main). */
+    /** The release page (or the compare view of a nightly). */
     url: z.string().nullable(),
   }),
 );
@@ -71,6 +81,7 @@ export const MasterUpdateStatus = named(
   z.object({
     /** Config `updates.*` (global). */
     check: z.boolean(),
+    /** `main` in the config is reported as `prerelease` (its new name, VM-1360). */
     channel: z.enum(MASTER_UPDATE_CHANNELS),
     interval_hours: z.int(),
     auto_apply: z.boolean(),

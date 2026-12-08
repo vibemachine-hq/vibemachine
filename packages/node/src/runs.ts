@@ -586,9 +586,11 @@ export class RunExecutor {
     });
     if (base.plainBecause) this.opts.log?.(`SSH repos through the master's git proxy: ${base.plainBecause}`);
     const u = new URL(base.base);
+    const repos = (secrets[NODE_PROXY_REPOS_ENV] ?? '').split(',').filter(Boolean);
     return {
       url: `${u.origin}${u.pathname.replace(/\/+$/, '')}${path}`,
       token,
+      ...(repos.length ? { repos } : {}),
       ...(base.tls && ca ? { ca } : {}),
       ...(base.tls?.resolve ? { resolve: base.tls.resolve } : {}),
     };
@@ -4360,6 +4362,7 @@ export function containerSecrets(env: Readonly<Record<string, string>>): Record<
     [REMOTE_CREDS_ENV]: _remotes,
     [NODE_PROXY_TOKEN_ENV]: _nodeToken,
     [NODE_PROXY_ENV]: _nodeProxy,
+    [NODE_PROXY_REPOS_ENV]: _nodeProxyRepos,
     [REGISTRY_AUTH_ENV]: _registry,
     ...rest
   } = env;
@@ -4385,6 +4388,8 @@ export const READ_PROXY_SSH_ENV = 'VIBEM_GIT_READ_PROXY_SSH';
  */
 export const NODE_PROXY_TOKEN_ENV = 'VIBEM_GIT_NODE_PROXY_TOKEN';
 export const NODE_PROXY_ENV = 'VIBEM_GIT_NODE_PROXY';
+/** The http(s) repos the node reaches through the proxy too (VM-1355: the provider's credential expires). */
+export const NODE_PROXY_REPOS_ENV = 'VIBEM_GIT_NODE_PROXY_REPOS';
 /** What masters before VM-963 sent (the deploy key and host keys): still kept out of containers. */
 const LEGACY_SSH_ENV = ['VIBEM_GIT_SSH_KEY', 'VIBEM_GIT_KNOWN_HOSTS'];
 

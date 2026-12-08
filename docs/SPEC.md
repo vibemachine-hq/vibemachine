@@ -5034,6 +5034,11 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
     its provider (`Project.git_provider`; projects from before are pinned to the provider of then) and keeps it when
     the default changes: repo creation, protection, scoped run tokens, merges, mirrors, memory export and MCP filters
     resolve the provider per project. The built-in hosting is served whenever the master has a data dir.
+    Moving a project (task VM-1355): the owner pushes its repos to the new provider and points their remotes there,
+    then `POST /projects/:id/git-provider` switches `git_provider` (refused while a repo the old provider still hosts
+    is not on the new one); the old provider's PR/issue links are dropped. A provider whose credential expires within
+    a session (a GitHub App installation token) serves the node's clones and pushes through the master's git proxy
+    (node token, `VIBEM_GIT_NODE_PROXY_REPOS`), never a copy held on the node.
   Implemented (task 332): `repo.credential` names the vault secret of a generic http(s) remote; the master sends it
   to the run's node only (`VIBEM_GIT_REMOTE_CREDS` in the session env, stripped before the container starts — there is
   no read-only variant to give the run), and the node fetches and pushes the run branch with it, scoped to
@@ -6556,9 +6561,11 @@ like `notifications.*`: a controller that could re-point a role could route code
 - A role may name only an enabled integration of that kind allowed for the project (else 400 `not_allowed` /
   `wrong_kind`); deleting or narrowing an integration that a role uses is refused (409 with the users), as git
   providers today.
-- A repo may override `repo_host` with `repo.host` (mixed projects, §17.33); generic remotes keep `repo.credential`.
-- `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing it
-  later does not move repos (moving stays a manual mirror → push → change remote).
+- A repo may override `repo_host` with `repo.host` (mixed projects, §17.33; not implemented yet: one provider per
+  project); generic remotes keep `repo.credential`.
+- `repo_host` of an existing project is pinned at migration (projects keep their provider, decision 59); changing the
+  role later does not move repos (moving stays a manual mirror → push → change remote, then
+  `POST /projects/:id/git-provider`, task VM-1355).
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
   hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
   `git.poll_minutes`, model policy and limits behaviour.
@@ -7156,11 +7163,16 @@ and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). No
 update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
 images; runs inside runs).
 *Update check and Update now (VM-1334):* the master looks for a newer release of itself every
-`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|main, `updates.auto_apply` false;
-global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
+`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|prerelease, `updates.auto_apply`
+false; global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
 registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
-version; `main` = the newest default-branch commit whose `sha-<8 hex>` image is published, when GitHub's compare says
-it is ahead of the running commit (notes = the commit subjects in between). The find is kept in
+version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
+release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
+release (a nightly's commit = the git tag `nightly`, its notes = the commit subjects since the running build; the
+Updates item and Settings name the nightly's date). Nightlies (`.github/workflows/nightly.yml`, 02:00 UTC and by hand):
+only when develop changed since the last one and CI passed on it; version = the next patch of package.json's version
+(an rc phase: the rc's core), images tagged `nightly`, the version and `sha-<short>`, stamped
+`X.Y.Z-nightly.YYYYMMDD+<sha>`; CI (`ci.yml`) runs on every push to develop, images only for the nightly. The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the
 Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &

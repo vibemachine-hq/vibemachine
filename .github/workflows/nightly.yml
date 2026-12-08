@@ -1,0 +1,98 @@
+# Nightly pre-release of develop (task VM-1360): at 02:00 UTC (04:00 Kyiv) and on manual dispatch. scripts/nightly.mjs
+# decides: only when develop changed since the last nightly (the git tag `nightly`) and CI (ci.yml) passed on that
+# develop commit; otherwise nothing is published and the job summary says why. A publish builds and smoke-tests both
+# images on both arches through images.yml (tags `nightly`, `X.Y.Z-nightly.YYYYMMDD`, `sha-<short>`; build stamp
+# `X.Y.Z-nightly.YYYYMMDD+<short sha>`) and then moves the git tag `nightly` to that commit (the master's update check
+# reads it) and adds the git tag `X.Y.Z-nightly.YYYYMMDD` (install.sh and the self-update of an install.sh install
+# fetch the compose files and install.sh of a version by its tag name): masters on the `prerelease` update channel
+# offer it (packages/master/src/updates/release-check.ts).
+# Actions are pinned by commit SHA (tag in the comment).
+name: Nightly
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Publish even when develop is unchanged since the last nightly (CI must still be green)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  decide:
+    name: Changed and green?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    if: github.repository == 'vibemachine-hq/vibemachine'
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      publish: ${{ steps.decide.outputs.publish }}
+      sha: ${{ steps.decide.outputs.sha }}
+      version: ${{ steps.decide.outputs.version }}
+    steps:
+      - name: Checkout develop
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          # The tag `nightly` (the last nightly's commit) and package.json of develop.
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Decide
+        id: decide
+        run: node scripts/nightly.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+
+  images:
+    name: Images
+    needs: decide
+    if: needs.decide.outputs.publish == 'true'
+    uses: ./.github/workflows/images.yml
+    with:
+      sha: ${{ needs.decide.outputs.sha }}
+      nightly_version: ${{ needs.decide.outputs.version }}
+    permissions:
+      contents: read
+      packages: write
+
+  tag:
+    name: Tag the nightly
+    needs: [decide, images]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+
+      - name: Tag nightly
+        run: |
+          git tag -f "$VERSION" "$SHA"
+          git tag -f nightly "$SHA"
+          git push -f origin "refs/tags/$VERSION" refs/tags/nightly
+          echo "Nightly \`$VERSION\` published; tags \`$VERSION\` and \`nightly\` → \`${SHA:0:8}\`." >>"$GITHUB_STEP_SUMMARY"
+        env:
+          SHA: ${{ needs.decide.outputs.sha }}
+          VERSION: ${{ needs.decide.outputs.version }}

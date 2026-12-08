@@ -3,6 +3,8 @@ import type {
   Project,
   ProjectAction,
   ProjectCreate,
+  ProjectGitProviderMoveRepo,
+  ProjectGitProviderMoveResult,
   ProjectPatch,
   ProjectStatus,
   RepoCreate,
@@ -52,7 +54,9 @@ const TRANSITIONS: Record<ProjectAction, { from: readonly ProjectStatus[]; to: P
 };
 
 export interface ProjectServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'projects' | 'repos'> };
+  db: Pick<MasterDatabase, 'transaction'> & {
+    repos: Pick<Repositories, 'projects' | 'repos'> & Partial<Pick<Repositories, 'gitLinks'>>;
+  };
   git: GitProvider;
   /** Providers per project (decision 59, task 411); without it every project uses `git`. */
   gitFor?: ProjectGit;
@@ -387,6 +391,109 @@ export class ProjectService {
       });
       return updated;
     });
+  }
+
+  /**
+   * Switches a project to another git provider (owner, task VM-1355) once its repos were moved there by hand (mirror →
+   * push → change remote, decision 59): the new provider must host every repo the old one still hosts (both asked
+   * through their APIs), else 409 (`details.reason` `not_hosted`) naming them. Repos the new provider hosts get its
+   * access, the others (own credential, external remotes) keep none of it; the old provider's PR and issue links are
+   * dropped (the same numbers name other objects on the new one). Tasks, runs, history and the repos' rows stay.
+   * `dryRun` reports without changing anything.
+   */
+  async moveGitProvider(
+    project: Project,
+    providerName: string,
+    opts: { dryRun?: boolean; actor?: string } = {},
+  ): Promise<ProjectGitProviderMoveResult> {
+    if (project.internal) {
+      throw HttpError.conflict(`${project.slug} is the internal project: it follows the master's provider`);
+    }
+    if (!this.opts.gitFor) throw HttpError.badRequest('this master has one git provider', { field: 'provider' });
+    const { name, git } = this.opts.gitFor.forNewProject(providerName);
+    if (project.git_provider === name) {
+      throw HttpError.conflict(`${project.slug} is on the ${name} git provider already`);
+    }
+    const { projects, repos, gitLinks } = this.opts.db.repos;
+    const old = this.opts.gitFor.forProject(project.id);
+    const hosts = (g: GitProvider, remote: string) =>
+      isSshRemote(remote) ? providerRepoNameSsh(g, remote) : providerRepoName(g, remote);
+    const rows = repos.list(project.id);
+    const report: ProjectGitProviderMoveRepo[] = [];
+    const blocking: string[] = [];
+    for (const r of rows) {
+      let hosted = false;
+      if (r.remote && !r.credential) {
+        try {
+          hosted = (await hosts(git, r.remote)) !== null;
+        } catch (err) {
+          throw new HttpError(502, 'unavailable', `${name} could not be asked about ${r.name}: ${String(err)}`);
+        }
+      }
+      // Only a repo the old provider still hosts blocks: moving would cut its access. A remote it does not host (an
+      // external one bound with its access) just loses a credential it should not get; an old provider that cannot
+      // answer blocks (its repos may be there).
+      if (r.provider_access && !hosted) {
+        const onOld = await hosts(old, r.remote).then(
+          (n) => n !== null,
+          () => true,
+        );
+        if (onOld) blocking.push(r.name);
+      }
+      report.push({
+        name: r.name,
+        remote: r.remote,
+        hosted,
+        provider_access_before: r.provider_access,
+        provider_access: hosted,
+      });
+    }
+    const links = gitLinks?.list({ project_id: project.id }).length ?? 0;
+    const result = (p: Project, dryRun: boolean): ProjectGitProviderMoveResult => ({
+      dry_run: dryRun,
+      from: project.git_provider ?? '',
+      to: name,
+      repos: report,
+      blocking,
+      links_removed: links,
+      project: p,
+    });
+    if (opts.dryRun) return result(project, true);
+    if (blocking.length) {
+      throw new HttpError(
+        409,
+        'conflict',
+        `${name} does not host ${blocking.join(', ')}: push them there and point their remotes at it first`,
+        { reason: 'not_hosted', repos: blocking },
+      );
+    }
+    const updated = this.atomic(() => {
+      for (const r of report) {
+        const row = rows.find((x) => x.name === r.name)!;
+        if (row.provider_access !== r.provider_access) repos.update(row.id, { provider_access: r.provider_access });
+      }
+      gitLinks?.removeForProject(project.id);
+      const moved = projects.update(project.id, { git_provider: name }) ?? project;
+      this.opts.events?.publish({
+        type: 'project.updated',
+        project_id: project.id,
+        actor: opts.actor ?? 'system',
+        summary: `${project.name} moved from the ${project.git_provider ?? 'default'} git provider to ${name}`,
+        data: {
+          fields: ['git_provider'],
+          from: project.git_provider,
+          to: name,
+          repos: report.map((r) => ({ name: r.name, remote: r.remote, provider_access: r.provider_access })),
+          links_removed: links,
+        },
+      });
+      return moved;
+    });
+    // The new provider's protection for its repos (task 287), in the background like a changed remote.
+    for (const row of repos.list(project.id).filter((r) => r.provider_access)) {
+      void protectRepoBranches(git, row).catch(() => false);
+    }
+    return result(updated, false);
   }
 
   /** A state change and its events in one transaction; events reach listeners after the commit (SPEC §17.3). */

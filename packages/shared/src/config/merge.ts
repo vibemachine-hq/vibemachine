@@ -60,11 +60,22 @@ function toIssues(error: z.ZodError): ConfigIssue[] {
 const LEGACY_RESOURCE_KEYS = { mem_limit_mb: 'memory_mb', cpus: 'cpus', pids: 'pids' } as const;
 
 /**
- * Reads the pre-task-212 keys `resources.mem_limit_mb|cpus|pids` of an override layer as
- * `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in the same layer wins). Other input is
- * returned as it is; the input is not modified.
+ * Reads the legacy values of an override layer as their current form: the pre-task-212 keys
+ * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in the
+ * same layer wins), `updates.channel: main` as `prerelease` (VM-1360). Other input is returned as it is; the input is
+ * not modified.
  */
 export function normalizeConfigLayer(doc: unknown): unknown {
+  return normalizeResources(normalizeUpdateChannel(doc));
+}
+
+/** `updates.channel: main` is the old name of `prerelease` (task VM-1360): read and written as it. */
+function normalizeUpdateChannel(doc: unknown): unknown {
+  if (!isPlainObject(doc) || !isPlainObject(doc.updates) || doc.updates.channel !== 'main') return doc;
+  return { ...doc, updates: { ...doc.updates, channel: 'prerelease' } };
+}
+
+function normalizeResources(doc: unknown): unknown {
   if (!isPlainObject(doc) || !isPlainObject(doc.resources)) return doc;
   const resources: Record<string, unknown> = { ...doc.resources };
   const legacy = Object.keys(LEGACY_RESOURCE_KEYS).filter((k) => k in resources);

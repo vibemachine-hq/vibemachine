@@ -97,7 +97,7 @@ export function masterUpdateLines(s: MasterUpdateStatus, notes = true): string[]
   else if (!s.available) lines.push(`up to date (newest: ${s.latest.version}, tag ${s.latest.tag})`);
   else {
     lines.push(
-      `available: ${s.latest.version} (tag ${s.latest.tag}${s.latest.published_at ? `, ${s.latest.published_at.slice(0, 10)}` : ''})`,
+      `available: ${s.latest.version} (tag ${s.latest.tag}${s.latest.nightly ? `, nightly of ${s.latest.nightly}` : s.latest.published_at ? `, ${s.latest.published_at.slice(0, 10)}` : ''})`,
     );
     if (s.latest.url) lines.push(s.latest.url);
     if (notes && s.latest.notes) lines.push('', ...s.latest.notes.split('\n').slice(0, 40), '');
