@@ -3,6 +3,7 @@ import {
   Activity,
   Bot,
   FolderKanban,
+  History,
   Inbox,
   LayoutDashboard,
   ListChecks,
@@ -45,6 +46,8 @@ export const NAV_TARGETS: NavItem[] = [
   ...NAV,
   { to: '/activity', label: 'Activity', icon: Activity },
   { to: '/activity/jobs', label: 'Jobs', icon: ListChecks },
+  // History too (VM-1244, DESIGN §4): 'history' jumped to the history.* settings first.
+  { to: '/activity/history', label: 'History', icon: History },
 ];
 
 /** Phone bottom tab bar: four destinations + More. */

@@ -10109,6 +10109,27 @@ test('command palette: actions are matched by their verb (task 400)', async ({ p
   await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
 });
 
+test("command palette: 'history' jumps to History like 'activity' and 'jobs' (VM-1244)", async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'the palette is desktop only (phones open the Search page)');
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('history');
+    const jump = palette.getByRole('group', { name: 'Jump to' });
+    await expect(jump.getByRole('option').first()).toContainText('History');
+    await expect(jump.getByRole('option').first()).toContainText('page');
+    await check(page, w, info, `vm1244-palette-history-${theme}`);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/activity\/history$/);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('project header follows a pause/resume made elsewhere without a reload (task 502)', async ({ page }, info) => {
   test.skip(info.project.name === 'phone', 'live update is viewport-independent');
   const w = watch(page);
