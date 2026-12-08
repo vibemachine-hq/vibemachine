@@ -249,8 +249,10 @@ function ProvidersCard() {
         </div>
       )}
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
-        New projects are hosted by the default provider (or the one picked when creating it); a project keeps its
-        provider when the default changes.
+        <span className="block max-w-[72ch]">
+          New projects are hosted by the default provider (or the one picked when creating it); a project keeps its
+          provider when the default changes.
+        </span>
       </p>
       {editing ? <ProviderDialog entry={editing.entry} existing={list ?? []} onClose={() => setEditing(null)} /> : null}
       {removing ? (
@@ -612,7 +614,7 @@ function ProviderCard() {
               );
             })}
           </ul>
-          <p className="text-[12px] text-tx3">
+          <p className="max-w-[72ch] text-[12px] text-tx3">
             Any other git remote works too (Forgejo, Bitbucket, a plain server, or GitHub/GitLab without adding them as
             providers): give the repo a remote URL with a vault credential or use the project&apos;s SSH deploy key.
             Such remotes are{' '}

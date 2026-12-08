@@ -1739,7 +1739,7 @@ export function SettingField({
           )}
         </div>
       </div>
-      {hint ? <p className="text-[12px] text-tx3">{hint}</p> : null}
+      {hint ? <p className="max-w-[72ch] text-[12px] text-tx3">{hint}</p> : null}
       {dangling.length ? (
         <DanglingRefs refs={dangling} value={value} onRemove={change} disabled={readOnly || !!row.env_override} />
       ) : null}

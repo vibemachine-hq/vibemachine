@@ -1022,7 +1022,7 @@ function ProjectControllerChat({ project }: { project: Project }) {
         <>
           <p className="font-[650] text-tx">Project controller</p>
           {/* Wraps anywhere: a long name or slug ran past the card on phones (VM-1028). */}
-          <p className="mt-1 [overflow-wrap:anywhere]">
+          <p className="mt-1 max-w-[72ch] [overflow-wrap:anywhere]">
             It plans milestones and tasks, keeps the backlog healthy, answers inbox items with you and changes the
             project&apos;s settings — ask it anything about {project.name}. From a terminal:{' '}
             <code className="font-mono text-[12px] text-tx">{`vibem controller say "…" -p ${project.slug}`}</code>.

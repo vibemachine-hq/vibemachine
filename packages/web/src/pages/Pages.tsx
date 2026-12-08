@@ -65,7 +65,7 @@ export function ControllerPage() {
         intro={
           <>
             <p className="font-[650] text-tx">Global controller</p>
-            <p className="mt-1">
+            <p className="mt-1 max-w-[72ch]">
               It sees every project, node and account. Describe something to build and it proposes a project — name,
               goal, milestones, first tasks — and sets it up once you agree.
             </p>

@@ -211,13 +211,13 @@ export function PermissionsSettings({
           right={<Pill tone="tx3">owner-only</Pill>}
           wrap
         />
-        <div className="flex flex-col gap-2 px-4 py-3 text-[13px] text-tx2">
+        <div className="flex flex-col gap-2 px-4 py-3 text-[13px] text-tx2 [&>p]:max-w-[72ch]">
           <p>
             What each run type and controller may do. A value set here wins over{' '}
             {project ? 'the global settings and ' : ''}the shipped defaults; ask means the owner approves each call.
             Only you can change permissions — agents never can, not even under a danger switch.
           </p>
-          <p className="flex items-start gap-1.5 text-[12px] text-red">
+          <p className="flex max-w-[72ch] items-start gap-1.5 text-[12px] text-red">
             <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
             <span>{DANGER_WARNING}</span>
           </p>

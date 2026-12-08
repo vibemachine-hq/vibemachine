@@ -166,7 +166,7 @@ function AppCard() {
     <Card>
       <CardHeader title="App" right={state === 'installed' ? <Pill tone="green">installed</Pill> : null} />
       <div className="flex min-w-0 flex-wrap items-center gap-3 px-4 py-3 text-[13px]">
-        <p className="min-w-0 flex-1 text-tx2">{INSTALL_TEXT[state]}</p>
+        <p className="max-w-[72ch] min-w-0 flex-1 text-tx2">{INSTALL_TEXT[state]}</p>
         {state === 'available' ? (
           <Button kind="primary" onClick={() => void promptInstall()}>
             <Download size={14} aria-hidden="true" /> Install app

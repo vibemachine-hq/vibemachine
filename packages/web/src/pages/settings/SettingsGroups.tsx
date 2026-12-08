@@ -254,22 +254,24 @@ export function SettingsGroups({
                 }
               />
               <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
-                {info.description}
-                {links.length ? (
-                  <>
-                    {' '}
-                    Also:{' '}
-                    {links.map((l, i) => (
-                      <span key={l.section}>
-                        {i ? ', ' : ''}
-                        <Link className="text-blue hover:underline" to={sectionHref(l.section)}>
-                          {l.label}
-                        </Link>
-                      </span>
-                    ))}
-                    .
-                  </>
-                ) : null}
+                <span className="block max-w-[72ch]">
+                  {info.description}
+                  {links.length ? (
+                    <>
+                      {' '}
+                      Also:{' '}
+                      {links.map((l, i) => (
+                        <span key={l.section}>
+                          {i ? ', ' : ''}
+                          <Link className="text-blue hover:underline" to={sectionHref(l.section)}>
+                            {l.label}
+                          </Link>
+                        </span>
+                      ))}
+                      .
+                    </>
+                  ) : null}
+                </span>
               </p>
               {presets ? (
                 <PresetBar

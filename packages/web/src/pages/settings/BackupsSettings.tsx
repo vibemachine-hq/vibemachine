@@ -120,8 +120,10 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
         ) : (
           <>
             <p className="border-b border-bd px-4 py-2 text-[12px] break-words text-tx2">
-              {scheduleLine(data)} A backup holds the database, the vault key, the internal CA, the built-in git repos,
-              artifacts and transcripts.
+              <span className="block max-w-[72ch]">
+                {scheduleLine(data)} A backup holds the database, the vault key, the internal CA, the built-in git
+                repos, artifacts and transcripts.
+              </span>
             </p>
             <JobLine jobId={jobId} job={job.data ?? null} error={start.error ?? job.error} />
             {data.items.length === 0 ? (
@@ -243,7 +245,7 @@ function RestoreCard({ path, dir }: { path: string | null; dir: string }) {
     <Card>
       <CardHeader title="Restore" />
       <div className="flex min-w-0 flex-col gap-2 px-4 py-3 text-[13px] text-tx2">
-        <p>
+        <p className="max-w-[72ch]">
           A restore replaces the master&apos;s state with a backup: stop the master, run the restore with its admin
           command, start it again. It checks the backup before changing anything; <code className={CODE}>--force</code>{' '}
           moves the current state aside (<code className={CODE}>pre-restore-&lt;time&gt;</code> in the data dir).
