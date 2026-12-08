@@ -5,7 +5,7 @@
  * `open`/`onClose`; on phones it is full-width near the top.
  *
  * Task 385: an "Actions" group between them — Run now / Pause / Resume / Create task… for the project you are in (or
- * the projects the query names) and "History & undo"; Tab moves to the next group.
+ * the projects the query names) and New project / New workshop; Tab moves to the next group.
  */
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import type { OwnerPreferences, Project, Run, SearchHit } from '@vibem/shared';
@@ -124,7 +124,7 @@ export interface PaletteAction {
 const ACTION_PROJECTS = 2;
 
 const GLOBAL_ACTIONS: PaletteAction[] = [
-  { id: 'action:history', label: 'History & undo', hint: 'page', href: '/activity/history' },
+  // History is a jump target ('History', VM-1244); no second 'History & undo' action for the same page (VM-1245).
   { id: 'action:new-project', label: 'New project…', hint: 'dialog', href: '/projects?new=1' },
   { id: 'action:new-workshop', label: 'New workshop…', hint: 'dialog', href: '/projects?new=workshop' },
 ];

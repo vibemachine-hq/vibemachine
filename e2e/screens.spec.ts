@@ -10332,6 +10332,51 @@ test('navigation: Activity, Jobs and History are one entry at the bottom opening
   await expect(page).toHaveURL(/\/activity\?type=run\.ended$/);
 });
 
+test('navigation: one name and one icon per destination — History, the hub icon in More, Dashboard on the tab bar (VM-1245)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // The History tab opens a page titled History; the Activity card carries no second History link.
+    await page.goto(`${base()}/activity`);
+    await settle(page);
+    await expect(page.getByRole('link', { name: 'History & undo' })).toHaveCount(0);
+    await expect(page.locator('main a[href="/activity/history"]')).toHaveCount(1);
+    await check(page, w, info, `vm1245-activity-${theme}`);
+    await page
+      .getByRole('navigation', { name: 'Activity, jobs and history' })
+      .getByRole('link', { name: 'History' })
+      .click();
+    await expect(page).toHaveURL(/\/activity\/history$/);
+    await expect(page).toHaveTitle(/^History\b/);
+    await expect(page.getByText('History & undo', { exact: true })).toHaveCount(0);
+    await settle(page);
+    await check(page, w, info, `vm1245-history-${theme}`);
+    if (phone) {
+      // The tab bar names the page Dashboard; More draws the sidebar's Activity icon for the hub.
+      const tabs = page.getByRole('navigation', { name: 'Main' });
+      await expect(tabs.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
+      await expect(tabs.getByRole('link', { name: 'Home', exact: true })).toHaveCount(0);
+      await page.goto(`${base()}/more`);
+      await settle(page);
+      const row = page.getByRole('link', { name: 'Activity · Jobs · History' });
+      await expect(row.locator('svg.lucide-activity')).toHaveCount(1);
+      await expect(row.locator('svg.lucide-history')).toHaveCount(0);
+      await check(page, w, info, `vm1245-more-${theme}`);
+    } else {
+      const entry = page
+        .getByRole('navigation', { name: 'Main' })
+        .getByRole('link', { name: 'Activity · Jobs · History' });
+      await expect(entry.locator('svg.lucide-activity')).toHaveCount(1);
+    }
+  }
+});
+
 test('sidebar: same width and icon boxes on every page, both states, no layout shift (task 369)', async ({
   page,
 }, info) => {

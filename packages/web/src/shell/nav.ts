@@ -65,11 +65,11 @@ export function badgeText(n: number | undefined): string | null {
   return n > 99 ? '99+' : String(n);
 }
 
-/** Page title of a path for the top bar and `document.title`. */
+/** Page title of a path for the top bar and `document.title`: the hub's tabs by their tab names (VM-1245). */
 export function titleOf(pathname: string): string {
   if (pathname === '/more') return 'More';
   if (pathname.startsWith('/search')) return 'Search';
-  if (pathname.startsWith('/history') || pathname.startsWith('/activity/history')) return 'History & undo';
+  if (pathname.startsWith('/history') || pathname.startsWith('/activity/history')) return 'History';
   if (pathname.startsWith('/activity/jobs') || pathname.startsWith('/jobs')) return 'Jobs';
   if (isActive('/activity', pathname)) return 'Activity';
   const item = [...NAV].reverse().find((n) => isActive(n.to, pathname));

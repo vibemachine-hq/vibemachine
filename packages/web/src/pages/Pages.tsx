@@ -3,7 +3,7 @@
  * Projects 62, Inbox 67, Activity 68, Nodes/Accounts/Settings 71, Search 72); until then a page says what will appear.
  */
 import type { ReactNode } from 'react';
-import { History, Info } from 'lucide-react';
+import { Info } from 'lucide-react';
 import { Link, useLocation } from 'react-router';
 import { NAV, NAV_LOW } from '../shell/nav.js';
 import { InstallButton, MORE_ROW, SignOutButton, ThemeButton } from '../shell/Shell.js';
@@ -84,6 +84,7 @@ export function SettingsPage() {
 
 export function MorePage() {
   const rest = NAV.filter((n) => !['/', '/inbox', '/projects', '/nodes'].includes(n.to));
+  const NavLowIcon = NAV_LOW.icon;
   return (
     <div className="mx-auto max-w-[520px]">
       <ul className="overflow-hidden rounded-xl border border-bd bg-s1">
@@ -100,9 +101,9 @@ export function MorePage() {
         })}
       </ul>
       <div className="mt-4 flex flex-col divide-y divide-bd overflow-hidden rounded-xl border border-bd bg-s1">
-        {/* Activity, Jobs and History & undo: one page with three tabs (VM-1006). */}
+        {/* Activity, Jobs and History: one page with three tabs (VM-1006), the sidebar's icon (VM-1245). */}
         <Link to={NAV_LOW.to} className={MORE_ROW}>
-          <History size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
+          <NavLowIcon size={18} strokeWidth={1.8} className="text-tx2" aria-hidden="true" />
           {NAV_LOW.label}
         </Link>
         <Link to="/settings?section=about" className={MORE_ROW}>

@@ -171,7 +171,8 @@ describe('palette actions (task 385)', () => {
     ]);
     expect(sync[1]!.href).toBe('/projects/sync-music/board?new=1');
     expect(paletteActions(projects, 'old', null)).toEqual([]);
-    expect(paletteActions(projects, 'hist', null).map((a) => a.href)).toEqual(['/activity/history']);
+    // 'hist' finds the History jump only (VM-1245: no second History & undo action).
+    expect(paletteActions(projects, 'hist', null)).toEqual([]);
   });
 
   it('matches actions by their verb (task 400)', async () => {
@@ -195,7 +196,8 @@ describe('palette actions (task 385)', () => {
     expect(labels('pause old', null)).toEqual([]);
     // Global actions by their label.
     expect(labels('new project', 'shop')).toEqual(['New project…']);
-    expect(labels('history', 'shop')).toEqual(['History & undo']);
+    // History is a jump only, not a second 'History & undo' action (VM-1245).
+    expect(labels('history', 'shop')).toEqual([]);
   });
 
   it("'history' jumps to History first, like 'activity' and 'jobs' (VM-1244)", () => {

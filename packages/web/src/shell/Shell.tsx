@@ -589,7 +589,7 @@ export function UpdateBanner({ state, onReload }: { state: Exclude<UpdateState, 
 function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: string }) {
   const tabs = PHONE_TABS.map((to) => NAV.find((n) => n.to === to)!);
   // More is active on /more and the screens it lists — not on search or an unknown path (task 349).
-  // History & undo is a More row too (VM-380).
+  // Activity · Jobs · History is a More row too (VM-380).
   const moreActive =
     pathname === '/more' ||
     isActive(NAV_LOW.to, pathname) ||
@@ -621,7 +621,8 @@ function BottomTabs({ inbox, pathname }: { inbox: number | undefined; pathname: 
                 </span>
               )}
             </span>
-            {t.label === 'Dashboard' ? 'Home' : t.label}
+            {/* The page's own name (DESIGN §3: Dashboard, Inbox, Projects, Nodes, More; VM-1245). */}
+            {t.label}
           </NavLink>
         );
       })}
