@@ -9,6 +9,7 @@ import { EventBus } from '../events/bus.js';
 import {
   BITBUCKET_WEBHOOK_EVENTS,
   branchPushOf,
+  DELIVERY_TTL_MS,
   tagPushOf,
   GITEA_WEBHOOK_EVENTS,
   GITHUB_WEBHOOK_EVENTS,
@@ -253,6 +254,70 @@ describe('push webhooks (task VM-784)', () => {
     expect(
       branchPushOf('github', 'push', { ref: 'refs/heads/x', before: sha('a'), after: sha('b'), deleted: true }),
     ).toEqual({ branch: 'x', before: sha('a'), after: null });
+  });
+});
+
+describe('redeliveries (VM-1273)', () => {
+  const tagPush = JSON.stringify({
+    repository: { name: 'shop-code' },
+    ref: 'refs/tags/v1.4.0',
+    before: ZERO,
+    after: sha('a'),
+  });
+  const signed = (raw: string, delivery: string | null) => ({
+    event: 'push',
+    signature: createHmac('sha256', SECRET).update(raw).digest('hex'),
+    delivery,
+  });
+  const tagged = () => mdb.repos.events.list({ type: 'repo.tagged', order: 'asc' });
+
+  // The bug hunt's repro: Gitea retries the same delivery (same id, same body, same signature).
+  it('a redelivered tag push (same delivery id) publishes repo.tagged once and answers duplicate', async () => {
+    const h = hooks();
+    const meta = signed(tagPush, '3f1c2b7e-0000-4000-8000-000000000001');
+    expect(await h.receive('shop', tagPush, meta, 'gitea')).toEqual({
+      status: 202,
+      body: { accepted: true, action: 'tag' },
+    });
+    expect(await h.receive('shop', tagPush, meta, 'gitea')).toEqual({
+      status: 202,
+      body: { accepted: false, reason: 'duplicate', duplicate: true },
+    });
+    expect(tagged()).toHaveLength(1);
+    expect(tagged()[0]!.data).toMatchObject({ tag: 'v1.4.0', delivery: '3f1c2b7e-0000-4000-8000-000000000001' });
+  });
+
+  it('a branch push redelivered publishes repo.pushed once; other ids, no id and a forged one change nothing', async () => {
+    const h = hooks();
+    const raw = JSON.stringify({
+      repository: { name: 'shop-code' },
+      ref: 'refs/heads/main',
+      before: sha('a'),
+      after: sha('b'),
+    });
+    expect((await h.receive('shop', raw, signed(raw, 'd-1'), 'gitea')).body).toMatchObject({ accepted: true });
+    expect((await h.receive('shop', raw, signed(raw, 'd-1'), 'gitea')).body).toMatchObject({ reason: 'duplicate' });
+    expect(pushed()).toHaveLength(1);
+    // A different delivery id (a real new delivery) and deliveries without an id are handled as before.
+    expect((await h.receive('shop', raw, signed(raw, 'd-2'), 'gitea')).body).toMatchObject({ accepted: true });
+    expect((await h.receive('shop', raw, signed(raw, null), 'gitea')).body).toMatchObject({ accepted: true });
+    expect(pushed()).toHaveLength(3);
+    // A delivery with a bad signature is refused and does not use up its id.
+    const forged = { ...signed(raw, 'd-3'), signature: 'bad' };
+    expect((await h.receive('shop', raw, forged, 'gitea')).status).toBe(401);
+    expect((await h.receive('shop', raw, signed(raw, 'd-3'), 'gitea')).body).toMatchObject({ accepted: true });
+  });
+
+  it('a delivery id is remembered for a day', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-11-24T12:00:00Z') });
+    const h = hooks();
+    const meta = signed(tagPush, 'd-day');
+    await h.receive('shop', tagPush, meta, 'gitea');
+    vi.setSystemTime(Date.now() + DELIVERY_TTL_MS - 1000);
+    expect((await h.receive('shop', tagPush, meta, 'gitea')).body).toMatchObject({ reason: 'duplicate' });
+    vi.setSystemTime(Date.now() + 2000);
+    expect((await h.receive('shop', tagPush, meta, 'gitea')).body).toMatchObject({ accepted: true });
+    expect(tagged()).toHaveLength(2);
   });
 });
 

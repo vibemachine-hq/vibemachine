@@ -1,6 +1,6 @@
 // GitHub, GitLab (task VM-781) and Bitbucket (VM-1162) webhooks: installation at the kind's URL with its events, GitHub's
 // X-Hub-Signature-256, GitLab's X-Gitlab-Token, issue/MR events → a sync pass, failed checks/pipelines → tasks.
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { GitWebhookInstallResult, Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -98,7 +98,7 @@ async function github(event: string, payload: object, secret: string | null) {
     headers: {
       'content-type': 'application/json',
       'x-github-event': event,
-      'x-github-delivery': '72d3162e-cc78-11e3-81ab-4c9367dc0958',
+      'x-github-delivery': randomUUID(), // a new id per delivery, like GitHub (a repeat is a redelivery, VM-1273)
       ...(secret ? { 'x-hub-signature-256': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` } : {}),
     },
     payload: body,
@@ -256,7 +256,7 @@ async function bitbucket(event: string, payload: object, secret: string | null) 
     headers: {
       'content-type': 'application/json',
       'x-event-key': event,
-      'x-request-uuid': '6d2f1c3e-0000-4000-8000-000000000001',
+      'x-request-uuid': randomUUID(),
       ...(secret ? { 'x-hub-signature': `sha256=${createHmac('sha256', secret).update(body).digest('hex')}` } : {}),
     },
     payload: body,

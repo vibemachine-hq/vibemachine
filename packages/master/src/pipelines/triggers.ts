@@ -3,7 +3,8 @@
  *
  * - **Events** (`task`, `milestone_done`, `merge`, `tag`): an outbox consumer (`pipelines`) that starts at the newest
  *   event and never replays history. A pipeline fires once per event (dedupe key `event:<seq>` in `pipeline_fires`,
- *   so a redelivery or a second matching trigger starts nothing). Events caused by a pipeline (actor `pipeline:*`)
+ *   so a redelivery or a second matching trigger starts nothing; events of a git webhook delivery dedupe on its delivery id,
+ *   VM-1273). Events caused by a pipeline (actor `pipeline:*`)
  *   never trigger pipelines. The conditions (`rules.if`, the automations syntax) apply to the event.
  * - **Schedules**: the pipeline's own cron, evaluated every tick in the owner's timezone; missed fires collapse into
  *   the newest slot (`schedule:<trigger>:<slot>`), slots before the pipeline's last change are never fired.
@@ -61,6 +62,23 @@ export type FireResult =
 const str = (v: unknown) => (typeof v === 'string' && v !== '' ? v : null);
 
 /** What a run records of the event that started it: ref and commit for merges and tags, the event's data. */
+/**
+ * The dedupe key of an event's fire: `event:<seq>`, or for an event of a git webhook delivery (`data.delivery`) the
+ * delivery, its type and ref, so a redelivery the webhook did not recognise (a master restart in between) starts
+ * nothing either (VM-1273).
+ */
+export function fireKey(event: ActivityEvent): string {
+  const data = (event.data ?? {}) as Record<string, unknown>;
+  const delivery = str(data.delivery);
+  if (!delivery) return `event:${event.seq}`;
+  const ref = str(data.tag)
+    ? `refs/tags/${String(data.tag)}`
+    : str(data.branch)
+      ? `refs/heads/${String(data.branch)}`
+      : '';
+  return `delivery:${event.type}:${ref}:${delivery}`.slice(0, 400);
+}
+
 export function triggerOf(t: PipelineTrigger, event: ActivityEvent): PipelineRunTrigger {
   const data = (event.data ?? {}) as Record<string, unknown>;
   let ref: string | null = null;
@@ -117,7 +135,7 @@ export class PipelineTriggers {
       if (p.project_id !== null && p.project_id !== row.project_id) continue;
       const t = p.triggers.find((x) => triggerMatches(x, ctx) && this.realMerge(x, ctx));
       if (!t) continue;
-      const res = this.fire(p, `event:${row.seq}`, triggerOf(t, row), ctx);
+      const res = this.fire(p, fireKey(row), triggerOf(t, row), ctx);
       if (res.outcome === 'run') started.push(res.run);
     }
     return started;

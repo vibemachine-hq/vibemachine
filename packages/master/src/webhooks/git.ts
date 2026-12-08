@@ -348,11 +348,42 @@ export interface DeliveryMeta {
   signature?: string | undefined;
   /** The secret itself (GitLab's `X-Gitlab-Token`). */
   token?: string | undefined;
+  /**
+   * The provider's id of this delivery, the same when it redelivers it (`X-GitHub-Delivery`, `X-Gitea-Delivery`,
+   * `X-Gitlab-Event-UUID`, Bitbucket `X-Request-UUID`); never a hook's own id, which every delivery repeats.
+   */
   delivery: string | null;
 }
 
+/** How long a delivery id is remembered: a redelivery within it is answered `duplicate` and changes nothing. */
+export const DELIVERY_TTL_MS = 24 * 3600_000;
+/** At most this many delivery ids are remembered (the oldest go first). */
+const DELIVERY_MAX = 10_000;
+
 export class GitWebhooks {
+  /** `<project>:<kind>:<delivery id>` → when it was handled (VM-1273). */
+  private readonly deliveries = new Map<string, number>();
+
   constructor(private readonly opts: GitWebhookOptions) {}
+
+  /**
+   * Whether an authentic delivery was handled already (a provider retry, "Redeliver", a replayed body); remembers it
+   * otherwise (VM-1273).
+   */
+  private repeated(projectId: string, kind: WebhookKind, delivery: string | null): boolean {
+    const id = delivery?.trim().slice(0, 200);
+    if (!id) return false;
+    const now = (this.opts.now ?? Date.now)();
+    for (const [k, at] of this.deliveries) {
+      if (now - at < DELIVERY_TTL_MS && this.deliveries.size < DELIVERY_MAX) break;
+      this.deliveries.delete(k); // insertion order = age: expired or over the cap
+    }
+    const key = `${projectId}:${kind}:${id}`;
+    const seen = this.deliveries.get(key);
+    if (seen !== undefined && now - seen < DELIVERY_TTL_MS) return true;
+    this.deliveries.set(key, now);
+    return false;
+  }
 
   /** Registers the public routes on `api` (the `/api/v1` scope) with a raw-body JSON parser of their own. */
   register(api: FastifyInstance): void {
@@ -378,13 +409,13 @@ export class GitWebhooks {
                 ? {
                     event: header('x-event-key') ?? '',
                     signature: header('x-hub-signature'),
-                    delivery: header('x-request-uuid') ?? header('x-hook-uuid') ?? null,
+                    delivery: header('x-request-uuid') ?? null,
                   }
                 : kind === 'gitlab'
                   ? {
                       event: header('x-gitlab-event') ?? '',
                       token: header('x-gitlab-token'),
-                      delivery: header('x-gitlab-event-uuid') ?? header('x-gitlab-webhook-uuid') ?? null,
+                      delivery: header('x-gitlab-event-uuid') ?? null,
                     }
                   : {
                       event: header('x-gitea-event') ?? header('x-gogs-event') ?? '',
@@ -438,6 +469,10 @@ export class GitWebhooks {
             .find((r) => r.provider_access && remoteName(r)?.toLowerCase() === repoName.toLowerCase())
         : undefined;
     if (!repo) return { status: 202, body: { accepted: false, reason: 'repo is not part of the project' } };
+    // A redelivery publishes nothing again: tag and merge pipelines would deploy twice (VM-1273).
+    if (this.repeated(project.id, kind, meta.delivery))
+      return { status: 202, body: { accepted: false, reason: 'duplicate', duplicate: true } };
+    const delivery = meta.delivery?.trim().slice(0, 200) || null;
     // GitLab names its hooks ("Issue Hook"); the payload's `object_kind` says what happened.
     const objectKind = typeof payload.object_kind === 'string' ? payload.object_kind : '';
     const event =
@@ -462,7 +497,7 @@ export class GitWebhooks {
         actor: 'system',
         project_id: repo.project_id,
         summary: `${repo.name}: tag ${tag.tag} pushed (${tag.sha.slice(0, 12)})`,
-        data: { repo_id: repo.id, repo: repo.name, tag: tag.tag, sha: tag.sha },
+        data: { repo_id: repo.id, repo: repo.name, tag: tag.tag, sha: tag.sha, ...(delivery ? { delivery } : {}) },
       });
     }
     if (branches.length > 0) {
@@ -476,7 +511,7 @@ export class GitWebhooks {
       const report = () => {
         for (const push of watched) {
           try {
-            this.pushed(repo, push);
+            this.pushed(repo, push, delivery);
           } catch (err) {
             this.opts.log?.('webhook push handling failed', { project_id: project.id, error: String(err) });
           }
@@ -583,7 +618,7 @@ export class GitWebhooks {
   }
 
   /** Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits. */
-  private pushed(repo: Repo, push: BranchPush): boolean {
+  private pushed(repo: Repo, push: BranchPush, delivery: string | null = null): boolean {
     const now = (this.opts.now ?? Date.now)();
     if (push.after && ownMergeShas(this.opts.repos, repo, now).has(push.after)) return false;
     this.opts.events?.publish({
@@ -594,7 +629,14 @@ export class GitWebhooks {
         push.after === null
           ? `branch ${push.branch} of ${repo.name} was deleted on the git server`
           : `${repo.name}: ${push.branch} ${push.before === null ? 'created' : 'moved'} on the git server (${push.after.slice(0, 12)})`,
-      data: { repo_id: repo.id, repo: repo.name, branch: push.branch, before: push.before, after: push.after },
+      data: {
+        repo_id: repo.id,
+        repo: repo.name,
+        branch: push.branch,
+        before: push.before,
+        after: push.after,
+        ...(delivery ? { delivery } : {}),
+      },
     });
     return true;
   }

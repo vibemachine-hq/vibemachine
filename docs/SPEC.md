@@ -6815,7 +6815,11 @@ Events caused by a pipeline (actor `pipeline:<id>`) never trigger pipelines.
 outcome (`run`, `conditions`, `throttled`); the loop guard counts fires that started a run. A `run.merged` event
 counts only for a real merge (`result.status` merged or fast-forward, not the branch cleanup). A schedule's first
 due slot is the first one after the pipeline's last change. Webhook deliveries without `X-VibeMachine-Delivery` are
-not deduped. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`), from
+not deduped. Git webhook redeliveries (VM-1273): the receiver remembers each authentic delivery id
+(`X-Gitea-Delivery`, `X-GitHub-Delivery`, `X-Gitlab-Event-UUID`, Bitbucket `X-Request-UUID`) for 24 h per project and
+answers a repeat `202 {accepted: false, reason: duplicate}` without publishing anything; `repo.tagged`/`repo.pushed`
+carry the id in `data.delivery`, and such events fire on the key `delivery:<type>:<ref>:<id>` instead of the seq, so
+a redelivery after a master restart starts nothing either. `repo.tagged` comes from provider push webhooks (GitLab now also subscribes `tag_push_events`), from
 the built-in server and from the generic-remote poller (VM-1128): every built-in repo has a `post-receive` hook that
 appends a push's ref updates to a per-request file the HTTP handler names (`VIBEM_PUSH_LOG`); after the push the
 master publishes `repo.pushed` for branch changes (run branches and its own merge/file commits left out) and

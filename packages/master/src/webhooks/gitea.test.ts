@@ -1,5 +1,5 @@
 // Gitea webhooks (task VM-14): installation, signature check, issue events → sync at once, CI failures → tasks/notes.
-import { createHmac } from 'node:crypto';
+import { createHmac, randomUUID } from 'node:crypto';
 import type { GitWebhookInstallResult, Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -79,7 +79,7 @@ async function deliver(event: string, payload: object, secret: string | null, sl
     headers: {
       'content-type': 'application/json',
       'x-gitea-event': event,
-      'x-gitea-delivery': 'd1',
+      'x-gitea-delivery': randomUUID(), // a new id per delivery (a repeat is a redelivery, VM-1273)
       ...(secret ? { 'x-gitea-signature': createHmac('sha256', secret).update(body).digest('hex') } : {}),
     },
     payload: body,

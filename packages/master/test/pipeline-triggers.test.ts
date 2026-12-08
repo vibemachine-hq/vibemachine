@@ -172,6 +172,20 @@ ${STEP}`);
     expect(runsOf(tag)[0]!.trigger).toMatchObject({ type: 'tag', ref: 'refs/tags/v1.2.0', sha: 's2' });
   });
 
+  it('an event of a git webhook delivery fires once per delivery, even as a new event (VM-1273)', () => {
+    const tag = add(`
+name: on-tag
+triggers: [{type: tag, pattern: "v*"}]
+${STEP}`);
+    const data = { repo: 'web', tag: 'v2.0.0', sha: 's3', delivery: '3f1c2b7e-0000-4000-8000-000000000001' };
+    expect(triggers.onEvent(event('repo.tagged', data))).toHaveLength(1);
+    // The same delivery again as a new event (the webhook did not recognise it: a master restart in between).
+    expect(triggers.onEvent(event('repo.tagged', data))).toHaveLength(0);
+    // Another delivery of the same push (a real second push of the tag) is another fire.
+    expect(triggers.onEvent(event('repo.tagged', { ...data, delivery: 'another' }))).toHaveLength(1);
+    expect(runsOf(tag)).toHaveLength(2);
+  });
+
   it('never fires on events a pipeline caused, of another project, or when disabled', () => {
     const p = add(`
 name: on-done
