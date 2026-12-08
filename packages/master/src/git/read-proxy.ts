@@ -104,16 +104,20 @@ export const NODE_PROXY_ENV = 'VIBEM_GIT_NODE_PROXY';
 export const NODE_PROXY_REPOS_ENV = 'VIBEM_GIT_NODE_PROXY_REPOS';
 
 /**
- * The repos of {@link NODE_PROXY_REPOS_ENV}: http(s) repos the project's provider serves (provider access, no own
- * credential), by name; names the proxy path cannot carry are left out (the node keeps its own copy for them).
+ * The repos of {@link NODE_PROXY_REPOS_ENV} for a project on `git`: none unless its credential expires within a
+ * session (`gitCredentialExpires`, a GitHub App); then the http(s) repos it serves (provider access, no own credential),
+ * by name. Names the proxy path cannot carry are left out (the node keeps its own copy for them).
  */
 export function nodeProxyRepos(
   repos: readonly { name: string; remote: string; credential: string | null; provider_access: boolean }[],
+  git: { gitCredentialExpires?(): boolean } | undefined,
 ): string[] {
+  if (!git?.gitCredentialExpires?.()) return [];
+  const name = new RegExp(`^${NAME}$`);
   return repos
     .filter((r) => /^https?:\/\//i.test(r.remote) && !r.credential && r.provider_access)
     .map((r) => r.name)
-    .filter((n) => new RegExp(`^${NAME}$`).test(n));
+    .filter((n) => name.test(n));
 }
 
 const NAME = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}';

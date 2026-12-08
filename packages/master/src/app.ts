@@ -2265,10 +2265,9 @@ export async function buildApp({
                       : [];
                     // The provider's credential expires within a session (a GitHub App, VM-1355): its https repos go
                     // through the proxy too, which reads the credential per request.
-                    let viaProxy: string[] = [];
+                    let viaProxy: string[];
                     try {
-                      if (projectGit.forProject(project.id).gitCredentialExpires?.())
-                        viaProxy = nodeProxyRepos(db.repos.repos.list(project.id));
+                      viaProxy = nodeProxyRepos(db.repos.repos.list(project.id), projectGit.forProject(project.id));
                     } catch {
                       viaProxy = [];
                     }

@@ -479,15 +479,19 @@ describe('nodeProxyRepos (VM-1355)', () => {
       credential: over.credential ?? null,
       provider_access: over.provider_access ?? true,
     });
-    expect(
-      nodeProxyRepos([
-        r('workspace', 'https://github.com/acme/app.git'),
-        r('internal', 'https://github.com/acme/app-internal'),
-        r('generic', 'https://git.example.com/x.git', { credential: 'X_CRED' }),
-        r('foreign', 'https://github.com/other/lib.git', { provider_access: false }),
-        r('ssh', 'git@github.com:acme/ssh.git'),
-        r('-bad', 'https://github.com/acme/bad.git'),
-      ]),
-    ).toEqual(['workspace', 'internal']);
+    const repos = [
+      r('workspace', 'https://github.com/acme/app.git'),
+      r('internal', 'https://github.com/acme/app-internal'),
+      r('generic', 'https://git.example.com/x.git', { credential: 'X_CRED' }),
+      r('foreign', 'https://github.com/other/lib.git', { provider_access: false }),
+      r('ssh', 'git@github.com:acme/ssh.git'),
+      r('-bad', 'https://github.com/acme/bad.git'),
+    ];
+    expect(nodeProxyRepos(repos, { gitCredentialExpires: () => true })).toEqual(['workspace', 'internal']);
+    // A credential that does not expire (a personal token, Gitea) or a provider that does not say: the node keeps its
+    // own copy, as before.
+    expect(nodeProxyRepos(repos, { gitCredentialExpires: () => false })).toEqual([]);
+    expect(nodeProxyRepos(repos, {})).toEqual([]);
+    expect(nodeProxyRepos(repos, undefined)).toEqual([]);
   });
 });
