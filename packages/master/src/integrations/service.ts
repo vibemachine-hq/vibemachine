@@ -49,8 +49,6 @@ import {
   parseExternalSecretRef,
   type SecretRefInput,
   type UnusedSecrets,
-  notifyRouted,
-  NOTIFY_NOT_ROUTED,
 } from '@vibem/shared';
 import { z, type ZodType } from 'zod';
 import type { Repositories } from '../db/index.js';
@@ -1163,8 +1161,6 @@ export class IntegrationService {
         const row = this.find(name)!;
         if (!effective.some((e) => e.id === row.id))
           effective.push({ id: row.id, name: row.name, provider: row.provider });
-        // An added notify integration is picked but receives nothing yet (VM-1249; routing by name is VM-1322).
-        if (role === 'notify' && !notifyRouted(row)) warnings.push(`${row.name}: ${NOTIFY_NOT_ROUTED}`);
       }
       // An empty ai role means every allowed account (SPEC §17.44.5, VM-1255): list them, so the role never reads
       // "none" while runs use them. Names that all stopped qualifying fall back the same way.

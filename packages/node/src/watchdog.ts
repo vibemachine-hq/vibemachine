@@ -10,7 +10,7 @@
 import { randomBytes } from 'node:crypto';
 import { appendFile, chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { NodeWatchdogConfigMessage, WatchdogEvent } from '@vibem/shared';
+import type { NodeWatchdogConfigMessage, WatchdogEvent, WatchdogTarget } from '@vibem/shared';
 import { fetchTransport, sendPush, type PushTransport } from '@vibem/shared/webpush';
 import type { AgentState } from './agent.js';
 
@@ -236,43 +236,64 @@ export class MasterWatchdog {
       if (res.status < 200 || res.status >= 300) throw new Error(`${what} answered ${res.status} ${res.body}`.trim());
     };
     const jobs: Promise<void>[] = [];
-    const ntfy = channels?.ntfy;
-    if (ntfy) {
-      jobs.push(
-        attempt('ntfy', async () => {
-          const res = await http(ntfy.server.replace(/\/+$/, ''), {
-            headers: {
-              'content-type': 'application/json',
-              ...(ntfy.token ? { authorization: `Bearer ${ntfy.token}` } : {}),
-            },
-            body: JSON.stringify({
-              topic: ntfy.topic,
-              title: alert.title,
-              message: alert.body,
-              priority: alert.urgent ? 5 : 3,
-              tags: [alert.urgent ? 'rotating_light' : 'white_check_mark'],
-              ...(uiUrl ? { click: uiUrl } : {}),
-            }),
-          });
-          ok(res, 'ntfy');
-        }),
-      );
-    }
-    const tg = channels?.telegram;
-    if (tg) {
-      jobs.push(
-        attempt('telegram', async () => {
-          const res = await http(`https://api.telegram.org/bot${tg.token}/sendMessage`, {
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              chat_id: tg.chat_id,
-              text: `${alert.title}\n\n${alert.body}${uiUrl ? `\n${uiUrl}` : ''}`,
-              disable_web_page_preview: true,
-            }),
-          });
-          ok(res, 'Telegram');
-        }),
-      );
+    // ntfy / Telegram targets by name (VM-1354); a master before it sends only the per-channel slots.
+    const targets: WatchdogTarget[] =
+      this.config?.integrations ??
+      [
+        channels?.ntfy
+          ? {
+              name: 'ntfy',
+              provider: 'ntfy' as const,
+              server: channels.ntfy.server,
+              topic: channels.ntfy.topic,
+              authorization: channels.ntfy.token ? `Bearer ${channels.ntfy.token}` : null,
+            }
+          : null,
+        channels?.telegram
+          ? {
+              name: 'telegram',
+              provider: 'telegram' as const,
+              token: channels.telegram.token,
+              chat_id: channels.telegram.chat_id,
+            }
+          : null,
+      ].filter((t): t is WatchdogTarget => t !== null);
+    for (const t of targets) {
+      if (t.provider === 'ntfy') {
+        jobs.push(
+          attempt(t.name, async () => {
+            const res = await http(t.server.replace(/\/+$/, ''), {
+              headers: {
+                'content-type': 'application/json',
+                ...(t.authorization ? { authorization: t.authorization } : {}),
+              },
+              body: JSON.stringify({
+                topic: t.topic,
+                title: alert.title,
+                message: alert.body,
+                priority: alert.urgent ? 5 : 3,
+                tags: [alert.urgent ? 'rotating_light' : 'white_check_mark'],
+                ...(uiUrl ? { click: uiUrl } : {}),
+              }),
+            });
+            ok(res, 'ntfy');
+          }),
+        );
+      } else if (t.provider === 'telegram') {
+        jobs.push(
+          attempt(t.name, async () => {
+            const res = await http(`https://api.telegram.org/bot${t.token}/sendMessage`, {
+              headers: { 'content-type': 'application/json' },
+              body: JSON.stringify({
+                chat_id: t.chat_id,
+                text: `${alert.title}\n\n${alert.body}${uiUrl ? `\n${uiUrl}` : ''}`,
+                disable_web_page_preview: true,
+              }),
+            });
+            ok(res, 'Telegram');
+          }),
+        );
+      }
     }
     const wp = channels?.webpush;
     if (wp && wp.subscriptions.length > 0) {

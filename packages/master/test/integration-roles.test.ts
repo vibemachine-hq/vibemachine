@@ -160,14 +160,13 @@ describe('integration roles (VM-818)', () => {
     });
   });
 
-  it('an added notify integration in the notify role warns that it is not routed yet (VM-1249)', async () => {
+  it('an added notify integration in the notify role is routed by its name, without a warning (VM-1354)', async () => {
     expect((await setProject({ notify: ['ntfy'] })).statusCode).toBe(200);
     const notify = await role('notify');
-    // Still resolved (the pick is kept), but the owner learns it receives nothing yet.
     expect(notify.effective.map((e) => e.name)).toEqual(['ntfy']);
-    expect(notify.warnings).toEqual([
-      expect.stringMatching(/^ntfy: Not used for notifications until routed by its name: .*notifications\.channels/),
-    ]);
+    expect(notify.warnings).toEqual([]);
+    const overrides = db.repos.projects.get(shopId)!.config_overrides as { notifications?: { channels?: string[] } };
+    expect(overrides.notifications?.channels).toEqual(['ntfy']);
   });
 
   it('roles are owner-only: controllers cannot change them', async () => {

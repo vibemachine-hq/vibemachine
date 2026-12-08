@@ -95,6 +95,12 @@ export interface ConfigServiceOptions {
    * or (project layer) not allowed for the project. Checked when a patch changes `integrations.roles`.
    */
   checkIntegrationRoles?: (before: JsonObject | null | undefined, next: JsonObject, projectId?: string) => void;
+  /**
+   * Settings a role switches (task VM-1354): the patch extended with what a changed `integrations.roles.*` implies
+   * on the same layer (the notify role → `notifications.channels`). `effective` = the layer's effective config before
+   * the patch (null when it does not resolve).
+   */
+  rolePatch?: (patch: JsonObject, effective: Config | null) => JsonObject;
   /** A node by id or name (danger mode's host node, task VM-471). */
   resolveNode?: (ref: string) => { id: string; name: string } | null;
 }
@@ -568,6 +574,7 @@ export class ConfigService {
       checkVersion({ version: stored?.version ?? 0 }, ifMatch);
       const before = stored?.data ?? {};
       patch = this.resolveSecrets(patch, before, 'global', actor, writer);
+      if (this.opts.rolePatch) patch = this.opts.rolePatch(patch, effectiveOf({ global: before as ConfigOverrides }));
       const next = this.validated('global', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
         global: doc,
       }));
@@ -800,6 +807,12 @@ export class ConfigService {
       const before = current.config_overrides;
       const global = this.globalData();
       patch = this.resolveSecrets(patch, before, `project:${current.slug}`, actor, writer);
+      if (this.opts.rolePatch) {
+        patch = this.opts.rolePatch(
+          patch,
+          effectiveOf({ global: global as ConfigOverrides, project: before as ConfigOverrides }),
+        );
+      }
       const next = this.validated('project', pruneEmptyObjects(applyMergePatch(before, patch)), (doc) => ({
         global,
         project: doc,

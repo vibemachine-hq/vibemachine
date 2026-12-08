@@ -9,8 +9,9 @@
  * - Rows mirrored from settings (ntfy, telegram, an external registry) change through those settings until their
  *   provider milestone: patching or deleting them answers 409 `legacy_setting` naming the setting.
  * - Global roles written by the owner go back to the legacy settings: `repo_host` → the default git provider,
- *   `notify` → `notifications.channels`, `registry` → `registry.*` (project roles stay integration-side; projects keep
- *   their provider, decision 59).
+ *   `registry` → `registry.*` (project roles stay integration-side; projects keep their provider, decision 59). The
+ *   `notify` role is no legacy mapping any more: a config patch setting it sets the layer's `notifications.channels`
+ *   itself, added integrations by name (VM-1354, `notify-role.ts`).
  */
 import type {
   IntegrationCreate,
@@ -20,7 +21,7 @@ import type {
   SecretInput,
   UnusedSecrets,
 } from '@vibem/shared';
-import { NOTIFICATION_CHANNELS, resolveConfig } from '@vibem/shared';
+import { resolveConfig } from '@vibem/shared';
 import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
@@ -217,25 +218,6 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
       }
       if (!deps.patchGlobal) return;
       const patch: JsonObject = {};
-      // notify → notifications.channels (built-in and migrated channels only).
-      const channels = roles.notify.map((n) => {
-        const row = rowNamed(n);
-        return row &&
-          (row.source === 'builtin' || row.source === 'migrated') &&
-          ['webpush', 'ntfy', 'telegram', 'discord', 'slack', 'matrix', 'smtp', 'webhook'].includes(row.provider)
-          ? row.provider
-          : undefined;
-      });
-      if (!roleMatchesLegacy(db, 'notify', roles.notify) && channels.every((c) => c !== undefined)) {
-        // Added notify integrations routed by name (VM-1352) stay: the role speaks only for the built-in channels.
-        const added = cfg.notifications.channels.filter(
-          (c) => !(NOTIFICATION_CHANNELS as readonly string[]).includes(c),
-        );
-        const next = [...new Set([...(channels as string[]), ...added])];
-        if (JSON.stringify(next) !== JSON.stringify(cfg.notifications.channels)) {
-          patch.notifications = { channels: next };
-        }
-      }
       // registry → registry.*.
       const reg = cfg.registry as unknown as Record<string, unknown>;
       let want: Record<string, unknown> | undefined;

@@ -5619,7 +5619,13 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   After `welcome` (and on config or device changes, and every 10 min) the master sends each protocol-27 node
   `watchdog.config`: `notifications.watchdog {enabled (default on), after_minutes (default 3)}`, `ui_url` and the
   credentials of the enabled, configured channels of `notifications.channels` — ntfy server/topic/token, the
-  Telegram bot token and chat, the VAPID keys and the owner's Web Push subscriptions — only over a TLS or loopback
+  Telegram bot token and chat, the VAPID keys and the owner's Web Push subscriptions; since VM-1354 the ntfy and
+  Telegram ones by name (`integrations: [{name, provider: ntfy, server, topic, authorization} | {name, provider:
+  telegram, token, chat_id}]`, in the order of `notifications.channels`, at most 20): the built-in channels under
+  their channel names and every enabled notify integration the owner added (VM-1352) with its own credentials, so a
+  second ntfy server alerts too (a node pushes to exactly these and reports deliveries by name; the per-channel
+  `channels.ntfy/telegram` slots stay for older nodes; Discord, Slack, Matrix, email and webhook integrations are not
+  handed out) — only over a TLS or loopback
   channel (or with `VIBEM_NODE_SECRETS_INSECURE=1`, like session secrets); otherwise they are withheld and the node
   alerts in its log only. The node keeps them in `<data>/watchdog/` (0700, never mounted into sessions). When its
   channel stays down for `after_minutes` — the master process, the network, or the database (the handshake needs it,
@@ -6553,7 +6559,15 @@ like `notifications.*`: a controller that could re-point a role could route code
   ntfy channel's signed answer buttons (approvals per `allow_approvals_channels.ntfy`), other providers list the
   options and link to the item. An added integration named like a built-in channel is reached through that channel.
   Until the Settings routing table lists integrations (VM-1353) such a row is marked "not used yet" on its card and in
-  the Add dialog, the `notify` role warns about it (VM-1249), and its name shows as an "unknown to this page" chip.
+  the Add dialog, and its name shows as an "unknown to this page" chip.
+- The `notify` role switches delivery (VM-1354): a config patch that sets `integrations.roles.notify` on a layer sets
+  that layer's `notifications.channels` in the same write to what the role names — a built-in or migrated row by its
+  channel name (`webpush`, `ntfy`, …), an added notify integration by its own name. An added integration that no route
+  of the layer names yet joins every event already routed somewhere (so switching it on delivers at once; routes stay
+  the owner's after that), and taking it out of the role takes it out of the channels only. `null` removes the
+  layer's channels too (back to the default or the global value); a patch that sets `notifications.channels` itself
+  is not rewritten. The legacy bridge no longer maps the role (VM-819's `rolesToLegacy` keeps `repo_host` and
+  `registry`), and the role no longer warns that an added integration is not routed (VM-1249).
 - API: `GET /projects/:id/integrations` → per role `{value, effective, source}`; set through config
   (`vibem config set integrations.roles.registry harbor --project p`) or `vibem integration use <name> --role
   registry [--project p]`.

@@ -1,21 +1,33 @@
 /**
  * Master-down watchdog, master side (task VM-144, SPEC §17.37). The inbox cannot announce the master's own outage, so
  * every node gets the push channels it may use on its own (`watchdog.config`): the enabled, configured ones of
- * `notifications.channels` — and only over a channel that is TLS or loopback (or with the owner's opt-in
+ * `notifications.channels`, ntfy and Telegram by name (`integrations`, VM-1354: the built-in channels and the notify
+ * integrations the owner added, each with its own credentials) — and only over a channel that is TLS or loopback (or with the owner's opt-in
  * `VIBEM_NODE_SECRETS_INSECURE`), like session secrets. When the master is back, the outages the nodes queued
  * (`watchdog.events`) become one health item, key `master-down`: one item per open episode, later reports (other
  * nodes, the next outage while it is still open) are appended to it. The outage is over when the item appears, so it
  * does not resolve itself; it is low urgency (no second push) when every report says a real channel already
  * alerted the owner, normal otherwise (then the master's routing pushes it).
  */
-import type { InboxItem, NodeWatchdogConfigMessage, WatchdogEvent } from '@vibem/shared';
+import {
+  NOTIFICATION_CHANNELS,
+  type InboxItem,
+  type IntegrationConfig,
+  type NodeWatchdogConfigMessage,
+  type WatchdogEvent,
+  type WatchdogTarget,
+} from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
+import type { IntegrationRow } from '../db/repositories/integrations.js';
+import { ntfyAuth } from '../integrations/notify-ntfy.js';
+import { addedNotify } from '../push/integration-channel.js';
 import type { EventBus } from '../events/index.js';
 import type { NodeChannelInfo } from '../nodes/service.js';
 import { notificationSettings } from '../push/answer-links.js';
 import { durationText, HealthItems } from './health.js';
 
 export const MASTER_DOWN_KEY = 'master-down';
+const BUILT_IN: ReadonlySet<string> = new Set(NOTIFICATION_CHANNELS);
 
 export interface WatchdogConfigSources {
   repos: Pick<Repositories, 'config'>;
@@ -25,6 +37,11 @@ export interface WatchdogConfigSources {
   telegram: () => { token: string; chatId: string } | null;
   /** VAPID keys, subject and the owner's subscriptions while web push is on and has devices. */
   webpush: () => NonNullable<NodeWatchdogConfigMessage['channels']['webpush']> | null;
+  /**
+   * A notify integration the owner added, by name (VM-1354): its ntfy / Telegram target with credentials while it is
+   * enabled; null = not one, disabled, a provider the node cannot push to, or not set up.
+   */
+  integration?: (name: string) => WatchdogTarget | null;
   /** `VIBEM_NODE_SECRETS_INSECURE`: credentials may travel over a plain-text node channel too. */
   allowInsecure: boolean;
 }
@@ -41,11 +58,12 @@ export function watchdogConfig(
     ui_url: n.ui_url?.replace(/\/+$/, '') ?? null,
   };
   const none = { ntfy: null, telegram: null, webpush: null };
-  if (!n.watchdog.enabled) return { ...base, channels: none, withheld: null };
+  if (!n.watchdog.enabled) return { ...base, channels: none, integrations: [], withheld: null };
   if (!channel.secure && !src.allowInsecure) {
     return {
       ...base,
       channels: none,
+      integrations: [],
       withheld:
         'the node channel is plain HTTP: push credentials only go to nodes connected over https:// or on the ' +
         "master's machine (VIBEM_NODE_SECRETS_INSECURE=1 allows it on a trusted network); the node alerts in its log only",
@@ -61,6 +79,26 @@ export function watchdogConfig(
   const ntfy = n.channels.includes('ntfy') ? safe(src.ntfy) : null;
   const telegram = n.channels.includes('telegram') ? safe(src.telegram) : null;
   const webpush = n.channels.includes('webpush') ? safe(src.webpush) : null;
+  // By name (VM-1354), in the order of notifications.channels: the built-in ntfy / Telegram channels under their
+  // channel names, then any added notify integration that is set up.
+  const integrations: WatchdogTarget[] = [];
+  for (const name of n.channels) {
+    if (integrations.length >= 20) break;
+    if (name === 'ntfy' && ntfy) {
+      integrations.push({
+        name,
+        provider: 'ntfy',
+        server: ntfy.server,
+        topic: ntfy.topic,
+        authorization: ntfy.token ? `Bearer ${ntfy.token}` : null,
+      });
+    } else if (name === 'telegram' && telegram) {
+      integrations.push({ name, provider: 'telegram', token: telegram.token, chat_id: telegram.chatId });
+    } else if (!BUILT_IN.has(name) && src.integration) {
+      const target = safe(() => src.integration!(name));
+      if (target) integrations.push({ ...target, name });
+    }
+  }
   return {
     ...base,
     channels: {
@@ -68,8 +106,46 @@ export function watchdogConfig(
       telegram: telegram ? { token: telegram.token, chat_id: telegram.chatId } : null,
       webpush: webpush && webpush.subscriptions.length > 0 ? webpush : null,
     },
+    integrations,
     withheld: null,
   };
+}
+
+/** What {@link watchdogTarget} needs of the integration service. */
+export interface WatchdogIntegrations {
+  adapterConfig(row: IntegrationRow): IntegrationConfig;
+}
+
+const text = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() ? v.trim() : typeof v === 'number' ? String(v) : null;
+
+/**
+ * The node-side target of an added notify integration (VM-1354): an enabled ntfy row with its server, topic and
+ * `Authorization`, or a Telegram row with its bot token and chat; null for anything else or while it is not set up.
+ * Credentials are resolved on the master (external refs as last read, VM-852).
+ */
+export function watchdogTarget(
+  repos: Pick<Repositories, 'integrations'>,
+  integrations: WatchdogIntegrations,
+  name: string,
+): WatchdogTarget | null {
+  const row = repos.integrations.byName(name);
+  if (!row || !row.enabled || !addedNotify(row)) return null;
+  if (row.provider === 'ntfy') {
+    const cfg = integrations.adapterConfig(row);
+    const server = cfg.url?.replace(/\/+$/, '');
+    const topic = text(cfg.settings.topic);
+    if (!server || !topic) return null;
+    return { name: row.name, provider: 'ntfy', server, topic, authorization: ntfyAuth(cfg) };
+  }
+  if (row.provider === 'telegram') {
+    const cfg = integrations.adapterConfig(row);
+    const token = cfg.auth.secret;
+    const chat = text(cfg.settings.chat_id);
+    if (!token || !chat) return null;
+    return { name: row.name, provider: 'telegram', token, chat_id: chat };
+  }
+  return null;
 }
 
 export interface MasterDownItemsOptions {
