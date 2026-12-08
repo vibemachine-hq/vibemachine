@@ -83,6 +83,11 @@ export interface MasterEnv {
    * `run.start.master_image`, so every node runs the same image when it has it or can pull it from the registry.
    */
   runImage?: string;
+  /**
+   * `VIBEM_INSTALL_METHOD` / `VIBEM_INSTALL_DIR`: how and where this master was installed (install.sh writes them into
+   * the compose `.env`, task VM-1332); shown with the master update (task VM-1334).
+   */
+  install?: { method: string; dir: string | null };
   /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
@@ -244,6 +249,9 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     ...(previewHost ? { previewHost } : {}),
     ...(env.VIBEM_MCP_TOOLS?.trim() ? { mcpTools: env.VIBEM_MCP_TOOLS.trim() } : {}),
     ...(env.VIBEM_RUN_IMAGE?.trim() ? { runImage: env.VIBEM_RUN_IMAGE.trim() } : {}),
+    ...(env.VIBEM_INSTALL_METHOD?.trim()
+      ? { install: { method: env.VIBEM_INSTALL_METHOD.trim(), dir: env.VIBEM_INSTALL_DIR?.trim() || null } }
+      : {}),
   };
 }
 

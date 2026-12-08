@@ -1,0 +1,304 @@
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  fileStateStore,
+  githubReleaseSource,
+  isNewer,
+  MasterReleaseCheck,
+  memoryStateStore,
+  newestStable,
+  parseBearerChallenge,
+  type ReleaseSource,
+  type SourceCommit,
+  type UpdatesConfig,
+} from './release-check.js';
+
+const T0 = Date.parse('2026-12-08T12:00:00Z');
+const SHA = (c: string) => c.repeat(40).slice(0, 40);
+
+function fakeSource(over: Partial<ReleaseSource> = {}): ReleaseSource & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    tags: async () => (
+      calls.push('tags'),
+      ['v0.4.0', 'v0.5.0', 'v0.10.0-rc.1', 'latest', 'main', `sha-${SHA('b').slice(0, 8)}`]
+    ),
+    release: async (tag) => (
+      calls.push(`release ${tag}`),
+      {
+        notes: `## ${tag}\n- fixes`,
+        url: `https://github.com/x/y/releases/tag/${tag}`,
+        published_at: '2026-12-08T10:00:00Z',
+        commit: null,
+      }
+    ),
+    commits: async () => (calls.push('commits'), []),
+    compare: async () => null,
+    ...over,
+  };
+}
+
+function checker(opts: {
+  source?: ReleaseSource | null;
+  config?: Partial<UpdatesConfig>;
+  build?: { version: string; commit: string | null };
+  now?: () => number;
+  onRelease?: (r: unknown) => Promise<void>;
+}) {
+  const config: UpdatesConfig = {
+    check: true,
+    channel: 'stable',
+    interval_hours: 6,
+    auto_apply: false,
+    ...opts.config,
+  };
+  const store = memoryStateStore();
+  const onChange = vi.fn();
+  const c = new MasterReleaseCheck({
+    config: () => config,
+    source: opts.source === undefined ? fakeSource() : opts.source,
+    store,
+    build: opts.build ?? { version: '0.4.0', commit: SHA('a') },
+    now: opts.now ?? (() => T0),
+    onChange,
+    ...(opts.onRelease ? { onRelease: opts.onRelease } : {}),
+  });
+  return { c, config, store, onChange };
+}
+
+describe('newestStable / isNewer', () => {
+  it('takes the highest vX.Y.Z and ignores pre-releases and moving tags', () => {
+    expect(newestStable(['v0.9.0', 'v0.10.0', 'v0.10.0-rc.1', 'latest', 'main', 'sha-1234abcd'])).toEqual({
+      tag: 'v0.10.0',
+      version: '0.10.0',
+    });
+    expect(newestStable(['main', 'latest'])).toBeNull();
+  });
+
+  it('compares stable by version and main by commit', () => {
+    const stable = {
+      version: '0.5.0',
+      tag: 'v0.5.0',
+      channel: 'stable' as const,
+      commit: null,
+      published_at: null,
+      notes: null,
+      url: null,
+    };
+    expect(isNewer(stable, null, { version: '0.4.0', commit: null })).toBe(true);
+    expect(isNewer(stable, null, { version: '0.5.0', commit: null })).toBe(false);
+    const main = {
+      ...stable,
+      version: 'main@bbbbbbbb',
+      tag: 'sha-bbbbbbbb',
+      channel: 'main' as const,
+      commit: SHA('b'),
+    };
+    expect(isNewer(main, true, { version: '0.5.0', commit: SHA('a') })).toBe(true);
+    expect(isNewer(main, false, { version: '0.5.0', commit: SHA('a') })).toBe(false);
+    expect(isNewer(main, null, { version: '0.5.0', commit: SHA('b') })).toBe(false);
+  });
+});
+
+describe('MasterReleaseCheck', () => {
+  it('finds a newer stable release with its notes and tells the digest', async () => {
+    const { c, onChange } = checker({});
+    const s = await c.check();
+    expect(s.latest).toMatchObject({ version: '0.5.0', tag: 'v0.5.0', channel: 'stable', notes: '## v0.5.0\n- fixes' });
+    expect(s.error).toBeNull();
+    expect(c.available()?.tag).toBe('v0.5.0');
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
+  it('offers nothing when the running build is the newest', async () => {
+    const { c } = checker({ build: { version: '0.5.0', commit: null } });
+    await c.check();
+    expect(c.state().latest?.tag).toBe('v0.5.0');
+    expect(c.available()).toBeNull();
+  });
+
+  it('keeps the earlier find when a check fails, with the error', async () => {
+    let fail = false;
+    const source = fakeSource({
+      tags: async () => {
+        if (fail) throw new Error('ghcr.io answered 503 for the tags of vibemachine-hq/vibemachine');
+        return ['v0.5.0'];
+      },
+    });
+    const { c } = checker({ source });
+    await c.check();
+    fail = true;
+    const s = await c.check();
+    expect(s.error).toContain('503');
+    expect(c.available()?.tag).toBe('v0.5.0');
+  });
+
+  it('without a source the check fails clearly', async () => {
+    const { c } = checker({ source: null });
+    expect((await c.check()).error).toBe('no release source on this master');
+  });
+
+  it('is due at once, then after the interval, and never with the check off', async () => {
+    let now = T0;
+    const { c, config } = checker({ now: () => now });
+    expect(c.due()).toBe(true);
+    await c.check();
+    expect(c.due()).toBe(false);
+    expect(c.nextCheckAt()).toBe('2026-12-08T18:00:00.000Z');
+    now = T0 + 6 * 3_600_000;
+    expect(c.due()).toBe(true);
+    config.check = false;
+    expect(c.due()).toBe(false);
+    expect(c.nextCheckAt()).toBeNull();
+  });
+
+  it('a changed channel hides the old find and is due again', async () => {
+    const { c, config } = checker({});
+    await c.check();
+    config.channel = 'main';
+    expect(c.available()).toBeNull();
+    expect(c.due()).toBe(true);
+  });
+
+  it('main: the newest commit with a published sha image, notes from the compare', async () => {
+    const commits: SourceCommit[] = [
+      { sha: SHA('c'), message: 'feat: not built yet', date: '2026-12-08T11:00:00Z', url: null },
+      {
+        sha: SHA('b'),
+        message: 'fix(web): a fix (VM-1)\n\nbody',
+        date: '2026-12-08T10:00:00Z',
+        url: 'https://github.com/x/y/commit/b',
+      },
+    ];
+    const compare = vi.fn(async () => ({
+      status: 'ahead' as const,
+      commits: [
+        { sha: SHA('d'), message: 'feat: older', date: null, url: null },
+        { sha: SHA('b'), message: 'fix(web): a fix (VM-1)', date: null, url: null },
+      ],
+      url: 'https://github.com/x/y/compare/a...b',
+    }));
+    const { c } = checker({
+      config: { channel: 'main' },
+      source: fakeSource({ commits: async () => commits, compare }),
+    });
+    const s = await c.check();
+    expect(compare).toHaveBeenCalledWith(SHA('a'), SHA('b'));
+    expect(s.latest).toMatchObject({
+      version: 'main@bbbbbbbb',
+      tag: 'sha-bbbbbbbb',
+      channel: 'main',
+      commit: SHA('b'),
+      url: 'https://github.com/x/y/compare/a...b',
+    });
+    expect(s.latest?.notes).toBe('- fix(web): a fix (VM-1) (bbbbbbbb)\n- feat: older (dddddddd)');
+    expect(c.available()?.tag).toBe('sha-bbbbbbbb');
+  });
+
+  it('auto_apply hands a new release over once per tag; off by default', async () => {
+    const onRelease = vi.fn(async () => undefined);
+    const off = checker({ onRelease });
+    await off.c.check();
+    expect(onRelease).not.toHaveBeenCalled();
+    const on = checker({ onRelease, config: { auto_apply: true } });
+    await on.c.check();
+    await on.c.check();
+    expect(onRelease).toHaveBeenCalledOnce();
+    expect(on.c.state().auto_applied).toBe('v0.5.0');
+  });
+
+  it('one check at a time', async () => {
+    const source = fakeSource();
+    const { c } = checker({ source });
+    await Promise.all([c.check(), c.check()]);
+    expect(source.calls.filter((x) => x === 'tags')).toHaveLength(1);
+  });
+
+  it('the file store survives a restart', async () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'vibem-update-check-')), 'update-check.json');
+    const store = fileStateStore(file);
+    expect(store.read()).toBeNull();
+    const c = new MasterReleaseCheck({
+      config: () => ({ check: true, channel: 'stable', interval_hours: 6, auto_apply: false }),
+      source: fakeSource(),
+      store,
+      build: { version: '0.4.0', commit: null },
+      now: () => T0,
+    });
+    await c.check();
+    expect(JSON.parse(readFileSync(file, 'utf8')).latest.tag).toBe('v0.5.0');
+    expect(fileStateStore(file).read()?.checked_at).toBe('2026-12-08T12:00:00.000Z');
+  });
+});
+
+describe('githubReleaseSource', () => {
+  it('parses a bearer challenge', () => {
+    expect(
+      parseBearerChallenge('Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:a/b:pull"'),
+    ).toEqual({ realm: 'https://ghcr.io/token', service: 'ghcr.io', scope: 'repository:a/b:pull' });
+    expect(parseBearerChallenge('Basic realm="x"')).toBeNull();
+  });
+
+  it('lists GHCR tags with an anonymous token, following pages', async () => {
+    const seen: string[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push(`${url} ${(init?.headers as Record<string, string>)?.authorization ?? '-'}`);
+      if (url.startsWith('https://ghcr.io/token')) return Response.json({ token: 'anon' });
+      const auth = (init?.headers as Record<string, string>).authorization;
+      if (!auth) {
+        return new Response('', {
+          status: 401,
+          headers: {
+            'www-authenticate':
+              'Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:vibemachine-hq/vibemachine:pull"',
+          },
+        });
+      }
+      if (url.includes('last=')) return Response.json({ tags: ['v0.5.0'] });
+      return Response.json(
+        { tags: ['main', 'v0.4.0'] },
+        { headers: { link: '</v2/vibemachine-hq/vibemachine/tags/list?last=v0.4.0&n=1000>; rel="next"' } },
+      );
+    });
+    const tags = await githubReleaseSource({ fetch }).tags();
+    expect(tags).toEqual(['main', 'v0.4.0', 'v0.5.0']);
+    expect(seen).toEqual([
+      'https://ghcr.io/v2/vibemachine-hq/vibemachine/tags/list?n=1000 -',
+      'https://ghcr.io/token?service=ghcr.io&scope=repository%3Avibemachine-hq%2Fvibemachine%3Apull -',
+      'https://ghcr.io/v2/vibemachine-hq/vibemachine/tags/list?n=1000 Bearer anon',
+      'https://ghcr.io/v2/vibemachine-hq/vibemachine/tags/list?last=v0.4.0&n=1000 Bearer anon',
+    ]);
+  });
+
+  it('reads a GitHub release; a missing one is null', async () => {
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith('/releases/tags/v0.5.0')
+        ? Response.json({
+            body: 'notes',
+            html_url: 'https://github.com/r',
+            published_at: '2026-12-08T10:00:00Z',
+            target_commitish: 'main',
+          })
+        : new Response('{}', { status: 404 }),
+    );
+    const source = githubReleaseSource({ fetch, api: 'https://api.example.com/' });
+    expect(await source.release('v0.5.0')).toEqual({
+      notes: 'notes',
+      url: 'https://github.com/r',
+      published_at: '2026-12-08T10:00:00Z',
+      commit: null,
+    });
+    expect(fetch.mock.calls[0]![0]).toBe(
+      'https://api.example.com/repos/vibemachine-hq/vibemachine/releases/tags/v0.5.0',
+    );
+    expect(await source.release('v9.9.9')).toBeNull();
+  });
+
+  it('a GitHub error is an error, not "no release"', async () => {
+    const fetch = vi.fn(async () => new Response('rate limited', { status: 403 }));
+    await expect(githubReleaseSource({ fetch }).commits()).rejects.toThrow('answered 403');
+  });
+});

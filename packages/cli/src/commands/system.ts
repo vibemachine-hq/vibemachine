@@ -1,6 +1,13 @@
 // The master's own health for the owner and the global controller (task VM-892): its memory, event-loop and handle
 // history (`GET /system/history`) and its recent log (`GET /system/logs`), instead of sampling /proc over node exec.
-import type { MasterHistory, MasterLogs, NodeLogLine } from '@vibem/shared';
+// Its own updates (task VM-1334): `system update check|apply`.
+import type {
+  MasterHistory,
+  MasterLogs,
+  MasterUpdateApplyResult,
+  MasterUpdateStatus,
+  NodeLogLine,
+} from '@vibem/shared';
 import { formatNodeLogLine, MASTER_LOG_KEEP_LINES, NODE_LOG_LEVELS } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -76,7 +83,69 @@ async function systemLogs(ctx: Context): Promise<void> {
   ctx.io.err('the follow ended (the master restarted)');
 }
 
+/** `vibem system update check`: the running build, what the check found and how Update now applies it. */
+export function masterUpdateLines(s: MasterUpdateStatus, notes = true): string[] {
+  const cur = `${s.current.version}${s.current.commit ? ` (${s.current.commit.slice(0, 8)})` : ''}`;
+  const lines = [`running ${cur}${s.current.tag ? `, image tag ${s.current.tag}` : ''}`];
+  const when = s.checked_at ? `checked ${s.checked_at}` : 'not checked yet';
+  const sched = s.check ? `every ${s.interval_hours} h` : 'scheduled check off (updates.check)';
+  lines.push(
+    `channel ${s.channel}, ${when}, ${sched}${s.auto_apply ? ', installs by itself (updates.auto_apply)' : ''}`,
+  );
+  if (s.error) lines.push(`last check failed: ${s.error}`);
+  if (!s.latest) lines.push('no release found on the channel');
+  else if (!s.available) lines.push(`up to date (newest: ${s.latest.version}, tag ${s.latest.tag})`);
+  else {
+    lines.push(
+      `available: ${s.latest.version} (tag ${s.latest.tag}${s.latest.published_at ? `, ${s.latest.published_at.slice(0, 10)}` : ''})`,
+    );
+    if (s.latest.url) lines.push(s.latest.url);
+    if (notes && s.latest.notes) lines.push('', ...s.latest.notes.split('\n').slice(0, 40), '');
+  }
+  const a = s.apply;
+  lines.push(
+    a.configured
+      ? `update with: vibem system update apply (pipeline ${a.pipeline}: backup, update, health, rollback)`
+      : `Update now is not available: ${a.reason ?? 'not configured'}`,
+  );
+  if (a.run) lines.push(`last update run ${a.run.id}: ${a.run.status}${a.run.tag ? ` (${a.run.tag})` : ''}`);
+  return lines;
+}
+
 export const systemCommands: readonly Command[] = [
+  {
+    path: ['system', 'update', 'check'],
+    summary:
+      'look for a newer VibeMachine release now (GHCR + GitHub release notes; channel and schedule: config updates.*) and show it (task VM-1334)',
+    options: {
+      cached: { type: 'boolean', description: 'show the last check without checking again' },
+      'no-notes': { type: 'boolean', description: 'leave the release notes out' },
+    },
+    async run(ctx) {
+      const s = (
+        ctx.flag('cached') ? await ctx.call('getMasterUpdate', {}) : await ctx.call('checkMasterUpdate', {})
+      ) as MasterUpdateStatus;
+      ctx.print(s, () => masterUpdateLines(s, !ctx.flag('no-notes')));
+    },
+  },
+  {
+    path: ['system', 'update', 'apply'],
+    summary:
+      "update the master to the available release (or --tag) through the self-update pipeline: backup, update, health check, automatic rollback; a controller's request waits for the owner's approval (task VM-1334)",
+    options: {
+      tag: { type: 'string', value: '<tag>', description: 'image tag to deploy (default: the available release)' },
+    },
+    async run(ctx) {
+      const tag = ctx.str('tag');
+      const r = (await ctx.call('applyMasterUpdate', { body: tag ? { tag } : {} })) as MasterUpdateApplyResult;
+      ctx.print(r, () => [
+        `update to ${r.tag}: pipeline run ${r.run.id} (${r.run.pipeline_name}) is ${r.run.status}`,
+        r.approval_needed
+          ? 'it waits for the owner to approve it (an approval card in the inbox)'
+          : `follow it with: vibem pipeline logs ${r.run.id}`,
+      ]);
+    },
+  },
   {
     path: ['system', 'history'],
     summary:

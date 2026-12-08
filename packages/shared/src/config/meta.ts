@@ -2255,6 +2255,40 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       effect: 'immediate',
     },
+    'updates.check': {
+      label: 'Check for VibeMachine updates',
+      description:
+        'Look for a newer VibeMachine release on GHCR (ghcr.io/vibemachine-hq/vibemachine) and read its release notes ' +
+        'from GitHub, without a token. A new one shows here and in the Updates inbox item; nothing is installed by ' +
+        'itself. Master-wide: only the global value counts.',
+      control: sw,
+      effect: 'immediate',
+    },
+    'updates.channel': {
+      label: 'Update channel',
+      description:
+        'stable: the newest release vX.Y.Z. main: the newest commit of the default branch that has a published ' +
+        'image (sha-<short>), for testers.',
+      control: sel(['stable', 'main'], { stable: 'Stable releases', main: 'main (every commit)' }),
+      effect: 'immediate',
+      risk: 'careful',
+    },
+    'updates.interval_hours': {
+      label: 'Check every',
+      description: 'Hours between update checks (1–168). "Check now" in Settings › Updates & backups checks at once.',
+      control: hours,
+      effect: 'immediate',
+      unit: 'h',
+    },
+    'updates.auto_apply': {
+      label: 'Install updates by themselves',
+      description:
+        'Start the self-update pipeline (backup, update, health check, automatic rollback) as soon as a check finds ' +
+        'a newer version, without waiting for Update now. Off: notify only.',
+      control: sw,
+      effect: 'immediate',
+      risk: 'careful',
+    },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',

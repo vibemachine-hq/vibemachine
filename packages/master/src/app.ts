@@ -376,6 +376,14 @@ import { MorningDigest } from './inbox/morning-digest.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
 import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
+import {
+  fileStateStore,
+  MasterReleaseCheck,
+  memoryStateStore,
+  type ReleaseSource,
+  type UpdatesConfig,
+} from './updates/release-check.js';
+import { MasterUpdater, masterUpdateStatus } from './updates/apply.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
@@ -505,6 +513,13 @@ export interface AppDeps {
   registryTags?: RegistryTagLookup;
   /** The master's build stamp (tests: a build of a known commit, VM-533); `dist/build-info.json` when omitted. */
   buildInfo?: BuildInfo;
+  /**
+   * Where the master update check looks for releases (task VM-1334): `server.ts` passes GHCR + GitHub; omitted (tests)
+   * = no scheduled checks, and a check by hand reports that there is no source.
+   */
+  releaseSource?: ReleaseSource;
+  /** File for what the update check found (`server.ts`: `<data dir>/update-check.json`); in memory when omitted. */
+  releaseStateFile?: string;
   /** Multi-arch manifest writer of node image builds (VM-456); tests pass a fake. */
   registryManifestLists?: RegistryManifestLists;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
@@ -630,6 +645,8 @@ export async function buildApp({
   previewResolver,
   registryTags,
   buildInfo,
+  releaseSource,
+  releaseStateFile,
   registryManifestLists,
   registryCatalog,
   scheduler: schedulerEnabled = false,
@@ -778,8 +795,57 @@ export async function buildApp({
   const tokenService = tokens ?? (db ? new TokenService({ repos: db.repos, now }) : undefined);
   const bus =
     events ?? (db ? new EventBus({ repos: db.repos, now, redactor, transaction: db.transaction }) : undefined);
+  // The master update check (task VM-1334): a newer release of the master itself, shown in Settings and the digest.
+  const updatesConfig = (): UpdatesConfig =>
+    resolveConfig({ global: (db?.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.updates;
+  // "Update now" (the self-update pipeline); set once the pipeline executor exists further down.
+  let masterUpdaterRef: MasterUpdater | undefined;
+  const releaseCheck = db
+    ? new MasterReleaseCheck({
+        config: updatesConfig,
+        source: releaseSource ?? null,
+        store: releaseStateFile ? fileStateStore(releaseStateFile) : memoryStateStore(),
+        build: masterBuildInfo,
+        now,
+        onChange: () => {
+          try {
+            updateDigest?.refresh();
+          } catch (err) {
+            app.log.warn({ err }, 'updates digest');
+          }
+        },
+        onRelease: async (release) => {
+          if (!masterUpdaterRef?.info().configured) return;
+          const { run } = masterUpdaterRef.apply(release.tag, { kind: 'system', actor: 'system:auto-update' });
+          app.log.info({ tag: release.tag, run: run.id, status: run.status }, 'master update started (auto_apply)');
+        },
+        log: (msg, err) => app.log.warn({ err }, msg),
+      })
+    : undefined;
   // The updates digest (task VM-486): one calm `update` inbox item for every available tool/node update.
-  const updateDigest = db ? new UpdateDigest({ repos: db.repos, events: bus, now }) : undefined;
+  const updateDigest = db
+    ? new UpdateDigest({
+        repos: db.repos,
+        events: bus,
+        now,
+        master: () => {
+          const release = releaseCheck?.available();
+          return release ? { current: masterBuildInfo.version, release } : null;
+        },
+      })
+    : undefined;
+  if (releaseCheck && releaseSource) {
+    app.addHook('onReady', async () => releaseCheck.start());
+    app.addHook('onClose', async () => releaseCheck.stop());
+    // A changed `updates.*` (channel, check on) is looked at once more without waiting for the next tick.
+    const offUpdatesConfig = bus?.subscribe((event) => {
+      if (event.type !== 'config.changed') return;
+      const c = event.data as { layer?: string; paths?: string[] } | undefined;
+      if (c?.layer !== 'global' || !c.paths?.some((p) => p === 'updates' || p.startsWith('updates.'))) return;
+      if (releaseCheck.due()) releaseCheck.check().catch((err: unknown) => app.log.warn({ err }, 'update check'));
+    });
+    if (offUpdatesConfig) app.addHook('onClose', async () => void offUpdatesConfig());
+  }
   if (updateDigest && bus) {
     const offDigest = bus.subscribe((event) => {
       try {
@@ -4468,6 +4534,8 @@ export async function buildApp({
           registerPipelineHooks(api, pipelineTriggers);
         }
         registerPipelineRoutes(api, { repos: db.repos }, pipelines, pipelineRuns);
+        // "Update now" of the master (task VM-1334): the global self-update pipeline with TAG.
+        masterUpdaterRef = new MasterUpdater({ repos: db.repos, runs: pipelineRuns, install: env.install ?? null });
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,
@@ -5226,6 +5294,34 @@ export async function buildApp({
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
+        // The master update check and Update now (task VM-1334).
+        if (releaseCheck) {
+          const updater = () =>
+            masterUpdaterRef ?? new MasterUpdater({ repos: db.repos, install: env.install ?? null });
+          const status = () =>
+            masterUpdateStatus({
+              config: updatesConfig(),
+              build: masterBuildInfo,
+              check: releaseCheck,
+              apply: updater().info(),
+            });
+          registerRoute(api, routes.getMasterUpdate, { repos: db.repos }, () => status());
+          registerRoute(api, routes.checkMasterUpdate, { repos: db.repos }, async () => {
+            await releaseCheck.check();
+            return status();
+          });
+          registerRoute(api, routes.applyMasterUpdate, { repos: db.repos }, ({ body, principal }) => {
+            const tag = body.tag ?? releaseCheck.available()?.tag;
+            if (!tag) {
+              throw HttpError.conflict(
+                'no newer release is available (check first, or give the tag: vibem system update apply --tag <tag>)',
+              );
+            }
+            const kind = principal?.grant.kind === 'owner' ? 'owner' : 'controller';
+            const result = updater().apply(tag, { kind, actor: actorOf(principal) });
+            return { tag, ...result };
+          });
+        }
         if (dbStats) {
           registerRoute(api, routes.getDbStats, { repos: db.repos }, ({ query }) => dbStats.get(query.range));
           registerRoute(api, routes.resetDbQueries, { repos: db.repos }, () => {
