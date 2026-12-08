@@ -65,6 +65,9 @@ test.beforeEach(async () => {
     VIBEM_LOG_LEVEL: 'warn',
     VIBEM_GITEA_URL: gitea.url,
   };
+  // reset-password needs the database: a first start creates it.
+  const init = await startMaster(env);
+  await stopProcess(init.proc);
   const reset = spawnSync(process.execPath, [join(root, 'packages/master/dist/main.js'), 'reset-password'], {
     env,
     input: `${PASSWORD}\n`,
