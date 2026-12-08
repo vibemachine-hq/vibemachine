@@ -518,6 +518,46 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
   });
 
+  it('GitHub rows keep App auth and extra secrets their git provider record cannot hold (VM-1159/VM-1210)', async () => {
+    const app = await api('POST', '/integrations', {
+      name: 'gh-app',
+      provider: 'github',
+      url: 'https://github.com',
+      auth: { method: 'app', secret: { value: 'pem-of-the-app-not-real' } },
+      settings: { owner: 'acme', app_id: '1234' },
+    });
+    expect(app.statusCode, app.body).toBe(201);
+    expect((app.json() as Integration).auth.method).toBe('app');
+    expect((app.json() as Integration).run_tokens).toEqual({ problem: null });
+    expect(db.repos.gitProviders.get('gh-app')).toMatchObject({ kind: 'github', owner: 'acme' });
+    // A record change (a rename through the integration) keeps the App auth.
+    const renamed = await api('PATCH', '/integrations/gh-app', { name: 'gh-app2' });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    expect((renamed.json() as Integration).auth.method).toBe('app');
+
+    const pat = await api('POST', '/integrations', {
+      name: 'gh-pat',
+      provider: 'github',
+      url: 'https://github.com',
+      auth: { method: 'token', secret: { value: 'pat-not-real-1234' } },
+      settings: { owner: 'acme', app_id: '1234' },
+    });
+    expect(pat.statusCode, pat.body).toBe(201);
+    expect((pat.json() as Integration).run_tokens?.problem).toMatch(/app_private_key/);
+    const key = await api('PATCH', '/integrations/gh-pat', {
+      auth: { method: 'token', extra: { app_private_key: { value: 'pem-for-run-tokens-not-real' } } },
+    });
+    expect(key.statusCode, key.body).toBe(200);
+    const withKey = key.json() as Integration;
+    expect(Object.keys(withKey.auth.extra)).toEqual(['app_private_key']);
+    expect(withKey.auth.secret).toBe((pat.json() as Integration).auth.secret);
+    expect(withKey.run_tokens).toEqual({ problem: null });
+    const moved = await api('PATCH', '/integrations/gh-pat', { url: 'https://github.com/' });
+    expect(Object.keys((moved.json() as Integration).auth.extra)).toEqual(['app_private_key']);
+    const removed = await api('PATCH', '/integrations/gh-pat', { auth: { method: 'token', extra: {} } });
+    expect((removed.json() as Integration).auth.extra).toEqual({});
+  });
+
   it('a GitLab integration as the registry role writes its container registry to registry.* (VM-837)', async () => {
     const gl = await api('POST', '/integrations', {
       name: 'gitlab-team',

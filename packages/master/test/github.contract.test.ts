@@ -197,3 +197,47 @@ if (LIVE_TOKEN && LIVE_SCOPED) {
     },
   });
 }
+
+// ── GitHub App auth (VM-1159) on a fixture ───────────────────────────────────
+
+describe('github adapter with GitHub App auth on fixtures (VM-1159)', () => {
+  it('Test names the App installation; capabilities from its permissions; health and detect reuse it', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const pem = generateKeyPairSync('rsa', { modulusLength: 2048 })
+      .privateKey.export({ type: 'pkcs8', format: 'pem' })
+      .toString();
+    const replay = replayFetch(fixture('app'), {
+      secrets: { token: 'ghs-replayed-installation-token-not-real' }, // secret-scan: allow (fake)
+      baseUrl: REPLAY_API,
+    });
+    const adapter = new GitHubIntegrationAdapter({ fetch: replay.fetch });
+    const cfg = contractConfig(adapterKinds, pem, {
+      url: REPLAY_URL,
+      settings: { owner: REPLAY_OWNER, app_id: '424242' },
+      auth: { method: 'app' },
+    });
+    const r = await adapter.test(cfg);
+    expect(r).toMatchObject({ ok: true, identity: 'vibem-it-app (App installation 5550001 on vibem-it)' });
+    expect(r.capabilities.filter((c) => !c.ok).map((c) => c.name)).toEqual([
+      'scoped_tokens',
+      'machine_account',
+      'registry.pull',
+      'registry.push',
+      'registry.delete',
+      'registry.catalog',
+    ]);
+    expect(await adapter.health(cfg)).toMatchObject({ ok: true });
+    expect((await adapter.detect(cfg)).find((c) => c.name === 'webhooks')?.ok).toBe(true);
+    // The git facet clones with the (cached) installation token, never the key.
+    const cred = (await (adapter.facets.git(cfg) as { gitCredential(): Promise<unknown> }).gitCredential()) as {
+      username: string;
+      password: string;
+    };
+    expect(cred.username).toBe('x-access-token');
+    expect(cred.password).toBeTruthy();
+    expect(cred.password).not.toContain('PRIVATE KEY');
+    replay.done();
+    const text = readFileSync(fixture('app'), 'utf8');
+    expect(text).not.toMatch(/PRIVATE KEY|ghs_|authorization/i);
+  });
+});

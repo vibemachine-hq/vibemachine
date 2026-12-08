@@ -46,14 +46,25 @@ import {
 export interface GitHubProviderOptions {
   /** Web URL: `https://github.com` (default) or a GitHub Enterprise Server, e.g. `https://ghe.example.com`. */
   url?: string;
-  /** Personal access token, read on every call (it lives in the vault and may be rotated). */
-  token: () => string | undefined;
+  /**
+   * Personal access token, read on every call (it lives in the vault and may be rotated); with a GitHub App
+   * (VM-1159) an installation token minted (and cached) on demand.
+   */
+  token: () => string | undefined | Promise<string | undefined>;
+  /**
+   * Whether the token is a GitHub App installation token now (VM-1159; read per call, like the token): such a token
+   * has no user (`/user` is refused), clones as `x-access-token` and creates repos only in an organisation.
+   */
+  app?: () => boolean;
   /** Organisation or user that owns project repos; default: the token's user. */
   owner?: string;
   fetch?: FetchLike;
   /** Per-request timeout (default 15 s). */
   timeoutMs?: number;
 }
+
+/** The git login of a GitHub App installation token (GitHub's documented user name for it). */
+export const APP_LOGIN = 'x-access-token';
 
 /** What GitHub cannot do with a personal access token, shown by `check()` and Settings › Git. */
 export const GITHUB_DEGRADED = [
@@ -170,9 +181,15 @@ export class GitHubProvider implements GitProvider {
     this.identity = undefined;
     this.ownerInfo = undefined;
     try {
-      const me = await this.request<{ login?: string }>('GET', '/user');
-      if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
-      this.identity = Promise.resolve(me.body.login);
+      if (this.isApp()) {
+        // An installation token: no user; it reads the repositories the App may see.
+        await this.request('GET', '/installation/repositories?per_page=1');
+        this.identity = Promise.resolve(APP_LOGIN);
+      } else {
+        const me = await this.request<{ login?: string }>('GET', '/user');
+        if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
+        this.identity = Promise.resolve(me.body.login);
+      }
       // GitHub Enterprise Server reports its version in /meta; github.com has none.
       const meta = await this.request<{ installed_version?: string }>('GET', '/meta', { allow: [404] });
       if (meta.body?.installed_version) status.version = meta.body.installed_version;
@@ -187,13 +204,20 @@ export class GitHubProvider implements GitProvider {
   }
 
   async gitCredential(): Promise<{ username: string; password: string } | null> {
-    const token = this.opts.token();
+    const token = await this.opts.token();
     if (!token) return null;
     return { username: await this.tokenUser(), password: token };
   }
 
   async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
     const owner = await this.owner();
+    if (!owner.isOrg && this.isApp()) {
+      throw new GitProviderError(
+        'unauthorized',
+        `a GitHub App creates repos only in an organisation; ${owner.login} is a user (create the repo there yourself)`,
+        403,
+      );
+    }
     const me = await this.tokenUser();
     if (!owner.isOrg && owner.login.toLowerCase() !== me.toLowerCase()) {
       throw new GitProviderError(
@@ -649,7 +673,12 @@ export class GitHubProvider implements GitProvider {
     return out;
   }
 
+  private isApp(): boolean {
+    return this.opts.app?.() ?? false;
+  }
+
   private tokenUser(): Promise<string> {
+    if (this.isApp()) return Promise.resolve(APP_LOGIN);
     this.identity ??= (async () => {
       const me = await this.request<{ login?: string }>('GET', '/user');
       if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
@@ -662,7 +691,15 @@ export class GitHubProvider implements GitProvider {
   /** The repo owner: the configured organisation/user (its type from `/users/{login}`) or the token's own user. */
   private owner(): Promise<{ login: string; isOrg: boolean }> {
     this.ownerInfo ??= (async () => {
-      if (!this.opts.owner) return { login: await this.tokenUser(), isOrg: false };
+      if (!this.opts.owner) {
+        if (this.isApp()) {
+          throw new GitProviderError(
+            'not_configured',
+            'a GitHub App integration needs an owner (organisation or user)',
+          );
+        }
+        return { login: await this.tokenUser(), isOrg: false };
+      }
       const login = this.opts.owner;
       const user = await this.request<{ login?: string; type?: string }>('GET', `/users/${enc(login)}`, {
         allow: [404],
@@ -674,10 +711,15 @@ export class GitHubProvider implements GitProvider {
     return this.ownerInfo;
   }
 
-  private request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
-    const token = this.opts.token();
+  private async request<T = unknown>(method: string, path: string, opts: Opts = {}): Promise<JsonResponse<T>> {
+    let token: string | undefined;
+    try {
+      token = await this.opts.token();
+    } catch (err) {
+      throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
+    }
     if (!token) {
-      return Promise.reject(new GitProviderError('not_configured', 'GitHub token is not set in the vault'));
+      throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
     }
     return jsonRequest<T>({
       label: 'GitHub',

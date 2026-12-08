@@ -11,7 +11,7 @@
  * (`DELETE /installation/token`, authenticated as the token itself) works until the master restarts; after that the
  * token simply expires within the hour.
  */
-import { createPrivateKey, randomBytes, sign } from 'node:crypto';
+import { createHash, createPrivateKey, randomBytes, sign } from 'node:crypto';
 import type { IntegrationConfig, RunToken, RunTokenMinter, RunTokenRequest } from '@vibem/shared';
 import { fetchFailure, type FetchLike } from './fetch.js';
 
@@ -32,19 +32,37 @@ function text(v: unknown): string | null {
   return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
-/** Why an integration cannot mint App tokens (missing setup), from its settings and extra secret names; null = it can. */
+/**
+ * Why an integration cannot mint App tokens (missing setup), from its settings, extra secret names and auth method;
+ * null = it can. Auth method `app` (VM-1159) keeps the App's key as the integration's own secret.
+ */
 export function githubAppProblem(setup: {
   settings: Readonly<Record<string, unknown>>;
   extra: readonly string[];
+  method?: string;
 }): string | null {
   const missing = [
     ...(text(setup.settings.app_id) ? [] : ['setting app_id']),
     ...(text(setup.settings.owner) || text(setup.settings.app_installation_id) ? [] : ['setting owner']),
-    ...(setup.extra.includes(GITHUB_APP_KEY) ? [] : [`extra secret ${GITHUB_APP_KEY} (the App's private key)`]),
+    ...(setup.method === 'app' || setup.extra.includes(GITHUB_APP_KEY)
+      ? []
+      : [`extra secret ${GITHUB_APP_KEY} (the App's private key)`]),
   ];
   return missing.length
     ? `per-run tokens on GitHub need a GitHub App on the integration (a personal token cannot mint them): missing ${missing.join(', ')}`
     : null;
+}
+
+/** The App's private key of a config: `extra.app_private_key`, else (auth method `app`) the secret itself. */
+export function githubAppKey(cfg: Pick<IntegrationConfig, 'auth'>): string | null {
+  return cfg.auth.extra[GITHUB_APP_KEY] ?? (cfg.auth.method === 'app' ? cfg.auth.secret : null);
+}
+
+/** An App installation as GitHub answers `GET /app/installations/:id`: whose and with which permissions. */
+export interface GitHubInstallation {
+  id: string;
+  account: string | null;
+  permissions: Record<string, string>;
 }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url');
@@ -64,24 +82,130 @@ export function appJwt(appId: string, pem: string, nowMs: number): string {
   return `${head}.${body}.${b64url(sig)}`;
 }
 
+/** The App's own credentials were refused (wrong id or key): health reports the integration as revoked. */
+export class AppAuthError extends Error {
+  override readonly name = 'AppAuthError';
+}
+
 export class GitHubAppTokens implements RunTokenMinter {
   /** Minted tokens by ref (memory only, never stored). */
   private readonly live = new Map<string, { token: string; base: string }>();
 
   constructor(private readonly opts: GitHubAppOptions) {}
 
-  unavailable(setup: { settings: Readonly<Record<string, unknown>>; extra: readonly string[] }): string | null {
+  /** Installation tokens of `app` integrations by App, installation and key (memory only; VM-1159). */
+  private readonly cached = new Map<string, { token: string; expires: number }>();
+  /** Installation ids found by owner lookup, by App and owner. */
+  private readonly installations = new Map<string, string>();
+
+  unavailable(setup: {
+    settings: Readonly<Record<string, unknown>>;
+    extra: readonly string[];
+    method?: string;
+  }): string | null {
     return githubAppProblem(setup);
   }
 
+  private problemOf(cfg: IntegrationConfig): string | null {
+    return githubAppProblem({ settings: cfg.settings, extra: Object.keys(cfg.auth.extra), method: cfg.auth.method });
+  }
+
+  private jwt(cfg: IntegrationConfig): string {
+    return appJwt(text(cfg.settings.app_id)!, githubAppKey(cfg) ?? '', this.now());
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
+  }
+
+  /** The installation id: `app_installation_id`, else looked up on the owner (once per App and owner). */
+  private async installationId(base: string, jwt: string, cfg: IntegrationConfig): Promise<string> {
+    const set = text(cfg.settings.app_installation_id);
+    if (set) return set;
+    const key = `${base} ${text(cfg.settings.app_id)} ${text(cfg.settings.owner)}`;
+    const known = this.installations.get(key);
+    if (known) return known;
+    const id = await this.installation(base, jwt, cfg);
+    this.installations.set(key, id);
+    return id;
+  }
+
+  /**
+   * The installation as GitHub describes it (VM-1159: Test, capabilities): its account and permissions, asked with the
+   * App's JWT. Throws with GitHub's answer (401 = the App id or key is wrong).
+   */
+  async describe(cfg: IntegrationConfig): Promise<GitHubInstallation & { app: string | null }> {
+    const problem = this.problemOf(cfg);
+    if (problem) throw new Error(problem.replace(/^per-run tokens on GitHub need/, 'GitHub App auth needs'));
+    const base = this.opts.apiBase(cfg.url);
+    const jwt = this.jwt(cfg);
+    const app = await this.call(base, 'GET', '/app', jwt);
+    if (app.status === 401) throw new AppAuthError('GitHub rejected the App JWT (401): wrong app_id or private key');
+    if (app.status !== 200) {
+      throw new Error(`GitHub answered ${app.status} for /app${app.message ? `: ${app.message}` : ''}`);
+    }
+    const id = await this.installationId(base, jwt, cfg);
+    const res = await this.call(base, 'GET', `/app/installations/${encodeURIComponent(id)}`, jwt);
+    if (res.status === 404) throw new Error(`the GitHub App has no installation ${id}`);
+    if (res.status !== 200) {
+      throw new Error(`GitHub answered ${res.status} for the installation${res.message ? `: ${res.message}` : ''}`);
+    }
+    const body = res.body as { account?: { login?: unknown }; permissions?: Record<string, unknown> } | undefined;
+    const permissions: Record<string, string> = {};
+    for (const [k, v] of Object.entries(body?.permissions ?? {})) if (typeof v === 'string') permissions[k] = v;
+    const slug = (app.body as { slug?: unknown } | undefined)?.slug;
+    return {
+      id,
+      account: typeof body?.account?.login === 'string' ? body.account.login : null,
+      permissions,
+      app: typeof slug === 'string' ? slug : null,
+    };
+  }
+
+  /**
+   * A token for everything the installation may do (VM-1159: the git facet of an `app` integration), cached until five
+   * minutes before GitHub's expiry (one hour).
+   */
+  async installationToken(cfg: IntegrationConfig): Promise<string> {
+    const problem = this.problemOf(cfg);
+    if (problem) throw new Error(problem.replace(/^per-run tokens on GitHub need/, 'GitHub App auth needs'));
+    const base = this.opts.apiBase(cfg.url);
+    const keyHash = createHash('sha256')
+      .update(githubAppKey(cfg) ?? '')
+      .digest('hex')
+      .slice(0, 16);
+    const cacheKey = `${base} ${text(cfg.settings.app_id)} ${text(cfg.settings.app_installation_id) ?? text(cfg.settings.owner)} ${keyHash}`;
+    const hit = this.cached.get(cacheKey);
+    if (hit && hit.expires - 5 * 60_000 > this.now()) return hit.token;
+    const jwt = this.jwt(cfg);
+    const installation = await this.installationId(base, jwt, cfg);
+    const res = await this.call(
+      base,
+      'POST',
+      `/app/installations/${encodeURIComponent(installation)}/access_tokens`,
+      jwt,
+    );
+    const body = res.body as { token?: string; expires_at?: string } | undefined;
+    if (res.status === 401) throw new AppAuthError('GitHub rejected the App JWT (401): wrong app_id or private key');
+    if (res.status !== 201 || !body?.token) {
+      throw new Error(`GitHub refused an installation token (${res.status}${res.message ? `: ${res.message}` : ''})`);
+    }
+    const expires = body.expires_at ? Date.parse(body.expires_at) : this.now() + 3_600_000;
+    this.cached.set(cacheKey, {
+      token: body.token,
+      expires: Number.isFinite(expires) ? expires : this.now() + 3_600_000,
+    });
+    return body.token;
+  }
+
   async mint(cfg: IntegrationConfig, req: RunTokenRequest): Promise<RunToken> {
-    const problem = githubAppProblem({ settings: cfg.settings, extra: Object.keys(cfg.auth.extra) });
+    const problem = this.problemOf(cfg);
     if (problem) throw new Error(problem);
     if (req.repos.length === 0)
       throw new Error('the run has no repo on this GitHub integration: nothing to scope a token to');
     const base = this.opts.apiBase(cfg.url);
-    const jwt = appJwt(text(cfg.settings.app_id)!, cfg.auth.extra[GITHUB_APP_KEY] ?? '', (this.opts.now ?? Date.now)());
-    const installation = text(cfg.settings.app_installation_id) ?? (await this.installation(base, jwt, cfg));
+    const jwt = this.jwt(cfg);
+    const installation = await this.installationId(base, jwt, cfg);
     const level = req.write ? 'write' : 'read';
     const res = await this.call(
       base,

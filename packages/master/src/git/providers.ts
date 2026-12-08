@@ -44,6 +44,8 @@ export interface GitProviderServiceDeps {
     url: string;
     owner: string | null;
     tokenSecret: string | null;
+    /** The record's name (VM-1159). */
+    name?: string;
   }) => GitProvider;
   /** Builds a Gitea instance with a token in hand (not in the vault yet): the setup wizard's test (task VM-44). */
   probeGitea?: (cfg: { url: string; owner: string | null; token: string }) => GitProvider;
@@ -140,7 +142,9 @@ export class GitProviderService implements ProjectGit {
   /** The factory call of an added row by kind (Gitea, GitHub, GitLab); undefined when this master has no factory. */
   private build(row: GitProviderRow): GitProvider | undefined {
     const cfg = { url: row.url ?? '', owner: row.owner, tokenSecret: row.token_secret };
-    if (row.kind === 'github' || row.kind === 'gitlab') return this.deps.createHosted?.({ kind: row.kind, ...cfg });
+    if (row.kind === 'github' || row.kind === 'gitlab') {
+      return this.deps.createHosted?.({ kind: row.kind, ...cfg, name: row.name });
+    }
     return this.deps.createGitea?.(cfg);
   }
 

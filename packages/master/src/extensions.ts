@@ -217,20 +217,45 @@ export function vaultBackedConfig(input: {
  * call. GitHub and GitLab go through their integration adapters' git facets (tasks VM-830, VM-831), like Gitea;
  * without that adapter (a plugin replaced it with one lacking a facet) the provider is built directly.
  */
-export function hostedFactory(vault: Pick<SecretVault, 'reveal'> | undefined, registry?: ExtensionRegistry) {
+export function hostedFactory(
+  vault: Pick<SecretVault, 'reveal'> | undefined,
+  registry?: ExtensionRegistry,
+  /**
+   * The integration row of a provider record by its name (VM-1159), read on every call: a row with auth method
+   * `app` (a GitHub App) gives the facet its auth and settings — the record only knows a token secret.
+   */
+  rowConfig?: (name: string) => IntegrationConfig | undefined,
+) {
   return (cfg: HostedProviderConfig): GitProvider => {
     const facet = registry?.get('adapter', cfg.kind)?.facets?.git;
     if (!facet) return createHostedProvider(cfg, vault);
-    return facet(
-      vaultBackedConfig({
-        name: cfg.kind,
-        provider: cfg.kind,
-        kinds: ['git'],
-        url: cfg.url,
-        settings: cfg.owner ? { owner: cfg.owner } : {},
-        secretName: cfg.tokenSecret,
-        vault,
-      }),
-    );
+    const base = vaultBackedConfig({
+      name: cfg.kind,
+      provider: cfg.kind,
+      kinds: ['git'],
+      url: cfg.url,
+      settings: cfg.owner ? { owner: cfg.owner } : {},
+      secretName: cfg.tokenSecret,
+      vault,
+    });
+    if (!rowConfig || !cfg.name) return facet(base);
+    const name = cfg.name;
+    const app = (): IntegrationConfig | undefined => {
+      const row = rowConfig(name);
+      return row?.auth.method === 'app' ? row : undefined;
+    };
+    return facet({
+      id: base.id,
+      name: base.name,
+      provider: base.provider,
+      kinds: base.kinds,
+      url: base.url,
+      get settings() {
+        return app()?.settings ?? base.settings;
+      },
+      get auth() {
+        return app()?.auth ?? base.auth;
+      },
+    });
   };
 }

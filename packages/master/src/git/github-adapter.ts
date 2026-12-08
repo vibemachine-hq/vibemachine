@@ -6,6 +6,11 @@
  * Auth (owner decision recorded in DECISIONS 2026-12-07): a **personal access token**, classic or fine-grained, on
  * github.com or GitHub Enterprise Server. A GitHub App on the same row (settings `app_id`, extra secret
  * `app_private_key`) only mints per-run installation tokens for MCP servers in run containers (VM-1208, `github-app.ts`).
+ * Or auth method **`app`** (VM-1159): the integration is the GitHub App itself — its private key is the secret,
+ * settings `app_id`, `owner` (an organisation or user the App is installed on) and optionally `app_installation_id`.
+ * Every git call then uses an installation token minted from it (cached until shortly before GitHub's one-hour
+ * expiry; nodes clone as `x-access-token`); Test names the App and the installation's account, and the capabilities
+ * follow the installation's permissions (`GET /app/installations/:id`). GHCR does not take installation tokens.
  *
  * `detect` asks GitHub nothing that changes state. A classic token's scopes come back in `X-OAuth-Scopes` on every
  * authenticated answer, so the capabilities follow from `/user` alone (`repo` → repos, pushes, pull requests, merges,
@@ -28,7 +33,7 @@ import type {
 import type { RegistryCatalog } from '../registry/catalog.js';
 import { ghcrCatalog, ghcrFacet } from '../registry/ghcr-adapter.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
-import { GitHubAppTokens } from './github-app.js';
+import { AppAuthError, GitHubAppTokens } from './github-app.js';
 import { GitHubProvider } from './github.js';
 import type { GitProvider } from './provider.js';
 
@@ -63,7 +68,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
   readonly name = 'github';
   /** The spec's kinds for GitHub (git hosting, GHCR, its issues). */
   readonly kinds: readonly IntegrationKind[] = ['git', 'registry', 'tracker'];
-  readonly authMethods = ['token'] as const;
+  readonly authMethods = ['token', 'app'] as const;
   readonly capabilities = { dryRun: true };
   /** github.com is the default; a URL is only needed for GitHub Enterprise Server. */
   readonly needsUrl = false;
@@ -73,8 +78,10 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
       new GitHubProvider({
         url: cfg.url || 'https://github.com',
         ...(ownerOf(cfg) ? { owner: ownerOf(cfg)! } : {}),
-        // Read on every call: a vault-backed config sees rotations.
-        token: () => cfg.auth.secret ?? undefined,
+        // Read on every call: a vault-backed config sees rotations (and may switch to an App, VM-1159).
+        token: () =>
+          cfg.auth.method === 'app' ? this.runTokens.installationToken(cfg) : (cfg.auth.secret ?? undefined),
+        app: () => cfg.auth.method === 'app',
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
         ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
       }),
@@ -169,6 +176,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
   }
 
   async detect(cfg: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
+    if (cfg.auth.method === 'app') return this.appCapabilities(cfg, (await this.runTokens.describe(cfg)).permissions);
     const me = await this.whoami(cfg);
     if ('error' in me) throw new Error(me.error);
     return this.capabilitiesOf(cfg, me.scopes);
@@ -247,6 +255,63 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
     return out;
   }
 
+  /**
+   * Capabilities of an `app` integration from its installation's permissions (VM-1159): `contents` read/write → repos
+   * and pushes, `administration: write` → creating/deleting repos, rulesets and deploy keys, `pull_requests: write`,
+   * `repository_hooks: write` → webhooks, `issues`; GHCR does not take installation tokens.
+   */
+  private appCapabilities(cfg: IntegrationConfig, perms: Readonly<Record<string, string>>): IntegrationCapability[] {
+    const at = (p: string, level: 'read' | 'write') =>
+      perms[p] === 'write' || perms[p] === 'admin' || (level === 'read' && perms[p] === 'read');
+    const cap = (name: string, p: string, level: 'read' | 'write'): IntegrationCapability =>
+      at(p, level)
+        ? { name, ok: true, missing_scopes: [], detail: null }
+        : { name, ok: false, missing_scopes: [`${p}: ${level}`], detail: null };
+    const never = (name: string, detail: string): IntegrationCapability => ({
+      name,
+      ok: false,
+      missing_scopes: [],
+      detail,
+    });
+    const out: IntegrationCapability[] = [];
+    if (this.has(cfg, 'git')) {
+      out.push(
+        at('contents', 'read') || at('metadata', 'read')
+          ? { name: 'repos.read', ok: true, missing_scopes: [], detail: null }
+          : cap('repos.read', 'contents', 'read'),
+        cap('repos.create', 'administration', 'write'),
+        cap('repos.delete', 'administration', 'write'),
+        cap('push', 'contents', 'write'),
+        never(
+          'scoped_tokens',
+          'nodes clone and push with the installation token (repo-scoped tokens are only minted for MCP servers in runs)',
+        ),
+        cap('branch_protection', 'administration', 'write'),
+        cap('merge', 'contents', 'write'),
+        cap('pull_requests', 'pull_requests', 'write'),
+        cap('webhooks', 'repository_hooks', 'write'),
+        cap('push_events', 'repository_hooks', 'write'),
+        cap('deploy_keys', 'administration', 'write'),
+        never('machine_account', 'a GitHub App acts as its own bot; there are no machine accounts'),
+      );
+    }
+    if (this.has(cfg, 'tracker')) {
+      out.push(
+        cap('issues.read', 'issues', 'read'),
+        cap('issues.write', 'issues', 'write'),
+        cap('comments', 'issues', 'write'),
+        cap('labels', 'issues', 'write'),
+      );
+      if (!out.some((c) => c.name === 'webhooks')) out.push(cap('webhooks', 'repository_hooks', 'write'));
+    }
+    if (this.has(cfg, 'registry')) {
+      const ghcr = 'GHCR does not take GitHub App installation tokens: use a classic personal token for the registry';
+      for (const n of ['registry.pull', 'registry.push', 'registry.delete', 'registry.catalog'])
+        out.push(never(n, ghcr));
+    }
+    return out;
+  }
+
   private has(cfg: IntegrationConfig, kind: IntegrationKind): boolean {
     return cfg.kinds.length === 0 || cfg.kinds.includes(kind);
   }
@@ -257,6 +322,23 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
     if ('error' in meta) return { ok: false, reachable: false, capabilities: [], error: meta.error };
     const installed = (meta.body as { installed_version?: unknown } | undefined)?.installed_version;
     const version = typeof installed === 'string' ? installed : null;
+    if (cfg.auth.method === 'app') {
+      try {
+        const inst = await this.runTokens.describe(cfg);
+        // The installation token itself must work too (the git facet's every call).
+        await this.runTokens.installationToken(cfg);
+        return {
+          ok: true,
+          reachable: true,
+          version,
+          identity: `${inst.app ?? 'GitHub App'} (App installation ${inst.id}${inst.account ? ` on ${inst.account}` : ''})`,
+          capabilities: this.appCapabilities(cfg, inst.permissions),
+          error: null,
+        };
+      } catch (err) {
+        return { ok: false, reachable: true, version, capabilities: [], error: (err as Error).message.slice(0, 300) };
+      }
+    }
     const me = await this.whoami(cfg);
     if ('error' in me) return { ok: false, reachable: me.reachable, version, capabilities: [], error: me.error };
     const owner = ownerOf(cfg);
@@ -287,6 +369,14 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
   }
 
   async health(cfg: IntegrationConfig): Promise<IntegrationHealthOutcome> {
+    if (cfg.auth.method === 'app') {
+      try {
+        await this.runTokens.installationToken(cfg);
+        return { ok: true, error: null };
+      } catch (err) {
+        return { ok: false, error: (err as Error).message.slice(0, 300), revoked: err instanceof AppAuthError };
+      }
+    }
     const me = await this.whoami(cfg);
     if ('error' in me) return { ok: false, error: me.error, revoked: me.revoked };
     return { ok: true, error: null };

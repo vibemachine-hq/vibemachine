@@ -191,6 +191,20 @@ function withoutLegacyKeys(settings: Record<string, unknown>, table: string): Re
 }
 
 /**
+ * A changed legacy record's auth on its row: a git provider record holds only the token secret, so the row keeps what
+ * it has beside it (VM-1159/VM-1210) — GitHub App auth (`app`, the record's secret being the App's key) and the extra
+ * secrets.
+ */
+function keptAuth(current: IntegrationAuth, x: { table: string; auth: IntegrationAuth }): IntegrationAuth {
+  if (x.table !== 'git_providers') return x.auth;
+  return {
+    ...x.auth,
+    method: current.method === 'app' && x.auth.secret ? 'app' : x.auth.method,
+    extra: { ...current.extra, ...x.auth.extra },
+  };
+}
+
+/**
  * Mirrors the legacy records into integrations and pins the roles; idempotent. Runs synchronously; callers wrap it in
  * a transaction (the data migration does).
  */
@@ -612,7 +626,7 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
       provider: x.provider,
       kinds: [...new Set([...row.kinds, ...x.kinds])],
       url: x.url,
-      auth: x.auth,
+      auth: keptAuth(row.auth, x),
       settings: { ...withoutLegacyKeys(row.settings, x.table), ...x.settings },
       allowed_projects: x.allowed_projects,
       enabled: x.table === 'accounts' ? x.enabled : row.enabled,

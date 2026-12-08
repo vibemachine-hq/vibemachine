@@ -452,11 +452,13 @@ const AUTH_LABEL: Record<AuthChoice, string> = {
   token: 'Token',
   basic: 'Username and password',
   approle: 'AppRole',
+  app: 'GitHub App',
   none: 'None',
 };
 /** Methods whose sign-in has a username field (AppRole: the role id, VM-852). */
 const WITH_USERNAME = new Set<AuthChoice>(['basic', 'approle']);
-const keptMethod = (m: string): AuthChoice => (m === 'basic' || m === 'approle' || m === 'none' ? m : 'token');
+const keptMethod = (m: string): AuthChoice =>
+  m === 'basic' || m === 'approle' || m === 'app' || m === 'none' ? m : 'token';
 
 function IntegrationDialog({
   tab,
@@ -514,7 +516,11 @@ function IntegrationDialog({
     typeof entry?.settings.poll_seconds === 'number' ? String(entry.settings.poll_seconds) : '',
   );
   const fields = choice?.settings ?? [];
-  const extraFields = method === 'none' ? [] : (choice?.extraSecrets ?? []);
+  // With GitHub App sign-in the secret is the App's key: no separate key field (VM-1159).
+  const extraFields =
+    method === 'none'
+      ? []
+      : (choice?.extraSecrets ?? []).filter((f) => !(method === 'app' && f.key === 'app_private_key'));
   const pollable = (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
   const pollErr = pollSecondsProblem(pollSeconds.trim());
   const pick = (id: string) => {
@@ -592,8 +598,20 @@ function IntegrationDialog({
   const needsUrl = choice?.needsUrl ?? false;
   const nameErr = nameProblem(name, taken, entry?.name);
   const urlErr = urlProblem(url.trim(), needsUrl);
-  const needsSecret = !entry && method !== 'none' && secret === null;
-  const fieldErrs = Object.fromEntries(fields.map((f) => [f.key, settingProblem(f, values[f.key] ?? '')]));
+  // Switching to or from GitHub App sign-in changes what the secret is (a key vs a token): a new one is needed.
+  const needsSecret =
+    method !== 'none' &&
+    secret === null &&
+    (!entry || (method !== entry.auth.method && (method === 'app' || entry.auth.method === 'app')));
+  const fieldErrs = Object.fromEntries(
+    fields.map((f) => [
+      f.key,
+      // GitHub App sign-in needs its App id and an owner (VM-1159).
+      method === 'app' && (f.key === 'app_id' || f.key === 'owner') && !(values[f.key] ?? '').trim()
+        ? `${f.label} is required with GitHub App sign-in.`
+        : settingProblem(f, values[f.key] ?? ''),
+    ]),
+  );
   const ok =
     choice !== undefined &&
     nameErr === null &&
@@ -696,10 +714,25 @@ function IntegrationDialog({
           ) : null}
           {method !== 'none' ? (
             <SecretField
-              label={method === 'basic' ? 'Password' : method === 'approle' ? 'Secret ID' : 'Token'}
+              label={
+                method === 'basic'
+                  ? 'Password'
+                  : method === 'approle'
+                    ? 'Secret ID'
+                    : method === 'app'
+                      ? 'App private key'
+                      : 'Token'
+              }
               current={entry?.auth.secret}
               value={secret}
               onChange={setSecret}
+              {...(method === 'app'
+                ? {
+                    multiline: true,
+                    upload: true,
+                    hint: "The GitHub App's private key (PEM). Every git call uses a short-lived installation token minted from it; set the App id and the owner it is installed on below.",
+                  }
+                : {})}
             />
           ) : null}
           {fields.map((f) => {

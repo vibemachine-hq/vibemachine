@@ -239,7 +239,8 @@ export function withSettingFields(
 }
 
 /** Sign-in choices of the dialog; `approle` = HashiCorp Vault's role id + secret id (VM-852). */
-export type AuthChoice = 'token' | 'basic' | 'approle' | 'none';
+/** `app` = a GitHub App: its private key is the secret, app id and owner are settings (VM-1159). */
+export type AuthChoice = 'token' | 'basic' | 'approle' | 'app' | 'none';
 
 /** Presets (§17.44.2): public services that are a provider at a fixed URL. */
 const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth' | 'settings'> & { auth?: readonly AuthChoice[] })[] =
@@ -280,6 +281,7 @@ const AUTH: Readonly<Record<string, readonly AuthChoice[]>> = {
   webhook: ['none', 'token'],
   mcp: ['none', 'token'],
   vault: ['token', 'approle'],
+  github: ['token', 'app'],
   fake: ['token', 'basic', 'none'],
 };
 /** Not added here: the built-in host, and AI accounts (they need a login flow: Integrations › AI accounts). */
@@ -308,7 +310,7 @@ export function providerChoices(
   const serving = list.filter((i) => i.kinds.includes(kind) && !NOT_ADDABLE.has(i.provider));
   const authOf = (i: IntegrationProviderInfo): readonly AuthChoice[] => {
     const known = i.auth_methods.filter(
-      (m): m is AuthChoice => m === 'token' || m === 'basic' || m === 'approle' || m === 'none',
+      (m): m is AuthChoice => m === 'token' || m === 'basic' || m === 'approle' || m === 'app' || m === 'none',
     );
     return known.length ? known : (AUTH[i.provider] ?? ['token']);
   };

@@ -132,11 +132,12 @@ function mintContext(
   settings: Readonly<Record<string, unknown>>,
   extra: readonly string[],
   actor: string,
+  method?: string,
 ): McpToggleContext {
   const minter = adapter?.runTokens;
   return {
     canMint: !!minter,
-    mintProblem: minter?.unavailable?.({ settings, extra }) ?? null,
+    mintProblem: minter?.unavailable?.({ settings, extra, ...(method ? { method } : {}) }) ?? null,
     actor,
     at: new Date().toISOString(),
   };
@@ -499,7 +500,14 @@ export class IntegrationService {
   private runTokensView(row: IntegrationRow): Integration['run_tokens'] {
     const minter = this.adapter(row.provider)?.runTokens;
     if (!minter) return null;
-    return { problem: minter.unavailable?.({ settings: row.settings, extra: Object.keys(row.auth.extra) }) ?? null };
+    return {
+      problem:
+        minter.unavailable?.({
+          settings: row.settings,
+          extra: Object.keys(row.auth.extra),
+          method: row.auth.method,
+        }) ?? null,
+    };
   }
 
   list(viewer?: IntegrationViewer): Integration[] {
@@ -804,6 +812,9 @@ export class IntegrationService {
         if (Object.keys(settings).some((k) => !(k in mirrored.settings))) {
           this.repo.update(legacyId, { settings: { ...mirrored.settings, ...settings } });
         }
+        // Auth the git provider record has no column for (VM-1159/VM-1210): GitHub App auth, extra secrets.
+        const recordAuth = this.recordlessAuth(mirrored, body.auth, actor);
+        if (recordAuth) this.repo.update(legacyId, { auth: recordAuth });
         const row = this.repo.get(legacyId)!;
         this.publish('integration.created', row, actor, `integration ${row.name} added (${row.provider})`);
         return this.entry(row);
@@ -827,7 +838,7 @@ export class IntegrationService {
           ? mcpToggle(
               body.mcp,
               { enabled: false },
-              mintContext(adapter, settings ?? {}, Object.keys(body.auth?.extra ?? {}), actor),
+              mintContext(adapter, settings ?? {}, Object.keys(body.auth?.extra ?? {}), actor, body.auth?.method),
             )
           : { enabled: false },
         run_modes: runModes ?? null,
@@ -875,6 +886,7 @@ export class IntegrationService {
               settings ?? row.settings,
               Object.keys(body.auth?.extra === undefined ? row.auth.extra : body.auth.extra),
               actor,
+              body.auth?.method ?? row.auth.method,
             ),
           )
         : undefined;
@@ -949,7 +961,9 @@ export class IntegrationService {
   ): Integration {
     this.legacy!.patch(row, body, actor);
     const mirrored = this.repo.get(row.id) ?? row;
+    const recordAuth = this.recordlessAuth(mirrored, body.auth, actor);
     const rest = {
+      ...(recordAuth ? { auth: recordAuth } : {}),
       ...(kinds ? { kinds } : {}),
       // A git provider's settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner
       // goes too. Account rows keep what their record derives (`account_kind`) under the patch.
@@ -974,6 +988,26 @@ export class IntegrationService {
     }
     if (body.enabled === false) this.health().resolve(integrationHealthKey(row.id), 'integration disabled');
     return this.entry(next);
+  }
+
+  /**
+   * The parts of a written auth a git provider record cannot hold (VM-1159/VM-1210): auth method `app` (a GitHub App;
+   * the record keeps its key as the token secret) and the extra secrets. They live on the mirrored row, which the
+   * mirror keeps (`legacy.ts`). Undefined = nothing of that kind written, or not a git provider row.
+   */
+  private recordlessAuth(
+    row: IntegrationRow,
+    input: IntegrationAuthInput | null | undefined,
+    actor: string,
+  ): IntegrationAuth | undefined {
+    if (!input || row.migrated_table !== 'git_providers') return undefined;
+    if (input.method !== 'app' && row.auth.method !== 'app' && input.extra === undefined) return undefined;
+    return this.auth({ method: input.method, ...(input.extra !== undefined ? { extra: input.extra } : {}) }, row.auth, {
+      id: row.id,
+      name: row.name,
+      actor,
+      provider: row.provider,
+    });
   }
 
   delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {

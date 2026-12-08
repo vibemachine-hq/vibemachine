@@ -157,8 +157,8 @@ describe('GitProviderService with hosted kinds (VM-16)', () => {
       expect(svc.get('gh')).toBeInstanceOf(GitHubProvider);
       expect(svc.get('gl')).toBeInstanceOf(GitLabProvider);
       expect(built).toEqual([
-        { kind: 'github', url: 'https://github.com', owner: null, tokenSecret: 'GH' },
-        { kind: 'gitlab', url: 'https://gitlab.com', owner: 'g', tokenSecret: 'GL' },
+        { kind: 'github', url: 'https://github.com', owner: null, tokenSecret: 'GH', name: 'gh' },
+        { kind: 'gitlab', url: 'https://gitlab.com', owner: 'g', tokenSecret: 'GL', name: 'gl' },
       ]);
       svc.setDefault('gh', 'owner');
       expect(svc.forNewProject().git).toBeInstanceOf(GitHubProvider);

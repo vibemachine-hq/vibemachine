@@ -646,3 +646,20 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
     );
   });
 });
+
+describe('GitHub App sign-in (VM-1159)', () => {
+  it('GitHub offers token and GitHub App; the master list wins', () => {
+    expect(providerChoices('git').find((c) => c.id === 'github')?.auth).toEqual(['token', 'app']);
+    const infos = [
+      {
+        provider: 'github',
+        kinds: ['git' as const],
+        adapter: true,
+        auth_methods: ['token' as const, 'app' as const],
+        needs_url: false,
+        presets: [],
+      },
+    ];
+    expect(providerChoices('git', infos).find((c) => c.id === 'github')?.auth).toEqual(['token', 'app']);
+  });
+});

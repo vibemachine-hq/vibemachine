@@ -4,7 +4,10 @@ import { generateKeyPairSync, verify } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import type { IntegrationConfig } from '@vibem/shared';
 import { GitHubIntegrationAdapter } from './github-adapter.js';
+import { ExtensionRegistry } from '@vibem/shared';
+import { hostedFactory } from '../extensions.js';
 import { appJwt, githubAppProblem, GITHUB_APP_KEY } from './github-app.js';
+import type { GitHubProvider } from './github.js';
 import { mcpToggle } from '../integrations/service.js';
 
 const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
@@ -17,7 +20,9 @@ interface Call {
   body: unknown;
 }
 
-function scriptedGitHub(opts: { installedOn?: 'org' | 'user' | 'none'; refuse?: number } = {}) {
+function scriptedGitHub(
+  opts: { installedOn?: 'org' | 'user' | 'none'; refuse?: number; badKey?: boolean; expires?: string } = {},
+) {
   const calls: Call[] = [];
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
     const method = init.method ?? 'GET';
@@ -38,9 +43,45 @@ function scriptedGitHub(opts: { installedOn?: 'org' | 'user' | 'none'; refuse?: 
       return on === 'user' ? json(200, { id: 78 }) : json(404, { message: 'Not Found' });
     if (method === 'POST' && /^\/app\/installations\/\d+\/access_tokens$/.test(path)) {
       if (opts.refuse) return json(opts.refuse, { message: 'Resource not accessible by integration' });
-      return json(201, { token: 'ghs_minted', expires_at: '2026-12-08T00:00:00Z' });
+      return json(201, { token: 'ghs_minted', expires_at: opts.expires ?? '2026-12-08T00:00:00Z' });
     }
     if (method === 'DELETE' && path === '/installation/token') return json(204);
+    // App auth (VM-1159): the App, its installation, and calls with the installation token.
+    if (path === '/meta') return json(200, {});
+    if (path === '/app')
+      return opts.badKey
+        ? json(401, { message: 'A JSON web token could not be decoded' })
+        : json(200, { slug: 'vibem-app' });
+    if (path === '/app/installations/77') {
+      return json(200, {
+        id: 77,
+        account: { login: 'acme' },
+        permissions: {
+          contents: 'write',
+          metadata: 'read',
+          pull_requests: 'write',
+          issues: 'read',
+          administration: 'write',
+        },
+      });
+    }
+    if (h.authorization === 'Bearer pat-from-record' && path === '/user') return json(200, { login: 'vibem-bot' });
+    if (h.authorization === 'Bearer ghs_minted') {
+      if (path === '/users/acme') return json(200, { login: 'acme', type: 'Organization' });
+      if (path === '/installation/repositories?per_page=1') return json(200, { total_count: 1, repositories: [] });
+      if (method === 'POST' && path === '/orgs/acme/repos') {
+        return json(201, {
+          name: 'shop',
+          full_name: 'acme/shop',
+          owner: { login: 'acme' },
+          clone_url: 'https://github.com/acme/shop.git',
+          ssh_url: 'git@github.com:acme/shop.git',
+          html_url: 'https://github.com/acme/shop',
+          default_branch: 'main',
+          private: true,
+        });
+      }
+    }
     return json(500, { message: `unscripted ${method} ${path}` });
   };
   return { calls, fetch };
@@ -152,5 +193,99 @@ describe('GitHub App per-run tokens (VM-1208)', () => {
         { canMint: true, mintProblem: null, actor: 'owner', at: '2026-12-07T00:00:00Z' },
       ).enabled,
     ).toBe(true);
+  });
+});
+
+/** An `app` integration (VM-1159): the App's key is the secret. */
+function appCfg(settings: Record<string, unknown> = { owner: 'acme', app_id: '1234' }): IntegrationConfig {
+  return {
+    id: 'i2',
+    name: 'gh-app',
+    provider: 'github',
+    kinds: ['git', 'tracker', 'registry'],
+    url: null,
+    settings,
+    auth: { method: 'app', username: null, secret: pem, extra: {} },
+  } as IntegrationConfig;
+}
+
+describe('GitHub App as the auth method (VM-1159)', () => {
+  it('needs only app_id and owner beside the key; per-run tokens work from the same App', async () => {
+    expect(githubAppProblem({ settings: { owner: 'acme', app_id: '1' }, extra: [], method: 'app' })).toBeNull();
+    expect(githubAppProblem({ settings: { owner: 'acme' }, extra: [], method: 'app' })).toMatch(/setting app_id/);
+    const g = scriptedGitHub();
+    const adapter = new GitHubIntegrationAdapter({ fetch: g.fetch });
+    expect(adapter.authMethods).toContain('app');
+    expect(
+      adapter.runTokens.unavailable({ settings: { owner: 'acme', app_id: '1' }, extra: [], method: 'app' }),
+    ).toBeNull();
+    const t = await adapter.runTokens.mint(appCfg(), { run_id: 'r', repos: ['app'], write: false, ttl_s: 60 });
+    expect(t.token).toBe('ghs_minted');
+  });
+
+  it('Test names the App and installation; capabilities follow its permissions; GHCR is not offered', async () => {
+    const g = scriptedGitHub();
+    const r = await new GitHubIntegrationAdapter({ fetch: g.fetch }).test(appCfg());
+    expect(r).toMatchObject({ ok: true, identity: 'vibem-app (App installation 77 on acme)' });
+    const by = new Map(r.capabilities.map((c) => [c.name, c]));
+    for (const c of [
+      'repos.read',
+      'repos.create',
+      'push',
+      'merge',
+      'pull_requests',
+      'issues.read',
+      'branch_protection',
+    ])
+      expect(by.get(c)?.ok, c).toBe(true);
+    expect(by.get('webhooks')?.missing_scopes).toEqual(['repository_hooks: write']);
+    expect(by.get('issues.write')?.missing_scopes).toEqual(['issues: write']);
+    expect(by.get('registry.push')).toMatchObject({ ok: false, detail: expect.stringMatching(/GHCR/) });
+    // No call ever carried the key itself.
+    expect(g.calls.every((c) => !c.auth.includes('PRIVATE KEY'))).toBe(true);
+  });
+
+  it('a wrong key: Test fails with the reason, health says revoked', async () => {
+    const g = scriptedGitHub({ badKey: true, refuse: 401 });
+    const adapter = new GitHubIntegrationAdapter({ fetch: g.fetch });
+    expect(await adapter.test(appCfg())).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/wrong app_id or private key/),
+    });
+    expect(await adapter.health(appCfg())).toMatchObject({ ok: false, revoked: true });
+  });
+
+  it('the git facet uses a cached installation token: clone as x-access-token, repos in the organisation', async () => {
+    const g = scriptedGitHub({ expires: '2099-01-01T00:00:00Z' });
+    const adapter = new GitHubIntegrationAdapter({ fetch: g.fetch });
+    const git = adapter.facets.git(appCfg()) as GitHubProvider;
+    expect(await git.gitCredential()).toEqual({ username: 'x-access-token', password: 'ghs_minted' });
+    expect((await git.check()).ok).toBe(true);
+    expect((await git.createRepo({ name: 'shop' })).fullName).toBe('acme/shop');
+    expect(g.calls.find((c) => c.url.endsWith('/orgs/acme/repos'))?.auth).toBe('Bearer ghs_minted');
+    expect(g.calls.some((c) => c.url.endsWith('/user'))).toBe(false);
+    // One installation token for all of it.
+    expect(g.calls.filter((c) => c.url.endsWith('/access_tokens'))).toHaveLength(1);
+  });
+
+  it('a git provider record built through the factory follows its integration row live', async () => {
+    const g = scriptedGitHub();
+    const registry = new ExtensionRegistry().register('adapter', new GitHubIntegrationAdapter({ fetch: g.fetch }));
+    const live: { row?: IntegrationConfig } = {};
+    const git = hostedFactory(
+      { reveal: () => 'pat-from-record' },
+      registry,
+      () => live.row,
+    )({
+      kind: 'github',
+      url: 'https://github.com',
+      owner: 'acme',
+      tokenSecret: 'GH',
+      name: 'gh',
+    });
+    // No app row: the record's token, as before.
+    expect(await git.gitCredential?.()).toMatchObject({ password: 'pat-from-record' });
+    live.row = appCfg();
+    expect(await git.gitCredential?.()).toEqual({ username: 'x-access-token', password: 'ghs_minted' });
   });
 });

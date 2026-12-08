@@ -1,0 +1,105 @@
+{
+  "$comment": "Recorded HTTP exchanges (VM-822, packages/master/test/http-fixtures.ts); scrubbed at record time. Re-record with VIBEM_FIXTURES_RECORD=1.",
+  "version": 1,
+  "source": "synthetic: scripted from GitHub REST answers for GitHub Apps (docs.github.com, API 2022-11-28) without a test App (VM-1159); re-record with VIBEM_FIXTURES_RECORD=1 and VIBEM_IT_GITHUB_APP_ID/APP_KEY/OWNER",
+  "exchanges": [
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/meta",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"verifiable_password_authentication\":false,\"hooks\":[\"192.0.2.1/22\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/app",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":424242,\"slug\":\"vibem-it-app\",\"name\":\"VibeMachine IT App\",\"owner\":{\"login\":\"vibem-it\",\"type\":\"Organization\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/orgs/vibem-it/installation",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":5550001,\"account\":{\"login\":\"vibem-it\",\"type\":\"Organization\"},\"app_id\":424242,\"target_type\":\"Organization\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/app/installations/5550001",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":5550001,\"account\":{\"login\":\"vibem-it\",\"type\":\"Organization\"},\"app_id\":424242,\"target_type\":\"Organization\",\"repository_selection\":\"all\",\"permissions\":{\"administration\":\"write\",\"contents\":\"write\",\"issues\":\"write\",\"metadata\":\"read\",\"pull_requests\":\"write\",\"repository_hooks\":\"write\"},\"events\":[\"push\",\"pull_request\",\"issues\"]}"
+      }
+    },
+    {
+      "request": {
+        "method": "POST",
+        "url": "{{base}}/app/installations/5550001/access_tokens",
+        "body": null
+      },
+      "response": {
+        "status": 201,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"token\":\"{{secret:token}}\",\"expires_at\":\"2099-01-01T00:00:00Z\",\"permissions\":{\"contents\":\"write\"},\"repository_selection\":\"all\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/app",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":424242,\"slug\":\"vibem-it-app\",\"name\":\"VibeMachine IT App\",\"owner\":{\"login\":\"vibem-it\",\"type\":\"Organization\"}}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/app/installations/5550001",
+        "body": null
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"id\":5550001,\"account\":{\"login\":\"vibem-it\",\"type\":\"Organization\"},\"app_id\":424242,\"target_type\":\"Organization\",\"repository_selection\":\"all\",\"permissions\":{\"administration\":\"write\",\"contents\":\"write\",\"issues\":\"write\",\"metadata\":\"read\",\"pull_requests\":\"write\",\"repository_hooks\":\"write\"},\"events\":[\"push\",\"pull_request\",\"issues\"]}"
+      }
+    }
+  ]
+}

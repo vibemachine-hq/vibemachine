@@ -193,7 +193,12 @@ export interface RunTokenMinter {
    * Why this integration cannot mint (missing setup on the row: settings, names of its extra secrets); null = it can.
    * Absent = every integration of the provider can (VM-1208: GitHub needs an App besides the personal token).
    */
-  unavailable?(setup: { settings: Readonly<Record<string, unknown>>; extra: readonly string[] }): string | null;
+  unavailable?(setup: {
+    settings: Readonly<Record<string, unknown>>;
+    extra: readonly string[];
+    /** The row's auth method (VM-1159: a GitHub App row keeps the App's key as its secret). */
+    method?: string;
+  }): string | null;
   mint(cfg: IntegrationConfig, req: RunTokenRequest): Promise<RunToken>;
   /** Revokes `ref`; resolves when it is gone (also when it was gone already). */
   revoke(cfg: IntegrationConfig, ref: string): Promise<void>;

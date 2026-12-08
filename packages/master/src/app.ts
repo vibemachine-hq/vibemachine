@@ -275,7 +275,14 @@ import type { MasterDatabase, Repositories } from './db/index.js';
 import { EventBus, OutboxDispatcher, registerEventsWs } from './events/index.js';
 import type { MasterEnv } from './env.js';
 import { HttpError, installErrorHandlers } from './errors.js';
-import type { Config, ExtensionRegistry, IntegrationAdapter, MergeBranchResult, RunPreview } from '@vibem/shared';
+import type {
+  Config,
+  ExtensionRegistry,
+  IntegrationAdapter,
+  IntegrationConfig,
+  MergeBranchResult,
+  RunPreview,
+} from '@vibem/shared';
 import { giteaFactory, hostedFactory, registerMasterBuiltins, selectGitProvider } from './extensions.js';
 import { BuiltinGitProvider } from './git/builtin.js';
 import { dataMigrationRecords } from './db/data-migrations.js';
@@ -867,6 +874,8 @@ export async function buildApp({
   // An explicit `git` (tests, embedders) is the only provider.
   // VIBEM_GIT_PROVIDER must name a registered provider (unknown name → startup error), with or without a registry.
   const envGit = git ?? selectGitProvider(registry, env);
+  // A git provider record's integration row (VM-1159: a GitHub App row's auth reaches its provider); set below.
+  let integrationRowConfig: ((providerName: string) => IntegrationConfig | undefined) | undefined;
   const gitProviders =
     !git && db
       ? new GitProviderService({
@@ -877,7 +886,7 @@ export async function buildApp({
           // The setup wizard tests a Gitea token before it is in the vault (task VM-44); it is never stored here.
           probeGitea: ({ token, ...cfg }) =>
             giteaFactory({ reveal: () => token }, registry)({ ...cfg, tokenSecret: 'probe' }),
-          createHosted: hostedFactory(secretVault, registry),
+          createHosted: hostedFactory(secretVault, registry, (name) => integrationRowConfig?.(name)),
           ...(secretVault ? { vault: secretVault } : {}),
           ...(inlineSecrets ? { inline: inlineSecrets } : {}),
           ...(bus ? { events: bus } : {}),
@@ -914,6 +923,14 @@ export async function buildApp({
         log: (msg, data) => app.log.warn(data ?? {}, msg),
       })
     : undefined;
+  if (integrationService && db) {
+    integrationRowConfig = (name) => {
+      const row = db.repos.integrations
+        .list()
+        .find((r) => r.migrated_table === 'git_providers' && r.migrated_key === name);
+      return row ? integrationService.adapterConfig(row) : undefined;
+    };
+  }
   // External secret refs (VM-852): `<integration>:<mount>/<path>#<key>` resolve through secrets integrations.
   if (integrationService && secretVault) secretVault.attachExternal(integrationService.externalSecrets);
   if (integrationService && inlineSecrets) {

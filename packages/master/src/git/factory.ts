@@ -42,6 +42,8 @@ export interface HostedProviderConfig {
   url: string;
   owner: string | null;
   tokenSecret: string | null;
+  /** The provider record's name (VM-1159: its integration row may carry GitHub App auth). */
+  name?: string;
 }
 
 /** Builds a GitHub or GitLab provider; its token is read from the vault on every call. */

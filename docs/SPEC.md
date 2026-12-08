@@ -5953,7 +5953,18 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   Enterprise Server URL uses `<url>/api/v3`; setting `owner`; preset `github.com`). **Auth: a personal access token**
   (classic or fine-grained), decided over a GitHub App for now: it covers users and organisations without a public
   callback URL or key management. A GitHub App set up beside it (settings `app_id`, extra secret `app_private_key`)
-  mints only the per-run tokens of MCP servers in run containers (§17.44.6, VM-1208). Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
+  mints only the per-run tokens of MCP servers in run containers (§17.44.6, VM-1208). **Auth `app`** (VM-1159) makes
+  the integration the GitHub App itself: the secret is the App's private key (PEM), settings `app_id` and `owner`
+  (required in the dialog; the organisation or user the App is installed on), optional `app_installation_id`. Every
+  git call uses an installation token minted from it (all the installation may do, cached in memory until five
+  minutes before GitHub's one-hour expiry); nodes clone as `x-access-token`; repos are created only in an
+  organisation; `/user` is never called. Test names the App and the installation (`<slug> (App installation <id> on
+  <account>)`); capabilities follow `GET /app/installations/:id` permissions (`contents` read/write → repos, push,
+  merge; `administration: write` → repo create/delete, rulesets, deploy keys; `pull_requests: write`;
+  `repository_hooks: write` → webhooks; `issues`); GHCR is not offered (it takes no installation tokens); health
+  mints (or reuses) the installation token, a refused App JWT = revoked. Such a row's git provider record keeps the
+  key as its token secret; the provider built from the record reads the row's auth live, and the mirror keeps
+  `app` and the row's extra secrets when the record changes. Fixture `github-app.json` (synthetic). Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
   webhooks, issues), and added GitHub hosts are built through it. `detect` makes no changing call: a classic token's
   `X-OAuth-Scopes` on `/user` decide the capabilities (`repo` → repos, push, merge, pull requests, rulesets, deploy
   keys, issues; `delete_repo`; `repo` or `admin:repo_hook` → webhooks; `read|write|delete:packages` → GHCR); a
