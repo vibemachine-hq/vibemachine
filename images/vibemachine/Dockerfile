@@ -24,6 +24,8 @@ COPY packages packages
 COPY images/vibemachine-run/vibem-clone.mjs images/vibemachine-run/
 # Build stamp of the master (task 371): there is no .git in the context, so the commit comes as build args.
 COPY scripts/build-info.mjs scripts/
+# One-byte module sources (VM-1212): after the build, non-Latin-1 characters in dist/*.js become \u escapes.
+COPY scripts/latin1-dist.mjs scripts/
 # Licence notices the web build copies into Settings › About (task VM-26).
 COPY LICENSE THIRD_PARTY.md ./
 ARG VIBEM_BUILD_COMMIT=""
@@ -35,7 +37,8 @@ ARG VIBEM_BUILD_RELEASE=""
 # Node sizes its default heap from that cgroup limit, so scripts/image-build.sh passes 1 and a larger heap there.
 ARG VIBEM_BUILD_CONCURRENCY=2
 ARG VIBEM_BUILD_NODE_OPTIONS=""
-RUN NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS}" pnpm -r --workspace-concurrency=${VIBEM_BUILD_CONCURRENCY} build
+RUN NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS}" pnpm -r --workspace-concurrency=${VIBEM_BUILD_CONCURRENCY} build \
+ && node scripts/latin1-dist.mjs packages/shared/dist packages/agent-adapters/dist packages/master/dist packages/node/dist
 # Self-contained production bundle of the master (workspace deps injected, dev deps dropped). The bundle keeps the
 # package `files`: dist/ and drizzle/ (SQL migrations, applied at startup from ../../drizzle relative to dist/db/).
 COPY images/vibemachine/prune-deploy.sh /usr/local/bin/vibem-prune-deploy
@@ -57,7 +60,7 @@ FROM ${NODE_IMAGE} AS source
 WORKDIR /ctx
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json tsconfig.json ./
 COPY packages packages
-COPY scripts/build-info.mjs scripts/
+COPY scripts/build-info.mjs scripts/latin1-dist.mjs scripts/
 COPY LICENSE THIRD_PARTY.md ./
 COPY images/vibemachine images/vibemachine
 COPY images/vibemachine-run images/vibemachine-run

@@ -1,7 +1,7 @@
 // GitHub provider (task VM-16) against a scripted REST API: no network, no real tokens.
 import { describe, expect, it } from 'vitest';
 import type { FetchLike } from './fetch.js';
-import { GitHubProvider } from './github.js';
+import { associationTrust, GitHubProvider } from './github.js';
 import { blobSha } from './provider-http.js';
 import { GitProviderError } from './provider.js';
 
@@ -428,6 +428,46 @@ describe('GitHubProvider (VM-16)', () => {
     expect(s.calls[1]!.path).toContain('since=2026-12-01T00%3A00%3A00Z');
     await gh.commentIssue('app', 3, 'done', { close: true });
     expect(s.calls.at(-1)).toMatchObject({ method: 'PATCH', body: { state: 'closed' } });
+  });
+
+  it('issue authors: author_association on the issue; owner, collaborators and merged PRs by lookup (VM-1226)', async () => {
+    const issue = (n: number, association?: string) => ({
+      number: n,
+      title: 'T',
+      state: 'open',
+      html_url: `u${n}`,
+      updated_at: 'x',
+      ...(association ? { author_association: association } : {}),
+    });
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/issues': () => [
+        200,
+        [
+          issue(1, 'OWNER'),
+          issue(2, 'MEMBER'),
+          issue(3, 'COLLABORATOR'),
+          issue(4, 'CONTRIBUTOR'),
+          issue(5, 'NONE'),
+          issue(6),
+        ],
+      ],
+      'GET /search/issues': (c) => [200, { total_count: c.path.includes('author%3Aann') ? 4 : 0 }],
+      'GET /repos/octo/app/collaborators/bob': () => [204],
+    });
+    const gh = provider(s.fetchFn);
+    const trust = (await gh.listIssues('app')).map((i) => i.authorTrust);
+    expect(trust).toEqual(['owner', 'collaborator', 'collaborator', 'contributor', null, undefined]);
+    expect(associationTrust('first_time_contributor')).toBeNull();
+    expect(await gh.issueAuthor('app', 'Octo')).toEqual({ trust: 'owner', merged_prs: 0 });
+    expect(await gh.issueAuthor('app', 'bob')).toEqual({ trust: 'collaborator', merged_prs: 0 });
+    expect(await gh.issueAuthor('app', 'ann')).toEqual({ trust: 'contributor', merged_prs: 4 });
+    expect(await gh.issueAuthor('app', 'eve')).toEqual({ trust: null, merged_prs: 0 });
+    const search = s.calls.find((c) => c.path.startsWith('/search/issues'))!;
+    expect(decodeURIComponent(search.path)).toContain('q=repo:octo/app type:pr is:merged author:Octo');
+    // Search refused (rate limit): unknown count, never a failed sync.
+    const limited = scripted({ ...me, 'GET /search/issues': () => [403, { message: 'rate limit' }] });
+    expect(await provider(limited.fetchFn).issueAuthor('app', 'eve')).toEqual({ trust: null, merged_prs: null });
   });
 
   it('pull request list: one page newest first by state, capped; one issue, never a pull request (VM-1056)', async () => {

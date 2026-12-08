@@ -596,6 +596,42 @@ describe('GiteaProvider.readFile (task VM-24)', () => {
   });
 });
 
+describe('issue authors (task VM-1226)', () => {
+  it('Gitea: owner by name, collaborators, org members, merged pull requests counted from closed ones', async () => {
+    const pr = (merged: boolean) => ({ number: 1, pull_request: { merged } });
+    const { calls, fetchFn } = scripted({
+      ...base,
+      'GET /repos/vibem/app/issues': (c) => [
+        200,
+        c.path.includes('created_by=ann') ? [pr(true), pr(false), pr(true)] : [],
+      ],
+      'GET /repos/vibem/app/collaborators/bob': () => [204],
+      'GET /repos/vibem/app/collaborators/carl': () => [404],
+      'GET /orgs/vibem/members/carl': () => [204],
+    });
+    const p = provider(fetchFn);
+    expect(await p.issueAuthor('app', 'VIBEM')).toEqual({ trust: 'owner', merged_prs: 0 });
+    expect(await p.issueAuthor('app', 'bob')).toEqual({ trust: 'collaborator', merged_prs: 0 });
+    expect(await p.issueAuthor('app', 'carl')).toEqual({ trust: 'collaborator', merged_prs: 0 });
+    expect(await p.issueAuthor('app', 'ann')).toEqual({ trust: 'contributor', merged_prs: 2 });
+    expect(await p.issueAuthor('app', 'eve')).toEqual({ trust: null, merged_prs: 0 });
+    expect(calls.find((c) => c.path.includes('created_by=ann'))!.path).toBe(
+      '/repos/vibem/app/issues?type=pulls&state=closed&created_by=ann&limit=50&page=1',
+    );
+  });
+
+  it('fake: set per login or per repo; its owner is the owner; lookups recorded', async () => {
+    const git = new FakeGitProvider();
+    git.setIssueAuthor('ann', { trust: 'contributor', merged_prs: 3 });
+    git.setIssueAuthor('ann', { trust: 'collaborator', merged_prs: 3 }, 'shop');
+    expect(await git.issueAuthor('blog', 'ann')).toEqual({ trust: 'contributor', merged_prs: 3 });
+    expect(await git.issueAuthor('shop', 'ann')).toEqual({ trust: 'collaborator', merged_prs: 3 });
+    expect(await git.issueAuthor('shop', 'vibem')).toEqual({ trust: 'owner', merged_prs: 0 });
+    expect(await git.issueAuthor('shop', 'eve')).toEqual({ trust: null, merged_prs: 0 });
+    expect(git.authorLookups).toEqual(['blog:ann', 'shop:ann', 'shop:vibem', 'shop:eve']);
+  });
+});
+
 describe('GiteaProvider pull request list and one issue (task VM-1056)', () => {
   const pull = (number: number, state: string, merged = false) => ({
     number,

@@ -8,6 +8,7 @@ import {
   type CreateRepoInput,
   type GitProvider,
   type GitProviderStatus,
+  type IssueAuthorInfo,
   type MachineAccount,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
@@ -456,6 +457,34 @@ export class GiteaProvider implements GitProvider {
     const repo = await this.repoPath(name);
     const r = await this.request<GiteaIssue>('GET', `${repo}/issues/${number}`, { allow: [404] });
     return r.status === 404 || !r.body || r.body.pull_request ? null : toIssue(r.body);
+  }
+
+  /**
+   * An issue author's trust and merged pull requests (task VM-1226): the owner by name; a collaborator by
+   * `GET /repos/{repo}/collaborators/{login}` (204/404), or a member of the owning organisation
+   * (`GET /orgs/{org}/members/{login}`); merged pull requests counted from the author's closed pull requests (the
+   * newest 50; Gitea marks each one merged or not). A 403 on a lookup counts as no.
+   */
+  async issueAuthor(name: string, login: string): Promise<IssueAuthorInfo> {
+    const owner = await this.owner();
+    const repo = await this.repoPath(name);
+    const pulls = await this.request<{ pull_request?: { merged?: boolean } | null }[]>(
+      'GET',
+      `${repo}/issues?type=pulls&state=closed&created_by=${enc(login)}&limit=50&page=1`,
+      { allow: [403, 404, 422] },
+    );
+    const merged = Array.isArray(pulls.body) ? pulls.body.filter((p) => p.pull_request?.merged === true).length : null;
+    if (login.toLowerCase() === owner.login.toLowerCase()) return { trust: 'owner', merged_prs: merged };
+    const collab = await this.request('GET', `${repo}/collaborators/${enc(login)}`, { allow: [403, 404] });
+    if (collab.status === 204) return { trust: 'collaborator', merged_prs: merged };
+    if (owner.isOrg) {
+      // A token outside the org may be redirected to the public member list: that counts as no.
+      const member = await this.request('GET', `/orgs/${enc(owner.login)}/members/${enc(login)}`, {
+        allow: [403, 404],
+      }).catch(() => null);
+      if (member?.status === 204) return { trust: 'collaborator', merged_prs: merged };
+    }
+    return { trust: merged ? 'contributor' : null, merged_prs: merged };
   }
 
   async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {

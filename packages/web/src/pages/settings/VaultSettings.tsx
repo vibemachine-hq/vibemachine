@@ -598,7 +598,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                     </td>
                     {/* A controller scope names its project ("controller · <slug>"): it wraps in a narrow cell so a long
                         slug never pushes the row's actions past the card (VM-1201). */}
-                    <td className="max-w-[180px] px-2 py-2 max-md:max-w-none max-md:pl-4">
+                    <td className="max-w-[180px] px-2 py-2 max-md:max-w-none max-md:pr-0 max-md:pl-4">
                       <Pill tone={t.scope === 'owner' ? 'ac' : 'blue'} mono wrap title={scopeLabel(t.scope)}>
                         {scopeLabel(t.scope)}
                       </Pill>
@@ -609,8 +609,10 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
                     >
                       {day(t.created_at)}
                     </td>
+                    {/* Phones: 16 px like the name and the pill when a long scope pushes it to its own line (VM-1209);
+                        beside the pill the gap stays 0 + 12 + 16 px (the pill cell has no right padding there). */}
                     <td
-                      className="px-2 py-2 text-[12px] text-tx2"
+                      className="px-2 py-2 text-[12px] text-tx2 max-md:pl-4"
                       title={t.last_used_at ? fullTime(t.last_used_at) : undefined}
                     >
                       {t.last_used_at ? `used ${ago(t.last_used_at)}` : 'never used'}

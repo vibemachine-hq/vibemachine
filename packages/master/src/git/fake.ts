@@ -16,6 +16,7 @@ import {
   type OpenPullRequestInput,
   type ProviderComment,
   type ProviderIssue,
+  type IssueAuthorInfo,
   type PullRequestInfo,
   type ListPullRequestsOptions,
   pullListLimit,
@@ -272,6 +273,27 @@ export class FakeGitProvider implements GitProvider {
     this.guard(`getIssue:${repo}#${number}`);
     return this.issues.get(repo)?.find((i) => i.number === number) ?? null;
   }
+
+  /**
+   * Issue authors (task VM-1226): `setIssueAuthor` entries per `<repo>:<login>` or `<login>`; the fake's owner is the
+   * owner; everyone else has no relation and no merged pull requests.
+   */
+  async issueAuthor(repo: string, login: string): Promise<IssueAuthorInfo> {
+    this.guard(`issueAuthor:${repo}:${login}`);
+    this.authorLookups.push(`${repo}:${login}`);
+    const set = this.authors.get(`${repo}:${login}`) ?? this.authors.get(login);
+    if (set) return { ...set };
+    return login === this.owner ? { trust: 'owner', merged_prs: 0 } : { trust: null, merged_prs: 0 };
+  }
+
+  /** Test helper: what `issueAuthor` answers for a login (in one repo, or every repo). */
+  setIssueAuthor(login: string, info: IssueAuthorInfo, repo?: string): void {
+    this.authors.set(repo ? `${repo}:${login}` : login, { ...info });
+  }
+
+  private readonly authors = new Map<string, IssueAuthorInfo>();
+  /** `issueAuthor` calls made, `<repo>:<login>` (tests check the sync caches them). */
+  readonly authorLookups: string[] = [];
 
   async commentIssue(repo: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
     this.guard(`commentIssue:${repo}#${number}`);

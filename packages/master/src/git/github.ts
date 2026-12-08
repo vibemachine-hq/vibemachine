@@ -28,6 +28,8 @@ import {
   type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
+  type IssueAuthorInfo,
+  type IssueAuthorTrust,
   type MergeBranchInput,
   type MergeBranchResult,
   type OpenPullRequestInput,
@@ -130,6 +132,7 @@ interface GhIssue {
   user?: { login?: string } | null;
   updated_at: string;
   pull_request?: unknown;
+  author_association?: string;
 }
 
 interface Opts {
@@ -600,6 +603,25 @@ export class GitHubProvider implements GitProvider {
     return r.status >= 400 || !r.body || r.body.pull_request ? null : toIssue(r.body);
   }
 
+  /**
+   * An issue author's trust and merged pull requests (task VM-1226): the owner by name; a collaborator (org members
+   * with access are collaborators too) by `GET /repos/{repo}/collaborators/{login}` (204/404; needs push access, a
+   * 403 counts as unknown); merged pull requests by one search (`total_count`, search API: 30 calls a minute).
+   */
+  async issueAuthor(name: string, login: string): Promise<IssueAuthorInfo> {
+    const owner = await this.owner();
+    const repo = await this.repoPath(name);
+    const q = `repo:${owner.login}/${name} type:pr is:merged author:${login}`;
+    const search = await this.request<{ total_count?: number }>('GET', `/search/issues?q=${enc(q)}&per_page=1`, {
+      allow: [403, 422],
+    });
+    const merged = search.status < 400 && typeof search.body?.total_count === 'number' ? search.body.total_count : null;
+    if (login.toLowerCase() === owner.login.toLowerCase()) return { trust: 'owner', merged_prs: merged };
+    const collab = await this.request('GET', `${repo}/collaborators/${enc(login)}`, { allow: [403, 404] });
+    if (collab.status === 204) return { trust: 'collaborator', merged_prs: merged };
+    return { trust: merged ? 'contributor' : null, merged_prs: merged };
+  }
+
   async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {
     const repo = await this.repoPath(name);
     if (body) await this.request('POST', `${repo}/issues/${number}/comments`, { body: { body } });
@@ -750,7 +772,26 @@ function toIssue(i: GhIssue): ProviderIssue {
     url: i.html_url,
     author: i.user?.login ?? '',
     updatedAt: i.updated_at,
+    ...(i.author_association ? { authorTrust: associationTrust(i.author_association) } : {}),
   };
+}
+
+/**
+ * GitHub's `author_association` as issue-intake trust (task VM-1226): OWNER = the repo owner, MEMBER/COLLABORATOR =
+ * an organisation member or collaborator, CONTRIBUTOR = has commits in the repo; first-timers and NONE have none.
+ */
+export function associationTrust(association: string): IssueAuthorTrust | null {
+  switch (association.toUpperCase()) {
+    case 'OWNER':
+      return 'owner';
+    case 'MEMBER':
+    case 'COLLABORATOR':
+      return 'collaborator';
+    case 'CONTRIBUTOR':
+      return 'contributor';
+    default:
+      return null;
+  }
 }
 
 function toPull(p: GhPull): PullRequestInfo {

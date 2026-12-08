@@ -20,6 +20,8 @@ export {
   type MergeBranchResult,
   type OpenPullRequestInput,
   type ProviderComment,
+  type IssueAuthorInfo,
+  type IssueAuthorTrust,
   type ProviderIssue,
   type PullRequestInfo,
   type ProtectBranchesInput,

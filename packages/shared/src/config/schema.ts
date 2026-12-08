@@ -117,6 +117,32 @@ const IntegrationRef = z
   .max(64)
   .refine((s) => !s.includes('/'), { message: 'an integration name has no "/"' });
 
+/**
+ * Issue intake (task VM-843): how far the author of an issue is trusted, highest first. `owner` = the repo's owner,
+ * `collaborator` = a repo collaborator or organisation member, `contributor` = an author with merged pull requests,
+ * `anyone` = everybody.
+ */
+export const ISSUE_TRUST_LEVELS = ['owner', 'collaborator', 'contributor', 'anyone'] as const;
+export type IssueTrustLevel = (typeof ISSUE_TRUST_LEVELS)[number];
+/** What a matching rule does with a new issue: a task at once, an inbox card first, or nothing. */
+export const ISSUE_INTAKE_MODES = ['auto', 'confirm', 'ignore'] as const;
+export type IssueIntakeMode = (typeof ISSUE_INTAKE_MODES)[number];
+/**
+ * One issue intake rule (task VM-843): it matches an issue whose author is trusted at least `trust` (a contributor
+ * needs `min_merged_prs` merged pull requests, default 1), that carries one of `labels` (case-insensitive; empty or
+ * absent = any) and lives in one of `repos` (repo names; empty or absent = any). `status` is where `auto` puts the
+ * task (default backlog).
+ */
+export const IssueIntakeRuleSchema = z.strictObject({
+  trust: z.enum(ISSUE_TRUST_LEVELS),
+  min_merged_prs: z.number().int().min(1).max(10_000).optional(),
+  labels: z.array(z.string().min(1).max(100)).max(50).optional(),
+  repos: z.array(z.string().min(1).max(200)).max(100).optional(),
+  mode: z.enum(ISSUE_INTAKE_MODES),
+  status: z.enum(['backlog', 'ready']).optional(),
+});
+export type IssueIntakeRule = z.infer<typeof IssueIntakeRuleSchema>;
+
 const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
 /** Free-text prompt block ("additional instructions"), null = none. */
 const extraText = z.string().max(8000).nullable();
@@ -1090,6 +1116,18 @@ function build() {
         ai: z.array(IntegrationRef).max(50),
         deploy: IntegrationRef.nullable(),
       }),
+      /**
+       * Issue intake (task VM-843): which new issues of synced repos become tasks. `rules` are tried in order, the first
+       * match decides (no match = ignore); `rate_limit_per_day` caps the issues one author files a day (over it `auto`
+       * asks first and `confirm` ignores; 0 = no cap); `comment_task_key` comments the task key on the issue;
+       * `close_on_done` closes the issue when its task is done or cancelled. Owner-only.
+       */
+      issue_intake: obj({
+        rules: z.array(IssueIntakeRuleSchema).max(50),
+        rate_limit_per_day: z.number().int().min(0).max(1000),
+        comment_task_key: z.boolean(),
+        close_on_done: z.boolean(),
+      }),
     }),
     /**
      * Pre-push scan of public mirror pushes (task VM-869): every `mirror_push` first scans the commits the mirror lacks
@@ -1738,6 +1776,16 @@ export const DEFAULT_CONFIG: Config = {
     secret_cache_seconds: 60,
     smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
     roles: { repo_host: null, registry: null, issue_sources: [], notify: [], ai: [], deploy: null },
+    issue_intake: {
+      // Owner decision in VM-843: the owner and collaborators get a backlog task, everyone else an inbox card first.
+      rules: [
+        { trust: 'collaborator', mode: 'auto', status: 'backlog' },
+        { trust: 'anyone', mode: 'confirm' },
+      ],
+      rate_limit_per_day: 5,
+      comment_task_key: true,
+      close_on_done: true,
+    },
   },
   mirrors: {
     max_blob_mb: 50,

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { listenOnTestPort } from '../../test/ports.js';
 import { GitProxyLimiter } from './proxy-limiter.js';
 import {
@@ -281,6 +281,7 @@ describe('SSH remotes through the git proxy (VM-960)', () => {
         expect(s.argv).toEqual(expect.arrayContaining(['StrictHostKeyChecking=yes', 'BatchMode=yes']));
         expect(s.known).toBe(PINNED);
       }
+      await vi.waitFor(() => expect(pushes).toHaveLength(2), { timeout: 10_000 }); // audited at the channel's exit
       expect(pushes.map((p) => [p.project, p.repo, p.result, p.updates[0]!.ref])).toEqual([
         ['alpha', 'r', 'ok', `refs/heads/${BRANCH}`],
         ['alpha', 'r', 'ok', `refs/heads/${BRANCH}`],
@@ -354,7 +355,8 @@ describe('SSH remotes through the git proxy (VM-960)', () => {
       const failed = await push(dir, 'origin', 'HEAD');
       expect(failed.code).not.toBe(0);
       expect(git(bare, 'branch', '--list', BRANCH)).toBe('');
-      expect(pushes).toHaveLength(1);
+      // The audit is written when the SSH channel exits, which may be after the client has its answer (VM-1158).
+      await vi.waitFor(() => expect(pushes).toHaveLength(1), { timeout: 10_000 });
       expect(pushes[0]).toMatchObject({ result: 'upstream_error' });
       expect(pushes[0]!.reason).toMatch(/git-receive-pack over SSH exited 1/);
     });

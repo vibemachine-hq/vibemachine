@@ -74,12 +74,41 @@ export function selectE2e(changed, map, env = {}) {
 
 /** Flaky tests (failed, then passed on the retry) from a Playwright JSON report: `[project] file:line › title`. */
 export function flakyTests(report) {
+  return flakyFailures(report).map((f) => f.test);
+}
+
+// eslint-disable-next-line no-control-regex -- strips the terminal colours of Playwright's messages
+const ANSI = /\u001b\[[0-9;]*m/g;
+
+/** One line of a Playwright error: its first message line and where it was thrown. */
+export function errorLine(error) {
+  if (!error) return 'no error recorded';
+  const first =
+    String(error.message ?? error.value ?? '')
+      .replace(ANSI, '')
+      .split('\n')
+      .map((l) => l.trim())
+      .find(Boolean) ?? 'no message';
+  const at = error.location ? ` (at ${error.location.file.split('/').slice(-2).join('/')}:${error.location.line})` : '';
+  return `${first.slice(0, 300)}${at}`;
+}
+
+/**
+ * The flaky tests of a Playwright JSON report with the error of their failed attempt (VM-1202): a flaky test passed on
+ * the retry, so without it the gate summary named the test but not why it failed.
+ */
+export function flakyFailures(report) {
   const out = [];
   const walk = (suite, titles) => {
     for (const spec of suite.specs ?? []) {
       for (const t of spec.tests ?? []) {
         if (t.status === 'flaky') {
-          out.push(`[${t.projectName}] ${spec.file}:${spec.line} › ${[...titles, spec.title].join(' › ')}`);
+          const failed = (t.results ?? []).find((r) => r.status !== 'passed' && r.status !== 'skipped');
+          out.push({
+            test: `[${t.projectName}] ${spec.file}:${spec.line} › ${[...titles, spec.title].join(' › ')}`,
+            error: errorLine(failed?.error ?? failed?.errors?.[0]),
+            status: failed?.status ?? 'unknown',
+          });
         }
       }
     }
@@ -147,6 +176,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${note}\n`);
   let status = 0;
   const flaky = [];
+  const outside = [];
   const tmp = mkdtempSync(join(tmpdir(), 'vibem-e2e-select-'));
   for (const [i, extra] of runs.entries()) {
     const json = join(tmp, `report-${i}.json`);
@@ -156,17 +186,32 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     });
     if (r.status !== 0) status = r.status ?? 1;
     try {
-      flaky.push(...flakyTests(JSON.parse(readFileSync(json, 'utf8'))));
+      const report = JSON.parse(readFileSync(json, 'utf8'));
+      flaky.push(...flakyFailures(report));
+      // Errors outside any test (a worker fixture, an unhandled rejection): Playwright only counts them at the end.
+      outside.push(...(report.errors ?? []).map(errorLine));
     } catch {
       // no report (the run did not start)
     }
   }
   rmSync(tmp, { recursive: true, force: true });
   if (flaky.length) {
-    console.log(`e2e-select: FLAKY — failed, then passed on the retry (file or update a flaky-test task):`);
-    for (const t of flaky) console.log(`  ${t}`);
+    console.log(
+      `e2e-select: FLAKY — failed, then passed on the retry (file or update a flaky-test task with these errors):`,
+    );
+    for (const f of flaky) console.log(`  ${f.test}\n    first attempt ${f.status}: ${f.error}`);
     if (process.env.VIBEM_GATE_NOTE_FILE) {
-      appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `flaky (passed on retry): ${flaky.join('; ')}\n`);
+      appendFileSync(
+        process.env.VIBEM_GATE_NOTE_FILE,
+        `flaky (passed on retry): ${flaky.map((f) => `${f.test} — ${f.error}`).join('; ')}\n`,
+      );
+    }
+  }
+  if (outside.length) {
+    console.log('e2e-select: errors outside any test (worker fixtures, unhandled rejections):');
+    for (const e of outside) console.log(`  ${e}`);
+    if (process.env.VIBEM_GATE_NOTE_FILE) {
+      appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `e2e errors outside any test: ${outside.join('; ')}\n`);
     }
   }
   process.exit(status);

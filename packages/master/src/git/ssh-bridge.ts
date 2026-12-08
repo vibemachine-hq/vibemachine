@@ -208,6 +208,9 @@ export class SshBridge {
     };
     const argv = sshArgv(target, keyFile, knownFile, remoteCommand(service, target.path));
     const child = (this.opts.spawnSsh ?? ((a, e) => spawn('ssh', [...a], { env: e, stdio: 'pipe' })))(argv, env);
+    // The service may exit before it read everything we write (an advertisement's flush, v0 rounds, a remote that fails
+    // early): EPIPE on its stdin is not an error of the bridge (VM-1158); the exit code reports the failure.
+    child.stdin?.on('error', () => undefined);
     let stderr = '';
     child.stderr?.on('data', (d: Buffer) => {
       if (stderr.length < 8192) stderr += d.toString();
@@ -282,7 +285,6 @@ export class SshBridge {
         raw.on('error', () => child.kill('SIGTERM'));
         raw.pipe(child.stdin!);
       } else child.stdin?.end();
-      child.stdin?.on('error', () => undefined); // upload-pack may exit before it read everything (v0 rounds)
       const code = await exited;
       // receive-pack exits 0 once it sent its report (refs the remote refused are `ng` lines in it).
       if (code === 0) options.done?.(true);

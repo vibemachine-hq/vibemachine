@@ -333,6 +333,36 @@ describe('GitLabProvider (VM-16)', () => {
     expect(s.calls.at(-1)).toMatchObject({ method: 'PUT', body: { state_event: 'close' } });
   });
 
+  it('issue authors: members by access level (Developer+ collaborator, Owner owner), merged MRs counted (VM-1226)', async () => {
+    const members = [
+      { username: 'dev', access_level: 30 },
+      { username: 'boss', access_level: 50 },
+      { username: 'guest', access_level: 10 },
+    ];
+    const s = scripted({
+      ...ns,
+      [`GET ${P}/merge_requests`]: (c) => [200, c.path.includes('author_username=guest') ? [{}, {}] : []],
+      [`GET ${P}/members/all`]: (c) => [200, members.filter((m) => c.path.includes(`query=${m.username}`))],
+    });
+    const gl = provider(s.fetchFn);
+    expect(await gl.issueAuthor('app', 'dev')).toEqual({ trust: 'collaborator', merged_prs: 0 });
+    expect(await gl.issueAuthor('app', 'boss')).toEqual({ trust: 'owner', merged_prs: 0 });
+    expect(await gl.issueAuthor('app', 'guest')).toEqual({ trust: 'contributor', merged_prs: 2 });
+    expect(await gl.issueAuthor('app', 'stranger')).toEqual({ trust: null, merged_prs: 0 });
+    expect(s.calls.find((c) => c.path.includes('/merge_requests?'))!.path).toContain(
+      'state=merged&author_username=dev',
+    );
+    // A user namespace: its user is the owner.
+    const u = scripted({
+      ...ns,
+      'GET /api/v4/projects/tanuki%2Fapp/merge_requests': () => [403, {}],
+      'GET /api/v4/projects/tanuki%2Fapp/members/all': () => [403, {}],
+    });
+    const mine = provider(u.fetchFn, { owner: 'tanuki' });
+    expect(await mine.issueAuthor('app', 'Tanuki')).toEqual({ trust: 'owner', merged_prs: null });
+    expect(await mine.issueAuthor('app', 'other')).toEqual({ trust: null, merged_prs: null });
+  });
+
   it('merge request list: opened by default; closed = merged, closed and locked; one issue (VM-1056)', async () => {
     const mr = (iid: number, state: string) => ({ iid, web_url: `m${iid}`, title: `T${iid}`, state });
     const s = scripted({
