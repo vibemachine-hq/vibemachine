@@ -281,6 +281,25 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('opacity-55');
   });
 
+  it('a vault account whose secret is gone says so instead of a green ok (VM-1323)', () => {
+    const html = render((c) =>
+      c.setQueryData(ACCOUNTS_KEYS.list, [
+        account({ secret: 'CLAUDE_SETUP_TOKEN', secret_missing: true, nodes: [] }),
+        account({ id: '01A2', name: 'claude-pi', secret: 'PI_TOKEN', secret_missing: true }),
+        account({ id: '01A3', name: 'claude-ok', secret: 'OK_TOKEN' }),
+      ]),
+    );
+    expect(html.match(/>no credential</g)).toHaveLength(2); // desktop row + phone card
+    expect(html).toContain('Vault secret CLAUDE_SETUP_TOKEN not found: runs on claude-main fail');
+    expect(html.match(/>secret missing</g)).toHaveLength(2);
+    expect(html).toContain('works only on the 1 node it is logged in on');
+    expect(html).toContain('>Vault secret gone: runs fail. Replace token.<');
+    expect(html).toContain('>Works only on its 1 node login.<');
+    expect(html).toContain('vault · secret missing');
+    // Only the healthy account still shows a green ok (desktop row + phone card).
+    expect(html.match(/>ok</g)).toHaveLength(2);
+  });
+
   it('a limited account whose reset passed shows ok without an until line (VM-452)', () => {
     const html = render((c) =>
       c.setQueryData(ACCOUNTS_KEYS.list, [

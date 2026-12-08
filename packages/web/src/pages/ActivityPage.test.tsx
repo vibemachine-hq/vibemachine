@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { actorLabel } from '../ui/format.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
 import {
   ACTIVITY_GROUPS,
@@ -124,6 +125,54 @@ describe('activity screen (task 68)', () => {
     expect(html).toContain('New task');
     expect(html).not.toContain('Load older');
     expect(html).not.toContain('href="/projects/shop"');
+  });
+
+  it('pipelines and integrations: chips, colours, links and a readable actor (VM-1239)', () => {
+    expect(ACTIVITY_GROUPS.find((g) => g.id === 'pipeline')).toMatchObject({
+      label: 'Deployments',
+      types: ['pipeline'],
+    });
+    expect(ACTIVITY_GROUPS.find((g) => g.id === 'integration')?.types).toEqual(['integration', 'git_provider']);
+    expect(activityDomain('pipeline.failed')).toBe('pipeline');
+    expect(activityDomain('integration.health')).toBe('integration');
+
+    const base = { summary: 'x', data: {} };
+    expect(activityTone({ ...base, type: 'pipeline.failed' })).toBe('red');
+    expect(activityTone({ ...base, type: 'pipeline.succeeded' })).toBe('green');
+    expect(activityTone({ ...base, type: 'pipeline.started' })).toBe('tx2');
+    expect(activityTone({ ...base, type: 'job.finished', data: { job: { status: 'failed' } } })).toBe('red');
+    expect(activityTone({ ...base, type: 'job.finished', data: { job: { status: 'cancelled' } } })).toBe('tx3');
+    expect(activityTone({ ...base, type: 'job.finished', data: { job: { status: 'succeeded' } } })).toBe('green');
+    expect(activityTone({ ...base, type: 'integration.health', data: { state: 'failing' } })).toBe('red');
+    expect(activityTone({ ...base, type: 'integration.health', data: { state: 'ok' } })).toBe('green');
+
+    const run = { type: 'pipeline.failed', data: { id: 'R1', pipeline: 'deploy-web' } };
+    expect(activityLink({ ...run, project_id: P }, 'shop')).toEqual({
+      href: '/projects/shop/pipelines/deploy-web/runs/R1',
+      label: 'pipeline run',
+    });
+    expect(activityLink({ ...run, project_id: null })).toEqual({
+      href: '/pipelines/deploy-web/runs/R1',
+      label: 'pipeline run',
+    });
+    // A project's pipeline whose project is not known yet gets no (wrong, global) link.
+    expect(activityLink({ ...run, project_id: P })).toBeNull();
+    expect(activityLink({ type: 'integration.health', data: { kinds: ['notify'] } })).toEqual({
+      href: '/integrations/notifications',
+      label: 'integration',
+    });
+    expect(activityLink({ type: 'integration.deleted', data: { kinds: ['git'] } })).toBeNull();
+    expect(actorLabel('pipeline:01M99JAQDR21XYDRW95RV20FJZ')).toBe('pipeline');
+
+    const client = new QueryClient();
+    client.setQueryData(
+      activityKey({ limit: 100, types: [] }),
+      pages([ev({ ...run, summary: 'pipeline deploy-web failed' })]),
+    );
+    const html = render(<ActivityPage />, client);
+    expect(html).toContain('>Deployments<');
+    expect(html).toContain('>Integrations<');
+    expect(html).toContain('href="/projects/shop/pipelines/deploy-web/runs/R1"');
   });
 
   it('helpers: domain, tone, link, danger, day groups, keys', () => {

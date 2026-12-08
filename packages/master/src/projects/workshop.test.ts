@@ -78,10 +78,15 @@ describe('workshop sleep (task 441)', () => {
 
   it('recent activity (an event) keeps it awake; sleep_after_days null never sleeps', async () => {
     const p = project('ws', 'workshop');
-    now = Date.now() + 1000; // the event's time stamp comes from the real clock
+    // Time stamps come from the test DB's fake clock (2026-11-24), never the real one: `now = Date.now()` here made the
+    // test fail from 2026-12-08 on, 14 days after that clock (VM-1326). The event is dated 10 days ago, now is 30 days
+    // after the project's creation: only the event keeps it awake.
     bus.publish({ type: 'memory.created', project_id: p.id, actor: 'owner', summary: 'note' });
+    mdb.sqlite
+      .prepare('UPDATE events SET ts = ? WHERE project_id = ?')
+      .run(new Date(now - 10 * DAY).toISOString(), p.id);
     expect((await sleep.sweep()).slept).toEqual([]);
-    now += 15 * DAY;
+    now += 5 * DAY;
     mdb.repos.projects.update(p.id, { config_overrides: { workshop: { sleep_after_days: null } } } as never);
     expect((await sleep.sweep()).slept).toEqual([]);
     mdb.repos.projects.update(p.id, { config_overrides: {} } as never);

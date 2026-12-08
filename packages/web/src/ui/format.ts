@@ -110,6 +110,8 @@ export function actorLabel(actor: string): string {
   if (actor.startsWith('run:')) return `run ${actor.slice(4, 14)}`;
   if (actor.startsWith('controller:')) return 'controller';
   if (actor.startsWith('node:')) return 'node';
+  // A pipeline's own events (VM-1239): its ULID says nothing; the summary names the pipeline.
+  if (actor.startsWith('pipeline:')) return 'pipeline';
   return actor;
 }
 

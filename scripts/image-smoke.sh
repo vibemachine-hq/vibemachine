@@ -7,7 +7,7 @@
 # `<version>+<short sha>` of scripts/build-info.mjs, source set). vibemachine: a throwaway memory-capped container
 # (vibem-test-image-smoke-<pid>, default role master+node, no Docker socket, no published port) must answer
 # GET /api/v1/health, /api/v1/version must carry the same commit and identity, and git, the docker CLI + buildx and
-# `vibem` must be in the image (the rest of compose-smoke.sh needs the host's Docker socket and stays there).
+# `vibem` must be in the image, an unknown uid gets a passwd entry ssh accepts (VM-1325) (the rest of compose-smoke.sh needs the host's Docker socket and stays there).
 # vibemachine-run: scripts/run-image-smoke.sh --no-build on the image (tools, Playwright drives Chromium, any uid).
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -94,5 +94,14 @@ check buildx docker buildx version
 check vibem vibem --version
 [[ $(docker exec "$name" vibem --version) == *"${ident%%+*}"* ]] || fail "vibem --version does not name ${ident%%+*}"
 [[ $(docker exec "$name" id -u) != 0 ]] || fail "the master runs as root"
+# A uid the image does not know (compose's VIBEM_UID, task VM-1325): the entrypoint gives it a passwd entry, so
+# OpenSSH's ssh starts ("No user exists for uid …" otherwise); no setuid/setgid binary is left in the image.
+uidcheck=$(docker run --rm --memory 128m --user 4242:4243 -e VIBEM_SETUP_TOOLS=none "$image" \
+  sh -c 'getent passwd "$(id -u)" && ssh -T -G example.com >/dev/null 2>&1 && echo ssh-ok') ||
+  fail "an arbitrary uid gets no passwd entry or ssh refuses it: ${uidcheck}"
+[[ $uidcheck == *ssh-ok* ]] || fail "ssh does not start as uid 4242: ${uidcheck}"
+printf '%-12s %s\n' uid-4242 "${uidcheck%%$'\n'*}"
+suid=$(docker run --rm --memory 128m --entrypoint find "$image" / -xdev -type f -perm /6000 2>/dev/null || true)
+[[ -z $suid ]] || fail "setuid/setgid binaries in the image (its /etc/passwd is writable): ${suid}"
 size=$(docker image inspect --format '{{.Size}}' "$image")
 echo "image smoke passed: ${image} (${got_arch}, $((size / 1024 / 1024)) MiB)"

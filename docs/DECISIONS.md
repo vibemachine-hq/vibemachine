@@ -4199,3 +4199,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `cordoned` (VM-557). `protocol_mismatch` and the update cordons (`image_update`, `auto_update`, `update_plan`) stay
   out of the sweep: a mismatched node reconnects without heartbeats (it would flap every sweep) and the update flows
   read `status: cordoned` while the node restarts.
+- 2026-12-08 (task VM-1325): **master image: an unknown uid gets a passwd entry; no setuid binaries.** Compose runs the
+  master as `VIBEM_UID:VIBEM_GID` (the host user, often not 1000), which the image did not know, and OpenSSH's ssh
+  refuses to start without a passwd entry ("No user exists for uid 1001"): every pipeline ssh step, the docker-over-ssh
+  target and SSH git remotes failed on such installs (the master's tests run as uid 1000). Like the run image
+  (VM-752), `/etc/passwd` and `/etc/group` are writable and the entrypoint appends a `vibem` entry (HOME = a writable
+  HOME, else the data dir, else `/tmp/vibem-home`). The master container keeps Docker's default capabilities, so
+  every setuid/setgid bit (su, passwd, ssh-keysign, …) is removed at build: a forged entry then gains nothing.
+  nss_wrapper was not chosen: an LD_PRELOAD on the whole master process for one binary, and an extra package.

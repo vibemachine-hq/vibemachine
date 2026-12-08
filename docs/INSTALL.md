@@ -133,7 +133,7 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `VIBEM_PORT` | `3100` | Host port of the web UI and API. |
-| `VIBEM_UID`, `VIBEM_GID` | `1000` | User the master (and its runs) run as; owner of the node data directory. |
+| `VIBEM_UID`, `VIBEM_GID` | `1000` | User the master (and its runs) run as; owner of the node data directory. Any uid works: the image adds a passwd entry for it (needed by ssh). |
 | `VIBEM_DOCKER_GID` | `0` | Group id of `/var/run/docker.sock` on the host (`stat -c %g /var/run/docker.sock`). |
 | `VIBEM_NODE_DATA_DIR` | `/var/lib/vibemachine/node` | Host directory of the in-process node (accounts, tools, workspaces, caches). |
 | `VIBEM_RUN_MASTER_URL` | — | URL run containers use to reach the master, e.g. `http://192.0.2.10:3100`. |

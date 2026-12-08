@@ -63,20 +63,27 @@ export function registerAccountRoutes(
     return { account_id: account.id, node_id: node.id, node_name: node.name, ...prompt };
   });
   registerRoute(api, routes.listAccounts, deps, ({ query, principal }) =>
-    pageList(service.list(), query, principal, {
-      filters: filtersOf(routes.listAccounts),
-      sort: (a) => [a.priority, a.name],
-    }),
+    pageList(
+      service.list().map((a) => service.present(a)),
+      query,
+      principal,
+      {
+        filters: filtersOf(routes.listAccounts),
+        sort: (a) => [a.priority, a.name],
+      },
+    ),
   );
-  registerRoute(api, routes.createAccount, deps, ({ body, principal }) => service.create(body, actorOf(principal)));
-  registerRoute(api, routes.getAccount, deps, ({ params }) => service.load(params.id));
+  registerRoute(api, routes.createAccount, deps, ({ body, principal }) =>
+    service.present(service.create(body, actorOf(principal))),
+  );
+  registerRoute(api, routes.getAccount, deps, ({ params }) => service.present(service.load(params.id)));
   registerRoute(api, routes.updateAccount, deps, ({ params, body, principal, request, expectVersion }) => {
     // The global controller edits an account's metadata (task VM-346); its credential and the on/off switch (VM-739)
     // stay the owner's, unless a config layer explicitly allows its role `accounts.edit` (VM-917).
     if (principal?.grant.kind !== 'owner') {
       ownerOnlyFields(body, ['secret', 'credential', 'enabled'], permissionOpens(request, 'accounts.edit'));
     }
-    return service.update(expectVersion(service.load(params.id)), body, actorOf(principal));
+    return service.present(service.update(expectVersion(service.load(params.id)), body, actorOf(principal)));
   });
   registerRoute(api, routes.deleteAccount, deps, ({ params, principal, expectVersion }) => {
     service.delete(expectVersion(service.load(params.id)), actorOf(principal));

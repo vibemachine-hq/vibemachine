@@ -106,7 +106,7 @@ one project.
   admin unless `VIBEM_GITEA_OWNER` names an organisation. Settings › Registry may use the bundled Gitea (kind
   `gitea`); the built-in registry stays the default (VM-292). Runs from a compose master/node (task 232): the service gets the Docker socket
   (`group_add` = the socket's gid `VIBEM_DOCKER_GID`), runs as `VIBEM_UID:VIBEM_GID` (owner of the node data dir, so
-  workspaces and run containers share one uid; default 1000) and keeps the node data dir in a **host directory
+  workspaces and run containers share one uid; default 1000; a uid the image does not know gets a `vibem` passwd entry from the entrypoint — ssh refuses a uid without one — in the image's writable `/etc/passwd`/`/etc/group`, with no setuid/setgid binary left in the image, VM-1325) and keeps the node data dir in a **host directory
   bind-mounted at the identical path** (`VIBEM_NODE_DATA_DIR` → `VIBEM_NODE_DATA`), because the Docker daemon resolves
   run-container bind mounts (workspaces, accounts, tools) on the host. `VIBEM_RUN_MASTER_URL` is the master URL run
   containers can reach (the in-process node's own URL is loopback inside the master container); `VIBEM_RUN_IMAGE`
