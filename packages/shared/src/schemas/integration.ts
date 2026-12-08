@@ -120,6 +120,18 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       help: "Group or subgroup path that holds the projects' repositories; empty = the token's own user.",
       placeholder: 'my-group/sub',
     },
+    {
+      key: 'registry_url',
+      label: 'Container registry URL',
+      help: "Only for a self-managed GitLab's container registry; empty = registry.gitlab.com on gitlab.com.",
+      placeholder: 'https://registry.gitlab.example.com',
+    },
+    {
+      key: 'registry_namespace',
+      label: 'Registry project',
+      help: 'Project (group/project) whose container registry holds the images; it must exist. Empty = <group>/vibemachine-images.',
+      placeholder: 'my-group/images',
+    },
   ],
   bitbucket: [
     { key: 'owner', label: 'Workspace', help: 'Workspace slug that holds the repositories.', required: true },

@@ -517,4 +517,29 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       notifications: { channels: ['webpush', 'ntfy'] },
     });
   });
+
+  it('a GitLab integration as the registry role writes its container registry to registry.* (VM-837)', async () => {
+    const gl = await api('POST', '/integrations', {
+      name: 'gitlab-team',
+      provider: 'gitlab',
+      url: 'https://gitlab.com',
+      kinds: ['git', 'registry'],
+      auth: { method: 'token', secret: 'HOME_TOKEN' },
+      settings: { owner: 'Team' },
+    });
+    expect(gl.statusCode, gl.body).toBe(201);
+    expect((gl.json() as Integration).kinds).toContain('registry');
+    const set = await api('PATCH', '/config', { integrations: { roles: { registry: 'gitlab-team' } } });
+    expect(set.statusCode, set.body).toBe(200);
+    await tick();
+    await tick();
+    const global = db.repos.config.get()!.data as { registry: Record<string, unknown> };
+    expect(global.registry).toMatchObject({
+      kind: 'external',
+      url: 'https://registry.gitlab.com',
+      namespace: 'team/vibemachine-images',
+      username: 'vibemachine',
+      secret: 'HOME_TOKEN',
+    });
+  });
 });

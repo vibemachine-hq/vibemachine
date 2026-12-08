@@ -25,6 +25,7 @@ import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
+import { gitlabRegistryNamespace, gitlabRegistryOrigin } from '../git/gitlab-registry.js';
 import type { GitProviderService } from '../git/providers.js';
 import { roleMatchesLegacy, syncLegacyIntegrations } from './legacy.js';
 
@@ -241,6 +242,19 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
         if (row?.source === 'builtin' && row.provider === 'vibemachine') want = { kind: 'builtin' };
         else if (row?.migrated_table === 'git_providers' && row.provider === 'gitea') {
           want = { kind: 'gitea', provider: row.migrated_key };
+        } else if (row?.provider === 'gitlab' && row.kinds.includes('registry')) {
+          // GitLab's container registry (VM-837): its own address and the group's projects, the git token.
+          const url = gitlabRegistryOrigin(row);
+          if (url) {
+            want = {
+              kind: 'external',
+              url,
+              username: row.auth.username ?? 'vibemachine',
+              secret: row.auth.secret ?? null,
+              namespace: gitlabRegistryNamespace(row),
+              ...(row.auth.extra.pull_secret ? { pull_secret: row.auth.extra.pull_secret } : {}),
+            };
+          }
         } else if (row && row.kinds.includes('registry') && row.url) {
           want = {
             kind: 'external',

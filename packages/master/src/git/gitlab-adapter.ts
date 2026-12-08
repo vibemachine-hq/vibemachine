@@ -19,9 +19,13 @@ import type {
   IntegrationKind,
   IntegrationPreset,
   IntegrationTestOutcome,
+  RegistryFacet,
   RunTokenMinter,
 } from '@vibem/shared';
+import { z } from 'zod';
+import type { RegistryCatalog } from '../registry/catalog.js';
 import { fetchFailure, type FetchLike } from './fetch.js';
+import { gitlabRegistryCatalog, gitlabRegistryFacet } from './gitlab-registry.js';
 import { GitLabProvider } from './gitlab.js';
 import type { GitProvider } from './provider.js';
 
@@ -51,6 +55,18 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
   /** gitlab.com is the default; a URL is only needed for a self-managed GitLab. */
   readonly needsUrl = false;
   readonly presets: readonly IntegrationPreset[] = [GITLAB_PRESET];
+  /** The registry settings (VM-837) beside `owner`; others pass through. */
+  readonly settingsSchema = z
+    .object({
+      owner: z.string().max(255).optional(),
+      registry_url: z
+        .url()
+        .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
+        .optional(),
+      registry_namespace: z.string().max(255).optional(),
+      pull_username: z.string().max(255).optional(),
+    })
+    .passthrough();
   readonly facets = {
     git: (cfg: IntegrationConfig): GitProvider =>
       new GitLabProvider({
@@ -61,7 +77,25 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
         ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
       }),
+    /** Its container registry (VM-837): images in the projects of the owner group, catalog over the REST API. */
+    registry: (cfg: IntegrationConfig): RegistryFacet => gitlabRegistryFacet(cfg, this.registryCatalog(cfg.url)),
   };
+  /** Catalogs per GitLab API base (their repository-id caches live as long as the adapter). */
+  private readonly catalogs = new Map<string, RegistryCatalog>();
+
+  private registryCatalog(url: string | null): RegistryCatalog {
+    const api = gitlabApiBase(url);
+    let c = this.catalogs.get(api);
+    if (!c) {
+      c = gitlabRegistryCatalog({
+        api,
+        ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
+        ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
+      });
+      this.catalogs.set(api, c);
+    }
+    return c;
+  }
 
   /**
    * Per-run tokens (task VM-1206, SPEC §17.44.6 "Exception"): a project access token on the run project's first repo

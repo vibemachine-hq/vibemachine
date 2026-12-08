@@ -6020,8 +6020,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `unsupported`), a rejected login is `unauthorized`, no credential anywhere. Built-in in process; `oci` against
   registry:2, Gitea 1.22/1.24 and Forgejo 9/11 live (`node scripts/it-services.mjs run registry|gitea|forgejo -- pnpm
   vitest run packages/master/test/registry2|gitea|forgejo.contract.test.ts`, `VIBEM_FIXTURES_RECORD=1` re-records)
-  and on recorded fixtures in the gate. Harbor (VM-835), GHCR and Docker Hub (VM-836) below; the GitLab registry follows
-  (VM-837).
+  and on recorded fixtures in the gate. Harbor (VM-835), GHCR and Docker Hub (VM-836) and the GitLab registry (VM-837)
+  below.
 - **Harbor (task VM-835)**: the `harbor` registry adapter. Login = a Harbor user or, recommended, a **robot account**
   (`robot$<project>+<name>`, a system robot `robot$<name>`) with its secret (auth `basic`, or `token` = the same
   pair); setting `project` (the images' namespace; `namespace` is accepted, as an external setting on a host named
@@ -6057,6 +6057,25 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   (`packages/master/test/fake-cloud-registries.ts`) in the gate; live with the owner's test accounts
   (`VIBEM_IT_GHCR_TOKEN/OWNER[/SCOPED_TOKEN]`, `VIBEM_IT_DOCKERHUB_USER/TOKEN[/NAMESPACE/SCOPED_TOKEN]`,
   `pnpm vitest run packages/master/test/cloud-registries.contract.test.ts`): an owner check, never the gate.
+- **GitLab container registry (task VM-837)**: the `gitlab` git adapter's `registry` facet, so one GitLab integration
+  (kinds `git` + `registry`) serves a project as git host and registry with the same access token (`read_registry`
+  pulls, `write_registry` pushes, `api` deletes; GitLab ignores the login name for access tokens: `auth.username` or
+  `vibemachine`). Address: setting `registry_url` (a self-managed GitLab's registry, e.g.
+  `https://gitlab.example.com:5050`), else `registry.gitlab.com` for gitlab.com; a self-managed GitLab without it
+  fails with that message. GitLab keeps images inside projects and the platform names its images flat under the
+  namespace, so the namespace is a **project path**: setting `registry_namespace` (`group/project`; a group or user
+  works too when every image name is a project of it), default `<owner>/vibemachine-images`; the project must exist
+  (GitLab creates none on push). A read-only deploy token for joining machines = `auth.extra.pull_secret` + setting
+  `pull_username`. The registry's `/v2/_catalog` is admin-only, so the catalog uses the REST API: repositories of the
+  project (`/projects/:id/registry/repositories`), else of the group, else of the user's projects; tags of a repository;
+  manifests from the registry; a delete by digest deletes every tag on it (`DELETE …/tags/:tag`, 403 = `unsupported`:
+  `api` + Maintainer); GitLab's own expiration policies are not touched. The registry role naming a GitLab row writes
+  `registry.*` as `external` with that address, namespace and the row's token; an external setting whose URL is a
+  GitLab integration's registry (or `registry.gitlab.com`) goes through the adapter with that GitLab's API. Contract
+  suites against a fake GitLab over the real built-in registry (`packages/master/test/fake-gitlab-registry.ts`:
+  images project, group and user namespaces) in the gate; live with `VIBEM_IT_GITLAB_REGISTRY_TOKEN/PROJECT`
+  [`VIBEM_IT_GITLAB_URL`, `VIBEM_IT_GITLAB_REGISTRY_URL`] (`packages/master/test/gitlab-registry.contract.test.ts`):
+  gitlab.com test account or a GitLab CE with its registry on, never the gate.
 - **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
   (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider

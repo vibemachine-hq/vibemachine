@@ -29,6 +29,7 @@ import { HttpError } from '../errors.js';
 import type { SecretVault } from '../secrets/index.js';
 import type { RegistryTokens } from './builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from './builtin/http.js';
+import { gitlabRegistryOrigin, gitlabUrlOfRegistry } from '../git/gitlab-registry.js';
 import { registryProviderFor } from '../integrations/legacy.js';
 import { CatalogError, httpRegistryCatalog, type RegistryCatalog } from './catalog.js';
 import {
@@ -56,7 +57,7 @@ export interface RegistryNodes {
 }
 
 export interface RegistryServiceDeps {
-  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config'>>;
+  repos: Pick<Repositories, 'projects'> & Partial<Pick<Repositories, 'config' | 'integrations'>>;
   /** The configured git providers (Gitea kind: URL, owner and token). */
   gitProviders: { list(): GitProviderEntry[] };
   vault?: Pick<SecretVault, 'get' | 'reveal'>;
@@ -257,18 +258,22 @@ export class RegistryService {
         auth: { method: 'none', username: null, secret: null, extra: {} },
       };
     } else {
-      provider = where.kind === 'gitea' ? 'gitea' : registryProviderFor(where.origin);
+      // A GitLab container registry (VM-837): the gitlab adapter, with the GitLab its catalog API lives on.
+      const gitlab = where.kind === 'gitea' ? null : this.gitlabFor(where.origin);
+      provider = where.kind === 'gitea' ? 'gitea' : gitlab ? 'gitlab' : registryProviderFor(where.origin);
       if (!this.deps.adapters?.get('adapter', provider)?.facets?.registry) {
         provider = where.kind === 'gitea' ? 'gitea' : 'oci';
       }
       cfg = {
         ...base,
         provider,
-        url: where.origin,
+        url: provider === 'gitlab' ? gitlab! : where.origin,
         settings:
           where.kind === 'gitea'
             ? { owner: where.namespace, registry_namespace: where.namespace }
-            : { namespace: where.namespace },
+            : provider === 'gitlab'
+              ? { registry_url: where.origin, registry_namespace: where.namespace }
+              : { namespace: where.namespace },
         auth: {
           method: secret ? 'basic' : 'none',
           username: where.username,
@@ -290,6 +295,18 @@ export class RegistryService {
       username: secret ? where.username : null,
       password: secret,
     }));
+  }
+
+  /**
+   * The GitLab web URL of a registry origin (VM-837): a GitLab integration whose container registry it is, else
+   * gitlab.com for registry.gitlab.com; null = not a GitLab registry.
+   */
+  private gitlabFor(origin: string): string | null {
+    const want = origin.replace(/\/+$/, '').toLowerCase();
+    const row = this.deps.repos.integrations
+      ?.list()
+      .find((r) => r.provider === 'gitlab' && gitlabRegistryOrigin(r)?.toLowerCase() === want);
+    return row ? (row.url ?? 'https://gitlab.com') : gitlabUrlOfRegistry(want);
   }
 
   private buildFacet(provider: string, cfg: IntegrationConfig): RegistryFacet {
