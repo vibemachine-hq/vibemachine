@@ -6177,6 +6177,16 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   Sync users of the vault (`SecretVault.reveal`) get the cached value or 503 while it is being read; the master reads
   every integration credential that is an external ref at start and every ref used in the last hour again once it is
   half a TTL old (a 15 s pass). Values are registered with the redactor.
+- **External refs in pipelines** (task VM-1218): every secret name of a pipeline (`secrets[].secret`, http header
+  `{secret}`, ssh `key_secret`/`password_secret`, docker `ca_secret`/`cert_secret`/`key_secret`, a webhook trigger's
+  `secret`) may be an external ref. Save checks the integration exists, is of kind `secrets` and allows the project
+  (a global pipeline only an integration limited to no project); the 400's `details.reason` is `unknown_reference`
+  or `wrong_kind` for the first two. A run reads every ref of its pinned version once, before its first step, with
+  the pipeline's project; a failed read fails the run before anything ran, its error naming the ref and the status
+  (`503 unavailable` while Vault is down). Values are registered with the run's redactor like vault secrets. A
+  webhook trigger reads its ref on each delivery (TTL cache); a ref that cannot be read answers 503 unless another
+  trigger verified the request. Credentials of a step's integration that are themselves external refs are read
+  through the integration as before (§17.44.4).
 - Resolved values are registered with the redactor for as long as they live (§12).
 - **Who holds them**: the master (all provider API calls, principle 1). A node receives a credential only for
   an operation the node itself must perform and only over a secure channel, in the session env stripped before the

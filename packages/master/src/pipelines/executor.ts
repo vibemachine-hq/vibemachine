@@ -25,6 +25,7 @@ import {
   PIPELINE_OUTPUT_MAX_KEYS,
   PIPELINE_RUN_TERMINAL,
   PIPELINE_STEP_LOG_MAX_BYTES,
+  parseExternalSecretRef,
   pipelineTargetKind,
   type JsonObject,
   type Pipeline,
@@ -73,6 +74,11 @@ export interface PipelineRunServiceDeps {
   secrets?: {
     get(name: string): { name: string; project_ids: readonly string[] } | undefined;
     reveal(name: string): string;
+    /**
+     * External secret refs (VM-1218, `<integration>:<mount>/<path>#<key>`): read from the secrets integration, waiting
+     * for its backend (`projectId` null = a global pipeline: the integration must serve every project).
+     */
+    resolve?(name: string, opts: { projectId?: string | null }): Promise<string>;
   };
   /** The master's redactor (known secrets and patterns). */
   redact?: (text: string) => string;
@@ -236,6 +242,27 @@ interface Execution {
   signal: AbortSignal;
   /** Step outputs as written (the run record keeps them redacted); copied ones come from the record. */
   outputs: Record<string, Record<string, string>>;
+  /** Values of the external secret refs the run uses, read before it started (VM-1218). */
+  external: Map<string, string>;
+}
+
+/** Every secret ref a definition names: its secrets, ssh/docker credentials and header values (VM-1218). */
+export function secretRefsOf(def: Pick<PipelineDefinition, 'secrets' | 'steps' | 'rollback_steps'>): string[] {
+  const refs = new Set<string>(def.secrets.map((s) => s.secret));
+  for (const step of [...def.steps, ...def.rollback_steps]) {
+    const t = step.target;
+    for (const name of [
+      t.ssh?.key_secret,
+      t.ssh?.password_secret,
+      t.docker?.ca_secret,
+      t.docker?.cert_secret,
+      t.docker?.key_secret,
+    ]) {
+      if (name) refs.add(name);
+    }
+    for (const v of Object.values(t.http?.headers ?? {})) if (typeof v !== 'string') refs.add(v.secret);
+  }
+  return [...refs];
 }
 
 export class PipelineRunService {
@@ -747,7 +774,7 @@ export class PipelineRunService {
     let status: PipelineRunStatus;
     let error: string | null;
     try {
-      ex = this.prepare(run, ctx.signal);
+      ex = await this.prepare(run, ctx.signal);
       const outcome = await this.runSteps(ex, ctx);
       status = outcome.status;
       error = outcome.error;
@@ -806,11 +833,12 @@ export class PipelineRunService {
   }
 
   /** Definition, secrets and the base env of a run. */
-  private prepare(run: PipelineRun, signal: AbortSignal): Execution {
+  private async prepare(run: PipelineRun, signal: AbortSignal): Promise<Execution> {
     const redactor = new RunRedactor(this.deps.redact);
     const def = this.definition(run.pipeline_id, run.pipeline_version);
+    const external = await this.readExternal(def, redactor);
     const secrets: Record<string, string> = {};
-    for (const ref of def.secrets) secrets[ref.env] = this.reveal(def, ref.secret, redactor);
+    for (const ref of def.secrets) secrets[ref.env] = this.reveal(def, ref.secret, redactor, external);
     const t = run.trigger;
     const env: Record<string, string> = {
       ...def.vars,
@@ -826,11 +854,49 @@ export class PipelineRunService {
     const outputs = Object.fromEntries(
       run.steps.filter((s) => Object.keys(s.outputs).length).map((s) => [s.name, { ...s.outputs }]),
     );
-    return { run, def, steps: run.steps.map((s) => ({ ...s })), env, redactor, signal, outputs };
+    return { run, def, steps: run.steps.map((s) => ({ ...s })), env, redactor, signal, outputs, external };
   }
 
-  /** A secret the pipeline may use (its project's or a global one), registered for redaction. */
-  private reveal(def: PipelineDefinition, name: string, redactor: RunRedactor): string {
+  /**
+   * The external secret refs the run uses, read now (VM-1218): a backend that is down or refuses fails the run before
+   * any step with its reason (never a stale value from before the run). Registered for redaction.
+   */
+  private async readExternal(def: PipelineDefinition, redactor: RunRedactor): Promise<Map<string, string>> {
+    const values = new Map<string, string>();
+    const refs = secretRefsOf(def).filter((r) => parseExternalSecretRef(r));
+    if (!refs.length) return values;
+    const resolve = this.deps.secrets?.resolve?.bind(this.deps.secrets);
+    if (!resolve) throw new Error(`secret ${refs[0]}: no secrets integrations on this master`);
+    for (const ref of refs) {
+      try {
+        const value = await resolve(ref, { projectId: def.project_id });
+        redactor.add(value);
+        values.set(ref, value);
+      } catch (err) {
+        const status = err instanceof HttpError ? ` (${err.statusCode} ${err.code})` : '';
+        const why = err instanceof Error ? err.message : String(err);
+        throw new Error(`${why.startsWith('secret ') ? why : `secret ${ref}: ${why}`}${status}`, { cause: err });
+      }
+    }
+    return values;
+  }
+
+  /**
+   * A secret the pipeline may use (its project's or a global one), registered for redaction; an external ref comes
+   * from what the run read before it started (VM-1218).
+   */
+  private reveal(
+    def: PipelineDefinition,
+    name: string,
+    redactor: RunRedactor,
+    external: ReadonlyMap<string, string>,
+  ): string {
+    if (parseExternalSecretRef(name)) {
+      const value = external.get(name);
+      if (value === undefined)
+        throw new Error(`secret ${name}: an external ref this run did not read before it started`);
+      return value;
+    }
     const vault = this.deps.secrets;
     if (!vault) throw new Error(`secret ${name}: no vault on this master`);
     const meta = vault.get(name);
@@ -935,7 +1001,7 @@ export class PipelineRunService {
               attempt,
               env,
               outputs,
-              secret: (name) => this.reveal(ex.def, name, ex.redactor),
+              secret: (name) => this.reveal(ex.def, name, ex.redactor, ex.external),
               signal: ac.signal,
               log: (chunk) => log.write(chunk),
             }),

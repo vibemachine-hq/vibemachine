@@ -82,11 +82,12 @@ export class ExternalSecrets {
 
   /**
    * The integration a ref names, checked for use (404 unknown, 400 not a secrets integration, 503 disabled, 403 not
-   * allowed for the project). `opts.projectId` undefined = a master-side use without a project.
+   * allowed for the project). `opts.projectId` undefined = a master-side use without a project; null = a use for every
+   * project (a global pipeline, VM-1218): the integration must not be limited to projects.
    */
   check(
     ref: string,
-    opts: { projectId?: string } = {},
+    opts: { projectId?: string | null } = {},
   ): { parts: ExternalSecretRefParts; row: ExternalSecretIntegration } {
     const parts = parseExternalSecretRef(ref);
     if (!parts) throw HttpError.badRequest(`not an external secret ref: expected <integration>:<mount>/<path>#<key>`);
@@ -109,8 +110,15 @@ export class ExternalSecrets {
         integration: row.name,
       });
     }
+    if (opts.projectId === null && row.allowed_projects.length > 0) {
+      throw new HttpError(
+        403,
+        'forbidden',
+        `secret ${ref}: integration ${row.name} is limited to projects, so global pipelines cannot use it`,
+      );
+    }
     if (
-      opts.projectId !== undefined &&
+      typeof opts.projectId === 'string' &&
       row.allowed_projects.length > 0 &&
       !row.allowed_projects.includes(opts.projectId)
     ) {
@@ -120,7 +128,7 @@ export class ExternalSecrets {
   }
 
   /** The value of `ref`: cached when younger than the TTL, else read from the backend now. */
-  async resolve(ref: string, opts: { projectId?: string } = {}): Promise<string> {
+  async resolve(ref: string, opts: { projectId?: string | null } = {}): Promise<string> {
     const { parts, row } = this.check(ref, opts);
     const entry = this.entries.get(ref);
     const now = this.now();
@@ -133,7 +141,7 @@ export class ExternalSecrets {
    * Sync form for callers that cannot wait: a fresh cached value, else a read starts in the background and this
    * throws 503 — the last read's error when it failed, else "not loaded yet, retry".
    */
-  peek(ref: string, opts: { projectId?: string } = {}): string {
+  peek(ref: string, opts: { projectId?: string | null } = {}): string {
     const { parts, row } = this.check(ref, opts);
     const now = this.now();
     let entry = this.entries.get(ref);

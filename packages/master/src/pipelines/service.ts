@@ -15,6 +15,7 @@ import {
   PipelineCreate as PipelineCreateSchema,
   parseCron,
   pipelineTargetKind,
+  parseExternalSecretRef,
   type JsonObject,
   type Pipeline,
   type PipelineCheck,
@@ -328,17 +329,43 @@ export class PipelineService {
 
   /** Every problem of a definition, or nothing; throws one 400 with all of them. */
   validate(p: PipelineInput): void {
-    const problems = this.problems(p);
-    if (problems.length) throw HttpError.badRequest(problems.join('; '), { problems });
+    const reasons: string[] = [];
+    const problems = this.problems(p, reasons);
+    if (problems.length) {
+      throw HttpError.badRequest(problems.join('; '), { problems, ...(reasons[0] ? { reason: reasons[0] } : {}) });
+    }
   }
 
-  problems(p: PipelineInput): string[] {
+  /** `reasons` collects the machine reasons of external secret ref problems (VM-1218). */
+  problems(p: PipelineInput, reasons: string[] = []): string[] {
     const out: string[] = [];
     const { repos } = this.deps;
     const projectRepos = p.project_id ? repos.repos.list(p.project_id).map((r) => r.name) : [];
 
     // Secrets: exist, and usable here (a project's own or a global one; a global pipeline only global ones).
     const checkSecret = (name: string, where: string) => {
+      // An external ref (VM-1218): its integration exists, is a secrets integration and may serve this pipeline; the
+      // value is read when a run starts.
+      const ext = parseExternalSecretRef(name);
+      if (ext) {
+        const row = repos.integrations.byName(ext.integration);
+        if (!row) {
+          out.push(`${where}: ${name}: no integration named ${ext.integration}`);
+          reasons.push('unknown_reference');
+        } else if (!row.kinds.includes('secrets')) {
+          out.push(`${where}: ${name}: ${row.name} is not a secrets integration`);
+          reasons.push('wrong_kind');
+        } else if (
+          row.allowed_projects.length > 0 &&
+          (p.project_id === null || !row.allowed_projects.includes(p.project_id))
+        ) {
+          out.push(
+            `${where}: ${name}: integration ${row.name} is not allowed for ` +
+              (p.project_id ? 'this project' : 'global pipelines (it is limited to projects)'),
+          );
+        }
+        return;
+      }
       if (!this.deps.secrets) return;
       const s = this.deps.secrets.get(name);
       if (!s) out.push(`${where}: secret ${name} not found (vibem secret set ${name})`);

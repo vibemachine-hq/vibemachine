@@ -4103,3 +4103,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   TLS client key in `auth.secret` and the TLS CA and client certificate in `auth.extra.ca`/`cert`. Host key pins of
   an ssh:// engine are written into the pipeline's steps that use the integration, like an inline url, not into the
   integration: a pipeline run never changes an integration, and the pin stays owner-visible in the pipeline history.
+- **2026-12-08 — External refs in a pipeline are read once when the run starts (agent decision, task VM-1218).** A run
+  resolves every external ref of its pinned version before the first step instead of at each use: steps keep their
+  synchronous secret lookup, a Vault outage fails the run before anything was deployed (never halfway), and one run
+  sees one value even if the secret rotates while it runs. A global pipeline may name only integrations that are not
+  limited to projects, the same rule as its vault secrets.

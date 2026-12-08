@@ -14,6 +14,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import {
+  parseExternalSecretRef,
   type ActivityEvent,
   type JsonObject,
   type Pipeline,
@@ -41,7 +42,12 @@ export interface PipelineTriggerDeps {
   repos: Pick<Repositories, 'pipelines' | 'pipelineRuns' | 'inbox'>;
   runs: PipelineRunService;
   /** Webhook keys by vault name. */
-  secrets?: { reveal(name: string): string; get(name: string): { project_ids: readonly string[] } | undefined };
+  secrets?: {
+    reveal(name: string): string;
+    get(name: string): { project_ids: readonly string[] } | undefined;
+    /** External secret refs (VM-1218): read from their secrets integration (`projectId` null = global). */
+    resolve?(name: string, opts: { projectId?: string | null }): Promise<string>;
+  };
   events?: EventBus;
   now?: () => number;
   /** The owner's timezone (`schedule.timezone`) for cron triggers. */
@@ -232,11 +238,11 @@ export class PipelineTriggers {
    * `POST /pipelines/:id/hooks`: the raw body signed with the webhook trigger's secret. 404 for an unknown pipeline
    * or one without a webhook trigger, 401 for a bad signature (nothing starts), 400 for a body over 64 KiB or not JSON.
    */
-  webhook(
+  async webhook(
     pipelineId: string,
     raw: string,
     headers: { signature?: string; delivery?: string },
-  ): { status: number; body: JsonObject } {
+  ): Promise<{ status: number; body: JsonObject }> {
     const p = this.deps.repos.pipelines.get(pipelineId);
     const hooks = (p?.triggers ?? []).filter(
       (t): t is Extract<PipelineTrigger, { type: 'webhook' }> => t.type === 'webhook',
@@ -245,10 +251,23 @@ export class PipelineTriggers {
     if (Buffer.byteLength(raw) > PIPELINE_HOOK_MAX_BYTES) {
       throw HttpError.badRequest(`the body is larger than ${PIPELINE_HOOK_MAX_BYTES} bytes`);
     }
-    const signed = hooks.some((t) => {
-      const key = this.key(p, t.secret);
-      return key !== null && verifyWebhookSignature(raw, key, headers.signature);
-    });
+    let signed = false;
+    let unread: HttpError | undefined;
+    for (const t of hooks) {
+      let key: string | null;
+      try {
+        key = await this.key(p, t.secret);
+      } catch (err) {
+        // An external ref whose backend did not answer (VM-1218): 503 with why, unless another trigger signs it.
+        unread ??= err instanceof HttpError ? err : new HttpError(503, 'unavailable', String(err));
+        continue;
+      }
+      if (key !== null && verifyWebhookSignature(raw, key, headers.signature)) {
+        signed = true;
+        break;
+      }
+    }
+    if (!signed && unread) throw unread;
     if (!signed) throw new HttpError(401, 'unauthorized', 'bad or missing X-VibeMachine-Signature');
     let data: JsonObject = {};
     if (raw.trim()) {
@@ -275,8 +294,21 @@ export class PipelineTriggers {
       : { status: 200, body: { outcome: res.outcome } };
   }
 
-  /** The webhook key: a vault secret the pipeline may use, else null. */
-  private key(p: Pipeline, name: string): string | null {
+  /**
+   * The webhook key: a vault secret the pipeline may use, else null. An external ref (VM-1218) is read from its secrets
+   * integration; a backend that is down throws (503), a ref the pipeline may not use is null.
+   */
+  private async key(p: Pipeline, name: string): Promise<string | null> {
+    if (parseExternalSecretRef(name)) {
+      const resolve = this.deps.secrets?.resolve?.bind(this.deps.secrets);
+      if (!resolve) return null;
+      try {
+        return await resolve(name, { projectId: p.project_id });
+      } catch (err) {
+        if (err instanceof HttpError && err.statusCode === 503) throw err;
+        return null;
+      }
+    }
     const vault = this.deps.secrets;
     const meta = vault?.get(name);
     if (!vault || !meta) return null;

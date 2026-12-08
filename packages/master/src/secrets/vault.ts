@@ -75,9 +75,12 @@ export class SecretVault {
    * Plain value of a vault secret or an external ref, waiting for the backend when the cached value is stale (VM-852).
    * Same errors as {@link reveal}; an external ref adds 503 when its backend is down.
    */
-  async resolve(name: string, opts: { projectId?: string } = {}): Promise<string> {
+  async resolve(name: string, opts: { projectId?: string | null } = {}): Promise<string> {
     if (parseExternalSecretRef(name)) return this.externalOf(name).resolve(name, opts);
-    return this.reveal(name, opts);
+    return this.reveal(
+      name,
+      opts.projectId === null ? {} : { ...(opts.projectId ? { projectId: opts.projectId } : {}) },
+    );
   }
 
   private externalOf(name: string): Pick<ExternalSecrets, 'peek' | 'resolve'> {

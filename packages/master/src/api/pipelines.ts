@@ -89,7 +89,7 @@ export function registerPipelineHooks(api: FastifyInstance, triggers: PipelineTr
         const raw = typeof request.body === 'string' ? request.body : '';
         const signature = header('x-vibemachine-signature');
         const delivery = header('x-vibemachine-delivery');
-        const res = triggers.webhook(request.params.id, raw, {
+        const res = await triggers.webhook(request.params.id, raw, {
           ...(signature !== undefined ? { signature } : {}),
           ...(delivery !== undefined ? { delivery } : {}),
         });
