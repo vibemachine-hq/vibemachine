@@ -203,6 +203,28 @@ describe('config as code', () => {
     expect(after).toMatchObject({ status: 'ok', item_id: null });
   });
 
+  // The bug hunt's repro (VM-1290): the owner's edit lands while the sync reads the file from git.
+  it('an owner edit made while the sync reads the file is a conflict, never overwritten by the file', async () => {
+    await enable();
+    push((doc) => {
+      (doc.config as any).prompt_builder.dev.max_tasks = 2;
+    });
+    const readFile = git.readFile.bind(git);
+    let once = true;
+    git.readFile = async (input) => {
+      if (once) {
+        once = false;
+        const res = await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { max_tasks: 7 } } });
+        expect(res.status).toBe(200);
+      }
+      return readFile(input);
+    };
+    const res = await sync();
+    expect((await config()).prompt_builder.dev.max_tasks).toBe(7);
+    expect(res.body).toMatchObject({ status: 'conflict', action: 'waiting' });
+    expect(openItems()).toHaveLength(1);
+  });
+
   it('keeps VibeMachine’s version when the owner says so (the file is overwritten)', async () => {
     await enable();
     push((doc) => {

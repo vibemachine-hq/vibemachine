@@ -350,13 +350,18 @@ export class ConfigSync {
   }
 
   private async syncNow(projectId: string): Promise<Action> {
-    const project = this.repos.projects.get(projectId);
-    if (!project || project.internal || project.status === 'deleted') return 'none';
-    const settings = this.settings(project);
-    if (!settings.enabled) return 'none';
+    const before = this.repos.projects.get(projectId);
+    if (!before || before.internal || before.status === 'deleted') return 'none';
+    if (!this.settings(before).enabled) return 'none';
     try {
-      const target = await this.target(project);
+      const target = await this.target(before);
       const file = await target.git.readFile!({ repo: target.repo, path: CONFIG_SYNC_PATH, branch: target.branch });
+      // The project as it is now, not before the git read (VM-1290): an edit made meanwhile is a VibeMachine change
+      // (a conflict when the file changed too), never overwritten by the file.
+      const project = this.repos.projects.get(projectId);
+      if (!project || project.internal || project.status === 'deleted') return 'none';
+      const settings = this.settings(project);
+      if (!settings.enabled) return 'none';
       const dbDoc = this.dbDocument(project, settings.milestones);
       const dbCanon = canonical(dbDoc);
       const state = this.row(project.id);
@@ -433,8 +438,8 @@ export class ConfigSync {
       return 'applied';
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      this.save(project.id, { status: 'error', error: message.slice(0, 1000) });
-      if (!(err instanceof SyncError)) this.deps.log?.(`config sync of ${project.name} failed: ${message}`);
+      this.save(before.id, { status: 'error', error: message.slice(0, 1000) });
+      if (!(err instanceof SyncError)) this.deps.log?.(`config sync of ${before.name} failed: ${message}`);
       return 'none';
     }
   }
