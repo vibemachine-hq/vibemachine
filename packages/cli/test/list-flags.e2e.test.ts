@@ -240,4 +240,38 @@ describe('artifact add -p (task VM-854)', () => {
     const ls = await vibem(['artifact', 'ls', '--task', key]);
     expect(ls.out.join('\n') + ls.err.join('\n')).toContain('shot.png');
   });
+
+  it('from the global controller: its run is in the internal project, --task of another project with -p attaches the file (VM-894)', async () => {
+    const other = await project('Global Target');
+    const key = (await tasks(other, ['ready'])).get('ready')!;
+    const internal = m.db.repos.projects.create({
+      slug: 'vibem-internal-894',
+      name: 'Internal',
+      internal: true,
+    } as never);
+    const run = m.db.repos.runs.create({
+      project_id: internal.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    const gc = m.tokens.create({ scope: 'controller:global', name: 'global controller' }).secret;
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const put = (io: FakeIO) => io.bytes.set('gc.png', png);
+    const env = { VIBEM_RUN_ID: run.id, VIBEM_TOKEN: gc };
+    // Without -p: refused with the working alternative.
+    const bare = await vibem(['artifact', 'add', 'gc.png', '--task', key], env, put);
+    expect(bare.code).not.toBe(0);
+    expect(bare.err.join('\n')).toContain(
+      `hint: the task is in another project: vibem task attach ${key} gc.png -p ${other.slug}`,
+    );
+    // With -p: attached to the task.
+    const res = await vibem(['artifact', 'add', 'gc.png', '--task', key, '-p', other.slug], env, put);
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out[0]).toMatch(/attached to the task instead/);
+    const shown = await vibem(['artifact', 'ls', '--task', key], { VIBEM_TOKEN: gc });
+    expect(shown.out.join('\n') + shown.err.join('\n')).toContain('gc.png');
+  });
 });
