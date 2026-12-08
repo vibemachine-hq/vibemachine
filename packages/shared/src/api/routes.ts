@@ -2749,7 +2749,8 @@ const coreRoutes = defineRoutes({
     path: '/runs/:id/chat-requests',
     summary:
       "List a session's chat requests, oldest first (run tokens: their own run); a controller session's list also " +
-      "has the waiting follow-ups of its project's earlier controller sessions (they fire into it)",
+      "has the waiting follow-ups of its project's other controller sessions (they fire into it) and the pending " +
+      'requests of its ended ones (VM-1265: their answers go into the current session)',
     tags: ['runs'],
     scopes: [O, C, R],
     params: IdParams,

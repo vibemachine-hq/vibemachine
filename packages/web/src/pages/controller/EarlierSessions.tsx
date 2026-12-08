@@ -5,13 +5,17 @@
  * says why it ended and links its summary (memory `run_summary` tagged `run:<id>`). Task VM-77: a Fresh context in
  * this view (`reveal`) shows the session it ended right away, so the conversation goes on in the same view; markers of
  * compactions inside one session are transcript blocks.
+ * Task VM-1265: requests an ended session left pending (questions, plans, diffs, …) still wait for the owner — their
+ * answer goes into the current session — so they are listed above the current session, and the collapsed row counts
+ * them, instead of hiding in a transcript behind "Show earlier session".
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Memory, Project, Run } from '@vibem/shared';
-import { History } from 'lucide-react';
+import type { ChatRequest, Memory, Project, Run } from '@vibem/shared';
+import { History, MessageSquareMore } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
+import { ChatRequestCard, useChatRequests } from '../../transcript/ChatRequestCard.js';
 
 /** Run statuses after which a controller session is over (master `ENDED_RUN_STATUSES`). */
 const ENDED: ReadonlySet<string> = new Set(['succeeded', 'failed', 'stopped', 'lost', 'yielded', 'limited']);
@@ -42,6 +46,30 @@ export function earlierSessions(runs: readonly Run[], currentId: string | null):
   return runs
     .filter((r) => r.id !== currentId && r.mode === 'controller' && over(r) && r.started_at !== null)
     .sort((a, b) => (b.started_at ?? '').localeCompare(a.started_at ?? ''));
+}
+
+/**
+ * Requests of ended sessions that still wait for the owner (VM-1265), oldest first: pending, from a session other than
+ * the current one and not shown expanded. With a current session its follow-ups are in its strip already.
+ */
+export function waitingEarlier(
+  requests: readonly ChatRequest[],
+  currentId: string | null,
+  shownIds: ReadonlySet<string> = new Set(),
+): ChatRequest[] {
+  return requests.filter(
+    (r) =>
+      r.state === 'pending' &&
+      r.run_id !== currentId &&
+      !shownIds.has(r.run_id) &&
+      !(currentId !== null && r.kind === 'follow_up'),
+  );
+}
+
+/** The collapsed row's label: how many sessions are hidden and how many requests in them still wait. */
+export function earlierLabel(more: number, waiting: number): string {
+  const requests = waiting === 1 ? '1 request waiting' : `${waiting} requests waiting`;
+  return waiting > 0 ? `Show earlier session (${more} more · ${requests})` : `Show earlier session (${more} more)`;
 }
 
 /**
@@ -83,6 +111,9 @@ export function EarlierSessions({
     if (shown > 0) requestAnimationFrame(() => revealed.current?.scrollIntoView({ block: 'start' }));
   }, [shown]);
   const earlier = useEarlierSessions(projectId, currentId);
+  // A controller session's list holds the pending requests of the ended ones (VM-1265); without a current session the
+  // newest ended one's list does.
+  const requests = useChatRequests(currentId ?? earlier[0]?.id ?? null);
   const justRefreshed = reveal !== null && earlier[0]?.id === reveal;
   useEffect(() => {
     if (justRefreshed) setShown((n) => Math.max(n, 1));
@@ -91,6 +122,8 @@ export function EarlierSessions({
   // Oldest of the shown ones first, so the page reads top to bottom in time.
   const visible = earlier.slice(0, shown).reverse();
   const more = earlier.length - shown;
+  // Requests of a session shown above sit in its transcript; the others wait here.
+  const waiting = waitingEarlier(requests.data ?? [], currentId, new Set(visible.map((r) => r.id)));
   return (
     <div className="flex flex-col">
       {more > 0 ? (
@@ -101,7 +134,7 @@ export function EarlierSessions({
             className="inline-flex items-center gap-1.5 rounded-full border border-bd bg-s2 px-3 py-1 text-[12px] text-tx2 hover:bg-s3 hover:text-tx"
           >
             <History size={13} aria-hidden="true" />
-            {`Show earlier session (${more} more)`}
+            {earlierLabel(more, waiting.length)}
           </button>
         </div>
       ) : null}
@@ -111,7 +144,35 @@ export function EarlierSessions({
           <SessionDivider run={r} projectId={projectId} />
         </section>
       ))}
+      <WaitingRequests requests={waiting} />
     </div>
+  );
+}
+
+function WaitingRequests({ requests }: { requests: readonly ChatRequest[] }) {
+  if (requests.length === 0) return null;
+  const n = requests.length;
+  return (
+    <section
+      data-testid="earlier-requests"
+      aria-label="Requests from earlier sessions"
+      className="mx-3 mt-3 min-w-0 rounded-md border border-bd bg-s1 px-2 py-2"
+    >
+      <p className="flex items-start gap-1.5 px-1 text-[12px] text-tx2">
+        <MessageSquareMore size={13} className="mt-0.5 shrink-0 text-ac" aria-hidden="true" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="font-semibold text-tx">
+            {n === 1 ? '1 request from an earlier session waits' : `${n} requests from earlier sessions wait`}
+          </span>
+          {' — that session ended; your answer goes to the current session (a new one starts if none runs).'}
+        </span>
+      </p>
+      <div className="mt-1 flex flex-col">
+        {requests.map((r) => (
+          <ChatRequestCard key={r.id} request={r} />
+        ))}
+      </div>
+    </section>
   );
 }
 

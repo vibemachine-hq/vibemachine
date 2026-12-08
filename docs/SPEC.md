@@ -2523,7 +2523,13 @@ event's `data.placement`.
   view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
   older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
   title and one line per question, form field or plan item (labelled from the request where the view has it, else by
-  id); the text the agent got, JSON included, opens from the row. A refreshed controller's request is answered into the project's current controller session; a chat that ended cancels
+  id); the text the agent got, JSON included, opens from the row. A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
+  stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
+  project's other controller sessions, and the controller page shows them in a box above the current session ("N
+  requests from earlier sessions wait"; without a current session above the composer) and counts them on the collapsed
+  "Show earlier session (n more · N requests waiting)" row instead of hiding them in that session's transcript
+  (VM-1265). The message an answer or dismissal of such a request becomes repeats the request's spec after the answer,
+  because the session receiving it never saw it. A chat that ended cancels
   its requests (`the chat ended`); unanswered requests expire after 7 days (`expires_in_s`, at most 30). The owner's
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
