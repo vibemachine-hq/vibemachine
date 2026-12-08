@@ -267,7 +267,10 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       ? null
       : repo.credential
         ? reveal(repo.credential)
-        : ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null);
+        : // The provider's credential only for a repo it hosts for the project (VM-1364); others are fetched anonymously.
+          repo.provider_access
+          ? ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null)
+          : null;
     const target: Creds = mirror.credential ? reveal(mirror.credential) : null;
 
     await mkdir(opts.cacheDir, { recursive: true });

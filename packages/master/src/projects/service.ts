@@ -233,6 +233,11 @@ export class ProjectService {
       // Provider refs become the provider's clone URL before anything is saved (task VM-48).
       if (r.remote) r.remote = await resolveProviderRef(r.remote, provider);
     }
+    // Owner-given remotes get provider access only where the provider hosts them (task 414, VM-1364).
+    const hosted = new Set<string>();
+    for (const r of planned) {
+      if (trusted && r.remote && (await providerHosts(provider.git, r.remote))) hosted.add(r.name);
+    }
     if (input.key_prefix && projects.list().some((p) => p.key_prefix === input.key_prefix)) {
       throw HttpError.conflict(`key prefix ${input.key_prefix} is already used by another project`);
     }
@@ -251,8 +256,8 @@ export class ProjectService {
       });
       for (const r of planned) {
         const { provision: _provision, ...rest } = r;
-        // Owner-given remotes keep provider access; provisioned repos get it below (task 414).
-        repos.create({ ...stripUndefined(rest), project_id: p.id, provider_access: trusted && Boolean(rest.remote) });
+        // Hosted owner-given remotes keep provider access; provisioned repos get it below (task 414).
+        repos.create({ ...stripUndefined(rest), project_id: p.id, provider_access: hosted.has(r.name) });
       }
       return p;
     });
@@ -669,4 +674,22 @@ export function providerHttpError(err: unknown): unknown {
     return HttpError.conflict(`a repo with this name already exists in the git provider: ${err.message}`);
   }
   return new HttpError(503, 'unavailable', `git provider: ${err.message}`, { provider_error: err.code });
+}
+
+/**
+ * Does the project's provider host `remote` (VM-1364)? Asked through its API like the provider move (VM-1355): the
+ * repo's clone or SSH URL must name the same host and path. A provider without repos hosts nothing; one that cannot
+ * answer refuses the change (503) rather than guessing either way.
+ */
+export async function providerHosts(
+  git: Pick<GitProvider, 'capabilities' | 'getRepo'>,
+  remote: string,
+): Promise<boolean> {
+  if (!git.capabilities.repos) return false;
+  try {
+    const name = isSshRemote(remote) ? await providerRepoNameSsh(git, remote) : await providerRepoName(git, remote);
+    return name !== null;
+  } catch (err) {
+    throw providerHttpError(err);
+  }
 }

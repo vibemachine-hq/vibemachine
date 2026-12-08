@@ -211,6 +211,81 @@ describe('update and remove', () => {
   });
 });
 
+describe('provider access (task 414, VM-1364)', () => {
+  const access = async (name: string) =>
+    (await call<Repo>('GET', `/projects/sync-music/repos/${name}`)).body.provider_access;
+
+  it("only remotes the project's provider hosts carry its access, whoever binds them", async () => {
+    // The owner adds a remote on another host: no provider credential goes there.
+    expect(
+      (await call('POST', '/projects/sync-music/repos', { name: 'ext', remote: 'https://github.com/x/y.git' })).status,
+    ).toBe(201);
+    expect(await access('ext')).toBe(false);
+    // Changing a provider repo's remote to another host drops its access; pointing it back (any spelling the provider
+    // knows: clone URL, SSH URL) restores it.
+    expect(await access('code')).toBe(true);
+    expect(
+      (
+        await call('PATCH', '/projects/sync-music/repos/code', {
+          remote: 'https://github.com/vibem/sync-music-code.git',
+        })
+      ).status,
+    ).toBe(200);
+    expect(await access('code')).toBe(false);
+    expect(
+      (
+        await call('PATCH', '/projects/sync-music/repos/code', {
+          remote: 'ssh://git@git.fake:2222/vibem/sync-music-code.git',
+        })
+      ).status,
+    ).toBe(200);
+    expect(await access('code')).toBe(true);
+    expect(
+      (await call('PATCH', '/projects/sync-music/repos/code', { remote: 'https://github.com/x/z.git' })).status,
+    ).toBe(200);
+    expect(
+      (await call('PATCH', '/projects/sync-music/repos/code', { remote: 'http://git.fake/vibem/sync-music-code.git' }))
+        .status,
+    ).toBe(200);
+    expect(await access('code')).toBe(true);
+    // A provider repo of the same name on another host is not it.
+    expect(
+      (
+        await call('PATCH', '/projects/sync-music/repos/ext', {
+          remote: 'https://elsewhere.example.com/vibem/sync-music-code.git',
+        })
+      ).status,
+    ).toBe(200);
+    expect(await access('ext')).toBe(false);
+    // A provider that cannot answer refuses the change instead of guessing; nothing is saved.
+    git.failWith = new GitProviderError('unavailable', 'down');
+    expect(
+      (
+        await call('PATCH', '/projects/sync-music/repos/ext', {
+          remote: 'http://git.fake/vibem/sync-music-internal.git',
+        })
+      ).status,
+    ).toBe(503);
+    git.failWith = undefined;
+    expect((await call<Repo>('GET', '/projects/sync-music/repos/ext')).body.remote).toBe(
+      'https://elsewhere.example.com/vibem/sync-music-code.git',
+    );
+  });
+
+  it('a new project keeps provider access only for owner-given remotes its provider hosts', async () => {
+    const res = await call<Project>('POST', '/projects', {
+      name: 'Bound',
+      repos: [
+        { name: 'workspace', role: 'workspace', remote: 'http://git.fake/vibem/sync-music-internal.git' },
+        { name: 'ext', role: 'reference', remote: 'https://github.com/x/y.git' },
+      ],
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const rows = (await call<{ items: Repo[] }>('GET', '/projects/bound/repos')).body.items;
+    expect(Object.fromEntries(rows.map((r) => [r.name, r.provider_access]))).toEqual({ workspace: true, ext: false });
+  });
+});
+
 describe('scopes', () => {
   it('a project controller manages its own repos only', async () => {
     expect((await call('GET', '/projects/sync-music/repos', undefined, ctl)).status).toBe(200);

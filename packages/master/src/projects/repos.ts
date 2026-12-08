@@ -27,6 +27,7 @@ import { createProjectRemote, protectRepoBranches, RESERVED_REPO_SUFFIX, type Gi
 import {
   checkMirrorCredentials,
   checkRepoCredential,
+  providerHosts,
   providerHttpError,
   refuseProviderRemote,
   REPO_NAME_PATTERN,
@@ -154,12 +155,14 @@ export class RepoService {
       : null;
     if (info?.head && input.default_branch === undefined) input = { ...input, default_branch: info.head };
     const provision = !input.remote && git.capabilities.repos;
+    const bound =
+      Boolean(input.remote) && trustedRepoActor(actor, trusted) && (await providerHosts(git, input.remote!));
     // Row first (name/path reserved), then the provider; a provider failure removes the row again. Provider access
     // (run tokens, provider merges) only for repos the provider provisions or the owner points at (task 414).
     const repo = this.repos.create({
       ...stripUndefined({ ...input, role, path }),
       project_id: project.id,
-      provider_access: provision || (Boolean(input.remote) && trustedRepoActor(actor, trusted)),
+      provider_access: provision || bound,
     });
     let remote = input.remote ?? '';
     if (provision) {
@@ -252,8 +255,16 @@ export class RepoService {
       (k) => JSON.stringify(values[k as keyof typeof values]) !== JSON.stringify(repo[k as keyof Repo]),
     );
     if (fields.length === 0) return repo;
-    // A new remote is the owner's (controllers cannot change it, task 337): it carries provider access (task 414).
-    const access = fields.includes('remote') ? { provider_access: trustedRepoActor(actor, trusted) } : {};
+    // A new remote is the owner's (controllers cannot change it, task 337): it carries provider access (task 414) when
+    // the provider hosts it — never the provider's credential for another host (VM-1364).
+    const access = fields.includes('remote')
+      ? {
+          provider_access:
+            Boolean(values.remote) &&
+            trustedRepoActor(actor, trusted) &&
+            (await providerHosts(this.git(project.id), values.remote!)),
+        }
+      : {};
     const result = this.atomic(() => {
       const updated = this.repos.update(repo.id, { ...values, ...access }) ?? repo;
       this.opts.events?.publish({

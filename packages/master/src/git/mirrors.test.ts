@@ -141,6 +141,47 @@ describe('mirror_push job (task 335)', () => {
     }
   });
 
+  it("fetches with the provider's credential only a repo the provider hosts for the project (VM-1364)", async () => {
+    const calls: { args: readonly string[]; env: Record<string, string> }[] = [];
+    const exec = async (args: readonly string[], env: Record<string, string> = {}) => {
+      calls.push({ args, env });
+      if (args.includes('rev-parse')) return 'a'.repeat(40);
+      throw new Error('stop here');
+    };
+    const run = mirrorPushRunner({
+      repos: mdb.repos,
+      git: { gitCredential: async () => ({ username: 'admin', password: 'PROVIDER-TOKEN' }) },
+      cacheDir: join(tmp, 'cache'),
+      events,
+      gitleaks: fakeGitleaks,
+      exec,
+    });
+    const ctx = (repoId: string) =>
+      ({ job: { id: 'J1' }, params: { repo_id: repoId, mirror: 'gh' }, log: () => {} }) as never;
+    const fetchEnv = () => calls.find((c) => c.args.includes('fetch'))?.env;
+    const mirrors = [{ name: 'gh', url: 'https://mirror.example.com/m.git', credential: null }];
+    // An owner-bound remote on another host: fetched anonymously.
+    const foreign = mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'foreign',
+      remote: 'https://github.com/x/y.git',
+      mirrors,
+    });
+    await run(ctx(foreign.id)).catch(() => null);
+    expect(fetchEnv()).toEqual({});
+    expect(JSON.stringify(calls)).not.toContain('PROVIDER-TOKEN');
+    calls.length = 0;
+    const hosted = mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'hosted',
+      remote: 'https://git.example.com/vibem/p-hosted.git',
+      provider_access: true,
+      mirrors,
+    });
+    await run(ctx(hosted.id)).catch(() => null);
+    expect(fetchEnv()).toEqual({ VIBEM_GIT_USER: 'admin', VIBEM_GIT_PASS: 'PROVIDER-TOKEN' });
+  });
+
   it('fetches the branch with the repo credential and pushes it to the mirror with the mirror credential', async () => {
     const srcRoot = join(tmp, 'src');
     const dstRoot = join(tmp, 'dst');

@@ -551,10 +551,14 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   remote's HEAD branch is used (else `main`). The answer carries `warnings` (never stored): `remote_empty` or
   `branch_missing` (the merge branch, for references the default branch); the repo is still saved, the UI shows them.
 - `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
-  merges with the master's identity, branch protection) only when the provider provisioned it for the project or the
-  owner set its remote. A repo a controller adds never has it, and controllers cannot add a repo whose remote the
-  project's provider hosts (or a provider ref) — 403; it may be another project's repo. Repos from before the fix keep
-  access unless their `repo.created` event was a controller's.
+  merges with the master's identity, branch protection, the read proxy's and mirror fetch's provider credential) only
+  when the provider provisioned it for the project or the owner set its remote **and the provider hosts that remote**
+  (VM-1364: asked through its API like the provider move, its clone or SSH URL with the same host and path; an
+  owner-set remote on another host gets none, so the provider's credential never goes to a foreign host; a provider
+  that cannot answer makes the add/change fail with 503). A repo a controller adds never has it, and controllers cannot
+  add a repo whose remote the project's provider hosts (or a provider ref) — 403; it may be another project's repo.
+  Repos from before the fix keep access unless their `repo.created` event was a controller's; rows bound before
+  VM-1364 keep their flag until their remote changes or the project moves provider (VM-1355 recomputes it).
 - `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
   `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
   give the git credentials only to the provider origin (`GitCredentials.origin`). A provider ref
