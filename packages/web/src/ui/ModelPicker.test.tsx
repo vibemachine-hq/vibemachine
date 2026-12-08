@@ -10,7 +10,9 @@ describe('model picker', () => {
   it('lists the catalog, filters by the typed text and offers a typed unknown id as custom', () => {
     expect(ids('')).toContain('gpt-6-luna');
     expect(ids('', 'claude')).not.toContain('gpt-6-luna');
-    expect(ids('son')).toEqual(['claude-sonnet-5-5', 'custom:son']);
+    // Without a provider every provider's models match, integration ones too (OpenRouter, VM-1313/VM-1338).
+    expect(ids('son')).toEqual(['claude-sonnet-5-5', 'openrouter/anthropic/claude-sonnet-5.5', 'custom:son']);
+    expect(ids('son', 'claude')).toEqual(['claude-sonnet-5-5', 'custom:son']);
     expect(ids('claude-sonnet-5-5')).toEqual(['claude-sonnet-5-5']);
     expect(ids('sonnet', 'claude')).toEqual(['claude-sonnet-5-5']);
     expect(ids('my-finetune-v2')).toEqual(['custom:my-finetune-v2']);
