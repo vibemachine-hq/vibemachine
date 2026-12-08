@@ -133,6 +133,11 @@ export class ChatRequests {
   private readonly now: () => number;
   /** Owner actions being applied right now (one apply per request). */
   private readonly applying = new Set<string>();
+  /**
+   * Requests an answer or a dismissal is being delivered for right now (VM-1279): reserved from the pending check to
+   * the stored result, so of two overlapping answers/dismissals only one reaches the session; the other gets 409.
+   */
+  private readonly resolving = new Set<string>();
   /** Follow-ups being fired or expired right now (one at a time per request). */
   private readonly firing = new Set<string>();
   private sweepTimer: ReturnType<typeof setInterval> | undefined;
@@ -300,6 +305,16 @@ export class ChatRequests {
   ): Promise<ChatRequest> {
     const { req: stored, run } = this.load(id, { kind: 'owner' });
     const req = this.pending(this.settle(stored, run));
+    return this.reserved(req, () => this.answerPending(req, run, answer, actor, opts));
+  }
+
+  private async answerPending(
+    req: ChatRequest,
+    run: Run,
+    answer: Record<string, unknown>,
+    actor: string,
+    opts: { ownerCall?: OwnerCall },
+  ): Promise<ChatRequest> {
     if (CHAT_REQUEST_UNANSWERABLE.includes(req.kind)) {
       throw HttpError.conflict(`a ${req.kind} request is answered by the master when its work ends`, {
         reason: 'not_answerable',
@@ -926,6 +941,18 @@ export class ChatRequests {
   async cancel(id: string, reason: string | undefined, grant: Grant | undefined, actor: string): Promise<ChatRequest> {
     const { req: stored, run } = this.load(id, grant);
     const req = this.pending(this.settle(stored, run));
+    // An owner action being applied runs already: it cannot be dismissed (API.md: 409 not_pending while applied).
+    if (this.applying.has(req.id) && req.kind !== 'login') throw this.busy(req);
+    return this.reserved(req, () => this.cancelPending(req, run, reason, grant, actor));
+  }
+
+  private async cancelPending(
+    req: ChatRequest,
+    run: Run,
+    reason: string | undefined,
+    grant: Grant | undefined,
+    actor: string,
+  ): Promise<ChatRequest> {
     const byOwner = grant === undefined || grant.kind === 'owner';
     if (req.kind === 'login') await this.deps.logins?.stop((req.spec as ChatRequestLoginSpec).session);
     let deliveredTo: string | null = null;
@@ -1035,6 +1062,25 @@ export class ChatRequests {
   private pending(req: ChatRequest): ChatRequest {
     if (req.state !== 'pending') throw this.notPending(req);
     return req;
+  }
+
+  /**
+   * Runs `work` with the request reserved (VM-1279): a concurrent answer or dismissal of the same request is refused
+   * with 409 not_pending instead of delivering a second message to the session.
+   */
+  private async reserved(req: ChatRequest, work: () => Promise<ChatRequest>): Promise<ChatRequest> {
+    if (this.resolving.has(req.id)) throw this.busy(req);
+    this.resolving.add(req.id);
+    try {
+      return await work();
+    } finally {
+      this.resolving.delete(req.id);
+    }
+  }
+
+  /** 409 not_pending for a request another call is answering, dismissing or applying right now. */
+  private busy(req: ChatRequest): HttpError {
+    return HttpError.conflict(`chat request ${req.id} is being answered`, { reason: 'not_pending', request: req });
   }
 
   private notPending(req: ChatRequest): HttpError {

@@ -1,15 +1,11 @@
-// VM-1223 backend bug hunt, chat requests: answer/answer, answer/dismiss and apply/dismiss races.
-// ChatRequests.answer() and cancel() check `pending`, then await the delivery to the session, and only then resolve
-// the request (WHERE state = 'pending'). Two calls that overlap both pass the check and both deliver, so the session
-// gets two answers (or an answer and a dismissal) for one request; only the second resolve fails with 409.
-// An owner_action being applied is guarded by `applying` only against a second apply: a dismiss (or a reject) during
-// the apply wins, the request ends 'cancelled' while the owner's call has run (API.md: "409 not_pending also while it is
-// being applied").
+// VM-1279 (found by the VM-1223 backend bug hunt): answer/answer, answer/dismiss and apply/dismiss races.
+// Overlapping answers and dismissals of one request must deliver one message to the session; the other call gets 409
+// not_pending, also a dismissal while an owner_action is being applied (API.md).
 import type { Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { ChatRequests } from '../../../../packages/master/src/runs/chat-requests.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { ChatRequests } from '../src/runs/chat-requests.js';
+import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
 let project: Project;
@@ -61,7 +57,7 @@ afterEach(() => mdb.close());
 
 const TEXT = { kind: 'text', spec: { title: 'Which region?' } } as const;
 
-describe('chat request races (VM-1223 repro)', () => {
+describe('chat request races (VM-1279, found by VM-1223)', () => {
   it('two overlapping answers deliver the answer to the session only once', async () => {
     const ctl = session('controller');
     const req = svc.create(ctl.id, TEXT, undefined, 'owner');
@@ -70,6 +66,7 @@ describe('chat request races (VM-1223 repro)', () => {
     open();
     const results = await Promise.allSettled([a, b]);
     expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results[1]).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } });
     // The session must not get two different answers for one request.
     expect(delivered.map((d) => d.text.split('\n')[0])).toHaveLength(1);
   });
@@ -80,7 +77,12 @@ describe('chat request races (VM-1223 repro)', () => {
     const a = svc.answer(req.id, { text: 'eu-west' }, 'owner');
     const c = svc.cancel(req.id, 'not now', undefined, 'owner');
     open();
-    await Promise.allSettled([a, c]);
+    const results = await Promise.allSettled([a, c]);
+    // The first call wins; the overlapping dismissal gets 409 not_pending.
+    expect(results[0].status).toBe('fulfilled');
+    expect(results[1]).toMatchObject({ status: 'rejected', reason: { statusCode: 409 } });
+    expect((results[1] as PromiseRejectedResult).reason.details).toMatchObject({ reason: 'not_pending' });
+    expect(mdb.repos.chatRequests.get(req.id)!.state).toBe('answered');
     // Answered (or dismissed), never both told.
     expect(delivered.map((d) => d.text.split('\n')[0])).toHaveLength(1);
   });
@@ -111,8 +113,7 @@ describe('chat request races (VM-1223 repro)', () => {
       (r) => r.state,
       (e: { statusCode?: number }) => e.statusCode,
     );
-    // Today: the dismiss wins ('cancelled', the session is told 'dismissed'), the apply that already made the owner's
-    // call then fails with 409 and the request says cancelled — no record of the applied call on the request.
+    // Before VM-1279 the dismiss won and the request ended cancelled although the owner's call had run.
     expect.soft(dismiss).toBe(409);
     expect.soft(applied).toBe('answered');
     expect.soft(mdb.repos.chatRequests.get(req.id)!.state).toBe('answered');
