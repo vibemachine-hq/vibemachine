@@ -17,12 +17,13 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { createServer as createNetServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { PipelineStep, ScriptRunResult } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { stepContext } from '../../../test/pipeline-step-context.js';
-import { freeTestPort } from '../../../test/ports.js';
+import { listenServerOnTestPort } from '../../../test/ports.js';
 import { keyFingerprint } from '../../git/ssh.js';
 import type { ScriptDispatch } from '../node-scripts.js';
 import { HttpTarget } from './http.js';
@@ -275,7 +276,6 @@ describe('http via_node (VM-1151)', () => {
   let seen: { method: string; url: string; auth: string | undefined; body: string }[];
   beforeEach(async () => {
     seen = [];
-    port = await freeTestPort();
     server = createServer((req, res) => {
       let body = '';
       req.on('data', (c: Buffer) => (body += c.toString()));
@@ -288,7 +288,8 @@ describe('http via_node (VM-1151)', () => {
         res.writeHead(201, { 'content-type': 'application/json' }).end('{"ok":true}');
       });
     });
-    await new Promise<void>((r) => server.listen(port, '127.0.0.1', r));
+    // Bound with a retry on EADDRINUSE: parallel test files share the test ports (VM-1366).
+    port = await listenServerOnTestPort(server);
   });
   afterEach(() => new Promise<void>((r) => server.close(() => r())));
 
@@ -371,9 +372,16 @@ describe('http via_node (VM-1151)', () => {
 
   it('a refused connection fails the step with why', async () => {
     const target = new HttpTarget({ node: nodeTarget() });
-    const closed = await freeTestPort();
-    const ctx = stepContext(httpStep({ url: `http://127.0.0.1:${closed}/` }));
-    expect(await target.run(ctx)).toEqual({ exit_code: 2 });
-    expect(ctx.logged()).toContain('vibem: the request failed: ECONNREFUSED');
+    // A port nobody listens on, whatever the parallel test files bind (VM-1366): held on 127.0.0.1 (so no other test
+    // can take it there or on 0.0.0.0) and asked on 127.0.0.2, where nothing listens.
+    const holder = createNetServer();
+    const held = await listenServerOnTestPort(holder);
+    try {
+      const ctx = stepContext(httpStep({ url: `http://127.0.0.2:${held}/` }));
+      expect(await target.run(ctx)).toEqual({ exit_code: 2 });
+      expect(ctx.logged()).toContain('vibem: the request failed: ECONNREFUSED');
+    } finally {
+      await new Promise((r) => holder.close(r));
+    }
   });
 });
