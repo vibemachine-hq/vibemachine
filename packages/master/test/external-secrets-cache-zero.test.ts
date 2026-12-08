@@ -1,17 +1,18 @@
-// VM-1223 repro: with integrations.secret_cache_seconds = 0 ("0 = read on every use", SPEC §17.44.4) an integration
-// whose credential is an external ref can never be used: prepare()/test() read the ref (async), then config() reads it
-// again through the sync peek(), which serves a cached value only when `now - at < ttl` — never true for ttl 0.
-import { ExtensionRegistry } from '../../../../packages/shared/src/index.js';
-import { FakeIntegrationAdapter } from '../../../../packages/shared/src/testing/index.js';
+// VM-1285 (found by the VM-1223 backend bug hunt): with integrations.secret_cache_seconds = 0 ("0 = read on every use",
+// SPEC §17.44.4) an integration whose credential is an external ref could never be used: prepare()/test() read the ref
+// (async), then config() reads it again through the sync peek(), which served a cached value only when
+// `now - at < ttl` — never true for ttl 0. peek() now serves a value read within a short grace of the use.
+import { ExtensionRegistry } from '@vibem/shared';
+import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { FakeVault } from '../../../../packages/master/test/fake-vault.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/index.js';
-import { Redactor } from '../../../../packages/master/src/redact.js';
-import { InlineSecrets, SecretVault } from '../../../../packages/master/src/secrets/index.js';
-import { VaultIntegrationAdapter } from '../../../../packages/master/src/integrations/secrets-vault.js';
-import { IntegrationService } from '../../../../packages/master/src/integrations/service.js';
+import { memoryDb } from './db.js';
+import { FakeVault } from './fake-vault.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/index.js';
+import { Redactor } from '../src/redact.js';
+import { InlineSecrets, SecretVault } from '../src/secrets/index.js';
+import { VaultIntegrationAdapter } from '../src/integrations/secrets-vault.js';
+import { IntegrationService } from '../src/integrations/service.js';
 
 const ROOT = 'hvs.fake-root-token-1234';
 const HUB_TOKEN = 'hub-token-from-vault-0001'; // secret-scan: allow (fake test value)
@@ -48,7 +49,12 @@ describe('external secrets with secret_cache_seconds = 0', () => {
     });
     vault.attachExternal(service.externalSecrets);
     service.create(
-      { name: 'vault-main', provider: 'vault', url: 'https://vault.example.com:8200', auth: { method: 'token', secret: { value: ROOT } } },
+      {
+        name: 'vault-main',
+        provider: 'vault',
+        url: 'https://vault.example.com:8200',
+        auth: { method: 'token', secret: { value: ROOT } },
+      },
       'owner',
     );
   });
@@ -60,7 +66,7 @@ describe('external secrets with secret_cache_seconds = 0', () => {
       'owner',
     );
     const result = await service.test(h.id, 'owner');
-    expect(result.error).toBeUndefined();
+    expect(result.error ?? null).toBeNull();
     expect(result.ok).toBe(true);
     expect(hub.calls.at(-1)?.cfg.auth.secret).toBe(HUB_TOKEN);
   });

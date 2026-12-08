@@ -6375,7 +6375,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   an auto-named secret (`INTEGRATION_<NAME>_TOKEN`, `created_for` the integration) like every inline secret (§12), and
   rotated on a new value. With a `secrets` integration (M20) a ref may also name an external secret
   (`{"secret": "vault-main:kv/vibem/github#token"}`), resolved by the master at use time and cached at most
-  `integrations.secret_cache_seconds` (default 60; 0 = every use).
+  `integrations.secret_cache_seconds` (default 60; 0 = every use: a value read for a use serves that use's own
+  synchronous re-reads for up to 5 s, VM-1285).
 - **HashiCorp Vault** (task VM-852): provider `vault`, kind `secrets`. A ref `<integration>:<mount>/<path>#<key>`
   reads key `<key>` of the latest version of the KV v2 secret `<path>` under `<mount>`; the integration name in a ref
   has no spaces, `/` or `#`. Auth from the local vault only (no chains): `token` (a Vault token) or `approle`

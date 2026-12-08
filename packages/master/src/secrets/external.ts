@@ -60,6 +60,12 @@ interface Entry {
 
 /** Refs unused this long are no longer refreshed and dropped. */
 const IDLE_MS = 3_600_000;
+/**
+ * How long a value just read serves the sync `peek()` even when the TTL is shorter (0 = read on every use, VM-1285):
+ * one use resolves the ref first (prepare/test) and then reads it again synchronously (config); without it that second
+ * read never found a value.
+ */
+const USE_GRACE_MS = 5_000;
 
 export class ExternalSecrets {
   private readonly entries = new Map<string, Entry>();
@@ -151,8 +157,9 @@ export class ExternalSecrets {
   }
 
   /**
-   * Sync form for callers that cannot wait: a fresh cached value, else a read starts in the background and this
-   * throws 503 — the last read's error when it failed, else "not loaded yet, retry".
+   * Sync form for callers that cannot wait: a fresh cached value (fresh = younger than the TTL, but at least
+   * `USE_GRACE_MS`, so a use that resolved the ref just before gets it with a TTL of 0), else a read starts in the
+   * background and this throws 503 — the last read's error when it failed, else "not loaded yet, retry".
    */
   peek(ref: string, opts: { projectId?: string | null } = {}): string {
     const { parts, row } = this.check(ref, opts);
@@ -163,7 +170,7 @@ export class ExternalSecrets {
       this.entries.set(ref, entry);
     }
     entry.used = now;
-    if (entry.value !== undefined && now - entry.at < this.ttlMs()) return entry.value;
+    if (entry.value !== undefined && now - entry.at < Math.max(this.ttlMs(), USE_GRACE_MS)) return entry.value;
     void this.read(ref, parts, row).catch(() => undefined);
     if (entry.error) throw entry.error;
     throw new HttpError(503, 'unavailable', `secret ${ref} is being read from ${row.name}: retry in a moment`, {
