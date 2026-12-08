@@ -80,6 +80,16 @@ describe('/accounts', () => {
     expect((await call('GET', '/accounts/claude-main')).body.id).toBe(created.body.id);
     expect((await call('GET', `/accounts/${created.body.id}`)).body.name).toBe('claude-main');
     expect((await call('GET', '/accounts/nope')).status).toBe(404);
+    // A vault secret that is gone shows as `secret_missing` (VM-1323); present again, the flag goes.
+    expect((await call('GET', '/accounts/claude-main')).body).not.toHaveProperty('secret_missing');
+    expect((await call('DELETE', '/secrets/CLAUDE_SETUP_TOKEN')).status).toBe(200);
+    expect((await call('GET', '/accounts/claude-main')).body).toMatchObject({ secret_missing: true });
+    const all = await call<{ items: Account[] }>('GET', '/accounts');
+    expect(all.body.items.find((a) => a.name === 'claude-main')?.secret_missing).toBe(true);
+    expect(all.body.items.find((a) => a.name === 'codex-pi')).not.toHaveProperty('secret_missing');
+    expect((await call('POST', '/secrets', { name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-xyz123' })).status).toBe(
+      201,
+    );
 
     const stale = await call('PATCH', '/accounts/claude-main', { priority: 5 }, owner, { 'if-match': '"7"' });
     expect(stale.status).toBe(409);
