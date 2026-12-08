@@ -173,12 +173,17 @@ export class UsageService {
 
   /**
    * Takes a turn's provisional usage back from the series and the run's totals (returned without `live`); the caller
-   * nets it against the account windows. After a master restart the per-model split is gone: the whole provisional part goes to the run's model.
+   * nets it against the account windows. Exactly the persisted `live` goes back (VM-1291): per model as far as this
+   * process saw the calls, the rest — reported before a master restart, whose per-model split is gone — from the
+   * run's model.
    */
   private takeBackLive(run: Run, at: string, prev: Usage, live: Counters): Usage {
     const state = this.live.get(run.id);
     this.live.delete(run.id);
-    const models = state?.models.size ? [...state.models] : [[run.model, live] as const];
+    const models = new Map(state?.models ?? []);
+    const seen = [...models.values()].reduce(plus, ZERO);
+    const unseen = minus(live, seen);
+    if (COUNTER_KEYS.some((k) => unseen[k] !== 0)) models.set(run.model, plus(models.get(run.model) ?? ZERO, unseen));
     for (const [model, c] of models) this.addToSeries(run, at, model, minus(ZERO, c), false, false);
     const { live: _drop, ...rest } = prev;
     return { ...rest, ...sum(prev, minus(ZERO, live)) };

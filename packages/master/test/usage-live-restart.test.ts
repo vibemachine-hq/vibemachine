@@ -1,14 +1,13 @@
-// VM-1223 repro (budget/usage): provisional (`usage_live`, VM-938) usage reported before a master restart is never
-// taken back from the usage time series when the turn also reports a live call *after* the restart. takeBackLive()
-// uses the in-memory per-model map when it is non-empty — after a restart it holds only the post-restart calls — while
-// the run totals and account windows take back the whole persisted `usage.live`. The series (GET /usage, the daily
-// budget's spend, the VM-1163 window resync) keeps the pre-restart estimate on top of the exact figures for good; a
-// call re-reported after the restart (same id) is counted twice in the series as well.
-import type { Project, Run } from '../../../../packages/shared/src/index.js';
+// VM-1291 (found by the VM-1223 backend bug hunt): provisional (`usage_live`, VM-938) usage reported before a master
+// restart was never taken back from the usage time series when the turn also reported a live call after the restart:
+// takeBackLive() used only the in-memory per-model map (after a restart: the post-restart calls), while the run totals
+// and account windows took back the whole persisted `usage.live`. Now exactly `usage.live` goes back from the series
+// too; what the map does not cover comes off the run's model.
+import type { Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { UsageService } from '../../../../packages/master/src/usage/service.js';
+import { memoryDb } from './db.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { UsageService } from '../src/usage/service.js';
 
 let mdb: MasterDatabase;
 let project: Project;
