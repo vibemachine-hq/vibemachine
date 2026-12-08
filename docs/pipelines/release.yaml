@@ -1,0 +1,25 @@
+# A release from develop (task VM-1359, SPEC §17.45.2 `git`): CI of develop green, merge develop into main with a
+# merge commit, CI of the merge green, then tag it. Runs on the master through the project's repo host (its
+# repo_host integration, e.g. a GitHub App allowed to bypass main's protection); nothing is force-pushed.
+#
+#   vibem pipeline add -f docs/pipelines/release.yaml -p <project>
+#   vibem pipeline test release -p <project> --var VERSION=1.2.0
+#   vibem pipeline run release -p <project> --var VERSION=1.2.0 --wait
+name: release
+description: Merge develop into main and tag it vVERSION once CI is green
+approval: true # the owner approves every release
+triggers: [{ type: manual }]
+rules: { concurrency: skip }
+vars:
+  VERSION: '' # --var VERSION=<x.y.z>
+steps:
+  - name: develop-green
+    target: { git: { action: check_ci, ref: develop } }
+  - name: merge
+    target: { git: { action: merge, from: develop, into: main, message: 'Release v{{vars.VERSION}}' } }
+  - name: main-green # CI of the merge commit; running checks are waited for by the retries
+    target: { git: { action: check_ci, ref: '{{steps.merge.outputs.sha}}' } }
+    retries: 10
+    retry_delay_seconds: 120
+  - name: tag
+    target: { git: { action: tag, name: 'v{{vars.VERSION}}', ref: '{{steps.merge.outputs.sha}}', message: 'Release v{{vars.VERSION}}' } }

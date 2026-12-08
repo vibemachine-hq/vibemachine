@@ -275,6 +275,27 @@ describe('self steps (VM-1345)', () => {
   });
 });
 
+describe('git steps (VM-1359)', () => {
+  it('are recognised, summarised, created as a merge and saved without empty fields', () => {
+    const merge = {
+      name: 'merge',
+      target: { git: { action: 'merge', from: 'develop', into: 'main' } },
+    } as PipelineStep;
+    expect(targetKind(merge.target)).toBe('git');
+    expect(stepSummary(merge)).toBe('merge develop → main');
+    const tag = { name: 'tag', target: { git: { action: 'tag', name: 'v1', ref: 'main' } } } as PipelineStep;
+    expect(stepSummary(tag)).toBe('tag v1 at main');
+    const ci = { name: 'ci', target: { git: { action: 'check_ci', ref: 'develop' } } } as PipelineStep;
+    expect(stepSummary(ci)).toBe('CI of develop');
+    expect(defaultTarget('git')).toEqual({ git: { action: 'merge' } });
+    const edited = {
+      name: 'tag',
+      target: { git: { action: 'tag', name: 'v1', ref: 'main', repo: '', message: '', from: undefined } },
+    } as unknown as PipelineStep;
+    expect(cleanStep(edited)).toEqual({ name: 'tag', target: { git: { action: 'tag', name: 'v1', ref: 'main' } } });
+  });
+});
+
 describe('YAML errors in parts (VM-1252)', () => {
   it('splits the position and keeps the code frame with its line breaks', () => {
     const msg =

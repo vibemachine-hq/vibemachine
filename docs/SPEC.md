@@ -6891,6 +6891,27 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci, repo?, integration?, from, into, message?,
+  name, ref}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+  role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
+  its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
+  only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
+  (errors are scrubbed of it); nothing is force-pushed, and the host's branch protection and rulesets apply to the
+  integration's account (a GitHub App allowed to bypass `main`'s protection merges there; one that is not fails with
+  the host's message). `merge`: a **merge commit** of `from` into `into` also where a fast-forward would do (GitHub
+  merges API, Gitea pull request `Do: merge`, built-in `commit-tree`; GitLab and Bitbucket may fast-forward), title
+  `message` (default `Merge <from> into <into>`), the project's `git.identity` where the host writes the commit
+  itself; `from` already in `into` succeeds without a commit (`merged=false`); a conflict changes nothing and fails
+  the step naming the paths `from` changes; outputs `sha`, `merged`. `tag`: `name` at the commit `ref` (a branch, tag
+  or commit) names, annotated with `message`; an existing tag fails the step and is never moved; outputs `tag`, `sha`.
+  `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses; the
+  built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
+  delay wait for running ones); none reported counts as green; outputs `sha`. The fields take placeholders
+  (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
+  ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
+  would be merged or tagged (branch heads, an existing tag is an error) or the CI state now. Providers:
+  `createTag`, `tagSha`, `commitChecks` and `MergeBranchInput.noFastForward` (GitHub, Gitea/Forgejo, built-in);
+  GitLab and Bitbucket cannot tag or report checks yet (the step fails saying so).
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small

@@ -533,8 +533,12 @@ export class GiteaProvider implements GitProvider {
     const r = await this.request<{ sha?: string }[]>(
       'GET',
       `${repo}/commits?sha=${encodeURIComponent(ref)}&limit=1&stat=false&verification=false&files=false`,
-      { allow: [404, 409, 422] },
+      // Gitea 1.22 answers an unknown ref with 500 "object does not exist".
+      { allow: [404, 409, 422, 500] },
     );
+    if (r.status === 500 && !/does not exist|not found/i.test(giteaMessage(r.body))) {
+      throw new GitProviderError('unavailable', `Gitea could not resolve ${ref}${giteaMessage(r.body)}`, 500);
+    }
     return r.status === 200 ? (r.body?.[0]?.sha ?? null) : null;
   }
 
