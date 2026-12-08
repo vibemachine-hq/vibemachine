@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { helpOf, optionsOf, type Command } from '../command.js';
 import { COMMANDS } from './index.js';
-import { completionScript } from './ops.js';
+import { completionScript, resolvePruneTargets } from './ops.js';
 
 const cmd = (path: string[], extra: Partial<Command> = {}): Command => ({
   path,
@@ -85,5 +85,30 @@ describe('-p means --project everywhere (task 363)', () => {
       expect(optionsOf(c).project, path).toMatchObject({ short: 'p', hidden: true });
       expect(helpOf(c).join('\n'), path).not.toMatch(/--project/);
     }
+  });
+});
+
+describe('resolvePruneTargets (VM-1179)', () => {
+  const planned = [
+    { kind: 'container', target: 'ab12'.padEnd(64, '0'), name: 'vibem-test-db', reason: '' },
+    { kind: 'container', target: 'ab34'.padEnd(64, '0'), name: 'vibem-test-web', reason: '' },
+    { kind: 'image', target: 'sha256:' + 'cd'.padEnd(64, '1'), name: 'vibem-project-demo:old', reason: '' },
+    { kind: 'volume', target: 'vibem-test-data', name: 'vibem-test-data', reason: '' },
+  ];
+  it('maps names, full targets and unique id prefixes to targets', () => {
+    expect(resolvePruneTargets(planned, ['vibem-test-db', 'ab34', 'cd11', 'vibem-test-data'])).toEqual({
+      targets: [planned[0]!.target, planned[1]!.target, planned[2]!.target, 'vibem-test-data'],
+      unknown: [],
+    });
+    expect(resolvePruneTargets(planned, ['sha256:cd', planned[0]!.target, 'vibem-project-demo:old']).targets).toEqual([
+      planned[2]!.target,
+      planned[0]!.target,
+    ]);
+  });
+  it('reports ambiguous prefixes and values the preview does not have', () => {
+    expect(resolvePruneTargets(planned, ['ab', 'nope', 'vibem-test-db'])).toEqual({
+      targets: [planned[0]!.target],
+      unknown: ['ab', 'nope'],
+    });
   });
 });
