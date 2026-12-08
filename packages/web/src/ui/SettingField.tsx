@@ -39,6 +39,12 @@ import { useProjects } from './projects.js';
 import { useGitProviders } from './git.js';
 import { AccountDot } from './accountColors.js';
 
+/**
+ * Controls whose field fills the row's value column up to its own cap (`w-full max-w-[420px]`): their wrapper grows, else
+ * it shrinks to the input's default ~20 characters and cuts values off (VM-1339: a commit e-mail).
+ */
+const GROW_KINDS: ReadonlySet<string> = new Set(['text', 'cron', 'slider']);
+
 const FIELD =
   'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 disabled:opacity-60 max-md:h-11';
 
@@ -1481,12 +1487,13 @@ export function SettingInput({
       );
       break;
   }
+  const grow = GROW_KINDS.has(c.kind) ? 'flex-1 basis-56' : '';
   // A nullable key whose control cannot express "empty": an explicit on/off in front (off = null).
   if (nullable && !EMPTY_IS_NULL.has(c.kind) && c.kind !== 'switch') {
     const on = value !== null && value !== undefined;
     const dflt = valueAtPath(DEFAULT_CONFIG, path);
     return (
-      <span data-control={c.kind} className="flex min-w-0 flex-wrap items-center gap-2">
+      <span data-control={c.kind} className={`flex min-w-0 items-center gap-2 ${grow || 'flex-wrap'}`}>
         <Toggle
           on={on}
           label={`${label}: set`}
@@ -1498,7 +1505,7 @@ export function SettingInput({
     );
   }
   return (
-    <span data-control={c.kind} className="flex min-w-0 flex-wrap items-center gap-2">
+    <span data-control={c.kind} className={`flex min-w-0 flex-wrap items-center gap-2 ${grow}`}>
       {widget}
     </span>
   );
