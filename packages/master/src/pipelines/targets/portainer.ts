@@ -21,8 +21,8 @@ import type {
   PipelineTargetPipeline,
   PipelineTargetRunner,
 } from '../targets.js';
-import type { NodeTarget } from './node.js';
-import { parseOutputsText } from './shell.js';
+import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
 
 /** What the target needs of an integration (never the token's value). */
 export interface PortainerIntegration {
@@ -62,8 +62,10 @@ trap 'rm -rf "$d"' EXIT
 (umask 077; printf 'X-API-Key: %s\n' "$VIBEM_PORTAINER_TOKEN" > "$d/h")
 unset VIBEM_PORTAINER_TOKEN
 base="${'$'}{VIBEM_PORTAINER_URL%/}/api"
+${RECORD_FN}
+# Each call ends within the step (VM-1286): a hanging API must not let the node kill the step unreported.
 api() {
-  code="$(curl -sS -o "$d/out" -w '%{http_code}' -X "$1" -H @"$d/h" -H 'Content-Type: application/json' ${'$'}{3:+--data-binary @$3} "$base$2")" || fail "$1 $2: no answer from $VIBEM_PORTAINER_URL"
+  code="$(curl -sS --max-time "${'$'}{VIBEM_PORTAINER_MAX_TIME:-60}" -o "$d/out" -w '%{http_code}' -X "$1" -H @"$d/h" -H 'Content-Type: application/json' ${'$'}{3:+--data-binary @$3} "$base$2")" || fail "$1 $2: no answer from $VIBEM_PORTAINER_URL"
   case "$code" in 2??) ;; *) fail "$1 $2: HTTP $code: $(head -c 500 "$d/out")";; esac
 }
 ep="$VIBEM_PORTAINER_ENDPOINT"
@@ -97,12 +99,16 @@ fi
 if [ -n "$id" ]; then
   api GET "/stacks/$id/file"
   jq -j '.StackFileContent' "$d/out" > "$d/prev"
-  [ "$mode" = deploy ] && echo "previous_stack_b64=$(base64 < "$d/prev" | tr -d '\n')" >> "$VIBEM_OUTPUT"
+  if [ "$mode" = deploy ]; then
+    echo "previous_stack_b64=$(base64 < "$d/prev" | tr -d '\n')" >> "$VIBEM_OUTPUT"
+    vibem_record "previous_stack_b64=$(base64 < "$d/prev" | tr -d '\n')"
+  fi
   jq -n --rawfile f "$d/file" --argjson env "$env" '{stackFileContent: $f, env: $env, prune: true, pullImage: false}' > "$d/body"
   api PUT "/stacks/$id?endpointId=$ep" "$d/body"
   echo "portainer: updated stack $stack (id $id) on environment $ep"
 else
   jq -n --rawfile f "$d/file" --arg n "$stack" '{name: $n, stackFileContent: $f, env: []}' > "$d/body"
+  [ "$mode" = deploy ] && vibem_record "previous_stack_b64=-"
   api POST "/stacks/create/standalone/string?endpointId=$ep" "$d/body"
   id="$(jq -r '.Id' "$d/out")"
   [ "$mode" = deploy ] && echo "previous_stack_b64=-" >> "$VIBEM_OUTPUT"
@@ -156,6 +162,10 @@ export class PortainerTarget implements PipelineTargetRunner {
       VIBEM_PORTAINER_STACK: t.stack,
       VIBEM_PORTAINER_FILE: t.file ?? DEFAULT_FILE,
       ...(restore !== undefined ? { VIBEM_PORTAINER_RESTORE: restore } : {}),
+      VIBEM_PORTAINER_MAX_TIME: String(
+        Math.max(10, Math.min((ctx.step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN) * 60, MAX_TIMEOUT_S) - 20),
+      ),
+      [RECORD_ENV]: outputMarker(),
     };
     const what =
       restore === undefined
@@ -164,15 +174,28 @@ export class PortainerTarget implements PipelineTargetRunner {
           ? `remove stack ${t.stack} (created by this run)`
           : `roll back stack ${t.stack}`;
     ctx.log(`vibem: portainer ${t.integration} (${row!.url}), environment ${t.endpoint}: ${what}\n`);
-    const res = await this.opts.node.runOnNode(
-      ctx,
-      {},
-      { env, what: 'portainer', command: { script: PORTAINER_SCRIPT, display: `portainer: ${what}` } },
-    );
+    // The first version a step of the run replaced is the one a rollback restores; recorded also when the node killed
+    // the step at its timeout (VM-1286: the record line printed before the stack changes).
+    const log = recordingLog((chunk) => ctx.log(chunk), env[RECORD_ENV]!);
+    const record = (output: string) => {
+      const previous = parseOutputsText(output).previous_stack_b64 ?? log.records.previous_stack_b64;
+      if (previous !== undefined && !this.recorded.has(key)) this.recorded.set(key, previous);
+    };
+    let res: PipelineStepResult;
+    try {
+      res = await this.opts.node.runOnNode(
+        { ...ctx, log: (chunk) => log.write(chunk) },
+        {},
+        { env, what: 'portainer', command: { script: PORTAINER_SCRIPT, display: `portainer: ${what}` } },
+      );
+    } catch (err) {
+      log.end();
+      record('');
+      throw err;
+    }
+    log.end();
     const output = res.output ?? '';
-    const previous = parseOutputsText(output).previous_stack_b64;
-    // The first version a step of the run replaced is the one a rollback restores.
-    if (previous !== undefined && !this.recorded.has(key)) this.recorded.set(key, previous);
+    record(output);
     const kept = output
       .split('\n')
       .filter((l) => !l.startsWith('previous_stack_b64='))

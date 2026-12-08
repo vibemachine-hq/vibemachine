@@ -33,12 +33,15 @@ let url: string;
 let stacks: Stack[];
 let requests: { method: string; path: string; key: string | undefined }[];
 let failNext: number | null;
+/** Milliseconds a PUT waits before it answers (a hanging Portainer). */
+let putDelay: number;
 
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'vibem-portainer-target-'));
   stacks = [];
   requests = [];
   failNext = null;
+  putDelay = 0;
   let nextId = 7;
   server = createServer((req, res) => {
     let body = '';
@@ -79,6 +82,7 @@ beforeEach(async () => {
         expect(b.prune).toBe(true);
         stack.file = b.stackFileContent;
         stack.Env = b.env;
+        if (putDelay) return void setTimeout(() => send(200, stack), putDelay);
         return send(200, stack);
       }
       if (req.method === 'DELETE') {
@@ -95,8 +99,11 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A node that runs the command here, in `dir` (the "checkout"), with the session env, like script.run does. */
-function fakeNode(seen: { env: Record<string, string>; display: string }[] = []) {
+/**
+ * A node that runs the command here, in `dir` (the "checkout"), with the session env, like script.run does; with
+ * `killAfterMs` it kills the step then and throws like NodeTarget on a timed-out step.
+ */
+function fakeNode(seen: { env: Record<string, string>; display: string }[] = [], killAfterMs?: number) {
   return {
     async runOnNode(
       ctx: PipelineStepContext,
@@ -113,8 +120,17 @@ function fakeNode(seen: { env: Record<string, string>; display: string }[] = [])
       });
       child.stdout.on('data', (c: Buffer) => split.write(c.toString()));
       child.stderr.on('data', (c: Buffer) => ctx.log(c.toString()));
+      let killed = false;
+      const timer = killAfterMs
+        ? setTimeout(() => {
+            killed = true;
+            child.kill('SIGKILL');
+          }, killAfterMs)
+        : undefined;
       const code = await new Promise<number>((r) => child.on('close', (c) => r(c ?? 1)));
+      clearTimeout(timer);
       const output = split.end();
+      if (killed) throw new Error('timed out on node test after 60 s');
       return { exit_code: code, ...(output ? { output } : {}) };
     },
   };
@@ -199,6 +215,25 @@ describe('portainer target (VM-850)', () => {
     const other = ctxFor(step({ file: 'stack.yml', endpoint: 'local' }), 'rollback');
     expect((await t.run(other)).exit_code).toBe(0);
     expect(stacks[0]!.file).toBe('v3 file\n');
+  });
+
+  it('a step killed at its timeout while Portainer hangs still records the version for the rollback (VM-1286)', async () => {
+    stacks.push({ Id: 3, Name: 'shop', EndpointId: 1, Env: [], file: 'v1 file\n' });
+    writeFileSync(join(dir, 'stack.yml'), 'v2 file\n');
+    const seen: { env: Record<string, string>; display: string }[] = [];
+    const t = new PortainerTarget({ node: fakeNode(seen, 1000), integration: () => integration() });
+    putDelay = 2500;
+    const ctx = ctxFor(step({ file: 'stack.yml' }));
+    await expect(t.run(ctx)).rejects.toThrow(/timed out/);
+    expect(ctx.logged()).not.toContain('previous_stack_b64'); // the record line stays out of the log
+    // Every API call ends within the step (curl --max-time: the step's timeout less 20 s).
+    expect(seen[0]!.env.VIBEM_PORTAINER_MAX_TIME).toBe(String(15 * 60 - 20));
+    putDelay = 0;
+    expect(stacks[0]!.file).toBe('v2 file\n'); // Portainer took the update before it hung
+    const rb = ctxFor(step({ file: 'stack.yml' }), 'rollback');
+    expect((await t.run(rb)).exit_code, rb.logged()).toBe(0);
+    expect(seen.at(-1)!.env.VIBEM_PORTAINER_RESTORE).toBe(Buffer.from('v1 file\n').toString('base64'));
+    expect(stacks[0]!.file).toBe('v1 file\n');
   });
 
   it('fails with the API answer, a missing file and an unknown environment', async () => {

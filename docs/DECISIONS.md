@@ -4137,3 +4137,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (HTTPS and SSH remotes): git then sends every changed object whole and the scan sees whole files; a pack that still
   holds thin deltas (a client that ignores the capability) is refused with "git push --no-thin". Pushes grow by the
   size of the changed files (compressed), which the push size limit already bounds.
+- **Deploy targets record their rollback point on the log stream** (agent, VM-1286, 2026-12-08): `$VIBEM_OUTPUT` is
+  printed when the step ends, so a step the node kills at its timeout lost what kubernetes/portainer/docker steps
+  record for a rollback, exactly when the rollback is needed. The scripts print `<marker> key=value` lines (marker in
+  `VIBEM_RECORD`) before they change anything; the target keeps them out of the log. The node's hard timeout is kept
+  (no inner `timeout` in the wrapper). A docker step killed before its epilogue cannot tell which containers changed,
+  so every container it saw before is kept with its earlier image: a rollback may redeploy unchanged containers with
+  the image they already run, which is harmless, while missing one is not.

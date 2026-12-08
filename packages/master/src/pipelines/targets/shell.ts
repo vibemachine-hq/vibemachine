@@ -102,3 +102,54 @@ export function parseOutputsText(text: string): Record<string, string> {
   }
   return out;
 }
+
+/**
+ * Session env of a deploy step: a random marker its script prints `<marker> key=value` lines with (VM-1286). They go
+ * to the log stream, which reaches the master even when the node kills the step at its timeout, unlike
+ * `$VIBEM_OUTPUT` (printed at the end): a deploy records its rollback point there before it changes anything.
+ */
+export const RECORD_ENV = 'VIBEM_RECORD';
+
+/** Shell function `vibem_record key=value` (nothing without the marker). */
+export const RECORD_FN = `vibem_record() { [ -z "$${RECORD_ENV}" ] || printf '%s %s\\n' "$${RECORD_ENV}" "$1"; }`;
+
+/**
+ * A step log that keeps the `<marker> key=value` lines out of the log and collects them (VM-1286); everything else is
+ * passed on as it comes (a partial line is held back only while it may still become a record line).
+ */
+export function recordingLog(
+  log: (chunk: string) => void,
+  marker: string,
+): { write(chunk: string): void; end(): void; records: Record<string, string> } {
+  const records: Record<string, string> = {};
+  const prefix = `${marker} `;
+  let held = '';
+  const take = (line: string): boolean => {
+    if (!line.startsWith(prefix)) return false;
+    const kv = line.slice(prefix.length).replace(/\r$/, '');
+    const eq = kv.indexOf('=');
+    if (eq > 0) records[kv.slice(0, eq)] = kv.slice(eq + 1);
+    return true;
+  };
+  return {
+    records,
+    write(chunk) {
+      const text = held + chunk;
+      held = '';
+      let out = '';
+      let start = 0;
+      for (let nl = text.indexOf('\n'); nl >= 0; nl = text.indexOf('\n', start)) {
+        if (!take(text.slice(start, nl))) out += text.slice(start, nl + 1);
+        start = nl + 1;
+      }
+      const rest = text.slice(start);
+      if (rest && (prefix.startsWith(rest) || rest.startsWith(prefix))) held = rest;
+      else out += rest;
+      if (out) log(out);
+    },
+    end() {
+      if (held && !take(held)) log(held);
+      held = '';
+    },
+  };
+}

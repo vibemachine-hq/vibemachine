@@ -33,7 +33,7 @@ import type {
   PipelineTargetRunner,
 } from '../targets.js';
 import type { NodeTarget } from './node.js';
-import { parseOutputsText, shellQuote } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog, shellQuote } from './shell.js';
 import { HostKeys, HostKeyUnchecked, hostPublicKeyProblem, type SshHostKeyPins } from './host-keys.js';
 import type { StepIntegration } from './portainer.js';
 
@@ -150,6 +150,10 @@ export function dockerPrelude(endpoint: DockerEndpoint): string {
     'command -v docker >/dev/null || { echo "vibem: no docker CLI in the step container: add the docker-client tool to the project (vibem tool add docker-client)" >&2; exit 127; }',
     `vibem_images() { docker ps --format '{{.Names}}={{.Image}}' 2>/dev/null; }`,
     'vibem_before="$(vibem_images)"',
+    // The images before the command, on the log stream: a step the node kills at its timeout never runs the
+    // epilogue, and the rollback still needs them (VM-1286).
+    RECORD_FN,
+    `vibem_record "images_before=$(printf '%s ' $vibem_before)"`,
   );
   return lines.join('\n');
 }
@@ -335,19 +339,40 @@ export class DockerTarget implements PipelineTargetRunner {
       env.VIBEM_REPLACED_IMAGES = [...previous].map(([n, i]) => `${n}=${i}`).join(' ');
     }
     ctx.log(`vibem: docker engine ${endpoint.dockerHost}${conn!.from === 'url' ? '' : ` (${conn!.from})`}\n`);
-    const res = await this.opts.node.runOnNode(
-      ctx,
-      {},
-      { prelude: dockerPrelude(endpoint), epilogue: DOCKER_EPILOGUE, env, tools: true, what: 'docker' },
-    );
+    env[RECORD_ENV] = outputMarker();
+    const log = recordingLog((chunk) => ctx.log(chunk), env[RECORD_ENV]);
     // Recorded whatever the exit: a failed deploy is when the rollback needs them.
-    const replaced = parseOutputsText(res.output ?? '').replaced_images ?? '';
-    for (const pair of replaced.split(' ').filter(Boolean)) {
-      const eq = pair.indexOf('=');
-      const name = pair.slice(0, eq);
-      if (eq > 0 && !previous.has(name)) previous.set(name, pair.slice(eq + 1));
+    const record = (replaced: string) => {
+      for (const pair of replaced.split(' ').filter(Boolean)) {
+        const eq = pair.indexOf('=');
+        const name = pair.slice(0, eq);
+        if (eq > 0 && !previous.has(name)) previous.set(name, pair.slice(eq + 1));
+      }
+      if (previous.size) this.previous.set(ctx.run.id, previous);
+    };
+    let res: PipelineStepResult;
+    try {
+      res = await this.opts.node.runOnNode(
+        { ...ctx, log: (chunk) => log.write(chunk) },
+        {},
+        { prelude: dockerPrelude(endpoint), epilogue: DOCKER_EPILOGUE, env, tools: true, what: 'docker' },
+      );
+    } catch (err) {
+      // Killed before the epilogue compared the containers (VM-1286): every container the step saw before keeps the
+      // image it had, so a rollback can put back whatever the step got to replace.
+      log.end();
+      const before = (log.records.images_before ?? '').trim();
+      if (before) {
+        record(before);
+        ctx.log(
+          `vibem: the step ended before its containers could be compared; the images they had before are kept for a rollback (VIBEM_PREVIOUS_IMAGE_*): ${before}\n`,
+        );
+      }
+      throw err;
     }
-    if (previous.size) this.previous.set(ctx.run.id, previous);
+    log.end();
+    const replaced = parseOutputsText(res.output ?? '').replaced_images ?? '';
+    record(replaced);
     if (replaced) ctx.log(`vibem: replaced ${replaced} (later docker steps of this run get VIBEM_PREVIOUS_IMAGE_*)\n`);
     return res;
   }

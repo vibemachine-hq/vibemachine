@@ -26,7 +26,7 @@ import type {
 } from '../targets.js';
 import { DEFAULT_TIMEOUT_MIN, MAX_TIMEOUT_S, type NodeTarget } from './node.js';
 import type { StepIntegration } from './portainer.js';
-import { parseOutputsText } from './shell.js';
+import { outputMarker, parseOutputsText, RECORD_ENV, RECORD_FN, recordingLog } from './shell.js';
 
 export interface KubernetesTargetOptions {
   node: Pick<NodeTarget, 'runOnNode'>;
@@ -64,7 +64,15 @@ unset VIBEM_K8S_CONFIG VIBEM_K8S_TOKEN VIBEM_K8S_CA
 export KUBECONFIG="$d/config"
 ns="$VIBEM_K8S_NAMESPACE"
 t="$VIBEM_K8S_TIMEOUT"s
+# One deadline for every rollout wait of the step (VM-1286): two stuck workloads must not outlast the step.
+deadline=$(( $(date +%s) + VIBEM_K8S_TIMEOUT ))
 k() { kubectl --namespace "$ns" "$@"; }
+rollout() {
+  left=$(( deadline - $(date +%s) ))
+  [ "$left" -gt 0 ] || { echo "kubernetes: no time left in the step to wait for the rollout of $1" >&2; return 1; }
+  k rollout status "$1" --timeout="$left"s
+}
+${RECORD_FN}
 workload() { case "$1" in deployment.apps/*|statefulset.apps/*|daemonset.apps/*) return 0;; esac; return 1; }
 prev=""
 note() { prev="$prev$sep$1"; sep=","; }
@@ -91,7 +99,7 @@ if [ "${'$'}{VIBEM_K8S_RESTORE+set}" = set ]; then
           k delete "$n" --ignore-not-found && echo "kubernetes: deleted $n, which this run created" || rc=1
         else
           if [ -n "$rev" ]; then k rollout undo "$n" --to-revision="$rev"; else k rollout undo "$n"; fi \
-            && k rollout status "$n" --timeout="$t" && echo "kubernetes: $n back at revision $rev" || rc=1
+            && rollout "$n" && echo "kubernetes: $n back at revision $rev" || rc=1
         fi;;
     esac
   done
@@ -105,6 +113,7 @@ if [ -n "$rel" ]; then
     note "helm/$rel=-"
   fi
   echo "previous_state=$prev" >> "$VIBEM_OUTPUT"
+  vibem_record "previous_state=$prev"
   set -- upgrade --install "$rel" "$VIBEM_K8S_HELM_CHART" --namespace "$ns" --wait --timeout "$t"
   [ -z "$VIBEM_K8S_HELM_VALUES" ] || set -- "$@" --values "$VIBEM_K8S_HELM_VALUES"
   helm "$@" || fail "helm upgrade of release $rel failed or was not ready within $t"
@@ -130,11 +139,12 @@ for n in $names; do
   fi
 done
 echo "previous_state=$prev" >> "$VIBEM_OUTPUT"
+vibem_record "previous_state=$prev"
 k apply "$@" || fail "kubectl apply failed"
 echo "applied=$(echo $names | tr ' ' ',')" >> "$VIBEM_OUTPUT"
 for n in $names; do
   workload "$n" || continue
-  k rollout status "$n" --timeout="$t" || { echo "kubernetes: the rollout of $n did not finish within $t" >&2; rc=1; }
+  rollout "$n" || { echo "kubernetes: the rollout of $n did not finish within $t of the step" >&2; rc=1; }
 done
 exit $rc
 `;
@@ -196,6 +206,7 @@ export class KubernetesTarget implements PipelineTargetRunner {
       VIBEM_K8S_HELM_CHART: t.helm?.chart ?? '',
       VIBEM_K8S_HELM_VALUES: t.helm?.values ?? '',
       ...(restore.length ? { VIBEM_K8S_RESTORE: restore.map(([o, r]) => `${o}=${r}`).join(',') } : {}),
+      [RECORD_ENV]: outputMarker(),
     };
     const what = restore.length
       ? `roll back ${restore.map(([o]) => o).join(', ')}`
@@ -203,27 +214,48 @@ export class KubernetesTarget implements PipelineTargetRunner {
         ? `helm upgrade --install ${t.helm.release} ${t.helm.chart}`
         : `apply ${(t.manifests ?? []).join(', ')}`;
     ctx.log(`vibem: kubernetes ${t.integration}, namespace ${t.namespace}: ${what}\n`);
-    const res = await this.opts.node.runOnNode(
-      ctx,
-      {},
-      { env, tools: true, what: 'kubernetes', command: { script: KUBERNETES_SCRIPT, display: `kubernetes: ${what}` } },
-    );
-    const output = res.output ?? '';
-    // Recorded whatever the exit (a failed rollout is when the rollback needs it); the first record per object wins.
-    const previous = parseOutputsText(output).previous_state;
-    if (previous && !restore.length) {
-      const objects = this.recorded.get(key) ?? new Map<string, string>();
-      for (const entry of previous.split(',')) {
-        const at = entry.lastIndexOf('=');
-        if (at > 0 && !objects.has(entry.slice(0, at))) objects.set(entry.slice(0, at), entry.slice(at + 1));
-      }
-      this.recorded.set(key, objects);
+    // Recorded whatever the exit (a failed rollout is when the rollback needs it), also when the node killed the step
+    // at its timeout (VM-1286: the record line the script printed before the apply); the first record per object wins.
+    const log = recordingLog((chunk) => ctx.log(chunk), env[RECORD_ENV]!);
+    const record = (output: string) => {
+      const previous = parseOutputsText(output).previous_state ?? log.records.previous_state;
+      if (previous && !restore.length) this.record(key, previous);
+    };
+    let res: PipelineStepResult;
+    try {
+      res = await this.opts.node.runOnNode(
+        { ...ctx, log: (chunk) => log.write(chunk) },
+        {},
+        {
+          env,
+          tools: true,
+          what: 'kubernetes',
+          command: { script: KUBERNETES_SCRIPT, display: `kubernetes: ${what}` },
+        },
+      );
+    } catch (err) {
+      log.end();
+      record('');
+      throw err;
     }
+    log.end();
+    const output = res.output ?? '';
+    record(output);
     const kept = output
       .split('\n')
       .filter((l) => !l.startsWith('previous_state='))
       .join('\n');
     return { exit_code: res.exit_code, ...(kept.trim() ? { output: kept } : {}) };
+  }
+
+  /** Adds a step's `previous_state` (`<object>=<revision>,…`) to the run's record; the first per object wins. */
+  private record(key: string, previous: string): void {
+    const objects = this.recorded.get(key) ?? new Map<string, string>();
+    for (const entry of previous.split(',')) {
+      const at = entry.lastIndexOf('=');
+      if (at > 0 && !objects.has(entry.slice(0, at))) objects.set(entry.slice(0, at), entry.slice(at + 1));
+    }
+    this.recorded.set(key, objects);
   }
 
   /** A service-account token: the API server is the integration's url, its CA `auth.extra.ca`. */

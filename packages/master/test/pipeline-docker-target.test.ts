@@ -65,7 +65,8 @@ esac
 
 type Row = NonNullable<ReturnType<NonNullable<ConstructorParameters<typeof DockerTarget>[0]['integration']>>>;
 
-function harness(offered: string[] = [hostKey()], integrations: Record<string, Row> = {}) {
+/** `killAfterMs`: the fake node kills the step then and reports it timed out (like a node at the step's timeout). */
+function harness(offered: string[] = [hostKey()], integrations: Record<string, Row> = {}, killAfterMs = 0) {
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   db.repos.repos.create({
     provider_access: true,
@@ -88,13 +89,13 @@ function harness(offered: string[] = [hostKey()], integrations: Record<string, R
           execFile(
             'sh',
             ['-c', script.command],
-            { env: { PATH: `${bin}:${process.env.PATH}`, ...env } },
+            { env: { PATH: `${bin}:${process.env.PATH}`, ...env }, timeout: killAfterMs, killSignal: 'SIGKILL' },
             (err, stdout, stderr) =>
               resolve({
                 exit_code: err ? ((err as { code?: number }).code ?? 1) : 0,
                 output: stdout + stderr,
                 truncated: false,
-                timed_out: false,
+                timed_out: Boolean(err && (err as { killed?: boolean }).killed),
                 oom: false,
                 duration_ms: 5,
                 commits: { app: 'abcdef1234' },
@@ -161,6 +162,20 @@ describe('DockerTarget', () => {
     const later = ctx(step(TLS, 'echo "prev=${VIBEM_PREVIOUS_IMAGE_WEB:-none}"'));
     await h.target.run(later);
     expect(later.logged()).toContain('prev=none');
+  });
+
+  it('a step killed at its timeout still hands the images it may have replaced to the rollback (VM-1286)', async () => {
+    const h = harness(undefined, {}, 1000);
+    const ctx = (s: PipelineStep) => stepContext(s, { secrets: tlsSecrets, run: { project_id: h.project.id } });
+    // The deploy replaces web, then hangs (compose up waiting for a health check) until the node kills it.
+    const deploy = ctx(step(TLS, 'docker deploy web app:v2; exec sleep 3'));
+    await expect(h.target.run(deploy)).rejects.toThrow(/timed out/);
+    expect(readFileSync(state, 'utf8')).toContain('web=app:v2');
+    expect(deploy.logged()).toContain('the images they had before are kept for a rollback');
+    expect(deploy.logged()).not.toContain('images_before='); // the record line stays out of the log
+    const rollback = ctx(step(TLS, 'echo "back to $VIBEM_PREVIOUS_IMAGE_WEB ($VIBEM_REPLACED_IMAGES)"', 'restore'));
+    expect((await h.target.run(rollback)).exit_code).toBe(0);
+    expect(rollback.logged()).toContain('back to app:v1 (web=app:v1 db=postgres:16)');
   });
 
   it('SSH: the ssh wrapper trusts only the pinned key; a changed key fails before the node is asked', async () => {
