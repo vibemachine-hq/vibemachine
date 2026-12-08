@@ -1,5 +1,6 @@
 /**
- * Automatic retry of a run killed for its memory limit (task VM-322, owner request 2026-12-01): a work run that ends
+ * Automatic retry of a run killed for its memory limit (task VM-322, owner request 2026-12-01): a work or research run
+ * that ends
  * `failed` with reason `oom…` (its cgroup limit, reported by the node) starts again once with 1.5× its effective memory
  * limit, capped at the per-run max of the node it goes to — the same node when it can take the raised limit, else
  * another ready node whose per-run max and free allocatable memory fit. No retry when `resources.oom_retry` is `off`,
@@ -14,6 +15,9 @@ export const isOomFailure = (run: Pick<Run, 'status' | 'reason'>): boolean =>
   run.status === 'failed' && /^oom\b/i.test(run.reason ?? '');
 
 export const OOM_RETRY_FACTOR = 1.5;
+
+/** The modes retried after an OOM kill: the work modes and research (SPEC §4.7.1, DECISIONS VM-322; VM-1275). */
+export const OOM_RETRY_MODES: readonly string[] = [...WORK_MODES, 'research'];
 
 export type OomRetryPlan =
   | { retry: true; node: Pick<Node, 'id' | 'name'>; oldLimitMb: number; newLimitMb: number }
@@ -31,7 +35,7 @@ export function planOomRetry(
   nodes: readonly PlanNode[],
   active: (nodeId: string) => readonly Pick<Run, 'resources'>[],
 ): OomRetryPlan | null {
-  if (!isOomFailure(run) || !(WORK_MODES as readonly string[]).includes(run.mode)) return null;
+  if (!isOomFailure(run) || !OOM_RETRY_MODES.includes(run.mode)) return null;
   const oldLimitMb = run.resources?.limits.memory_mb ?? null;
   if (setting === 'off') return { retry: false, reason: 'resources.oom_retry is off', oldLimitMb };
   if (run.resources?.limit_source === 'oom_retry') {

@@ -252,7 +252,9 @@ export class NodeRunDispatcher implements RunDispatcher {
     const permissions =
       this.opts.repos.runs.get(run.id)?.stamps.permissions ??
       new PermissionService(this.opts.repos).snapshotFor(run.id, new Date(this.now()).toISOString());
-    this.opts.repos.runs.update(run.id, {
+    // Only a run still queued starts (task VM-1276): a stop, budget stop or archive while the task files loaded
+    // ended it (its tasks released); writing 'starting' over that would bring it back to life on its node.
+    const starting = this.opts.repos.runs.updateIfStatus(run.id, ['queued'], {
       status: 'starting',
       stamps: {
         prompt_hash: promptHash,
@@ -260,6 +262,13 @@ export class NodeRunDispatcher implements RunDispatcher {
         ...(permissions ? { permissions } : {}),
       },
     });
+    if (!starting) {
+      this.opts.log?.('run ended before its dispatch: not sent to its node', {
+        run_id: run.id,
+        status: this.opts.repos.runs.get(run.id)?.status ?? 'gone',
+      });
+      return;
+    }
     // What went into the prompt (task 46): sections with token estimates and the ids of included/dropped items.
     this.opts.events?.publish({
       type: 'run.context',

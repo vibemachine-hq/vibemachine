@@ -1,9 +1,9 @@
-// VM-1223 repro: SPEC §4.7.1 ("a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once")
+// VM-1275 (found by the VM-1223 bug hunt): SPEC §4.7.1 ("a dev/test/merge/research run that ends `failed` with reason `oom…` starts again once")
 // and DECISIONS 2026-12-02 (VM-322: "Research runs count as work runs here too") — but planOomRetry only plans for
 // WORK_MODES (dev/test/merge): an OOM-killed research run is never retried and run.ended carries no oom_retry reason.
 import type { Node, Run } from '@vibem/shared';
 import { expect, it } from 'vitest';
-import { planOomRetry } from '../../../../packages/master/src/runs/oom-retry.js';
+import { planOomRetry } from './oom-retry.js';
 
 const node = {
   id: 'deck',
@@ -27,7 +27,7 @@ it('an OOM-killed research run is retried like a work run', () => {
       requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
     },
   } as unknown as Run;
-  // Fails today: null (no plan at all: research is not in WORK_MODES).
+  // Before VM-1275: null (no plan at all: research is not in WORK_MODES).
   expect(planOomRetry(killed, 'on', [node], () => [])).toEqual({
     retry: true,
     node: { id: 'deck', name: 'deck' },

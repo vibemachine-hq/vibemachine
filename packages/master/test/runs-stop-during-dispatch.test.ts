@@ -1,16 +1,15 @@
-// VM-1223 repro: a run stopped while its dispatch is in flight comes back to life. RunService.stop ends a `queued`
+// VM-1276 (found by the VM-1223 bug hunt): a run stopped while its dispatch is in flight comes back to life. RunService.stop ends a `queued`
 // run at once (`stopped`, its tasks released to ready), but NodeRunDispatcher.start, still awaiting the task files
 // (or RunService.start awaiting the attachments), then writes `status: 'starting'` over the ended run unconditionally
 // and sends run.start to the node: the "stopped" run runs, with its task already handed back to the queue.
-import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
-import { Redactor } from '../../../../packages/shared/src/index.js';
+import { Redactor, type NodeRunStartMessage, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { NodeRunDispatcher } from '../../../../packages/master/src/runs/dispatch.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
+import { memoryDb } from './db.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/bus.js';
+import { NodeRunDispatcher } from '../src/runs/dispatch.js';
+import { RunService } from '../src/runs/service.js';
 
 let mdb: MasterDatabase;
 let project: Project;
@@ -78,7 +77,7 @@ it('a run stopped while queued stays stopped and never reaches its node', async 
   expect(mdb.repos.tasks.get(task.id)?.status).toBe('ready');
   release();
   await dispatching.catch(() => undefined);
-  // Fails today: status 'starting' (ended_at set) and a run.start went to the node.
+  // Before VM-1276: status 'starting' (ended_at set) and a run.start went to the node.
   expect({ status: mdb.repos.runs.get(run.id)?.status, sentToNode: sent.length }).toEqual({
     status: 'stopped',
     sentToNode: 0,

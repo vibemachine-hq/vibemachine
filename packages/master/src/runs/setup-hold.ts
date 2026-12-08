@@ -87,8 +87,12 @@ export class SetupHoldMonitor {
     }
     const resumed = repos.events.list({ project_id: project.id, type: 'project.resumed', limit: 1 })[0];
     if (resumed && resumed.ts > hold.at) return null;
-    // A run that got past setup since (the owner fixed it and started one by hand).
-    if (repos.runs.list({ project_id: project.id }).some((r) => r.started_at && r.started_at > hold.at)) return null;
+    // A work run that got past setup since (the owner fixed it and started one by hand). Controllers and chats do not
+    // count (VM-1300): they get a new started_at each time they wake from sleep, whatever the setup state.
+    const past = repos.runs
+      .list({ project_id: project.id })
+      .some((r) => WORK_MODES.has(r.mode) && r.started_at && r.started_at > hold.at);
+    if (past) return null;
     return hold;
   }
 
