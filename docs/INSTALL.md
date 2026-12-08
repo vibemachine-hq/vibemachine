@@ -15,9 +15,10 @@ address browsers and run containers use), `--from-source` (clone the tag and bui
 below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
 Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
 [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings › Updates & backups and
-the Updates inbox item, checked on GHCR every 6 hours; it never updates by itself unless you turn that on); until the
-built-in one-click update for installer installs lands (VM-1345), update with `install.sh --version vX.Y.Z` or the
-self-update pipeline ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline").
+the Updates inbox item, checked on GHCR every 6 hours; it never updates by itself unless you turn that on): **Update
+now** there backs the master up, runs the release's install.sh and rolls back if the new version does not become
+healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). Re-running `install.sh --version vX.Y.Z` by hand
+works too.
 
 The rest of this page does the same by hand, with every setting explained.
 

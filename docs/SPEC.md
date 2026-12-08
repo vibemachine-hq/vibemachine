@@ -7090,7 +7090,24 @@ backups shows it with its notes (`GET /system/update`, Check now = `POST /system
 `TAG` = the release's tag: the owner's click is the approval; the global controller's request waits for the owner's
 approval card; `auto_apply` starts it by itself once per tag under the pipeline's own approval setting. Nothing
 updates by default. Without that pipeline Update now says so (the reason, the install method from
-`VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR`); a pipeline that install.sh installs get without SSH is VM-1345.
+`VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR`).
+*install.sh installs (VM-1345):* a master installed with install.sh gets that pipeline by itself at start (created by
+`system`, approval on; once: a pipeline the owner deleted is not made again) with **`self`** steps — a target for
+global pipelines that works on the master's own installation through the Docker socket it has, no SSH: `backup` (its
+own backup service, output `backup`), `update` (output `previous` = the running image tag; starts the detached helper
+container `vibem-self-update-<run>` from `docker:27-cli` (`VIBEM_SELF_UPDATE_HELPER_IMAGE`; 256 MB, root, the host's
+Docker socket and the install dir at its host path) that downloads the release's `install.sh`
+(`VIBEM_SELF_UPDATE_RAW_URL`, default raw.githubusercontent.com) and runs `install.sh --version $TAG` on the install as
+its recorded user, project, registry, run image and extra compose files: compose files, `.env`, pull, `compose up -d`,
+the image's health check), `wait` (`resume_after_restart`: polls the helper, logs its output, answers its exit code — 0
+updated, 1 the update failed and was rolled back, 2 failed — and removes it) and `rollback` (the same rollback,
+detached). The helper's rollback: install.sh of the previous version with `--no-start`, `docker compose stop master`,
+`vibem-master restore <backup> --force` in a one-off master container, install.sh of the previous version. Then an
+`http` health check of the master (5 retries, `on_failure: rollback`) and the rollback step `restore` (`self:
+rollback`). A retried `update` never starts a second helper. Scenario: `packages/master/test/master-update.test.ts`,
+`pipeline-self-target.test.ts` (the helper's flow with stubs, `VIBEM_IT_SELF_UPDATE_DOCKER=1` in the real image); real
+Docker: `scripts/self-update-install-it.sh` (a dind on a test machine: a real install, an update, a failed update
+rolled back).
 
 #### 17.45.10 Agent steps (VM-1190)
 An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor

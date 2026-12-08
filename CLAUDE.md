@@ -129,6 +129,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
+- Self-update of install.sh installs (task VM-1345): `VIBEM_IT_TEST_MACHINE=<id> scripts/self-update-install-it.sh`
+  (after a build) runs the `self` target's helper (`docker:27-cli` + the release's install.sh) in a docker:27-dind
+  (1.5 GB) on a test machine: a real install of a stand-in release, an update, a failed update rolled back with the
+  backup restored (~3 min); `--local` on a host whose Docker allows `--privileged`.
 - Self-update (task VM-1025): `scripts/self-update-it.sh` runs `scripts/self-update.sh` (the self-update pipeline's
   host script) against a throwaway compose project `vibem-test-selfupdate` (alpine images with a real HEALTHCHECK,
   32 MB): healthy update, unhealthy image (backup restore + previous tag), rollback. Runs inside runs too.

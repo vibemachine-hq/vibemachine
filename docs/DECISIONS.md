@@ -4256,4 +4256,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   so backup, health check and rollback stay in one place; a global pipeline is the owner's, so the global
   controller's `vibem system update apply` starts the run itself but it waits for the owner's approval card.
   `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on).
+- **2026-12-08 — install.sh installs update themselves through a helper container that runs the release's install.sh
+  (task VM-1345).** The master of an install.sh install has the host's Docker socket but no SSH to the host, and the
+  update replaces the master's own container, so the work runs in a detached container the restart does not end
+  (`docker:27-cli`: compose and busybox, which install.sh needs; the master image has no compose plugin). Running the
+  target release's install.sh instead of a second update script keeps one code path that knows how a release is laid
+  out (compose files, `.env`, run image, health wait), and it is what the owner would run by hand. The steps are a
+  new pipeline target `self` (global pipelines only) rather than hidden code, so the run, its approval card, logs,
+  resume after the restart and the rollback step are the pipeline's like any deploy; the pipeline is created once at
+  start and stays the owner's to edit or delete.
 
