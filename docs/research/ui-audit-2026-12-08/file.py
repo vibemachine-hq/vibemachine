@@ -39,7 +39,10 @@ def body(f):
     if f.get('regression_of'):
         parts.insert(0, f"**Regression of {f['regression_of']}** (marked done).")
     if f.get('cause'):
-        parts.append(f"**Likely cause:** {f['cause']}")
+        parts.append(f"**Likely cause (main):** {f['cause']}")
+    if f.get('recheck'):
+        parts.append(f"**Re-check on the re-seeded master (run 01M99N4Q; ids/values above may be from the first "
+                     f"seed):** {f['recheck']}")
     return '\n\n'.join(parts) + FOOT
 
 
