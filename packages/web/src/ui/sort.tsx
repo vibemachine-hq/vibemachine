@@ -7,6 +7,7 @@
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router';
+import { SCROLL_FADE } from './kit.js';
 
 export type SortDir = 'asc' | 'desc';
 export interface Sort {
@@ -161,7 +162,9 @@ export function SortCell({
 
 /**
  * The sort control of a card list (VM-1129: lists without a header row — Memory, Milestones, History versions, Jobs
- * cards on phones): "Sort" and one `SortCell` per field in a wrapping row; the same URL state and toggling as a header.
+ * cards on phones): "Sort" and one `SortCell` per field in one small row (VM-1240: it never wraps a field onto a 44 px
+ * row of its own on a phone; a row too long for the screen scrolls sideways with the edge fade); the same URL state and
+ * toggling as a header.
  */
 export function SortBar({
   fields,
@@ -180,7 +183,7 @@ export function SortBar({
     <div
       role="group"
       aria-label={`${label} by`}
-      className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3 max-md:[&_button]:min-h-11 ${className}`}
+      className={`flex min-w-0 items-center gap-x-3 overflow-x-auto text-[12px] whitespace-nowrap text-tx3 max-md:gap-x-2.5 max-md:[&_button]:min-h-11 [&>*]:shrink-0 ${SCROLL_FADE} ${className}`}
     >
       <span aria-hidden="true">{label}</span>
       {fields.map((f) => (
