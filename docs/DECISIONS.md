@@ -4207,3 +4207,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   HOME, else the data dir, else `/tmp/vibem-home`). The master container keeps Docker's default capabilities, so
   every setuid/setgid bit (su, passwd, ssh-keysign, …) is removed at build: a forged entry then gains nothing.
   nss_wrapper was not chosen: an LD_PRELOAD on the whole master process for one binary, and an extra package.
+- 2026-12-08 (task VM-1331): **release compose = an overlay with a pull-only run-image service.** The published
+  images run through `docker-compose.release.yml` on top of `docker-compose.yml` (`build: !reset null`, GHCR images of
+  `VIBEM_TAG`), not a second full compose file: every setting, profile and volume stays in one place and cannot drift
+  between the source and the release install (compose 2.24+ for `!reset`, already needed by the IT overrides).
+  `VIBEM_TAG` is required (`${VIBEM_TAG:?}`) so a release install is always pinned and the update check can compare
+  versions. The node never pulls a run image it lacks (only the master's from the platform registry, VM-298), so the
+  overlay adds a `run-image` service whose only job is that `up`/`pull` fetches the run image of the same tag; its
+  stopped container keeps the image referenced.

@@ -52,6 +52,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `vibem-test-vibemachine:<run id>` instead of the node's shared `vibemachine:dev`; give that tag to the ITs
   (`VIBEM_IT_CLUSTER_IMAGE`, `VIBEM_IT_BACKUP_IMAGE`, `VIBEM_IT_PROXY_IMAGE`, `VIBEM_IT_BUNDLE_IMAGE`,
   `native-bundle.sh --image`).
+- Release compose (task VM-1331): `scripts/release-compose-it.sh` starts `docker-compose.yml` +
+  `docker-compose.release.yml` as `vibem-test-release[-<run>]` (no socket, master role) from the GHCR images of
+  `v<package version>` (`VIBEM_IT_RELEASE_TAG`) or, before they are published, a local master image
+  (`VIBEM_IT_RELEASE_IMAGE`, tagged as a fake registry) and a stand-in run image (`VIBEM_IT_RELEASE_RUN_IMAGE`); checks
+  no build, a healthy master on the release image and the release run image pulled. Runs inside runs too.
 - Git proxy load (task VM-857): `node scripts/git-proxy-load.mjs [--clones 1,4,8] [--limits 0,4] [--json f]` (after
   `pnpm typecheck` or a build: it imports `packages/master/dist`) clones this repo N times in parallel through the
   proxy and prints the proxy's RSS/CPU, the upstream's and the durations.

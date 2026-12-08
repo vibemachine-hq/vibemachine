@@ -112,6 +112,14 @@ one project.
   containers can reach (the in-process node's own URL is loopback inside the master container); `VIBEM_RUN_IMAGE`
   picks the run image. A deploy script sets all of it (`scripts/lib/compose-host.sh`: node data dir e.g.
   `~/.local/share/vibemachine/node` of the host user) and hands the data volume to that user; `scripts/compose-smoke.sh` proves a mock run end to end.
+- **Release compose (task VM-1331):** `docker-compose.release.yml` is an overlay on `docker-compose.yml` that runs the
+  published images without a build: `-f docker-compose.yml -f docker-compose.release.yml` (or `COMPOSE_FILE` in `.env`)
+  with `VIBEM_TAG` (required: `vX.Y.Z`, `latest`, `main`, `sha-<short>`) and `VIBEM_REGISTRY` (default
+  `ghcr.io/vibemachine-hq`). It resets `build` of the master and node services, sets `VIBEM_IMAGE` and
+  `VIBEM_RUN_IMAGE` (default `<registry>/vibemachine-run:<tag>`) and adds a one-shot `run-image` service (profiles
+  master and node) that pulls the run image and exits, because the node starts run containers from local images only.
+  Compose project `vibem`. Building from source stays the base file with `--build`. `scripts/release-compose-it.sh`
+  checks it (no build section, `up --no-build`, `/version` image, the master's `VIBEM_RUN_IMAGE`, the run image pulled).
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,

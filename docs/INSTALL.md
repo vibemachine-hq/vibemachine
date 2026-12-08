@@ -9,23 +9,43 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
 ## Requirements
 
 - Linux on `amd64` or `arm64` (a Raspberry Pi 5 with 8 GB works) with Docker Engine and the Compose v2 plugin
-  (`docker compose version`), and git. The images need BuildKit: Docker 23 or newer uses it by default; with an older
-  Docker (Debian 12's `docker.io` is 20.10) install the buildx plugin and `export DOCKER_BUILDKIT=1` before building,
-  else the build stops with "the --mount option requires BuildKit".
+  (`docker compose version`, 2.24 or newer). Building from source also needs git and BuildKit: Docker 23 or newer
+  uses it by default; with an older Docker (Debian 12's `docker.io` is 20.10) install the buildx plugin and
+  `export DOCKER_BUILDKIT=1` before building, else the build stops with "the --mount option requires BuildKit".
 - About 2 GB of free memory for the master and one run, more for parallel runs; 15 GB of free disk for the two images
   (`df -h /`).
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
   install; credentials stay on the node's data directory and are never put into images.
 - Your user in the `docker` group (or `sudo` for the docker commands below).
 
-## 1. Get the source
+## 1. Released images or the source
+
+There are two ways to run VibeMachine with Compose; the rest of this page shows both where they differ.
+
+**Released images** (recommended): the published multi-arch images `ghcr.io/vibemachine-hq/vibemachine` and
+`ghcr.io/vibemachine-hq/vibemachine-run` of a release, nothing to build. You need only the two compose files of that
+release: `docker-compose.yml` and the overlay `docker-compose.release.yml`, which swaps the images for the published
+ones (and pulls the run image runs start on):
+
+```sh
+mkdir -p vibemachine && cd vibemachine
+VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, main or sha-<short>
+for f in docker-compose.yml docker-compose.release.yml; do
+  curl -fsSLO "https://raw.githubusercontent.com/vibemachine-hq/vibemachine/$VIBEM_TAG/$f"
+done
+printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.release.yml\nVIBEM_TAG=%s\n' "$VIBEM_TAG" > .env
+```
+
+`COMPOSE_FILE` in `.env` makes every `docker compose` command in this directory use both files. `VIBEM_REGISTRY`
+points at a mirror of the images instead of `ghcr.io/vibemachine-hq`.
+
+**From source**: clone the repo and build the images on this machine, natively for its architecture (also the way to
+run an unreleased commit or your own changes):
 
 ```sh
 git clone https://github.com/vibemachine-hq/vibemachine.git
 cd vibemachine
 ```
-
-The images are built on this machine, natively for its architecture.
 
 ## 2. Prepare the environment
 
@@ -45,10 +65,15 @@ bind-mounted at the same path inside the container because Docker resolves the r
 so it must be a real host directory owned by `VIBEM_UID`. `VIBEM_RUN_MASTER_URL` must be an address containers can
 reach — not `localhost`.
 
-## 3. Build the run image
+## 3. The run image
 
-Agent sessions run in the run image `vibemachine-run:latest` (Node, git, Python, the provider CLIs' runtime, a headless
-Chromium). Build it once per machine (it takes a while; nodes need it too):
+Agent sessions run in the run image (Node, git, Python, the provider CLIs' runtime, a headless Chromium).
+
+**Released images**: nothing to do. The release overlay sets `VIBEM_RUN_IMAGE` to
+`ghcr.io/vibemachine-hq/vibemachine-run:$VIBEM_TAG`, and its `run-image` service pulls that image with the master's and
+exits at once (its stopped container keeps the image referenced).
+
+**From source**: build `vibemachine-run:latest` once per machine (it takes a while; nodes need it too):
 
 ```sh
 docker build -t vibemachine-run:latest -f images/vibemachine-run/Dockerfile .
@@ -59,13 +84,22 @@ A deploy script of your own may tag it per commit instead and pass the tag as `V
 
 ## 4. Start the master
 
+Released images (pulls the images of `VIBEM_TAG`, builds nothing):
+
+```sh
+docker compose -p vibem --profile master up -d
+docker compose -p vibem logs master 2>&1 | grep 'setup code'
+```
+
+From source (builds the `vibemachine:dev` image first):
+
 ```sh
 docker compose -p vibem --profile master up -d --build
 docker compose -p vibem logs master 2>&1 | grep 'setup code'
 ```
 
-The first command builds the `vibemachine:dev` image and starts the container `vibem-master-1` (memory limit 512 MB,
-`VIBEM_MEM_LIMIT`). The log line shows the one-time setup code. Check that it answers:
+Either way the container is `vibem-master-1` (memory limit 512 MB, `VIBEM_MEM_LIMIT`). The log line shows the one-time
+setup code. Check that it answers:
 
 ```sh
 curl -s http://localhost:3100/api/v1/health    # {"status":"ok",…}
@@ -137,7 +171,7 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_DOCKER_GID` | `0` | Group id of `/var/run/docker.sock` on the host (`stat -c %g /var/run/docker.sock`). |
 | `VIBEM_NODE_DATA_DIR` | `/var/lib/vibemachine/node` | Host directory of the in-process node (accounts, tools, workspaces, caches). |
 | `VIBEM_RUN_MASTER_URL` | — | URL run containers use to reach the master, e.g. `http://192.0.2.10:3100`. |
-| `VIBEM_RUN_IMAGE` | `vibemachine-run:latest` | Run image of the sessions. |
+| `VIBEM_RUN_IMAGE` | `vibemachine-run:latest`; released images: `ghcr.io/vibemachine-hq/vibemachine-run:<VIBEM_TAG>` | Run image of the sessions. |
 | `VIBEM_MEM_LIMIT` | `512m` | Memory limit of the master container (master + in-process node; the JavaScript heap follows it). |
 | `VIBEM_ROLE` | `master+node` | `master` alone runs no sessions on this machine. |
 | `VIBEM_NODE_NAME` | `master` | Name of the master's own node. |
@@ -154,7 +188,8 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
 | `VIBEM_GITEA_ROOT_URL`, `VIBEM_GITEA_PORT` | `http://localhost:3120/`, `3120` | The bundled Gitea's public URL and port (profile `gitea`). |
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
-| `VIBEM_TAG` | `dev` | Tag of the `vibemachine` image the compose file builds and runs. |
+| `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `sha-<short>`), for the run image too. |
+| `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). |
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
