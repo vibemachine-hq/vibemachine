@@ -374,10 +374,15 @@ function ToolLine({
   return (
     <li className="relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
       {failed ? <span className="absolute inset-y-0 left-0 w-[3px] bg-red" aria-hidden="true" /> : null}
-      <span className="flex min-w-0 flex-1 items-center gap-2 max-md:basis-full">
+      {/* A real basis (VM-1303): with buttons and a log open the row wraps instead of squeezing the name to nothing. */}
+      <span className="flex min-w-0 flex-[1_1_16rem] items-center gap-2 max-md:basis-full">
         <NodeStatusDots cells={[c]} />
-        <span className="truncate font-mono font-semibold">{t.name}</span>
-        <Tag>{t.source}</Tag>
+        <span className="truncate font-mono font-semibold" data-testid="tool-name" title={t.name}>
+          {t.name}
+        </span>
+        <span className="shrink-0">
+          <Tag>{t.source}</Tag>
+        </span>
       </span>
       <span className="w-24 truncate font-mono text-[12px] text-tx2">{c.version ?? '—'}</span>
       <Pill tone={STATE_TONE[c.state]}>{c.state === 'installed' ? 'ok' : CELL_LABEL[c.state]}</Pill>

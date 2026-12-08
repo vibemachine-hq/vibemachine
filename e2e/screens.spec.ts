@@ -493,6 +493,9 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await expect(onNode.getByRole('button', { name: 'Retry nix:vm1267-protobuf' })).toBeVisible();
   await onNode.getByRole('button', { name: 'Show the log of nix:vm1267-protobuf' }).click();
   await expect(page.getByLabel('Log of nix:vm1267-protobuf', { exact: true })).toContainText('got:       sha256-b');
+  // With Retry and Hide log the row wraps; the name stays whole (VM-1303: it was 'ni…' at 1280 px).
+  const failedName = onNode.getByTestId('tool-name').filter({ hasText: 'vm1267-protobuf' });
+  expect(await failedName.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await check(page, w, info, 'vm875-node-tools');
   expect(w.problems).toEqual([]);
 });
