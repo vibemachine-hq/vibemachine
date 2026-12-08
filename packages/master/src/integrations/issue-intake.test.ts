@@ -1,7 +1,14 @@
 // Issue intake rules (task VM-843, part VM-1225): each condition and mode, the daily limit, duplicates and the defaults.
 import { DEFAULT_CONFIG, resolveConfig, type IssueIntakeRule } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { decideIssueIntake, ruleMatches, trustMatches, type IssueIntakeIssue } from './issue-intake.js';
+import { FakeGitProvider } from '../git/fake.js';
+import {
+  decideIssueIntake,
+  issueAuthorLookup,
+  ruleMatches,
+  trustMatches,
+  type IssueIntakeIssue,
+} from './issue-intake.js';
 
 const issue = (over: Partial<IssueIntakeIssue> = {}): IssueIntakeIssue => ({
   repo: 'acme/shop',
@@ -139,5 +146,37 @@ describe('issue intake decisions (VM-1225)', () => {
     ]);
     const bad = { integrations: { issue_intake: { rules: [{ trust: 'friends', mode: 'auto' }] } } };
     expect(() => resolveConfig({ project: bad } as never)).toThrow(/issue_intake\.rules\.0\.trust/);
+  });
+});
+
+describe('issue author lookup per sync pass (VM-1226)', () => {
+  it('asks the provider once per repo and author; trusts what the issue reports for owners and collaborators', async () => {
+    const git = new FakeGitProvider();
+    git.setIssueAuthor('ann', { trust: 'contributor', merged_prs: 4 });
+    const lookup = issueAuthorLookup(git);
+    expect(await lookup('shop', { author: 'ann' })).toEqual({ trust: 'contributor', merged_prs: 4 });
+    expect(await lookup('shop', { author: 'Ann' })).toEqual({ trust: 'contributor', merged_prs: 4 });
+    expect(await lookup('blog', { author: 'ann' })).toEqual({ trust: 'contributor', merged_prs: 4 });
+    expect(await lookup('shop', { author: 'bob', authorTrust: 'collaborator' })).toEqual({ trust: 'collaborator' });
+    expect(await lookup('shop', { author: 'eve', authorTrust: null })).toEqual({ trust: null, merged_prs: 0 });
+    expect(git.authorLookups).toEqual(['shop:ann', 'blog:ann', 'shop:eve']);
+    // A reported contributor keeps that trust when the lookup knows no more.
+    git.setIssueAuthor('cid', { trust: null, merged_prs: null });
+    expect(await lookup('shop', { author: 'cid', authorTrust: 'contributor' })).toEqual({
+      trust: 'contributor',
+      merged_prs: null,
+    });
+  });
+
+  it('a provider without the lookup, a failing one or no author: what the issue said, else unknown', async () => {
+    expect(await issueAuthorLookup({})('shop', { author: 'ann', authorTrust: 'contributor' })).toEqual({
+      trust: 'contributor',
+    });
+    expect(await issueAuthorLookup({})('shop', { author: 'ann' })).toEqual({ trust: null });
+    const failing = { issueAuthor: () => Promise.reject(new Error('down')) };
+    expect(await issueAuthorLookup(failing)('shop', { author: 'ann' })).toEqual({ trust: null });
+    const git = new FakeGitProvider();
+    expect(await issueAuthorLookup(git)('shop', { author: '' })).toEqual({ trust: null });
+    expect(git.authorLookups).toEqual([]);
   });
 });

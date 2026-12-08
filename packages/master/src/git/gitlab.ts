@@ -27,6 +27,7 @@ import {
   type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
+  type IssueAuthorInfo,
   type MergeBranchInput,
   type MergeBranchResult,
   type OpenPullRequestInput,
@@ -449,6 +450,36 @@ export class GitLabProvider implements GitProvider {
     const project = await this.projectPath(name);
     const r = await this.request<GlIssue>('GET', `${project}/issues/${number}`, { allow: [404] });
     return r.status === 404 || !r.body ? null : toIssue(r.body);
+  }
+
+  /**
+   * An issue author's trust and merged merge requests (task VM-1226): the owner of a user namespace by name; a project
+   * member (inherited from groups too) with Developer access or more is a collaborator, Owner (50) on a group project
+   * the owner; merged merge requests by the author counted (one page of 100).
+   */
+  async issueAuthor(name: string, login: string): Promise<IssueAuthorInfo> {
+    const ns = await this.namespace();
+    const project = await this.projectPath(name);
+    const mrs = await this.request<unknown[]>(
+      'GET',
+      `${project}/merge_requests?state=merged&author_username=${enc(login)}&per_page=100&page=1`,
+      { allow: [403, 404] },
+    );
+    const merged = Array.isArray(mrs.body) ? mrs.body.length : null;
+    if (ns.kind === 'user' && login.toLowerCase() === ns.path.toLowerCase())
+      return { trust: 'owner', merged_prs: merged };
+    const members = await this.request<{ username?: string; access_level?: number }[]>(
+      'GET',
+      `${project}/members/all?query=${enc(login)}&per_page=100`,
+      { allow: [403, 404] },
+    );
+    const member = Array.isArray(members.body)
+      ? members.body.find((m) => m.username?.toLowerCase() === login.toLowerCase())
+      : undefined;
+    const level = member?.access_level ?? 0;
+    if (level >= 50) return { trust: 'owner', merged_prs: merged };
+    if (level >= 30) return { trust: 'collaborator', merged_prs: merged };
+    return { trust: merged ? 'contributor' : null, merged_prs: merged };
   }
 
   async commentIssue(name: string, number: number, body: string, opts: { close?: boolean } = {}): Promise<void> {

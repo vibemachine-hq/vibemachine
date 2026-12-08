@@ -8,7 +8,14 @@
  * exempt): over it `auto` asks first and `confirm` ignores. Last, a likely duplicate of an open task turns `auto` into
  * `confirm`, with the task offered for merging.
  */
-import type { IssueIntakeMode, IssueIntakeRule, IssueTrustLevel } from '@vibem/shared';
+import type {
+  GitProvider,
+  IssueAuthorInfo,
+  IssueIntakeMode,
+  IssueIntakeRule,
+  IssueTrustLevel,
+  ProviderIssue,
+} from '@vibem/shared';
 
 export interface IssueIntakeSettings {
   rules: readonly IssueIntakeRule[];
@@ -112,4 +119,33 @@ export function decideIssueIntake(
     return { mode: 'confirm', status, rule: index, reason, duplicate_of: context.duplicate_of };
   }
   return { mode, status, rule: index, reason };
+}
+
+/**
+ * An issue author's trust for one sync pass (task VM-1226): asks the provider's `issueAuthor` at most once per repo
+ * and author, and not at all when the issue already says the author is the owner or a collaborator (GitHub's
+ * `author_association`) — merged pull requests only matter below that. A provider without the lookup, or one that
+ * fails, leaves what the issue reported (unknown = anyone). Create one per pass: trust changes between passes.
+ */
+export function issueAuthorLookup(
+  git: Pick<GitProvider, 'issueAuthor'>,
+): (
+  repo: string,
+  issue: Pick<ProviderIssue, 'author' | 'authorTrust'>,
+) => Promise<Pick<IssueIntakeIssue, 'trust' | 'merged_prs'>> {
+  const seen = new Map<string, Promise<IssueAuthorInfo | null>>();
+  return async (repo, issue) => {
+    const reported = issue.authorTrust;
+    if (reported === 'owner' || reported === 'collaborator') return { trust: reported };
+    if (!git.issueAuthor || !issue.author) return { trust: reported ?? null };
+    const key = `${repo}\n${issue.author.toLowerCase()}`;
+    let info = seen.get(key);
+    if (!info) {
+      info = git.issueAuthor(repo, issue.author).catch(() => null);
+      seen.set(key, info);
+    }
+    const found = await info;
+    if (!found) return { trust: reported ?? null };
+    return { trust: found.trust ?? reported ?? null, merged_prs: found.merged_prs };
+  };
 }

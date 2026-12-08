@@ -128,6 +128,20 @@ export interface ProviderIssue {
   url: string;
   author: string;
   updatedAt: string;
+  /**
+   * How far the provider trusts the author in this repo (task VM-1226, issue intake VM-843), when the issue itself says
+   * so (GitHub's `author_association`); absent = not reported, ask `issueAuthor`. null = no relation to the repo.
+   */
+  authorTrust?: IssueAuthorTrust | null;
+}
+
+/** An issue author's relation to the repo (task VM-1226): `contributor` = has merged pull requests there. */
+export type IssueAuthorTrust = 'owner' | 'collaborator' | 'contributor';
+
+/** What a provider knows about an issue author in a repo (task VM-1226): trust and merged pull requests (null = unknown). */
+export interface IssueAuthorInfo {
+  trust: IssueAuthorTrust | null;
+  merged_prs: number | null;
 }
 
 export interface ProtectBranchesInput {
@@ -360,6 +374,12 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   listIssues?(repo: string, opts?: { since?: string }): Promise<ProviderIssue[]>;
   /** One issue by number (task VM-1056, op `issue.get`); null when it does not exist or is a pull request. */
   getIssue?(repo: string, number: number): Promise<ProviderIssue | null>;
+  /**
+   * The trust of an issue author in a repo and their merged pull requests there (task VM-1226): the repo owner,
+   * a collaborator or member of the owning organisation, else a contributor when they have merged pull requests.
+   * Callers cache it per author for a sync pass.
+   */
+  issueAuthor?(repo: string, login: string): Promise<IssueAuthorInfo>;
   /** Comments on an issue or pull request, then closes it when `close` is set. */
   commentIssue?(repo: string, number: number, body: string, opts?: { close?: boolean }): Promise<void>;
   /**
