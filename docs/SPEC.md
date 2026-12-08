@@ -377,7 +377,10 @@ one project.
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
   whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
-  outcome when the queued report follows the `welcome` instead of as lost.
+  outcome when the queued report follows the `welcome` instead of as lost. A `run.exit` already sent counts as queued
+  until the master acknowledges a heartbeat sent after it (VM-1295: a silently dead socket swallows what is written
+  into it until the liveness check notices); unconfirmed exits up to 10 min old are queued again when the connection
+  ends (a master that already got one ignores the repeat and stops the run it still sees listed).
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, file_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
