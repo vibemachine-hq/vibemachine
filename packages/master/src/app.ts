@@ -329,6 +329,7 @@ import { GuardService } from './guards/index.js';
 import { PROJECT_PURGE_JOB, ProjectTrash } from './projects/trash.js';
 import { ConfirmationService, REPLAY_HEADER } from './confirmations/service.js';
 import { AllowAll } from './auth/allow-all.js';
+import { projectRestriction } from './auth/authorize.js';
 import { PermissionService } from './auth/permissions.js';
 import { HistoryService } from './history/index.js';
 import { GitAccountService, ProjectService, RepoService } from './projects/index.js';
@@ -5484,18 +5485,17 @@ export async function buildApp({
       }
       if (db) {
         // Task 530: the Settings switch's effective state and why each project runs or waits.
-        registerRoute(
-          api,
-          routes.getSchedulerStatus,
-          { repos: db.repos },
-          () =>
-            schedulerStatus?.() ?? {
-              ...notRunning,
-              setting: 'off' as const,
-              locked_by: null,
-              projects: [],
-            },
-        );
+        registerRoute(api, routes.getSchedulerStatus, { repos: db.repos }, ({ principal }) => {
+          const status = schedulerStatus?.() ?? {
+            ...notRunning,
+            setting: 'off' as const,
+            locked_by: null,
+            projects: [],
+          };
+          // A project token sees its own project's state only (VM-1283).
+          const own = principal ? projectRestriction(principal.grant) : null;
+          return own === null ? status : { ...status, projects: status.projects.filter((p) => p.project_id === own) };
+        });
       }
       if (db && usageService) registerUsageRoutes(api, { repos: db.repos }, usageService, accountHistory, now);
       if (db && nodeService) {
