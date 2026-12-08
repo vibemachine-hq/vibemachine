@@ -918,7 +918,12 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     expect(c!.y + c!.height, `composer in view at ${width}`).toBeLessThanOrEqual(m.bottom + 0.5);
     if (width >= 1024) {
       expect(m.scroll, `the run page fits at ${width}×${height}`).toBeLessThan(2);
+      // The seeded node turns unreachable a minute after the master starts, so this usually runs with the red node
+      // line in the header (VM-1233): the image fact shares the first facts row and the steer hint keeps one line
+      // (VM-1235, attempt 2: 162 px with both on rows of their own).
       expect(b!.height, `the box keeps more than its minimum at ${width}×${height}`).toBeGreaterThan(170);
+      const hint = await page.getByTestId('composer-hint').boundingBox();
+      expect(hint!.height, `the steer hint keeps one line at ${width}`).toBeLessThan(20);
       // The read-only banner sits in the side column, not above the transcript.
       await expect(
         page.getByRole('complementary', { name: 'Run context' }).getByTestId('read-only-banner'),

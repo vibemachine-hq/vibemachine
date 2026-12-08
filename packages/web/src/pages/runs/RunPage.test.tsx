@@ -311,3 +311,30 @@ describe('the run page fits 1280×800 (VM-1235)', () => {
     expect(runs).toMatch(/<h1 title="Shop" class="inline font-\[650\] whitespace-normal break-words">/);
   });
 });
+
+describe('the live run keeps its transcript room at 1280×800 (VM-1235, attempt 2)', () => {
+  const image = 'vibemachine-run:prod-4250c6c459f1@10.0.1.140:3200/vibemachine/run';
+  const withImage = (c: QueryClient) =>
+    c.setQueryData(runKey(R), { ...run, stamps: ended.stamps && { ...ended.stamps, image } });
+
+  it('the image fact fills the rest of the first facts row from lg, cut, the full reference in its title', () => {
+    const html = render(`/projects/shop/runs/${R}`, withImage);
+    const facts = html.slice(html.indexOf('aria-label="Run facts"'));
+    expect(facts).toMatch(
+      /<div class="flex min-w-0 items-baseline gap-1.5 lg:flex-\[1_1_12rem\]"><dt[^>]*>image<\/dt>/,
+    );
+    expect(facts).toContain(`title="${image}"`);
+    // The other facts keep their own width.
+    expect(facts).toMatch(/<div class="flex min-w-0 items-baseline gap-1.5 "><dt[^>]*>node<\/dt>/);
+  });
+
+  it("the steer composer's hint keeps one line from lg, its full text in the title", () => {
+    const html = render(`/projects/shop/runs/${R}`);
+    const hint = html.slice(html.indexOf('data-testid="composer-hint"'));
+    expect(hint).toMatch(
+      /^data-testid="composer-hint" title="Delivered at the agent&#x27;s next turn[^"]* · Enter sends/,
+    );
+    expect(hint).toMatch(/^[^>]*lg:whitespace-nowrap/);
+    expect(hint).toContain('lg:truncate');
+  });
+});
