@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { emptyFailedText, FailedEmpty, runGpusText, runKey, runReasonText } from './RunPage.js';
+import { emptyFailedText, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
@@ -318,5 +318,61 @@ describe('the run page fits 1280×800 (VM-1235)', () => {
     expect(runPage).not.toContain('data-testid="project-scheduler-line"');
     const runs = render('/projects/shop/runs');
     expect(runs).toMatch(/<h1 title="Shop" class="inline font-\[650\] whitespace-normal break-words">/);
+  });
+});
+
+describe('the live run keeps its transcript room at 1280×800 (VM-1235, attempt 2)', () => {
+  const image = 'vibemachine-run:prod-4250c6c459f1@10.0.1.140:3200/vibemachine/run';
+  const withImage = (c: QueryClient) =>
+    c.setQueryData(runKey(R), { ...run, stamps: ended.stamps && { ...ended.stamps, image } });
+
+  it('the image fact fills the rest of the first facts row from lg, cut, the full reference in its title', () => {
+    const html = render(`/projects/shop/runs/${R}`, withImage);
+    const facts = html.slice(html.indexOf('aria-label="Run facts"'));
+    expect(facts).toMatch(
+      /<div class="flex min-w-0 items-baseline gap-1.5 lg:flex-\[1_1_12rem\]"><dt[^>]*>image<\/dt>/,
+    );
+    expect(facts).toContain(`title="${image}"`);
+    // The other facts keep their own width.
+    expect(facts).toMatch(/<div class="flex min-w-0 items-baseline gap-1.5 "><dt[^>]*>node<\/dt>/);
+  });
+
+  it("the steer composer's hint keeps one line from lg, its full text in the title", () => {
+    const html = render(`/projects/shop/runs/${R}`);
+    const hint = html.slice(html.indexOf('data-testid="composer-hint"'));
+    expect(hint).toMatch(
+      /^data-testid="composer-hint" title="Delivered at the agent&#x27;s next turn[^"]* · Enter sends/,
+    );
+    expect(hint).toMatch(/^[^>]*lg:whitespace-nowrap/);
+    expect(hint).toContain('lg:truncate');
+  });
+});
+
+describe('Details › Usage of a run that never started (VM-1238)', () => {
+  const details = (r: Run) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunDetails run={r} project={project} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  const usage = (html: string) => html.slice(html.indexOf('>Usage</h2>'), html.indexOf('>Versions</h2>'));
+
+  it('says "–" like the runs list, not 0 / 0', () => {
+    const never = {
+      ...ended,
+      started_at: null,
+      usage: { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 },
+    } as unknown as Run;
+    const u = usage(details(never));
+    expect(u).not.toMatch(/>0<|0 \/ 0/);
+    expect(u.match(/>–</g)?.length).toBe(4);
+  });
+
+  it('a run that ran keeps its numbers', () => {
+    const u = usage(details(ended));
+    expect(u).toContain('>48k<');
+    expect(u).toContain('0 / 0');
   });
 });

@@ -283,3 +283,24 @@ describe('activity filters (task 385)', () => {
     expect(rangeSince('7d', now)).toBe('2026-11-20T10:30:00.000Z');
   });
 });
+
+describe('summaries show short ids and readable failures (VM-1243)', () => {
+  it('a chat request id and an integration id are short and mono, the full id in the title', () => {
+    const client = new QueryClient();
+    const req = '01M99NC3DDKRNXR716W4TCQVAC';
+    const integ = '01M99NC4HZ5BYGQ9JX2V7KXF1M';
+    client.setQueryData(
+      activityKey({ limit: 100, types: [] }),
+      pages([
+        ev({ type: 'chat_request.cancelled', summary: `chat request ${req} cancelled: dismissed by the owner` }),
+        ev({ type: 'secret.created', summary: `secret PLANE_TOKEN created for integration:${integ}` }),
+      ]),
+    );
+    const html = render(<ActivityPage />, client);
+    expect(html).not.toMatch(new RegExp(`>[^<]*${req}`));
+    expect(html).not.toMatch(new RegExp(`>[^<]*${integ}`));
+    expect(html).toContain(`chat request <span class="font-mono text-[0.92em]" title="${req}">w4tcqvac</span>`);
+    expect(html).toContain(`created for integration <span class="font-mono text-[0.92em]" title="${integ}">`);
+    expect(html).not.toContain('integration:');
+  });
+});

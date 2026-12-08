@@ -126,8 +126,35 @@ describe('run artifacts tab (task 377)', () => {
 
   it('helpers', () => {
     expect(screenshotsOf(items).map((a) => a.name)).toEqual(['devices-390.png', 'devices-1280.png']);
-    expect(compareRuns(earlier, run).map((c) => c.runId)).toEqual([OLD]);
+    expect(compareRuns(earlier, run, ['devices-390.png', 'devices-1280.png']).map((c) => c.runId)).toEqual([OLD]);
     expect(retentionLabel(new Date(Date.now() - 1000).toISOString())).toBe('due');
     expect(retentionLabel('garbage')).toBe('—');
+  });
+});
+
+describe('"Compare with run" offers only runs with a same-named screenshot (VM-1236)', () => {
+  const OTHER = '01JRUN0000000000000000RUN3';
+  const unrelated = [
+    art({ kind: 'screenshot', name: 'library-390.png', mime: 'image/png', run_id: OTHER }),
+    art({ kind: 'screenshot', name: 'library-1280.png', mime: 'image/png', run_id: OTHER }),
+  ];
+
+  it('a run whose screenshots share no name is left out', () => {
+    const names = ['devices-390.png', 'devices-1280.png'];
+    expect(compareRuns([...earlier, ...unrelated], run, names).map((c) => c.runId)).toEqual([OLD]);
+    expect(compareRuns(unrelated, run, names)).toEqual([]);
+    // One shared name is enough.
+    expect(compareRuns(unrelated, run, ['library-1280.png', 'devices-390.png']).map((c) => c.runId)).toEqual([OTHER]);
+  });
+
+  it('no earlier run with a same-named screenshot: no select', () => {
+    const html = render([
+      { key: runArtifactsKey(RUN), value: items },
+      { key: projectScreenshotsKey(P), value: unrelated },
+    ]);
+    expect(html).toContain('aria-label="Show devices-390.png"');
+    expect(html).not.toContain('Compare with run…');
+    expect(html).not.toContain('“Compare with run”');
+    expect(html).not.toContain(`run ${OTHER.slice(-8).toLowerCase()} ·`);
   });
 });

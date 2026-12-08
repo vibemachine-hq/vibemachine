@@ -198,6 +198,19 @@ describe('palette actions (task 385)', () => {
     expect(labels('history', 'shop')).toEqual(['History & undo']);
   });
 
+  it("'history' jumps to History first, like 'activity' and 'jobs' (VM-1244)", () => {
+    const jumps = (q: string) => [...rankJumps(jumpTargets(projects), q), ...settingJumps(q, null)];
+    for (const [q, label, href] of [
+      ['history', 'History', '/activity/history'],
+      ['activity', 'Activity', '/activity'],
+      ['jobs', 'Jobs', '/activity/jobs'],
+    ] as const) {
+      expect(jumps(q)[0]).toMatchObject({ label, href, kind: 'nav' });
+    }
+    // The history settings still follow.
+    expect(jumps('history').some((j) => j.kind === 'setting')).toBe(true);
+  });
+
   it('pins and unpins projects (task 539)', async () => {
     const { paletteActions } = await import('./CommandPalette.js');
     const labels = (q: string, slug: string | null, pinned: string[] = []) =>

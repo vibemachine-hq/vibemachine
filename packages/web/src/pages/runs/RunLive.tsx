@@ -30,6 +30,7 @@ import {
   runLimits,
   canShorten,
   limitSource,
+  runDuration,
   timeLimit,
   type MonitorProcess,
 } from './model.js';
@@ -401,7 +402,8 @@ function ControlBar({ run, project, stop }: { run: Run; project: Project; stop: 
             Limits…
           </Button>
         </span>
-        <span className="ml-auto text-[12px] text-tx3">{`ran ${Math.floor(ran)} min`}</span>
+        {/* The run header's duration format (VM-1238): `1h 48m`, not `ran 108 min`. */}
+        <span className="ml-auto text-[12px] text-tx3">{`ran ${runDuration(run) ?? '0s'}`}</span>
         {stop ? <span className="flex items-center gap-2 max-md:order-1 max-md:w-full">{stop}</span> : null}
       </div>
       {control.error ? <p className="mt-1 text-[12px] text-red">{errorMessage(control.error)}</p> : null}
@@ -626,7 +628,8 @@ function MonitorColumn({
             )}
           </dd>
           <dt className="text-tx3">Subagent calls</dt>
-          <dd className="font-mono">{m.agent.subagent_calls}</dd>
+          {/* No measured-looking zero without live data (VM-373, VM-1238). */}
+          <dd className="font-mono">{m.error ? '—' : m.agent.subagent_calls}</dd>
           <dt className="text-tx3">Last event</dt>
           <dd title={m.agent.last_event_at ? fullTime(m.agent.last_event_at) : undefined}>
             {m.agent.last_event_at ? ago(m.agent.last_event_at) : '—'}
@@ -860,11 +863,12 @@ const TODO_ICON = {
 } as const;
 
 /** The agent's latest todo list (TodoWrite / Codex plan). */
-function TodoCard({ todos }: { todos: readonly Todo[] }) {
+export function TodoCard({ todos }: { todos: readonly Todo[] }) {
   const done = todos.filter((t) => t.status === 'completed').length;
   return (
     <Card>
-      <CardHeader title="Agent's plan" right={<span className="font-mono">{`${done}/${todos.length}`}</span>} />
+      {/* The transcript's name and count for the same list (VM-1238): its rows are the history, this is the latest. */}
+      <CardHeader title="Todos" right={<span className="font-mono">{`${done}/${todos.length} done`}</span>} />
       <ul aria-label="Agent todo list" className="flex flex-col gap-1 px-4 py-2.5 text-[12px]">
         {todos.map((t, i) => (
           <li key={`${i}-${t.text}`} className="flex min-w-0 items-start gap-2">

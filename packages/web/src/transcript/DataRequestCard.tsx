@@ -39,7 +39,8 @@ type Column = ChatData['columns'][number];
 export function formatValue(v: ChatDataValue | undefined, format: DataFormat): string {
   if (v === null || v === undefined || v === '') return '–';
   if (typeof v === 'boolean') return v ? 'yes' : 'no';
-  if (typeof v === 'string') return format === 'time' ? timeLabel(v) : v;
+  // A date-only text value (`2026-12-07`, an x of days) reads like every other date: `7 Dec` (VM-1261).
+  if (typeof v === 'string') return format === 'time' || DATE_ONLY.test(v) ? timeLabel(v) : v;
   switch (format) {
     case 'percent':
       return `${Number(v.toFixed(1))}%`;
@@ -58,15 +59,21 @@ export function formatValue(v: ChatDataValue | undefined, format: DataFormat): s
   }
 }
 
-/** `Dec 7` for a midnight, else `Dec 7 14:05` (today: `14:05`). */
-export function timeLabel(iso: string, now = Date.now()): string {
-  const d = new Date(iso);
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * `7 Dec` for a midnight (or a date without a time), else `7 Dec 14:05` (today: `14:05`; `withDay` keeps the date also
+ * today: the labels of one axis share a format, VM-1261).
+ */
+export function timeLabel(iso: string, now = Date.now(), withDay = false): string {
+  // A plain date is that day in the viewer's zone, not UTC midnight.
+  const d = DATE_ONLY.test(iso) ? new Date(`${iso}T00:00`) : new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   const hm = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
   const day = d.toLocaleDateString('en-GB', { month: 'short', day: 'numeric' });
   const midnight = d.getHours() === 0 && d.getMinutes() === 0;
   if (midnight) return day;
-  return new Date(now).toDateString() === d.toDateString() ? hm : `${day} ${hm}`;
+  return !withDay && new Date(now).toDateString() === d.toDateString() ? hm : `${day} ${hm}`;
 }
 
 /** Rows sorted by a column: numbers by value, text by locale; empty values last either way. */
@@ -118,18 +125,21 @@ export function DataRequestCard({ request }: { request: ChatRequest }) {
     >
       {spec.text ? <Markdown text={spec.text} className="mt-1 text-[13px]" /> : null}
       {(data?.note || kind === 'chart') && (
-        <div className="mt-1 flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-          <p className="min-w-0 text-[12px] text-tx3 [overflow-wrap:anywhere]" data-testid="data-note">
+        // The Chart/Table toggle keeps one place, at the right (VM-1261): beside the note, or under it when it wraps.
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
+          <p className="min-w-0 flex-[1_1_16rem] text-[12px] text-tx3 [overflow-wrap:anywhere]" data-testid="data-note">
             {data?.note ?? ''}
           </p>
           {kind === 'chart' ? (
-            <Segmented
-              label="Show as"
-              value={view}
-              options={['chart', 'table'] as const}
-              labels={{ chart: 'Chart', table: 'Table' }}
-              onChange={setView}
-            />
+            <div className="ml-auto shrink-0" data-testid="data-view-toggle">
+              <Segmented
+                label="Show as"
+                value={view}
+                options={['chart', 'table'] as const}
+                labels={{ chart: 'Chart', table: 'Table' }}
+                onChange={setView}
+              />
+            </div>
           ) : null}
         </div>
       )}
@@ -208,7 +218,7 @@ export function DataTable({
                 {data.columns.map((c) => (
                   <td
                     key={c.key}
-                    className={`px-2 py-1 align-top ${numeric(c) ? 'text-right font-mono whitespace-nowrap tabular-nums' : 'max-w-[40ch] [overflow-wrap:anywhere]'}`}
+                    className={`px-2 py-1 align-top ${numeric(c) ? 'text-right font-mono whitespace-nowrap tabular-nums' : 'max-w-[40ch] min-w-[12ch] break-words'}`}
                   >
                     {formatValue(r[c.key], c.format)}
                   </td>
@@ -293,6 +303,10 @@ export function DataChart({ data, title }: { data: ChatData; title: string }) {
   };
   const shown = hover !== null ? data.rows[hover] : undefined;
   const ticks = n <= 3 ? data.rows.map((_, i) => i) : [0, Math.floor((n - 1) / 2), n - 1];
+  const tickLabels = axisLabels(
+    ticks.map((i) => (data.x ? data.rows[i]?.[data.x] : i + 1)),
+    xc?.format ?? 'text',
+  );
   return (
     <div className="mt-2 flex min-w-0 flex-col gap-1.5" onPointerLeave={() => setHover(null)}>
       {/* The tooltip: the hovered x and every series' value, in the series' colours. */}
@@ -428,9 +442,9 @@ export function DataChart({ data, title }: { data: ChatData; title: string }) {
           : null}
       </div>
       <div className="flex justify-between gap-2 font-mono text-[11px] text-tx3">
-        {ticks.map((i) => (
+        {ticks.map((i, k) => (
           <span key={i} className="min-w-0 truncate">
-            {xLabel(i)}
+            {tickLabels[k]}
           </span>
         ))}
       </div>
@@ -453,6 +467,29 @@ export function DataChart({ data, title }: { data: ChatData; title: string }) {
       ) : null}
     </div>
   );
+}
+
+/**
+ * The x-axis labels of a chart in one format (VM-1261): on a time axis that is not all today every label carries its
+ * date (`7 Dec 02:03 · 7 Dec 13:45 · 8 Dec 01:47`, never a bare `01:47` after midnight).
+ */
+export function axisLabels(
+  values: readonly (ChatDataValue | undefined)[],
+  format: DataFormat,
+  now = Date.now(),
+): string[] {
+  if (format !== 'time') return values.map((v) => formatValue(v, format));
+  const iso = (v: ChatDataValue | undefined) =>
+    typeof v === 'number' ? new Date(v).toISOString() : typeof v === 'string' ? v : null;
+  const today = new Date(now).toDateString();
+  const allToday = values.every((v) => {
+    const t = iso(v);
+    return t !== null && new Date(t).toDateString() === today;
+  });
+  return values.map((v) => {
+    const t = iso(v);
+    return t === null || t === '' ? '–' : timeLabel(t, now, !allToday);
+  });
 }
 
 /** A line through the values; a missing value breaks it, a lone point becomes a short dash. */

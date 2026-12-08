@@ -145,4 +145,14 @@ describe('RunLogService (task VM-54)', () => {
     svc.end(plain, 'succeeded', 'agent finished', 'node:pi');
     expect(log.list(plain.id).at(-1)).toMatchObject({ step: 'end', state: 'ok' });
   });
+
+  it('a lost run ends with a failed step, red like a failed run (VM-1238); a stopped one warns', () => {
+    const svc = new RunService({ db: mdb, repos: mdb.repos, events, runLog: log });
+    const lost = mkRun();
+    svc.end(lost, 'lost', 'node pi unreachable for 10 min; the session is gone', 'system');
+    expect(log.list(lost.id).at(-1)).toMatchObject({ step: 'end', state: 'failed' });
+    const stopped = mkRun();
+    svc.end(stopped, 'stopped', 'stopped by the owner', 'owner');
+    expect(log.list(stopped.id).at(-1)).toMatchObject({ step: 'end', state: 'warn' });
+  });
 });

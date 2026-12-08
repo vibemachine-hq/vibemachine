@@ -4246,3 +4246,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the default, nothing breaks). Merges a git provider performs through its API keep the provider account as author:
   those APIs either ignore an author or need extra per-provider calls, out of scope here. The optional
   `mode_suffix` was left out.
+- 2026-12-08 (task VM-1248): **the master's generated keys are rotated by deleting them.** API.md already said that
+  deleting `VIBEM_VAPID_KEYS` rotates the Web Push keys, but `DELETE /secrets/:name` refused it (and `VIBEM_ANSWER_KEY`)
+  with a 409 saying "delete it to rotate". DELETE of these two now works; the push service and the answer links drop
+  their cached key once the vault no longer has it, so the running master generates new ones on next use. POST and
+  PATCH stay refused; deploy keys stay refused everywhere. Settings › Secrets shows them as `system · …` with Rotate as
+  the only action.

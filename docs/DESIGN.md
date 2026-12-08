@@ -73,7 +73,10 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
   fills the main area (1280/390 layouts unchanged). Full-height tools (Workbench, Chats, run transcript) follow their
   own layout. The run page fits 1280×800 (VM-1235): above it the project header is compact on desktop (the name on
   one line, cut with the full name as its title; no plain scheduler line — blockers, draining and pause points still
-  show), and from `lg` the read-only banner sits at the top of the side column instead of above the transcript.
+  show), and from `lg` the read-only banner sits at the top of the side column instead of above the transcript. From `lg` the
+  run's `image` fact fills the rest of the first facts row (cut, the full reference in its title) and the steer
+  composer's hint keeps one line (the key hint cut, the note whole): the box keeps its room also with the red
+  node-offline line in the header.
 - Everything is reachable by URL (`/projects/:slug/board?task=SM-312`), drawers included.
 - Live data via WS `/events`; new items fade in, never reorder under the cursor.
 

@@ -118,12 +118,23 @@ export function actorLabel(actor: string): string {
 const ISO_TIME = /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})\b/g;
 const FIELD_LIST = /\(([a-z][a-z0-9]*(?:_[a-z0-9]+)*(?:, [a-z][a-z0-9]*(?:_[a-z0-9]+)*)*)\)$/;
 
+/** A raw API failure inside a summary: `PATCH /projects/shop/config → 400 validation_failed: invalid project config`. */
+const API_FAILURE = /\b(?:GET|POST|PUT|PATCH|DELETE) \/\S+ → (\d{3}) [a-z][a-z0-9_]*: /g;
+/** `integration:01M99…` and the like: an actor-style reference to an object by its id. */
+const KIND_ID = /\b([a-z][a-z_]*):(?=[0-9A-HJKMNP-TV-Z]{26}\b)/g;
+/** A ULID (26 Crockford base32 characters). */
+const ULID = /\b[0-9A-HJKMNP-TV-Z]{26}\b/g;
+
 /**
  * Activity summaries as people read them (task 342): ISO timestamps become `Thu 26 Nov 20:03` in the browser's zone,
- * a trailing list of changed field names `(milestone_id, due_at)` becomes `(milestone, due at)`.
+ * a trailing list of changed field names `(milestone_id, due_at)` becomes `(milestone, due at)`; a raw API failure
+ * reads as its message (`HTTP 400: invalid project config`) and `integration:<id>` as `integration <id>` (VM-1243;
+ * {@link splitIds} then shortens the id).
  */
 export function readableSummary(summary: string): string {
   return summary
+    .replace(API_FAILURE, (_, status: string) => `HTTP ${status}: `)
+    .replace(KIND_ID, (_, kind: string) => `${kind.replace(/_/g, ' ')} `)
     .replace(ISO_TIME, (iso) => {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return iso;
@@ -136,4 +147,23 @@ export function readableSummary(summary: string): string {
         .map((f) => f.replace(/_ids?$/, (m) => (m === '_ids' ? 's' : '')).replace(/_/g, ' '));
       return `(${names.join(', ')})`;
     });
+}
+
+/** The short form of an id in text: its last 8 characters in lower case, as runs show theirs (`run 1a2b3c4d`). */
+export const shortId = (id: string): string => id.slice(-8).toLowerCase();
+
+/**
+ * Text split around the ULIDs in it (VM-1243): a 26-character id in an activity summary is shown short and in mono,
+ * the full id on hover.
+ */
+export function splitIds(text: string): (string | { id: string })[] {
+  const out: (string | { id: string })[] = [];
+  let at = 0;
+  for (const m of text.matchAll(ULID)) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push({ id: m[0] });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length || out.length === 0) out.push(text.slice(at));
+  return out;
 }

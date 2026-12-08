@@ -66,9 +66,10 @@ export class AnswerLinks {
   }
 
   private hmacKey(): Buffer {
-    if (this.key) return this.key;
     const vault = this.deps.vault;
     if (!vault) throw new Error('answer buttons need the secrets vault');
+    // Deleting the secret rotates the key (VM-1248): the cache holds only while it exists.
+    if (this.key && vault.get(ANSWER_KEY_SECRET)) return this.key;
     if (vault.get(ANSWER_KEY_SECRET)) {
       try {
         const k = Buffer.from(vault.reveal(ANSWER_KEY_SECRET), 'base64url');

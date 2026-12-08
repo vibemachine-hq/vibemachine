@@ -10,6 +10,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import { ANSWER_KEY_SECRET } from '../src/push/answer-links.js';
 import { deviceLabel, VAPID_SECRET } from '../src/push/service.js';
 import type { PushTransport } from '../src/push/webpush.js';
 import { memoryDb } from './db.js';
@@ -159,6 +160,23 @@ describe('web push API and notifier (task 86)', () => {
     expect((await call('POST', '/secrets', { name: VAPID_SECRET, value: 'x' })).status).toBe(409);
     expect((await call('DELETE', `/push/subscriptions/${sub.body.id as string}`)).status).toBe(200);
     expect((await call('DELETE', `/push/subscriptions/${sub.body.id as string}`)).status).toBe(404);
+  });
+
+  it('the generated keys are rotated by deleting them, never written by hand; deploy keys stay refused (VM-1248)', async () => {
+    const first = (await call('GET', '/push/key')).body.public_key as string;
+    const put = await call('POST', '/secrets', { name: VAPID_SECRET, value: 'x' });
+    expect(put.status).toBe(409);
+    // The message names a way that works.
+    expect(JSON.stringify(put.body)).toContain('to rotate them, delete it (Settings › Secrets › Rotate)');
+    expect((await call('PATCH', `/secrets/${VAPID_SECRET}`, { name: 'OTHER' })).status).toBe(409);
+    expect((await call('DELETE', `/secrets/${VAPID_SECRET}`)).status).toBe(200);
+    expect(db.repos.secrets.get(VAPID_SECRET)).toBeUndefined();
+    // The running master does not keep the deleted keys: the next use generates new ones.
+    const second = (await call('GET', '/push/key')).body.public_key as string;
+    expect(second).not.toBe(first);
+    expect(db.repos.secrets.get(VAPID_SECRET)).toBeDefined();
+    expect((await call('DELETE', `/secrets/${ANSWER_KEY_SECRET}`)).status).toBe(404); // not generated yet: nothing to rotate
+    expect((await call('DELETE', '/secrets/VIBEM_DEPLOY_KEY_01M97Z0000000000000000000P')).status).toBe(409);
   });
 
   it('pushes routed events with deep links; unrouted ones stay quiet; gone subscriptions are removed', async () => {

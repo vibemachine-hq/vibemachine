@@ -9,7 +9,7 @@ import type { ActivityEvent, Project } from '@vibem/shared';
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
-import { actorLabel, clock, dayLabel, fullTime, readableSummary } from '../ui/format.js';
+import { actorLabel, clock, dayLabel, fullTime, readableSummary, shortId, splitIds } from '../ui/format.js';
 import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
@@ -313,6 +313,19 @@ function useActivity(f: ActivityFilter, paged: boolean) {
 
 type ProjectRef = Pick<Project, 'id' | 'slug' | 'name'> & { internal?: boolean };
 
+/** A summary with its task keys linked and its ids short and mono, the full id on hover (VM-1243). */
+export function SummaryText({ text }: { text: string }) {
+  return splitIds(text).map((p, i) =>
+    typeof p === 'string' ? (
+      <TaskKeyText key={i} text={p} />
+    ) : (
+      <span key={i} className="font-mono text-[0.92em]" title={p.id}>
+        {shortId(p.id)}
+      </span>
+    ),
+  );
+}
+
 export function ActivityRow({
   ev,
   project,
@@ -365,7 +378,7 @@ export function ActivityRow({
         className="min-w-0 flex-1 [overflow-wrap:anywhere] whitespace-pre-wrap"
         style={danger ? { color: toneVar('red') } : undefined}
       >
-        <TaskKeyText text={readableSummary(ev.summary)} />
+        <SummaryText text={readableSummary(ev.summary)} />
       </p>
       <div className="flex min-w-0 items-center gap-3 text-[12px] @5xl:w-[160px] @5xl:shrink-0 @5xl:justify-end">
         <span className="truncate font-mono text-tx3" title={ev.actor}>

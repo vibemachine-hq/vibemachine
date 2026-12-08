@@ -272,7 +272,7 @@ function TranscriptToolbar({
           aria-label="Show"
           value={filter}
           onChange={(e) => setFilter(e.target.value as TranscriptFilter)}
-          className="h-8 w-28 shrink-0 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx max-md:h-10 @4xl:hidden"
+          className="h-8 w-28 shrink-0 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx max-md:h-11 @4xl:hidden"
         >
           {FILTERS.map((f) => (
             <option key={f.id} value={f.id}>{`${f.label} ${counts[f.id]}`}</option>
@@ -284,7 +284,7 @@ function TranscriptToolbar({
           aria-pressed={expandAll}
           title={expandAll ? 'Tool calls expanded — collapse them' : 'Expand all tool calls'}
           onClick={() => setExpandAll(!expandAll)}
-          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md border max-md:size-10 ${
+          className={`inline-flex size-8 shrink-0 items-center justify-center rounded-md border max-md:size-11 ${
             expandAll ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2 hover:bg-s2'
           }`}
         >

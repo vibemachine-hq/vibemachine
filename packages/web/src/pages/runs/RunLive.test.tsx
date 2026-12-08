@@ -7,7 +7,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { deadlineText, elapsed, limitSource, nextTimeLimit, processTree, runLimits, timeLimit } from './model.js';
 import type { Block } from '../../transcript/model.js';
-import { lastSteer, latestTodos, monitorKey, monitorProblem, RunLive } from './RunLive.js';
+import { lastSteer, latestTodos, monitorKey, monitorProblem, RunLive, TodoCard } from './RunLive.js';
 import { ApiError } from '../../lib/api.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -223,6 +223,26 @@ describe('a disconnected node (VM-373)', () => {
     expect(column.indexOf(text)).toBeLessThan(column.indexOf('>Resources</h2>'));
     expect(html).not.toContain('role="alert"');
     expect(html).toContain('Not available: no live data from the node.');
+    // No measured-looking zero for subagent calls either (VM-1238).
+    expect(html).toMatch(/Subagent calls<\/dt><dd class="font-mono">—<\/dd>/);
+  });
+});
+
+describe('Run Live cosmetics round 3 (VM-1238)', () => {
+  it('a connected node shows the subagent calls; the control bar says how long it ran like the header', () => {
+    const c = new QueryClient();
+    c.setQueryData(monitorKey(R), monitor);
+    const long = { ...run, started_at: new Date(Date.now() - 108 * 60_000).toISOString() } as Run;
+    const html = renderToString(
+      <QueryClientProvider client={c}>
+        <StaticRouter location="/">
+          <RunLive run={long} project={project} steer={null} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+    expect(html).toMatch(/Subagent calls<\/dt><dd class="font-mono">2<\/dd>/);
+    expect(html).toContain('ran 1h 48m');
+    expect(html).not.toContain('ran 108 min');
   });
 });
 
@@ -271,5 +291,21 @@ describe('a failed monitor request (VM-617)', () => {
       text: "pi did not report the run's live resources.",
       detail: 'Node did not answer.',
     });
+  });
+});
+
+describe("the agent's todo list has one name (VM-1238)", () => {
+  it('the Live card reads "Todos 1/2 done" like the transcript rows', () => {
+    const html = renderToString(
+      <TodoCard
+        todos={[
+          { text: 'read note', status: 'completed' },
+          { text: 'reply', status: 'pending' },
+        ]}
+      />,
+    );
+    expect(html).toMatch(/<h2[^>]*>Todos<\/h2>/);
+    expect(html).toContain('1/2 done');
+    expect(html).not.toContain('Agent&#x27;s plan');
   });
 });

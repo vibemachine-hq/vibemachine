@@ -918,7 +918,12 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     expect(c!.y + c!.height, `composer in view at ${width}`).toBeLessThanOrEqual(m.bottom + 0.5);
     if (width >= 1024) {
       expect(m.scroll, `the run page fits at ${width}×${height}`).toBeLessThan(2);
+      // The seeded node turns unreachable a minute after the master starts, so this usually runs with the red node
+      // line in the header (VM-1233): the image fact shares the first facts row and the steer hint keeps one line
+      // (VM-1235, attempt 2: 162 px with both on rows of their own).
       expect(b!.height, `the box keeps more than its minimum at ${width}×${height}`).toBeGreaterThan(170);
+      const hint = await page.getByTestId('composer-hint').boundingBox();
+      expect(hint!.height, `the steer hint keeps one line at ${width}`).toBeLessThan(20);
       // The read-only banner sits in the side column, not above the transcript.
       await expect(
         page.getByRole('complementary', { name: 'Run context' }).getByTestId('read-only-banner'),
@@ -2864,6 +2869,141 @@ test('tables and charts (VM-1003): a sortable table and dataset charts inline wi
   }
 });
 
+test('chat widgets round 3 (VM-1261): text columns keep their words, one date format per axis, the toggle at the right, cron in words', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const base0 = {
+    project_id: shop.id,
+    run_id: chat.id,
+    delivered_to: null,
+    created_by: `run:${chat.id}`,
+    resolved_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  };
+  const shown = (id: string, i: number, kind: 'table' | 'chart', spec: Record<string, unknown>) => ({
+    ...base0,
+    id: `01M97Z00000000000000000${id}`,
+    kind,
+    spec,
+    state: 'answered',
+    answer: { shown: true },
+    summary: 'shown: rows',
+    resolved_by: 'system',
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+  });
+  const next = new Date(Date.now() + 5 * 86400_000).toISOString();
+  // A line over the last 26 hours: its axis crosses midnight.
+  const hours = Array.from({ length: 27 }, (_, i) => new Date(Date.now() - (26 - i) * 3600_000).toISOString());
+  const long = 'research-checkout-service-production-eu-west-1-blue-green-deployment';
+  const requests = [
+    shown('TB1', 0, 'table', {
+      title: 'Runs per mode, last 7 days',
+      rows: [
+        { mode: 'dev', runs: 41, cost: 12.4, tokens: 1_830_000, time: 5_400_000 },
+        { mode: 'merge', runs: 9, cost: 0.6, tokens: 41_000, time: 600_000 },
+        { mode: long, runs: 2, cost: 1.9, tokens: 230_000, time: 900_000 },
+      ],
+      columns: [
+        { key: 'mode', label: 'Mode' },
+        { key: 'runs', format: 'number' },
+        { key: 'cost', format: 'usd' },
+        { key: 'tokens', format: 'tokens' },
+        { key: 'time', label: 'Time', format: 'duration_ms' },
+      ],
+    }),
+    shown('CH1', 1, 'chart', {
+      title: 'Cost per day',
+      rows: [1, 2, 3, 4, 5, 6, 7].map((d) => ({ day: `2026-12-0${d}`, dev: 1 + d * 0.7, test: 0.5 + (d % 3) })),
+      columns: [
+        { key: 'day', label: 'Day' },
+        { key: 'dev', format: 'usd' },
+        { key: 'test', format: 'usd' },
+      ],
+      type: 'stacked',
+      x: 'day',
+      series: ['dev', 'test'],
+    }),
+    shown('CH2', 2, 'chart', {
+      title: 'CPU over the last day',
+      rows: hours.map((at, i) => ({ at, cpu: 10 + (i % 7) * 5 })),
+      columns: [
+        { key: 'at', label: 'Time', format: 'time' },
+        { key: 'cpu', label: 'CPU', format: 'percent' },
+      ],
+      type: 'line',
+      x: 'at',
+      series: ['cpu'],
+    }),
+    {
+      ...base0,
+      id: '01M97Z00000000000000000FU1',
+      kind: 'follow_up',
+      spec: {
+        when: { on: 'cron', cron: '0 9 * * 1', tz: 'Europe/Kyiv', at: next },
+        title: 'Weekly summary',
+        instruction: 'Summarise what moved.',
+      },
+      state: 'pending',
+      answer: null,
+      summary: null,
+      resolved_by: null,
+      resolved_at: null,
+      created_at: new Date(Date.now() + 2 * 3600_000 + 3000).toISOString(),
+    },
+  ];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // Table: a short text value stays on one line on a phone too ('merg / e' before); the long one wraps.
+    const table = page.locator('[data-testid="chat-request"][data-kind="table"]');
+    await table.scrollIntoViewIfNeeded();
+    const cell = (text: string) => table.locator('td', { hasText: text }).first();
+    const merge = (await cell('merge').boundingBox())!;
+    const dev = (await cell('dev').boundingBox())!;
+    expect(merge.height, '"merge" on one line').toBeLessThanOrEqual(dev.height + 0.5);
+    expect(merge.width, 'the text column keeps at least 12ch').toBeGreaterThan(80);
+    await check(page, w, info, `vm1261-table-${theme}`, { keepLayout: true });
+    // Charts: dates as everywhere ('1 Dec', not '2026-12-01'); an axis over two days dates every label.
+    const charts = page.locator('[data-testid="chat-request"][data-kind="chart"]');
+    const days = charts.nth(0);
+    await days.scrollIntoViewIfNeeded();
+    await expect(days).toContainText('1 Dec');
+    await expect(days).not.toContainText('2026-12-0');
+    const line = charts.nth(1);
+    await line.scrollIntoViewIfNeeded();
+    const ticks = await line.locator('[data-testid="data-chart"] + div > span').allInnerTexts();
+    expect(ticks).toHaveLength(3);
+    for (const t of ticks)
+      expect(t, `axis label ${t} carries its date`).toMatch(/^\d{1,2} [A-Z][a-z]{2}( \d{2}:\d{2})?$/);
+    // The Chart/Table toggle sits at the right edge of the chart in both cards.
+    for (const c of [days, line]) {
+      const [t, chart] = [
+        await c.getByTestId('data-view-toggle').boundingBox(),
+        await c.getByTestId('data-chart').boundingBox(),
+      ];
+      expect(Math.abs(t!.x + t!.width - (chart!.x + chart!.width)), 'toggle at the right').toBeLessThan(2);
+    }
+    await check(page, w, info, `vm1261-charts-${theme}`, { keepLayout: true });
+    // Follow-up: the cron in words with its next time in the page's format; no raw expression, no UTC.
+    const fu = page.locator('[data-testid="chat-request"][data-kind="follow_up"]');
+    await fu.scrollIntoViewIfNeeded();
+    await expect(fu.getByTestId('follow-up-when')).toHaveText(
+      /^every Monday at 09:00 \(Europe\/Kyiv\), next \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/,
+    );
+    await expect(fu).not.toContainText('UTC');
+    await expect(fu).not.toContainText('0 9 * * 1');
+    await check(page, w, info, `vm1261-follow-up-${theme}`, { keepLayout: true });
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('controller before and after the first message: model chip, readable status line, HH:mm:ss turn time (VM-708)', async ({
   page,
 }, info) => {
@@ -4144,6 +4284,15 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await page.getByLabel('Compare with run').selectOption({ index: 1 });
   await expect(page.getByLabel('Image compare').locator('img')).toHaveCount(2);
   await check(page, w, info, 'run-artifacts-compare');
+  // VM-1236: the design run's screenshots (playlist-export-*) share no name with an earlier run's, so there is
+  // nothing to compare with: no select (it listed the test runs and showed only "No screenshot named …").
+  const design = runs.find((r) => r.mode === 'design')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${design.id}?tab=artifacts`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Show playlist-export-1280.png' })).toBeVisible();
+  await expect(page.getByLabel('Compare with run')).toHaveCount(0);
+  await expect(page.getByText(/“Compare with run”/)).toHaveCount(0);
+  await check(page, w, info, 'vm1236-design-artifacts');
 });
 
 test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392, VM-1234)', async ({
@@ -6340,6 +6489,8 @@ async function smallTargets(page: Page): Promise<string[]> {
     for (const el of els) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      // The body of a closed <details> keeps a layout box but is not rendered (content-visibility: hidden).
+      if (!el.checkVisibility({ visibilityProperty: true })) continue;
       if (el.closest('[aria-hidden="true"], [inert], [aria-readonly="true"]')) continue;
       let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
       const after = getComputedStyle(el, '::after');
@@ -6421,6 +6572,161 @@ test('phone touch targets are at least 44 px: Settings, Notifications, Prompt bu
     await check(page, w, info, shot);
   }
   expect(found).toEqual([]);
+  expect(w.problems).toEqual([]);
+});
+
+test('phone touch targets are at least 44 px: run pages and their tabs, the Stop dialog, the runs list, a stopped chat (VM-1237)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'phone', 'touch targets are a phone check; desktop keeps its density');
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: (Item & { mode: string; status: string })[] }>(page, `/runs?project=${p.id}&limit=50`))
+      .items;
+  };
+  const shop = await runsOf('shop');
+  const live = shop.find((r) => r.status === 'running' && r.mode === 'dev')!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  const chat = shop.find((r) => r.mode === 'chat' && ['stopped', 'succeeded', 'failed'].includes(r.status));
+  const failed = (await runsOf('sync-music')).find((r) => r.mode === 'test' && r.status === 'failed')!;
+  const screens: [string, string][] = [
+    ...['transcript', 'live', 'log', 'artifacts', 'details'].map((t): [string, string] => [
+      `/projects/shop/runs/${live.id}?tab=${t}`,
+      `touch1237-live-${t}`,
+    ]),
+    ...['transcript', 'log', 'artifacts', 'details'].map((t): [string, string] => [
+      `/projects/sync-music/runs/${failed.id}?tab=${t}`,
+      `touch1237-failed-${t}`,
+    ]),
+    ['/projects/shop/runs', 'touch1237-runs'],
+    ['/projects/sync-music/runs', 'touch1237-runs-music'],
+    ...(chat ? [[`/projects/shop/chats/${chat.id}`, 'touch1237-chat-ended'] as [string, string]] : []),
+  ];
+  const found: string[] = [];
+  for (const [path, shot] of screens) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    found.push(...(await smallTargets(page)).map((s) => `${path}: ${s}`));
+    await check(page, w, info, shot);
+  }
+  // The Stop dialog (its close × and buttons) on the live run.
+  await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  found.push(...(await smallTargets(page)).map((s) => `Stop dialog: ${s}`));
+  await check(page, w, info, 'touch1237-stop-dialog');
+  expect(found).toEqual([]);
+  expect(w.problems).toEqual([]);
+});
+
+test('activity summaries: short mono ids, kind words, readable API failures, on /activity and the Dashboard (VM-1243)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const REQ = '01M99NC3DDKRNXR716W4TCQVAC';
+  const INTEG = '01M99NC4HZ5BYGQ9JX2V7KXF1M';
+  const PROPOSAL = '01M99JAQ6N6187K37W72CDA69C';
+  const ts = new Date().toISOString();
+  const ev = (id: string, type: string, summary: string) => ({
+    id,
+    seq: 1,
+    ts,
+    type,
+    actor: 'owner',
+    project_id: null,
+    summary,
+    data: {},
+    run_id: null,
+    task_id: null,
+    node_id: null,
+    schema_version: 1,
+    request_id: null,
+    trace_id: null,
+  });
+  const items = [
+    ev('01JVM1243EV000000000000003', 'chat_request.cancelled', `chat request ${REQ} cancelled: dismissed by the owner`),
+    ev('01JVM1243EV000000000000002', 'secret.created', `secret PLANE_TRACKER_TOKEN created for integration:${INTEG}`),
+    ev(
+      '01JVM1243EV000000000000001',
+      'confirmation.failed',
+      `owner via controller proposal ${PROPOSAL}: failed: PATCH /projects/shop/config → 400 validation_failed: invalid project config`,
+    ),
+  ];
+  await page.route('**/api/v1/activity?**', (r) => r.fulfill({ json: { items, next_cursor: null } }));
+  for (const path of ['/activity', '/']) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const row = (text: string) => page.locator('li').filter({ hasText: text }).filter({ visible: true }).first();
+    const req = row('cancelled: dismissed by the owner');
+    await expect(req).toContainText('chat request w4tcqvac cancelled');
+    await expect(req.locator(`span[title="${REQ}"]`)).toHaveCSS('font-family', /mono/i);
+    await expect(row('PLANE_TRACKER_TOKEN')).toContainText('created for integration 2v7kxf1m');
+    const failed = row('invalid project config');
+    await expect(failed).toContainText(
+      `proposal ${PROPOSAL.slice(-8).toLowerCase()}: failed: HTTP 400: invalid project config`,
+    );
+    await expect(failed).not.toContainText('validation_failed');
+    await expect(failed).not.toContainText('PATCH /projects');
+    // No 26-character id as visible text anywhere in the rows.
+    for (const id of [REQ, INTEG, PROPOSAL]) await expect(page.getByText(id)).toHaveCount(0);
+    await check(page, w, info, `vm1243-activity-${path === '/' ? 'dashboard' : 'page'}`);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test("Settings › Secrets: the master's generated keys are system secrets with Rotate as the only action (VM-1248)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The key exists once Web Push was used (generated on first use).
+  expect((await page.request.get(`${base()}/api/v1/push/key`)).ok()).toBe(true);
+  await page.goto(`${base()}/settings/secrets`);
+  await settle(page);
+  const row = page.locator('tr', { hasText: 'VIBEM_VAPID_KEYS' }).filter({ visible: true });
+  await expect(row).toContainText('system · Web Push keys');
+  await expect(row).toContainText('Web Push notifications');
+  await expect(row.getByRole('button')).toHaveCount(1);
+  await expect(row.getByRole('button', { name: 'Rotate VIBEM_VAPID_KEYS' })).toBeVisible();
+  await check(page, w, info, 'vm1248-secrets');
+  // The dialog says what rotating does; cancelled here (the worker's master keeps its keys for the other tests).
+  await row.getByRole('button', { name: 'Rotate VIBEM_VAPID_KEYS' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Rotate VIBEM_VAPID_KEYS?');
+  await expect(dialog).toContainText('Every device then has to enable notifications again');
+  await check(page, w, info, 'vm1248-rotate-dialog');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
+test('Settings › About › Database: biggest tables show whole names, no hidden Growth column on phones (VM-1254)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings/about`);
+  await settle(page);
+  const table = page.getByTestId('db-tables');
+  await table.scrollIntoViewIfNeeded();
+  const m = await table.evaluate((el) => ({
+    overflow: el.parentElement!.scrollWidth - el.parentElement!.clientWidth,
+    cut: [...el.querySelectorAll<HTMLElement>('tbody td:first-child')]
+      .filter((td) => td.scrollWidth > td.clientWidth + 1)
+      .map((td) => td.title),
+    rows: el.querySelectorAll('tbody tr').length,
+  }));
+  expect(m.rows).toBeGreaterThan(0);
+  expect(m.cut, 'table names cut').toEqual([]);
+  expect(m.overflow, 'the table scrolls sideways').toBeLessThanOrEqual(1);
+  if (info.project.name === 'phone') {
+    await expect(table.getByRole('columnheader', { name: 'Growth' })).toBeHidden();
+    await expect(table.locator('tbody tr').first()).toContainText('growth ');
+  } else {
+    await expect(table.getByRole('columnheader', { name: 'Growth' })).toBeVisible();
+  }
+  await check(page, w, info, 'vm1254-db-tables');
   expect(w.problems).toEqual([]);
 });
 
@@ -9801,6 +10107,27 @@ test('command palette: actions are matched by their verb (task 400)', async ({ p
   await page.keyboard.press('Control+k');
   await page.keyboard.type('run now');
   await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
+});
+
+test("command palette: 'history' jumps to History like 'activity' and 'jobs' (VM-1244)", async ({ page }, info) => {
+  test.skip(info.project.name === 'phone', 'the palette is desktop only (phones open the Search page)');
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    const palette = page.getByRole('dialog', { name: 'Command palette' });
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('history');
+    const jump = palette.getByRole('group', { name: 'Jump to' });
+    await expect(jump.getByRole('option').first()).toContainText('History');
+    await expect(jump.getByRole('option').first()).toContainText('page');
+    await check(page, w, info, `vm1244-palette-history-${theme}`);
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/activity\/history$/);
+  }
+  expect(w.problems).toEqual([]);
 });
 
 test('project header follows a pause/resume made elsewhere without a reload (task 502)', async ({ page }, info) => {
@@ -17028,6 +17355,41 @@ test("board live mark, runs rows, project header and the run page say when a liv
     await check(page, w, info, `run1233-node-down-${theme}`);
   }
   await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
+  expect(w.problems).toEqual([]);
+});
+
+test('run page cosmetics round 3: Details usage of a run that never started, one duration format, one todo name (VM-1238)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type R = Item & { mode: string; status: string; started_at: string | null };
+  const long = 'kvartyrna-bukhhalteriia';
+  const p = await api<Item>(page, `/projects/${long}`);
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+  // Details › Usage of a run that failed before it started: "–" like the runs list, not 0 / 0.
+  const never = runs.find((r) => r.status === 'failed' && !r.started_at)!;
+  expect(never, 'a seeded run that failed before it started').toBeTruthy();
+  await page.goto(`${base()}/projects/${long}/runs/${never.id}?tab=details`);
+  await settle(page);
+  const usage = page
+    .locator('section, div')
+    .filter({ has: page.getByRole('heading', { name: 'Usage', exact: true }) })
+    .last();
+  await expect(usage).toContainText(/Input\s*–\s*Output\s*–\s*Cache read \/ write\s*–/);
+  await expect(usage).not.toContainText('0 / 0');
+  await check(page, w, info, 'run1238-details-never-started');
+  // Live: the control bar says how long the run ran like the header (`1h 55m`), the todo card has the transcript's
+  // name, and without live data Subagent calls is "—", not 0.
+  const live = runs.find((r) => r.status === 'running')!;
+  expect(live, 'the seeded running run').toBeTruthy();
+  await page.goto(`${base()}/projects/${long}/runs/${live.id}?tab=live`);
+  await settle(page);
+  const bar = page.getByLabel('Run control');
+  await expect(bar).toContainText(/ran (\d+s|\d+m|\d+h \d{2}m|\d+d \d+h)/);
+  await expect(bar).not.toContainText(/ran \d+ min/);
+  await expect(page.getByText("Agent's plan")).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Todos', exact: true })).toBeVisible();
+  await check(page, w, info, 'run1238-live');
   expect(w.problems).toEqual([]);
 });
 
