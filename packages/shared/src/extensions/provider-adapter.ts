@@ -40,6 +40,11 @@ export interface AgentRunSpec {
   configOverrides?: readonly string[];
   /** opencode: config merged into `OPENCODE_CONFIG_CONTENT` (provider options, the run's `mcp` servers; VM-1153). */
   opencodeConfig?: Readonly<Record<string, unknown>>;
+  /**
+   * opencode: options of the run's own provider, merged into `provider.<id>.options` (OpenRouter's routing: the
+   * request's `provider` object and `preset`, VM-1314).
+   */
+  providerOptions?: Readonly<Record<string, unknown>>;
   /** Extra environment for the CLI (never secrets in logs). */
   env?: Readonly<Record<string, string>>;
   /** The CLI runs as root in its container (config `run_as: root`, task 139). */

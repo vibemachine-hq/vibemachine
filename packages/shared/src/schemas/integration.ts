@@ -10,6 +10,8 @@ import type { RunMode } from './run.js';
 import { SecretName, SecretRefInput, SecretRefName } from './misc.js';
 import { named } from './registry.js';
 
+export * from './openrouter.js';
+
 /** Roles an integration can serve (§17.44.2). */
 export const INTEGRATION_KINDS = ['git', 'registry', 'notify', 'ai', 'tracker', 'deploy', 'secrets', 'mcp'] as const;
 export const IntegrationKind = named('IntegrationKind', z.enum(INTEGRATION_KINDS));
@@ -203,8 +205,11 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
   ],
 };
 
-/** Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176). */
-export const INTEGRATION_RESERVED_SETTINGS: readonly string[] = ['events', 'poll_seconds'];
+/**
+ * Settings with their own controls in the dialog, never offered as plain fields (VM-859, VM-1176); `account_kind` is
+ * the account mirror's (VM-819, in the openrouter schema since VM-1314).
+ */
+export const INTEGRATION_RESERVED_SETTINGS: readonly string[] = ['events', 'poll_seconds', 'account_kind'];
 
 /** Stable capability names per kind (§17.44.3). Features check these, never provider names. */
 export const INTEGRATION_CAPABILITIES: Readonly<Record<IntegrationKind, readonly string[]>> = {

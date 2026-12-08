@@ -383,6 +383,8 @@ describe('OpenRouter end to end (VM-1315)', () => {
       provider: 'openrouter',
       kinds: ['ai'],
       auth: { method: 'token', secret: 'OR_KEY' },
+      // OpenRouter routing (VM-1314): reaches opencode's provider.openrouter.options.
+      settings: { provider_order: ['moonshotai', 'deepinfra/fp8'], data_collection: 'allow' },
     });
     expect(or.status, JSON.stringify(or.body)).toBe(201);
     const model = 'openrouter/moonshotai/kimi-k3';
@@ -422,7 +424,12 @@ describe('OpenRouter end to end (VM-1315)', () => {
     expect(spec.env.CODEX_HOME).toBeUndefined();
     // opencode allows only the key's listed models plus declared ones: the run's model is declared (VM-1313).
     expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!)).toMatchObject({
-      provider: { openrouter: { models: { 'moonshotai/kimi-k3': {} } } },
+      provider: {
+        openrouter: {
+          options: { provider: { order: ['moonshotai', 'deepinfra/fp8'], data_collection: 'allow' } },
+          models: { 'moonshotai/kimi-k3': {} },
+        },
+      },
       mcp: { context7: { type: 'local', enabled: true } },
     });
     expect(run.task_ids).toEqual([task.body.id]);

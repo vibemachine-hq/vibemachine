@@ -317,8 +317,11 @@ export function automaticStart(actor: string): boolean {
 
 /** First protocol whose nodes run the opencode-harness providers (`run.start.provider` `gemini`, VM-1155). */
 export const OPENCODE_RUN_PROTOCOL = 41;
-/** First protocol whose nodes take `run.start.provider` `openrouter` (VM-1313). */
-export const OPENROUTER_RUN_PROTOCOL = 44;
+/**
+ * First protocol whose nodes take `run.start.provider` `openrouter` (VM-1313) with its routing (`run.start.openrouter`,
+ * VM-1314): an older node would drop `data_collection: deny`, so it gets no openrouter run.
+ */
+export const OPENROUTER_RUN_PROTOCOL = 45;
 
 /** An opencode-harness provider on a node too old for it (VM-1155); null = fine or unknown. */
 export function harnessRefusal(provider: string, protocol: number | undefined): string | null {

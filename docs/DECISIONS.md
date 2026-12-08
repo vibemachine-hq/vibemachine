@@ -4169,3 +4169,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   allows only that list plus models declared in its config, so the node declares the run's model rather than limit
   runs to a catalog; ids are kept as `openrouter/<vendor>/<model>` so a bare `anthropic/...` never gets mistaken
   for another provider. (4) Cost = OpenRouter's billed `usage.cost` as opencode reports it; no price table entries.
+- **OpenRouter routing: integration settings into opencode's provider options, protocol 45 for openrouter runs
+  (agent, VM-1314, 2026-12-08).** (1) The openrouter integration's settings take `provider_order` (OpenRouter provider
+  slugs) or `preset` (a preset slug), and `data_collection` (`allow|deny`, default `deny`); its schema is strict (an
+  unknown key or a list with a preset is a 400), and a settings PATCH of an account-backed row now replaces the settings
+  like on every other row (keeping only the mirror's `account_kind`), so a dropped order cannot linger beside a new
+  preset. (2) Measured with opencode 2.4.5 against a fake OpenRouter: `provider.openrouter.options.provider` goes into
+  the request as OpenRouter's `provider` object and `options.preset` as `preset`, unchanged, so the node writes
+  `{provider: {order?, data_collection}, preset?}` there (fixture `requests-openrouter-routing.json`). (3) The master
+  sends the routing as `run.start.openrouter` (protocol 45), and openrouter runs need protocol 45: a protocol-44 node
+  would ignore the field and send prompts without `data_collection: deny`, which must not happen silently. A node with
+  no routing on an openrouter run writes `deny`. `allow_fallbacks`, `sort`, `only`/`ignore` and the other routing keys
+  are not offered yet (strict schema; a later task can add them).

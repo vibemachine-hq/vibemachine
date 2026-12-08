@@ -31,6 +31,7 @@ import { TerminalKind } from './terminal.js';
 import { ATTACHMENT_MAX_FILES, NodeAttachment } from './attachment.js';
 import { ProbeCommand } from './probe.js';
 import { NodeLogBatch } from './node-log.js';
+import { OpenrouterRouting } from './openrouter.js';
 
 /** Heartbeat interval the master asks for (SPEC §3.3: every 10 s). */
 export const NODE_HEARTBEAT_INTERVAL_MS = 10_000;
@@ -1452,6 +1453,11 @@ export const NodeRunStartMessage = z.object({
         node_login: z.boolean(),
       })
       .nullable(),
+    /**
+     * OpenRouter routing of an `openrouter` run (protocol 45, task VM-1314): the account's integration settings, written
+     * into opencode's `provider.openrouter.options`. Absent on an openrouter run = `data_collection: deny` only.
+     */
+    openrouter: OpenrouterRouting.optional(),
     repos: z.array(RunStartRepo).max(50),
     /** Tool versions pinned by the project (task 280): installed when missing, on the session PATH instead of current. */
     tools: z.record(z.string().max(64), z.string().max(100)).optional(),

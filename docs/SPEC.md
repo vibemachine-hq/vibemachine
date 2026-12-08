@@ -6103,9 +6103,16 @@ maps `openrouter/*`); the catalog offers `openrouter/anthropic/claude-sonnet-5.5
 declares the run's model under `provider.openrouter.models` in opencode's config, because opencode allows only the
 models of the key's `GET /api/v1/models/user` list (which it fetches even with `OPENCODE_DISABLE_MODELS_FETCH`) plus
 declared ones. The cost is OpenRouter's billed `usage.cost`, which opencode reports as each step's `cost`. Default run
-modes chat, research, dev; egress `openrouter.ai`; effort accepted and not passed; nodes of protocol ≥ 44. Routing
-settings (`provider_order`/`preset`, `data_collection`) are VM-1314; Claude Code as the harness for `anthropic/*`
-models is VM-1316.
+modes chat, research, dev; egress `openrouter.ai`; effort accepted and not passed; nodes of protocol ≥ 45 (VM-1314). Routing
+(VM-1314): the integration's settings `provider_order` (OpenRouter provider slugs such as `anthropic`,
+`google-vertex`, `deepinfra/fp8`; 1–20, no repeats) or `preset` (a preset slug, not both), and `data_collection`
+(`allow|deny`, default `deny` = only providers that neither store nor train on prompts). The schema is strict: an
+unknown key, a list with a preset or a bad slug is a 400 (`vibem integration set <name> --setting
+provider_order='["anthropic"]' --setting data_collection=deny`; `--setting` replaces the settings, the account's
+`account_kind` stays). The master sends them as `run.start.openrouter` and the node writes them into opencode's
+`provider.openrouter.options` (`{provider: {order?, data_collection}, preset?}`), which opencode sends as the request's
+`provider` object and `preset`; without settings the run still gets `data_collection: deny`. Claude Code as the harness
+for `anthropic/*` models is VM-1316.
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 

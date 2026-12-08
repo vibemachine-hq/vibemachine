@@ -10,7 +10,13 @@ import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
-import { harnessOf, renderMcpConfig, type McpFormat, type RenderedMcpConfig } from '@vibem/agent-adapters';
+import {
+  harnessOf,
+  openrouterOptions,
+  renderMcpConfig,
+  type McpFormat,
+  type RenderedMcpConfig,
+} from '@vibem/agent-adapters';
 import type {
   RunLogState,
   RunLogStep,
@@ -3196,6 +3202,8 @@ export class RunExecutor {
         ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
         ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
         ...(withMcp?.opencode ? { opencodeConfig: { ...withMcp.opencode } } : {}),
+        // OpenRouter routing (VM-1314): the account's provider order or preset and data collection (deny by default).
+        ...(run.provider === 'openrouter' ? { providerOptions: openrouterOptions(run.openrouter) } : {}),
         ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
       };
       const command = adapter.command(commandSpec);

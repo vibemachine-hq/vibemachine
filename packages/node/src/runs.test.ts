@@ -4927,9 +4927,59 @@ describe('RunExecutor: opencode-harness runs (VM-1154)', () => {
     expect(spec.argv).not.toContain('--title');
     const config = JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!);
     expect(config.mcp).toBeUndefined();
-    expect(config.provider).toEqual({ openrouter: { models: { 'qwen/qwen3-coder': {} } } });
+    // No routing from the master: data collection is denied (VM-1314).
+    expect(config.provider).toEqual({
+      openrouter: { options: { provider: { data_collection: 'deny' } }, models: { 'qwen/qwen3-coder': {} } },
+    });
     await expect(ex.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' }))).rejects.toThrow(
       /no gemini adapter/,
     );
+  });
+
+  it("an openrouter run's routing reaches opencode's provider.openrouter.options (VM-1314)", async () => {
+    const ex = new RunExecutor(
+      executorOptions({
+        workspace: {
+          prepare: (input) =>
+            Promise.resolve({
+              sessionId: input.sessionId,
+              dir: '/w',
+              metaDir: join(tmp, 'sessions', 's3', 'meta'),
+              mounts: [],
+              user: '1000:1000',
+              repos: [],
+              env: {},
+            }),
+        },
+        adapters: { openrouter: new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true }) },
+      }),
+    );
+    ex.attach(channel);
+    runtime.script({ output: opencodeFixture('recorded-openrouter'), exitCode: 0 });
+    runtime.script({ output: opencodeFixture('recorded-openrouter'), exitCode: 0 });
+    await ex.start(
+      run({
+        provider: 'openrouter',
+        model: 'openrouter/anthropic/claude-sonnet-5.5',
+        openrouter: { order: ['anthropic', 'google-vertex'], data_collection: 'allow' },
+      }),
+    );
+    await until(() => runtime.started.length === 1);
+    const ordered = JSON.parse(runtime.started[0]!.env.OPENCODE_CONFIG_CONTENT!);
+    expect(ordered.provider.openrouter).toEqual({
+      options: { provider: { order: ['anthropic', 'google-vertex'], data_collection: 'allow' } },
+      models: { 'anthropic/claude-sonnet-5.5': {} },
+    });
+    await ex.start(
+      run({
+        id: '01M8A0000000000000000000R3',
+        provider: 'openrouter',
+        model: 'openrouter/anthropic/claude-sonnet-5.5',
+        openrouter: { preset: 'coding', data_collection: 'deny' },
+      }),
+    );
+    await until(() => runtime.started.length === 2);
+    const preset = JSON.parse(runtime.started[1]!.env.OPENCODE_CONFIG_CONTENT!);
+    expect(preset.provider.openrouter.options).toEqual({ provider: { data_collection: 'deny' }, preset: 'coding' });
   });
 });

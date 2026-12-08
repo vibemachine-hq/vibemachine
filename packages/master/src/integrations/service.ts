@@ -977,10 +977,15 @@ export class IntegrationService {
     const rest = {
       ...(recordAuth ? { auth: recordAuth } : {}),
       ...(kinds ? { kinds } : {}),
-      // A git provider's settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner
-      // goes too. Account rows keep what their record derives (`account_kind`) under the patch.
+      // Settings are replaced like on any row (VM-1176): a key left out is removed, so a cleared owner or OpenRouter
+      // routing (VM-1314) goes too. Account rows keep what their record derives (`account_kind`) under the patch.
       ...(settings
-        ? { settings: row.migrated_table === 'git_providers' ? settings : { ...mirrored.settings, ...settings } }
+        ? {
+            settings:
+              row.migrated_table === 'accounts' && mirrored.settings.account_kind !== undefined
+                ? { account_kind: mirrored.settings.account_kind, ...settings }
+                : settings,
+          }
         : {}),
       ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
       ...(mcp ? { mcp: { ...mirrored.mcp, ...mcp } } : {}),
