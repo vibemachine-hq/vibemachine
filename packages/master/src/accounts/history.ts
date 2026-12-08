@@ -6,6 +6,7 @@
  */
 import {
   accountLimitedUntil,
+  currentUsageWindow,
   limitForecast,
   providerWindowOf,
   windowCapacity,
@@ -153,7 +154,8 @@ export function accountUsage(a: Account, rows: readonly AccountSampleRow[], step
         utilization: windowUtilization(a.provider_limits, key, now),
         resets_at: resets,
         status: resets ? (w?.status ?? null) : null,
-        used_usd: a.usage_windows[key]?.cost_usd ?? 0,
+        // The current window's cost: an elapsed one reads 0 like on the Accounts page (VM-1282).
+        used_usd: currentUsageWindow(a, key, now).cost_usd,
         capacity_usd: windowCapacity(a, key, now),
         forecast: limitForecast(a.provider_limits, key, now),
       };

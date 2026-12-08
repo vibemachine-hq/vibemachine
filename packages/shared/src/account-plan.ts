@@ -42,6 +42,27 @@ export function providerWindowStart(
 }
 
 /**
+ * One of our usage windows as of `now` (VM-1282): the stored counters restart only at the next usage, so a window that
+ * started a span ago or more — or before a provider reset that has passed since — is over and reads as empty (no
+ * `window_start`). The Usage page, the Accounts page, the Dashboard and `vibem account show` agree on it.
+ */
+export function currentUsageWindow(
+  a: { provider_limits?: ProviderLimits | null; usage_windows: Record<UsageWindowKey, UsageWindow> },
+  key: UsageWindowKey,
+  now: number,
+): UsageWindow {
+  const w = a.usage_windows[key];
+  const start = w?.window_start ? Date.parse(w.window_start) : NaN;
+  const reset = Date.parse(providerWindowOf(a.provider_limits, key)?.resets_at ?? '');
+  const elapsed =
+    !Number.isFinite(start) ||
+    now - start >= USAGE_WINDOWS[key].spanMs ||
+    (Number.isFinite(reset) && reset <= now && start < reset);
+  if (!elapsed && w) return w;
+  return { window_start: null, input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0, runs: 0 };
+}
+
+/**
  * Estimated cost (USD) one provider window of the account holds (VM-969): our cost in the window / the provider's
  * utilization — only from {@link CAPACITY_MIN_UTILIZATION}, while the reported window has not reset, and when our
  * window starts with the provider's (or inside it, for counts from before the alignment); null otherwise.

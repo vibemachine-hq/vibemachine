@@ -1,12 +1,12 @@
-// VM-1223 backend bug hunt, accounts/usage: GET /usage/accounts reports a window's `used_usd` from the stored
+// VM-1282 (found by the VM-1223 backend bug hunt): GET /usage/accounts reported a window's `used_usd` from the stored
 // usage_windows counter even after that window elapsed. The counter only restarts at the next usage, so an account
 // that has been quiet since its 5-hour window reset shows "0% · $42 via VibeMachine" on the Usage page — the provider
 // says the window is fresh, VibeMachine's cost in it is still the old window's. The Accounts page (windowUsage) and
-// the Dashboard (liveWindow) already treat an elapsed window as empty; history.ts accountUsage() does not.
+// the Dashboard (liveWindow) already treat an elapsed window as empty; accountUsage() now does too (currentUsageWindow).
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { AccountHistory } from '../../../../packages/master/src/accounts/history.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { AccountHistory } from '../src/accounts/history.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { memoryDb } from './db.js';
 
 let db: MasterDatabase;
 const H = 3_600_000;

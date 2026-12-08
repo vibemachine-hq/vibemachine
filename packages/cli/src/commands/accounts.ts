@@ -1,7 +1,7 @@
 // Account commands (task 41, API.md "Nodes, devices, accounts"): the provider account pool.
 import type { Account } from '@vibem/shared';
 // The light entry: these helpers without the zod schemas (the CLI bundle stays zod-free, task 227, VM-1095).
-import { ACCOUNT_PLAN_PATTERN, planLabel, planRatio, windowCapacity } from '@vibem/shared/light';
+import { ACCOUNT_PLAN_PATTERN, currentUsageWindow, planLabel, planRatio, windowCapacity } from '@vibem/shared/light';
 import { integrationAlias } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
@@ -29,6 +29,10 @@ export function capacityText(a: Account, now: number): string | undefined {
   const parts = [five !== null ? `${usd(five)} per 5 h` : null, week !== null ? `${usd(week)} per week` : null];
   const known = parts.filter((x): x is string => x !== null);
   return known.length ? `about ${known.join(', ')}` : undefined;
+}
+
+function windowText(w: { runs: number; cost_usd: number }): string {
+  return `${w.runs} runs, $${w.cost_usd.toFixed(2)}`;
 }
 
 function credential(a: Account): string {
@@ -166,8 +170,9 @@ export const accountCommands: Command[] = [
             ),
           ],
           ['projects', a.allowed_projects.length ? a.allowed_projects.map((id) => slugs.get(id) ?? id) : 'all'],
-          ['usage 5 h', `${a.usage_windows.five_hour.runs} runs, $${a.usage_windows.five_hour.cost_usd.toFixed(2)}`],
-          ['usage week', `${a.usage_windows.weekly.runs} runs, $${a.usage_windows.weekly.cost_usd.toFixed(2)}`],
+          // The current windows (VM-1282): an elapsed one reads empty, like on the Accounts page.
+          ['usage 5 h', windowText(currentUsageWindow(a, 'five_hour', Date.now()))],
+          ['usage week', windowText(currentUsageWindow(a, 'weekly', Date.now()))],
           // What a provider window holds (VM-969): our cost in it / the provider's share, once that is known.
           ['capacity', capacityText(a, Date.now())],
           ['plan', planText(a)],

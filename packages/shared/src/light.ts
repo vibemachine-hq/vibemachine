@@ -25,7 +25,7 @@ export { createClientCore as createClient } from './client/core.js';
 export { slugify, uniqueSlug, SLUG_MAX } from './format/slug.js';
 export { genericRemoteInfo, isSshRemoteUrl } from './format/generic-remote.js';
 export { reserveExplanation } from './schemas/node-reserve.js';
-export { ACCOUNT_PLAN_PATTERN, planLabel, planRatio, windowCapacity } from './account-plan.js';
+export { ACCOUNT_PLAN_PATTERN, currentUsageWindow, planLabel, planRatio, windowCapacity } from './account-plan.js';
 export { USAGE_GROUPS, type UsageGroup } from './schemas/usage-groups.js';
 export { LIVE_SMOKE_PAID, LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS } from './live-smoke.js';
 export {

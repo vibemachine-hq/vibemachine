@@ -107,6 +107,7 @@ export {
   USAGE_WINDOWS,
   WINDOW_ALIGN_TOLERANCE_MS,
   FORECAST_MIN_ELAPSED_MS,
+  currentUsageWindow,
   limitForecast,
   windowUtilization,
   type LimitForecast,
