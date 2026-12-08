@@ -134,6 +134,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getNodeInventory: 'nodes.inspect',
   getNodeLogs: 'nodes.inspect',
   getNodeTools: 'nodes.inspect',
+  getNodePackages: 'nodes.inspect',
   inspectContainer: 'nodes.containers_own',
   getContainerLogs: 'nodes.containers_own',
   restartContainer: 'nodes.containers_own',

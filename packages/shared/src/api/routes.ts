@@ -97,6 +97,7 @@ import {
   PackagePinRequest,
   PackagePins,
   PackagesOverview,
+  NodeNixProfiles,
   PackagesQuery,
   PackageSearchQuery,
   PackageSearchResult,
@@ -4210,6 +4211,17 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     params: NodeParams,
     response: NodeTools,
+  },
+  getNodePackages: {
+    method: 'GET',
+    path: '/nodes/:id/packages',
+    summary:
+      'Every Nix profile on one node (VM-1267): the shared profile and each project profile with its generation, ' +
+      'installed versions, missing packages and what the last sync failed on (with log lines), and the newest sync job',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: NodeNixProfiles,
   },
   getPreviewSettings: {
     method: 'GET',

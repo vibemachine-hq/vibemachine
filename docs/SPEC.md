@@ -4639,6 +4639,11 @@ System-level packages (what one would `apt install`) are installed **without roo
   why (task/run), which nodes have it (status per node), install / remove / upgrade / pin, pending approvals, nixpkgs
   revision + "update" with diff preview, store disk usage + "collect garbage" (job). CLI `vibem pkg
   search|ls|install|rm|upgrade|pin|approve|gc`, same tools in vibem-mcp.
+  The node page's Tools tab (VM-1267, `GET /nodes/:id/packages`) shows every Nix profile of that node — the shared one
+  and each project's — with its generation, state (in sync / syncing n/m / failed / stale) and the versions of the
+  project entries, the tools of the node's tool dir that no list names, and Retry (a sync, or an update for a tool) and
+  Logs (the last lines of Nix's output; the node keeps what its last converge of each profile failed on in
+  `<data>/nix/var/vibem/failures.json`) on a failed row.
 - **Relation to tools**: agent CLIs (claude, codex) and Playwright browsers keep their official installers (§17.30,
   decision 45); other catalog utilities (ripgrep, jq, ffmpeg, …) may use nixpkgs as their source. Language package
   managers (npm/uv/cargo/go) into `tools/` stay available for language-level tools. Project-specific needs that require

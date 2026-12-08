@@ -41,6 +41,70 @@ export const PackagesOverview = named(
 );
 export type PackagesOverview = z.infer<typeof PackagesOverview>;
 
+const InstalledPackage = z.object({
+  attr: z.string(),
+  version: z.string().nullable(),
+  revision: z.string().nullable(),
+});
+
+/** One Nix profile on a node (VM-1267): the every-node (shared) profile or a project's. */
+export const NodeNixProfile = named(
+  'NodeNixProfile',
+  z.object({
+    scope: z.enum(['shared', 'project']),
+    /** null for the shared profile. */
+    project_id: z.string().nullable(),
+    /** Name and slug of the project; null for the shared profile and for a profile of a project the master no longer has. */
+    project_name: z.string().nullable(),
+    project_slug: z.string().nullable(),
+    /** The profile's current generation on the node; null = none yet (or a node older than VM-1267). */
+    generation: z.number().int().nullable(),
+    /**
+     * ok = holds every wanted package; pending = some are missing and the last converge did not fail on them (a sync
+     * is due or running); failed = the last converge failed on a wanted package; stale = holds packages nothing wants
+     * any more (the next sync empties it).
+     */
+    state: z.enum(['ok', 'pending', 'failed', 'stale']),
+    /** What the lists want in this profile (attributes, without pins). */
+    wanted: z.array(z.string()),
+    installed: z.array(InstalledPackage),
+    missing: z.array(z.string()),
+    /** What the last converge of the profile failed to install or remove, with the last lines of Nix's output. */
+    failed: z.array(z.object({ attr: z.string(), error: z.string(), log: z.string(), at: z.string() })),
+  }),
+  'A Nix profile on a node and how it matches its list',
+);
+export type NodeNixProfile = z.infer<typeof NodeNixProfile>;
+
+/** `GET /nodes/:id/packages` (VM-1267). */
+export const NodeNixProfiles = named(
+  'NodeNixProfiles',
+  z.object({
+    node_id: Ulid,
+    node_name: z.string(),
+    /** ok = the node answered; offline / outdated (protocol < 11) / error = profiles are empty and `error` says why. */
+    state: z.enum(['ok', 'offline', 'outdated', 'error']),
+    /** Nix installed in the node data dir; null = unknown. */
+    bootstrapped: z.boolean().nullable(),
+    error: z.string().nullable(),
+    /** The cluster's nixpkgs commit. */
+    nixpkgs: z.string(),
+    /** The node's newest `package_sync` job (running, queued or ended), null = none yet. */
+    sync: z
+      .object({
+        job_id: z.string(),
+        status: z.string(),
+        created_at: z.string(),
+        ended_at: z.string().nullable(),
+      })
+      .nullable(),
+    /** The shared profile first, then project profiles by project name. */
+    profiles: z.array(NodeNixProfile),
+  }),
+  'Every Nix profile on one node (shared and per project): generation, versions, missing and failed packages',
+);
+export type NodeNixProfiles = z.infer<typeof NodeNixProfiles>;
+
 export const PackagesQuery = z.object({ project: z.string().min(1).max(200).optional() });
 
 /** `POST /packages` (add) and `POST /packages/remove`. */

@@ -31,8 +31,11 @@ const kindWhere = (k: JobKindFilter | undefined) =>
 
 export interface JobListFilter {
   project_id?: string;
+  node_id?: string;
   status?: JobStatus;
   kind?: string;
+  /** Newest first, at most this many. */
+  limit?: number;
 }
 
 /** Jobs (SPEC §17.20) and their log lines. */
@@ -91,10 +94,12 @@ export function jobRepository({ db, newId, now }: RepoContext) {
           and(
             filter.project_id ? eq(jobs.project_id, filter.project_id) : undefined,
             filter.status ? eq(jobs.status, filter.status) : undefined,
+            filter.node_id ? eq(jobs.node_id, filter.node_id) : undefined,
             filter.kind ? eq(jobs.kind, filter.kind) : undefined,
           ),
         )
         .orderBy(desc(jobs.created_at), desc(jobs.id))
+        .limit(filter.limit ?? -1)
         .all() as Job[];
     },
 

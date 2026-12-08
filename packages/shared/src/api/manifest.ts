@@ -359,6 +359,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   cleanupRegistry: { operationId: 'cleanupRegistry', method: 'POST', path: '/registry/cleanup', body: true },
   nodeDiskGc: { operationId: 'nodeDiskGc', method: 'POST', path: '/nodes/:id/gc', body: true },
   getNodeTools: { operationId: 'getNodeTools', method: 'GET', path: '/nodes/:id/tools', body: false },
+  getNodePackages: { operationId: 'getNodePackages', method: 'GET', path: '/nodes/:id/packages', body: false },
   getPreviewSettings: { operationId: 'getPreviewSettings', method: 'GET', path: '/settings/preview', body: false },
   checkPreviewDns: { operationId: 'checkPreviewDns', method: 'POST', path: '/settings/preview/check-dns', body: false },
   getToolCatalog: { operationId: 'getToolCatalog', method: 'GET', path: '/tools/catalog', body: false },

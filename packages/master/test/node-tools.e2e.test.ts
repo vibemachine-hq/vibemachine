@@ -554,3 +554,112 @@ describe('Nix packages over the node channel (task 297)', () => {
     ).rejects.toMatchObject({ statusCode: 400 });
   });
 });
+
+describe('Nix profiles of one node (VM-1267)', () => {
+  it('GET /nodes/:id/packages lists the shared and project profiles with generation, versions, missing and failed packages', async () => {
+    let storeDir = '';
+    const rev = 'c'.repeat(40);
+    /** Writes generation `n` of `profile` holding `pkgs` (attr → version), like `nix profile` does. */
+    const profile = async (name: string, n: number, pkgs: Record<string, string>) => {
+      const hash = `${name.replace(/[^a-z0-9]/g, '').slice(0, 20)}${n}`.padEnd(32, 'h');
+      const dir = join(storeDir, 'store', `${hash}-profile`);
+      await mkdir(dir, { recursive: true });
+      const elements = Object.fromEntries(
+        Object.entries(pkgs).map(([attr, v]) => [
+          attr,
+          {
+            attrPath: `legacyPackages.aarch64-linux.${attr}`,
+            originalUrl: `github:NixOS/nixpkgs/${rev}`,
+            storePaths: [`/nix/store/${'r'.repeat(32)}-${attr}-${v}`],
+          },
+        ]),
+      );
+      await writeFile(join(dir, 'manifest.json'), JSON.stringify({ version: 3, elements }));
+      const profiles = join(storeDir, 'var', 'vibem', 'profiles');
+      await mkdir(profiles, { recursive: true });
+      await symlink(`/nix/store/${hash}-profile`, join(profiles, `${name}-${n}-link`));
+      await rm(join(profiles, name), { force: true });
+      await symlink(`${name}-${n}-link`, join(profiles, name));
+    };
+    const runner: NixRunner = {
+      async run(script) {
+        if (script.includes('--load-db')) {
+          await mkdir(join(storeDir, 'var', 'nix', 'profiles'), { recursive: true });
+          await symlink('/nix/store/x-env', join(storeDir, 'var', 'nix', 'profiles', 'default'));
+          return 'nix (Nix) 2.31.2';
+        }
+        return '';
+      },
+    };
+    let shop = '';
+    let gone = '';
+    const { app, call, dataDir, db } = await setup({
+      nixRunner: runner,
+      before: (mdb) => {
+        mdb.repos.config.put({ packages: { nixpkgs: rev, shared: ['ripgrep'] } } as never);
+        shop = mdb.repos.projects.create({
+          name: 'Shop',
+          slug: 'shop',
+          config_overrides: { packages: { project: ['gdb', 'protobuf'] } },
+        } as never).id;
+        gone = mdb.repos.projects.create({ name: 'Old', slug: 'old' } as never).id;
+      },
+    });
+    storeDir = dataDir.path('nix');
+    await app.nodes!.packages('pi', { type: 'packages.converge', revision: rev, profiles: [] });
+    await profile('shared', 47, { ripgrep: '14.1.1' });
+    await profile(`project-${shop}`, 12, { gdb: '16.3' });
+    await profile(`project-${gone}`, 3, { crane: '0.20.6' });
+    await writeFile(
+      join(storeDir, 'var', 'vibem', 'failures.json'),
+      JSON.stringify({
+        [`project-${shop}`]: [
+          { attr: 'protobuf', error: 'error: hash mismatch', log: 'error: hash mismatch\n  got: x', at: 'now' },
+        ],
+      }),
+    );
+    const res = await call('GET', '/nodes/pi/packages');
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      node_name: 'pi',
+      state: 'ok',
+      bootstrapped: true,
+      nixpkgs: rev,
+      error: null,
+      profiles: [
+        {
+          scope: 'shared',
+          project_id: null,
+          generation: 47,
+          state: 'ok',
+          wanted: ['ripgrep'],
+          installed: [{ attr: 'ripgrep', version: '14.1.1', revision: rev }],
+          missing: [],
+          failed: [],
+        },
+        // Wanted by nothing (the project has no list) but still holding a package: the next sync empties it.
+        { scope: 'project', project_id: gone, project_name: 'Old', generation: 3, state: 'stale', wanted: [] },
+        {
+          scope: 'project',
+          project_id: shop,
+          project_name: 'Shop',
+          project_slug: 'shop',
+          generation: 12,
+          state: 'failed',
+          wanted: ['gdb', 'protobuf'],
+          installed: [{ attr: 'gdb', version: '16.3' }],
+          missing: ['protobuf'],
+          failed: [{ attr: 'protobuf', error: 'error: hash mismatch', log: 'error: hash mismatch\n  got: x' }],
+        },
+      ],
+    });
+    // The newest package_sync job of the node is named.
+    const sync = await call('POST', '/packages/sync', { node: 'pi' });
+    expect(sync.status).toBe(202);
+    const again = await call('GET', '/nodes/pi/packages');
+    expect((again.body.sync as { job_id: string } | null)?.job_id).toBe(
+      db.repos.jobs.list({ kind: 'package_sync' })[0]!.id,
+    );
+    expect((await call('GET', '/nodes/nope/packages')).status).toBe(404);
+  });
+});
