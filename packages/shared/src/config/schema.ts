@@ -1285,14 +1285,16 @@ function build() {
     }),
     /**
      * Updates of the master itself (task VM-1334): every `interval_hours` the master looks for a newer release on GHCR
-     * (`check`; channel `stable` = the newest `vX.Y.Z` tag, `main` = the newest default-branch commit with a published
-     * `sha-<short>` image) and the GitHub release notes, shows it in Settings › Updates & backups and in the Updates
+     * (`check`; channel `stable` = the newest `vX.Y.Z` tag, `prerelease` = the newest of those, release candidates
+     * `vX.Y.Z-rc.N` and nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, VM-1360; `main`, its old name, is read as
+     * `prerelease` by {@link normalizeConfigLayer})
+     * and the GitHub release notes, shows it in Settings › Updates & backups and in the Updates
      * inbox item. `auto_apply` starts the self-update pipeline by itself (off: notify only). Master-wide: only the
      * global value counts.
      */
     updates: obj({
       check: z.boolean(),
-      channel: z.enum(['stable', 'main']),
+      channel: z.enum(['stable', 'prerelease']),
       interval_hours: z.number().int().min(1).max(168),
       auto_apply: z.boolean(),
     }),

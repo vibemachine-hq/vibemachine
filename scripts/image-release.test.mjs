@@ -50,6 +50,51 @@ describe('image release metadata (VM-61)', () => {
     expect(imageRelease({ ref: 'refs/heads/feature', sha: SHA, version: '0.4.0' }).push).toBe(false);
   });
 
+  it('a nightly (VM-1360) publishes nightly, its version and sha-<short>, stamped with its version', () => {
+    const r = imageRelease({
+      ref: 'refs/heads/main',
+      sha: SHA,
+      version: '0.5.0',
+      event: 'schedule',
+      nightly: '0.5.1-nightly.20261209',
+      now,
+    });
+    expect(r).toMatchObject({
+      tags: ['sha-01234567', 'nightly', '0.5.1-nightly.20261209'],
+      push: true,
+      release: false,
+      version: '0.5.1-nightly.20261209',
+      ident: '0.5.1-nightly.20261209+01234567',
+    });
+    expect(
+      imageRelease({
+        ref: 'refs/heads/x',
+        sha: SHA,
+        version: '0.5.0',
+        event: 'workflow_dispatch',
+        nightly: '0.5.1-nightly.20261209',
+      }).push,
+    ).toBe(true);
+    expect(
+      imageRelease({
+        ref: 'refs/pull/1/merge',
+        sha: SHA,
+        version: '0.5.0',
+        event: 'pull_request',
+        nightly: '0.5.1-nightly.20261209',
+      }).push,
+    ).toBe(false);
+    expect(() =>
+      imageRelease({
+        ref: 'refs/heads/main',
+        sha: SHA,
+        version: '0.5.0',
+        event: 'schedule',
+        nightly: 'v0.5.1-nightly',
+      }),
+    ).toThrow(/not X.Y.Z-nightly/);
+  });
+
   it('refuses a short or missing sha', () => {
     expect(() => imageRelease({ ref: 'refs/heads/main', sha: 'abc', version: '0.4.0' })).toThrow(/full commit sha/);
   });

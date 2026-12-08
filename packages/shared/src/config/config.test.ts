@@ -310,6 +310,14 @@ describe('run resources (task 212)', () => {
     expect(validateConfigOverrides(legacy).ok).toBe(true);
   });
 
+  it('updates.channel main is read and written as prerelease (VM-1360)', () => {
+    const old = { updates: { channel: 'main' } } as unknown as ConfigOverrides;
+    expect(resolveConfig({ global: old }).config.updates.channel).toBe('prerelease');
+    expect(validateConfigOverrides(old)).toMatchObject({ ok: true, value: { updates: { channel: 'prerelease' } } });
+    expect(resolveConfig({}).config.updates.channel).toBe('stable');
+    expect(validateConfigOverrides({ updates: { channel: 'nightly' } }).ok).toBe(false);
+  });
+
   it('tool policies are auto, notify or manual per tool name (task 279)', () => {
     expect(validateConfigOverrides({ tools: { policy: { 'gitea-mcp': 'notify' } } }).ok).toBe(true);
     expect(validateConfigOverrides({ tools: { policy: { claude: 'sometimes' } } }).ok).toBe(false);

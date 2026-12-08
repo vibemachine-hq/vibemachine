@@ -3,7 +3,7 @@
 A release is a git tag `vX.Y.Z` on `main` that equals the version in `package.json`. Pushing the tag publishes the
 multi-arch images to GHCR (`.github/workflows/images.yml`) and then a GitHub Release with the changelog section as
 notes (`.github/workflows/release.yml`). install.sh installs the latest GitHub Release by default, and masters on
-the `stable` update channel offer it in Settings > Updates.
+the `stable` update channel offer it in Settings > Updates (the `prerelease` channel offers it too).
 
 Pushing a release tag is public and cannot be taken back once images and the release are out. Agents prepare a
 release up to the tag and ask the owner; only the owner (or an agent with the owner's explicit approval) pushes it.
@@ -12,7 +12,16 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
 
 - `X.Y.Z`: a stable release. It gets the image tags `vX.Y.Z` and `latest`, and the GitHub Release is marked latest.
 - `X.Y.Z-rc.N`: a release candidate. It gets the image tag `vX.Y.Z-rc.N` (no `latest`) and a GitHub pre-release.
-  install.sh and the update check ignore it.
+  install.sh and the `stable` update channel ignore it; the `prerelease` channel offers it.
+- `X.Y.Z-nightly.YYYYMMDD`: the nightly of develop (task VM-1360), published by `.github/workflows/nightly.yml` at
+  02:00 UTC (and by hand: Actions › Nightly › Run workflow, `force` to publish an unchanged develop) only when develop
+  changed since the last nightly and CI passed on that commit; the job summary says why when nothing is published
+  (`scripts/nightly.mjs`). `X.Y.Z` is the next patch of `package.json`'s version (`0.5.0` → `0.5.1-nightly.…`, newer than
+  `v0.5.0`, older than `v0.5.1`), or the rc's core during an rc phase. Image tags `nightly`, the version and
+  `sha-<short>`, no git release; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once the images are out the
+  git tag `nightly` moves to its commit and the git tag `X.Y.Z-nightly.YYYYMMDD` is added (install.sh `--version` and
+  the self-update of install.sh installs read the compose files and install.sh by that name). Masters on the
+  `prerelease` channel offer it.
 - Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
   `docs/COMPATIBILITY.md`.
 

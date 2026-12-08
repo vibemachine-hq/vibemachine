@@ -7128,11 +7128,16 @@ and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). No
 update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
 images; runs inside runs).
 *Update check and Update now (VM-1334):* the master looks for a newer release of itself every
-`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|main, `updates.auto_apply` false;
-global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
+`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|prerelease, `updates.auto_apply`
+false; global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
 registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
-version; `main` = the newest default-branch commit whose `sha-<8 hex>` image is published, when GitHub's compare says
-it is ahead of the running commit (notes = the commit subjects in between). The find is kept in
+version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
+release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
+release (a nightly's commit = the git tag `nightly`, its notes = the commit subjects since the running build; the
+Updates item and Settings name the nightly's date). Nightlies (`.github/workflows/nightly.yml`, 02:00 UTC and by hand):
+only when develop changed since the last one and CI passed on it; version = the next patch of package.json's version
+(an rc phase: the rc's core), images tagged `nightly`, the version and `sha-<short>`, stamped
+`X.Y.Z-nightly.YYYYMMDD+<sha>`; CI (`ci.yml`) runs on every push to develop, images only for the nightly. The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the
 Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &

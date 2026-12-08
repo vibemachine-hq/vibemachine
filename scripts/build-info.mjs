@@ -25,7 +25,9 @@ export function buildInfo() {
   const commit = env('VIBEM_BUILD_COMMIT') ?? git('rev-parse', 'HEAD');
   const dirtyEnv = env('VIBEM_BUILD_DIRTY');
   const status = dirtyEnv === null && commit ? git('status', '--porcelain', '--untracked-files=no') : null;
-  const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version ?? null;
+  // A nightly (VM-1360) is stamped with its own version (`0.5.1-nightly.20261209`), not package.json's.
+  const version =
+    env('VIBEM_BUILD_PACKAGE_VERSION') ?? JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version ?? null;
   const releaseEnv = env('VIBEM_BUILD_RELEASE');
   const tags = releaseEnv === null && commit ? git('tag', '--points-at', commit) : null;
   const info = {

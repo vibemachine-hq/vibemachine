@@ -6,7 +6,7 @@
  * it. The schedule, channel and auto-apply are the `updates.*` rows of the settings card below.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { MasterUpdateApplyResult, MasterUpdateStatus } from '@vibem/shared';
+import type { MasterRelease, MasterUpdateApplyResult, MasterUpdateStatus } from '@vibem/shared';
 import { ArrowUpCircle, LoaderCircle, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -22,6 +22,14 @@ const ACTIVE = new Set(['queued', 'waiting_window', 'waiting_approval', 'running
 const CODE = 'rounded-sm bg-s2 px-1 font-mono text-[0.92em]';
 
 /** "0.4.0 (1a2b3c4d), image tag v0.4.0" */
+/** How a release reads (VM-1360): `v0.6.0`, `v0.6.0-rc.1`, `nightly 0.6.1-nightly.20261209`. */
+export function releaseLabel(r: Pick<MasterRelease, 'kind' | 'tag' | 'version'>): string {
+  return r.kind === 'nightly' ? `nightly ${r.version}` : r.tag;
+}
+
+/** The channel as the Settings choice names it. */
+export const channelLabel = (c: MasterUpdateStatus['channel']) => (c === 'prerelease' ? 'pre-release' : c);
+
 export function runningText(s: Pick<MasterUpdateStatus, 'current'>): string {
   const c = s.current;
   return `${c.version}${c.commit ? ` (${c.commit.slice(0, 8)})` : ''}${c.tag ? `, image tag ${c.tag}` : ''}`;
@@ -88,7 +96,7 @@ export function MasterUpdateCard() {
         <div data-testid="master-update">
           <p className="border-b border-bd px-4 py-2 text-[12px] break-words text-tx2">
             Running <span className="font-mono text-tx">{runningText(s)}</span> · channel{' '}
-            <span className="text-tx">{s.channel}</span> ·{' '}
+            <span className="text-tx">{channelLabel(s.channel)}</span> ·{' '}
             <span title={s.checked_at ? fullTime(s.checked_at) : undefined}>{checkText(s)}</span>
             {s.auto_apply ? ' · installs new versions by itself' : ''}
           </p>
@@ -107,10 +115,12 @@ export function MasterUpdateCard() {
             <div className="border-b border-bd px-4 py-3" data-testid="master-update-available">
               <div className="flex flex-wrap items-center gap-2">
                 <ArrowUpCircle size={16} className="text-green" aria-hidden="true" />
-                <span className="text-[14px] font-semibold text-tx">
-                  {s.latest.channel === 'stable' ? s.latest.tag : s.latest.version} available
-                </span>
-                {s.latest.published_at ? (
+                <span className="text-[14px] font-semibold text-tx">{releaseLabel(s.latest)} available</span>
+                {s.latest.nightly ? (
+                  <span className="text-[12px] text-tx3" data-testid="master-update-nightly">
+                    nightly of {s.latest.nightly}
+                  </span>
+                ) : s.latest.published_at ? (
                   <span className="text-[12px] text-tx3" title={fullTime(s.latest.published_at)}>
                     published {ago(s.latest.published_at)}
                   </span>
@@ -122,7 +132,7 @@ export function MasterUpdateCard() {
                     rel="noreferrer"
                     className="text-[12px] text-blue hover:underline"
                   >
-                    {s.latest.channel === 'stable' ? 'Release page' : 'Changes on GitHub'}
+                    {s.latest.kind === 'nightly' ? 'Changes on GitHub' : 'Release page'}
                   </a>
                 ) : null}
                 {s.apply.configured ? (
@@ -150,9 +160,9 @@ export function MasterUpdateCard() {
           ) : (
             <p className="border-b border-bd px-4 py-3 text-[13px] text-tx2" data-testid="master-update-current">
               {s.latest
-                ? `Up to date: ${s.latest.channel === 'stable' ? s.latest.tag : s.latest.version} is the newest on the ${s.channel} channel.`
+                ? `Up to date: ${releaseLabel(s.latest)} is the newest on the ${channelLabel(s.channel)} channel.`
                 : s.checked_at
-                  ? `No release found on the ${s.channel} channel.`
+                  ? `No release found on the ${channelLabel(s.channel)} channel.`
                   : 'No check yet: Check now looks for a newer release.'}
             </p>
           )}
@@ -161,7 +171,7 @@ export function MasterUpdateCard() {
       )}
       {confirm && s?.latest ? (
         <Dialog
-          title={`Update VibeMachine to ${s.latest.channel === 'stable' ? s.latest.tag : s.latest.version}?`}
+          title={`Update VibeMachine to ${releaseLabel(s.latest)}?`}
           onClose={() => setConfirm(false)}
           actions={
             <>

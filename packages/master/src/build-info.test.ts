@@ -56,6 +56,14 @@ describe('build info (task 371)', () => {
         }).trim();
       expect(ident({ VIBEM_BUILD_COMMIT: '3ecb144f0123', VIBEM_BUILD_DIRTY: '0' })).toBe(`${VERSION}+3ecb144f`);
       expect(ident({ VIBEM_BUILD_COMMIT: '3ecb144f0123', VIBEM_BUILD_DIRTY: '1' })).toBe(`${VERSION}+3ecb144f-dirty`);
+      // A nightly is stamped with its own version (VM-1360).
+      expect(
+        ident({
+          VIBEM_BUILD_COMMIT: '3ecb144f0123',
+          VIBEM_BUILD_DIRTY: '0',
+          VIBEM_BUILD_PACKAGE_VERSION: '0.5.1-nightly.20261209',
+        }),
+      ).toBe('0.5.1-nightly.20261209+3ecb144f');
       const fromGit = join(dir, 'b.json');
       const env = { ...process.env };
       delete env.VIBEM_BUILD_COMMIT;

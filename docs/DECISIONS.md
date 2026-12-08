@@ -4311,3 +4311,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   several hours. A provider reports `gitCredentialExpires()`; then its http(s) repos are named in the node-only
   `VIBEM_GIT_NODE_PROXY_REPOS` with the node's proxy token (as SSH repos, VM-963) and the node rewrites them to the
   proxy, which reads the credential per request. A personal token keeps the old path.
+- **2026-12-08 — The update channel `main` becomes `prerelease`: nightlies of develop and release candidates (task
+  VM-1360).** With the move to GitHub, work lands on `develop` and `main` only gets releases, so a `main` channel
+  would follow nothing new. `prerelease` offers the newest by semver of releases, rcs and nightlies (never older than
+  the newest release); a stored `main` is read as `prerelease`, so no config migration. A nightly is built at 02:00
+  UTC only when develop changed and its CI passed, as `X.Y.Z-nightly.YYYYMMDD` (the next patch: semver puts it after
+  the current release and before the next) and gets a git tag of the same name, because install.sh and the
+  install.sh self-update read compose files and install.sh by the image tag's name. CI now runs on pushes to develop.
