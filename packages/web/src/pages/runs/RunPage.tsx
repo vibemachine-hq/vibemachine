@@ -255,15 +255,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
               fit
               empty={
                 isFailedLike(run.status) ? (
-                  <>
-                    {run.started_at
-                      ? 'The run failed before its agent wrote anything — see the '
-                      : 'The run failed before the agent started — see the '}
-                    <Link to="?tab=log" className="text-blue hover:underline">
-                      Log
-                    </Link>
-                    .
-                  </>
+                  <FailedEmpty run={run} hasLog={(log.data?.items.length ?? 0) > 0} />
                 ) : undefined
               }
             />
@@ -720,6 +712,35 @@ function NameList({ names }: { names: string[] }) {
  * The run's end reason for people (VM-623): a session ended by Fresh context reads as such instead of the master's
  * `refreshed (by owner)`; other reasons are shown as they are.
  */
+/**
+ * The empty transcript of a failed or lost run (VM-390, VM-1234): what happened, in the run's own word, and why — the
+ * reason the header shows too, so the owner is not sent elsewhere to find it.
+ */
+export function emptyFailedText(run: Pick<Run, 'status' | 'started_at' | 'reason' | 'mode'>): string {
+  const what = run.status === 'lost' ? 'was lost' : 'failed';
+  const when = run.started_at ? 'before its agent wrote anything' : 'before the agent started';
+  const why = run.reason ? `: ${runReasonText(run).replace(/[.\s]+$/, '')}` : '';
+  return `The run ${what} ${when}${why}.`;
+}
+
+/** The empty transcript of a failed or lost run; only a log with steps is worth a link (VM-1234: an empty one was a dead end). */
+export function FailedEmpty({ run, hasLog }: { run: Run; hasLog: boolean }) {
+  return (
+    <>
+      {emptyFailedText(run)}
+      {hasLog ? (
+        <>
+          {' See the '}
+          <Link to="?tab=log" className="text-blue hover:underline">
+            Log
+          </Link>
+          .
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function runReasonText(run: Pick<Run, 'reason' | 'mode'>): string {
   const reason = run.reason ?? '';
   const m = /^refreshed \((.*)\)$/.exec(reason);

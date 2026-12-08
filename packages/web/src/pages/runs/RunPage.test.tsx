@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { runGpusText, runKey, runReasonText } from './RunPage.js';
+import { emptyFailedText, FailedEmpty, runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
@@ -260,5 +260,40 @@ describe('a live run on a node that stopped reporting (VM-1233)', () => {
     expect(html).not.toContain('node offline');
     expect(html).toContain('(the agent reads it at its next turn)');
     expect(html).toContain('Delivered at the agent&#x27;s next turn');
+  });
+});
+
+describe('empty transcript of a failed or lost run (VM-1234)', () => {
+  it("says what happened in the run's own word and why", () => {
+    const at = new Date().toISOString();
+    expect(
+      emptyFailedText({
+        status: 'lost',
+        started_at: at,
+        reason: 'the node restarted; the session is gone',
+        mode: 'merge',
+      }),
+    ).toBe('The run was lost before its agent wrote anything: the node restarted; the session is gone.');
+    expect(emptyFailedText({ status: 'failed', started_at: null, reason: 'no account.', mode: 'dev' })).toBe(
+      'The run failed before the agent started: no account.',
+    );
+    expect(emptyFailedText({ status: 'failed', started_at: at, reason: null, mode: 'dev' })).toBe(
+      'The run failed before its agent wrote anything.',
+    );
+  });
+
+  it('links the Log only when it has steps', () => {
+    const lost = { ...ended, status: 'lost', reason: 'the node restarted; the session is gone' } as Run;
+    const html = (hasLog: boolean) =>
+      renderToString(
+        <StaticRouter location="/">
+          <FailedEmpty run={lost} hasLog={hasLog} />
+        </StaticRouter>,
+      );
+    expect(html(false)).toBe(
+      'The run was lost before its agent wrote anything: the node restarted; the session is gone.',
+    );
+    expect(html(true)).toContain('href="/?tab=log"');
+    expect(html(true)).toContain(' See the <a');
   });
 });

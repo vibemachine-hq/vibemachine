@@ -4110,7 +4110,7 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await check(page, w, info, 'run-artifacts-compare');
 });
 
-test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392)', async ({
+test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392, VM-1234)', async ({
   page,
 }, info) => {
   test.setTimeout(240_000);
@@ -4143,7 +4143,8 @@ test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393
   const laneRun = musicRuns.find((r) => r.lane_id && r.status === 'succeeded')!;
   const ended = musicRuns.find((r) => r.mode === 'dev' && r.status === 'succeeded' && !r.lane_id)!;
   const musicTest = musicRuns.find((r) => r.mode === 'test' && r.status === 'failed')!;
-  for (const r of [beforeStart, overLimit, chat, controller, shopLive, laneRun, ended, musicTest])
+  const lostMerge = musicRuns.find((r) => r.mode === 'merge' && r.status === 'lost')!;
+  for (const r of [beforeStart, overLimit, chat, controller, shopLive, laneRun, ended, musicTest, lostMerge])
     expect(r).toBeTruthy();
   const open = async (path: string) => {
     await page.goto(`${base()}${path}`);
@@ -4178,10 +4179,25 @@ test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393
     await expect(facts).not.toContainText('tokens');
     await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(0);
     await expect(page.getByText(/0 msg/)).toHaveCount(0);
-    await expect(page.getByText('The run failed before the agent started — see the')).toBeVisible();
+    // The cause in place (VM-1234), then the link to its log, which has steps.
+    await expect(
+      page.getByText(
+        'The run failed before the agent started: workspace: remote transport file is not allowed on this node. See the',
+      ),
+    ).toBeVisible();
     await check(page, w, info, `run393-before-start-transcript-${theme}`);
     await page.getByRole('link', { name: 'Log', exact: true }).click();
     await expect(page.getByRole('radio', { name: 'Log' })).toHaveAttribute('aria-checked', 'true');
+    // A lost run without log steps opens on its Transcript, which says it was lost and why — no link to the empty
+    // Log (VM-1234: that was a dead end).
+    await open(`/projects/sync-music/runs/${lostMerge.id}`);
+    await expect(page.getByRole('radio', { name: 'Transcript' })).toHaveAttribute('aria-checked', 'true');
+    const transcript = page.getByRole('region', { name: 'Transcript' });
+    await expect(transcript).toContainText(
+      'The run was lost before its agent wrote anything: the node restarted; the session is gone.',
+    );
+    await expect(transcript.getByRole('link', { name: 'Log', exact: true })).toHaveCount(0);
+    await check(page, w, info, `run1234-lost-no-log-${theme}`);
     await open(`/projects/${long}/runs`);
     const row = phone
       ? page
