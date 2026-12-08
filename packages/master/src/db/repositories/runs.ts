@@ -9,7 +9,7 @@ import {
   type RunStatus,
   type Usage,
 } from '@vibem/shared';
-import { and, desc, eq, gte, lt, sql } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm';
 import { runs } from '../schema.js';
 import { defined, hasKeys, type RepoContext, bump } from './context.js';
 
@@ -190,6 +190,27 @@ export function runRepository({ db, newId, now }: RepoContext) {
           .returning()
           .get(),
       );
+    },
+
+    /**
+     * Compare-and-set (task VM-1276): applies `patch` only while the run's status is one of `from`; undefined when it
+     * is not (e.g. a queued run stopped while its dispatch awaited something) or the run is gone.
+     */
+    updateIfStatus(id: string, from: readonly RunStatus[], patch: RunUpdate): RunRecord | undefined {
+      const { stamps, ...rest } = patch;
+      const values: Partial<RunRow> = defined(rest);
+      if (stamps) {
+        const current = this.get(id);
+        if (!current) return undefined;
+        values.stamps = { ...current.stamps, ...defined(stamps) };
+      }
+      const row = db
+        .update(runs)
+        .set({ ...values, ...bump() })
+        .where(and(eq(runs.id, id), inArray(runs.status, [...from])))
+        .returning()
+        .get();
+      return row ? withStamps(row) : undefined;
     },
 
     delete(id: string): boolean {

@@ -977,6 +977,12 @@ export class RunService {
     }
     // An interactive session starts with its first turn (task VM-172): messages wait for its end.
     if (interactive && message) this.busy.add(run.id);
+    // Stopped (or archived, budget-stopped) while its attachments were stored (task VM-1276): it stays ended.
+    if (this.dispatcher && this.opts.repos.runs.get(run.id)?.status !== 'queued') {
+      this.busy.delete(run.id);
+      this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'info', detail: 'run ended before its dispatch' });
+      return this.load(run.id);
+    }
     if (this.dispatcher) {
       this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'started', detail: `to node ${node.name}` });
       try {
@@ -984,7 +990,13 @@ export class RunService {
           run,
           message ? { message, ...(prepared.node.length ? { attachments: prepared.node } : {}) } : {},
         );
-        this.opts.runLog?.record(run.id, { step: 'dispatch', state: 'ok' });
+        const ended = ENDED_RUN_STATUSES.has(this.opts.repos.runs.get(run.id)?.status ?? 'queued');
+        this.opts.runLog?.record(
+          run.id,
+          ended
+            ? { step: 'dispatch', state: 'info', detail: 'run ended before its dispatch' }
+            : { step: 'dispatch', state: 'ok' },
+        );
       } catch (err) {
         this.opts.runLog?.record(run.id, {
           step: 'dispatch',
