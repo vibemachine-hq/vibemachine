@@ -21,6 +21,11 @@ const sample = (at: number, over: Partial<MasterHistorySample> = {}): MasterHist
   file_mb: 300,
   limit_mb: 1024,
   with_node: false,
+  loop_p50_ms: null,
+  loop_p99_ms: null,
+  loop_p99_max_ms: null,
+  handles: null,
+  handles_max: null,
   ...over,
 });
 

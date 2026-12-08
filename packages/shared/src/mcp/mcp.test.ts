@@ -57,6 +57,20 @@ describe('vibem-mcp tools (task 144)', () => {
     });
   });
 
+  it('the master log and history are tools; a log follow never goes over MCP (VM-892)', () => {
+    const tool = (name: string) => allMcpTools().find((x) => x.name === name);
+    expect(tool('get_master_history')).toBeDefined();
+    const logs = tool('get_system_logs')!;
+    expect(logs.scopes).toEqual(['owner', 'global_controller']);
+    expect(toCallInput(logs, { query: { tail: 50, level: 'warn', follow: 'true' } })).toEqual({
+      query: { tail: 50, level: 'warn' },
+    });
+    expect(toCallInput(tool('get_node_logs')!, { id: 'pi5', query: { follow: 'true' } })).toEqual({
+      params: { id: 'pi5' },
+      query: {},
+    });
+  });
+
   it('request_controller takes a cause, explained in its schema, and list_inbox filters by it (VM-888)', () => {
     const tool = (name: string) => allMcpTools().find((x) => x.name === name)!;
     type Props = Record<string, { properties?: Record<string, { enum?: string[]; description?: string }> }>;

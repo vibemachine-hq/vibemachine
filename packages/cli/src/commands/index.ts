@@ -30,6 +30,7 @@ import { runCommands } from './runs.js';
 import { taskCommands } from './tasks.js';
 import { toolCommands } from './tools.js';
 import { usageCommands } from './usage.js';
+import { systemCommands } from './system.js';
 import { doctorCommands } from './doctor.js';
 import { testMachineCommands } from './test-machines.js';
 import { selfUpdateCommands } from './self-update.js';
@@ -76,6 +77,7 @@ export const COMMANDS: readonly Command[] = [
   ...browserCommands,
   ...terminalCommands,
   ...usageCommands,
+  ...systemCommands,
   ...doctorCommands,
   ...waitCommands,
   ...accountCommands,

@@ -7,6 +7,7 @@ import {
   API_PREFIX,
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
+  MASTER_LOG_KEEP_LINES,
   IMAGE_BUILD_PROTOCOL,
   PROTOCOL_VERSION,
   buildIdent,
@@ -377,6 +378,8 @@ import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
+import { EventLoopProbe } from './nodes/event-loop.js';
+import { MASTER_LOG_DEFAULT_TAIL, MasterLogRing } from './observability/master-log.js';
 import { MasterResourceHistory } from './nodes/master-history.js';
 import { actorOf } from './api/actor.js';
 import { runNodeMounts } from './nodes/mounts.js';
@@ -477,6 +480,8 @@ export interface AppDeps {
   events?: EventBus;
   /** Redaction registry shared with the logger; a fresh one when omitted. */
   redactor?: Redactor;
+  /** The logger's in-memory copy of the master log (VM-892, `GET /system/logs`); an empty one when omitted. */
+  logRing?: MasterLogRing;
   /** Where database maintenance puts its copies (task VM-461; tests with an in-memory database). */
   dbMaintenanceDir?: string;
   /** Secrets vault (SPEC §12); built from `db` with an ephemeral key when omitted (tests). */
@@ -607,6 +612,7 @@ const API_VERSION = API_PREFIX.split('/').pop() ?? 'v1';
 export async function buildApp({
   env,
   logger,
+  logRing,
   db,
   now = Date.now,
   auth,
@@ -1467,18 +1473,27 @@ export async function buildApp({
   // Node resource history (task VM-310): heartbeats folded into 1m/15m buckets, pruned by the gc job.
   const nodeHistory = db ? new NodeResourceHistory({ repo: db.repos.nodeSamples, now }) : undefined;
   // The master's own memory (task VM-723): sampled every 15 s, also without an in-process node.
+  const loopProbe = new EventLoopProbe();
   const masterHistory = db
     ? new MasterResourceHistory({
         repo: db.repos.masterSamples,
         sample: () => processMemory(realNodeProbe),
         withNode: env.role === 'master+node',
+        // Event-loop delay and handles (VM-892), measured only while the history samples.
+        loop: () => loopProbe.read(),
         now,
         onError: (err) => app.log.warn({ err }, 'master memory sample failed'),
       })
     : undefined;
   if (masterHistory && sampleMaster) {
-    app.addHook('onReady', async () => masterHistory.start());
-    app.addHook('onClose', async () => masterHistory.stop());
+    app.addHook('onReady', async () => {
+      loopProbe.start();
+      masterHistory.start();
+    });
+    app.addHook('onClose', async () => {
+      await masterHistory.stop();
+      loopProbe.stop();
+    });
   }
   // Database statistics (task VM-1135): file, WAL and pages every minute, table sizes every 15 minutes.
   const dbStats = db
@@ -5134,6 +5149,21 @@ export async function buildApp({
           registerRoute(api, routes.getGitProxyStats, { repos: db.repos }, () => gitProxyLimiter.stats());
         if (masterHistory)
           registerRoute(api, routes.getMasterHistory, { repos: db.repos }, ({ query }) => masterHistory.list(query));
+        // The master's own log (VM-892): the recent lines, or a live follow.
+        const masterLog = logRing ?? new MasterLogRing({ redact: (text) => redactor.redactString(text) });
+        // Open follows end with the app, so closing it does not wait for their clients.
+        app.addHook('preClose', async () => masterLog.close());
+        registerRoute(api, routes.getSystemLogs, { repos: db.repos }, ({ query, reply }) => {
+          const tail = query.tail ?? MASTER_LOG_DEFAULT_TAIL;
+          if (query.follow !== 'true') return { lines: masterLog.tail(tail, query.level), keep: MASTER_LOG_KEEP_LINES };
+          const body = masterLog.follow(tail, query.level);
+          reply.raw.once('close', () => body.destroy());
+          reply
+            .type('application/x-ndjson; charset=utf-8')
+            .header('cache-control', 'no-store')
+            .header('x-content-type-options', 'nosniff');
+          return reply.send(body) as never;
+        });
         // The data dir and its size for Settings › About (task VM-26), owner only.
         const storage = new StorageMeter({ dataDir: env.dataDir });
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());

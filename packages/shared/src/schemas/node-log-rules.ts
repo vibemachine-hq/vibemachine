@@ -7,6 +7,8 @@
 export const NODE_LOG_PROTOCOL = 36;
 /** Lines the node buffers and the master keeps per node. */
 export const NODE_LOG_KEEP_LINES = 500;
+/** Lines the master keeps of its own log (VM-892, `GET /system/logs`). */
+export const MASTER_LOG_KEEP_LINES = 1000;
 /** Lines older than this are dropped by the master. */
 export const NODE_LOG_KEEP_MS = 24 * 3600_000;
 /** Longest kept log line (longer ones are cut with `…`). */

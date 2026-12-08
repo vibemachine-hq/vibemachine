@@ -3657,6 +3657,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   pruned by the `gc` job), also when no node runs in-process (native install, nodes joined separately); `with_node`
   says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
   heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
+  **Master observability for controllers** (task VM-892): each sample also has the event-loop delay of its 15 s
+  window (`monitorEventLoopDelay`, p50 and p99; per bucket the averages and the highest p99) and the active handles and
+  requests of the process (average, highest); `vibem system history [--since] [--by 1m|15m]` and the MCP tool
+  `get_master_history` print them. The master's own log: the logger writes every line to stdout and to an in-memory
+  ring of the last 1000 lines (lost on restart), redacted again when read; `GET /system/logs` (owner and global
+  controller; `?tail&level&follow=true` like node logs; MCP `get_system_logs` never follows) and `vibem system logs
+  [-n] [--level] [-f]`. Open follows end when the master shuts down.
 - **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
   the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
   cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,

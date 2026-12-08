@@ -261,7 +261,7 @@ import {
   NodeInventoryView,
   ProjectContainers,
 } from '../schemas/inventory.js';
-import { NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
+import { MasterLogs, MasterLogsQuery, NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
 import { MasterHistory, NodeHistory, NodeHistoryQuery } from '../schemas/node-resource-history.js';
 import {
   DeletionPlan,
@@ -3850,6 +3850,17 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     query: NodeHistoryQuery,
     response: MasterHistory,
+  },
+  getSystemLogs: {
+    method: 'GET',
+    path: '/system/logs',
+    summary:
+      "The master's own recent log lines, oldest first, secrets redacted (task VM-892; kept in memory since its start, " +
+      'at most 1000); `follow=true` streams NDJSON lines live (not over MCP)',
+    tags: ['system'],
+    scopes: [O, CG],
+    query: MasterLogsQuery,
+    response: MasterLogs,
   },
 
   runBackup: {

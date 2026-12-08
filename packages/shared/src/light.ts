@@ -29,6 +29,7 @@ export { ACCOUNT_PLAN_PATTERN, planLabel, planRatio, windowCapacity } from './ac
 export { USAGE_GROUPS, type UsageGroup } from './schemas/usage-groups.js';
 export { LIVE_SMOKE_PAID, LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS } from './live-smoke.js';
 export {
+  MASTER_LOG_KEEP_LINES,
   NODE_LOG_KEEP_LINES,
   NODE_LOG_LEVELS,
   formatNodeLogLine,

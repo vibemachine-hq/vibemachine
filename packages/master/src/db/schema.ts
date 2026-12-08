@@ -1228,6 +1228,15 @@ export const masterSamples = sqliteTable(
     file_n: integer('file_n').notNull().default(0),
     limit_mb: real('limit_mb'),
     with_node: integer('with_node', { mode: 'boolean' }).notNull().default(false),
+    /** Event-loop delay of the sample's window, ms (VM-892): p50 averaged, p99 averaged and highest. */
+    loop_p50_sum: real('loop_p50_sum').notNull().default(0),
+    loop_p99_sum: real('loop_p99_sum').notNull().default(0),
+    loop_n: integer('loop_n').notNull().default(0),
+    loop_p99_max: real('loop_p99_max'),
+    /** Active handles and requests of the process (VM-892): averaged and highest. */
+    handles_sum: real('handles_sum').notNull().default(0),
+    handles_n: integer('handles_n').notNull().default(0),
+    handles_max: integer('handles_max'),
   },
   (t) => [primaryKey({ columns: [t.by, t.at] })],
 );
