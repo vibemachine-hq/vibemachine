@@ -6,6 +6,10 @@
  * must survive its own master's restart. Covered: a healthy update (real backup first, health and web checks after),
  * an unhealthy image (the script restores the backup and the previous tag by itself), and a failed smoke check (the
  * pipeline's rollback step puts the previous tag back).
+ *
+ * The port is held for the whole test by a front server that hands each request to the current app (VM-1343): a
+ * restart re-binding the port left a gap in which another vitest worker could take it (EADDRINUSE 3101). Between a
+ * close and the next app, connections are dropped, as a stopped container's are.
  */
 import { randomBytes } from 'node:crypto';
 import {
@@ -18,6 +22,7 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PipelineRun } from '@vibem/shared';
@@ -33,7 +38,7 @@ import type { PipelineTargetRunner } from '../src/pipelines/targets.js';
 import { HttpTarget } from '../src/pipelines/targets/http.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { shellTarget } from './pipeline-targets.js';
-import { freeTestPort } from './ports.js';
+import { listenServerOnTestPort } from './ports.js';
 
 const REPO = resolve(import.meta.dirname, '../../..');
 const TEMPLATE = readFileSync(join(REPO, 'docs/pipelines/self-update.yaml'), 'utf8');
@@ -79,6 +84,7 @@ let tokens: TokenService;
 let vault: SecretVault;
 let owner: string;
 let port: number;
+let front: Server;
 let app: FastifyInstance | undefined;
 let restarts = 0;
 let watcher: NodeJS.Timeout | undefined;
@@ -111,7 +117,7 @@ async function boot(): Promise<FastifyInstance> {
         }),
     },
   });
-  await a.listen({ port, host: '127.0.0.1' });
+  await a.ready();
   return a;
 }
 
@@ -143,7 +149,11 @@ beforeEach(async () => {
   vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
   vault.put({ name: 'SELF_UPDATE_TOKEN', value: owner });
   vault.put({ name: 'SELF_UPDATE_SSH_KEY', value: 'not-a-real-ssh-key-0001' }); // secret-scan: allow (fake)
-  port = await freeTestPort();
+  front = createServer((req, res) => {
+    if (app) app.routing(req, res);
+    else res.socket?.destroy();
+  });
+  port = await listenServerOnTestPort(front);
   restarts = 0;
   app = await boot();
   // Restart the master on every `compose up` the script makes.
@@ -161,6 +171,9 @@ afterEach(async () => {
   clearInterval(watcher);
   await restarting;
   await app?.close();
+  app = undefined;
+  front.closeAllConnections();
+  await new Promise<void>((done) => front.close(() => done()));
   db.close();
   process.env.PATH = savedPath;
   // Detached updates finish within a few seconds; wait for them before removing their directory.
