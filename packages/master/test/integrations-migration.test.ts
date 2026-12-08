@@ -749,6 +749,51 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((removed.json() as Integration).auth.extra).toEqual({});
   });
 
+  it('a git integration keeps its allowed projects through create, patch and the legacy sync (VM-1358)', async () => {
+    const created = await api('POST', '/integrations', {
+      name: 'gh-hq',
+      provider: 'github',
+      url: 'https://github.com',
+      auth: { method: 'token', secret: 'HOME_TOKEN' },
+      settings: { owner: 'acme' },
+      allowed_projects: ['shop'],
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    expect((created.json() as Integration).allowed_projects).toEqual([ids.shop.id]);
+    expect((await integration('gh-hq'))?.allowed_projects).toEqual([ids.shop.id]);
+
+    // A legacy record change (the old route, a direct write) re-mirrors the row: the projects stay.
+    db.repos.gitProviders.update('gh-hq', { owner: 'acme-2' });
+    syncLegacyIntegrations(db);
+    expect(await integration('gh-hq')).toMatchObject({
+      allowed_projects: [ids.shop.id],
+      settings: { owner: 'acme-2' },
+    });
+
+    // Patch (integration set --projects): persisted on the row, kept by the next sync and by a record change.
+    const moved = await api('PATCH', '/integrations/gh-hq', { allowed_projects: ['docs'] });
+    expect(moved.statusCode, moved.body).toBe(200);
+    expect((moved.json() as Integration).allowed_projects).toEqual([ids.docs.id]);
+    const renamed = await api('PATCH', '/integrations/gh-hq', { name: 'gh-hq2', url: 'https://github.com/' });
+    expect(renamed.statusCode, renamed.body).toBe(200);
+    syncLegacyIntegrations(db);
+    expect((await integration('gh-hq2'))?.allowed_projects).toEqual([ids.docs.id]);
+
+    // Role resolution refuses it for a project it is not allowed for.
+    const role = await api('PATCH', '/projects/shop/config', { integrations: { roles: { repo_host: 'gh-hq2' } } });
+    expect(role.statusCode, role.body).toBe(400);
+    expect(role.json().error.details).toMatchObject({ reason: 'not_allowed' });
+    expect(
+      (await api('PATCH', '/projects/docs/config', { integrations: { roles: { repo_host: 'gh-hq2' } } })).statusCode,
+    ).toBe(200);
+    // Narrowing it away from docs now answers 409 (docs' role uses it); `all` widens it again.
+    expect((await api('PATCH', '/integrations/gh-hq2', { allowed_projects: ['shop'] })).statusCode).toBe(409);
+    const all = await api('PATCH', '/integrations/gh-hq2', { allowed_projects: [] });
+    expect((all.json() as Integration).allowed_projects).toEqual([]);
+    syncLegacyIntegrations(db);
+    expect((await integration('gh-hq2'))?.allowed_projects).toEqual([]);
+  });
+
   it('a GitLab integration as the registry role writes its container registry to registry.* (VM-837)', async () => {
     const gl = await api('POST', '/integrations', {
       name: 'gitlab-team',

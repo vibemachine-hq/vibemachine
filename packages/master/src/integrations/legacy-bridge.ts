@@ -35,7 +35,7 @@ export interface LegacyBridge {
   create(body: IntegrationCreate, actor: string): string | undefined;
   /** Whether writes on this row go through the legacy records. */
   handles(row: IntegrationRow): boolean;
-  /** Applies the legacy-backed part of a patch (name, url, credential, owner, allowed projects, enabled). */
+  /** Applies the legacy-backed part of a patch (name, url, credential, owner, enabled; an account's allowed projects). */
   patch(row: IntegrationRow, body: IntegrationPatch, actor: string): void;
   delete(row: IntegrationRow, actor: string, opts: { deleteSecret?: boolean }): UnusedSecrets & { ok: true };
   /** Global roles the owner changed → the legacy settings (called after a config write). */

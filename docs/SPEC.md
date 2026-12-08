@@ -6688,7 +6688,10 @@ move the adapters, the legacy records stay what the platform runs on: the master
 rows (at start and after writes through the old paths; a value is re-applied only when its legacy record changed) and
 integration writes on legacy-backed rows go **through** to the account / git provider; rows mirrored from a setting
 (ntfy, Telegram, an external registry) change through that setting (409 `legacy_setting`); global roles set by the owner
-go back to the default provider, `notifications.channels` and `registry.*`. Aliases follow `docs/COMPATIBILITY.md`
+go back to the default provider, `notifications.channels` and `registry.*`. What a git provider record has no column
+for stays on the mirrored row and the mirror keeps it: settings beyond the owner (VM-1176), App auth and extra secrets
+(VM-1159/VM-1210) and the **allowed projects** (VM-1358: before, a git integration limited to projects was saved and
+re-mirrored as every project). Aliases follow `docs/COMPATIBILITY.md`
 (VM-862): `Deprecation: @<time>` (RFC 9745) + `Sunset` instead of `Deprecation: true`, plus the `Link` header. Not
 deprecated in this release (no successor does their job yet): `GET|PATCH /accounts…` and `vibem account ls|show|set`
 (state, usage, plan, priority and colour stay in the account table), the git provider, registry and ntfy/Telegram test

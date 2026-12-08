@@ -39,7 +39,11 @@ interface Derived {
   url: string | null;
   auth: IntegrationAuth;
   settings: Record<string, unknown>;
-  allowed_projects: string[];
+  /**
+   * Undefined = the legacy record has no allowed projects (a git provider): they live on the mirrored row, which the
+   * mirror keeps (VM-1358; before, every sync reset a git integration to every project).
+   */
+  allowed_projects: string[] | undefined;
   enabled: boolean;
   source: IntegrationRow['source'];
   /** The MCP-for-agents toggle (the built-in `gitea` catalog entry, §17.44.6); undefined = leave as is. */
@@ -289,7 +293,7 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
       url: p.url,
       auth: p.token_secret ? auth('token', p.token_secret) : auth('none'),
       settings: p.owner ? { owner: p.owner } : {},
-      allowed_projects: [],
+      allowed_projects: undefined, // kept on the row (VM-1358)
       enabled: true,
       source: p.env ? 'env' : 'migrated',
     };
@@ -590,7 +594,8 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
 
   for (const x of derived) {
     const key = `row:${x.table}:${x.key}`;
-    const hash = fingerprint({ ...x, source: undefined });
+    // Hashed as before VM-1358 (allowed projects `[]`, same key order), so a git row's mirror state stays valid.
+    const hash = fingerprint({ ...x, allowed_projects: x.allowed_projects ?? [], source: undefined });
     const row = rowFor(x.table, x.key) ?? (x.id ? repos.integrations.get(x.id) : undefined);
     if (!row) {
       // Deleted by the owner through the integrations API: not recreated while the legacy record is unchanged.
@@ -605,7 +610,7 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
         auth: x.auth,
         settings: x.settings,
         capabilities: [],
-        allowed_projects: x.allowed_projects,
+        allowed_projects: x.allowed_projects ?? [],
         enabled: x.enabled,
         mcp: x.mcp ?? { enabled: false },
         health: UNKNOWN_HEALTH,
@@ -628,7 +633,7 @@ export function syncLegacyIntegrations(db: MasterDatabase, opts: LegacySyncOptio
       url: x.url,
       auth: keptAuth(row.auth, x),
       settings: { ...withoutLegacyKeys(row.settings, x.table), ...x.settings },
-      allowed_projects: x.allowed_projects,
+      allowed_projects: x.allowed_projects ?? row.allowed_projects,
       enabled: x.table === 'accounts' ? x.enabled : row.enabled,
       ...(x.mcp ? { mcp: { ...row.mcp, ...x.mcp } } : {}),
       migrated_table: x.table,

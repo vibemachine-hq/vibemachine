@@ -21,6 +21,7 @@ describe('git ops through a migrated git integration (VM-821)', () => {
   let run: Grant;
   let projectGit: string | undefined;
   let rate: number;
+  let integrations: IntegrationService;
 
   beforeEach(() => {
     mdb = memoryDb();
@@ -38,7 +39,7 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     });
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const vault = new SecretVault({ repos: mdb.repos, key: Buffer.alloc(32, 6), redactor: new Redactor() });
-    const integrations = new IntegrationService({
+    integrations = new IntegrationService({
       repos: mdb.repos,
       registry: new ExtensionRegistry(),
       vault,
@@ -94,6 +95,20 @@ describe('git ops through a migrated git integration (VM-821)', () => {
   it('is not usable once the project uses another git provider (and no role names it)', () => {
     projectGit = 'other';
     expect(() => ops.list('home', { grant: run })).toThrow(/not found/);
+  });
+
+  it('refuses a git integration not allowed for the project, even its own git provider (VM-1358)', async () => {
+    const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
+    const row = mdb.repos.integrations.byName('home')!;
+    mdb.repos.integrations.update(row.id, { allowed_projects: [other.id] });
+    expect(() => ops.list('home', { grant: run })).toThrow(/not found/);
+    await expect(ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run')).rejects.toThrow(
+      /not found/,
+    );
+    expect(git.calls).not.toContain('listIssues:shop-app');
+    // Pipelines (forStep) likewise.
+    expect(integrations.forStep('home', mdb.repos.projects.list().find((p) => p.slug === 'shop')!.id)).toBeUndefined();
+    expect(integrations.forStep('home', other.id)).toMatchObject({ provider: 'gitea' });
   });
 
   it('rate-limits a run', async () => {

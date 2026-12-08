@@ -828,6 +828,10 @@ export class IntegrationService {
       if (mirrored) {
         if (body.kinds && kinds.some((k) => !mirrored.kinds.includes(k))) this.repo.update(legacyId, { kinds });
         if (runModes !== undefined) this.repo.update(legacyId, { run_modes: runModes });
+        // A git provider record has no allowed projects: they stay on the row, which the mirror keeps (VM-1358).
+        if (mirrored.migrated_table === 'git_providers' && allowed.length) {
+          this.repo.update(legacyId, { allowed_projects: allowed });
+        }
         // Settings the legacy record has no column for (the Changes mode, a poll interval) stay on the row (VM-1176).
         if (Object.keys(settings).some((k) => !(k in mirrored.settings))) {
           this.repo.update(legacyId, { settings: { ...mirrored.settings, ...settings } });
@@ -918,7 +922,7 @@ export class IntegrationService {
           { field: 'auth.secret', reason: 'external_ref_not_allowed' },
         );
       }
-      return this.patchLegacy(row, body, actor, kinds, settings, mcp, runModes);
+      return this.patchLegacy(row, body, actor, kinds, settings, mcp, runModes, allowed);
     }
     const credentialChanged = body.auth !== undefined;
     const updated = this.atomic(() => {
@@ -968,8 +972,8 @@ export class IntegrationService {
 
   /**
    * A patch of a legacy-backed row (VM-819): the legacy part (name, url, credential, owner, allowed projects, enabled)
-   * goes to the legacy record and comes back through the mirror; kinds and the settings (a git provider's replaced,
-   * VM-1176) stay on the row.
+   * goes to the legacy record and comes back through the mirror; kinds, the settings (a git provider's replaced,
+   * VM-1176) and a git provider's allowed projects (VM-1358) stay on the row.
    */
   private patchLegacy(
     row: IntegrationRow,
@@ -979,6 +983,7 @@ export class IntegrationService {
     settings: Record<string, unknown> | undefined,
     mcp: IntegrationRow['mcp'] | undefined,
     runModes: RunMode[] | null | undefined,
+    allowed: string[] | undefined,
   ): Integration {
     this.legacy!.patch(row, body, actor);
     const mirrored = this.repo.get(row.id) ?? row;
@@ -999,6 +1004,8 @@ export class IntegrationService {
       ...(body.enabled !== undefined && row.migrated_table !== 'accounts' ? { enabled: body.enabled } : {}),
       ...(mcp ? { mcp: { ...mirrored.mcp, ...mcp } } : {}),
       ...(runModes !== undefined ? { run_modes: runModes } : {}),
+      // Accounts keep allowed projects in their record; a git provider's live on the row (VM-1358).
+      ...(allowed && row.migrated_table === 'git_providers' ? { allowed_projects: allowed } : {}),
     };
     const next = Object.keys(rest).length ? this.repo.update(row.id, rest)! : mirrored;
     if (next.name !== row.name) {
