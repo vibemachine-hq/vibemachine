@@ -3,7 +3,7 @@
  * decisions), sees the confirmation with counts per type, and acknowledges them in one action; then selects all
  * visible and sees that *Accept recommended* skips the gated approval. At 1280 px and 390 px.
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -112,7 +112,7 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   await expect(answered).toHaveCount(all.items.length);
   expect((await get(page, mine[0]!.id)).status).toBe('open');
   await expect(bar.getByTestId('bulk-result')).toHaveText(`Acknowledge: ${all.items.length} applied`, {
-    timeout: 20_000,
+    timeout: loadMs(20_000),
   });
   for (const i of mine) {
     await expect.poll(async () => (await get(page, i.id)).answer?.option).toBe('ok');
@@ -135,6 +135,6 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   // Leaving the page inside the undo window sends what is held (VM-1055).
   expect((await get(page, gate.id)).status).toBe('open');
   await page.goto(`${base()}/projects/shop/board`);
-  await expect.poll(async () => (await get(page, gate.id)).status, { timeout: 5_000 }).toBe('resolved');
+  await expect.poll(async () => (await get(page, gate.id)).status, { timeout: loadMs(5_000) }).toBe('resolved');
   expect(problems).toEqual([]);
 });

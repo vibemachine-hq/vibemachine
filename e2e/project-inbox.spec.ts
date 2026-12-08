@@ -3,7 +3,7 @@
  * the open count on the tab, the inbox's own cards and answers, its filters and resolved history; the main inbox links
  * each project group to it and `/projects/<slug>/inbox` deep-links. At 1280 px and 390 px.
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -75,7 +75,7 @@ test('project inbox tab: only this project, badge, answers, history, links (VM-1
   // The same one-click answers: B, held for Undo, then sent. Not the default: an answer that confirms the default
   // resolves the item at once (Archive), and the Answered history below would not list it.
   await card(`Card or invoice first? (${tag})`).locator('[data-answer-key="b"]').click();
-  await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('b');
+  await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('b');
 
   // Resolved history of the project: the Answered status lists it, still without other projects.
   await page.getByRole('combobox', { name: 'Status' }).selectOption('answered');

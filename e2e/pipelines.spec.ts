@@ -4,7 +4,7 @@
  * step's log, reruns from the second step and cancels a run that waits for its window. Then the global page lists it.
  * Light and dark, at 1280 px and 390 px (projects desktop/phone).
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -108,7 +108,9 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
     await expect(page).toHaveURL(new RegExp(`/pipelines/${pipeline}/runs/[0-9A-Z]{26}$`));
     const runUrl = page.url();
     const runSteps = page.getByRole('region', { name: 'Steps' });
-    await expect(runSteps.getByRole('listitem', { name: 'Step check: succeeded' })).toBeVisible({ timeout: 30_000 });
+    await expect(runSteps.getByRole('listitem', { name: 'Step check: succeeded' })).toBeVisible({
+      timeout: loadMs(30_000),
+    });
     await runSteps.getByRole('button', { name: 'Show log of ping' }).click();
     await expect(page.getByLabel('Log of ping', { exact: true })).toContainText('HTTP 200');
     await shot(page, info, `pipelines-run-${theme}`);
@@ -119,7 +121,9 @@ test('pipelines: create, edit, YAML, dry-run, run, step log, rerun from a step, 
     await expect(page).not.toHaveURL(runUrl);
     await expect(page.getByText('Rerun of')).toBeVisible();
     await expect(runSteps.getByRole('listitem', { name: 'Step ping: skipped' })).toBeVisible();
-    await expect(runSteps.getByRole('listitem', { name: 'Step check: succeeded' })).toBeVisible({ timeout: 30_000 });
+    await expect(runSteps.getByRole('listitem', { name: 'Step check: succeeded' })).toBeVisible({
+      timeout: loadMs(30_000),
+    });
     await shot(page, info, `pipelines-rerun-${theme}`);
 
     // A window that is closed now: a run waits for it; Cancel ends it.

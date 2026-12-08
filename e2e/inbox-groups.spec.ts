@@ -4,7 +4,7 @@
  * it, the others stay open), one auto-resolves on its own deadline, and the head collapses. A question that packs
  * several (Q1/Q2) is refused by the API. At 1280 px and 390 px (projects desktop/phone).
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -97,7 +97,7 @@ test('inbox: a question group shows together, each question answered on its own 
 
   // The third question auto-resolves on its own deadline (1 min; the sweep runs every minute).
   await expect
-    .poll(async () => (await get(page, q3.id)).status, { timeout: 150_000, intervals: [5_000] })
+    .poll(async () => (await get(page, q3.id)).status, { timeout: loadMs(150_000), intervals: [5_000] })
     .toBe('expired');
   expect((await get(page, q3.id)).answer).toMatchObject({ option: 'a', by: 'auto' });
   expect((await get(page, q1.id)).status).toBe('open');

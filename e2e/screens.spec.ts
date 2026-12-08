@@ -4,7 +4,7 @@
  * review. Plus the key interactions (command palette, task drawer, inbox detail, dialogs) and the empty, error and
  * long-non-ASCII-name states.
  */
-import { expect, quiet, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type Route, type TestInfo, type WebSocketRoute } from './fixtures.js';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NODE_RUN_MODES } from '../packages/shared/src/schemas/node-settings-meta.js';
@@ -532,7 +532,9 @@ test('settings cosmetics: MCP, Skills, Packages, Diagnostics (VM-735)', async ({
     // The seed has no self-test yet: run one, so the check details (TLS, accounts) are on the page.
     const runNow = page.getByRole('button', { name: 'Run now' });
     if (await runNow.isVisible()) await runNow.click();
-    await expect(page.getByText(/valid until \d{1,2} [A-Z][a-z]{2} \d{4}/).first()).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/valid until \d{1,2} [A-Z][a-z]{2} \d{4}/).first()).toBeVisible({
+      timeout: loadMs(30_000),
+    });
     await expect(page.getByText(/claude-max.*vault credential, usable on every node/).first()).toBeVisible();
     await settle(page);
     const body = await page.locator('main, #main').first().innerText();
@@ -2354,7 +2356,9 @@ test('screen long chat opens at its newest message above the pinned composer (ta
   await expect(composer).toBeVisible();
   // At the end: the main area cannot scroll further, and the last transcript row ends above the composer.
   await expect
-    .poll(() => page.locator('#main').evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: 5000 })
+    .poll(() => page.locator('#main').evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), {
+      timeout: loadMs(5000),
+    })
     .toBeLessThan(2);
   const lastRow = await page.locator('[data-vkey]').last().boundingBox();
   const box = await page.getByTestId('composer-box').boundingBox();
@@ -2878,7 +2882,7 @@ test('compaction and fresh context show in the chat: dividers, live state with e
   const live = bar.getByRole('status', { name: 'Compacting context…' });
   await expect(live).toBeVisible();
   const first = await live.innerText();
-  await expect.poll(() => live.innerText(), { timeout: 4000 }).not.toBe(first);
+  await expect.poll(() => live.innerText(), { timeout: loadMs(4000) }).not.toBe(first);
   // The meter counts from the compaction and says so.
   if (!phone) await expect(bar).toContainText('compacted ×1');
   expect(await bar.evaluate((b) => b.scrollWidth <= b.clientWidth + 1), 'bar fits its width').toBe(true);
@@ -2923,7 +2927,7 @@ test('compaction and fresh context show in the chat: dividers, live state with e
   await expect(page.getByRole('status', { name: 'Writing summary… then a fresh session starts' })).toBeVisible();
   await page.screenshot({ path: join(SHOTS, info.project.name, 'chat-refresh-pending.png') });
   const divider = page.getByRole('separator', { name: 'Session ended: Fresh context (by owner)' }).last();
-  await expect(divider).toBeVisible({ timeout: 10_000 });
+  await expect(divider).toBeVisible({ timeout: loadMs(10_000) });
   await expect(divider).toContainText('the next session starts from its summary');
   await expect(bar).toContainText('your next message starts a new session');
   await check(page, w, info, 'chat-refresh-done');
@@ -2997,7 +3001,9 @@ test('controller chat follows a session the platform started in place of a lost 
   send({ type: 'run.queued', run_id: global.id, summary: 'controller run queued' });
   // Within seconds, without a reload: the new session's transcript, its state and model, the old one above with its
   // divider.
-  await expect(transcript.getByText('Picked up from the summary: SHO-2 is next.')).toBeVisible({ timeout: 5000 });
+  await expect(transcript.getByText('Picked up from the summary: SHO-2 is next.')).toBeVisible({
+    timeout: loadMs(5000),
+  });
   await expect(bar.getByText('running', { exact: true })).toBeVisible();
   await expect(
     page.getByRole('separator', {
@@ -3008,7 +3014,7 @@ test('controller chat follows a session the platform started in place of a lost 
   // New replies stream in: a live transcript entry of the new run shows (the old run's loader would drop it).
   streamed = true;
   send({ type: 'run.event', run_id: global.id, data: { run_id: global.id, entries: [live] } });
-  await expect(transcript.getByText('Streamed live into the new session.')).toBeVisible({ timeout: 5000 });
+  await expect(transcript.getByText('Streamed live into the new session.')).toBeVisible({ timeout: loadMs(5000) });
   // Messages go to the new session: its inputs are read again after the send.
   const inputs = page.waitForRequest((q) => q.url().includes(`run=${global.id}`) && q.url().includes('run.input'));
   await page.getByRole('textbox', { name: 'Message' }).fill('Go on with SHO-2.');
@@ -3591,7 +3597,7 @@ test('controller chat: a message sent mid-turn shows once — queued, then deliv
   await check(page, w, info, 'controller-dup-queued');
   // Delivered: once, in the transcript (the delivery event in the activity list is not another message).
   delivered = true;
-  await expect(block).toHaveCount(0, { timeout: 10_000 });
+  await expect(block).toHaveCount(0, { timeout: loadMs(10_000) });
   await expect(page.getByText(TEXT)).toHaveCount(1);
   await check(page, w, info, 'controller-dup-delivered');
   // A reload shows the same list.
@@ -3622,7 +3628,7 @@ test('screen global controller with a long transcript opens at the end above the
   const main = page.locator('#main');
   expect(await main.evaluate((m) => m.scrollHeight > m.clientHeight * 2), 'transcript several screens long').toBe(true);
   await expect
-    .poll(() => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: 5000 })
+    .poll(() => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: loadMs(5000) })
     .toBeLessThan(2);
   const lastRow = await page.locator('[data-vkey]').last().boundingBox();
   const box = await page.getByTestId('composer-box').boundingBox();
@@ -5294,7 +5300,7 @@ test('screen accounts: logins per node and the device-login dialog (task 380)', 
       },
     }),
   );
-  await expect(dialog.getByText('Logged in on pi5-master.')).toBeVisible({ timeout: 10_000 });
+  await expect(dialog.getByText('Logged in on pi5-master.')).toBeVisible({ timeout: loadMs(10_000) });
   await dialog.getByRole('button', { name: 'Done' }).click();
   await expect(dialog).toHaveCount(0);
 });
@@ -5793,7 +5799,7 @@ test('node update packages (VM-489): the button, the steps dialog, the running j
   await expect(card.getByRole('button', { name: 'Update packages…' })).toBeDisabled();
   await check(page, w, info, 'node-packages-running');
   current = job('succeeded', { result, ended_at: new Date().toISOString(), progress: { percent: 100, message: '' } });
-  await expect(card.getByTestId('packages-result')).toBeVisible({ timeout: 10_000 });
+  await expect(card.getByTestId('packages-result')).toBeVisible({ timeout: loadMs(10_000) });
   await expect(card.getByText('claude 2.1.333 → 2.1.334')).toBeVisible();
   await expect(card.getByText(/codex 0.180.0: smoke test failed/)).toBeVisible();
   await expect(card.getByText('done with failures')).toBeVisible();
@@ -7673,7 +7679,7 @@ test('node detail: Allowed modes keeps a mode the page does not know; unticking 
   // which bumps the node's version. Landing on that moment with the dialog open made Save stale ('Stale version:
   // expected 2, current is 3', VM-662). Wait until the sweep has nothing left to change (it only flips ready/draining).
   await expect
-    .poll(async () => (await api<{ status: string }>(page, `/nodes/${id}`)).status, { timeout: 120_000 })
+    .poll(async () => (await api<{ status: string }>(page, `/nodes/${id}`)).status, { timeout: loadMs(120_000) })
     .not.toMatch(/^(ready|draining)$/);
   const key = 'runtime.allowed_modes';
   const sent: { settings?: Record<string, unknown> }[] = [];
@@ -8035,7 +8041,7 @@ test('pause points: Pause after this in the task and milestone drawers, pending 
   } finally {
     await cleanup();
   }
-  await expect(page.getByTestId('pause-points')).toBeHidden({ timeout: 5000 });
+  await expect(page.getByTestId('pause-points')).toBeHidden({ timeout: loadMs(5000) });
   expect(w.problems).toEqual([]);
 });
 
@@ -9547,9 +9553,9 @@ test('project header follows a pause/resume made elsewhere without a reload (tas
   await expect(header.getByRole('button', { name: 'Pause', exact: true })).toBeVisible();
   try {
     expect((await page.request.post(`${base()}/api/v1/projects/shop/pause`)).ok(), 'pause').toBe(true);
-    await expect(header.getByRole('button', { name: 'Resume', exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(header.getByRole('button', { name: 'Resume', exact: true })).toBeVisible({ timeout: loadMs(5000) });
     expect((await page.request.post(`${base()}/api/v1/projects/shop/resume`)).ok(), 'resume').toBe(true);
-    await expect(header.getByRole('button', { name: 'Pause', exact: true })).toBeVisible({ timeout: 5000 });
+    await expect(header.getByRole('button', { name: 'Pause', exact: true })).toBeVisible({ timeout: loadMs(5000) });
   } finally {
     await page.request.post(`${base()}/api/v1/projects/shop/resume`);
   }
@@ -10090,7 +10096,7 @@ test('pins: archiving a pinned project drops it from the sidebar (task 539)', as
     await expect.poll(() => pinnedNames(page)).toContain('Pin archive probe');
     expect((await page.request.post(`${base()}/api/v1/projects/${project.id}/archive`)).ok(), 'archive').toBe(true);
     // The project event refetches the pins: gone without a reload, and after one.
-    await expect.poll(() => pinnedNames(page), { timeout: 8000 }).not.toContain('Pin archive probe');
+    await expect.poll(() => pinnedNames(page), { timeout: loadMs(8000) }).not.toContain('Pin archive probe');
     await page.reload();
     await settle(page);
     expect(await pinnedNames(page)).not.toContain('Pin archive probe');
@@ -10270,7 +10276,7 @@ test('accounts: a page left open across a limit reset turns limited into ok with
     await settle(page);
     const limited = page.getByText('limited', { exact: true }).filter({ visible: true });
     await expect(limited).toHaveCount(1);
-    await expect(limited).toHaveCount(0, { timeout: 12_000 });
+    await expect(limited).toHaveCount(0, { timeout: loadMs(12_000) });
     await check(page, w, info, `limit-reset-live${path === '/' ? '-dashboard' : ''}`);
   }
 });
@@ -10895,7 +10901,7 @@ test('add node: bootstrap line, the machine shows up, manual join command (task 
     data: { token, hello: { proto: 1, version: '0.4.0', hostname: 'nuc', arch: 'amd64', os: 'Debian GNU/Linux 12' } },
   });
   expect(reg.status()).toBe(201);
-  await expect(dialog.getByText(name, { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(dialog.getByText(name, { exact: true })).toBeVisible({ timeout: loadMs(10_000) });
   await expect(dialog.getByRole('button', { name: 'Start provisioning' })).toBeDisabled();
   await check(page, w, info, 'add-node-machine');
   // Manual: a join token and the Docker command.
@@ -12040,7 +12046,7 @@ test('add node: an agent that cannot start keeps the dialog with the reason, ret
       json: { id: target.id, status: 'inspecting', run_id: '01M8PZZZZZZZZZZZZZZZZZZZZZ', error: null },
     });
   });
-  await dialog.getByRole('button', { name: 'Start provisioning' }).click({ timeout: 10_000 });
+  await dialog.getByRole('button', { name: 'Start provisioning' }).click({ timeout: loadMs(10_000) });
   const alert = dialog.getByRole('alert');
   await expect(alert).toContainText(refused);
   await expect(alert.getByTestId('start-anyway')).toContainText('overcommits the node by 130 MB');
@@ -12120,7 +12126,7 @@ test('provisioning: approve the plan, then the dangerous step on its own (task 5
   await dialog.getByRole('button', { name: 'Approve plan', exact: true }).click();
   await expect(dialog).toHaveCount(0);
   // The plan runs; the network step still waits for its own approval.
-  await expect(page.getByText('approved by owner', { exact: false })).toBeVisible({ timeout: 5000 });
+  await expect(page.getByText('approved by owner', { exact: false })).toBeVisible({ timeout: loadMs(5000) });
   const approveStep = page.getByRole('button', { name: 'Approve step s3' });
   await expect(approveStep).toBeVisible();
   await check(page, w, info, 'provision-executing');
@@ -12134,7 +12140,7 @@ test('provisioning: approve the plan, then the dangerous step on its own (task 5
   await expect(approveStep).toBeVisible();
   await approveStep.click();
   await stepDialog.getByRole('button', { name: 'Approve step', exact: true }).click();
-  await expect(approveStep).toHaveCount(0, { timeout: 5000 });
+  await expect(approveStep).toHaveCount(0, { timeout: loadMs(5000) });
   const detail = await api<{ status: string; plan: { steps: { id: string; status: string }[] } }>(
     page,
     `/provisions/${lab.id}`,
@@ -12955,7 +12961,7 @@ test('diagnostics git proxy card (VM-857): idle from the real master, busy with 
   await check(page, w, info, 'settings-diagnostics-git-proxy-busy');
   answer = { status: 403, json: { error: { code: 'forbidden', message: 'owner or global controller only' } } };
   await page.reload();
-  await expect(card.getByText('Owner or global controller only.')).toBeVisible({ timeout: 20_000 });
+  await expect(card.getByText('Owner or global controller only.')).toBeVisible({ timeout: loadMs(20_000) });
   await check(page, w, info, 'settings-diagnostics-git-proxy-error');
 });
 
@@ -13127,7 +13133,7 @@ test('chat: slow upward swipe is not snapped back to the end', async ({ page, br
   await settle(page);
   const main = page.locator('#main');
   const fromEnd = () => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop);
-  await expect.poll(fromEnd, { timeout: 5000 }).toBeLessThan(2);
+  await expect.poll(fromEnd, { timeout: loadMs(5000) }).toBeLessThan(2);
   /** Content growth like streamed text: a block appended to the transcript list. */
   const grow = (px: number) =>
     page.evaluate((h) => {
@@ -13166,7 +13172,7 @@ test('chat: slow upward swipe is not snapped back to the end', async ({ page, br
   await main.evaluate((m) => m.scrollTo({ top: m.scrollHeight }));
   await page.waitForTimeout(100);
   await grow(300);
-  await expect.poll(fromEnd, { timeout: 3000 }).toBeLessThan(2);
+  await expect.poll(fromEnd, { timeout: loadMs(3000) }).toBeLessThan(2);
 });
 
 // VM-770: a side mode no node may run — the urgent health item in the Inbox and the warning on ready board cards.
@@ -14101,7 +14107,7 @@ test('search transcripts: a run hit after the gc backfill opens the run (VM-9)',
   expect(gc.ok()).toBe(true);
   const { job_id } = (await gc.json()) as { job_id: string };
   await expect
-    .poll(async () => (await api<{ status: string }>(page, `/jobs/${job_id}`)).status, { timeout: 30_000 })
+    .poll(async () => (await api<{ status: string }>(page, `/jobs/${job_id}`)).status, { timeout: loadMs(30_000) })
     .toBe('succeeded');
   await page.goto(`${base()}/search?q=redirect&types=run`);
   const results = page.getByRole('list', { name: 'Search results' });
@@ -14424,7 +14430,7 @@ test('self-update: an idle page reloads once on a new build, keeps route and scr
   await settle(page);
   // The service worker of this build took over at once (skipWaiting + clients.claim) with its own shell cache.
   if (await page.evaluate(() => window.isSecureContext && 'serviceWorker' in navigator)) {
-    await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 10_000 });
+    await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: loadMs(10_000) });
     expect(await page.evaluate(() => caches.keys())).toContain(`vibem-shell-${real}`);
   }
   const top = await page.evaluate(() => {
@@ -14530,7 +14536,7 @@ test('self-update: mid-edit (dialog, composer) the banner shows and the page rel
   // The failed save keeps the dialog open: still mid-edit until it is closed.
   await Promise.all([
     page.waitForEvent('load'),
-    dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: 5_000 }),
+    dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: loadMs(5_000) }),
   ]);
   expect(w.problems.filter((p) => !p.includes('/api/v1/nodes/'))).toEqual([]);
   await page.unroute(/\/api\/v1\/health(\?.*)?$/);
@@ -14544,7 +14550,7 @@ test('health: a node that stops heartbeating keeps one open offline item through
   const node = (await api<{ items: (Item & { name: string })[] }>(page, '/nodes')).items[0]!;
   // The seeded node never connects: the master marks it unreachable within about a minute of its start.
   await expect
-    .poll(async () => (await api<{ status: string }>(page, `/nodes/${node.id}`)).status, { timeout: 120_000 })
+    .poll(async () => (await api<{ status: string }>(page, `/nodes/${node.id}`)).status, { timeout: loadMs(120_000) })
     .toBe('unreachable');
   const key = `doctor:node.connection@${node.id}`;
   const openItems = async () =>
@@ -16520,7 +16526,7 @@ test('settings › updates & backups: real Back up now, then empty, filled (long
   await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
   await expect(page.getByText('coming soon', { exact: false })).toHaveCount(0);
   await page.getByRole('button', { name: 'Back up now' }).click();
-  await expect(page.getByTestId('backup-job')).toContainText('Backup taken.', { timeout: 60_000 });
+  await expect(page.getByTestId('backup-job')).toContainText('Backup taken.', { timeout: loadMs(60_000) });
   await expect(page.getByTestId('backup-row').first()).toBeVisible();
   const real = await api<{ items: { name: string; trigger: string }[] }>(page, '/backups');
   expect(real.items[0]?.trigger).toBe('manual');

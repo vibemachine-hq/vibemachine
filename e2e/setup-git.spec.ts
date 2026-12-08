@@ -5,7 +5,7 @@
  * repo is created on it. The built-in choice and "Decide later" finish too. The Gitea is a small HTTP stand-in
  * (packages/master/test/fake-gitea.ts) since this suite runs without Docker. At 1280 px and 390 px.
  */
-import { LOAD, expect, test, type Page, type TestInfo, reservePort, startMaster } from './fixtures.js';
+import { LOAD, expect, loadMs, test, type Page, type TestInfo, reservePort, startMaster } from './fixtures.js';
 import type { ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -97,7 +97,7 @@ async function toGitStep(page: Page, info: TestInfo) {
 async function finish(page: Page, cont: ReturnType<Page['getByRole']>) {
   await expect(cont).toHaveText('Finish setup and sign in');
   await cont.click();
-  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, { timeout: loadMs(10_000) });
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
 }
 

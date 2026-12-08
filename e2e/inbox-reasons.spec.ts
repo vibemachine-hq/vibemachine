@@ -5,7 +5,7 @@
  * item's thread and as a note on the linked task. From the list card and from the expanded card. At 1280 px and
  * 390 px (projects desktop/phone).
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -145,7 +145,7 @@ test('inbox: negative answers ask for a reason in a dialog; it lands in the thre
   await expect(dialog).toHaveCount(0);
   await expect(page.getByTestId('answered-row').filter({ hasText: 'Failed' })).toBeVisible();
   await expect
-    .poll(async () => (await get(page, `/inbox/${check.id}`)).answer?.option, { timeout: 20_000 })
+    .poll(async () => (await get(page, `/inbox/${check.id}`)).answer?.option, { timeout: loadMs(20_000) })
     .toBe('failed');
   const failed = await get(page, `/inbox/${check.id}`);
   expect(failed.answer!.text).toContain(why);
@@ -164,7 +164,7 @@ test('inbox: negative answers ask for a reason in a dialog; it lands in the thre
   await shot(page, info, 'vm931-reason-decline');
   await decline.getByRole('button', { name: 'Send — Decline' }).click();
   await expect
-    .poll(async () => (await get(page, `/inbox/${request.id}`)).answer?.text, { timeout: 20_000 })
+    .poll(async () => (await get(page, `/inbox/${request.id}`)).answer?.text, { timeout: loadMs(20_000) })
     .toBe('Not a duplicate: it covers the refunds endpoint');
   expect((await get(page, `/inbox/${request.id}`)).thread.at(-1)!.text).toBe(
     'Declined: Not a duplicate: it covers the refunds endpoint',
@@ -194,7 +194,7 @@ test('inbox: negative answers ask for a reason in a dialog; it lands in the thre
   await reject.getByRole('button', { name: 'Send — Reject' }).click();
   await expect(reject).toHaveCount(0);
   await expect
-    .poll(async () => (await get(page, `/inbox/${deploy.id}`)).answer, { timeout: 20_000 })
+    .poll(async () => (await get(page, `/inbox/${deploy.id}`)).answer, { timeout: loadMs(20_000) })
     .toMatchObject({ option: 'reject', text: 'Wait for the freeze to end on Monday' });
   expect(problems).toEqual([]);
 });

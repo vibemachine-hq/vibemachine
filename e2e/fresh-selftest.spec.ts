@@ -4,7 +4,7 @@
  * Diagnostics call it "first start" (not an upgrade), count warnings with correct plurals, say "no lag" for the outbox
  * and show no raw ISO timestamps — light and dark, at both viewports.
  */
-import { LOAD, expect, quiet, startMaster, stopProcess, test } from './fixtures.js';
+import { LOAD, expect, loadMs, quiet, startMaster, stopProcess, test } from './fixtures.js';
 import { spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -89,7 +89,7 @@ test('fresh install: first self-test reads "first start" on Activity, Dashboard 
       async () =>
         ((await (await page.request.get(`${base}/api/v1/doctor`)).json()) as { report: { trigger: string } | null })
           .report?.trigger ?? null,
-      { timeout: 30_000 },
+      { timeout: loadMs(30_000) },
     )
     .toBe('first');
 

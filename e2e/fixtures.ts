@@ -208,6 +208,13 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
 export const LOAD = Math.max(1, Number(process.env.VIBEM_E2E_LOAD) || 1);
 
 /**
+ * An explicit timeout (expect, expect.poll, toPass, locator and page waits, fixtures) is a budget for a test running
+ * alone: stretched by the load like the defaults (VM-1215). `{ timeout: loadMs(20_000) }`; lint refuses a bare number
+ * there (eslint.config.js, e2e files).
+ */
+export const loadMs = (ms: number): number => Math.round(ms * LOAD);
+
+/**
  * Page-side request tracker (VM-560): counts the page's `fetch()` calls until their response arrives and the
  * `json()`/`text()`/… reads of a response until they finish, so `quiet()` knows when the data a screen asked for has
  * landed. Streams read with `body.getReader()` (live logs) count only until their headers arrive.
@@ -353,7 +360,7 @@ export const test = base.extend<{ loadScaledTimeouts: void }, { seededMaster: Se
         await m.stop();
       }
     },
-    { scope: 'worker', timeout: 90_000 },
+    { scope: 'worker', timeout: loadMs(90_000) },
   ],
   // The worker's owner login; specs that start their own master override it with an empty state.
   storageState: async ({ seededMaster }, use) => use(seededMaster.state),

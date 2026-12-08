@@ -6,7 +6,7 @@
  * 390 px (projects desktop/phone). The discuss request itself is stubbed: a real one would start a controller session
  * in the shared seeded master.
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -119,9 +119,9 @@ test('inbox: Discuss opens the controller chat beside the list; its suggestion i
   await expect(composer).toHaveValue('');
   await post(page, `/inbox/${q.id}/messages`, { text: 'A leaked dev key would also verify prod events.' }, ctl);
   await post(page, `/inbox/${q.id}/suggestion`, { option: 'a', text: 'Name them STRIPE_WH_<ENV>' }, ctl);
-  await expect(panel.getByTestId('thread-controller')).toContainText('A leaked dev key', { timeout: 20_000 });
+  await expect(panel.getByTestId('thread-controller')).toContainText('A leaked dev key', { timeout: loadMs(20_000) });
   const suggested = panel.getByTestId('suggested-answer');
-  await expect(suggested).toContainText('Vault secret per environment', { timeout: 20_000 });
+  await expect(suggested).toContainText('Vault secret per environment', { timeout: loadMs(20_000) });
   await expect(suggested).toContainText('With the note: “Name them STRIPE_WH_<ENV>”');
   await shot(page, info, 'vm932-discuss-panel');
 
@@ -142,7 +142,7 @@ test('inbox: Discuss opens the controller chat beside the list; its suggestion i
   await strip.getByRole('button', { name: 'Apply A' }).click();
   await expect(page.getByTestId('answered-row').filter({ hasText: 'A · Vault secret per environment' })).toBeVisible();
   await expect
-    .poll(async () => (await get(page, q.id)).answer, { timeout: 20_000 })
+    .poll(async () => (await get(page, q.id)).answer, { timeout: loadMs(20_000) })
     .toMatchObject({ option: 'a', text: 'Name them STRIPE_WH_<ENV>' });
 
   const otherCard = page.locator('article').filter({ hasText: 'Retry failed deliveries' });

@@ -6,7 +6,7 @@
  * 1-9 pick an option of the focused card on desktop, gated approvals and owner checks need the key twice.
  * At 1280 px and 390 px (projects desktop/phone).
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -151,7 +151,9 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   await expect(page.getByTestId('answered-row').filter({ hasText: 'Approve' })).toBeVisible();
   await expect(toast).toContainText('Approve');
   await shot(page, info, 'vm930-inbox-answered', false);
-  await expect.poll(async () => (await get(page, approval.id)).answer?.option, { timeout: 20_000 }).toBe('approve');
+  await expect
+    .poll(async () => (await get(page, approval.id)).answer?.option, { timeout: loadMs(20_000) })
+    .toBe('approve');
   expect(sent.get(q.id) ?? 0, 'the undone answer reached the master').toBe(0);
   expect((await get(page, q.id)).status).toBe('open');
   await expect(card('Merge the checkout branch')).toHaveCount(0);
@@ -166,7 +168,7 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   await dialog.getByRole('button', { name: 'Send — Reject' }).click();
   await expect(dialog).toHaveCount(0);
   await expect
-    .poll(async () => (await get(page, rejected.id)).answer, { timeout: 20_000 })
+    .poll(async () => (await get(page, rejected.id)).answer, { timeout: loadMs(20_000) })
     .toMatchObject({ option: 'reject', text: 'The beta still logs card numbers' });
 
   if (desktop) {
@@ -182,7 +184,7 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
     await expect(
       page.getByTestId('answered-row').filter({ hasText: 'A · Vault secret per environment' }),
     ).toBeVisible();
-    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('a');
+    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('a');
 
     // An owner check by key needs the key twice.
     const cCard = card('Check the checkout on your phone');
@@ -194,9 +196,9 @@ test('inbox: one-click answers with undo, recommended option, approvals and owne
   } else {
     // Phone: full-width buttons, one tap.
     await answer.getByRole('button', { name: /Vault secret per environment/ }).click();
-    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: 20_000 }).toBe('a');
+    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('a');
     await card('Check the checkout on your phone').getByRole('button', { name: 'Done' }).click();
   }
-  await expect.poll(async () => (await get(page, check.id)).answer?.option, { timeout: 20_000 }).toBe('done');
+  await expect.poll(async () => (await get(page, check.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('done');
   expect(problems).toEqual([]);
 });
