@@ -6784,7 +6784,8 @@ step writes a kubeconfig into a private dir. `manifests` (files or directories o
 --wait` (`values` a file of the checkout). The wait's timeout is the step's timeout less 20 s (at least 30 s), one
 deadline for all rollout waits of the step together (VM-1286). Before
 changing anything the step records each workload's current revision and the release's last deployed revision, or
-"created"; the target keeps the first record per object for the run, and a kubernetes step that runs as a rollback
+"created" (only on a real NotFound: `kubectl get --ignore-not-found` empty, helm `release: not found`; on another
+error a workload's revision comes from its history, else the step fails before it changes anything, VM-1287); the target keeps the first record per object for the run, and a kubernetes step that runs as a rollback
 step in the same namespace puts them back (`kubectl rollout undo --to-revision`, `helm rollback --wait`, deletes or
 uninstalls what the run created; manifests steps restore workloads, helm steps their release). Other objects keep
 what the deploy applied. Outputs: `applied` (the manifests' objects) or `revision`. *Timeouts (VM-1286):* the

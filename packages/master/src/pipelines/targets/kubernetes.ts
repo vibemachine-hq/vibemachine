@@ -73,6 +73,7 @@ rollout() {
   k rollout status "$1" --timeout="$left"s
 }
 ${RECORD_FN}
+revision() { k rollout history "$1" 2>/dev/null | awk '$1 ~ /^[0-9]+$/ {r = $1} END {print r}'; }
 workload() { case "$1" in deployment.apps/*|statefulset.apps/*|daemonset.apps/*) return 0;; esac; return 1; }
 prev=""
 note() { prev="$prev$sep$1"; sep=","; }
@@ -106,11 +107,16 @@ if [ "${'$'}{VIBEM_K8S_RESTORE+set}" = set ]; then
   exit $rc
 fi
 if [ -n "$rel" ]; then
-  if helm status "$rel" --namespace "$ns" >/dev/null 2>&1; then
+  if st="$(helm status "$rel" --namespace "$ns" 2>&1)"; then
     rev="$(helm history "$rel" --namespace "$ns" -o json | jq -r '[.[] | select(.status == "deployed")] | last | .revision // empty')"
     [ -z "$rev" ] || note "helm/$rel=$rev"
   else
-    note "helm/$rel=-"
+    # Only a release that is not there counts as created (VM-1287): an API error must not make the rollback
+    # uninstall a release that existed before the run.
+    case "$st" in
+      *"release: not found"*) note "helm/$rel=-";;
+      *) fail "could not read release $rel before changing it, nothing was changed: $(printf '%s' "$st" | head -c 300)";;
+    esac
   fi
   echo "previous_state=$prev" >> "$VIBEM_OUTPUT"
   vibem_record "previous_state=$prev"
@@ -132,10 +138,14 @@ IFS="$old_ifs"
 names="$(k apply --dry-run=client -o name "$@")" || fail "kubectl could not read the manifests"
 for n in $names; do
   workload "$n" || continue
-  if k get "$n" -o name >/dev/null 2>&1; then
-    note "$n=$(k rollout history "$n" | awk '$1 ~ /^[0-9]+$/ {r = $1} END {print r}')"
+  # Only NotFound counts as created (VM-1287): get --ignore-not-found prints nothing then. Any other error (the API,
+  # no get permission) may hide a workload that exists: its revision comes from its history, else nothing is applied.
+  if found="$(k get "$n" --ignore-not-found -o name)"; then
+    if [ -n "$found" ]; then note "$n=$(revision "$n")"; else note "$n=-"; fi
   else
-    note "$n=-"
+    r="$(revision "$n")"
+    [ -n "$r" ] || fail "could not tell whether $n exists (kubectl get failed), nothing was applied"
+    note "$n=$r"
   fi
 done
 echo "previous_state=$prev" >> "$VIBEM_OUTPUT"

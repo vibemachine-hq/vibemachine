@@ -42,7 +42,7 @@ echo "$*" >> ${log}
 shift 2 # --namespace ns
 case "$1 $2" in
   "apply --dry-run=client") printf 'deployment.apps/web\\ndeployment.apps/api\\n';;
-  "get "*) exit 0;;
+  "get "*) echo "$2";; # the object exists (get --ignore-not-found -o name)
   "rollout history") printf 'REVISION  CHANGE-CAUSE\\n1         <none>\\n2         <none>\\n';;
   "rollout status") s="\${4#--timeout=}"; s="\${s%s}"; echo $(( $(cat ${clock}) + s )) > ${clock}; sleep $((s / ${SCALE})); exit 1;;
   "apply -f") ${hang ? 'sleep 10' : 'exit 0'};;
