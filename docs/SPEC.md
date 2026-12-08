@@ -6360,7 +6360,9 @@ test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM
 VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
 providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting, usage and node images;
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
-integrations not mirrored from those records ("Other integrations"). Settings lost Git, Registry and MCP (old URLs
+integrations not mirrored from those records ("Other integrations"), except git provider rows whose provider has
+further secrets the provider form cannot hold (GitHub: the App's private key, VM-1210): they keep a card too, for the
+App fields and MCP for agents ("Integrations"). Settings lost Git, Registry and MCP (old URLs
 redirect, query kept); Settings › Notifications keeps routing, approvals and the link target and links to the tab;
 `/accounts` redirects to `/integrations/ai`; the sidebar's Accounts entry became Integrations. VM-1039: Project
 settings › Integrations lists every role with its effective integrations (linked to their tab), the source (this

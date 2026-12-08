@@ -56,6 +56,7 @@ import {
   INTEGRATION_TABS,
   managedElsewhere,
   nameProblem,
+  needsIntegrationCard,
   PANEL_TABS,
   projectRolesKey,
   providerChoices,
@@ -160,7 +161,12 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
         )
       ) : (
         <>
-          {panel ? <h2 className="mt-2 text-[13px] font-[650] text-tx2">Other integrations</h2> : null}
+          {panel ? (
+            <h2 className="mt-2 text-[13px] font-[650] text-tx2">
+              {/* Mirrored rows with integration-only parts (VM-1210) are not "other": say what the cards are for. */}
+              {shown.some(needsIntegrationCard) ? 'Integrations' : 'Other integrations'}
+            </h2>
+          ) : null}
           <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2" aria-label={`${tab.label} integrations`}>
             {shown.map((i) => (
               <li key={i.id} id={`integration-${i.id}`} className="min-w-0 scroll-mt-16">
@@ -365,6 +371,13 @@ function IntegrationCard({
         ) : null}
         {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
+        {needsIntegrationCard(i) ? (
+          <p className="text-[12px] text-tx3">
+            {`Also listed under Git providers. Edit here for what the provider form lacks: ${
+              i.provider === 'github' ? 'the GitHub App' : 'its further secrets'
+            } and MCP for agents.`}
+          </p>
+        ) : null}
       </div>
       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-bd px-4 py-2">
         <label className="flex items-center gap-2 text-[12px] text-tx2 max-md:min-h-11">

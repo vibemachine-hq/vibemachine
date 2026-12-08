@@ -12,6 +12,7 @@ import {
   budgetText,
   budgetTone,
   cardsFor,
+  needsIntegrationCard,
   credentialText,
   externalRefAllowed,
   generatedFrom,
@@ -647,6 +648,41 @@ describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
     ).toBe(
       'Per-run tokens on GitHub need a GitHub App on the integration: missing setting app_id. Add the GitHub App id and its private key with Edit on this integration.',
     );
+  });
+});
+
+describe('mirrored GitHub git providers keep a card on the Git tab (VM-1210)', () => {
+  const gh: Integration = {
+    ...base,
+    id: '01JINT00000000000000000009',
+    name: 'github',
+    provider: 'github',
+    kinds: ['git', 'registry', 'tracker'],
+    url: 'https://api.github.com',
+    settings: { app_id: '123456' },
+    auth: { method: 'token', secret: 'GITHUB_TOKEN', username: null, extra: { app_private_key: 'GH_APP_KEY' } },
+    migrated_from: { table: 'git_providers', key: 'github' },
+    run_tokens: { problem: 'per-run tokens on GitHub need a GitHub App on the integration: missing setting owner' },
+  };
+
+  it('the git provider record cannot hold the App or the MCP setup, so the row is a card too', () => {
+    expect(needsIntegrationCard(gh)).toBe(true);
+    expect(needsIntegrationCard(base)).toBe(false); // gitea: the provider form edits all of it
+    expect(needsIntegrationCard({ ...gh, migrated_from: null })).toBe(false); // a card anyway
+    expect(cardsFor({ path: 'git', kind: 'git' }, [...list, gh]).map((i) => i.name)).toEqual(['github']);
+    expect(tabFor(gh)?.path).toBe('git');
+  });
+
+  it('the Git tab shows its card with Edit, MCP for agents and where else it is listed', () => {
+    const git = render('/integrations/git', [...list, gh]);
+    expect(git).toContain('aria-label="Edit github"');
+    expect(git).toContain('aria-label="MCP for agents of github"');
+    expect(git).toContain('Also listed under Git providers');
+    expect(git).toContain('the GitHub App and MCP for agents');
+    expect(git).toContain('>Integrations</h2>');
+    expect(git).not.toContain('Other integrations');
+    // gitea-lab stays with the panel only.
+    expect(git).not.toContain('aria-label="Edit gitea-lab"');
   });
 });
 

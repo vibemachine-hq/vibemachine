@@ -52,13 +52,29 @@ export const INTEGRATION_TABS: readonly IntegrationTab[] = [
  */
 export const PANEL_TABS: ReadonlySet<string> = new Set(['git', 'registry', 'notifications', 'ai', 'mcp']);
 
-/** The cards a tab lists: the integrations of its kind, without the panel's mirrored rows; sorted by name. */
-export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrated_from'>>(
+/**
+ * A mirrored row the legacy panel cannot fully edit (VM-1210): a git provider record holds name, URL, owner and token,
+ * but not the further secrets of its integration (a GitHub App's private key) nor its MCP-for-agents setup. Such rows
+ * keep a card on their panel tab too, so the integration dialog and the MCP form stay reachable.
+ */
+export function needsIntegrationCard(i: Pick<Integration, 'provider' | 'migrated_from'>): boolean {
+  return i.migrated_from?.table === 'git_providers' && (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
+}
+
+/**
+ * The cards a tab lists: the integrations of its kind, without the panel's mirrored rows (except those the panel
+ * cannot fully edit, {@link needsIntegrationCard}); sorted by name.
+ */
+export function cardsFor<I extends Pick<Integration, 'name' | 'kinds' | 'migrated_from' | 'provider'>>(
   tab: Pick<IntegrationTab, 'path' | 'kind'>,
   rows: readonly I[],
 ): I[] {
   return rows
-    .filter((i) => i.kinds.includes(tab.kind) && !(PANEL_TABS.has(tab.path) && i.migrated_from !== null))
+    .filter(
+      (i) =>
+        i.kinds.includes(tab.kind) &&
+        !(PANEL_TABS.has(tab.path) && i.migrated_from !== null && !needsIntegrationCard(i)),
+    )
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -735,7 +751,7 @@ export function headerProblem(header: string): string | null {
 }
 
 /** The tab that lists an integration's card: the first tab of its kinds showing it, else its first kind's tab. */
-export function tabFor(i: Pick<Integration, 'name' | 'kinds' | 'migrated_from'>): IntegrationTab | null {
+export function tabFor(i: Pick<Integration, 'name' | 'kinds' | 'migrated_from' | 'provider'>): IntegrationTab | null {
   const of = INTEGRATION_TABS.filter((t) => i.kinds.includes(t.kind));
   return of.find((t) => cardsFor(t, [i]).length > 0) ?? of[0] ?? null;
 }
