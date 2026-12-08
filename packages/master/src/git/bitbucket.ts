@@ -29,9 +29,12 @@ import {
 import {
   GitProviderError,
   pullListLimit,
+  type BranchChecks,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
+  type CreateTagInput,
+  type CreateTagResult,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
   type EnsureWebhookInput,
@@ -42,6 +45,7 @@ import {
   type MergeBranchResult,
   type OpenPullRequestInput,
   type ProtectBranchesInput,
+  type ProviderCheck,
   type ProviderComment,
   type PullRequestInfo,
   type ReadFileInput,
@@ -130,6 +134,21 @@ interface BbRestriction {
 interface BbDiffstat {
   old?: { path?: string } | null;
   new?: { path?: string } | null;
+}
+
+interface BbStatus {
+  key?: string;
+  name?: string | null;
+  state?: string;
+  url?: string | null;
+  description?: string | null;
+}
+
+/** Bitbucket build states in {@link ProviderCheck} terms (STOPPED counts as pending, like a cancelled GitHub run). */
+function bbCheck(st: BbStatus): ProviderCheck {
+  const state: ProviderCheck['state'] =
+    st.state === 'SUCCESSFUL' ? 'success' : st.state === 'FAILED' ? 'failure' : 'pending';
+  return { name: st.name || st.key || 'status', state, url: st.url ?? null, description: st.description ?? '' };
 }
 
 interface Page<T> {
@@ -269,6 +288,56 @@ export class BitbucketProvider implements GitProvider {
       { allow: [404] },
     );
     return r.status === 200 ? (r.body?.target?.hash ?? null) : null;
+  }
+
+  /** The commit a branch, tag or (abbreviated) hash names; null when none does (task VM-1367). */
+  private async commitSha(name: string, ref: string): Promise<string | null> {
+    const branch = await this.branchHead(name, ref);
+    if (branch) return branch;
+    const tag = await this.tagSha(name, ref);
+    if (tag) return tag;
+    if (!/^[0-9a-f]{4,64}$/i.test(ref)) return null;
+    const r = await this.request<{ hash?: string }>('GET', `${this.repoPath(name)}/commit/${ref}`, {
+      allow: [400, 404],
+    });
+    return r.status === 200 ? (r.body?.hash ?? null) : null;
+  }
+
+  /** The commit a tag points at (Bitbucket's `target` is the commit, also for annotated tags; VM-1367). */
+  async tagSha(name: string, tag: string): Promise<string | null> {
+    const r = await this.request<{ target?: { hash?: string } }>(
+      'GET',
+      `${this.repoPath(name)}/refs/tags/${encPath(tag)}`,
+      { allow: [404] },
+    );
+    return r.status === 200 ? (r.body?.target?.hash ?? null) : null;
+  }
+
+  /**
+   * A tag (task VM-1367): lightweight, or annotated with `message` (Bitbucket writes the token's account as the
+   * tagger). An existing tag is never moved.
+   */
+  async createTag(input: CreateTagInput): Promise<CreateTagResult> {
+    const existing = await this.tagSha(input.repo, input.name);
+    if (existing) return { status: 'exists', sha: existing };
+    const sha = await this.commitSha(input.repo, input.ref);
+    if (!sha) return { status: 'missing', message: `ref ${input.ref} not found in ${input.repo}` };
+    const r = await this.request('POST', `${this.repoPath(input.repo)}/refs/tags`, {
+      body: { name: input.name, target: { hash: sha }, ...(input.message ? { message: input.message } : {}) },
+      allow: [400, 403, 409],
+    });
+    if (r.status < 300) return { status: 'created', sha };
+    const now = await this.tagSha(input.repo, input.name);
+    if (now) return { status: 'exists', sha: now };
+    throw new GitProviderError('invalid', `Bitbucket refused the tag ${input.name}${serverMessage(r.body)}`, r.status);
+  }
+
+  /** The CI checks of the commit `ref` names (task VM-1367): its build statuses (Pipelines and other apps). */
+  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+    const sha = await this.commitSha(name, ref);
+    if (!sha) return null;
+    const statuses = await this.pages<BbStatus>(`${this.repoPath(name)}/commit/${sha}/statuses`);
+    return { sha, checks: statuses.map(bbCheck) };
   }
 
   /** One commit through `POST /src` (multipart: one field per file path); creates the branch in an empty repo. */
@@ -505,7 +574,9 @@ export class BitbucketProvider implements GitProvider {
       });
       pr = created.body!;
     }
-    const strategies = mergeBase === baseSha ? ['fast_forward', 'merge_commit'] : ['merge_commit'];
+    // A merge commit even where a fast-forward is possible when the caller asks for one (VM-1367).
+    const strategies =
+      mergeBase === baseSha && !input.noFastForward ? ['fast_forward', 'merge_commit'] : ['merge_commit'];
     for (const strategy of strategies) {
       const res = await this.request<BbPull>('POST', `${pulls}/${pr.id}/merge`, {
         body: {

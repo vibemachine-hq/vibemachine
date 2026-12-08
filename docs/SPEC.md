@@ -6914,19 +6914,21 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   (errors are scrubbed of it); nothing is force-pushed, and the host's branch protection and rulesets apply to the
   integration's account (a GitHub App allowed to bypass `main`'s protection merges there; one that is not fails with
   the host's message). `merge`: a **merge commit** of `from` into `into` also where a fast-forward would do (GitHub
-  merges API, Gitea pull request `Do: merge`, built-in `commit-tree`; GitLab and Bitbucket may fast-forward), title
+  merges API, Gitea pull request `Do: merge`, built-in `commit-tree`, Bitbucket strategy `merge_commit`; GitLab
+  follows the project's merge method: the default merge commit, a fast-forward under "fast-forward only"), title
   `message` (default `Merge <from> into <into>`), the project's `git.identity` where the host writes the commit
   itself; `from` already in `into` succeeds without a commit (`merged=false`); a conflict changes nothing and fails
   the step naming the paths `from` changes; outputs `sha`, `merged`. `tag`: `name` at the commit `ref` (a branch, tag
   or commit) names, annotated with `message`; an existing tag fails the step and is never moved; outputs `tag`, `sha`.
-  `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses; the
+  `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses,
+  GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
   delay wait for running ones); none reported counts as green; outputs `sha`. The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error) or the CI state now. Providers:
-  `createTag`, `tagSha`, `commitChecks` and `MergeBranchInput.noFastForward` (GitHub, Gitea/Forgejo, built-in);
-  GitLab and Bitbucket cannot tag or report checks yet (the step fails saying so).
+  `createTag`, `tagSha`, `commitChecks` and `MergeBranchInput.noFastForward` (GitHub, Gitea/Forgejo, built-in; GitLab
+  and Bitbucket since VM-1367, where the tagger of an annotated tag is the token's account).
 
 *Implemented (VM-848):* `packages/master/src/pipelines/targets/{node,ssh,http}.ts`; a target may add `validate`
 (problems at save, answered in the same 400) and `dryRun` (its checks in the plan). Command steps run in a small

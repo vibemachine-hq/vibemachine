@@ -41,8 +41,9 @@ export interface MergeBranchInput {
   /** Author and committer of a merge commit (VM-1337: the project's `git.identity`); default {@link DEFAULT_GIT_IDENTITY}. */
   identity?: GitIdentity;
   /**
-   * Always a merge commit, never a fast-forward (VM-1359: a pipeline git step merging `develop` into `main`). Providers
-   * that cannot tell fast-forward apart (GitLab, Bitbucket, built-in) may still fast-forward; the result says which.
+   * Always a merge commit, never a fast-forward (VM-1359: a pipeline git step merging `develop` into `main`). GitLab
+   * follows the project's merge method (the default "merge commit" never fast-forwards, "fast-forward only" does); the
+   * result says which.
    */
   noFastForward?: boolean;
 }

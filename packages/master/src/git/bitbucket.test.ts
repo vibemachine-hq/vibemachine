@@ -332,6 +332,23 @@ describe('BitbucketProvider (VM-1160)', () => {
       expect(moved.calls.some((c) => c.method === 'POST' && c.path === `${R}/pullrequests`)).toBe(false);
     });
 
+    it('noFastForward always writes a merge commit (VM-1367)', async () => {
+      const MERGED = 'm'.repeat(40);
+      let head = BASE;
+      const s = merging(BASE, {
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: head } }],
+        [`POST ${R}/pullrequests/12/merge`]: () => {
+          head = MERGED;
+          return [200, { id: 12, state: 'MERGED' }];
+        },
+      });
+      expect(await provider(s.fetchFn).mergeBranch({ ...input, noFastForward: true })).toEqual({
+        status: 'merged',
+        sha: MERGED,
+      });
+      expect(merges(s).map((m) => m.merge_strategy)).toEqual(['merge_commit']);
+    });
+
     it('a merge finished in the background is polled', async () => {
       let polls = 0;
       const s = merging(BASE, {
@@ -407,6 +424,100 @@ describe('BitbucketProvider (VM-1160)', () => {
       expect(await p.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'main' })).toBe('deleted');
       expect(await p.deleteMergedBranch({ repo: 'app', branch: 'nope', base: 'main' })).toBe('missing');
       expect(await p.deleteMergedBranch({ repo: 'app', branch: 'old', base: 'nope' })).toBe('missing');
+    });
+  });
+
+  describe('tags and CI checks for pipeline git steps (VM-1367)', () => {
+    const TAGGED = 't'.repeat(40);
+    const json = (body: RequestInit['body']) => JSON.parse(String(body)) as Record<string, unknown>;
+    const repo = (extra: Record<string, Handler> = {}) =>
+      scripted({
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: SHA } }],
+        [`GET ${R}/refs/tags/v1.0.0`]: () => [200, { name: 'v1.0.0', target: { hash: TAGGED } }],
+        [`GET ${R}/commit/abc1234`]: () => [200, { hash: 'abc1234'.padEnd(40, '0') }],
+        ...extra,
+      });
+
+    it('tagSha reads the commit; createTag never moves a tag and resolves branches, tags and hashes', async () => {
+      let created: Record<string, unknown> | null = null;
+      const s = repo({
+        [`POST ${R}/refs/tags`]: ({ init }) => {
+          created = json(init.body);
+          return [201, { name: created.name }];
+        },
+      });
+      const bb = provider(s.fetchFn);
+      expect(await bb.tagSha('app', 'v1.0.0')).toBe(TAGGED);
+      expect(await bb.tagSha('app', 'v9')).toBeNull();
+      expect(await bb.createTag({ repo: 'app', name: 'v1.0.0', ref: 'main' })).toEqual({
+        status: 'exists',
+        sha: TAGGED,
+      });
+      expect(s.calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(await bb.createTag({ repo: 'app', name: 'v1.1.0', ref: 'main', message: 'Release 1.1.0' })).toEqual({
+        status: 'created',
+        sha: SHA,
+      });
+      expect(created).toEqual({ name: 'v1.1.0', target: { hash: SHA }, message: 'Release 1.1.0' });
+      expect(await bb.createTag({ repo: 'app', name: 'v1.2.0', ref: 'abc1234' })).toEqual({
+        status: 'created',
+        sha: 'abc1234'.padEnd(40, '0'),
+      });
+      expect(created).toEqual({ name: 'v1.2.0', target: { hash: 'abc1234'.padEnd(40, '0') } });
+      expect(await bb.createTag({ repo: 'app', name: 'v2', ref: 'nope' })).toEqual({
+        status: 'missing',
+        message: 'ref nope not found in app',
+      });
+    });
+
+    it('a refused tag names Bitbucket’s message; one created meanwhile is `exists`', async () => {
+      let exists = false;
+      const s = scripted({
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: SHA } }],
+        [`GET ${R}/refs/tags/v3`]: () => (exists ? [200, { target: { hash: SHA } }] : [404]),
+        [`POST ${R}/refs/tags`]: () => [400, { type: 'error', error: { message: 'tag rejected by a rule' } }],
+      });
+      await expect(provider(s.fetchFn).createTag({ repo: 'app', name: 'v3', ref: 'main' })).rejects.toThrow(
+        /Bitbucket refused the tag v3.*tag rejected by a rule/,
+      );
+      const raced = scripted({
+        [`GET ${R}/refs/branches/main`]: () => [200, { target: { hash: SHA } }],
+        [`GET ${R}/refs/tags/v3`]: () => (exists ? [200, { target: { hash: SHA } }] : [404]),
+        [`POST ${R}/refs/tags`]: () => {
+          exists = true;
+          return [400, { type: 'error', error: { message: 'tag "v3" already exists' } }];
+        },
+      });
+      expect(await provider(raced.fetchFn).createTag({ repo: 'app', name: 'v3', ref: 'main' })).toEqual({
+        status: 'exists',
+        sha: SHA,
+      });
+    });
+
+    it('commitChecks: the build statuses of the commit a ref names; null for an unknown ref', async () => {
+      const s = repo({
+        [`GET ${R}/commit/${TAGGED}/statuses`]: () => [
+          200,
+          {
+            values: [
+              { key: 'p1', name: 'Pipeline #7', state: 'SUCCESSFUL', url: 'https://bb.example/p/7', description: 'ok' },
+              { key: 'lint', state: 'FAILED', url: null, description: 'eslint' },
+              { key: 'e2e', name: 'e2e', state: 'INPROGRESS' },
+              { key: 'old', name: 'old', state: 'STOPPED' },
+            ],
+          },
+        ],
+      });
+      expect(await provider(s.fetchFn).commitChecks('app', 'v1.0.0')).toEqual({
+        sha: TAGGED,
+        checks: [
+          { name: 'Pipeline #7', state: 'success', url: 'https://bb.example/p/7', description: 'ok' },
+          { name: 'lint', state: 'failure', url: null, description: 'eslint' },
+          { name: 'e2e', state: 'pending', url: null, description: '' },
+          { name: 'old', state: 'pending', url: null, description: '' },
+        ],
+      });
+      expect(await provider(s.fetchFn).commitChecks('app', 'nope')).toBeNull();
     });
   });
 

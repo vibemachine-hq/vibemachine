@@ -383,6 +383,96 @@ describe('GitLabProvider (VM-16)', () => {
     expect(await gl.getIssue('app', 9)).toBeNull();
   });
 
+  describe('tags and CI checks for pipeline git steps (VM-1367)', () => {
+    const SHA = 'c'.repeat(40);
+    const TAGGED = 't'.repeat(40);
+    const repo = (extra: Record<string, Handler> = {}) =>
+      scripted({
+        ...ns,
+        [`GET ${P}/repository/commits/main`]: () => [200, { id: SHA }],
+        [`GET ${P}/repository/commits/v1.0.0`]: () => [200, { id: TAGGED }],
+        [`GET ${P}/repository/tags/v1.0.0`]: () => [200, { name: 'v1.0.0', commit: { id: TAGGED } }],
+        ...extra,
+      });
+
+    it('tagSha reads the commit; createTag never moves a tag, annotates with a message, misses an unknown ref', async () => {
+      const s = repo({
+        [`POST ${P}/repository/tags`]: (c) => [
+          201,
+          { name: (c.body as { tag_name: string }).tag_name, commit: { id: SHA } },
+        ],
+      });
+      const gl = provider(s.fetchFn);
+      expect(await gl.tagSha('app', 'v1.0.0')).toBe(TAGGED);
+      expect(await gl.tagSha('app', 'v9')).toBeNull();
+      expect(await gl.createTag({ repo: 'app', name: 'v1.0.0', ref: 'main' })).toEqual({
+        status: 'exists',
+        sha: TAGGED,
+      });
+      expect(s.calls.some((c) => c.method === 'POST')).toBe(false);
+      expect(await gl.createTag({ repo: 'app', name: 'v1.1.0', ref: 'main', message: 'Release 1.1.0' })).toEqual({
+        status: 'created',
+        sha: SHA,
+      });
+      expect(s.calls.at(-1)!.body).toEqual({ tag_name: 'v1.1.0', ref: SHA, message: 'Release 1.1.0' });
+      await gl.createTag({ repo: 'app', name: 'v1.1.1', ref: 'main' });
+      expect(s.calls.at(-1)!.body).toEqual({ tag_name: 'v1.1.1', ref: SHA });
+      expect(await gl.createTag({ repo: 'app', name: 'v2', ref: 'nope' })).toEqual({
+        status: 'missing',
+        message: 'ref nope not found in app',
+      });
+    });
+
+    it('a protected tag refused names GitLab’s message; one created meanwhile is `exists`', async () => {
+      let exists = false;
+      const handlers = (raced: boolean): Record<string, Handler> => ({
+        [`GET ${P}/repository/tags/v3`]: () =>
+          exists ? [200, { commit: { id: SHA } }] : [404, { message: '404 Tag Not Found' }],
+        [`POST ${P}/repository/tags`]: () => {
+          if (raced) exists = true;
+          return raced ? [400, { message: 'Tag v3 already exists' }] : [403, { message: '403 Forbidden' }];
+        },
+      });
+      await expect(
+        provider(repo(handlers(false)).fetchFn).createTag({ repo: 'app', name: 'v3', ref: 'main' }),
+      ).rejects.toThrow(/GitLab refused the tag v3.*403 Forbidden/);
+      expect(await provider(repo(handlers(true)).fetchFn).createTag({ repo: 'app', name: 'v3', ref: 'main' })).toEqual({
+        status: 'exists',
+        sha: SHA,
+      });
+    });
+
+    it('commitChecks: the commit statuses (CI jobs included) of the commit a ref names; null for an unknown ref', async () => {
+      const s = repo({
+        [`GET ${P}/repository/commits/${TAGGED}/statuses`]: () => [
+          200,
+          [
+            { name: 'build', status: 'success', target_url: 'https://gitlab.example.com/j/1', description: null },
+            { name: 'test', status: 'failed', target_url: null, description: 'exit 1' },
+            { name: 'lint', status: 'failed', allow_failure: true },
+            { name: 'deploy', status: 'manual', allow_failure: true },
+            { name: 'e2e', status: 'running' },
+            { name: 'docs', status: 'skipped' },
+            { name: 'old', status: 'canceled' },
+          ],
+        ],
+      });
+      const checks = await provider(s.fetchFn).commitChecks('app', 'v1.0.0');
+      expect(checks?.sha).toBe(TAGGED);
+      expect(checks?.checks.map((c) => [c.name, c.state, c.description])).toEqual([
+        ['build', 'success', ''],
+        ['test', 'failure', 'exit 1'],
+        ['lint', 'success', 'failed (allowed to fail)'],
+        ['deploy', 'success', ''],
+        ['e2e', 'pending', ''],
+        ['docs', 'success', ''],
+        ['old', 'pending', ''],
+      ]);
+      expect(s.calls.at(-1)!.path).toBe(`${P}/repository/commits/${TAGGED}/statuses?per_page=100&page=1`);
+      expect(await provider(s.fetchFn).commitChecks('app', 'nope')).toBeNull();
+    });
+  });
+
   it('git credential is oauth2 + the token; no per-run tokens', async () => {
     const gl = provider(scripted(ns).fetchFn);
     expect(gl.capabilities.scopedTokens).toBe(false);

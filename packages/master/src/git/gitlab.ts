@@ -19,9 +19,12 @@ import {
 } from './provider-http.js';
 import {
   GitProviderError,
+  type BranchChecks,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
+  type CreateTagInput,
+  type CreateTagResult,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
   type EnsureWebhookInput,
@@ -32,6 +35,7 @@ import {
   type MergeBranchResult,
   type OpenPullRequestInput,
   type ProtectBranchesInput,
+  type ProviderCheck,
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
@@ -518,6 +522,56 @@ export class GitLabProvider implements GitProvider {
     return r.status === 404 ? null : (r.body?.commit?.id ?? null);
   }
 
+  /** The commit a branch, tag or (short) sha names; null when none does (task VM-1367). */
+  private async commitSha(name: string, ref: string): Promise<string | null> {
+    const project = await this.projectPath(name);
+    const r = await this.request<{ id?: string }>('GET', `${project}/repository/commits/${enc(ref)}`, {
+      allow: [400, 404],
+    });
+    return r.status === 200 ? (r.body?.id ?? null) : null;
+  }
+
+  /** The commit a tag points at (GitLab dereferences annotated tags); null when it does not exist (VM-1367). */
+  async tagSha(name: string, tag: string): Promise<string | null> {
+    const project = await this.projectPath(name);
+    const r = await this.request<{ commit?: { id?: string } }>('GET', `${project}/repository/tags/${enc(tag)}`, {
+      allow: [404],
+    });
+    return r.status === 200 ? (r.body?.commit?.id ?? null) : null;
+  }
+
+  /**
+   * A tag (task VM-1367): lightweight, or annotated with `message`. GitLab writes the token's user as the tagger
+   * (`identity` is not settable). An existing tag is never moved; a protected tag pattern refusing it is an error.
+   */
+  async createTag(input: CreateTagInput): Promise<CreateTagResult> {
+    const project = await this.projectPath(input.repo);
+    const existing = await this.tagSha(input.repo, input.name);
+    if (existing) return { status: 'exists', sha: existing };
+    const sha = await this.commitSha(input.repo, input.ref);
+    if (!sha) return { status: 'missing', message: `ref ${input.ref} not found in ${input.repo}` };
+    const r = await this.request<{ commit?: { id?: string } }>('POST', `${project}/repository/tags`, {
+      body: { tag_name: input.name, ref: sha, ...(input.message ? { message: input.message } : {}) },
+      allow: [400, 403, 409, 422],
+    });
+    if (r.status < 300) return { status: 'created', sha: r.body?.commit?.id ?? sha };
+    const now = await this.tagSha(input.repo, input.name);
+    if (now) return { status: 'exists', sha: now };
+    throw new GitProviderError('invalid', `GitLab refused the tag ${input.name}${serverMessage(r.body)}`, r.status);
+  }
+
+  /**
+   * The CI checks of the commit `ref` names (task VM-1367): its commit statuses, which on GitLab include every CI job
+   * of its pipelines (latest attempt only) and external statuses. A job allowed to fail does not fail the check.
+   */
+  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+    const sha = await this.commitSha(name, ref);
+    if (!sha) return null;
+    const project = await this.projectPath(name);
+    const statuses = await this.pages<GlCommitStatus>(`${project}/repository/commits/${sha}/statuses`);
+    return { sha, checks: statuses.map(glCheck) };
+  }
+
   private async ensureMergeRequest(
     project: string,
     head: string,
@@ -682,6 +736,32 @@ export class GitLabProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+interface GlCommitStatus {
+  name?: string;
+  status?: string;
+  target_url?: string | null;
+  description?: string | null;
+  allow_failure?: boolean;
+}
+
+/** GitLab's commit/job states in {@link ProviderCheck} terms (cancelled counts as pending, like GitHub's). */
+function glCheck(st: GlCommitStatus): ProviderCheck {
+  const raw = st.status ?? '';
+  const allowed = st.allow_failure === true;
+  const state: ProviderCheck['state'] =
+    raw === 'success' || raw === 'skipped'
+      ? 'success'
+      : raw === 'failed'
+        ? allowed
+          ? 'success'
+          : 'failure'
+        : raw === 'manual' && allowed
+          ? 'success'
+          : 'pending';
+  const description = st.description ?? (raw === 'failed' && allowed ? 'failed (allowed to fail)' : '');
+  return { name: st.name ?? 'status', state, url: st.target_url ?? null, description };
 }
 
 function toIssue(i: GlIssue): ProviderIssue {
