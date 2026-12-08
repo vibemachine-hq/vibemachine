@@ -134,8 +134,9 @@ export class ChatRequests {
   /** Owner actions being applied right now (one apply per request). */
   private readonly applying = new Set<string>();
   /**
-   * Requests an answer or a dismissal is being delivered for right now (VM-1279): reserved from the pending check to
-   * the stored result, so of two overlapping answers/dismissals only one reaches the session; the other gets 409.
+   * Requests an answer, a dismissal (VM-1279) or a retry (VM-1281) is being made for right now: reserved from the state
+   * check to the stored result, so of two overlapping calls only one reaches the session or starts work; the other
+   * gets 409.
    */
   private readonly resolving = new Set<string>();
   /** Follow-ups being fired or expired right now (one at a time per request). */
@@ -908,6 +909,13 @@ export class ChatRequests {
         reason: 'not_retryable',
       });
     }
+    // One retry at a time (VM-1281): a second click while the first one's call runs must not start a second run.
+    const busy = () =>
+      HttpError.conflict(`chat request ${req.id} is being retried`, { reason: 'not_retryable', request: req });
+    return this.reserved(req, () => this.retryFinished(req, run, actor, ownerCall), busy);
+  }
+
+  private async retryFinished(req: ChatRequest, run: Run, actor: string, ownerCall: OwnerCall): Promise<ChatRequest> {
     const spec = req.spec as ChatRequestProgressSpec;
     const call = this.progress().retryCall(spec.ref);
     const res = await ownerCall(
@@ -1068,8 +1076,12 @@ export class ChatRequests {
    * Runs `work` with the request reserved (VM-1279): a concurrent answer or dismissal of the same request is refused
    * with 409 not_pending instead of delivering a second message to the session.
    */
-  private async reserved(req: ChatRequest, work: () => Promise<ChatRequest>): Promise<ChatRequest> {
-    if (this.resolving.has(req.id)) throw this.busy(req);
+  private async reserved(
+    req: ChatRequest,
+    work: () => Promise<ChatRequest>,
+    busy: () => HttpError = () => this.busy(req),
+  ): Promise<ChatRequest> {
+    if (this.resolving.has(req.id)) throw busy();
     this.resolving.add(req.id);
     try {
       return await work();
