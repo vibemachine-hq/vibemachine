@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { AgentEvent, AgentRunSpec } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { checkConformance } from './conformance.js';
-import { HARNESS_OF, harnessOf, OpencodeAdapter, OPENCODE_ENV } from './index.js';
+import { HARNESS_OF, harnessOf, OpencodeAdapter, OPENCODE_ENV, openrouterOptions } from './index.js';
 
 const FIXTURES = join(import.meta.dirname, '..', 'test', 'fixtures', 'opencode');
 const lines = (name: string) => readFileSync(join(FIXTURES, name), 'utf8').split('\n').filter(Boolean);
@@ -89,6 +89,52 @@ describe('OpencodeAdapter command (VM-1153)', () => {
     // Other providers are not declared: google's catalog knows its models.
     const g = new OpencodeAdapter({ modelProvider: 'google' }).command(spec());
     expect(JSON.parse(g.env.OPENCODE_CONFIG_CONTENT!).provider).toBeUndefined();
+  });
+
+  it('openrouter routing (VM-1314): provider order or preset and data collection under provider.openrouter.options', () => {
+    expect(openrouterOptions(undefined)).toEqual({ provider: { data_collection: 'deny' } });
+    expect(openrouterOptions({ order: ['anthropic', 'deepinfra/fp8'], data_collection: 'allow' })).toEqual({
+      provider: { order: ['anthropic', 'deepinfra/fp8'], data_collection: 'allow' },
+    });
+    expect(openrouterOptions({ preset: 'coding', data_collection: 'deny' })).toEqual({
+      provider: { data_collection: 'deny' },
+      preset: 'coding',
+    });
+    const a = new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true });
+    const cmd = a.command(
+      spec({
+        model: 'anthropic/claude-sonnet-5.5',
+        // A base URL from the run's own config stays beside the routing.
+        opencodeConfig: { provider: { openrouter: { options: { baseURL: 'http://127.0.0.1:3107/api/v1' } } } },
+        providerOptions: openrouterOptions({ order: ['anthropic'], data_collection: 'deny' }),
+      }),
+    );
+    expect(JSON.parse(cmd.env.OPENCODE_CONFIG_CONTENT!).provider).toEqual({
+      openrouter: {
+        options: {
+          baseURL: 'http://127.0.0.1:3107/api/v1',
+          provider: { order: ['anthropic'], data_collection: 'deny' },
+        },
+        models: { 'anthropic/claude-sonnet-5.5': {} },
+      },
+    });
+    // A provider without nested ids gets its options too, and no model declaration.
+    const g = new OpencodeAdapter({ modelProvider: 'google' }).command(spec({ providerOptions: { x: 1 } }));
+    expect(JSON.parse(g.env.OPENCODE_CONFIG_CONTENT!).provider).toEqual({ google: { options: { x: 1 } } });
+    // What opencode 2.4.5 sent a fake OpenRouter for these options (recorded 2026-12-08): `provider` and `preset` as is.
+    const sent = (
+      JSON.parse(readFileSync(join(FIXTURES, 'requests-openrouter-routing.json'), 'utf8')) as {
+        body: Record<string, unknown>;
+      }[]
+    ).map((r) => r.body);
+    const ordered = openrouterOptions({ order: ['anthropic', 'google-vertex'], data_collection: 'deny' });
+    expect(sent[0]).toMatchObject({ provider: ordered.provider });
+    expect(sent[0]?.preset).toBeUndefined();
+    const preset = openrouterOptions({ preset: 'coding', data_collection: 'allow' });
+    expect(sent[1]).toMatchObject({ provider: preset.provider, preset: 'coding' });
+    // Empty options change nothing.
+    const none = new OpencodeAdapter({ modelProvider: 'google' }).command(spec({ providerOptions: {} }));
+    expect(JSON.parse(none.env.OPENCODE_CONFIG_CONTENT!).provider).toBeUndefined();
   });
 
   it('the recorded openrouter run (VM-1313): tool call, text, and OpenRouter cost per step', () => {

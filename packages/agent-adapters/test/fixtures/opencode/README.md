@@ -26,3 +26,9 @@ tool-call run above).
   Checked on the same day: opencode sends the key as `Authorization: Bearer`, asks `GET /api/v1/models/user` first
   (`OPENCODE_DISABLE_MODELS_FETCH` does not stop it), and when that list answers it allows only the models on it
   plus the ones declared in the config (an undeclared model it does not list → `provider.no-route`).
+- `requests-openrouter-routing.json` — **recorded** 2026-12-08 (VM-1314): the chat-completions request bodies (JSON, not
+  `.jsonl`: they are requests, not CLI output for the conformance check)
+  (messages and tools left out, `prompt_cache_key` dropped) a fake OpenRouter received from opencode 2.4.5 with
+  `provider.openrouter.options` = `{provider: {order: ["anthropic","google-vertex"], data_collection: "deny"}}`, then
+  `{provider: {data_collection: "allow"}, preset: "coding"}`: opencode sends `options.provider` as the request's
+  `provider` object and `options.preset` as its `preset`, unchanged.

@@ -4927,9 +4927,100 @@ describe('RunExecutor: opencode-harness runs (VM-1154)', () => {
     expect(spec.argv).not.toContain('--title');
     const config = JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!);
     expect(config.mcp).toBeUndefined();
-    expect(config.provider).toEqual({ openrouter: { models: { 'qwen/qwen3-coder': {} } } });
+    // No routing from the master: data collection is denied (VM-1314).
+    expect(config.provider).toEqual({
+      openrouter: { options: { provider: { data_collection: 'deny' } }, models: { 'qwen/qwen3-coder': {} } },
+    });
     await expect(ex.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' }))).rejects.toThrow(
       /no gemini adapter/,
     );
+  });
+
+  it("an openrouter run's routing reaches opencode's provider.openrouter.options (VM-1314)", async () => {
+    const ex = new RunExecutor(
+      executorOptions({
+        workspace: {
+          prepare: (input) =>
+            Promise.resolve({
+              sessionId: input.sessionId,
+              dir: '/w',
+              metaDir: join(tmp, 'sessions', 's3', 'meta'),
+              mounts: [],
+              user: '1000:1000',
+              repos: [],
+              env: {},
+            }),
+        },
+        adapters: { openrouter: new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true }) },
+      }),
+    );
+    ex.attach(channel);
+    runtime.script({ output: opencodeFixture('recorded-openrouter'), exitCode: 0 });
+    runtime.script({ output: opencodeFixture('recorded-openrouter'), exitCode: 0 });
+    await ex.start(
+      run({
+        provider: 'openrouter',
+        model: 'openrouter/anthropic/claude-sonnet-5.5',
+        openrouter: { order: ['anthropic', 'google-vertex'], data_collection: 'allow' },
+      }),
+    );
+    await until(() => runtime.started.length === 1);
+    const ordered = JSON.parse(runtime.started[0]!.env.OPENCODE_CONFIG_CONTENT!);
+    expect(ordered.provider.openrouter).toEqual({
+      options: { provider: { order: ['anthropic', 'google-vertex'], data_collection: 'allow' } },
+      models: { 'anthropic/claude-sonnet-5.5': {} },
+    });
+    await ex.start(
+      run({
+        id: '01M8A0000000000000000000R3',
+        provider: 'openrouter',
+        model: 'openrouter/anthropic/claude-sonnet-5.5',
+        openrouter: { preset: 'coding', data_collection: 'deny' },
+      }),
+    );
+    await until(() => runtime.started.length === 2);
+    const preset = JSON.parse(runtime.started[1]!.env.OPENCODE_CONFIG_CONTENT!);
+    expect(preset.provider.openrouter.options).toEqual({ provider: { data_collection: 'deny' }, preset: 'coding' });
+  });
+
+  it('an openrouter run with harness claude runs Claude Code at OpenRouter with the key as its bearer token (VM-1316)', async () => {
+    extraSecrets = { OPENROUTER_API_KEY: 'sk-or-v1-node-test' };
+    try {
+      const adapters = {
+        claude: new ClaudeCodeAdapter(),
+        openrouter: new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true }),
+      };
+      const ex = new RunExecutor(executorOptions({ adapters }));
+      ex.attach(channel);
+      runtime.script({ output: [], exitCode: 0 });
+      await ex.start(
+        run({
+          provider: 'openrouter',
+          model: 'openrouter/anthropic/claude-sonnet-5.5',
+          harness: 'claude',
+          openrouter: { data_collection: 'allow' },
+        }),
+      );
+      await until(() => runtime.started.length === 1);
+      const spec = runtime.started[0]!;
+      expect(spec.argv[0]).toBe('claude');
+      expect(spec.argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-5.5']));
+      expect(spec.env).toMatchObject({
+        ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+        ANTHROPIC_API_KEY: '',
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+      });
+      expect(spec.env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+      expect(spec.secretEnv).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-or-v1-node-test' });
+      expect(JSON.stringify(spec.env)).not.toContain('sk-or-v1-node-test');
+      // A node without Claude Code refuses such a run.
+      const bare = new RunExecutor(executorOptions({ adapters: { openrouter: adapters.openrouter } }));
+      bare.attach(channel);
+      await expect(
+        bare.start(run({ id: '01M8A0000000000000000000R4', provider: 'openrouter', harness: 'claude' })),
+      ).rejects.toThrow(/no claude adapter for openrouter/);
+    } finally {
+      extraSecrets = {};
+    }
   });
 });

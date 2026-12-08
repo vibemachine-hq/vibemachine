@@ -26,10 +26,10 @@ describe('gemini runs (VM-1155)', () => {
     expect(mcpServesProvider([], 'gemini')).toBe(true);
   });
 
-  it('openrouter (VM-1313): protocol 44 nodes only; openrouter/ ids belong to openrouter', () => {
+  it('openrouter (VM-1313, VM-1314): protocol 45 nodes only (routing); openrouter/ ids belong to openrouter', () => {
     expect(OPENROUTER_RUN_PROTOCOL).toBeLessThanOrEqual(PROTOCOL_VERSION);
-    expect(harnessRefusal('openrouter', 43)).toBe('node protocol 43 cannot run openrouter (needs 44: update the node)');
-    expect(harnessRefusal('openrouter', 44)).toBeNull();
+    expect(harnessRefusal('openrouter', 44)).toBe('node protocol 44 cannot run openrouter (needs 45: update the node)');
+    expect(harnessRefusal('openrouter', 45)).toBeNull();
     expect(harnessRefusal('gemini', 43)).toBeNull();
     expect(modelProvider('openrouter/anthropic/claude-sonnet-5.5')).toBe('openrouter');
     expect(modelProvider('openrouter/openai/gpt-6-luna')).toBe('openrouter');

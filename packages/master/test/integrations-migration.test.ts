@@ -10,6 +10,7 @@ import {
   ExtensionRegistry,
   NoGitProvider,
   NOTIFICATION_CHANNELS,
+  openrouterRouting,
   type GitProvider,
   type Integration,
   type JsonObject,
@@ -498,6 +499,76 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
     expect(dev.statusCode, dev.body).toBe(200);
     expect((await api('PATCH', '/config', { modes: { test: { provider: 'openrouter' } } })).statusCode).toBe(400);
+  });
+
+  it('openrouter routing settings (VM-1314, VM-1316): provider_order or preset, data_collection, harness; strict', async () => {
+    const base = { provider: 'openrouter', kinds: ['ai'], auth: { method: 'token', secret: 'OR_KEY' } };
+    const refused = async (name: string, settings: Record<string, unknown>, match: RegExp) => {
+      const res = await api('POST', '/integrations', { ...base, name, settings });
+      expect(res.statusCode, res.body).toBe(400);
+      expect(res.json().error.message).toMatch(match);
+      expect(db.repos.accounts.list().some((a) => a.name === name)).toBe(false);
+    };
+    await refused('or-unknown', { provider_order: ['anthropic'], sort: 'price' }, /unrecognized key.*sort/i);
+    await refused('or-both', { provider_order: ['anthropic'], preset: 'coding' }, /exclude each other/);
+    await refused('or-dc', { data_collection: 'maybe' }, /settings\.data_collection/);
+    await refused('or-slug', { provider_order: ['Anthropic Inc'] }, /provider slug/);
+    await refused('or-list', { provider_order: 'anthropic' }, /settings\.provider_order/);
+    await refused('or-empty', { provider_order: [] }, /settings\.provider_order/);
+    await refused('or-twice', { provider_order: ['anthropic', 'anthropic'] }, /listed twice/);
+    await refused('or-preset', { preset: '@preset/coding' }, /preset slug/);
+
+    const add = await api('POST', '/integrations', {
+      ...base,
+      name: 'or-routed',
+      settings: { provider_order: ['anthropic', 'google-vertex'], data_collection: 'allow' },
+    });
+    expect(add.statusCode, add.body).toBe(201);
+    const id = (add.json() as Integration).id;
+    expect(db.repos.integrations.get(id)?.settings).toEqual({
+      account_kind: 'api_key',
+      provider_order: ['anthropic', 'google-vertex'],
+      data_collection: 'allow',
+    });
+    expect(openrouterRouting(db.repos.integrations.get(id)?.settings)).toEqual({
+      order: ['anthropic', 'google-vertex'],
+      data_collection: 'allow',
+    });
+    // The settings are replaced (the order goes when a preset comes); the account's kind stays.
+    const patch = await api('PATCH', '/integrations/or-routed', { settings: { preset: 'coding' } });
+    expect(patch.statusCode, patch.body).toBe(200);
+    expect(db.repos.integrations.get(id)?.settings).toEqual({ account_kind: 'api_key', preset: 'coding' });
+    expect(openrouterRouting(db.repos.integrations.get(id)?.settings)).toEqual({
+      preset: 'coding',
+      data_collection: 'deny',
+    });
+    const both = await api('PATCH', '/integrations/or-routed', {
+      settings: { preset: 'coding', provider_order: ['anthropic'] },
+    });
+    expect(both.statusCode, both.body).toBe(400);
+    expect(db.repos.integrations.get(id)?.settings).toEqual({ account_kind: 'api_key', preset: 'coding' });
+    // The settings fields the dialog offers: the routing keys with their help.
+    // harness claude (VM-1316): no routing, data collection allowed explicitly; anthropic/* models then run Claude Code.
+    const cc = async (settings: Record<string, unknown>) =>
+      api('PATCH', '/integrations/or-routed', { settings: settings as JsonObject });
+    expect((await cc({ harness: 'claude' })).json().error.message).toMatch(/harness claude cannot enforce/);
+    expect((await cc({ harness: 'claude', data_collection: 'allow', preset: 'coding' })).statusCode).toBe(400);
+    expect((await cc({ harness: 'codex', data_collection: 'allow' })).statusCode).toBe(400);
+    const ok = await cc({ harness: 'claude', data_collection: 'allow' });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(db.repos.integrations.get(id)?.settings).toEqual({
+      account_kind: 'api_key',
+      harness: 'claude',
+      data_collection: 'allow',
+    });
+    // The dialog's text fields: preset, data collection and harness (the order is a list: `--setting provider_order=[…]`).
+    const providers = (await api('GET', '/integration-providers')).json() as {
+      items: { provider: string; settings_fields: { key: string }[] }[];
+    };
+    const or = providers.items.find((p) => p.provider === 'openrouter');
+    expect(or?.settings_fields.map((f) => f.key)).toEqual(['preset', 'data_collection', 'harness']);
+    // No settings at all: data collection denied.
+    expect(openrouterRouting(undefined)).toEqual({ data_collection: 'deny' });
   });
 
   it('run_modes (VM-903): owner-only, defaults per provider, config refuses a mode no integration serves', async () => {

@@ -18,7 +18,8 @@ import type {
   IntegrationHealthOutcome,
   IntegrationTestOutcome,
 } from '@vibem/shared';
-import type { Account, IntegrationCapability, IntegrationKind } from '@vibem/shared';
+import { OpenrouterSettings, type Account, type IntegrationCapability, type IntegrationKind } from '@vibem/shared';
+import type { ZodType } from 'zod';
 import type { ProviderCredits } from '../accounts/service.js';
 
 export type FetchLike = (
@@ -122,11 +123,15 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
   readonly authMethods = ['token', 'device_login', 'none'] as const;
   readonly capabilities = { dryRun: true };
   readonly needsUrl = false;
+  /** OpenRouter's routing settings (VM-1314): strict, so an unknown key or a list with a preset is a 400. */
+  readonly settingsSchema: ZodType | undefined;
 
   constructor(
     readonly name: AiProvider,
     private readonly opts: AccountAdapterOptions,
-  ) {}
+  ) {
+    this.settingsSchema = name === 'openrouter' ? OpenrouterSettings : undefined;
+  }
 
   async detect(cfg: IntegrationConfig): Promise<readonly IntegrationCapability[]> {
     return (await this.test(cfg)).capabilities;

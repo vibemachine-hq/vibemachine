@@ -5,7 +5,8 @@
  * `--session <id>` to resume. `--standalone` gives the process a private server instead of the shared background
  * service; `--auto` approves tool permissions (runs are sandboxed by their container).
  *
- * Config goes in through `OPENCODE_CONFIG_CONTENT` (provider options, later the run's MCP servers: VM-1154), with
+ * Config goes in through `OPENCODE_CONFIG_CONTENT` (provider options such as OpenRouter's routing, VM-1314, and the
+ * run's MCP servers: VM-1154), with
  * autoupdate, the models.dev fetch and the repo's own `opencode.json` switched off, so a run's behaviour depends on
  * VibeMachine's config only.
  *
@@ -50,6 +51,23 @@ export const OPENCODE_ENV: Readonly<Record<string, string>> = {
   OPENCODE_DISABLE_PROJECT_CONFIG: '1',
 };
 
+/**
+ * opencode's `provider.openrouter.options` for a run's OpenRouter routing (VM-1314): opencode 2.4.5 sends
+ * `options.provider` as the request's `provider` object (`order`, `data_collection`) and `options.preset` as its
+ * `preset` (measured against a fake OpenRouter, `test/fixtures/opencode/README.md`). No routing = `data_collection: deny`.
+ */
+export function openrouterOptions(
+  routing: { order?: readonly string[]; preset?: string; data_collection?: 'allow' | 'deny' } | undefined,
+): Record<string, unknown> {
+  return {
+    provider: {
+      ...(routing?.order?.length ? { order: [...routing.order] } : {}),
+      data_collection: routing?.data_collection ?? 'deny',
+    },
+    ...(routing?.preset ? { preset: routing.preset } : {}),
+  };
+}
+
 /** Rate-limit and quota errors of a `retry`/`error` event. */
 const LIMIT_TYPES = new Set(['provider.rate-limit', 'provider.quota']);
 
@@ -81,25 +99,40 @@ export class OpencodeAdapter implements ProviderAdapter {
     return `${p}/${model}`;
   }
 
-  /** `provider.<id>.models.<model>` for a nested-id provider, merged into the run's own provider config. */
-  private declared(model: string, config: Record<string, unknown>): Record<string, unknown> {
+  /**
+   * `provider.<id>.models.<model>` for a nested-id provider and the run's provider options (`spec.providerOptions`,
+   * VM-1314) under `provider.<id>.options`, merged into the run's own provider config.
+   */
+  private declared(
+    model: string,
+    config: Record<string, unknown>,
+    options: Readonly<Record<string, unknown>> | undefined,
+  ): Record<string, unknown> {
     const p = this.opts.modelProvider;
-    if (!p || !this.opts.nestedModelIds) return config;
-    const id = this.modelOf(model).slice(p.length + 1);
+    const withOptions = !!p && !!options && Object.keys(options).length > 0;
+    if (!p || (!this.opts.nestedModelIds && !withOptions)) return config;
     const providers = obj(config.provider) ?? {};
-    const mine = obj(providers[p]) ?? {};
-    const models = { ...obj(mine.models), [id]: obj(obj(mine.models)?.[id]) ?? {} };
-    return { ...config, provider: { ...providers, [p]: { ...mine, models } } };
+    let mine: Record<string, unknown> = { ...obj(providers[p]) };
+    if (withOptions) mine = { ...mine, options: { ...obj(mine.options), ...options } };
+    if (this.opts.nestedModelIds) {
+      const id = this.modelOf(model).slice(p.length + 1);
+      mine = { ...mine, models: { ...obj(mine.models), [id]: obj(obj(mine.models)?.[id]) ?? {} } };
+    }
+    return { ...config, provider: { ...providers, [p]: mine } };
   }
 
   command(spec: AgentRunSpec): AgentCommand {
     if (spec.mcpConfigPath) throw new Error('opencode: MCP servers go into opencodeConfig.mcp, not a config file');
-    const config = this.declared(spec.model, {
-      autoupdate: false,
-      share: 'disabled',
-      ...this.opts.config,
-      ...spec.opencodeConfig,
-    });
+    const config = this.declared(
+      spec.model,
+      {
+        autoupdate: false,
+        share: 'disabled',
+        ...this.opts.config,
+        ...spec.opencodeConfig,
+      },
+      spec.providerOptions,
+    );
     const env: Record<string, string> = {
       ...spec.env,
       ...OPENCODE_ENV,

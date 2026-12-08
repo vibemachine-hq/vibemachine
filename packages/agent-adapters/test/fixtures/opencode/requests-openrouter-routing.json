@@ -1,0 +1,38 @@
+[
+  {
+    "url": "/api/v1/chat/completions",
+    "body": {
+      "model": "acme/m1",
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_completion_tokens": 32000,
+      "usage": {
+        "include": true
+      },
+      "provider": {
+        "order": ["anthropic", "google-vertex"],
+        "data_collection": "deny"
+      }
+    }
+  },
+  {
+    "url": "/api/v1/chat/completions",
+    "body": {
+      "preset": "coding",
+      "model": "acme/m1",
+      "stream": true,
+      "stream_options": {
+        "include_usage": true
+      },
+      "max_completion_tokens": 32000,
+      "usage": {
+        "include": true
+      },
+      "provider": {
+        "data_collection": "allow"
+      }
+    }
+  }
+]

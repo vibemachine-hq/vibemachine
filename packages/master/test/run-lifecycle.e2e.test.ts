@@ -383,6 +383,8 @@ describe('OpenRouter end to end (VM-1315)', () => {
       provider: 'openrouter',
       kinds: ['ai'],
       auth: { method: 'token', secret: 'OR_KEY' },
+      // OpenRouter routing (VM-1314): reaches opencode's provider.openrouter.options.
+      settings: { provider_order: ['moonshotai', 'deepinfra/fp8'], data_collection: 'allow' },
     });
     expect(or.status, JSON.stringify(or.body)).toBe(201);
     const model = 'openrouter/moonshotai/kimi-k3';
@@ -422,7 +424,12 @@ describe('OpenRouter end to end (VM-1315)', () => {
     expect(spec.env.CODEX_HOME).toBeUndefined();
     // opencode allows only the key's listed models plus declared ones: the run's model is declared (VM-1313).
     expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!)).toMatchObject({
-      provider: { openrouter: { models: { 'moonshotai/kimi-k3': {} } } },
+      provider: {
+        openrouter: {
+          options: { provider: { order: ['moonshotai', 'deepinfra/fp8'], data_collection: 'allow' } },
+          models: { 'moonshotai/kimi-k3': {} },
+        },
+      },
       mcp: { context7: { type: 'local', enabled: true } },
     });
     expect(run.task_ids).toEqual([task.body.id]);
@@ -436,6 +443,72 @@ describe('OpenRouter end to end (VM-1315)', () => {
     expect(transcript.body.items.flatMap((i) => i.events.map((e) => e.kind))).toEqual(
       expect.arrayContaining(['session', 'tool', 'text', 'usage', 'result']),
     );
+  });
+
+  it('an anthropic/* model on an openrouter integration with harness claude runs Claude Code at OpenRouter (VM-1316)', async () => {
+    const t = await setup({ dataMigrations: true });
+    expect((await t.call('POST', '/secrets', { name: 'OR_KEY', value: 'sk-or-v1-fake-e2e-0456' })).status).toBe(201);
+    const refused = await t.call('POST', '/integrations', {
+      name: 'or-cc-deny',
+      provider: 'openrouter',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'OR_KEY' },
+      settings: { harness: 'claude' },
+    });
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    const or = await t.call<{ id: string }>('POST', '/integrations', {
+      name: 'or-cc',
+      provider: 'openrouter',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'OR_KEY' },
+      settings: { harness: 'claude', data_collection: 'allow' },
+    });
+    expect(or.status, JSON.stringify(or.body)).toBe(201);
+    const model = 'openrouter/anthropic/claude-sonnet-5.5';
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'openrouter', model, effort: 'low' } } },
+    } as never);
+    const task = await t.call<{ key: string }>('POST', '/projects/demo/tasks', {
+      title: 'Write hi.txt',
+      description: 'echo hello > hi.txt',
+    });
+    const claude = readFileSync(
+      join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'claude', 'tool-call.jsonl'),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+    t.runtime.script({ output: claude, exitCode: 0 });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev', task: task.body.key });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    expect(started.body).toMatchObject({ provider: 'openrouter', model, account_id: or.body.id });
+    const id = started.body.id;
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(id)!.status));
+    const run = t.db.repos.runs.get(id)!;
+    expect(run, run.reason ?? '').toMatchObject({ status: 'succeeded' });
+    const spec = t.runtime.started[0]!;
+    // Claude Code with the model as OpenRouter's Anthropic API names it, not opencode.
+    expect(spec.argv[0]).toBe('claude');
+    expect(spec.argv).toEqual(expect.arrayContaining(['--model', 'claude-sonnet-5.5']));
+    expect(spec.env).toMatchObject({
+      ANTHROPIC_BASE_URL: 'https://openrouter.ai/api',
+      ANTHROPIC_API_KEY: '',
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
+    });
+    expect(spec.env.OPENCODE_CONFIG_CONTENT).toBeUndefined();
+    // The key as Claude Code's bearer token, with the session secrets only.
+    expect(spec.secretEnv).toMatchObject({ ANTHROPIC_AUTH_TOKEN: 'sk-or-v1-fake-e2e-0456' });
+    expect(JSON.stringify(spec.env)).not.toContain('sk-or-v1-fake-e2e-0456');
+    // Another model on the same integration stays on opencode.
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'openrouter', model: 'openrouter/moonshotai/kimi-k3' } } },
+    } as never);
+    const task2 = await t.call<{ key: string }>('POST', '/projects/demo/tasks', { title: 'Second', description: 'x' });
+    t.runtime.script({ output: opencode('recorded-openrouter'), exitCode: 0 });
+    const second = await t.call('POST', '/projects/demo/runs', { mode: 'dev', task: task2.body.key });
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+    await until(() => t.runtime.started.length === 2);
+    expect(t.runtime.started[1]!.argv[0]).toBe('opencode');
   });
 });
 
