@@ -85,10 +85,13 @@ describe('issue intake through a Gitea (task VM-1227)', () => {
     const link = (await links()).find((l) => l.number === wanted.number)!;
     const task = (await call<Task>('GET', `/tasks/${link.task_ids[0]}`)).body;
     expect(task).toMatchObject({ title: 'Export to CSV', status: 'backlog', source: 'external:gitea' });
-    expect(wanted.comments.map((c) => c.body)).toEqual([
-      `<!-- vibemachine -->\nTracked in VibeMachine as ${task.key}.`,
-    ]);
-    expect(spam.comments.map((c) => c.body)).toEqual(['<!-- vibemachine -->\nNot for this project.']);
+    // The comments follow the link update: poll for them (VM-845 test run: flaky without).
+    await expect
+      .poll(() => wanted.comments.map((c) => c.body), { timeout: 5_000 })
+      .toEqual([`<!-- vibemachine -->\nTracked in VibeMachine as ${task.key}.`]);
+    await expect
+      .poll(() => spam.comments.map((c) => c.body), { timeout: 5_000 })
+      .toEqual(['<!-- vibemachine -->\nNot for this project.']);
     expect(spam.state).toBe('open');
 
     // Done in VibeMachine: the issue is told and closed.
