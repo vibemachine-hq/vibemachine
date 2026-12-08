@@ -1013,36 +1013,48 @@ async function upMulti(svc, def, { name, host, port, url, prep }) {
   }
 }
 
-/** Removes services (all of this run's / host's when `svcs` is empty) and the run's network once nothing is left. */
-export function down(svcs) {
+/**
+ * Removes services (all of this run's / host's when `svcs` is empty) and the run's network once none of this run's
+ * service containers is left; returns what it removed. Runs: the Docker proxy refuses `ps --filter network=` ("invalid
+ * filter") and attaches the run container to the networks it creates, so "left" = this run's labelled containers
+ * (VM-1085: a failed `up` and `down --all` used to leave the network behind). `exec`/`network`/`suffix` for tests.
+ */
+export function down(svcs, { exec = docker, network = NETWORK, suffix = RUN_SUFFIX, services = SERVICES } = {}) {
   // Several containers, volumes and a network of their own (Harbor): their stack removes them.
-  for (const [svc, def] of Object.entries(SERVICES))
+  for (const [svc, def] of Object.entries(services))
     if (def.multi && (!svcs.length || svcs.includes(svc))) def.multi.stop();
+  const ours = () =>
+    exec(['ps', '-a', '--filter', `label=${LABEL}`, '--format', '{{.Names}}'])
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((n) => n && (suffix ? n.endsWith(`-${suffix}`) : !/-[0-9a-z]{8}$/.test(n)));
   const names = svcs.length
-    ? svcs.map(containerName)
-    : docker(['ps', '-a', '--filter', `label=${LABEL}`, '--format', '{{.Names}}'])
-        .split('\n')
-        .map((s) => s.trim())
-        .filter((n) => n && (RUN_SUFFIX ? n.endsWith(`-${RUN_SUFFIX}`) : !/-[0-9a-z]{8}$/.test(n)));
-  for (const n of names) removeContainer(n);
-  if (NETWORK) {
+    ? svcs.map((svc) => (suffix ? `vibem-test-${svc}-${suffix}` : `vibem-test-${svc}`))
+    : ours();
+  for (const n of names) {
     try {
-      const left = docker([
-        'ps',
-        '-a',
-        '--filter',
-        `network=${NETWORK}`,
-        '--filter',
-        `label=${LABEL}`,
-        '--format',
-        '{{.Names}}',
-      ]).trim();
-      if (!left) docker(['network', 'rm', NETWORK]);
+      exec(['rm', '-f', '-v', n]);
     } catch {
-      /* gone, or the run container still attached: run end removes it */
+      /* not there */
     }
   }
-  return names;
+  const removed = [...names];
+  if (network) {
+    try {
+      exec(['network', 'inspect', network]);
+    } catch {
+      return removed; // no network (never created, or already removed)
+    }
+    try {
+      if (!ours().length) {
+        exec(['network', 'rm', network]);
+        removed.push(`network ${network}`);
+      }
+    } catch (err) {
+      console.error(`could not remove ${network}: ${err instanceof Error ? err.message.trim() : String(err)}`);
+    }
+  }
+  return removed;
 }
 
 const shellQuote = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
