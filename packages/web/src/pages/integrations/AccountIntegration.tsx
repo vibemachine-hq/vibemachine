@@ -51,6 +51,10 @@ export function AccountIntegration({ id, name }: { id: string; name: string }) {
           {test.isPending ? 'Testing…' : 'Test'}
         </button>
       </div>
+      {/* The reason as text, not only in the pill's tooltip: phones have no hover (VM-1247). A fresh Test result says more. */}
+      {row.health.error && row.enabled && !result ? (
+        <div className="mt-0.5 line-clamp-2 text-[11px] [overflow-wrap:anywhere] text-red">{row.health.error}</div>
+      ) : null}
       {result ? (
         <div
           role="status"

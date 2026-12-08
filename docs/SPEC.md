@@ -6088,6 +6088,24 @@ accounts; a positive per-step `cost` from opencode is kept, else the price table
 tier as of 2026-12-07, VM-1168; context window 1M for Gemini 4, none listed for Flash-Lite). Gemini runs need nodes
 of protocol ≥ 41 (placement refuses older ones). Not yet: Vertex AI (service-account credentials), chats on gemini
 (opencode takes no live input).
+**OpenRouter** (VM-1313, part of VM-826): `openrouter` is a provider; an openrouter integration (or `vibem account add
+--provider openrouter`) is an account of kind `api_key` only whose vault secret reaches the run as `OPENROUTER_API_KEY`
+(opencode 2.4.5's `openrouter` provider sends it as `Authorization: Bearer`). Test = the key's own record
+(`GET openrouter.ai/api/v1/key`; 401/403 = refused key): its label joins the identity (`api key · <label>`), and the
+`limits` capability shows the credits (`$4.20 left of $10.00`, or `no credit limit · $1.23 used`). A key with a
+credit limit hands them to the account (`recordCredits`): a provider window `credits` (used share of the limit;
+`resets_at` the next UTC day/Monday/1st for a `limit_reset` of daily/weekly/monthly) for the limit bars; remaining ≤ 0
+makes the account `exhausted` (the Test fails) and credits back make an exhausted account `ok`; a 402 in a run is
+`exhausted` too (the opencode adapter's `credits` limit). Model ids are `openrouter/<vendor>/<model>` (`modelProvider`
+maps `openrouter/*`); the catalog offers `openrouter/anthropic/claude-sonnet-5.5` (default,
+`model_policy.providers.openrouter`), `openrouter/openai/gpt-6-luna`, `openrouter/google/gemini-4-hydrogen`,
+`openrouter/deepseek/deepseek-v4-pro` and `openrouter/moonshotai/kimi-k3`, and any other id may be typed: the node
+declares the run's model under `provider.openrouter.models` in opencode's config, because opencode allows only the
+models of the key's `GET /api/v1/models/user` list (which it fetches even with `OPENCODE_DISABLE_MODELS_FETCH`) plus
+declared ones. The cost is OpenRouter's billed `usage.cost`, which opencode reports as each step's `cost`. Default run
+modes chat, research, dev; egress `openrouter.ai`; effort accepted and not passed; nodes of protocol ≥ 44. Routing
+settings (`provider_order`/`preset`, `data_collection`) are VM-1314; Claude Code as the harness for `anthropic/*`
+models is VM-1316.
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 

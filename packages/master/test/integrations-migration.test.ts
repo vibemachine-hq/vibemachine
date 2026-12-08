@@ -238,6 +238,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
   let ids: ReturnType<typeof seedLegacy>;
   const tok: Record<string, string> = {};
   const modelCalls: string[] = [];
+  let orKey: Record<string, unknown> = {};
 
   beforeEach(async () => {
     modelCalls.length = 0;
@@ -274,6 +275,20 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
         },
       }),
     );
+    // The openrouter adapter (VM-1313): the key's record with credits, faked; credits go to the account service.
+    const accounts = new AccountService({ db, repos: db.repos });
+    registry.registerBuiltin(
+      'adapter',
+      new AccountIntegrationAdapter('openrouter', {
+        account: (id) => db.repos.accounts.get(id),
+        credits: (id, c) => accounts.recordCredits(id, c),
+        fetch: async (url, init) => {
+          modelCalls.push(url);
+          const ok = init.headers.authorization === 'Bearer value-of-or_key';
+          return { ok, status: ok ? 200 : 401, json: async () => ({ data: orKey }) };
+        },
+      }),
+    );
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_DATA_DIR: dir, VIBEM_GIT_PROVIDER: 'builtin' }),
       logger: pino({ level: 'silent' }),
@@ -283,7 +298,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     });
     await app.ready();
     await tick();
-    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY', 'GEMINI_KEY']) {
+    for (const name of ['LAB_TOKEN', 'HOME_TOKEN', 'CLAUDE_KEY', 'GEMINI_KEY', 'OR_KEY']) {
       const s = await api('POST', '/secrets', { name, value: `value-of-${name.toLowerCase()}` });
       expect(s.statusCode, s.body).toBe(201);
     }
@@ -447,6 +462,42 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(dev.statusCode, dev.body).toBe(200);
     // Gemini's default run modes leave out test runs.
     expect((await api('PATCH', '/config', { modes: { test: { provider: 'gemini' } } })).statusCode).toBe(400);
+  });
+
+  it('an openrouter integration (VM-1313): API key only, Test reads credits into the account, the dev provider', async () => {
+    const sub = await api('POST', '/integrations', { name: 'or-sub', provider: 'openrouter', kinds: ['ai'] });
+    expect(sub.statusCode, sub.body).toBe(400);
+    const add = await api('POST', '/integrations', {
+      name: 'or',
+      provider: 'openrouter',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'OR_KEY' },
+    });
+    expect(add.statusCode, add.body).toBe(201);
+    expect(add.json()).toMatchObject({
+      provider: 'openrouter',
+      adapter: true,
+      allowed_modes: ['chat', 'research', 'dev'],
+    });
+    const id = (add.json() as Integration).id;
+    expect(db.repos.accounts.get(id)).toMatchObject({ provider: 'openrouter', kind: 'api_key', secret: 'OR_KEY' });
+    orKey = { label: 'vibem', limit: 10, limit_remaining: 6, usage: 4, limit_reset: null };
+    const test = await api('POST', '/integrations/or/test');
+    expect(test.json()).toMatchObject({ ok: true, identity: 'api key · vibem' });
+    expect(modelCalls).toEqual(['https://openrouter.ai/api/v1/key']);
+    expect(test.body).not.toContain('value-of-or_key');
+    expect(db.repos.accounts.get(id)?.provider_limits?.windows).toEqual([
+      { name: 'credits', utilization: 0.4, resets_at: null, status: 'allowed', window_minutes: null },
+    ]);
+    // Used-up credits: the Test fails and the account is exhausted (no run picks it).
+    orKey = { label: 'vibem', limit: 10, limit_remaining: 0, usage: 10, limit_reset: null };
+    expect((await api('POST', '/integrations/or/test')).json()).toMatchObject({ ok: false });
+    expect(db.repos.accounts.get(id)).toMatchObject({ state: 'exhausted' });
+    const dev = await api('PATCH', '/config', {
+      modes: { dev: { provider: 'openrouter', model: 'openrouter/anthropic/claude-sonnet-5.5' } },
+    });
+    expect(dev.statusCode, dev.body).toBe(200);
+    expect((await api('PATCH', '/config', { modes: { test: { provider: 'openrouter' } } })).statusCode).toBe(400);
   });
 
   it('run_modes (VM-903): owner-only, defaults per provider, config refuses a mode no integration serves', async () => {

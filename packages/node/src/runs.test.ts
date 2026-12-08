@@ -4819,7 +4819,7 @@ describe('RunExecutor: opencode-harness runs (VM-1154)', () => {
     runtime.script({ output: opencodeFixture('recorded-tool-call'), exitCode: 0 });
     await ex.start(
       run({
-        // A gemini run (a provider since VM-1155); openrouter below is not one yet, hence its cast.
+        // A gemini run (a provider since VM-1155).
         provider: 'gemini',
         model: 'gemini-3-pro',
         needs: ['opencode'],
@@ -4906,25 +4906,30 @@ describe('RunExecutor: opencode-harness runs (VM-1154)', () => {
               env: {},
             }),
         },
-        adapters: { openrouter: new OpencodeAdapter({ modelProvider: 'openrouter' }) },
+        adapters: { openrouter: new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true }) },
       }),
     );
     ex.attach(channel);
     runtime.script({ output: opencodeFixture('recorded-resume'), exitCode: 0 });
     await ex.start(
       run({
-        provider: 'openrouter' as RunStart['provider'],
+        provider: 'openrouter',
         model: 'qwen/qwen3-coder',
         resume_session: 'ses_resume_1',
       }),
     );
     await until(() => exitReport() !== undefined);
     const spec = runtime.started[0]!;
-    expect(spec.argv).toEqual(expect.arrayContaining(['--model', 'qwen/qwen3-coder', '--session', 'ses_resume_1']));
+    // OpenRouter ids are vendor/model (VM-1313): opencode gets openrouter/<id>, and the model is declared to it.
+    expect(spec.argv).toEqual(
+      expect.arrayContaining(['--model', 'openrouter/qwen/qwen3-coder', '--session', 'ses_resume_1']),
+    );
     expect(spec.argv).not.toContain('--title');
-    expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!).mcp).toBeUndefined();
-    await expect(
-      ex.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' as RunStart['provider'] })),
-    ).rejects.toThrow(/no gemini adapter/);
+    const config = JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!);
+    expect(config.mcp).toBeUndefined();
+    expect(config.provider).toEqual({ openrouter: { models: { 'qwen/qwen3-coder': {} } } });
+    await expect(ex.start(run({ id: '01M8A0000000000000000000R2', provider: 'gemini' }))).rejects.toThrow(
+      /no gemini adapter/,
+    );
   });
 });

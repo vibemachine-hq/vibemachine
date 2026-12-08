@@ -31,6 +31,12 @@ export interface OpencodeAdapterOptions {
    * names its provider (`google/…`, `openrouter/…`) is passed as is.
    */
   modelProvider?: string;
+  /**
+   * Model ids of this provider have a slash of their own (OpenRouter's `<vendor>/<model>`, VM-1313): a model is prefixed
+   * unless it starts with `<modelProvider>/`, and the run's model is declared under `provider.<id>.models` — opencode
+   * 2.4.5 allows only the models of the key's `/models/user` list plus declared ones (others → `provider.no-route`).
+   */
+  nestedModelIds?: boolean;
   /** Base config merged under the run's own (`spec.opencodeConfig`). */
   config?: Readonly<Record<string, unknown>>;
   /** Clock for reset times in limit messages. */
@@ -70,18 +76,30 @@ export class OpencodeAdapter implements ProviderAdapter {
   /** `provider/model` as opencode's `--model` takes it. */
   modelOf(model: string): string {
     if (!model.trim()) throw new Error('opencode: a model is required');
-    if (model.includes('/') || !this.opts.modelProvider) return model;
-    return `${this.opts.modelProvider}/${model}`;
+    const p = this.opts.modelProvider;
+    if (!p || model.startsWith(`${p}/`) || (model.includes('/') && !this.opts.nestedModelIds)) return model;
+    return `${p}/${model}`;
+  }
+
+  /** `provider.<id>.models.<model>` for a nested-id provider, merged into the run's own provider config. */
+  private declared(model: string, config: Record<string, unknown>): Record<string, unknown> {
+    const p = this.opts.modelProvider;
+    if (!p || !this.opts.nestedModelIds) return config;
+    const id = this.modelOf(model).slice(p.length + 1);
+    const providers = obj(config.provider) ?? {};
+    const mine = obj(providers[p]) ?? {};
+    const models = { ...obj(mine.models), [id]: obj(obj(mine.models)?.[id]) ?? {} };
+    return { ...config, provider: { ...providers, [p]: { ...mine, models } } };
   }
 
   command(spec: AgentRunSpec): AgentCommand {
     if (spec.mcpConfigPath) throw new Error('opencode: MCP servers go into opencodeConfig.mcp, not a config file');
-    const config = {
+    const config = this.declared(spec.model, {
       autoupdate: false,
       share: 'disabled',
       ...this.opts.config,
       ...spec.opencodeConfig,
-    };
+    });
     const env: Record<string, string> = {
       ...spec.env,
       ...OPENCODE_ENV,

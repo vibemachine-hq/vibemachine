@@ -29,10 +29,9 @@ describe('integration roles (VM-818)', () => {
     shopId = db.repos.projects.create({ slug: 'shop', name: 'Shop' }).id;
     db.repos.projects.create({ slug: 'other', name: 'Other' });
     ctlShop = tokens.create({ scope: `controller:${shopId}` }).secret;
-    const registry = new ExtensionRegistry().register(
-      'adapter',
-      new FakeIntegrationAdapter('fakehub', ['git', 'registry', 'tracker']),
-    );
+    const registry = new ExtensionRegistry()
+      .register('adapter', new FakeIntegrationAdapter('fakehub', ['git', 'registry', 'tracker']))
+      .register('adapter', new FakeIntegrationAdapter('fakeai', ['ai']));
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
       logger: pino({ level: 'silent' }),
@@ -71,6 +70,38 @@ describe('integration roles (VM-818)', () => {
     expect(res.statusCode, res.body).toBe(200);
     return (res.json() as ProjectIntegrations).roles.find((r) => r.role === name)!;
   };
+
+  it('an empty ai role lists every enabled ai integration allowed for the project (VM-1255)', async () => {
+    for (const body of [
+      { name: 'zeta-ai', provider: 'fakeai' },
+      { name: 'alpha-ai', provider: 'fakeai' },
+      { name: 'other-ai', provider: 'fakeai', allowed_projects: ['other'] },
+      { name: 'off-ai', provider: 'fakeai', enabled: false },
+    ]) {
+      const res = await api('POST', '/integrations', body);
+      expect(res.statusCode, res.body).toBe(201);
+    }
+    expect(await role('ai')).toMatchObject({
+      value: [],
+      source: 'default',
+      all: true,
+      effective: [{ name: 'alpha-ai' }, { name: 'zeta-ai' }],
+    });
+    // Other empty list roles keep meaning none.
+    expect((await role('notify')).all).toBeUndefined();
+    // A chosen list is exactly that list.
+    expect((await setProject({ ai: ['zeta-ai'] })).statusCode).toBe(200);
+    const picked = await role('ai');
+    expect(picked).toMatchObject({ value: ['zeta-ai'], source: 'project', effective: [{ name: 'zeta-ai' }] });
+    expect(picked.all).toBeUndefined();
+    // Every named one stopped qualifying: falls back to every allowed account, with the warning.
+    expect((await api('PATCH', '/integrations/zeta-ai', { enabled: false })).statusCode).toBe(200);
+    expect(await role('ai')).toMatchObject({
+      all: true,
+      effective: [{ name: 'alpha-ai' }],
+      warnings: [expect.stringContaining('zeta-ai is disabled')],
+    });
+  });
 
   it('sets and clears each role; shows value, source layer and effective integrations', async () => {
     expect(await role('registry')).toMatchObject({ kind: 'registry', value: null, source: 'default', effective: [] });

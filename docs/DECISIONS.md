@@ -4160,3 +4160,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `placement.memory_swap_max_pct` stops new runs in used mode. PSI is not reported by nodes yet, so it is not a guard
   (follow-up VM-1317). The node layer is a node setting (`inherit|reserved|used`); the node page and `vibem node show`
   show the global config's view, a project with its own mode counts its own runs its way.
+- **OpenRouter provider: an API-key account on opencode, credits from the key, the run's model declared (agent,
+  VM-1313, 2026-12-08).** (1) `openrouter` joins `PROVIDERS` like gemini (api_key only, `OPENROUTER_API_KEY`; node
+  protocol 44 for `run.start.provider` `openrouter`). (2) Credits: Test reads `GET /api/v1/key`; a key with a credit
+  limit becomes a `credits` provider window (never a blocking window) and remaining ≤ 0 = `exhausted`, credits back =
+  `ok`. Only the Test reads them: health never calls providers (VM-824), so a run's 402 is what marks a key exhausted
+  between Tests. (3) Measured with opencode 2.4.5 against a fake OpenRouter: it asks `/api/v1/models/user` first and
+  allows only that list plus models declared in its config, so the node declares the run's model rather than limit
+  runs to a catalog; ids are kept as `openrouter/<vendor>/<model>` so a bare `anthropic/...` never gets mistaken
+  for another provider. (4) Cost = OpenRouter's billed `usage.cost` as opencode reports it; no price table entries.

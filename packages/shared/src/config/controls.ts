@@ -13,6 +13,7 @@ export const PROVIDER_EFFORTS: Readonly<Record<Provider, readonly Effort[]>> = {
   codex: ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
   // opencode passes no effort (its `#variant` is model-specific, VM-1153): any level is accepted and ignored.
   gemini: EFFORTS,
+  openrouter: EFFORTS,
 };
 
 /** A model of the catalog (task 560): exact id, provider, display name, a short hint and the CLI aliases. */
@@ -72,6 +73,17 @@ export const MODEL_CATALOG: readonly CatalogModel[] = [
     hint: 'fast and cheap · chores',
     aliases: [],
   },
+  // OpenRouter (VM-1313): a few of the models opencode 2.4.5 lists for its openrouter provider; any other
+  // `openrouter/<vendor>/<model>` may be typed (the node declares the run's model to opencode).
+  ...(
+    [
+      ['anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5 (OpenRouter)', 'OpenRouter default'],
+      ['openai/gpt-6-luna', 'GPT-6 Luna (OpenRouter)', 'OpenAI via OpenRouter'],
+      ['google/gemini-4-hydrogen', 'Gemini 4 Hydrogen (OpenRouter)', 'Google via OpenRouter'],
+      ['deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro (OpenRouter)', 'open weights · cheaper'],
+      ['moonshotai/kimi-k3', 'Kimi K3 (OpenRouter)', 'open weights · cheaper'],
+    ] as const
+  ).map(([id, name, hint]) => ({ id: `openrouter/${id}`, provider: 'openrouter' as const, name, hint, aliases: [] })),
 ];
 
 /** Models offered in a model picker; any other model id may still be typed. */
@@ -79,6 +91,7 @@ export const MODEL_SUGGESTIONS: Readonly<Record<Provider, readonly string[]>> = 
   claude: MODEL_CATALOG.filter((m) => m.provider === 'claude').map((m) => m.id),
   codex: MODEL_CATALOG.filter((m) => m.provider === 'codex').map((m) => m.id),
   gemini: MODEL_CATALOG.filter((m) => m.provider === 'gemini').map((m) => m.id),
+  openrouter: MODEL_CATALOG.filter((m) => m.provider === 'openrouter').map((m) => m.id),
 };
 
 /** The catalog entry of a model id or alias (case-insensitive), optionally of one provider. */

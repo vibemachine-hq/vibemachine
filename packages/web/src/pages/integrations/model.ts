@@ -476,6 +476,7 @@ const LEGACY_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set([
   'claude',
   'codex',
   'gemini',
+  'openrouter',
   'gitea',
   'github',
   'gitlab',

@@ -366,6 +366,79 @@ describe('Gemini end to end (VM-1156)', () => {
   });
 });
 
+describe('OpenRouter end to end (VM-1315)', () => {
+  const opencode = (name: string) =>
+    readFileSync(
+      join(import.meta.dirname, '..', '..', 'agent-adapters', 'test', 'fixtures', 'opencode', `${name}.jsonl`),
+      'utf8',
+    )
+      .split('\n')
+      .filter(Boolean);
+
+  it('a dev task on an openrouter integration: opencode with the key and the declared model, OpenRouter cost on the account', async () => {
+    const t = await setup({ dataMigrations: true });
+    expect((await t.call('POST', '/secrets', { name: 'OR_KEY', value: 'sk-or-v1-fake-e2e-0123' })).status).toBe(201);
+    const or = await t.call<{ id: string }>('POST', '/integrations', {
+      name: 'or',
+      provider: 'openrouter',
+      kinds: ['ai'],
+      auth: { method: 'token', secret: 'OR_KEY' },
+    });
+    expect(or.status, JSON.stringify(or.body)).toBe(201);
+    const model = 'openrouter/moonshotai/kimi-k3';
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: { modes: { dev: { provider: 'openrouter', model, effort: 'low' } } },
+    } as never);
+    const task = await t.call<{ key: string; id: string }>('POST', '/projects/demo/tasks', {
+      title: 'Write hi.txt',
+      description: 'echo hello > hi.txt',
+    });
+    expect(task.status, JSON.stringify(task.body)).toBe(201);
+    // Recorded with opencode 2.4.5's openrouter provider against a fake OpenRouter (agent-adapters fixtures README).
+    t.runtime.script({ output: opencode('recorded-openrouter'), exitCode: 0 });
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev', task: task.body.key });
+    expect(started.status, JSON.stringify(started.body)).toBe(201);
+    // The openrouter account (same id as its integration), never the codex login of the node.
+    expect(started.body).toMatchObject({ provider: 'openrouter', model, account_id: or.body.id });
+    const id = started.body.id;
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(id)!.status));
+    const run = t.db.repos.runs.get(id)!;
+    expect(run, run.reason ?? '').toMatchObject({ status: 'succeeded', session_ref: 'ses_daae2a433ffeDQiLuNvCzqBioV' });
+    const spec = t.runtime.started[0]!;
+    expect(spec.argv.slice(0, 8)).toEqual([
+      'opencode',
+      'run',
+      '--standalone',
+      '--format',
+      'json',
+      '--auto',
+      '--model',
+      model,
+    ]);
+    expect(spec.stdin).toContain('Write hi.txt');
+    // The key comes with the session secrets only.
+    expect(spec.secretEnv).toMatchObject({ OPENROUTER_API_KEY: 'sk-or-v1-fake-e2e-0123' });
+    expect(JSON.stringify(spec.env)).not.toContain('sk-or-v1-fake-e2e-0123');
+    expect(spec.env.CODEX_HOME).toBeUndefined();
+    // opencode allows only the key's listed models plus declared ones: the run's model is declared (VM-1313).
+    expect(JSON.parse(spec.env.OPENCODE_CONFIG_CONTENT!)).toMatchObject({
+      provider: { openrouter: { models: { 'moonshotai/kimi-k3': {} } } },
+      mcp: { context7: { type: 'local', enabled: true } },
+    });
+    expect(run.task_ids).toEqual([task.body.id]);
+    // Usage like any account run; the cost is OpenRouter's billed usage.cost that opencode reports per step.
+    expect(run.usage).toMatchObject({ input: 400, output: 68, cache_read: 2000 });
+    expect(run.usage.cost_usd).toBeCloseTo(0.0246, 8);
+    const account = t.db.repos.accounts.get(or.body.id)!;
+    expect(account.usage_windows.five_hour).toMatchObject({ output: 68 });
+    expect(account.usage_windows.five_hour.cost_usd).toBeCloseTo(0.0246, 8);
+    const transcript = await t.call<{ items: { events: { kind: string }[] }[] }>('GET', `/runs/${id}/transcript`);
+    expect(transcript.body.items.flatMap((i) => i.events.map((e) => e.kind))).toEqual(
+      expect.arrayContaining(['session', 'tool', 'text', 'usage', 'result']),
+    );
+  });
+});
+
 describe("host runtime on the master's own node (task 472)", () => {
   it('the in-process node advertises the host runtime and a runtime-host run is placed and runs there', async () => {
     const host = new FakeRuntime();

@@ -740,7 +740,7 @@ describe('external secret refs in the dialog and on cards (VM-1194)', () => {
     // A secrets integration's own credential stays a local vault secret (no chains).
     expect(externalRefAllowed('vault', null)).toBe(false);
     // Accounts and git providers keep their credential in a legacy record.
-    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex', 'gemini'])
+    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex', 'gemini', 'openrouter'])
       expect(externalRefAllowed(p, null)).toBe(false);
     expect(externalRefAllowed('gitea', base)).toBe(false);
     expect(externalRefAllowed('ntfy', list[2]!)).toBe(false);

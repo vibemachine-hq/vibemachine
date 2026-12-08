@@ -71,6 +71,34 @@ describe('OpencodeAdapter command (VM-1153)', () => {
       OPENCODE_ENV,
     );
   });
+
+  it('openrouter (VM-1313): vendor/model ids get the openrouter/ prefix and the model is declared to opencode', () => {
+    const a = new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true });
+    expect(a.modelOf('anthropic/claude-sonnet-5.5')).toBe('openrouter/anthropic/claude-sonnet-5.5');
+    expect(a.modelOf('openrouter/acme/x-1')).toBe('openrouter/acme/x-1');
+    const cmd = a.command(
+      spec({
+        model: 'openrouter/acme/x-1',
+        opencodeConfig: { provider: { openrouter: { options: { provider: { data_collection: 'deny' } } } } },
+      }),
+    );
+    expect(cmd.argv).toContain('openrouter/acme/x-1');
+    expect(JSON.parse(cmd.env.OPENCODE_CONFIG_CONTENT!).provider).toEqual({
+      openrouter: { options: { provider: { data_collection: 'deny' } }, models: { 'acme/x-1': {} } },
+    });
+    // Other providers are not declared: google's catalog knows its models.
+    const g = new OpencodeAdapter({ modelProvider: 'google' }).command(spec());
+    expect(JSON.parse(g.env.OPENCODE_CONFIG_CONTENT!).provider).toBeUndefined();
+  });
+
+  it('the recorded openrouter run (VM-1313): tool call, text, and OpenRouter cost per step', () => {
+    const a = new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true, now });
+    const events = lines('recorded-openrouter.jsonl').flatMap((l) => a.parse(l));
+    expect(events.filter((e) => e.kind === 'tool').map((e) => (e as { name: string }).name)).toEqual(['shell']);
+    const costs = events.filter((e) => e.kind === 'usage').map((e) => (e as { usage: { cost_usd?: number } }).usage);
+    expect(costs.map((u) => u.cost_usd)).toEqual([0.0123, 0.0123]);
+    expect(events.at(-1)).toEqual({ kind: 'result', ok: true });
+  });
 });
 
 describe('OpencodeAdapter parse (VM-1153)', () => {

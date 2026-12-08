@@ -4,7 +4,7 @@ import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
-import { candidates, namesOf, RoleRow, SOURCE_LABEL, stagesOverride, tabPathOf } from './ProjectRoles.js';
+import { allLabel, candidates, namesOf, RoleRow, SOURCE_LABEL, stagesOverride, tabPathOf } from './ProjectRoles.js';
 
 const notify: ProjectIntegrationRole = {
   role: 'notify',
@@ -78,5 +78,28 @@ describe('project roles (VM-1039)', () => {
     expect(saving.match(/<input[^>]*disabled/g)).toHaveLength(3);
     expect(row(repoHost, ['gitea-lab'], true)).toMatch(/<select[^>]*disabled/);
     expect(row(repoHost, ['gitea-lab'], false)).not.toMatch(/<select[^>]*disabled/);
+  });
+
+  it('an empty ai role reads as every allowed account with their names, never none (VM-1255)', () => {
+    const ai: ProjectIntegrationRole = {
+      ...notify,
+      role: 'ai',
+      kind: 'ai',
+      value: [],
+      source: 'default',
+      all: true,
+      effective: [
+        { id: '01M9AGPTGKM154GWDDGN5SEV01', name: 'claude-max', provider: 'claude' },
+        { id: '01M9AGPTGKM154GWDDGN5SEV02', name: 'codex-pi', provider: 'codex' },
+      ],
+    };
+    const html = row(ai, ['claude-max', 'codex-pi'], false);
+    expect(html).toContain('every allowed account (2):');
+    expect(html).toContain('claude-max');
+    expect(html).not.toContain('>none<');
+    expect(row({ ...ai, effective: [] }, [], false)).toContain('every allowed account (none allowed yet)');
+    expect(allLabel({ effective: [] })).not.toBe('none');
+    // Other empty roles still say none.
+    expect(row({ ...notify, value: [] }, [], false)).toContain('>none<');
   });
 });

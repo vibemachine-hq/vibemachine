@@ -802,7 +802,11 @@ export const runCommands: Command[] = [
     path: ['chat', 'new'],
     options: {
       project: projectOpt,
-      provider: { type: 'string', value: '<claude|codex|gemini>', description: 'provider (default: the dev profile)' },
+      provider: {
+        type: 'string',
+        value: '<claude|codex|gemini|openrouter>',
+        description: 'provider (default: the dev profile)',
+      },
       model: { type: 'string', value: '<model>', description: 'model (default: the profile of the provider)' },
       effort: { type: 'string', value: '<effort>', description: 'low, medium, high, …' },
       node: { type: 'string', value: '<node>', description: 'run on this node' },

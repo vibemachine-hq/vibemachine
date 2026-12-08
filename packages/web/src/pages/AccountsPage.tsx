@@ -104,6 +104,7 @@ export const PLAN_CHOICES: Record<Account['provider'], string[]> = {
   claude: ['pro', 'max_5x', 'max_20x', 'team', 'enterprise'],
   codex: ['plus', 'pro', 'team', 'business', 'enterprise', 'edu'],
   gemini: [], // API keys only (VM-1155)
+  openrouter: [], // API keys only (VM-1313)
 };
 
 /** `claude · Max 20x` once the plan is known, else `claude · subscription` / `claude · API key` (VM-970). */

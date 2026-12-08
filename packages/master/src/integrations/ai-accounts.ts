@@ -1,11 +1,13 @@
 /**
- * Claude, Codex and Gemini accounts as AI integrations (SPEC §17.44, tasks VM-824, VM-1155): the `claude`, `codex` and
- * `gemini` integration adapters (a Gemini account is an API key only; its runs go through opencode).
+ * Claude, Codex, Gemini and OpenRouter accounts as AI integrations (SPEC §17.44, tasks VM-824, VM-1155, VM-1313): the
+ * `claude`, `codex`, `gemini` and `openrouter` integration adapters (Gemini and OpenRouter accounts are API keys only;
+ * their runs go through opencode).
  * The account (same id as its integration row, VM-819) stays what runs are placed on — selection, session env, state
  * from transcripts and re-login items are the account service's — so the adapter only reports on it:
  *
  * - `test`: the account's state, its node logins and, for an API key, the provider's model list (a free, authenticated
- *   call that spends no limits). A subscription is checked by the CLI on a node; the master has nothing to call.
+ *   call that spends no limits). OpenRouter's is the key itself (`GET /api/v1/key`): label and credits, which go to the
+ *   account (`credits` limit window; used-up credits = `exhausted`). A subscription is checked by the CLI on a node; the master has nothing to call.
  * - `health`: the account state only, never the network (the periodic pass must not call providers from every master,
  *   test masters included): `invalid` is failing. The account raises its own re-login item, so the integration service
  *   raises none for rows mirrored from accounts.
@@ -17,11 +19,12 @@ import type {
   IntegrationTestOutcome,
 } from '@vibem/shared';
 import type { Account, IntegrationCapability, IntegrationKind } from '@vibem/shared';
+import type { ProviderCredits } from '../accounts/service.js';
 
 export type FetchLike = (
   url: string,
   init: { method: string; headers: Record<string, string>; signal: AbortSignal },
-) => Promise<{ status: number; ok: boolean }>;
+) => Promise<{ status: number; ok: boolean; json?: () => Promise<unknown> }>;
 
 export interface AccountAdapterOptions {
   /** The account of an integration row (same id); undefined for a draft or a removed account. */
@@ -29,9 +32,11 @@ export interface AccountAdapterOptions {
   fetch?: FetchLike;
   /** Per call; default 10 s. */
   timeoutMs?: number;
+  /** A key's credits the provider reported (OpenRouter, VM-1313), for the account of the integration row. */
+  credits?: (accountId: string, credits: ProviderCredits) => void;
 }
 
-type AiProvider = 'claude' | 'codex' | 'gemini';
+type AiProvider = 'claude' | 'codex' | 'gemini' | 'openrouter';
 
 /** The provider's model list: cheapest authenticated call of each API. */
 const MODELS: Record<AiProvider, { url: string; headers: (key: string) => Record<string, string> }> = {
@@ -48,7 +53,48 @@ const MODELS: Record<AiProvider, { url: string; headers: (key: string) => Record
     url: 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1',
     headers: (key) => ({ 'x-goog-api-key': key }),
   },
+  // OpenRouter (VM-1313): the key's own record — label, credit limit, what is left — free and authenticated.
+  openrouter: {
+    url: 'https://openrouter.ai/api/v1/key',
+    headers: (key) => ({ authorization: `Bearer ${key}` }),
+  },
 };
+
+const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+
+/** Start of the next daily/weekly/monthly period of an OpenRouter key limit (UTC midnight; weeks start on Monday). */
+export function nextLimitReset(reset: unknown, now: Date): string | null {
+  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+  if (reset === 'daily') d.setUTCDate(d.getUTCDate() + 1);
+  else if (reset === 'weekly') d.setUTCDate(d.getUTCDate() + ((8 - d.getUTCDay()) % 7 || 7));
+  else if (reset === 'monthly') d.setUTCMonth(d.getUTCMonth() + 1, 1);
+  else return null;
+  return d.toISOString();
+}
+
+/** `GET /api/v1/key` → label and credits (`data.limit`, `limit_remaining`, `usage`, `limit_reset`); null if unparsable. */
+export function openrouterKey(body: unknown, now: Date): { label: string | null; credits: ProviderCredits } | null {
+  const data = (body as { data?: Record<string, unknown> } | null)?.data;
+  if (!data || typeof data !== 'object') return null;
+  const limit = num(data.limit);
+  return {
+    label: typeof data.label === 'string' && data.label ? data.label : null,
+    credits: {
+      limit,
+      remaining: limit === null ? null : num(data.limit_remaining),
+      usage: num(data.usage) ?? 0,
+      resetsAt: limit === null ? null : nextLimitReset(data.limit_reset, now),
+    },
+  };
+}
+
+/** `$4.20 left of $10.00 (resets monthly)` / `no credit limit · $1.23 used`. */
+export function creditsText(c: ProviderCredits): string {
+  const usd = (n: number) => '$' + n.toFixed(2);
+  if (c.limit === null) return `no credit limit · ${usd(c.usage)} used`;
+  const left = c.remaining ?? Math.max(0, c.limit - c.usage);
+  return `${usd(left)} left of ${usd(c.limit)}` + (c.resetsAt ? ` (next reset ${c.resetsAt.slice(0, 10)})` : '');
+}
 
 const cap = (name: string, ok: boolean, detail: string | null = null): IntegrationCapability => ({
   name,
@@ -107,6 +153,7 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
       if (account.provider_limits) caps.push(cap('limits', true));
     }
     let reachable = account !== undefined;
+    let label: string | null = null;
     if (kind === 'api_key') {
       if (!cfg.auth.secret) {
         errors.push('no API key: set one with vibem integration set <name> --token -');
@@ -115,6 +162,17 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
         reachable = models.reachable;
         caps.push(cap('models', models.ok, models.detail));
         if (!models.ok) errors.push(models.detail ?? 'model list refused');
+        if (models.body !== undefined && this.name === 'openrouter') {
+          const key = openrouterKey(models.body, new Date());
+          if (key) {
+            label = key.label;
+            const left = key.credits.limit === null ? null : (key.credits.remaining ?? 0);
+            const out = left !== null && left <= 0;
+            caps.push(cap('limits', !out, creditsText(key.credits)));
+            if (out) errors.push(`credits used up: ${creditsText(key.credits)}`);
+            if (account) this.opts.credits?.(account.id, key.credits);
+          }
+        }
       }
     } else if (!account) {
       errors.push('a subscription is checked on a node: add it, then log in with vibem account login');
@@ -123,7 +181,7 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
       ok: errors.length === 0,
       reachable,
       version: null,
-      identity,
+      identity: label ? `${identity} · ${label}` : identity,
       capabilities: caps,
       error: errors.join('; ') || null,
     };
@@ -139,7 +197,9 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
   }
 
   /** GET the model list with the key: 401/403 = refused key; other failures = not reachable. */
-  private async models(key: string): Promise<{ ok: boolean; reachable: boolean; detail: string | null }> {
+  private async models(
+    key: string,
+  ): Promise<{ ok: boolean; reachable: boolean; detail: string | null; body?: unknown }> {
     const f = this.opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
     const api = MODELS[this.name];
     try {
@@ -149,7 +209,8 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
         signal: AbortSignal.timeout(this.opts.timeoutMs ?? 10_000),
       });
       if (res.ok) {
-        return { ok: true, reachable: true, detail: null };
+        const body = this.name === 'openrouter' && res.json ? await res.json().catch(() => undefined) : undefined;
+        return { ok: true, reachable: true, detail: null, ...(body !== undefined ? { body } : {}) };
       }
       // The Gemini API answers an invalid key with 400 API_KEY_INVALID.
       if (res.status === 401 || res.status === 403 || (this.name === 'gemini' && res.status === 400)) {
