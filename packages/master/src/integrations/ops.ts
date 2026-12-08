@@ -483,6 +483,50 @@ export class IntegrationOpsService {
     return { target: { repo: name }, label: repo.name };
   }
 
+  /**
+   * What a pipeline `git` step acts on (task VM-1359): the integration (`ref`, a name or role; default the project's
+   * `repo_host`), usable by the project (enabled, allowed, named by a role or its git provider), the project's repo on
+   * it (by name; default its only code repo there, else its workspace repo) and the provider with the integration's
+   * credentials, which never leave the master. `scrub` removes those credentials from a message.
+   */
+  async gitTarget(
+    projectId: string,
+    opts: { integration?: string; repo?: string },
+  ): Promise<{ integration: string; repo: string; label: string; git: GitProvider; scrub: (text: string) => string }> {
+    const ref = opts.integration ?? 'repo_host';
+    const row = this.roleRow(ref, projectId) ?? this.deps.integrations.rowOf(ref, { projectId });
+    if (!this.usable(row, projectId)) {
+      throw HttpError.badRequest(
+        `integration ${row.name} is not usable by this project (disabled, not allowed or named by none of its roles)`,
+        { reason: 'not_usable' },
+      );
+    }
+    if (!row.kinds.includes('git')) throw HttpError.badRequest(`integration ${row.name} is not a git integration`);
+    const args: Record<string, unknown> = opts.repo === undefined ? {} : { repo: opts.repo };
+    const { target, label } = this.target(
+      row,
+      { name: 'a git step', target: 'repo' } as IntegrationOpDef,
+      args,
+      projectId,
+    );
+    let git = this.legacyGit(row);
+    let cfg: IntegrationConfig | undefined;
+    if (!git) {
+      const facet = this.deps.integrations.adapter(row.provider)?.facets?.git;
+      if (!facet) throw HttpError.badRequest(`integration ${row.name} (${row.provider}) has no git provider`);
+      await this.deps.integrations.prepare(row);
+      cfg = this.deps.integrations.adapterConfig(row);
+      git = facet(cfg);
+    }
+    return {
+      integration: row.name,
+      repo: target.repo!,
+      label: label ?? target.repo!,
+      git,
+      scrub: (text) => this.deps.integrations.scrubFor(text, cfg, ERROR_MAX),
+    };
+  }
+
   /** `POST /integrations/:ref/ops/:op`. */
   async call(
     ref: string,

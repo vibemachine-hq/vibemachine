@@ -5,7 +5,11 @@ import {
   GitProviderError,
   type CommitFilesInput,
   type CommitFilesResult,
+  type BranchChecks,
   type CreateRepoInput,
+  type CreateTagInput,
+  type CreateTagResult,
+  type ProviderCheck,
   type GitProvider,
   type GitProviderStatus,
   type IssueAuthorInfo,
@@ -523,6 +527,67 @@ export class GiteaProvider implements GitProvider {
     }
   }
 
+  /** The commit a branch, tag or sha names (task VM-1359); null when none does. */
+  private async commitSha(name: string, ref: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ sha?: string }[]>(
+      'GET',
+      `${repo}/commits?sha=${encodeURIComponent(ref)}&limit=1&stat=false&verification=false&files=false`,
+      { allow: [404, 409, 422] },
+    );
+    return r.status === 200 ? (r.body?.[0]?.sha ?? null) : null;
+  }
+
+  /**
+   * The commit statuses of the commit a ref names (task VM-1359; Gitea Actions and external CI report statuses), the
+   * newest per context. `warning` counts as a failure: nothing passes on a warning.
+   */
+  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+    const sha = await this.commitSha(name, ref);
+    if (!sha) return null;
+    const repo = await this.repoPath(name);
+    const r = await this.request<{
+      statuses?: { context?: string; status?: string; target_url?: string; description?: string }[];
+    }>('GET', `${repo}/commits/${sha}/status`, { allow: [404] });
+    const checks: ProviderCheck[] = (r.body?.statuses ?? []).map((st) => ({
+      name: st.context || 'status',
+      state: st.status === 'success' ? 'success' : st.status === 'pending' ? 'pending' : 'failure',
+      url: st.target_url || null,
+      description: st.description ?? '',
+    }));
+    return { sha, checks };
+  }
+
+  async tagSha(name: string, tag: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ commit?: { sha?: string } }>('GET', `${repo}/tags/${enc(tag)}`, {
+      allow: [404],
+    });
+    return r.status === 200 ? (r.body?.commit?.sha ?? null) : null;
+  }
+
+  /**
+   * A tag through Gitea's tags API (task VM-1359): annotated when `message` is set (tagger = the token's account). An
+   * existing tag is never moved; a protected tag pattern the account may not create is an error with Gitea's message.
+   */
+  async createTag(input: CreateTagInput): Promise<CreateTagResult> {
+    const existing = await this.tagSha(input.repo, input.name);
+    if (existing) return { status: 'exists', sha: existing };
+    const sha = await this.commitSha(input.repo, input.ref);
+    if (!sha) return { status: 'missing', message: `ref ${input.ref} not found in ${input.repo}` };
+    const repo = await this.repoPath(input.repo);
+    const r = await this.request<{ commit?: { sha?: string }; message?: string }>('POST', `${repo}/tags`, {
+      body: { tag_name: input.name, target: sha, ...(input.message ? { message: input.message } : {}) },
+      allow: [404, 405, 409, 422],
+    });
+    if (r.status >= 300) {
+      const now = await this.tagSha(input.repo, input.name);
+      if (now) return { status: 'exists', sha: now };
+      throw new GitProviderError('invalid', `Gitea refused the tag ${input.name}${giteaMessage(r.body)}`, r.status);
+    }
+    return { status: 'created', sha: r.body?.commit?.sha ?? sha };
+  }
+
   async branchHead(name: string, branch: string): Promise<string | null> {
     const repo = await this.repoPath(name);
     const r = await this.request<{ commit?: { id?: string } }>('GET', `${repo}/branches/${enc(branch)}`, {
@@ -614,7 +679,8 @@ export class GiteaProvider implements GitProvider {
     // while Gitea still checks the pull request it refuses both styles with "try again later", and falling back to a
     // merge commit as soon as fast-forward was refused turned fast-forwardable branches into merge commits whenever
     // the check finished between the two requests (VM-137). Unknown (compare failed) → fast-forward first, as before.
-    let ffable = await this.fastForwardable(repo, input.base, input.head);
+    // `noFastForward` (VM-1359): a merge commit even where fast-forward would do.
+    let ffable = input.noFastForward ? false : await this.fastForwardable(repo, input.base, input.head);
     // Gitea 1.22 answers "Please try again later" with `mergeable: false` both while it checks the pull request and
     // once it found a conflict; clean ones become mergeable within a second or two. Still not mergeable after
     // `mergeCheckMs` → a conflict (a slow Gitea at worst yields a merge task with nothing to resolve).

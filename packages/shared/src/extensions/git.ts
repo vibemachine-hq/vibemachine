@@ -40,7 +40,31 @@ export interface MergeBranchInput {
   deleteHead?: boolean;
   /** Author and committer of a merge commit (VM-1337: the project's `git.identity`); default {@link DEFAULT_GIT_IDENTITY}. */
   identity?: GitIdentity;
+  /**
+   * Always a merge commit, never a fast-forward (VM-1359: a pipeline git step merging `develop` into `main`). Providers
+   * that cannot tell fast-forward apart (GitLab, Bitbucket, built-in) may still fast-forward; the result says which.
+   */
+  noFastForward?: boolean;
 }
+
+/** `createTag` (task VM-1359): a tag `name` at `ref` (a branch, tag or commit); annotated when `message` is set. */
+export interface CreateTagInput {
+  /** Repo name under the provider owner. */
+  repo: string;
+  name: string;
+  ref: string;
+  message?: string;
+  /** Tagger of an annotated tag; default {@link DEFAULT_GIT_IDENTITY}. */
+  identity?: GitIdentity;
+}
+
+export type CreateTagResult =
+  /** `sha` = the tagged commit. */
+  | { status: 'created'; sha: string }
+  /** The tag exists already (never moved): `sha` = the commit it points at. */
+  | { status: 'exists'; sha: string | null }
+  /** The repo or `ref` does not exist. */
+  | { status: 'missing'; message: string };
 
 export type MergeBranchResult =
   /** `base` moved to the merge commit or, fast-forwarded, to `head`. */
@@ -436,6 +460,15 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * default branch where webhooks cannot reach the master. Null when the branch does not exist.
    */
   branchChecks?(repo: string, branch: string): Promise<BranchChecks | null>;
+  /**
+   * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
+   * `check_ci`); null when the ref does not exist.
+   */
+  commitChecks?(repo: string, ref: string): Promise<BranchChecks | null>;
+  /** Creates a tag (task VM-1359); an existing tag is never moved (`exists`). */
+  createTag?(input: CreateTagInput): Promise<CreateTagResult>;
+  /** The commit a tag points at (annotated tags dereferenced); null when it does not exist (task VM-1359). */
+  tagSha?(repo: string, name: string): Promise<string | null>;
   ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 

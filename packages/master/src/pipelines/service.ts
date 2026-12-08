@@ -11,6 +11,7 @@
  * - **Dry-run** (`test`) resolves everything without side effects: no command, connection or request.
  */
 import {
+  INTEGRATION_ROLE_NAMES,
   PIPELINE_COMMAND_TARGETS,
   PipelineCreate as PipelineCreateSchema,
   parseCron,
@@ -544,6 +545,20 @@ export class PipelineService {
       }
       for (const [at, text] of texts) out.push(...this.placeholderProblems(text, at, p, visible));
     }
+    if (t.git) {
+      const g = t.git;
+      // A role name (repo_host) resolves per project at run time; a name must exist now.
+      if (g.integration && !(INTEGRATION_ROLE_NAMES as readonly string[]).includes(g.integration)) {
+        c.checkIntegration(g.integration, `${w}.integration`);
+      }
+      if (g.repo && p.project_id && !projectRepos.includes(g.repo)) {
+        out.push(`${w}.repo: the project has no repo ${g.repo} (it has ${projectRepos.join(', ') || 'none'})`);
+      }
+      for (const k of ['from', 'into', 'name', 'ref', 'message'] as const) {
+        const v = g[k];
+        if (v !== undefined) out.push(...this.placeholderProblems(v, `${w}.${k}`, p, visible));
+      }
+    }
     if (t.agent) {
       for (const input of t.agent.inputs ?? []) {
         const [step, key] = input.split('.', 2);
@@ -895,5 +910,12 @@ export function summary(s: PipelineStep): string {
   if (t.http) return `${t.http.method ?? 'GET'} ${t.http.url} (expect ${(t.http.expect_status ?? [200]).join('/')})`;
   if (t.agent) return `agent ${t.agent.mode} run: ${t.agent.instruction.split('\n')[0]!.slice(0, 120)}`;
   if (t.self) return `this master's install: ${t.self.action}`;
+  if (t.git) {
+    const g = t.git;
+    const on = `${g.repo ?? 'the repo'} on ${g.integration ?? 'repo_host'}`;
+    if (g.action === 'merge') return `git merge ${g.from} into ${g.into} (${on}, merge commit, never forced)`;
+    if (g.action === 'tag') return `git tag ${g.name} at ${g.ref} (${on})`;
+    return `git check_ci of ${g.ref} (${on})`;
+  }
   return 'unknown target';
 }

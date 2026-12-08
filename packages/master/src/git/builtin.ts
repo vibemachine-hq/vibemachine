@@ -21,9 +21,14 @@ import { mkdir, readFile, rename, rm, writeFile, chmod } from 'node:fs/promises'
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
+  DEFAULT_GIT_IDENTITY,
   GitProviderError,
   gitIdentityEnv,
+  type BranchChecks,
   type CommitFilesInput,
+  type CreateTagInput,
+  type CreateTagResult,
+  type GitIdentity,
   type CommitFilesResult,
   type CreateRepoInput,
   type DeleteMergedBranchInput,
@@ -382,7 +387,15 @@ export class BuiltinGitProvider implements GitProvider {
       }
       let sha = head;
       let status: 'fast_forward' | 'merged' = 'fast_forward';
-      if (!(await isAncestor(base, head))) {
+      if (input.noFastForward && (await isAncestor(base, head))) {
+        // A merge commit anyway (VM-1359): the head's tree with both parents.
+        sha = (
+          await git(['-C', dir, 'commit-tree', `${head}^{tree}`, '-p', base, '-p', head, '-m', input.title], {
+            env: gitIdentityEnv(input.identity),
+          })
+        ).trim();
+        status = 'merged';
+      } else if (!(await isAncestor(base, head))) {
         const tree = await git(['-C', dir, 'merge-tree', '--write-tree', '--no-messages', base, head]).then(
           (o) => o.split('\n')[0]!.trim(),
           () => null,
@@ -404,6 +417,68 @@ export class BuiltinGitProvider implements GitProvider {
       await git(['-C', dir, 'update-ref', `refs/heads/${input.base}`, sha, base]);
       await dropHead();
       return { status, sha };
+    });
+  }
+
+  /** The commit a branch, tag or commit names; null when it does not exist (task VM-1359). */
+  private async commitOf(dir: string, ref: string): Promise<string | null> {
+    if (!/^[A-Za-z0-9._/-]{1,255}$/.test(ref) || ref.startsWith('-') || ref.includes('..')) return null;
+    for (const candidate of [`refs/heads/${ref}`, `refs/tags/${ref}`, ref]) {
+      const sha = await git(['-C', dir, 'rev-parse', '--verify', '--quiet', `${candidate}^{commit}`]).then(
+        (o) => o.trim() || null,
+        () => null,
+      );
+      if (sha) return sha;
+    }
+    return null;
+  }
+
+  /** The built-in host runs no CI: an existing ref has no checks (task VM-1359). */
+  async commitChecks(repo: string, ref: string): Promise<BranchChecks | null> {
+    const dir = this.repoDir(repo);
+    if (!existsSync(dir)) return null;
+    const sha = await this.commitOf(dir, ref);
+    return sha ? { sha, checks: [] } : null;
+  }
+
+  async tagSha(repo: string, name: string): Promise<string | null> {
+    const dir = this.repoDir(repo);
+    if (!existsSync(dir) || !(await validTag(name))) return null;
+    return git(['-C', dir, 'rev-parse', '--verify', '--quiet', `refs/tags/${name}^{commit}`]).then(
+      (o) => o.trim() || null,
+      () => null,
+    );
+  }
+
+  async createTag(input: CreateTagInput): Promise<CreateTagResult> {
+    const dir = this.repoDir(input.repo);
+    if (!existsSync(dir)) return { status: 'missing', message: `repo ${input.repo} not found` };
+    if (!(await validTag(input.name))) return { status: 'missing', message: `invalid tag name ${input.name}` };
+    return this.serial(async () => {
+      const existing = await this.tagSha(input.repo, input.name);
+      if (existing) return { status: 'exists', sha: existing };
+      const sha = await this.commitOf(dir, input.ref);
+      if (!sha) return { status: 'missing', message: `ref ${input.ref} not found in ${input.repo}` };
+      let target = sha;
+      if (input.message) {
+        // An annotated tag object; the ref is created below only when absent (never moved).
+        const obj = [
+          `object ${sha}`,
+          'type commit',
+          `tag ${input.name}`,
+          `tagger ${taggerLine(input.identity)}`,
+          '',
+          input.message,
+          '',
+        ].join('\n');
+        target = (await git(['-C', dir, 'hash-object', '-t', 'tag', '-w', '--stdin'], { input: obj })).trim();
+      }
+      const made = await git(['-C', dir, 'update-ref', `refs/tags/${input.name}`, target, '']).then(
+        () => true,
+        () => false,
+      );
+      if (!made) return { status: 'exists', sha: await this.tagSha(input.repo, input.name) };
+      return { status: 'created', sha };
     });
   }
 
@@ -476,6 +551,21 @@ export class BuiltinGitProvider implements GitProvider {
       this.tokensCache = next;
     });
   }
+}
+
+/** Whether `name` is a valid tag name (`git check-ref-format`). */
+function validTag(name: string): Promise<boolean> {
+  if (!name || name.startsWith('-')) return Promise.resolve(false);
+  return git(['check-ref-format', `refs/tags/${name}`]).then(
+    () => true,
+    () => false,
+  );
+}
+
+/** `Name <email> <epoch> +0000` of an annotated tag's tagger. */
+function taggerLine(identity: GitIdentity = DEFAULT_GIT_IDENTITY): string {
+  const clean = (v: string) => v.replace(/[<>\n]/g, '');
+  return `${clean(identity.name)} <${clean(identity.email)}> ${Math.floor(Date.now() / 1000)} +0000`;
 }
 
 /** Git for the master's own repos: no host config, no prompts, hooks of the repo only where git runs them. */

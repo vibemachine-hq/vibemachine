@@ -16,6 +16,8 @@ import {
   type MergeBranchResult,
   type OpenPullRequestInput,
   type ProviderCheck,
+  type CreateTagInput,
+  type CreateTagResult,
   type ProviderComment,
   type ProviderIssue,
   type IssueAuthorInfo,
@@ -84,6 +86,10 @@ export class FakeGitProvider implements GitProvider {
     };
     return this;
   }
+  /** Tags by `repo:name` → commit (task VM-1359); `createTag` adds to it. */
+  readonly tags = new Map<string, string>();
+  /** `createTag` calls that created a tag. */
+  readonly tagged: CreateTagInput[] = [];
   /** Webhooks by repo name (task VM-14). */
   readonly webhooks = new Map<string, EnsureWebhookInput[]>();
   /** `commentIssue` calls. */
@@ -335,6 +341,41 @@ export class FakeGitProvider implements GitProvider {
   async branchHead(repo: string, branch: string): Promise<string | null> {
     this.guard(`branchHead:${repo}:${branch}`);
     return this.heads.get(`${repo}:${branch}`) ?? null;
+  }
+
+  /** A branch (`heads`), a tag (`tags`) or a commit sha seen in either → the commit; else null (task VM-1359). */
+  private commitOf(repo: string, ref: string): string | null {
+    const known = [...this.heads.entries(), ...this.tags.entries()]
+      .filter(([k]) => k.startsWith(`${repo}:`))
+      .map(([, v]) => v);
+    return (
+      this.heads.get(`${repo}:${ref}`) ??
+      this.tags.get(`${repo}:${ref}`) ??
+      (/^[0-9a-f]{7,64}$/.test(ref) ? (known.find((sha) => sha.startsWith(ref)) ?? null) : null)
+    );
+  }
+
+  async commitChecks(repo: string, ref: string): Promise<BranchChecks | null> {
+    this.guard(`commitChecks:${repo}:${ref}`);
+    const sha = this.commitOf(repo, ref);
+    return sha ? { sha, checks: this.checks.get(`${repo}:${sha}`) ?? [] } : null;
+  }
+
+  async tagSha(repo: string, name: string): Promise<string | null> {
+    this.guard(`tagSha:${repo}:${name}`);
+    return this.tags.get(`${repo}:${name}`) ?? null;
+  }
+
+  async createTag(input: CreateTagInput): Promise<CreateTagResult> {
+    this.guard(`createTag:${input.repo}:${input.name}`);
+    if (!this.repos.has(input.repo)) return { status: 'missing', message: `repo ${input.repo} not found` };
+    const existing = this.tags.get(`${input.repo}:${input.name}`);
+    if (existing) return { status: 'exists', sha: existing };
+    const sha = this.commitOf(input.repo, input.ref);
+    if (!sha) return { status: 'missing', message: `ref ${input.ref} not found in ${input.repo}` };
+    this.tags.set(`${input.repo}:${input.name}`, sha);
+    this.tagged.push({ ...input });
+    return { status: 'created', sha };
   }
 
   /** Test helper: a new issue (numbers shared with pull requests). */

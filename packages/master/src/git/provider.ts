@@ -7,6 +7,8 @@ export {
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
+  type CreateTagInput,
+  type CreateTagResult,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
   type EnsureWebhookInput,

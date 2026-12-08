@@ -25,6 +25,8 @@ import {
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
+  type CreateTagInput,
+  type CreateTagResult,
   type DeleteMergedBranchInput,
   type DeleteMergedBranchResult,
   type EnsureWebhookInput,
@@ -485,7 +487,8 @@ export class GitHubProvider implements GitProvider {
     if (baseSha === headSha) return { status: 'up_to_date' };
     const cmp = await this.compare(repo, input.base, input.head);
     if (cmp?.status === 'identical' || cmp?.status === 'behind') return { status: 'up_to_date' };
-    if (cmp?.status === 'ahead') {
+    // The merges API always writes a merge commit: `noFastForward` (VM-1359) only skips the ref move.
+    if (cmp?.status === 'ahead' && !input.noFastForward) {
       const ff = await this.request('PATCH', `${repo}/git/refs/heads/${encPath(input.base)}`, {
         body: { sha: headSha, force: false },
         allow: [422],
@@ -683,9 +686,80 @@ export class GitHubProvider implements GitProvider {
    * Checks/Commit statuses read) is reported as forbidden.
    */
   async branchChecks(name: string, branch: string): Promise<BranchChecks | null> {
-    const repo = await this.repoPath(name);
     const sha = await this.branchHead(name, branch);
-    if (!sha) return null;
+    return sha ? this.checksOf(name, sha, branch) : null;
+  }
+
+  /** The checks of the commit a branch, tag or sha names (task VM-1359). */
+  async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
+    const sha = await this.commitSha(name, ref);
+    return sha ? this.checksOf(name, sha, ref) : null;
+  }
+
+  /** The commit a branch, tag or (short) sha names; null when none does. */
+  private async commitSha(name: string, ref: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ sha?: string }>('GET', `${repo}/commits/${encPath(ref)}`, {
+      allow: [404, 409, 422],
+    });
+    return r.status === 200 ? (r.body?.sha ?? null) : null;
+  }
+
+  async tagSha(name: string, tag: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    const r = await this.request<{ object?: { sha?: string; type?: string } }>(
+      'GET',
+      `${repo}/git/ref/tags/${encPath(tag)}`,
+      { allow: [404, 409] },
+    );
+    if (r.status !== 200 || !r.body?.object?.sha) return null;
+    if (r.body.object.type !== 'tag') return r.body.object.sha;
+    // Annotated: the tag object names the commit.
+    const t = await this.request<{ object?: { sha?: string } }>('GET', `${repo}/git/tags/${r.body.object.sha}`, {
+      allow: [404],
+    });
+    return t.body?.object?.sha ?? null;
+  }
+
+  /**
+   * A tag (task VM-1359): a lightweight ref, or with `message` an annotated tag object first. An existing tag is never
+   * moved; a ruleset that refuses the tag is an error with GitHub's message.
+   */
+  async createTag(input: CreateTagInput): Promise<CreateTagResult> {
+    const repo = await this.repoPath(input.repo);
+    const existing = await this.tagSha(input.repo, input.name);
+    if (existing) return { status: 'exists', sha: existing };
+    const sha = await this.commitSha(input.repo, input.ref);
+    if (!sha) return { status: 'missing', message: `ref ${input.ref} not found in ${input.repo}` };
+    let target = sha;
+    if (input.message) {
+      const identity = input.identity ?? DEFAULT_AUTHOR;
+      const tag = await this.request<{ sha?: string }>('POST', `${repo}/git/tags`, {
+        body: {
+          tag: input.name,
+          message: input.message,
+          object: sha,
+          type: 'commit',
+          tagger: { name: identity.name, email: identity.email, date: new Date().toISOString() },
+        },
+      });
+      if (!tag.body?.sha) throw new GitProviderError('unavailable', 'GitHub did not answer the tag object');
+      target = tag.body.sha;
+    }
+    const ref = await this.request('POST', `${repo}/git/refs`, {
+      body: { ref: `refs/tags/${input.name}`, sha: target },
+      allow: [422],
+    });
+    if (ref.status === 422) {
+      const now = await this.tagSha(input.repo, input.name);
+      if (now) return { status: 'exists', sha: now };
+      throw new GitProviderError('invalid', `GitHub refused the tag ${input.name}${serverMessage(ref.body)}`, 422);
+    }
+    return { status: 'created', sha };
+  }
+
+  private async checksOf(name: string, sha: string, ref: string): Promise<BranchChecks> {
+    const repo = await this.repoPath(name);
     const runs = await this.request<{ check_runs?: GhCheckRun[] }>(
       'GET',
       `${repo}/commits/${sha}/check-runs?filter=latest&per_page=100`,
@@ -699,7 +773,7 @@ export class GitHubProvider implements GitProvider {
     if (runs.status === 403 && statuses.status === 403) {
       throw new GitProviderError(
         'unauthorized',
-        `GitHub refused to show the checks of ${branch}: the token needs Checks and Commit statuses read access`,
+        `GitHub refused to show the checks of ${ref}: the token needs Checks and Commit statuses read access`,
         403,
       );
     }

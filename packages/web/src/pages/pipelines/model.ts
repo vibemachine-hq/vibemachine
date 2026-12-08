@@ -13,7 +13,17 @@ import type {
 } from '@vibem/shared';
 import { describeCron } from '../../ui/SettingField.js';
 
-export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'agent', 'self'] as const;
+export const TARGET_KINDS = [
+  'node',
+  'ssh',
+  'docker',
+  'portainer',
+  'kubernetes',
+  'http',
+  'git',
+  'agent',
+  'self',
+] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 /** Targets whose steps take a shell command (`run`). */
 export const COMMAND_KINDS: readonly TargetKind[] = ['node', 'ssh', 'docker'];
@@ -25,8 +35,21 @@ export const TARGET_LABELS: Record<TargetKind, string> = {
   portainer: 'Portainer stack',
   kubernetes: 'Kubernetes',
   http: 'HTTP request',
+  git: 'Git (merge, tag, CI)',
   agent: 'Agent check',
   self: 'This master (install.sh)',
+};
+
+/** What each `git` action does (VM-1359) and the fields it takes. */
+export const GIT_ACTION_LABELS: Record<string, string> = {
+  merge: 'merge — a branch into another with a merge commit',
+  tag: 'tag — a new tag at a branch or commit',
+  check_ci: 'check_ci — every CI check of a commit green',
+};
+export const GIT_ACTION_FIELDS: Record<string, readonly string[]> = {
+  merge: ['from', 'into', 'message'],
+  tag: ['name', 'ref', 'message'],
+  check_ci: ['ref'],
 };
 
 /** What each `self` action does (VM-1345: the self-update of an install.sh install). */
@@ -86,6 +109,8 @@ export function defaultTarget(kind: TargetKind): PipelineTarget {
       return { agent: { mode: 'test', instruction: '', token_cap: DEFAULT_AGENT_TOKEN_CAP } };
     case 'self':
       return { self: { action: 'backup' } };
+    case 'git':
+      return { git: { action: 'merge' } } as PipelineTarget;
   }
 }
 
@@ -397,6 +422,12 @@ export function stepSummary(s: PipelineStep): string {
       return `${str('mode')} run${t.token_cap ? ` · ≤ ${Number(t.token_cap).toLocaleString('en-US')} tokens` : ''}`;
     case 'self':
       return `this master · ${str('action') || '?'}`;
+    case 'git':
+      return str('action') === 'merge'
+        ? `merge ${str('from') || '?'} → ${str('into') || '?'}`
+        : str('action') === 'tag'
+          ? `tag ${str('name') || '?'} at ${str('ref') || '?'}`
+          : `CI of ${str('ref') || '?'}`;
   }
 }
 

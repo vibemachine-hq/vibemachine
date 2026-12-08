@@ -8,7 +8,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { Integration, Node, PipelineStep, PipelineTrigger, RunStats, Secret } from '@vibem/shared';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { describeCron } from '../../ui/SettingField.js';
@@ -16,6 +16,8 @@ import { Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
   COMMAND_KINDS,
+  GIT_ACTION_FIELDS,
+  GIT_ACTION_LABELS,
   SELF_ACTION_LABELS,
   TARGET_KINDS,
   TARGET_LABELS,
@@ -930,7 +932,10 @@ function StepForm({
   const cost = agentCostText(step, typical);
   // Script steps first (VM-1192): the agent check is the exception, listed apart.
   // `self` (VM-1345) updates this master: global pipelines only.
-  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && k === 'node') && !(!global && k === 'self'));
+  // `git` (VM-1359) acts on the project's repos: project pipelines only.
+  const kinds = TARGET_KINDS.filter(
+    (k) => k !== 'agent' && !(global && (k === 'node' || k === 'git')) && !(!global && k === 'self'),
+  );
   return (
     <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3 max-md:px-2">
       <Row label="Name">
@@ -1296,6 +1301,45 @@ function TargetFields({
           </select>
         </Row>
       );
+    case 'git': {
+      const action = String(t.action ?? 'merge');
+      const fields = GIT_ACTION_FIELDS[action] ?? [];
+      const labels: Record<string, [string, string]> = {
+        from: ['From branch', 'develop'],
+        into: ['Into branch', 'main'],
+        name: ['Tag', 'v1.2.0 or {{steps.version.outputs.tag}}'],
+        ref: ['Ref', action === 'tag' ? 'main' : 'main, a tag or a commit'],
+        message: [action === 'tag' ? 'Message (annotated)' : 'Commit message', ''],
+      };
+      return (
+        <>
+          <Row label="Action">
+            <select
+              aria-label="Git action"
+              value={action}
+              onChange={(e) => {
+                // Fields the new action does not take go (the save would refuse them).
+                const next = GIT_ACTION_FIELDS[e.target.value] ?? [];
+                const drop = ['from', 'into', 'name', 'ref', 'message'].filter((k) => !next.includes(k));
+                setT({ action: e.target.value, ...Object.fromEntries(drop.map((k) => [k, undefined])) });
+              }}
+              className={`${SELECT} md:w-96`}
+            >
+              {Object.entries(GIT_ACTION_LABELS).map(([k, label]) => (
+                <option key={k} value={k}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Row>
+          {text('repo', 'Repo', "the project's only repo")}
+          {text('integration', 'Integration', 'repo_host')}
+          {fields.map((k) => (
+            <Fragment key={k}>{text(k, labels[k]![0], labels[k]![1], { mono: k !== 'message' })}</Fragment>
+          ))}
+        </>
+      );
+    }
     case 'agent':
       return (
         <>

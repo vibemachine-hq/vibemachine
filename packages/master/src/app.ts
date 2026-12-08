@@ -390,6 +390,7 @@ import {
 import { MasterUpdater, masterUpdateStatus } from './updates/apply.js';
 import { ensureSelfUpdatePipeline } from './updates/self-update-pipeline.js';
 import { SelfTarget } from './pipelines/targets/self.js';
+import { GitTarget } from './pipelines/targets/git.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
@@ -4485,8 +4486,18 @@ export async function buildApp({
           helperImage: process.env.VIBEM_SELF_UPDATE_HELPER_IMAGE?.trim() || undefined,
           rawUrl: process.env.VIBEM_SELF_UPDATE_RAW_URL?.trim() || undefined,
         });
+        // Git steps (VM-1359): merge, tag and CI checks on the master through the project's repo host integration.
+        const gitTarget = integrationOps
+          ? {
+              git: new GitTarget({
+                resolve: (projectId, o) => integrationOps.gitTarget(projectId, o),
+                identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+              }),
+            }
+          : {};
         stepTargets = {
           ...agentTarget,
+          ...gitTarget,
           self: selfTarget,
           ...(pipelineTargets ??
             (() => {

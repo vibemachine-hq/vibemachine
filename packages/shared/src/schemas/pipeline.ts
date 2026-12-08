@@ -177,6 +177,67 @@ export const PIPELINE_SELF_ACTIONS = ['backup', 'update', 'wait', 'rollback'] as
 export type PipelineSelfAction = (typeof PIPELINE_SELF_ACTIONS)[number];
 export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_ACTIONS) });
 
+/**
+ * `git` (VM-1359): a git operation on the master through the project's repo host (its `repo_host` role, or
+ * `integration`), never a force push: `merge` `from` into `into` with a merge commit (a conflict fails the step with
+ * the conflicting paths), `tag` `name` at `ref` (an existing tag fails the step; annotated with `message`), `check_ci`
+ * (every check of the commit `ref` names green, else the step fails naming the failing and pending ones). Outputs
+ * `sha` (and `tag`, `merged`). Project pipelines only; no `run`.
+ */
+export const PIPELINE_GIT_ACTIONS = ['merge', 'tag', 'check_ci'] as const;
+export type PipelineGitAction = (typeof PIPELINE_GIT_ACTIONS)[number];
+/** A branch, tag or commit; placeholders (`{{steps.version.outputs.tag}}`) are filled and checked at run time. */
+const GitRefName = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .refine((v) => /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]+$/.test(v.replace(/\{\{[^}]*\}\}/g, 'x')), {
+    message: 'expected a branch, tag or commit (letters, digits, . _ / -) or a placeholder',
+  });
+export const PipelineGitTarget = z
+  .strictObject({
+    action: z.enum(PIPELINE_GIT_ACTIONS),
+    /** The project's repo (name); absent = its only code repo on the integration, else its workspace repo. */
+    repo: z.string().min(1).max(100).optional(),
+    /** An integration name or role; absent = the project's `repo_host`. */
+    integration: IntegrationRef.optional(),
+    /** merge: the branch merged. */
+    from: GitRefName.optional(),
+    /** merge: the branch merged into. */
+    into: GitRefName.optional(),
+    /** merge: the merge commit's subject; tag: makes it an annotated tag. */
+    message: z.string().trim().min(1).max(2000).optional(),
+    /** tag: the tag name. */
+    name: GitRefName.optional(),
+    /** tag: what is tagged; check_ci: the commit checked (a branch, tag or commit). */
+    ref: GitRefName.optional(),
+  })
+  .superRefine((t, ctx) => {
+    const need = (keys: (keyof typeof t)[]) => {
+      for (const k of keys) {
+        if (t[k] === undefined) ctx.addIssue({ code: 'custom', path: [k], message: `git ${t.action} needs ${k}` });
+      }
+    };
+    const refuse = (keys: (keyof typeof t)[]) => {
+      for (const k of keys) {
+        if (t[k] !== undefined) {
+          ctx.addIssue({ code: 'custom', path: [k], message: `git ${t.action} takes no ${k}` });
+        }
+      }
+    };
+    if (t.action === 'merge') {
+      need(['from', 'into']);
+      refuse(['name', 'ref']);
+    } else if (t.action === 'tag') {
+      need(['name', 'ref']);
+      refuse(['from', 'into']);
+    } else {
+      need(['ref']);
+      refuse(['from', 'into', 'name', 'message']);
+    }
+  });
+
 export const PIPELINE_TARGET_KINDS = [
   'node',
   'ssh',
@@ -186,6 +247,7 @@ export const PIPELINE_TARGET_KINDS = [
   'http',
   'agent',
   'self',
+  'git',
 ] as const;
 export type PipelineTargetKind = (typeof PIPELINE_TARGET_KINDS)[number];
 /** Targets whose steps take a shell command (`run`). */
@@ -204,6 +266,7 @@ export const PipelineTarget = named(
       http: PipelineHttpTarget.optional(),
       agent: PipelineAgentTarget.optional(),
       self: PipelineSelfTarget.optional(),
+      git: PipelineGitTarget.optional(),
     })
     .refine((t) => Object.values(t).filter((v) => v !== undefined).length === 1, {
       message: `a target names exactly one of ${PIPELINE_TARGET_KINDS.join(', ')}`,
