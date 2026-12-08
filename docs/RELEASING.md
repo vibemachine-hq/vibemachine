@@ -55,11 +55,19 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
    ```
 
 5. **Commit and merge** `chore(release): v$v (VM-<n>)` to `main` through the usual merge (green gate).
-6. **Tag and push** (owner). Tag the merged commit on `main`:
+6. **Tag and push** (owner). Tag the merged commit on `main`. The workflows run on GitHub, so the tag must reach
+   the GitHub repo. If your primary remote is your own git server and GitHub is a push mirror
+   (`docs/PUBLISHING.md`), the mirror pushes only `main`, never tags. First wait until the mirror has the commit
+   (approve the mirror push if `push_public` is in the gates), then push the tag to both remotes:
 
    ```sh
-   git fetch origin && git tag -a v$v -m "VibeMachine v$v" origin/main && git push origin v$v
+   git fetch origin && git tag -a v$v -m "VibeMachine v$v" origin/main
+   git ls-remote https://github.com/vibemachine-hq/vibemachine.git refs/heads/main   # must show the tagged commit
+   git push origin v$v                                                                # the primary remote
+   git push https://github.com/vibemachine-hq/vibemachine.git v$v                     # starts the workflows
    ```
+
+   If GitHub is the primary remote, `git push origin v$v` is all it takes.
 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.

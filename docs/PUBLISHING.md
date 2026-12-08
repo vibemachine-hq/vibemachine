@@ -53,7 +53,10 @@ With `auto`, every merge VibeMachine makes into `merge_to` queues a push:
 - Remove `push_public` from the project's `gates` setting (project settings) to push straight after every merge.
 
 Each push fetches the branch from the primary remote into `<data>/mirror-cache/` on the master and pushes it to the
-mirror without force. The `repo.mirrored` event in Activity records the pushed commit.
+mirror without force. The `repo.mirrored` event in Activity records the pushed commit. Only that branch is pushed:
+tags and other branches are not. A release tag that should start GitHub workflows is pushed to GitHub by hand once
+the mirror has its commit (`docs/RELEASING.md`). The mirror-only ruleset below covers only the branch, so that push
+works.
 
 Before pushing, every mirror push scans the commits the mirror does not have yet (task VM-869): gitleaks (with the
 repo's `.gitleaks.toml` if it has one), a blob-size limit (`mirrors.max_blob_mb`, default 50 MiB) and denied paths
