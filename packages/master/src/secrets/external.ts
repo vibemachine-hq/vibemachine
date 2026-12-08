@@ -62,8 +62,9 @@ interface Entry {
 const IDLE_MS = 3_600_000;
 /**
  * How long a value just read serves the sync `peek()` even when the TTL is shorter (0 = read on every use, VM-1285):
- * one use resolves the ref first (prepare/test) and then reads it again synchronously (config); without it that second
- * read never found a value.
+ * one use resolves the ref first (prepare/test, a run's `warmSessionSecrets`) and then reads it again synchronously
+ * (config, `sessionSecrets`); without it that second read never found a value. Only while the last read succeeded:
+ * a failed read ends the grace, so a use whose own read failed never gets the value read before.
  */
 const USE_GRACE_MS = 5_000;
 
@@ -157,9 +158,10 @@ export class ExternalSecrets {
   }
 
   /**
-   * Sync form for callers that cannot wait: a fresh cached value (fresh = younger than the TTL, but at least
-   * `USE_GRACE_MS`, so a use that resolved the ref just before gets it with a TTL of 0), else a read starts in the
-   * background and this throws 503 — the last read's error when it failed, else "not loaded yet, retry".
+   * Sync form for callers that cannot wait: a fresh cached value (fresh = younger than the TTL; or younger than
+   * `USE_GRACE_MS` when the last read succeeded, so a use that resolved the ref just before gets it with a TTL of 0),
+   * else a read starts in the background and this throws 503 — the last read's error when it failed, else "not loaded
+   * yet, retry".
    */
   peek(ref: string, opts: { projectId?: string | null } = {}): string {
     const { parts, row } = this.check(ref, opts);
@@ -170,7 +172,10 @@ export class ExternalSecrets {
       this.entries.set(ref, entry);
     }
     entry.used = now;
-    if (entry.value !== undefined && now - entry.at < Math.max(this.ttlMs(), USE_GRACE_MS)) return entry.value;
+    if (entry.value !== undefined) {
+      const age = now - entry.at;
+      if (age < this.ttlMs() || (!entry.error && age < USE_GRACE_MS)) return entry.value;
+    }
     void this.read(ref, parts, row).catch(() => undefined);
     if (entry.error) throw entry.error;
     throw new HttpError(503, 'unavailable', `secret ${ref} is being read from ${row.name}: retry in a moment`, {

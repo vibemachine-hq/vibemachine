@@ -1,7 +1,8 @@
 // VM-1285 (found by the VM-1223 backend bug hunt): with integrations.secret_cache_seconds = 0 ("0 = read on every use",
 // SPEC §17.44.4) an integration whose credential is an external ref could never be used: prepare()/test() read the ref
 // (async), then config() reads it again through the sync peek(), which served a cached value only when
-// `now - at < ttl` — never true for ttl 0. peek() now serves a value read within a short grace of the use.
+// `now - at < ttl` — never true for ttl 0. peek() now serves a value read within a short grace of the use, but only
+// while the last read succeeded: a use whose own read failed never gets the value read before.
 import { ExtensionRegistry } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -23,11 +24,12 @@ describe('external secrets with secret_cache_seconds = 0', () => {
   let hub: FakeIntegrationAdapter;
   let service: IntegrationService;
   let vault: SecretVault;
+  let fake: FakeVault;
   const clock = Date.parse('2026-12-07T10:00:00Z');
 
   beforeEach(() => {
     mdb = memoryDb();
-    const fake = new FakeVault();
+    fake = new FakeVault();
     fake.tokens.set(ROOT, { name: 'root', policies: ['root'] });
     fake.put('secret/vibem/hub', { token: HUB_TOKEN });
     hub = new FakeIntegrationAdapter('fakehub', ['git']);
@@ -77,6 +79,25 @@ describe('external secrets with secret_cache_seconds = 0', () => {
       'owner',
     );
     const row = service.rowOf(h.id);
+    await service.prepare(row);
+    expect(service.adapterConfig(row).auth.secret).toBe(HUB_TOKEN);
+  });
+
+  it('a failed read ends the grace: the next use never gets the value read before', async () => {
+    const h = service.create(
+      { name: 'hub', provider: 'fakehub', url: 'https://hub.example.com', auth: { method: 'token', secret: REF } },
+      'owner',
+    );
+    const row = service.rowOf(h.id);
+    await service.prepare(row);
+    expect(service.adapterConfig(row).auth.secret).toBe(HUB_TOKEN);
+    fake.down = true;
+    await expect(service.prepare(row)).rejects.toMatchObject({ statusCode: 503 });
+    expect(() => service.adapterConfig(row)).toThrow(/cannot be read from vault-main/);
+    expect(() => vault.reveal(REF)).toThrow(/cannot be read from vault-main/);
+    // Vault back (after the background reads those peeks started have failed): the next use reads it again.
+    await new Promise((r) => setImmediate(r));
+    fake.down = false;
     await service.prepare(row);
     expect(service.adapterConfig(row).auth.secret).toBe(HUB_TOKEN);
   });
