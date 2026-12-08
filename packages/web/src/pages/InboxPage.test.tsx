@@ -9,6 +9,7 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import { PROVISION_KEYS } from './provisions/ProvisionPages.js';
 import {
   InboxPage,
+  emptyViewText,
   INBOX_HISTORY_PAGE,
   fetchList,
   inboxProject,
@@ -165,7 +166,9 @@ describe('inbox screen (task 67)', () => {
     expect(html).toMatch(
       /data-inbox-ref="01M96CYM1QX3V5B7N9P2R4T6W8"[^>]*title="[^"]*answered b \(One shared secret\) by owner/,
     );
-    expect(html).toContain('01M96CYM1Q…');
+    // Each chip names its item by title, not by an id prefix the digest's items share (VM-1246).
+    expect(html).not.toContain('01M96CYM1Q…');
+    expect(html).toMatch(/data-inbox-ref="01M96K1DCQ0000000000000000"[^>]*>.*?Which region\?/);
     expect(html).toContain('answered b (One shared secret)');
     expect(html).toContain('still open');
     expect(html).toContain('border-color:var(--green)');
@@ -240,7 +243,13 @@ describe('inbox screen (task 67)', () => {
         </StaticRouter>
       </QueryClientProvider>,
     );
-    expect(filtered).toContain('Nothing here with these filters');
+    // Says which items and offers the way back (VM-1246).
+    expect(filtered).toContain('No archived items with these filters.');
+    expect(filtered).toContain('Show open items');
+    expect(emptyViewText('answered', false)).toBe(
+      'Nothing answered yet: items you or a controller answer move here, with the answer.',
+    );
+    expect(emptyViewText('archive', false)).toBe('Nothing archived yet: resolved and expired items move here.');
   });
 
   it('?item= deep-links the detail: context preformatted, lettered options, answer note, thread', () => {
