@@ -94,7 +94,12 @@ describe('claude/codex integration adapters (VM-824)', () => {
 
   it('an API key: the model list with the key; 401 = refused, network errors = not reachable', async () => {
     const acc = () => account({ kind: 'api_key', secret: 'CLAUDE_KEY', nodes: [], plan: null });
-    const claude = new AccountIntegrationAdapter('claude', { account: acc, fetch });
+    const refusals: [string, string][] = [];
+    const claude = new AccountIntegrationAdapter('claude', {
+      account: acc,
+      fetch,
+      refused: (id, reason) => refusals.push([id, reason]),
+    });
     expect(await claude.test(cfg({ secret: KEY, kind: 'api_key' }))).toMatchObject({
       ok: true,
       identity: 'api key',
@@ -111,8 +116,11 @@ describe('claude/codex integration adapters (VM-824)', () => {
     const refused = await claude.test(cfg({ secret: KEY, kind: 'api_key' }));
     expect(refused).toMatchObject({ ok: false, reachable: true });
     expect(refused.error).toContain('refused the API key (HTTP 401)');
+    // VM-1351: the account hears of the refusal (it turns invalid); an outage is no refusal.
+    expect(refusals).toEqual([['acc-1', 'the provider refused the API key (HTTP 401)']]);
     status = 0;
     expect(await claude.test(cfg({ secret: KEY, kind: 'api_key' }))).toMatchObject({ ok: false, reachable: false });
+    expect(refusals).toHaveLength(1);
     status = 200;
     const codex = new AccountIntegrationAdapter('codex', { account: () => undefined, fetch });
     // A draft (no account yet) is checked by the key alone.

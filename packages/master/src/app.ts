@@ -1986,7 +1986,12 @@ export async function buildApp({
         'adapter',
         new AccountIntegrationAdapter(provider, {
           account: (id) => db.repos.accounts.get(id),
-          ...(accountService ? { credits: (id, c) => accountService.recordCredits(id, c) } : {}),
+          ...(accountService
+            ? {
+                credits: (id, c) => accountService.recordCredits(id, c),
+                refused: (id, reason) => accountService.recordRefusedKey(id, reason),
+              }
+            : {}),
         }),
       );
     }

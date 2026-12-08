@@ -1185,6 +1185,17 @@ export class AccountService {
    * credits (remaining <= 0) make the account `exhausted` (reason credits, like a 402 in a run), and credits back
    * (topped up, raised limit, a new period) make an exhausted account `ok` again. A key without a limit changes nothing.
    */
+  /**
+   * The provider refused an API-key account's key on an integration Test (VM-1351): the account turns `invalid` as
+   * after a run's refused authentication, so runs skip it and its integration health stays failing; a fresh key
+   * (Replace token) or `vibem account set <name> --state ok` brings it back.
+   */
+  recordRefusedKey(accountId: string, reason: string): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || !account.secret || account.state === 'invalid') return;
+    this.setState({ account_id: accountId }, 'invalid', null, `${reason} (integration Test)`);
+  }
+
   recordCredits(accountId: string, credits: ProviderCredits): void {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account || credits.limit === null || credits.limit <= 0) return;
