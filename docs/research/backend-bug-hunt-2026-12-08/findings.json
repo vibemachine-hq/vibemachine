@@ -323,5 +323,84 @@
    "The repro test passes",
    "Related runs still stream; owner and controllers unchanged"
   ]
+ },
+ {
+  "id": "vault-cache-zero",
+  "area": "External secrets",
+  "priority": 2,
+  "milestone": "M20",
+  "labels": [
+   "secrets",
+   "integrations"
+  ],
+  "title": "integrations.secret_cache_seconds = 0 ('read on every use') makes every integration with an external Vault credential fail with 503 'is being read … retry in a moment'",
+  "where": "packages/master/src/secrets/external.ts:166 ExternalSecrets.peek (serves a cached value only while now - at < ttl, never true for ttl 0), called from packages/master/src/integrations/service.ts:1226 reveal (config()/adapterConfig() after prepare()/test() resolved the ref).",
+  "wrong": "prepare()/test() read the ref, then config() reads it again through the sync peek(), which finds no fresh value, throws 503 and starts another background Vault read.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/vault-cache-zero-sync-users.test.ts (2 tests):\n```\nAssertionError: expected 'secret vault-main:secret/vibem/hub#to…' to be undefined\nHttpError: secret vault-main:secret/vibem/hub#token is being read from vault-main: retry in a moment\n  ❯ ExternalSecrets.peek external.ts:169 ❯ IntegrationService.reveal service.ts:1226 ❯ adapterConfig service.ts:587\n```",
+  "impact": "With the documented 0 setting, Test, ops, the MCP proxy, notifications and polling all fail for every integration whose credential is a Vault ref, and each call fires a useless Vault read.",
+  "expected": "SPEC §17.44.4 and the config help: secret_cache_seconds 0 = read on every use.",
+  "fix_hint": "Let prepare() hand the resolved values to config(), or let peek() serve a value read during the current use (short grace after resolve) when the TTL is 0.",
+  "acc": [
+   "Both repro tests pass"
+  ]
+ },
+ {
+  "id": "pipe-target-timeout-rollback-point",
+  "area": "Pipelines / deploy targets",
+  "priority": 2,
+  "milestone": "M19",
+  "labels": [
+   "pipelines"
+  ],
+  "title": "A deploy step that times out loses its rollback point (kubernetes, docker, portainer), and a kubernetes step with two or more stuck workloads always times out because each rollout wait takes the full budget",
+  "where": "packages/master/src/pipelines/targets/kubernetes.ts:136-139 (KUBERNETES_SCRIPT: k rollout status … --timeout=\"$t\" per workload, one after another); the rollback record reaches the master only via the outputs printed at the step end (kubernetes.ts:213, docker.ts:343-350, portainer.ts:173-175); packages/master/src/pipelines/targets/node.ts:210 runOnNode throws on timed_out before any target records anything; portainer's curl has no --max-time.",
+  "wrong": "Two stuck workloads in a 60 s step wait 2 × 40 s = 80 s; the node kills the step before $VIBEM_OUTPUT is printed, so previous_state (taken before the apply) is lost and the rollback step gets no VIBEM_K8S_RESTORE. Docker: a compose up hanging to the timeout records no VIBEM_PREVIOUS_IMAGE_*; portainer: a hanging PUT loses previous_stack_b64.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/adapter-k8s-timeout-loses-rollback-point.test.ts (real script under sh, fake kubectl, time scaled 1:20; the one-workload sanity variant passes):\n```\nAssertionError: expected 80 to be less than or equal to 40\nAssertionError: expected { …(7) } to have property \"VIBEM_K8S_RESTORE\" with value 'deployment.apps/web=2,deployment.apps/…'\n```",
+  "impact": "Exactly when a deploy hangs — when the rollback is needed — the rollback re-applies the broken manifests (or has no previous image/stack).",
+  "expected": "SPEC §17.45.2: the wait's timeout is the step's timeout less 20 s; the step records each workload's revision before changing anything; the docker target records the previous images whatever the exit ('a failed deploy is when the rollback needs them').",
+  "fix_hint": "One deadline shared by all rollout waits; get the record to the master even on timeout (print previous_state to the log stream before the apply, or have the node return the $VIBEM_OUTPUT file on timeout); curl --max-time in the portainer script.",
+  "acc": [
+   "The repro test passes",
+   "A timed-out docker/portainer step still records its rollback point (tests per target)"
+  ]
+ },
+ {
+  "id": "pipe-k8s-get-error-deletes",
+  "area": "Pipelines / kubernetes target",
+  "priority": 2,
+  "milestone": "M19",
+  "labels": [
+   "pipelines"
+  ],
+  "title": "Kubernetes rollback can delete a workload that existed before the run: any failed 'kubectl get' (or 'helm status') is recorded as 'created', so the rollback deletes the Deployment / uninstalls the release",
+  "where": "packages/master/src/pipelines/targets/kubernetes.ts:126-130 (if k get \"$n\" … else note \"$n=-\") and :101-105 (if helm status … else note \"helm/$rel=-\" → helm uninstall on rollback).",
+  "wrong": "kubectl get answers a server timeout for an existing Deployment at revision 4; the apply succeeds, the rollout fails, and the rollback runs 'delete deployment.apps/web'.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/adapter-k8s-get-error-recorded-as-created.test.ts (real script, fake kubectl):\n```\nexpected '…' not to match /delete deployment\\.apps\\/web/\n+ --namespace shop apply -f web.yaml\n+ --namespace shop rollout status deployment.apps/web --timeout=880s\n+ --namespace shop delete deployment.apps/web --ignore-not-found\n```",
+  "impact": "A transient API error or a missing get permission turns a failed deploy's rollback into deleting the production workload (or uninstalling the whole Helm release).",
+  "expected": "SPEC §17.45.2: the rollback deletes or uninstalls what the run created — this workload was not created by the run.",
+  "fix_hint": "Record '-' only on a real NotFound (kubectl get --ignore-not-found -o name printing nothing; helm 'release: not found'); fail the step before the apply on any other error.",
+  "acc": [
+   "The repro test passes, also for the helm path"
+  ]
+ },
+ {
+  "id": "git-poll-force-push-back",
+  "area": "Git integrations / remote polling",
+  "priority": 2,
+  "milestone": "M15",
+  "labels": [
+   "git",
+   "integrations"
+  ],
+  "title": "The cloud-git polling fallback drops a force-push back to an earlier head and a second deletion/re-creation of a branch within 24 h: no repo.pushed, so push-triggered pipelines never redeploy the restored commit",
+  "where": "packages/master/src/integrations/git-poll.ts:702-708 IntegrationPoller.reported (called from report() :680) skips a move when any repo.pushed of the last 24 h has the same branch and after, whatever its before.",
+  "wrong": "main a→b→c→b and feature created, deleted, re-created, deleted: the poller reports main a→b, feature -→f, main b→c, feature f→- and drops main c→b, feature -→f, feature f→-.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/mirror-poll-force-push-back-missed.test.ts:\n```\n- Expected / + Received: [ \"main a→b\", \"feature -→f\", \"main b→c\", \"feature f→-\",\n-   \"main c→b\", -   \"feature -→f\", -   \"feature f→-\" ]\n```",
+  "impact": "Reverting a bad push by force-pushing the old head starts no pipeline (the bad deploy stays) on every github/gitlab/bitbucket/forgejo integration in poll or auto mode; repeated branch deletes/re-creates are lost too.",
+  "expected": "git-poll.ts header and SPEC §17.44.3: heads that moved, appeared or vanished become repo.pushed; only pushes a webhook already reported are skipped.",
+  "fix_hint": "Match before as well (d.before === was && d.after === is), or only consider events newer than this repo's previous pass.",
+  "acc": [
+   "The repro test passes; a webhook-reported push is still not reported twice"
+  ]
  }
 ]
