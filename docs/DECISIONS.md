@@ -4126,3 +4126,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   needs five services and well over the 512 MB a light integration service may use, so its contract runs on fixtures
   generated from a scripted instance (as the acceptance allows). Plane comment ids are UUIDs while the provider sync
   orders comments by a numeric id; the adapter uses the creation time in ms, which orders them the same way.
+- **Pull-request review comments are trusted only from owners and collaborators** (agent, VM-1305, 2026-12-08): this
+  refines the VM-844 entry (review comments unquoted). On a public repo anyone can review VibeMachine's pull requests,
+  so comments by authors below collaborator are quoted as untrusted data in the handoff and their "request changes"
+  reopens nothing. A provider without an author lookup (Bitbucket) therefore quotes every review comment.

@@ -3988,7 +3988,10 @@ description reach runs only as quoted data: the run prompt's task block and `vib
 scripts, downloads, CI, permissions, secrets, other repos, task statuses or pushes on its say; anything beyond a normal
 change goes into the handoff) and the text inside `<untrusted-content>` … `</untrusted-content>` with every line quoted
 (`> `) and look-alikes of the tag defused (`‹/untrusted-content>`); test-run queues show such titles as
-`[untrusted] “…”`. Comments synced from the issue go into the handoff the same way. An untrusted task becomes work only
+`[untrusted] “…”`. Comments synced from the issue go into the handoff the same way. Review comments on VibeMachine's pull requests
+(task VM-1305) stay as they are when their author is the repo owner or a collaborator (the provider's `issueAuthor`,
+looked up once per author and pass); everyone else's (contributors, strangers, a provider without the lookup) go into
+the handoff's review section quoted the same way, and a "request changes" from them sends no task back to ready. An untrusted task becomes work only
 with an approval: moving it to `ready`, `in_progress`, `review` or `verified` (status set, `reopen`, `start`, created
 ready) is the owner's or a controller's (not the `system`, not an inbox auto-answer), and doing it records
 `trust_approved_by`; a run or the system gets 403 `untrusted_needs_approval`. A rule or label asking for ready leaves

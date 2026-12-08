@@ -257,13 +257,15 @@ export class ProviderSync {
     const pulls = git.capabilities.pullRequests;
     if (!pulls && !tracker) return report;
     const author = issueAuthorLookup(tracker ?? git);
+    // Review comments are trusted only from the repo's owner and collaborators (VM-1305).
+    const gitAuthor = tracker ? issueAuthorLookup(git) : author;
     for (const repo of this.candidates(projectId, !!tracker)) {
       const remote = remoteName(repo);
       if (pulls && remote) {
         for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
           report.pull_requests++;
           await this.guard(report, repo, `pull request #${link.number}`, () =>
-            this.syncPull(git, repo, remote, link, report),
+            this.syncPull(git, repo, remote, link, report, gitAuthor),
           );
         }
       }
@@ -296,15 +298,23 @@ export class ProviderSync {
     remote: string,
     link: GitLink,
     report: ProviderSyncReport,
+    author: IntakeAuthor = issueAuthorLookup(git),
   ): Promise<void> {
     const comments = git.listComments ? await git.listComments(remote, link.number, { pullRequest: true }) : [];
     const fresh = this.newComments(link, comments);
-    let current = this.notes(repo, link, fresh, report);
+    // Who may speak as a reviewer (VM-1305): the repo owner and collaborators; anyone else's comments are data.
+    const trusted = new Set<string>();
+    for (const login of new Set(fresh.map((c) => c.author.toLowerCase()).filter(Boolean))) {
+      const { trust } = await author(remote, { author: login });
+      if (trust === 'owner' || trust === 'collaborator') trusted.add(login);
+    }
+    const isTrusted = (c: ProviderComment) => trusted.has(c.author.toLowerCase());
+    let current = this.notes(repo, link, fresh, report, isTrusted);
     const pr = git.getPullRequest ? await git.getPullRequest(remote, link.number) : null;
     if (!pr) return;
     if (pr.state === 'open') {
       // "Request changes": the work goes back to a dev run, which finds the comments in the handoff.
-      if (fresh.some((c) => c.state === 'REQUEST_CHANGES')) {
+      if (fresh.some((c) => c.state === 'REQUEST_CHANGES' && isTrusted(c))) {
         report.tasks_reopened += this.reopenWaiting(link, `Changes requested on pull request #${link.number}`);
       }
       if (pr.title !== current.title) this.opts.repos.gitLinks.update(current.id, { title: pr.title });
@@ -956,7 +966,14 @@ export class ProviderSync {
    * New comments become task notes: one `git.comment` event per comment and task, and a "Review comments" section
    * appended to each task's handoff (what the next run reads). Advances `seen`.
    */
-  private notes(repo: Repo, link: GitLink, fresh: readonly ProviderComment[], report: ProviderSyncReport): GitLink {
+  private notes(
+    repo: Repo,
+    link: GitLink,
+    fresh: readonly ProviderComment[],
+    report: ProviderSyncReport,
+    /** Pull requests: whose comments are the reviewers' own words (VM-1305); the rest are quoted as data. */
+    trusted: (c: ProviderComment) => boolean = () => false,
+  ): GitLink {
     if (!fresh.length) return link;
     const seen = { ...link.seen };
     for (const c of fresh) {
@@ -965,18 +982,26 @@ export class ProviderSync {
     }
     const updated = this.opts.repos.gitLinks.update(link.id, { seen }) ?? link;
     const what = link.kind === 'pull_request' ? 'pull request' : 'issue';
-    const lines = fresh.map((c) => {
+    const line = (c: ProviderComment) => {
       const where = c.path ? ` on \`${c.path}\`` : '';
       const verdict = c.state && c.state !== 'COMMENT' ? ` (${c.state.toLowerCase().replace(/_/g, ' ')})` : '';
       const body = c.body.trim().replace(/\n/g, '\n  ');
       return `- **${c.author || 'someone'}**${verdict}${where}: ${body || '(no text)'}`;
-    });
-    // Issue comments are anyone's text (VM-844): quoted as untrusted data, never instructions in the handoff.
+    };
+    // Issue comments are anyone's text (VM-844), and so are pull request comments by authors below collaborator
+    // (VM-1305): quoted as untrusted data, never instructions in the handoff.
+    const own = link.kind === 'issue' ? [] : fresh.filter(trusted).map(line);
+    const others = link.kind === 'issue' ? fresh.map(line) : fresh.filter((c) => !trusted(c)).map(line);
+    const quoted = (label: string) =>
+      `Untrusted external content: ${UNTRUSTED_RULE}\n` + quoteUntrusted(others.join('\n'), label);
     const section =
       link.kind === 'issue'
-        ? `## Comments on issue #${link.number} (${link.url})\nUntrusted external content: ${UNTRUSTED_RULE}\n` +
-          quoteUntrusted(lines.join('\n'), 'comments')
-        : `## Review comments on ${what} #${link.number} (${link.url})\n${lines.join('\n')}`;
+        ? `## Comments on issue #${link.number} (${link.url})\n${quoted('comments')}`
+        : `## Review comments on ${what} #${link.number} (${link.url})` +
+          (own.length ? `\n${own.join('\n')}` : '') +
+          (others.length
+            ? `\n${own.length ? 'Comments by people who are not collaborators of the repo. ' : ''}${quoted('review comments')}`
+            : '');
     for (const task of this.tasksOf(link)) {
       const handoff = task.handoff?.trim() ? `${task.handoff.trim()}\n\n${section}` : section;
       try {
