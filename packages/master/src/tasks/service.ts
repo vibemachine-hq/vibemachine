@@ -1869,11 +1869,14 @@ export class TaskService {
   }
 
   openSubtasks(task: Pick<Task, 'id' | 'project_id'>): Task[] {
+    const children = this.repos.tasks.children(task.id);
+    // Most tasks have none: resolving the config for each candidate of tasks/next cost ~14 % of the call (VM-1213).
+    if (!children.length) return children;
     const settled: readonly string[] =
       this.completeParentOn(task.project_id) === 'review'
         ? ['done', 'cancelled', 'review', 'verified']
         : ['done', 'cancelled'];
-    return this.repos.tasks.children(task.id).filter((c) => !settled.includes(c.status));
+    return children.filter((c) => !settled.includes(c.status));
   }
 
   /**

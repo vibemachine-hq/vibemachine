@@ -122,19 +122,33 @@ export class AllowAll {
     });
   }
 
+  /**
+   * The effective config of a controller's project (or the global one). Asked on every controller request: resolving
+   * (validating and merging every layer) took ~14 % of a tasks/next call, so the last result per project is kept while
+   * its layers stay the same (VM-1213). Read-only here: only the danger switches are looked at.
+   */
   private config(projectId: string | null): Config | null {
     try {
       const global = (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides;
       const project = projectId ? this.opts.repos.projects.get(projectId) : undefined;
       if (projectId && !project) return null;
-      return resolveConfig({
+      const layers = {
         global,
         ...(project ? { project: (project.config_overrides ?? {}) as ConfigOverrides } : {}),
-      }).config;
+      };
+      const key = JSON.stringify(layers);
+      const cached = this.resolved.get(projectId);
+      if (cached?.key === key) return cached.config;
+      const config = resolveConfig(layers).config;
+      if (this.resolved.size >= 256) this.resolved.clear();
+      this.resolved.set(projectId, { key, config });
+      return config;
     } catch {
       return null;
     }
   }
+
+  private readonly resolved = new Map<string | null, { key: string; config: Config }>();
 }
 
 const audited = new WeakSet<object>();
