@@ -157,7 +157,8 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
       });
     }
   }
-  const listed = [...every, ...projectRows].map((r) => r.tool);
+  // Every catalog entry a list names (image entries too: they have no row here) is not "on no list".
+  const listed = [...all.filter((t) => preinstall.includes(t.name)), ...projectRows.map((r) => r.tool)];
   const unlisted: Row[] = unlistedTools(tools.data, [...listed, ...skipped]).map((x) => {
     const t = all.find((c) => c.name === x.name);
     return {
