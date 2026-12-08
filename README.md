@@ -9,10 +9,10 @@ services. Agents work on a task backlog in development, testing and controller r
 ask you only when they cannot continue, and VibeMachine merges and verifies their work.
 
 <p align="center">
-  <img src="docs/images/board.png" alt="A project's task board with tasks in every state and live runs" width="49%">
+  <img src="docs/images/board.png" alt="A project board: tasks in every state, parallel lanes and a live run" width="49%">
   <img src="docs/images/run.png" alt="A run: the agent's transcript, its task and the run's resources" width="49%">
   <img src="docs/images/inbox.png" alt="The inbox: questions, approvals and health items waiting for the owner" width="49%">
-  <img src="docs/images/nodes.png" alt="Nodes: the machines that run agent sessions, with their resources" width="49%">
+  <img src="docs/images/dashboard.png" alt="The dashboard: live runs, what needs you, nodes and account usage" width="49%">
 </p>
 
 ## Features
