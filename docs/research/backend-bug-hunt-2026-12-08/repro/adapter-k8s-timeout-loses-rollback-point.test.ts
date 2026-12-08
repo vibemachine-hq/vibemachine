@@ -13,7 +13,7 @@ import { join } from 'node:path';
 import type { PipelineStep } from '../../../../packages/shared/src/index.js';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { PipelineStepContext, PipelineStepResult } from '../../../../packages/master/src/pipelines/targets.js';
-import { KUBERNETES_SCRIPT, KubernetesTarget } from '../../../../packages/master/src/pipelines/targets/kubernetes.js';
+import { KubernetesTarget } from '../../../../packages/master/src/pipelines/targets/kubernetes.js';
 import { MarkerSplitter, outputMarker, wrapCommand } from '../../../../packages/master/src/pipelines/targets/shell.js';
 import { stepContext } from '../../../../packages/master/test/pipeline-step-context.js';
 
