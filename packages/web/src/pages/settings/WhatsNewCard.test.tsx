@@ -5,7 +5,7 @@ import type { MasterUpdate, MasterUpdateTask } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { buildText, byMilestone, MASTER_UPDATES_KEY, updateSummary, WhatsNewCard } from './WhatsNewCard.js';
+import { buildText, byMilestone, MASTER_UPDATES_KEY, smokeLabel, updateSummary, WhatsNewCard } from './WhatsNewCard.js';
 
 const ID = (n: number) => `01M97Z${String(n).padStart(20, '0')}`;
 const at = new Date(Date.now() - 3_600_000).toISOString();
@@ -31,6 +31,7 @@ const baseline: MasterUpdate = {
   merges: 0,
   tasks: [],
   inbox_id: null,
+  smoke: null,
 };
 const update: MasterUpdate = {
   id: ID(2),
@@ -47,6 +48,7 @@ const update: MasterUpdate = {
     task(1024),
   ],
   inbox_id: ID(3),
+  smoke: null,
 };
 
 function render(data?: MasterUpdate[]) {
@@ -91,5 +93,53 @@ describe("What's new card (VM-1024)", () => {
       ['M5 · Web UI', ['VM-1006']],
       ['No milestone', ['VM-1126', 'VM-1024']],
     ]);
+  });
+});
+
+describe("What's new smoke check (VM-1132)", () => {
+  const check = (name: string, ok = true, error: string | null = null) => ({
+    name,
+    path: name.split(' ')[1] ?? '/',
+    ok,
+    status: ok ? 200 : 500,
+    ms: 3,
+    error,
+  });
+  const passed = {
+    ok: true,
+    checks: [check('page /'), check('page /inbox'), check('api health')],
+    web_build: 'web-abc123',
+    at,
+  };
+  const failed = {
+    ok: false,
+    checks: [check('page /'), check('page /inbox', false, 'HTTP 500'), check('api health')],
+    web_build: null,
+    at,
+  };
+
+  it('shows a passed pill and the checks with the web build', () => {
+    const html = render([{ ...update, smoke: passed }, baseline]);
+    expect(html).toContain('smoke passed');
+    expect(html).toContain('Smoke check passed');
+    expect(html).toContain('3 of 3 checks passed');
+    expect(html).toContain('web build web-abc123');
+    expect(html).not.toContain('smoke failed');
+  });
+
+  it('shows a failed pill and each failed check with why', () => {
+    const html = render([{ ...update, smoke: failed }, baseline]);
+    expect(html).toContain('smoke failed');
+    expect(html).toContain('Smoke check failed');
+    expect(html).toContain('1 of 3 checks failed');
+    expect(html).toContain('page /inbox');
+    expect(html).toContain('HTTP 500');
+    expect(html).not.toContain('HTTP 500 · HTTP 500');
+    expect(smokeLabel(failed)).toBe('1 of 3 checks failed');
+  });
+
+  it('shows nothing about a smoke check that did not run', () => {
+    const html = render([update, baseline]);
+    expect(html).not.toContain('smoke');
   });
 });

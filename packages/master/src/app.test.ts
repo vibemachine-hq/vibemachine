@@ -1,10 +1,10 @@
 import { ConfigValidationError, PROTOCOL_VERSION, VERSION } from '@vibem/shared';
 import { Agent as HttpAgent, get as httpGet } from 'node:http';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { buildApp } from './app.js';
@@ -209,6 +209,66 @@ describe('master app', () => {
     expect(odd.statusCode).toBe(500);
     expect(odd.json()).toEqual({ error: { code: 'internal', message: 'internal server error' } });
     expect(logged).toContain('odd 7');
+  });
+});
+
+describe("what's new smoke check after an update (VM-1132)", () => {
+  const build = (commit: string) => ({ version: VERSION, commit, dirty: false, built_at: null, image: null });
+
+  async function start(smokeCheck: boolean) {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-webroot-'));
+    mkdirSync(join(dir, 'assets'));
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><script type="module" src="/assets/i-1.js"></script>');
+    writeFileSync(join(dir, 'assets', 'i-1.js'), 'export {}');
+    writeFileSync(join(dir, 'build-id.json'), JSON.stringify({ id: 'web-42' }));
+    const db = memoryDb();
+    db.repos.config.put({ whats_new: { smoke_check: smokeCheck } });
+    // The build the master ran before.
+    db.repos.masterUpdates.create({
+      from: null,
+      to: { version: VERSION, commit: 'a1'.repeat(20), built_at: null },
+      source: 'none',
+      project: null,
+      repo: null,
+      merges: 0,
+      tasks: [],
+    });
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db,
+      webRoot: dir,
+      buildInfo: build('b2'.repeat(20)),
+    });
+    await app.ready();
+    return { db, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  it('on: loads the pages, scripts, health and version of this master and stores the result on the entry', async () => {
+    const { db, cleanup } = await start(true);
+    try {
+      await vi.waitFor(() => expect(db.repos.masterUpdates.latest()?.smoke).not.toBeNull());
+      const entry = db.repos.masterUpdates.latest()!;
+      expect(entry.smoke).toMatchObject({ ok: true, web_build: 'web-42' });
+      expect(entry.smoke?.checks.map((c) => c.name)).toContain('asset /assets/i-1.js');
+      expect(db.repos.inbox.get(entry.inbox_id!)?.context).toContain('Smoke check passed');
+    } finally {
+      await app?.close();
+      db.close();
+      cleanup();
+    }
+  });
+
+  it('off (the default): no check', async () => {
+    const { db, cleanup } = await start(false);
+    try {
+      await new Promise((r) => setTimeout(r, 50));
+      expect(db.repos.masterUpdates.latest()?.smoke).toBeNull();
+    } finally {
+      await app?.close();
+      db.close();
+      cleanup();
+    }
   });
 });
 

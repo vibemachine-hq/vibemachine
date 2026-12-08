@@ -26,6 +26,7 @@ import {
   type Health,
   type InboxItem,
   type Job,
+  type MasterUpdate,
   CONFIRM_HEADER,
   type OpenApiDocument,
   type Node,
@@ -362,6 +363,7 @@ import {
 import { MorningDigest } from './inbox/morning-digest.js';
 import { UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
+import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
@@ -771,18 +773,45 @@ export async function buildApp({
   }
   // What's new after a master update (task VM-1024): the build is recorded at start; an update gets its task list.
   const whatsNew = db ? new WhatsNew({ repos: db.repos, events: bus }) : undefined;
-  if (whatsNew) {
+  if (whatsNew && db) {
+    const { repos } = db;
     app.addHook('onReady', async () => {
       try {
         const { version, commit, built_at } = masterBuildInfo;
         const entry = whatsNew.record({ version, commit, built_at });
         if (entry?.from) {
           app.log.info({ update_id: entry.id, tasks: entry.tasks.length, source: entry.source }, 'master updated');
+          const enabled = resolveConfig({ global: (repos.config.get()?.data ?? {}) as ConfigOverrides }).config
+            .whats_new.smoke_check;
+          // The smoke check (task VM-1132) loads pages from this app: only once `ready()` has finished.
+          if (enabled) setImmediate(() => (updateSmoke = smokeAfterUpdate(entry)));
         }
       } catch (err) {
         app.log.warn({ err }, "what's new");
       }
     });
+    let updateSmoke: Promise<void> | null = null;
+    const smokeAfterUpdate = async (entry: MasterUpdate) => {
+      try {
+        const smoke = await runUpdateSmoke(
+          {
+            repos,
+            events: bus,
+            apiPrefix: API_PREFIX,
+            fetch: async (path) => {
+              const res = await app.inject({ method: 'GET', url: path });
+              const type = res.headers['content-type'];
+              return { status: res.statusCode, contentType: typeof type === 'string' ? type : null, body: res.body };
+            },
+          },
+          entry,
+        );
+        app.log[smoke.ok ? 'info' : 'warn']({ update_id: entry.id, smoke }, smokeSummary(smoke));
+      } catch (err) {
+        app.log.warn({ err }, "what's new smoke check");
+      }
+    };
+    app.addHook('onClose', async () => void (await updateSmoke));
   }
   if (updateDigest) {
     app.addHook('onReady', async () => {

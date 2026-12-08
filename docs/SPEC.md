@@ -4088,8 +4088,13 @@ started (`time`). If the new commit is no platform merge (an install that does n
 whose merge conflicted into its merge task; merge tasks themselves are left out. Order: bugs first, then by priority,
 then features and the rest. Each update gets one resolved inbox item of type `update` (key `whats-new:<id>`,
 grouped by milestone, links to the tasks) and the event `master.updated`. The first recorded start is only the
-baseline. `GET /system/updates` lists them (UI: Settings › Updates). A smoke check of key pages after an update is a
-follow-up task.
+baseline. `GET /system/updates` lists them (UI: Settings › Updates). *Smoke check (task VM-1132, config
+`whats_new.smoke_check`, global only, default off):* once the master is ready on an update it GETs, in process
+(`app.inject`: no socket, TLS or proxy), the pages `/`, `/inbox`, `/projects` and `/settings` (HTML that loads a
+script), the scripts and styles the entry names, `/api/v1/health` (status ok and the UI's build id) and
+`/api/v1/version` (must report the new build); 15 s per request. The result `{ok, checks[{name, path, ok, status, ms,
+error}], web_build, at}` goes on the entry (`smoke`, null = not run), is appended to the update's inbox item and shows
+on the What's new card; a failure also opens an urgent one-shot `health` item `whats-new-smoke:<update id>`.
 
 *Waits (task VM-809):* nothing waits in a shell loop. `vibem run wait <id> [--until ended|running|<status>]`, `vibem
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
