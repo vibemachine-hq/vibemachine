@@ -231,7 +231,7 @@
    "chat-requests",
    "secrets"
   ],
-  "title": "Two overlapping answers to a secret request leave the losing value in the vault: the request records answer one, the vault holds answer two (a generated key pair no longer matches the public key the session got)",
+  "title": "Two overlapping answers to a secret request leave the losing value in the vault: the request records answer one, the vault holds answer two",
   "where": "packages/master/src/runs/chat-requests.ts answer(): store?.() runs at :347 before the request is marked answered at :348; packages/master/src/runs/chat-secrets.ts prepare() (:67-113) checks 'already exists' only at prepare time and vault.put overwrites.",
   "wrong": "Two concurrent submits of a secret widget: the first wins the request (second gets 409) but the vault ends with the second value; both are delivered and secret.put fires twice.",
   "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/chatreq-secret-double-submit.test.ts:\n```\nexpected 'token-two' to be 'token-one'\nexpected [ …(2) ] to have a length of 1 but got 2\n```",
@@ -291,7 +291,7 @@
    "security",
    "usage"
   ],
-  "title": "A project controller token reads every other project's usage, cost, task titles, failed runs and scheduler state: /usage, /usage/breakdown, /usage/efficiency and /scheduler ignore the caller's project when ?project= is left out",
+  "title": "A project controller token reads other projects' usage, cost, task titles and scheduler state: /usage, /usage/breakdown, /usage/efficiency and /scheduler ignore the caller's project",
   "where": "packages/master/src/api/runs.ts:337 getUsage → usage.report(query), :345 getUsageBreakdown → insights.breakdown(query), :346 getUsageEfficiency → insights.efficiency(query); packages/master/src/app.ts:5430-5440 getSchedulerStatus → schedulerStatus(). None looks at the principal; the route guard only refuses ?project=<other>. UsageInsights.breakdown (packages/master/src/usage/insights.ts:93) adds other projects' task titles in context.",
   "wrong": "With a controller:<blog> token and usage recorded on project shop: GET /usage totals include shop's $7, /usage/breakdown?group_by=task returns SHO-1 with its title, /usage/efficiency lists shop's failed run, /scheduler lists shop's state.",
   "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/sec-usage-cross-project.test.ts (5 tests):\n```\n× GET /usage/breakdown?group_by=task … expected '{…' not to contain 'Secret acquisition plan'\n× GET /usage/breakdown (group_by project) shows no other project\n× GET /usage totals … expected 7 to be +0\n× GET /usage/efficiency lists no wasted run of another project\n× GET /scheduler lists no other project\n```",
@@ -352,7 +352,7 @@
   "labels": [
    "pipelines"
   ],
-  "title": "A deploy step that times out loses its rollback point (kubernetes, docker, portainer), and a kubernetes step with two or more stuck workloads always times out because each rollout wait takes the full budget",
+  "title": "A timed-out deploy step loses its rollback point (kubernetes, docker, portainer); a kubernetes step with 2+ stuck workloads always times out (each wait takes the full budget)",
   "where": "packages/master/src/pipelines/targets/kubernetes.ts:136-139 (KUBERNETES_SCRIPT: k rollout status … --timeout=\"$t\" per workload, one after another); the rollback record reaches the master only via the outputs printed at the step end (kubernetes.ts:213, docker.ts:343-350, portainer.ts:173-175); packages/master/src/pipelines/targets/node.ts:210 runOnNode throws on timed_out before any target records anything; portainer's curl has no --max-time.",
   "wrong": "Two stuck workloads in a 60 s step wait 2 × 40 s = 80 s; the node kills the step before $VIBEM_OUTPUT is printed, so previous_state (taken before the apply) is lost and the rollback step gets no VIBEM_K8S_RESTORE. Docker: a compose up hanging to the timeout records no VIBEM_PREVIOUS_IMAGE_*; portainer: a hanging PUT loses previous_stack_b64.",
   "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/adapter-k8s-timeout-loses-rollback-point.test.ts (real script under sh, fake kubectl, time scaled 1:20; the one-workload sanity variant passes):\n```\nAssertionError: expected 80 to be less than or equal to 40\nAssertionError: expected { …(7) } to have property \"VIBEM_K8S_RESTORE\" with value 'deployment.apps/web=2,deployment.apps/…'\n```",
@@ -372,7 +372,7 @@
   "labels": [
    "pipelines"
   ],
-  "title": "Kubernetes rollback can delete a workload that existed before the run: any failed 'kubectl get' (or 'helm status') is recorded as 'created', so the rollback deletes the Deployment / uninstalls the release",
+  "title": "Kubernetes rollback can delete a workload that existed before the run: a failed 'kubectl get' or 'helm status' is recorded as 'created', so the rollback deletes/uninstalls it",
   "where": "packages/master/src/pipelines/targets/kubernetes.ts:126-130 (if k get \"$n\" … else note \"$n=-\") and :101-105 (if helm status … else note \"helm/$rel=-\" → helm uninstall on rollback).",
   "wrong": "kubectl get answers a server timeout for an existing Deployment at revision 4; the apply succeeds, the rollout fails, and the rollback runs 'delete deployment.apps/web'.",
   "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/adapter-k8s-get-error-recorded-as-created.test.ts (real script, fake kubectl):\n```\nexpected '…' not to match /delete deployment\\.apps\\/web/\n+ --namespace shop apply -f web.yaml\n+ --namespace shop rollout status deployment.apps/web --timeout=880s\n+ --namespace shop delete deployment.apps/web --ignore-not-found\n```",
@@ -392,7 +392,7 @@
    "git",
    "integrations"
   ],
-  "title": "The cloud-git polling fallback drops a force-push back to an earlier head and a second deletion/re-creation of a branch within 24 h: no repo.pushed, so push-triggered pipelines never redeploy the restored commit",
+  "title": "Git polling fallback drops a force-push back to an earlier head and a second branch delete/re-create within 24 h, so push-triggered pipelines never redeploy the restored commit",
   "where": "packages/master/src/integrations/git-poll.ts:702-708 IntegrationPoller.reported (called from report() :680) skips a move when any repo.pushed of the last 24 h has the same branch and after, whatever its before.",
   "wrong": "main a→b→c→b and feature created, deleted, re-created, deleted: the poller reports main a→b, feature -→f, main b→c, feature f→- and drops main c→b, feature -→f, feature f→-.",
   "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/mirror-poll-force-push-back-missed.test.ts:\n```\n- Expected / + Received: [ \"main a→b\", \"feature -→f\", \"main b→c\", \"feature f→-\",\n-   \"main c→b\", -   \"feature -→f\", -   \"feature f→-\" ]\n```",
@@ -401,6 +401,261 @@
   "fix_hint": "Match before as well (d.before === was && d.after === is), or only consider events newer than this repo's previous pass.",
   "acc": [
    "The repro test passes; a webhook-reported push is still not reported twice"
+  ]
+ },
+ {
+  "id": "data-history-retention-current",
+  "area": "Data / history retention",
+  "priority": 2,
+  "milestone": "M8",
+  "labels": [
+   "db",
+   "history"
+  ],
+  "title": "History retention purges the current version of tasks untouched for 90 days: the next write cannot be reverted ('your last write created DEM-1') and undo-by-actor skips it",
+  "where": "packages/master/src/jobs/gc.ts:50 → history.purge() (packages/master/src/db/repositories/history.ts:121) deletes every record older than the cutoff, including the newest per entity; symptoms in revertOwn (packages/master/src/history/service.ts:225-226) and undo (:414-415).",
+  "wrong": "After the daily gc, the first write to a task untouched for > 90 days (default history.retention_days.task) leaves one version: revert answers 409 'your last write created DEM-1; there is no earlier version'; undo by actor reports skip 'no earlier version recorded'.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/data-history-retention-purges-current-version.test.ts (2 tests):\n```\nAssertionError: expected '{\"error\":{\"code\":\"conflict\",\"message\"…' not to match /created/\nAssertionError: … - \"action\": \"revert\"  + \"action\": \"skip\"\n```",
+  "impact": "Any old task (and project/milestone/config history with a retention set): an owner or controller cannot undo a bad write, and 'undo everything controller X changed' silently skips it.",
+  "expected": "SPEC §17.18 allows trimming old versions but revert and undo by actor must keep working; VM-886 acceptance: revert-own restores the version before it.",
+  "fix_hint": "In purge keep the newest record per entity (… AND seq NOT IN (SELECT max(seq) … GROUP BY entity_id)).",
+  "acc": [
+   "Both repro tests pass"
+  ]
+ },
+ {
+  "id": "data-config-sync-stale-overwrite",
+  "area": "Data / config as code",
+  "priority": 2,
+  "milestone": "M15",
+  "labels": [
+   "config",
+   "git"
+  ],
+  "title": "Config sync silently overwrites an owner/controller config edit made while it reads the config file from git, instead of raising the conflict item",
+  "where": "packages/master/src/projects/config-sync.ts:353 syncNow reads the project before await this.target() / await readFile() (:357-358) and builds the DB document from that stale object (:360); dbChanged is false, so apply() (:606-615) patches the current config to the file's version.",
+  "wrong": "File changed in git (2) and the owner sets prompt_builder.dev.max_tasks = 7 during the git read: the result is 2 and no conflict item; the next sync sees both sides equal.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/data-config-sync-stale-project-overwrites-owner-edit.test.ts:\n```\nAssertionError: expected 2 to be 7\n```",
+  "impact": "Syncs run on a poll, on run.merged and 3 s after each config.changed; a git read takes 0.1 s to seconds against a real provider — an owner change in that window is lost without a trace.",
+  "expected": "SPEC §17.25 and config-sync.test.ts 'raises an inbox conflict item for simultaneous edits': when both sides changed nothing is applied and a conflict item is raised.",
+  "fix_hint": "Re-read the project after the awaits (inside the transaction) before computing dbDoc/dbChanged, or have apply() check the project version it decided on.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "budget-live-usage-restart",
+  "area": "Usage / budgets",
+  "priority": 2,
+  "milestone": "M22",
+  "labels": [
+   "usage"
+  ],
+  "title": "After a master restart mid-turn the usage series keeps the live estimate as well as the exact cost, inflating /usage, the daily budget and the account window re-sums",
+  "where": "packages/master/src/usage/service.ts:181 takeBackLive uses an in-memory per-model map that after a restart holds only calls reported since; run totals (:184) and account windows (:91) take back the persisted usage.live, but usage_buckets / run_usage keep the pre-restart estimate; a call re-reported after the restart (same id) is counted twice.",
+  "wrong": "Series output 45000 for a run whose totals are output 25000, cost 0.4.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/budget-live-usage-restart-double-count.test.ts:\n```\nAssertionError: expected 45000 to be 25000\n```",
+  "impact": "Every restart or deploy while turns run inflates GET /usage and the Usage page, the daily budget's 24 h spend (can wrongly hold or stop a project) and summedWindow re-sums (inflating account windows).",
+  "expected": "record() doc (VM-938): the totals end up as if only the exact figures had been recorded; series and run totals agree.",
+  "fix_hint": "Persist the per-model split with usage.live, or put the difference between the map's sum and prev.live on run.model (always take back exactly prev.live).",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "data-restore-force-node-dir",
+  "area": "Backups / restore",
+  "priority": 2,
+  "milestone": "M8",
+  "labels": [
+   "backups"
+  ],
+  "title": "vibem-master restore --force moves the in-process node's tools, caches and workspaces (incl. uncommitted run work) into pre-restore-<stamp>/ instead of keeping them",
+  "where": "packages/master/src/backups/snapshot.ts:351 and :359-366: existingState() includes the manifest entry node, so --force renames the whole <data>/node into pre-restore-*; the node branch at :376-378 meant to keep what the backup does not hold finds nothing left.",
+  "wrong": "After a forced restore <data>/node/tools/claude/1.0/bin is gone (moved aside).",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/data-restore-force-moves-node-workspaces.test.ts:\n```\nAssertionError: expected false to be true\n  ❯ expect(existsSync(join(data, 'node/tools/claude/1.0/bin'))).toBe(true)\n```",
+  "impact": "The self-update rollback path and any in-place restore: the node has no provider CLIs/tools (re-downloaded), no caches, no workspaces or worktrees; the owner must find and merge pre-restore-* by hand.",
+  "expected": "SPEC §15 Backups: restore copies everything back and the in-process node keeps its tools and workspaces.",
+  "fix_hint": "For node, move aside only the backed-up children (top-level files, accounts/, config/, skills/, mcp/).",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "data-tool-list-lost-update",
+  "area": "Config writers / tools",
+  "priority": 3,
+  "milestone": "M13",
+  "labels": [
+   "config",
+   "tools"
+  ],
+  "title": "Two overlapping 'vibem tool add' (POST /tools/list) calls keep only the last tool: edit() builds the whole array from a project read taken before an async nixpkgs lookup",
+  "where": "packages/master/src/tools/list.ts edit(): project read at :90 and global tools at :76, then await assertKnown/describe (:133-135), next built from stale config_overrides (:142), whole tools.project / tools.preinstall array written (:167/:169; merge patches replace arrays).",
+  "wrong": "Two concurrent adds: expected [nix:hello, nix:python3Packages.requests], got [nix:hello].",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/data-tool-list-concurrent-add-lost-update.test.ts:\n```\n- Expected [ \"nix:hello\", \"nix:python3Packages.requests\" ]\n+ Received [ \"nix:hello\" ]\n```",
+  "impact": "Parallel runs/controllers adding uncatalogued tools, or an owner edit during the lookup, silently lose a tool from the project's Nix profile.",
+  "expected": "API.md §Optimistic concurrency: a write must not silently overwrite changes it never saw.",
+  "fix_hint": "Re-read the project and global layer after the awaits, inside the patchProject/patchGlobal atomic, and compute next from the fresh lists.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "data-artifact-cap-race",
+  "area": "Artifacts / storage limits",
+  "priority": 3,
+  "milestone": "M12",
+  "labels": [
+   "artifacts"
+  ],
+  "title": "The per-run artifact cap is checked before streaming with no reservation: N parallel uploads each pass and a run stores N × the cap",
+  "where": "packages/master/src/artifacts/service.ts:86-88 remaining = cap - runBytes(run) computed before await store.put(...) (:93).",
+  "wrong": "Cap 1000 B, three parallel 800 B uploads all succeed.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/data-artifact-run-cap-concurrent-uploads.test.ts:\n```\nAssertionError: expected 3 to be less than or equal to 1\n```",
+  "impact": "A run uploading in parallel (vibem artifact add … &) can put several times the 1 GiB per-run cap on the master's disk.",
+  "expected": "SPEC §17.5: artifacts are capped per object and per run.",
+  "fix_hint": "Reserve the declared length in an in-memory per-run counter before streaming, or re-check after put and delete the object if the run went over.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "node-exit-lost-dead-socket",
+  "area": "Node agent / reconnect",
+  "priority": 2,
+  "milestone": "M7",
+  "labels": [
+   "nodes",
+   "runs"
+  ],
+  "title": "A run.exit sent into a silently dead node connection is lost: after the reconnect the run is missing from hello.active_runs and the master ends the finished run 'lost'",
+  "where": "packages/node/src/agent.ts:1562 reportRun sends the exit once with no acknowledgement; packages/master/src/runs/dispatch.ts:786 onNodeSessions ends a running run missing from hello.active_runs.",
+  "wrong": "Exit sent while the socket is dead but not yet detected (≥ 30 s liveness window): it is neither kept in the next hello nor resent.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/node-exit-lost-on-dead-socket.test.ts:\n```\nexpected { inHello: false, exitResent: false } to deeply equal { inHello: true, exitResent: true }\n```",
+  "impact": "A run finishing during a network drop (likely on Wi-Fi nodes) ends lost ('the node restarted; the session is gone'): its push is not merged, its task goes back to ready and the work is redone.",
+  "expected": "VM-630 keeps a queued exit's run in the next hello until the exit is sent; transcripts have an acknowledged replay (task 39) — exits need the same guarantee.",
+  "fix_hint": "Keep a sent run.exit until the master acknowledges it (ack for run reports), or resend recently sent exits after every welcome.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "steer-double-resume",
+  "area": "Steer / input",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "runs",
+   "controller"
+  ],
+  "title": "Two messages to a sleeping session resume it twice: the node refuses the second start, whose cleanup revokes the live session's git credentials and sets the run back to 'idle' while it runs",
+  "where": "packages/master/src/runs/service.ts:1189-1227 input(): checks idle, awaits prepareAttachments, only then sets starting (:1217); node refuses the second run.start (packages/node/src/runs.ts:2137 'already active'); the failed start's cleanup calls endGit(run.id) (packages/master/src/runs/dispatch.ts:425-428); input() resets the run to idle (:1227).",
+  "wrong": "A message with an attachment and a quick follow-up to a sleeping chat: both resume; the second is refused (409 to its sender), git tokens and the read proxy of the running session are revoked, and the run shows idle.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/steer-double-resume-with-attachment.test.ts:\n```\nexpected [ 'B: and also this', …(1) ] to have a length of 1 but got 2\n```",
+  "impact": "The session that runs cannot fetch or push and the master shows it idle; every further message re-resumes, is refused and revokes the credentials again.",
+  "expected": "VM-172: messages that arrive during a resume are held for its turn.",
+  "fix_hint": "Claim the run (idle → starting, compare-and-set) before storing attachments; a refused resume of an already active run must not call endGit or reset the status.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "steer-held-messages-lost",
+  "area": "Steer / input",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "runs",
+   "controller"
+  ],
+  "title": "Messages held during a resume are lost or reordered when the resume fails or finds no conversation: a failed resume leaves them behind the next message, a lost conversation drops them",
+  "where": "packages/master/src/runs/service.ts:1227 (catch in input() resets to idle without handing back queuedInput); :2377 continueLost → end() → endRecord (:2516) drops held messages 'session ended' and the fresh session only gets resumedWith; same for wakeElsewhere.",
+  "wrong": "(a) Resume fails: the held 'B: second' is delivered after the newer 'C: third' (or never if no turn ends; lost on a master restart). (b) Resume finds no conversation (VM-252): the held line is dropped and the fresh session never sees it.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/steer-held-message-after-failed-resume.test.ts and steer-resume-lost-drops-held-messages.test.ts:\n```\nexpected 'C: third' to contain 'B: second'\nexpected { bInFresh: false, dropped: 1 } to deeply equal { bInFresh: true, dropped: +0 }\n```",
+  "impact": "Owner messages to a sleeping chat/controller vanish or arrive out of order in exactly the cases where the session is fragile.",
+  "expected": "VM-172: held messages go in together, in order, by resuming the idle session; VM-252 acceptance: a fresh one gets the same message, nothing is lost.",
+  "fix_hint": "On a failed resume prepend the held messages to the next resume (as resumeQueued does); in continueLost/wakeElsewhere take the held messages before end() and append them to the fresh session's message.",
+  "acc": [
+   "Both repro tests pass"
+  ]
+ },
+ {
+  "id": "followup-deployed-running",
+  "area": "Follow-ups",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "controller",
+   "pipelines"
+  ],
+  "title": "A 'deployed' chat follow-up never fires for the deploy already running when it is registered: succeededSince compares the pipeline run's start, not its end, with the registration time",
+  "where": "packages/master/src/db/repositories/pipeline-runs.ts:60 succeededSince, called from packages/master/src/runs/chat-follow-ups.ts:167 outcome().",
+  "wrong": "Register 'tell me when the running deploy is done' while it runs; it succeeds afterwards; the follow-up stays pending until it expires.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/steer-followup-deployed-running-pipeline.test.ts:\n```\n- \"state\": \"answered\"  + \"state\": \"pending\"\n```",
+  "impact": "The typical use of the deployed follow-up waits 7 days and tells the session 'expired'.",
+  "expected": "SPEC §10 Follow-ups: fires when a run of that pipeline succeeded after it was registered.",
+  "fix_hint": "For chat follow-ups compare ended_at > since; keep the start-time query for task follow-ups (VM-887, 'started after the task was done').",
+  "acc": [
+   "The repro test passes; VM-887 task follow-ups unchanged"
+  ]
+ },
+ {
+  "id": "node-reap-new-session",
+  "area": "Node / start-up cleanup",
+  "priority": 2,
+  "milestone": "M7",
+  "labels": [
+   "nodes"
+  ],
+  "title": "Node start-up cleanup deletes the session directory of a run dispatched while the cleanup is still running (it uses the active-run list taken at its start)",
+  "where": "packages/node/src/runs.ts:717 reapOrphans snapshots the active runs once, then removes old containers, lists, reads states and passes the old list to workspace.reapSessions; packages/node/src/main.ts:475 starts it in the background and agent.start() follows (:499).",
+  "wrong": "A run started while the reaping runs loses its session dir.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/node-reap-removes-new-session-dir.test.ts:\n```\nexpected [] to include '01M8A0000000000000000000R1'\n```",
+  "impact": "After a node restart (e.g. self-update) with queued work, the first dispatched run — still cloning, no container yet — or a resumed sleeping session has its directory deleted under it.",
+  "expected": "Tasks 274/269: only directories of runs that died with the previous process are removed.",
+  "fix_hint": "Rebuild the keep set from the live this.active (plus runs in setup) right before reapSessions, or hold dispatch until reaping has finished.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "node-setup-hold-controller-wake",
+  "area": "Run holds",
+  "priority": 3,
+  "milestone": "M12",
+  "labels": [
+   "runs",
+   "scheduler"
+  ],
+  "title": "A controller or chat waking from sleep lifts the setup-failure hold of the work loop without any fix; two more dev runs fail in setup and another blocked item opens, over and over",
+  "where": "packages/master/src/runs/setup-hold.ts:91 heldBy accepts any run of the project with started_at after the hold; packages/master/src/runs/dispatch.ts:511 onStatus sets started_at again on every resume.",
+  "wrong": "A controller session resuming after the hold ends it (heldBy returns null).",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/node-setup-hold-lifted-by-controller-wake.test.ts:\n```\nexpected null not to be null\n```",
+  "impact": "Every controller reply ends the hold; the failing setup loop restarts and spends node time and inbox noise.",
+  "expected": "SPEC §6 Setup failure hold (VM-49): defined on dev/test/merge runs, ends when a run gets past setup (a manual run after the fix).",
+  "fix_hint": "Count only work modes (dev/test/merge) in heldBy.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "node-monitor-cmdline-marker",
+  "area": "Node run monitor",
+  "priority": 3,
+  "milestone": "M7",
+  "labels": [
+   "nodes"
+  ],
+  "title": "Run monitor: a process command line containing a line that starts with '--' (SQL comment in psql -c, multi-line bash -c) hides every later process and the listening-port owners",
+  "where": "packages/node/src/run-monitor.ts:70 parseProcSnapshot treats any line starting with -- as a section marker; PROC_SCRIPT keeps newlines inside command-line arguments.",
+  "wrong": "Processes after the one with the embedded '--' line are missing: [1, 40] instead of [1, 40, 41].",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/node-monitor-cmdline-section-marker.test.ts:\n```\nexpected [ 1, 40 ] to deeply equal [ 1, 40, 41 ]\n```",
+  "impact": "The monitor goes blank for common commands; an agent could hide or fake processes in it.",
+  "expected": "Task 183: the monitor shows the full process tree.",
+  "fix_hint": "Turn newlines into spaces in the script (tr \"\\000\\n\" \"  \") or use markers that cannot occur in a command line.",
+  "acc": [
+   "The repro test passes"
   ]
  }
 ]
