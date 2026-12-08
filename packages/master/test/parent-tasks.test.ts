@@ -179,6 +179,53 @@ describe('parent tasks with open subtasks (task VM-108)', () => {
     expect(await next(runToken('dev'))).toBe(after.key);
   });
 
+  it('detaching the last open subtask completes the parent; all cancelled still leaves it alone (VM-1312)', async () => {
+    const parent = await add({ title: 'Parent' });
+    await add({ title: 'A', parent_id: parent.key });
+    await add({ title: 'B', parent_id: parent.key });
+    const leaving = await add({ title: 'C', parent_id: parent.key, status: 'backlog' });
+    expect((await act('SM-3', 'cancel')).status).toBe(200);
+    await finish('SM-2');
+    expect(status(parent.key)).toBe('ready');
+    expect((await call('PATCH', `/tasks/${leaving.key}`, { parent_id: null })).status).toBe(200);
+    expect(status(parent.key)).toBe('done');
+    const last = (mdb.repos.events.list({ type: 'task.updated', order: 'asc' }) as ActivityEvent[])
+      .filter((e) => e.task_id === parent.id)
+      .at(-1)!;
+    expect((last.data as { note: string }).note).toContain(
+      `All subtasks are done (the last open one, ${leaving.key}, was detached)`,
+    );
+    // Only cancelled ones left: the parent is left alone, as before.
+    const lone = await add({ title: 'Lone parent' });
+    const cancelled = await add({ title: 'Cancelled', parent_id: lone.key });
+    const other = await add({ title: 'Open', parent_id: lone.key });
+    expect((await act(cancelled.key, 'cancel')).status).toBe(200);
+    expect((await call('PATCH', `/tasks/${other.key}`, { parent_id: null })).status).toBe(200);
+    expect(status(lone.key)).toBe('ready');
+  });
+
+  it('moving the last open subtask under another parent completes the old one and reopens the new one (VM-1312)', async () => {
+    const old = await add({ title: 'Old parent', acceptance: ['the parts fit together'] });
+    const done = await add({ title: 'Done part', parent_id: old.key });
+    const moving = await add({ title: 'Moving part', parent_id: old.key });
+    await finish(done.key);
+    expect(status(old.key)).toBe('ready');
+    // The new parent is in review: an open subtask moved under it takes it out of review (VM-247).
+    const target = await add({ title: 'New parent' });
+    await act(target.key, 'start');
+    await act(target.key, 'review');
+    expect(status(target.key)).toBe('review');
+    expect((await call('PATCH', `/tasks/${moving.key}`, { parent_id: target.key })).status).toBe(200);
+    // Acceptance of its own: review, for a test run to verify.
+    expect(status(old.key)).toBe('review');
+    expect(status(target.key)).toBe('ready');
+    const note = (mdb.repos.events.list({ type: 'task.updated', order: 'asc' }) as ActivityEvent[])
+      .filter((e) => e.task_id === old.id)
+      .map((e) => (e.data as { note?: string }).note)
+      .find((n) => n?.startsWith('All subtasks'));
+    expect(note).toBe(`All subtasks are settled (the last open one, ${moving.key}, moved under ${target.key}).`);
+  });
+
   it('a parent with acceptance of its own goes to review; grandparents follow', async () => {
     const top = await add({ title: 'Top' });
     const mid = await add({ title: 'Mid', parent_id: top.key, acceptance: ['the parts fit together'] });
