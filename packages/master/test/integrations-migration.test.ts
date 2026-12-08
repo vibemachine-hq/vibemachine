@@ -561,12 +561,14 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
       harness: 'claude',
       data_collection: 'allow',
     });
-    // The dialog's text fields: preset, data collection and harness (the order is a list: `--setting provider_order=[…]`).
+    // The dialog's fields: preset, data collection and harness (the order is a list: `--setting provider_order=[…]`).
     const providers = (await api('GET', '/integration-providers')).json() as {
-      items: { provider: string; settings_fields: { key: string }[] }[];
+      items: { provider: string; settings_fields: { key: string; options?: string[] }[] }[];
     };
     const or = providers.items.find((p) => p.provider === 'openrouter');
     expect(or?.settings_fields.map((f) => f.key)).toEqual(['preset', 'data_collection', 'harness']);
+    // Data collection and harness are selects of their enum values (VM-1340).
+    expect(or?.settings_fields.map((f) => f.options)).toEqual([undefined, ['allow', 'deny'], ['opencode', 'claude']]);
     // No settings at all: data collection denied.
     expect(openrouterRouting(undefined)).toEqual({ data_collection: 'deny' });
   });

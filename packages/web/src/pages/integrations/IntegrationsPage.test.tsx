@@ -50,6 +50,7 @@ import {
   fieldsForMethod,
   secretKindChanges,
   settingFieldsOf,
+  settingErrorsOf,
   settingProblem,
   settingValues,
   suggestName,
@@ -680,6 +681,51 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
     ).toEqual({ project: 'apps', events: 'poll', poll_seconds: 60 });
     expect(sameSettings({ a: 1, b: 'x' }, { b: 'x', a: 1 })).toBe(true);
     expect(sameSettings({ a: 1 }, { a: 2 })).toBe(false);
+  });
+});
+
+describe('enum settings and refused saves in the dialog (VM-1340)', () => {
+  const harness = {
+    key: 'harness',
+    label: 'Harness',
+    help: null,
+    placeholder: null,
+    required: false,
+    options: ['opencode', 'claude'],
+  };
+
+  it("keeps the master's options and checks a value against them", () => {
+    const fields = settingFieldsOf({ provider: 'openrouter', settings_fields: [harness] });
+    expect(fields[0]!.options).toEqual(['opencode', 'claude']);
+    expect(settingProblem(harness, '')).toBeNull();
+    expect(settingProblem(harness, 'claude')).toBeNull();
+    expect(settingProblem(harness, 'bogus')).toBe('Harness is one of opencode, claude.');
+  });
+
+  it("puts the API's settings problems under their fields, the rest in one message", () => {
+    const refused = Object.assign(new Error('x'), {
+      details: {
+        problems: [
+          'settings.harness: Invalid option: expected one of "opencode"|"claude"',
+          'settings.data_collection: harness claude cannot enforce data_collection deny per request: set allow',
+          'settings.provider_order.0: expected an OpenRouter provider slug',
+        ],
+      },
+    });
+    expect(settingErrorsOf(refused, ['harness', 'data_collection', 'preset'])).toEqual({
+      fields: {
+        harness: 'Invalid option: expected one of "opencode"|"claude".',
+        data_collection: 'harness claude cannot enforce data_collection deny per request: set allow.',
+      },
+      rest: 'settings.provider_order.0: expected an OpenRouter provider slug',
+    });
+    // From the message when there are no details; a secret-looking value has no colon after its key.
+    expect(settingErrorsOf(new Error('settings.token looks like a secret: store it in the vault'), ['token'])).toEqual({
+      fields: { token: 'looks like a secret: store it in the vault.' },
+      rest: null,
+    });
+    // Nothing for the dialog's fields: the whole message stays.
+    expect(settingErrorsOf(new Error('name taken'), ['harness'])).toEqual({ fields: {}, rest: 'name taken' });
   });
 });
 

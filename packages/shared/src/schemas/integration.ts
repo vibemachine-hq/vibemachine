@@ -66,6 +66,8 @@ export interface IntegrationSettingFieldDef {
   help?: string;
   placeholder?: string;
   required?: boolean;
+  /** The allowed values (VM-1340): the dialog offers a select instead of a text field. */
+  options?: readonly string[];
 }
 
 const OWNER_HELP = "Organization or user that holds the projects' repositories; empty = the token's own user.";
@@ -693,6 +695,8 @@ export const IntegrationProviderInfo = named(
           help: z.string().nullable(),
           placeholder: z.string().nullable(),
           required: z.boolean(),
+          /** The allowed values (VM-1340, an enum in the adapter schema): a select in the dialog; absent = free text. */
+          options: z.array(z.string()).optional(),
         }),
       )
       .optional(),

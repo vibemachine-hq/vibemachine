@@ -199,6 +199,7 @@ export function settingFieldsOf(i: Pick<IntegrationProviderInfo, 'provider' | 's
     help: f.help ?? null,
     placeholder: f.placeholder ?? null,
     required: f.required ?? false,
+    ...(f.options ? { options: [...f.options] } : {}),
   }));
 }
 
@@ -300,7 +301,38 @@ export function settingValues(
 export function settingProblem(field: SettingField, value: string): string | null {
   if (field.required && !value.trim()) return `${field.label} is required.`;
   if (value.length > 255) return `${field.label} is at most 255 characters.`;
+  if (field.options && value.trim() && !field.options.includes(value.trim())) {
+    return `${field.label} is one of ${field.options.join(', ')}.`;
+  }
   return null;
+}
+
+/**
+ * A refused save's settings problems by field (VM-1340): the API answers `settings.<key>: <why>` (in
+ * `details.problems`, else `;`-joined in the message); those of a field the dialog shows go under that field, the rest
+ * stay one message. `rest` is null when every problem has its field.
+ */
+export function settingErrorsOf(
+  err: unknown,
+  keys: readonly string[],
+): { fields: Record<string, string>; rest: string | null } {
+  const details = (err as { details?: { problems?: unknown } } | null)?.details;
+  const message = err instanceof Error ? err.message : String(err);
+  const problems =
+    Array.isArray(details?.problems) && details.problems.every((p) => typeof p === 'string')
+      ? (details.problems as string[])
+      : message.split('; ');
+  const fields: Record<string, string> = {};
+  const rest: string[] = [];
+  for (const p of problems) {
+    const m = /^settings\.([A-Za-z0-9_-]+)(?:[.[][^:]*)?:?\s+(.+)$/.exec(p);
+    if (m && keys.includes(m[1]!) && !fields[m[1]!]) {
+      const why = m[2]!.trim();
+      fields[m[1]!] = /[.!?)]$/.test(why) ? why : `${why}.`;
+    } else rest.push(p);
+  }
+  if (!Object.keys(fields).length) return { fields, rest: message };
+  return { fields, rest: rest.length ? rest.join('; ') : null };
 }
 
 /** Two settings objects hold the same keys and values (key order aside). */
