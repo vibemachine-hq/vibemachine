@@ -46,6 +46,7 @@ import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
 import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
+import { useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 
 export { runKey, StopButton } from './RunStop.js';
@@ -95,6 +96,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       ? (raw as RunTab)
       : fallback;
   const names = useRunNames();
+  // Wide screens (the side column shows, lg) put the read-only banner beside the transcript, not above it (VM-1235):
+  // the transcript column keeps its height at 1280×800.
+  const wide = useMediaQuery(SIDE_QUERY);
   const artifacts = useRunArtifacts(runId);
   const retry = useOomRetry(q.data);
   const laneId = q.data?.lane_id ?? null;
@@ -124,6 +128,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const live = LIVE_STATUSES.has(run.status);
   // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
   const down = names.nodeDown(run);
+  const banner = live && !run.takeover ? <ReadOnlyBanner run={run} down={down} /> : null;
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const session = sessionLink(run, project);
@@ -242,7 +247,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
           {/* The column the live transcript box fits into (VM-937): the box ends above the composer. */}
           <div data-fit-column className="flex min-w-0 flex-col gap-2">
-            {live && !run.takeover ? <ReadOnlyBanner run={run} down={down} /> : null}
+            {wide ? null : banner}
             <PromptRow run={run} />
             <RunTranscript
               key={run.id}
@@ -261,7 +266,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             />
             {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} down={down} /> : null}
           </div>
-          <RunSide run={run} project={project} />
+          <RunSide run={run} project={project} top={wide ? banner : null} />
         </div>
       ) : tab === 'log' ? (
         <RunLogView run={run} />
@@ -551,10 +556,14 @@ export function noTaskText(mode: Run['mode']): string {
 }
 
 /** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
-function RunSide({ run, project }: { run: Run; project: Project }) {
+/** When the run page's side column shows (Tailwind `lg`). */
+const SIDE_QUERY = '(min-width: 1024px)';
+
+function RunSide({ run, project, top }: { run: Run; project: Project; top: ReactNode }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   return (
     <aside className="flex min-w-0 flex-col gap-3 max-lg:hidden" aria-label="Run context">
+      {top}
       <Card>
         <CardHeader title={run.task_ids.length > 1 ? 'Tasks' : 'Task'} />
         {run.task_ids.length === 0 ? (

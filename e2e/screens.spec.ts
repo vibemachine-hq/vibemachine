@@ -815,7 +815,7 @@ test('account plan: shown in place of "subscription", set in the Edit dialog (VM
   await expect(page.getByText('claude · subscription').locator('visible=true').first()).toBeVisible();
 });
 
-test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
+test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer, fits at 1280×800 (VM-937, VM-1235)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -866,10 +866,20 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     run.image_digest = `sha256:${'4250c6c459f1'.repeat(5)}`;
     await r.fulfill({ response: res, json: run });
   });
-  const widths = info.project.name === 'phone' ? [390] : [1280, 1440, 2000];
+  // 1280×800 is the desktop reference size (VM-1235): the compact project header and the read-only banner in the
+  // side column leave the transcript room there too.
+  const sizes: [number, number][] =
+    info.project.name === 'phone'
+      ? [[390, 844]]
+      : [
+          [1280, 800],
+          [1280, 900],
+          [1440, 900],
+          [2000, 900],
+        ];
   mkdirSync(join(SHOTS, info.project.name), { recursive: true });
-  for (const width of widths) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
     await page.goto(`${base()}/projects/shop/runs/${live.id}`);
     await settle(page);
     const main = page.locator('#main');
@@ -906,11 +916,18 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     ]);
     expect(b!.y + b!.height, `box above the composer at ${width}`).toBeLessThanOrEqual(c!.y + 0.5);
     expect(c!.y + c!.height, `composer in view at ${width}`).toBeLessThanOrEqual(m.bottom + 0.5);
-    if (width >= 1024) expect(m.scroll, `the run page fits at ${width}`).toBeLessThan(2);
+    if (width >= 1024) {
+      expect(m.scroll, `the run page fits at ${width}×${height}`).toBeLessThan(2);
+      expect(b!.height, `the box keeps more than its minimum at ${width}×${height}`).toBeGreaterThan(170);
+      // The read-only banner sits in the side column, not above the transcript.
+      await expect(
+        page.getByRole('complementary', { name: 'Run context' }).getByTestId('read-only-banner'),
+      ).toBeVisible();
+    }
     // The newest message sits inside the box, above the composer.
     const newest = await page.getByText('Step 90: must run vitest').boundingBox();
     expect(newest!.y + newest!.height).toBeLessThanOrEqual(b!.y + b!.height + 0.5);
-    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}.png`) });
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}x${height}.png`) });
     // Scrolled into the middle: rows that pass the box's top fade out under a solid edge below the filter chips.
     await box.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
     const fade = await box.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
@@ -920,7 +937,26 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     // The page scrolled to its end (phones): the composer is still the last thing in view.
     await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(composer).toBeInViewport();
-    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}-scrolled.png`) });
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}x${height}-scrolled.png`) });
+  }
+  if (info.project.name !== 'phone') {
+    // A two-line project name (Kvartyrna) at 1280×800 (VM-1235): its name stays on one line and the page fits.
+    const kv = await api<Item>(page, '/projects/kvartyrna-bukhhalteriia');
+    const kvRun = (
+      await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${kv.id}&limit=50`)
+    ).items.find((r) => r.status === 'running' && r.mode === 'test')!;
+    expect(kvRun).toBeTruthy();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${kvRun.id}`);
+    await settle(page);
+    const name = page.getByTestId('project-head').getByRole('heading', { level: 1 });
+    const lines = await name.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
+    );
+    expect(lines, 'the project name is one line on the run page').toBe(1);
+    const scroll = await page.locator('#main').evaluate((el) => el.scrollHeight - el.clientHeight);
+    expect(scroll, 'the Kvartyrna run page fits at 1280×800').toBeLessThan(2);
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'vm1235-run-layout-kvartyrna-1280x800.png') });
   }
   expect(w.problems, 'run page layout: errors').toEqual([]);
 });

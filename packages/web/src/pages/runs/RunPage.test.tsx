@@ -297,3 +297,17 @@ describe('empty transcript of a failed or lost run (VM-1234)', () => {
     expect(html(true)).toContain(' See the <a');
   });
 });
+
+describe('the run page fits 1280×800 (VM-1235)', () => {
+  it('the project header is compact on a run page: one-line name, no plain scheduler line', () => {
+    const runPage = render(`/projects/shop/runs/${R}`);
+    const head = runPage.slice(
+      runPage.indexOf('data-testid="project-head"'),
+      runPage.indexOf('aria-label="Project sections"'),
+    );
+    expect(head).toMatch(/<h1 title="Shop" class="min-w-0 truncate font-\[650\]">/);
+    expect(runPage).not.toContain('data-testid="project-scheduler-line"');
+    const runs = render('/projects/shop/runs');
+    expect(runs).toMatch(/<h1 title="Shop" class="inline font-\[650\] whitespace-normal break-words">/);
+  });
+});
