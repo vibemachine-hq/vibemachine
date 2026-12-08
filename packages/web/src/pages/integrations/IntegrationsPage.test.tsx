@@ -19,7 +19,8 @@ import {
   cardsFor,
   needsIntegrationCard,
   credentialText,
-  dialogSaysNotRouted,
+  dialogSaysRouteIt,
+  notifyEventsOf,
   externalRefAllowed,
   generatedFrom,
   eventsText,
@@ -146,12 +147,19 @@ const projects = [
   { id: '01JPRJ00000000000000000002', slug: 'docs', name: 'Docs' },
 ];
 
-function render(path: string, data: Integration[] | null = list, scope: string | null = 'owner') {
+function render(
+  path: string,
+  data: Integration[] | null = list,
+  scope: string | null = 'owner',
+  notifications?: { channels: string[]; routes: Record<string, string[]> },
+) {
   const c = new QueryClient();
   c.setQueryData(ME_KEY, { scope });
   if (data) c.setQueryData(INTEGRATIONS_KEY, data);
   c.setQueryData(PROJECTS_KEY, projects);
-  c.setQueryData(['config', 'effective'], { effective: { integrations: { roles: { repo_host: 'gitea-lab' } } } });
+  c.setQueryData(['config', 'effective'], {
+    effective: { integrations: { roles: { repo_host: 'gitea-lab' } }, ...(notifications ? { notifications } : {}) },
+  });
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -210,25 +218,31 @@ describe('integrations page (VM-1037)', () => {
     expect(notif).not.toContain('aria-label="Test ntfy"');
   });
 
-  it('an added notify integration says it is not used yet and how to use it (VM-1249)', () => {
+  it('an added notify integration says how to route it, and once routed what reaches it (VM-1353)', () => {
     const notif = render('/integrations/notifications');
     const card = notif.slice(notif.indexOf('team-discord'));
-    expect(card).toContain('not used yet');
-    expect(card).toContain('Not used for notifications until routed by its name');
-    expect(card).toContain('notifications.channels');
+    expect(card).toContain('not routed');
+    expect(card).toContain('Gets notifications once routed by its name');
     expect(card).toContain('href="/settings/notifications"');
-    expect(notif.match(/data-testid="notify-not-routed"/g)).toHaveLength(1);
+    expect(notif.match(/data-testid="notify-route-hint"/g)).toHaveLength(1);
+    expect(notif).not.toContain('not used yet');
+    // Routed: the card counts its events and drops the hint.
+    const routes = { inbox_blocking: ['webpush', 'team-discord'], run_failed: ['team-discord'], digest: ['webpush'] };
+    const on = render('/integrations/notifications', list, 'owner', { channels: ['webpush', 'team-discord'], routes });
+    expect(on.slice(on.indexOf('team-discord'))).toContain('notifications: 2 events');
+    expect(on).not.toContain('notify-route-hint');
+    expect(notifyEventsOf('team-discord', { channels: ['webpush'], routes })).toEqual([]);
     // Rows of other kinds keep the bare dash.
     const deploy = render('/integrations/deploy');
-    expect(deploy).not.toContain('not used yet');
-    expect(deploy).not.toContain('notify-not-routed');
-    // The Add dialog of the Notifications tab says it too; editing a routed (mirrored) row does not.
-    const routed = list.find((i) => i.name === 'ntfy')!;
+    expect(deploy).not.toContain('not routed');
+    expect(deploy).not.toContain('notify-route-hint');
+    // The Add dialog of the Notifications tab says how to route it; editing a mirrored row does not.
+    const mirrored = list.find((i) => i.name === 'ntfy')!;
     const added = list.find((i) => i.name === 'team-discord')!;
-    expect(dialogSaysNotRouted('notify', null)).toBe(true);
-    expect(dialogSaysNotRouted('notify', added)).toBe(true);
-    expect(dialogSaysNotRouted('notify', routed)).toBe(false);
-    expect(dialogSaysNotRouted('git', null)).toBe(false);
+    expect(dialogSaysRouteIt('notify', null)).toBe(true);
+    expect(dialogSaysRouteIt('notify', added)).toBe(true);
+    expect(dialogSaysRouteIt('notify', mirrored)).toBe(false);
+    expect(dialogSaysRouteIt('git', null)).toBe(false);
   });
 
   it('empty tabs and loading say so', () => {
