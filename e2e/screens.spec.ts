@@ -2869,6 +2869,141 @@ test('tables and charts (VM-1003): a sortable table and dataset charts inline wi
   }
 });
 
+test('chat widgets round 3 (VM-1261): text columns keep their words, one date format per axis, the toggle at the right, cron in words', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const shop = await api<Item>(page, '/projects/shop');
+  const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)).items;
+  const chat = runs.find((r) => r.mode === 'chat' && r.status === 'idle')!;
+  const base0 = {
+    project_id: shop.id,
+    run_id: chat.id,
+    delivered_to: null,
+    created_by: `run:${chat.id}`,
+    resolved_at: new Date().toISOString(),
+    expires_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+  };
+  const shown = (id: string, i: number, kind: 'table' | 'chart', spec: Record<string, unknown>) => ({
+    ...base0,
+    id: `01M97Z00000000000000000${id}`,
+    kind,
+    spec,
+    state: 'answered',
+    answer: { shown: true },
+    summary: 'shown: rows',
+    resolved_by: 'system',
+    created_at: new Date(Date.now() + 2 * 3600_000 + i * 1000).toISOString(),
+  });
+  const next = new Date(Date.now() + 5 * 86400_000).toISOString();
+  // A line over the last 26 hours: its axis crosses midnight.
+  const hours = Array.from({ length: 27 }, (_, i) => new Date(Date.now() - (26 - i) * 3600_000).toISOString());
+  const long = 'research-checkout-service-production-eu-west-1-blue-green-deployment';
+  const requests = [
+    shown('TB1', 0, 'table', {
+      title: 'Runs per mode, last 7 days',
+      rows: [
+        { mode: 'dev', runs: 41, cost: 12.4, tokens: 1_830_000, time: 5_400_000 },
+        { mode: 'merge', runs: 9, cost: 0.6, tokens: 41_000, time: 600_000 },
+        { mode: long, runs: 2, cost: 1.9, tokens: 230_000, time: 900_000 },
+      ],
+      columns: [
+        { key: 'mode', label: 'Mode' },
+        { key: 'runs', format: 'number' },
+        { key: 'cost', format: 'usd' },
+        { key: 'tokens', format: 'tokens' },
+        { key: 'time', label: 'Time', format: 'duration_ms' },
+      ],
+    }),
+    shown('CH1', 1, 'chart', {
+      title: 'Cost per day',
+      rows: [1, 2, 3, 4, 5, 6, 7].map((d) => ({ day: `2026-12-0${d}`, dev: 1 + d * 0.7, test: 0.5 + (d % 3) })),
+      columns: [
+        { key: 'day', label: 'Day' },
+        { key: 'dev', format: 'usd' },
+        { key: 'test', format: 'usd' },
+      ],
+      type: 'stacked',
+      x: 'day',
+      series: ['dev', 'test'],
+    }),
+    shown('CH2', 2, 'chart', {
+      title: 'CPU over the last day',
+      rows: hours.map((at, i) => ({ at, cpu: 10 + (i % 7) * 5 })),
+      columns: [
+        { key: 'at', label: 'Time', format: 'time' },
+        { key: 'cpu', label: 'CPU', format: 'percent' },
+      ],
+      type: 'line',
+      x: 'at',
+      series: ['cpu'],
+    }),
+    {
+      ...base0,
+      id: '01M97Z00000000000000000FU1',
+      kind: 'follow_up',
+      spec: {
+        when: { on: 'cron', cron: '0 9 * * 1', tz: 'Europe/Kyiv', at: next },
+        title: 'Weekly summary',
+        instruction: 'Summarise what moved.',
+      },
+      state: 'pending',
+      answer: null,
+      summary: null,
+      resolved_by: null,
+      resolved_at: null,
+      created_at: new Date(Date.now() + 2 * 3600_000 + 3000).toISOString(),
+    },
+  ];
+  await page.route(`**/api/v1/runs/${chat.id}/chat-requests*`, (r) => r.fulfill({ json: { items: requests } }));
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // Table: a short text value stays on one line on a phone too ('merg / e' before); the long one wraps.
+    const table = page.locator('[data-testid="chat-request"][data-kind="table"]');
+    await table.scrollIntoViewIfNeeded();
+    const cell = (text: string) => table.locator('td', { hasText: text }).first();
+    const merge = (await cell('merge').boundingBox())!;
+    const dev = (await cell('dev').boundingBox())!;
+    expect(merge.height, '"merge" on one line').toBeLessThanOrEqual(dev.height + 0.5);
+    expect(merge.width, 'the text column keeps at least 12ch').toBeGreaterThan(80);
+    await check(page, w, info, `vm1261-table-${theme}`, { keepLayout: true });
+    // Charts: dates as everywhere ('1 Dec', not '2026-12-01'); an axis over two days dates every label.
+    const charts = page.locator('[data-testid="chat-request"][data-kind="chart"]');
+    const days = charts.nth(0);
+    await days.scrollIntoViewIfNeeded();
+    await expect(days).toContainText('1 Dec');
+    await expect(days).not.toContainText('2026-12-0');
+    const line = charts.nth(1);
+    await line.scrollIntoViewIfNeeded();
+    const ticks = await line.locator('[data-testid="data-chart"] + div > span').allInnerTexts();
+    expect(ticks).toHaveLength(3);
+    for (const t of ticks)
+      expect(t, `axis label ${t} carries its date`).toMatch(/^\d{1,2} [A-Z][a-z]{2}( \d{2}:\d{2})?$/);
+    // The Chart/Table toggle sits at the right edge of the chart in both cards.
+    for (const c of [days, line]) {
+      const [t, chart] = [
+        await c.getByTestId('data-view-toggle').boundingBox(),
+        await c.getByTestId('data-chart').boundingBox(),
+      ];
+      expect(Math.abs(t!.x + t!.width - (chart!.x + chart!.width)), 'toggle at the right').toBeLessThan(2);
+    }
+    await check(page, w, info, `vm1261-charts-${theme}`, { keepLayout: true });
+    // Follow-up: the cron in words with its next time in the page's format; no raw expression, no UTC.
+    const fu = page.locator('[data-testid="chat-request"][data-kind="follow_up"]');
+    await fu.scrollIntoViewIfNeeded();
+    await expect(fu.getByTestId('follow-up-when')).toHaveText(
+      /^every Monday at 09:00 \(Europe\/Kyiv\), next \d{1,2} [A-Z][a-z]{2} \d{4}, \d{2}:\d{2}$/,
+    );
+    await expect(fu).not.toContainText('UTC');
+    await expect(fu).not.toContainText('0 9 * * 1');
+    await check(page, w, info, `vm1261-follow-up-${theme}`, { keepLayout: true });
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('controller before and after the first message: model chip, readable status line, HH:mm:ss turn time (VM-708)', async ({
   page,
 }, info) => {

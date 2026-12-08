@@ -2,7 +2,6 @@
 // time, with an instruction for then. Waiting: the condition, the instruction and Cancel. Fired: what happened and,
 // once the session reported it, its result. Cancelled or expired: one line.
 import {
-  followUpTitle,
   followUpWhenText,
   type ChatRequest,
   type ChatRequestFollowUpAnswer,
@@ -14,6 +13,7 @@ import { errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import { fullTime, messageFullTime, messageTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
+import { describeCron } from '../ui/SettingField.js';
 import { ChatRequestDone, RequestShell, useRequestActions } from './chatRequestParts.js';
 import { Markdown } from './markdown.js';
 
@@ -25,7 +25,7 @@ const RESULT: Record<PlanResultStatus, { label: string; tone: Tone }> = {
 
 export function FollowUpRequestCard({ request }: { request: ChatRequest }) {
   const spec = request.spec as ChatRequestFollowUpSpec;
-  const title = followUpTitle(spec);
+  const title = spec.title ?? `Follow-up: ${followUpWhenLabel(spec.when)}`;
   if (request.state === 'cancelled' || request.state === 'expired') {
     return <ChatRequestDone request={request} title={title} />;
   }
@@ -44,11 +44,25 @@ export function FollowUpRequestCard({ request }: { request: ChatRequest }) {
   );
 }
 
+/**
+ * The condition as the owner reads it (VM-1261): times in the page's one format (`9 Dec 2026, 13:47`, the viewer's
+ * zone) and a cron as words (`every Monday at 09:00 (Europe/Kyiv)`, like Automations › Schedules) with its next time.
+ * The agent keeps `followUpWhenText` (UTC, the raw expression).
+ */
+export function followUpWhenLabel(when: ChatRequestFollowUpSpec['when']): string {
+  if (when.on === 'time') return `at ${fullTime(when.at)}`;
+  if (when.on === 'cron') {
+    const words = describeCron(when.cron) ?? `cron ${when.cron}`;
+    return `${words}${when.tz ? ` (${when.tz})` : ''}${when.at ? `, next ${fullTime(when.at)}` : ''}`;
+  }
+  return followUpWhenText(when);
+}
+
 function Condition({ spec }: { spec: ChatRequestFollowUpSpec }) {
   return (
     <p className="mt-0.5 min-w-0 text-[12px] text-tx2 [overflow-wrap:anywhere]">
       <span className="text-tx3">When: </span>
-      <span data-testid="follow-up-when">{followUpWhenText(spec.when)}</span>
+      <span data-testid="follow-up-when">{followUpWhenLabel(spec.when)}</span>
     </p>
   );
 }
@@ -171,7 +185,7 @@ function StripRow({ request }: { request: ChatRequest }) {
   return (
     <li className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[12px]">
       <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        <span className="font-semibold text-tx">{followUpWhenText(spec.when)}</span>
+        <span className="font-semibold text-tx">{followUpWhenLabel(spec.when)}</span>
         <span className="text-tx3">{` — ${oneLine(spec.title ?? spec.instruction)}`}</span>
       </span>
       <Button disabled={busy} onClick={() => dismiss.mutate()} title="Cancel the follow-up">
