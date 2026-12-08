@@ -4252,3 +4252,31 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   their cached key once the vault no longer has it, so the running master generates new ones on next use. POST and
   PATCH stay refused; deploy keys stay refused everywhere. Settings › Secrets shows them as `system · …` with Rotate as
   the only action.
+- **2026-12-08 — The master update check reads GHCR tags and GitHub releases without a token; Update now is the
+  self-update pipeline (task VM-1334).** The tags of the published image are the truth of what can be deployed (a
+  GitHub release without its image cannot be pulled), so the check lists them through the registry's anonymous pull
+  token and only reads the release notes from GitHub; `main` takes the newest commit that already has its
+  `sha-<short>` image. The find is a small file in the data dir rather than a table: it is a cache of a remote state,
+  rebuilt by the next check. It joins the one Updates digest item instead of an item of its own (a new version is not a
+  problem). Update now starts the existing global `self-update` pipeline with `TAG` instead of a second update path,
+  so backup, health check and rollback stay in one place; a global pipeline is the owner's, so the global
+  controller's `vibem system update apply` starts the run itself but it waits for the owner's approval card.
+  `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on).
+- **2026-12-08 — install.sh installs update themselves through a helper container that runs the release's install.sh
+  (task VM-1345).** The master of an install.sh install has the host's Docker socket but no SSH to the host, and the
+  update replaces the master's own container, so the work runs in a detached container the restart does not end
+  (`docker:27-cli`: compose and busybox, which install.sh needs; the master image has no compose plugin). Running the
+  target release's install.sh instead of a second update script keeps one code path that knows how a release is laid
+  out (compose files, `.env`, run image, health wait), and it is what the owner would run by hand. The steps are a
+  new pipeline target `self` (global pipelines only) rather than hidden code, so the run, its approval card, logs,
+  resume after the restart and the rollback step are the pipeline's like any deploy; the pipeline is created once at
+  start and stays the owner's to edit or delete.
+
+- **2026-12-08 — Releases are cut by a tag push; the GitHub Release waits for the images and carries the changelog
+  section (task VM-1335).** One trigger (`v<package version>`) for images.yml and release.yml keeps the image tags, the
+  release and install.sh's `releases/latest` on the same commit; the release job polls the tag's Images run instead of
+  a `workflow_run` trigger so a dispatch (dry run) of an existing tag behaves the same. The notes come from
+  `CHANGELOG.md` (generated from commits and done tasks, edited by hand) rather than GitHub's generated notes, because
+  the history is one long series of agent commits whose task keys say more than PR titles. The assets are the three
+  files install.sh fetches plus `SHA256SUMS`; image signing (cosign) is left for later: GHCR images already carry
+  SBOM and provenance attestations (VM-61).

@@ -1270,6 +1270,19 @@ function build() {
     whats_new: obj({
       smoke_check: z.boolean(),
     }),
+    /**
+     * Updates of the master itself (task VM-1334): every `interval_hours` the master looks for a newer release on GHCR
+     * (`check`; channel `stable` = the newest `vX.Y.Z` tag, `main` = the newest default-branch commit with a published
+     * `sha-<short>` image) and the GitHub release notes, shows it in Settings › Updates & backups and in the Updates
+     * inbox item. `auto_apply` starts the self-update pipeline by itself (off: notify only). Master-wide: only the
+     * global value counts.
+     */
+    updates: obj({
+      check: z.boolean(),
+      channel: z.enum(['stable', 'main']),
+      interval_hours: z.number().int().min(1).max(168),
+      auto_apply: z.boolean(),
+    }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     /**
      * Database health items (task VM-1138, part 4 of VM-1065): checked on every database statistics sample (each
@@ -1868,6 +1881,7 @@ export const DEFAULT_CONFIG: Config = {
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
   whats_new: { smoke_check: false },
+  updates: { check: true, channel: 'stable', interval_hours: 6, auto_apply: false },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },

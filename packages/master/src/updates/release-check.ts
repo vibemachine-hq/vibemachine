@@ -1,0 +1,464 @@
+/**
+ * The master update check (task VM-1334, SPEC §17.45.9): every `updates.interval_hours` the master looks for a newer
+ * release of itself and remembers what it found (a small JSON file in the data dir), so Settings › Updates & backups
+ * and the Updates inbox item (the digest, VM-486) can show it and "Update now" can start the self-update pipeline.
+ *
+ * - Channel `stable`: the newest `vX.Y.Z` tag of the image on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, anonymous
+ *   pull token, no GitHub token) and its GitHub release notes; newer = a higher version than the running build's.
+ * - Channel `main`: the newest default-branch commit (GitHub API) whose `sha-<8 hex>` image is published; newer = the
+ *   GitHub compare says it is ahead of the running commit (or the commits differ when that is unknown). Its notes are
+ *   the commit subjects since the running build.
+ * - "Available" is recomputed against the running build on every read, so a master that was just updated stops
+ *   offering its own version before the next check.
+ * Nothing is installed by the check; `updates.auto_apply` (off by default) hands a new release to `onRelease`.
+ */
+import { readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { compareVersions } from '@vibem/node';
+import type { MasterRelease, MasterUpdateChannel } from '@vibem/shared';
+
+export const DEFAULT_UPDATE_IMAGE = 'ghcr.io/vibemachine-hq/vibemachine';
+export const DEFAULT_UPDATE_REPO = 'vibemachine-hq/vibemachine';
+export const DEFAULT_GITHUB_API = 'https://api.github.com';
+/** How often the timer looks whether a check is due (the interval itself is hours). */
+export const RELEASE_CHECK_TICK_MS = 10 * 60_000;
+const REQUEST_TIMEOUT_MS = 20_000;
+const NOTES_MAX = 20_000;
+const MAX_TAG_PAGES = 10;
+const USER_AGENT = 'VibeMachine-update-check';
+
+const STABLE_TAG = /^v(\d+\.\d+\.\d+)$/;
+
+export interface UpdatesConfig {
+  check: boolean;
+  channel: MasterUpdateChannel;
+  interval_hours: number;
+  auto_apply: boolean;
+}
+
+export interface RunningBuild {
+  version: string;
+  commit: string | null;
+}
+
+/** A default-branch commit. */
+export interface SourceCommit {
+  sha: string;
+  message: string;
+  date: string | null;
+  url: string | null;
+}
+
+/** Where releases come from; tests pass a fake. */
+export interface ReleaseSource {
+  /** Every tag of the image. */
+  tags(signal?: AbortSignal): Promise<string[]>;
+  /** The GitHub release of a tag (null: no release for it). */
+  release(
+    tag: string,
+    signal?: AbortSignal,
+  ): Promise<{ notes: string | null; url: string | null; published_at: string | null; commit: string | null } | null>;
+  /** The newest commits of the default branch, newest first. */
+  commits(signal?: AbortSignal): Promise<SourceCommit[]>;
+  /** How `head` relates to `base` (null: unknown, e.g. `base` is no commit of the repo) and the commits in between. */
+  compare(
+    base: string,
+    head: string,
+    signal?: AbortSignal,
+  ): Promise<{
+    status: 'ahead' | 'behind' | 'identical' | 'diverged';
+    commits: SourceCommit[];
+    url: string | null;
+  } | null>;
+}
+
+type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+export interface GitHubReleaseSourceOptions {
+  /** `<registry>/<path>` of the image (default {@link DEFAULT_UPDATE_IMAGE}). */
+  image?: string;
+  /** `<owner>/<repo>` on GitHub (default {@link DEFAULT_UPDATE_REPO}). */
+  repo?: string;
+  api?: string;
+  branch?: string;
+  fetch?: Fetch;
+}
+
+/** `Bearer realm="https://ghcr.io/token",service="ghcr.io",scope="repository:x:pull"` → its parameters. */
+export function parseBearerChallenge(header: string | null): Record<string, string> | null {
+  if (!header || !/^bearer\s/i.test(header)) return null;
+  const out: Record<string, string> = {};
+  for (const m of header.slice(7).matchAll(/(\w+)="([^"]*)"/g)) out[m[1]!.toLowerCase()] = m[2]!;
+  return out.realm ? out : null;
+}
+
+/** The `next` URL of a `Link` header, resolved against `base`. */
+function nextLink(header: string | null, base: string): string | null {
+  const m = header ? /<([^>]+)>\s*;\s*rel="?next"?/.exec(header) : null;
+  return m ? new URL(m[1]!, base).toString() : null;
+}
+
+const subject = (message: string) => message.split('\n', 1)[0]!.trim();
+
+/** GHCR (any OCI registry with anonymous bearer tokens) for the tags, the GitHub REST API for notes and commits. */
+export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): ReleaseSource {
+  const image = opts.image ?? DEFAULT_UPDATE_IMAGE;
+  const slash = image.indexOf('/');
+  const registry = image.slice(0, slash);
+  const path = image.slice(slash + 1);
+  const repo = opts.repo ?? DEFAULT_UPDATE_REPO;
+  const api = (opts.api ?? DEFAULT_GITHUB_API).replace(/\/+$/, '');
+  const branch = opts.branch ?? 'main';
+  const plain: Fetch = opts.fetch ?? ((url, init) => fetch(url, init));
+  // "fetch failed" says nothing: name the host and the cause (ECONNREFUSED, ENOTFOUND, a timeout).
+  const doFetch: Fetch = async (url, init) => {
+    try {
+      return await plain(url, init);
+    } catch (err) {
+      const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+      const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
+      throw new Error(`${new URL(url).host} unreachable: ${why}`, { cause: err });
+    }
+  };
+  const timed = (signal?: AbortSignal) =>
+    signal
+      ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
+      : AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+  let token: string | null = null;
+
+  const github = async (url: string, signal?: AbortSignal): Promise<Response> =>
+    doFetch(`${api}${url}`, {
+      headers: { accept: 'application/vnd.github+json', 'user-agent': USER_AGENT },
+      signal: timed(signal),
+    });
+  const githubJson = async <T>(url: string, signal?: AbortSignal): Promise<T | null> => {
+    const res = await github(url, signal);
+    if (res.status === 404 || res.status === 422) return null;
+    if (!res.ok) throw new Error(`GitHub ${url.split('?')[0]} answered ${res.status}`);
+    return (await res.json()) as T;
+  };
+  const registryGet = async (url: string, signal?: AbortSignal): Promise<Response> => {
+    const headers: Record<string, string> = { accept: 'application/json', 'user-agent': USER_AGENT };
+    if (token) headers.authorization = `Bearer ${token}`;
+    let res = await doFetch(url, { headers, signal: timed(signal) });
+    if (res.status !== 401) return res;
+    // An anonymous pull token from the realm the registry names (GHCR: ghcr.io/token), then once more.
+    const challenge = parseBearerChallenge(res.headers.get('www-authenticate'));
+    if (!challenge) return res;
+    const q = new URLSearchParams();
+    if (challenge.service) q.set('service', challenge.service);
+    q.set('scope', challenge.scope ?? `repository:${path}:pull`);
+    const t = await doFetch(`${challenge.realm}?${q}`, {
+      headers: { 'user-agent': USER_AGENT },
+      signal: timed(signal),
+    });
+    if (!t.ok) {
+      throw new Error(
+        `${registry} refused an anonymous pull token (${t.status}): ${image} is not published or not public`,
+      );
+    }
+    const body = (await t.json()) as { token?: string; access_token?: string };
+    token = body.token ?? body.access_token ?? null;
+    if (!token) throw new Error(`${registry} sent no pull token`);
+    res = await doFetch(url, { headers: { ...headers, authorization: `Bearer ${token}` }, signal: timed(signal) });
+    return res;
+  };
+  const commit = (c: {
+    sha: string;
+    html_url?: string;
+    commit?: { message?: string; committer?: { date?: string } | null };
+  }): SourceCommit => ({
+    sha: c.sha,
+    message: c.commit?.message ?? '',
+    date: c.commit?.committer?.date ?? null,
+    url: c.html_url ?? null,
+  });
+
+  return {
+    async tags(signal) {
+      const tags: string[] = [];
+      // Like Docker, a registry on this machine is plain http (a local mirror or a test registry).
+      const scheme = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(registry) ? 'http' : 'https';
+      let url: string | null = `${scheme}://${registry}/v2/${path}/tags/list?n=1000`;
+      for (let page = 0; url && page < MAX_TAG_PAGES; page++) {
+        const res = await registryGet(url, signal);
+        if (res.status === 404) throw new Error(`${image} is not on ${registry} (404)`);
+        if (!res.ok) throw new Error(`${registry} answered ${res.status} for the tags of ${path}`);
+        const body = (await res.json()) as { tags?: string[] | null };
+        tags.push(...(body.tags ?? []));
+        url = nextLink(res.headers.get('link'), url);
+      }
+      return tags;
+    },
+    async release(tag, signal) {
+      const r = await githubJson<{
+        body?: string | null;
+        html_url?: string;
+        published_at?: string | null;
+        target_commitish?: string;
+      }>(`/repos/${repo}/releases/tags/${encodeURIComponent(tag)}`, signal);
+      if (!r) return null;
+      const target = r.target_commitish && /^[0-9a-f]{40}$/.test(r.target_commitish) ? r.target_commitish : null;
+      return {
+        notes: r.body ? r.body.slice(0, NOTES_MAX) : null,
+        url: r.html_url ?? null,
+        published_at: r.published_at ?? null,
+        commit: target,
+      };
+    },
+    async commits(signal) {
+      const list = await githubJson<Parameters<typeof commit>[0][]>(
+        `/repos/${repo}/commits?sha=${encodeURIComponent(branch)}&per_page=30`,
+        signal,
+      );
+      return (list ?? []).map(commit);
+    },
+    async compare(base, head, signal) {
+      const c = await githubJson<{
+        status: 'ahead' | 'behind' | 'identical' | 'diverged';
+        html_url?: string;
+        commits?: Parameters<typeof commit>[0][];
+      }>(`/repos/${repo}/compare/${encodeURIComponent(base)}...${encodeURIComponent(head)}`, signal);
+      if (!c) return null;
+      return { status: c.status, commits: (c.commits ?? []).map(commit), url: c.html_url ?? null };
+    },
+  };
+}
+
+/** What the last check found. */
+export interface ReleaseCheckState {
+  checked_at: string | null;
+  /** The channel it looked at. */
+  channel: MasterUpdateChannel | null;
+  latest: MasterRelease | null;
+  /** main: the compare said `ahead` (stable recomputes it from the versions). */
+  ahead: boolean | null;
+  error: string | null;
+  /** The tag `auto_apply` last started (once per tag). */
+  auto_applied: string | null;
+  /** The master created the self-update pipeline of an install.sh install once (VM-1345): not again after a delete. */
+  pipeline_created?: boolean;
+}
+
+const EMPTY: ReleaseCheckState = {
+  checked_at: null,
+  channel: null,
+  latest: null,
+  ahead: null,
+  error: null,
+  auto_applied: null,
+};
+
+export interface ReleaseStateStore {
+  read(): ReleaseCheckState | null;
+  write(state: ReleaseCheckState): void;
+}
+
+export function memoryStateStore(initial: ReleaseCheckState | null = null): ReleaseStateStore {
+  let state = initial;
+  return { read: () => state, write: (s) => void (state = s) };
+}
+
+/** A JSON file (written atomically); an unreadable one counts as no check yet. */
+export function fileStateStore(file: string): ReleaseStateStore {
+  return {
+    read() {
+      try {
+        return { ...EMPTY, ...(JSON.parse(readFileSync(file, 'utf8')) as Partial<ReleaseCheckState>) };
+      } catch {
+        return null;
+      }
+    },
+    write(state) {
+      writeFileSync(`${file}.tmp`, JSON.stringify(state, null, 2), { mode: 0o600 });
+      renameSync(`${file}.tmp`, file);
+    },
+  };
+}
+
+/** The newest stable `vX.Y.Z` of a tag list (null: none). */
+export function newestStable(tags: readonly string[]): { tag: string; version: string } | null {
+  let best: { tag: string; version: string } | null = null;
+  for (const tag of tags) {
+    const m = STABLE_TAG.exec(tag);
+    if (m && (!best || compareVersions(m[1]!, best.version) > 0)) best = { tag, version: m[1]! };
+  }
+  return best;
+}
+
+export const shaTag = (sha: string) => `sha-${sha.slice(0, 8)}`;
+
+/** `latest` is newer than the running build (pure). */
+export function isNewer(latest: MasterRelease | null, ahead: boolean | null, build: RunningBuild): boolean {
+  if (!latest) return false;
+  if (latest.channel === 'stable') return compareVersions(latest.version, build.version) > 0;
+  if (!latest.commit || (build.commit && build.commit.startsWith(latest.commit.slice(0, 8)))) return false;
+  return ahead ?? true;
+}
+
+/** The release notes of a main build: the subjects of the commits since the running one, newest first. */
+function mainNotes(commits: readonly SourceCommit[]): string | null {
+  if (commits.length === 0) return null;
+  const lines = [...commits].reverse().map((c) => `- ${subject(c.message)} (${c.sha.slice(0, 8)})`);
+  return lines.join('\n').slice(0, NOTES_MAX);
+}
+
+export interface MasterReleaseCheckDeps {
+  config: () => UpdatesConfig;
+  /** null: no source (tests without one; checks fail with a clear error). */
+  source: ReleaseSource | null;
+  store: ReleaseStateStore;
+  build: RunningBuild;
+  now?: () => number;
+  /** The state changed (a check ended): the Updates digest follows. */
+  onChange?: (state: ReleaseCheckState) => void;
+  /** `updates.auto_apply` and a new release: start the update (errors are logged by the caller). */
+  onRelease?: (release: MasterRelease) => Promise<void>;
+  log?: (msg: string, err?: unknown) => void;
+}
+
+export class MasterReleaseCheck {
+  private running: Promise<ReleaseCheckState> | null = null;
+  private timer: NodeJS.Timeout | null = null;
+  private stopped = false;
+
+  constructor(private readonly deps: MasterReleaseCheckDeps) {}
+
+  private now(): number {
+    return (this.deps.now ?? Date.now)();
+  }
+
+  state(): ReleaseCheckState {
+    return this.deps.store.read() ?? EMPTY;
+  }
+
+  /** Records that the self-update pipeline was created (VM-1345). */
+  markPipelineCreated(): void {
+    this.deps.store.write({ ...this.state(), pipeline_created: true });
+  }
+
+  /** The newest release of the configured channel when it is newer than the running build; else null. */
+  available(): MasterRelease | null {
+    const s = this.state();
+    if (!s.latest || s.channel !== this.deps.config().channel) return null;
+    return isNewer(s.latest, s.ahead, this.deps.build) ? s.latest : null;
+  }
+
+  /** When the next scheduled check is due (null with the check off). */
+  nextCheckAt(): string | null {
+    const cfg = this.deps.config();
+    if (!cfg.check) return null;
+    const last = this.state().checked_at;
+    const at = last ? Date.parse(last) + cfg.interval_hours * 3_600_000 : this.now();
+    return new Date(Math.max(at, this.now())).toISOString();
+  }
+
+  due(): boolean {
+    const cfg = this.deps.config();
+    if (!cfg.check) return false;
+    const s = this.state();
+    // A changed channel is looked at again at once.
+    if (!s.checked_at || s.channel !== cfg.channel) return true;
+    return this.now() - Date.parse(s.checked_at) >= cfg.interval_hours * 3_600_000;
+  }
+
+  /** Checks now (one at a time: a second call shares the first). */
+  check(): Promise<ReleaseCheckState> {
+    this.running ??= this.run().finally(() => (this.running = null));
+    return this.running;
+  }
+
+  private async run(): Promise<ReleaseCheckState> {
+    const cfg = this.deps.config();
+    const before = this.state();
+    const at = new Date(this.now()).toISOString();
+    let next: ReleaseCheckState;
+    try {
+      if (!this.deps.source) throw new Error('no release source on this master');
+      const found = cfg.channel === 'stable' ? await this.stable(this.deps.source) : await this.main(this.deps.source);
+      next = { ...before, checked_at: at, channel: cfg.channel, latest: found.latest, ahead: found.ahead, error: null };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      // A failed check keeps what the one before found (of the same channel).
+      next = {
+        ...before,
+        ...(before.channel === cfg.channel ? {} : { latest: null, ahead: null }),
+        checked_at: at,
+        channel: cfg.channel,
+        error: message.slice(0, 500),
+      };
+    }
+    const release = isNewer(next.latest, next.ahead, this.deps.build) ? next.latest : null;
+    const autoApply = cfg.auto_apply && release && next.auto_applied !== release.tag && this.deps.onRelease;
+    if (autoApply) next = { ...next, auto_applied: release.tag };
+    try {
+      this.deps.store.write(next);
+    } catch (err) {
+      this.deps.log?.('update check: could not store the result', err);
+    }
+    this.deps.onChange?.(next);
+    if (autoApply) {
+      await this.deps.onRelease!(release).catch((err: unknown) => this.deps.log?.('update auto_apply', err));
+    }
+    return next;
+  }
+
+  private async stable(source: ReleaseSource): Promise<{ latest: MasterRelease | null; ahead: null }> {
+    const newest = newestStable(await source.tags());
+    if (!newest) return { latest: null, ahead: null };
+    const rel = await source.release(newest.tag).catch(() => null);
+    return {
+      latest: {
+        version: newest.version,
+        tag: newest.tag,
+        channel: 'stable',
+        commit: rel?.commit ?? null,
+        published_at: rel?.published_at ?? null,
+        notes: rel?.notes ?? null,
+        url: rel?.url ?? null,
+      },
+      ahead: null,
+    };
+  }
+
+  private async main(source: ReleaseSource): Promise<{ latest: MasterRelease | null; ahead: boolean | null }> {
+    const [tags, commits] = await Promise.all([source.tags(), source.commits()]);
+    const published = new Set(tags);
+    // The newest commit whose image CI has published already (a fresh merge's image takes a while).
+    const head = commits.find((c) => published.has(shaTag(c.sha)));
+    if (!head) return { latest: null, ahead: null };
+    const base = this.deps.build.commit;
+    const cmp = base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;
+    const ahead = base === head.sha ? false : cmp ? cmp.status === 'ahead' : null;
+    return {
+      latest: {
+        version: `main@${head.sha.slice(0, 8)}`,
+        tag: shaTag(head.sha),
+        channel: 'main',
+        commit: head.sha,
+        published_at: head.date,
+        notes: cmp ? mainNotes(cmp.commits) : head.message ? `- ${subject(head.message)}` : null,
+        url: cmp?.url ?? head.url,
+      },
+      ahead,
+    };
+  }
+
+  /** Checks whenever one is due (`updates.check`, `updates.interval_hours`); the first look right away. */
+  start(tickMs = RELEASE_CHECK_TICK_MS): void {
+    if (this.timer || this.stopped) return;
+    const tick = () => {
+      if (this.stopped || !this.due()) return;
+      this.check().catch((err: unknown) => this.deps.log?.('update check', err));
+    };
+    this.timer = setInterval(tick, tickMs);
+    this.timer.unref();
+    setImmediate(tick);
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true;
+    if (this.timer) clearInterval(this.timer);
+    this.timer = null;
+    await this.running?.catch(() => undefined);
+  }
+}

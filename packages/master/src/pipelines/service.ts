@@ -894,5 +894,6 @@ export function summary(s: PipelineStep): string {
   }
   if (t.http) return `${t.http.method ?? 'GET'} ${t.http.url} (expect ${(t.http.expect_status ?? [200]).join('/')})`;
   if (t.agent) return `agent ${t.agent.mode} run: ${t.agent.instruction.split('\n')[0]!.slice(0, 120)}`;
+  if (t.self) return `this master's install: ${t.self.action}`;
   return 'unknown target';
 }

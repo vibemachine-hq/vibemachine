@@ -176,3 +176,39 @@ describe('held tool updates (VM-1266)', () => {
     expect(t.digest.offers().map((o) => `${o.tool} ${o.latest}`)).toEqual(['codex 0.143.0']);
   });
 });
+
+describe('UpdateDigest: the master release (VM-1334)', () => {
+  const release = {
+    version: '0.5.0',
+    tag: 'v0.5.0',
+    channel: 'stable' as const,
+    commit: null,
+    published_at: '2026-12-08T10:00:00Z',
+    notes: '- notes',
+    url: 'https://github.com/vibemachine-hq/vibemachine/releases/tag/v0.5.0',
+  };
+
+  it('a newer master release leads the one Updates item, with tool offers after it', () => {
+    const d = renderDigest(
+      [{ tool: 'claude', current: '2.1.333', latest: '2.1.334', node_id: 'n', node_name: 'pi', checked_at: 'x' }],
+      [],
+      { current: '0.4.0', release },
+    )!;
+    expect(d.title).toBe('Updates available: VibeMachine v0.5.0 · claude 2.1.334 on pi');
+    expect(d.context.split('\n')[0]).toBe('VibeMachine v0.4.0 → v0.5.0 (channel stable, published 2026-12-08).');
+    expect(d.context).toContain('Update now');
+    expect(d.context).toContain('Release: https://github.com/vibemachine-hq/vibemachine/releases/tag/v0.5.0');
+    expect(d.context).toContain('\n\nTools (policy');
+  });
+
+  it('opens one calm item for the release alone and resolves it when it is gone', () => {
+    db = memoryDb();
+    let due: { current: string; release: typeof release } | null = { current: '0.4.0', release };
+    const digest = new UpdateDigest({ repos: db.repos, master: () => due });
+    const item = digest.refresh()!;
+    expect(item).toMatchObject({ type: 'update', urgency: 'low', dedup_key: UPDATES_KEY, status: 'open' });
+    expect(item.title).toBe('Updates available: VibeMachine v0.5.0');
+    due = null;
+    expect(digest.refresh()!.status).toBe('resolved');
+  });
+});

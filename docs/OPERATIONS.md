@@ -43,6 +43,12 @@ a database migrated by a newer version is not supported by an older one.
 
 ### Upgrade through a pipeline
 
+**Installed with install.sh?** Then there is nothing to set up (task VM-1345): the master creates a global
+`self-update` pipeline at its first start whose steps work on its own install through the Docker socket — a backup,
+the release's `install.sh --version <tag>` in a helper container (`docker:27-cli`, pulled once), a health check, and a
+rollback to the backup and the previous version when the new one does not become healthy. Settings › Updates & backups
+› **Update now** runs it; so does `vibem system update apply`. The steps below are for other installs (SSH to the host).
+
 The same upgrade as a pipeline (task VM-1025), so an update is one button with a backup first, a health and smoke
 check after and an automatic rollback: [`docs/pipelines/self-update.yaml`](pipelines/self-update.yaml) runs
 [`scripts/self-update.sh`](../scripts/self-update.sh) on the master's host over SSH.
@@ -56,6 +62,10 @@ check after and an automatic rollback: [`docs/pipelines/self-update.yaml`](pipel
    `vibem pipeline add -f self-update.yaml --global` and `vibem pipeline test self-update --global --var TAG=<tag>`.
 4. Update: `vibem pipeline run self-update --global --var TAG=<tag>` (or Run on the Pipelines page). Approval is on:
    the run waits for the owner's card unless the owner starts it.
+5. Or let the master tell you (task VM-1334): it checks GHCR for a newer release every 6 hours (Settings › Updates &
+   backups; `updates.check`, `updates.channel` stable|main, `updates.interval_hours`) and puts "VibeMachine vX.Y.Z" in
+   the Updates inbox item. **Update now** there (or `vibem system update apply`) runs this pipeline with that tag;
+   `vibem system update check` checks at once. Nothing updates by itself unless `updates.auto_apply` is on.
 
 What it does: `backup` (through the API, waits for the job); `update` records the running tag and starts the update
 detached (pull, `docker compose up -d` with `VIBEM_TAG=<tag>`, then the container's health check must pass within

@@ -27,6 +27,7 @@ import {
   sameDraft,
   saveBody,
   stepSummary,
+  targetKind,
   triggerText,
   viewOf,
   withTargetKind,
@@ -259,5 +260,14 @@ describe('pipelines page model (VM-990)', () => {
         ],
       }),
     ).toEqual(['steps.0.target.ssh.host: required', 'name: expected a lower-case name']);
+  });
+});
+
+describe('self steps (VM-1345)', () => {
+  it('are recognised, summarised and created with an action', () => {
+    const s = { name: 'update', target: { self: { action: 'update' } } } as PipelineStep;
+    expect(targetKind(s.target)).toBe('self');
+    expect(stepSummary(s)).toBe('this master · update');
+    expect(defaultTarget('self')).toEqual({ self: { action: 'backup' } });
   });
 });

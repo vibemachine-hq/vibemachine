@@ -20,8 +20,12 @@ import { Button } from '../controls.js';
 
 export const BACKUPS_KEY = ['backups'] as const;
 
-/** The `backups.*` keys (and the update smoke check, VM-1132) shown inline, in this order. */
+/** The `updates.*` keys (VM-1334), the update smoke check (VM-1132) and the `backups.*` keys inline, in this order. */
 export const BACKUP_KEYS = [
+  'updates.check',
+  'updates.channel',
+  'updates.interval_hours',
+  'updates.auto_apply',
   'whats_new.smoke_check',
   'backups.interval_hours',
   'backups.keep',

@@ -70,6 +70,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   runners, smoke-tests each arch by digest (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch a]
   [--commit sha] [--version ident]`, works in runs too: no published port) and pushes multi-arch manifests to
   `ghcr.io/vibemachine-hq/*` (tags from `scripts/image-release.mjs`).
+- Releases (task VM-1335): `docs/RELEASING.md`. `node scripts/release.mjs changelog|notes|assets` (CHANGELOG.md section
+  from commits + done tasks; release notes; release files + SHA256SUMS), `.github/workflows/release.yml` on a pushed
+  `vX.Y.Z` tag (waits for images.yml, `scripts/github-release.sh`). Agents never push a release tag: the owner does.
 - Git provider integration (task 14): `scripts/gitea-it.sh` starts a throwaway `vibem-test-gitea` (512 MB, port 3118),
   runs `packages/master/test/gitea.it.test.ts` and the `gitea` adapter contract (`gitea.contract.test.ts`, VM-828; `VIBEM_FIXTURES_RECORD=1`
   re-records its fixtures) against it (an admin and a regular user; the regular user's run clones
@@ -129,6 +132,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
+- Self-update of install.sh installs (task VM-1345): `VIBEM_IT_TEST_MACHINE=<id> scripts/self-update-install-it.sh`
+  (after a build) runs the `self` target's helper (`docker:27-cli` + the release's install.sh) in a docker:27-dind
+  (1.5 GB) on a test machine: a real install of a stand-in release, an update, a failed update rolled back with the
+  backup restored (~3 min); `--local` on a host whose Docker allows `--privileged`.
 - Self-update (task VM-1025): `scripts/self-update-it.sh` runs `scripts/self-update.sh` (the self-update pipeline's
   host script) against a throwaway compose project `vibem-test-selfupdate` (alpine images with a real HEALTHCHECK,
   32 MB): healthy update, unhealthy image (backup restore + previous tag), rollback. Runs inside runs too.

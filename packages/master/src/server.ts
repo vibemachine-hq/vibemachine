@@ -1,6 +1,7 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { FileTranscriptStore } from './transcripts/index.js';
+import { githubReleaseSource } from './updates/release-check.js';
 import type { FastifyInstance } from 'fastify';
 import { cliBundleSource, NodeDataDir } from '@vibem/node';
 import { buildApp } from './app.js';
@@ -133,6 +134,18 @@ export async function startMaster(
       logRing,
       webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),
+      // The master update check (task VM-1334): GHCR tags + GitHub release notes, no token. Off for test masters
+      // (VIBEM_TESTING=1) and with VIBEM_UPDATE_CHECK=0; VIBEM_UPDATE_IMAGE / _REPO / _API point at a mirror.
+      ...(updateCheckOn(process.env)
+        ? {
+            releaseSource: githubReleaseSource({
+              ...(process.env.VIBEM_UPDATE_IMAGE?.trim() ? { image: process.env.VIBEM_UPDATE_IMAGE.trim() } : {}),
+              ...(process.env.VIBEM_UPDATE_REPO?.trim() ? { repo: process.env.VIBEM_UPDATE_REPO.trim() } : {}),
+              ...(process.env.VIBEM_UPDATE_API?.trim() ? { api: process.env.VIBEM_UPDATE_API.trim() } : {}),
+            }),
+          }
+        : {}),
+      ...(env.dbPath === ':memory:' ? {} : { releaseStateFile: join(env.dataDir, 'update-check.json') }),
     });
     built = app;
     url = await app.listen({ port: env.port, host: env.host });
@@ -248,4 +261,11 @@ export function installShutdown(master: RunningMaster, timeoutMs: number, exit =
   };
   process.once('SIGTERM', onSignal);
   process.once('SIGINT', onSignal);
+}
+
+/** The master update check's source is on unless `VIBEM_UPDATE_CHECK=0`; test masters (`VIBEM_TESTING=1`) need `=1`. */
+export function updateCheckOn(env: Record<string, string | undefined>): boolean {
+  const v = env.VIBEM_UPDATE_CHECK?.trim();
+  if (v) return !/^(?:0|false|no|off)$/i.test(v);
+  return env.VIBEM_TESTING !== '1';
 }

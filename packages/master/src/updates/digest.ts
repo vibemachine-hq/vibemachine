@@ -5,7 +5,8 @@
  * - Lines: tool versions the scheduled check found (`tool_update` jobs, policy `notify`: newest succeeded job per node,
  *   minus what a manual update installed since) and per node pending OS updates, a reboot the host asks for and a node
  *   agent older than the master (`nodeUpdateReport`, heartbeats; not for a node cordoned for a protocol mismatch — that
- *   stays a problem). Everything is derived from stored state, so a restart loses nothing.
+ *   stays a problem); first a newer release of the master itself (the update check, task VM-1334). Everything is
+ *   derived from stored state, so a restart loses nothing.
  * - One open item: created (and announced once, low urgency) when something becomes due; its text follows the later
  *   checks silently; it resolves itself when nothing is due. "Update all" (`POST /updates/apply`) queues the tool
  *   update jobs with `apply` (install, smoke test, switch).
@@ -16,6 +17,7 @@
 import { compareVersions } from '@vibem/node';
 import {
   isTestNode,
+  type MasterRelease,
   nodeSetting,
   resolveConfig,
   VERSION,
@@ -58,11 +60,18 @@ export interface NodeDue {
   agent_old: boolean;
 }
 
+/** A newer release of the master itself (task VM-1334): `current` is the running version. */
+export interface MasterDue {
+  current: string;
+  release: MasterRelease;
+}
+
 export interface Digest {
   title: string;
   context: string;
   offers: ToolOffer[];
   nodes: NodeDue[];
+  master: MasterDue | null;
 }
 
 type Repos = Pick<Repositories, 'inbox' | 'nodes' | 'jobs' | 'config'>;
@@ -72,6 +81,8 @@ export interface UpdateDigestDeps {
   events?: Pick<EventBus, 'publish'> | undefined;
   now?: () => number;
   masterVersion?: string;
+  /** A newer master release the update check found (task VM-1334); none when omitted. */
+  master?: () => MasterDue | null;
 }
 
 interface ToolJobResult {
@@ -107,9 +118,26 @@ function offerGroups(offers: readonly ToolOffer[]): { label: string; nodes: stri
 }
 
 /** The digest's title and body from its lines (pure), null when nothing is due. */
-export function renderDigest(offers: readonly ToolOffer[], nodes: readonly NodeDue[]): Digest | null {
-  if (offers.length === 0 && nodes.length === 0) return null;
+export function renderDigest(
+  offers: readonly ToolOffer[],
+  nodes: readonly NodeDue[],
+  master: MasterDue | null = null,
+): Digest | null {
+  if (offers.length === 0 && nodes.length === 0 && !master) return null;
   const head: string[] = [];
+  const lines: string[] = [];
+  if (master) {
+    const r = master.release;
+    head.push(`VibeMachine ${r.channel === 'stable' ? r.tag : r.version}`);
+    lines.push(
+      `VibeMachine ${r.channel === 'stable' ? `v${master.current} → ${r.tag}` : `${master.current} → ${r.version}`} ` +
+        `(channel ${r.channel}${r.published_at ? `, published ${r.published_at.slice(0, 10)}` : ''}).`,
+      'Settings › Updates & backups shows the release notes; **Update now** there (or `vibem system update apply`) ' +
+        'runs the self-update pipeline: backup, update, health check, automatic rollback. Nothing installs by itself ' +
+        '(`updates.auto_apply`).',
+    );
+    if (r.url) lines.push(`Release: ${r.url}`);
+  }
   const groups = offerGroups(offers);
   if (groups.length) {
     // Tools that share their node list read as one phrase: "claude 2.1.334, codex 0.180.0 on pi, steamdeck".
@@ -118,8 +146,8 @@ export function renderDigest(offers: readonly ToolOffer[], nodes: readonly NodeD
     head.push([...byNodes].map(([where, tools]) => `${tools.join(', ')} on ${where}`).join('; '));
   }
   for (const n of nodes) head.push(`${n.parts.join(', ')} on ${n.node_name}`);
-  const lines: string[] = [];
   if (offers.length) {
+    if (lines.length) lines.push('');
     lines.push('Tools (policy `notify`; "Update all" installs them, smoke-tested; running sessions keep theirs):');
     for (const o of offers) {
       lines.push(
@@ -153,6 +181,7 @@ export function renderDigest(offers: readonly ToolOffer[], nodes: readonly NodeD
     context: lines.join('\n'),
     offers: [...offers],
     nodes: [...nodes],
+    master,
   };
 }
 
@@ -252,7 +281,7 @@ export class UpdateDigest {
    * resolves it. Returns the item (null when nothing is due and none was open).
    */
   refresh(): InboxItem | null {
-    const digest = renderDigest(this.offers(), this.nodesDue());
+    const digest = renderDigest(this.offers(), this.nodesDue(), this.deps.master?.() ?? null);
     const open = this.open();
     if (!digest) {
       if (!open) return null;
@@ -368,10 +397,12 @@ export class UpdateDigest {
       if (c?.node_id && c.name) this.toolChanged(c.node_id, c.name, c.current ?? null);
       return;
     }
-    // A skipped version (`tools.skip`, VM-1266) or another policy changes what is offered.
+    // A skipped version (`tools.skip`, VM-1266), another policy or update channel changes what is offered.
     if (event.type === 'config.changed') {
       const c = event.data as { layer?: string; paths?: string[] } | undefined;
-      if (c?.layer === 'global' && c.paths?.some((p) => p === 'tools' || p.startsWith('tools.'))) this.refresh();
+      // The master update channel (`updates.*`, VM-1334) decides whether its release counts.
+      const watched = (p: string) => ['tools', 'updates'].some((k) => p === k || p.startsWith(`${k}.`));
+      if (c?.layer === 'global' && c.paths?.some(watched)) this.refresh();
       return;
     }
     if (event.type !== 'job.finished') return;
