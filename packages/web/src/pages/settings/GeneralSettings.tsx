@@ -111,11 +111,13 @@ export function GeneralSettings({
       <Card>
         <CardHeader title="Trusted networks" />
         <p className="px-4 py-3 text-[13px] text-tx2">
-          Requests from trusted networks sign in automatically, and <span className="font-mono">X-Forwarded-For</span>{' '}
-          is honoured only from trusted proxies. Both are set on the master (
-          <span className="font-mono">VIBEM_TRUSTED_CIDRS</span>,{' '}
-          <span className="font-mono">VIBEM_TRUSTED_PROXIES</span>
-          ), not here, so a settings change cannot lock you out.
+          <span className="block max-w-[72ch]">
+            Requests from trusted networks sign in automatically, and <span className="font-mono">X-Forwarded-For</span>{' '}
+            is honoured only from trusted proxies. Both are set on the master (
+            <span className="font-mono">VIBEM_TRUSTED_CIDRS</span>,{' '}
+            <span className="font-mono">VIBEM_TRUSTED_PROXIES</span>
+            ), not here, so a settings change cannot lock you out.
+          </span>
         </p>
       </Card>
       <p className="px-1 text-[12px] text-tx3">
@@ -225,12 +227,14 @@ function AccountOrder({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           </ul>
         )}
         <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
-          {order.length === 0 && accounts.length > 0
-            ? "No order set: this is the accounts' priority order. Moving one saves it as the order. "
-            : ''}
-          {configValue(rows, editing, 'limits.account_strategy') === 'order'
-            ? 'Runs take the first available account allowed for the project; on a limit the next one is used per the limit policy.'
-            : 'Runs take the available account with the most headroom (Account choice); this order breaks ties and ranks accounts without limit reports.'}
+          <span className="block max-w-[72ch]">
+            {order.length === 0 && accounts.length > 0
+              ? "No order set: this is the accounts' priority order. Moving one saves it as the order. "
+              : ''}
+            {configValue(rows, editing, 'limits.account_strategy') === 'order'
+              ? 'Runs take the first available account allowed for the project; on a limit the next one is used per the limit policy.'
+              : 'Runs take the available account with the most headroom (Account choice); this order breaks ties and ranks accounts without limit reports.'}
+          </span>
         </p>
       </Card>
     </div>

@@ -19251,9 +19251,31 @@ test('wide screens: prose keeps its 72ch measure — workshop summary, controlle
         el.appendChild(probe);
         const ch = probe.getBoundingClientRect().width / 20;
         probe.remove();
-        const range = document.createRange();
-        range.selectNodeContents(el);
-        const line = Math.max(0, ...[...range.getClientRects()].map((r) => r.width));
+        // A rendered line spans several text nodes and inline elements (code, links, two JSX expressions): group the
+        // text fragments of the block's inline flow by line and take each line's full extent (the first version
+        // measured single fragments and missed Settings › General, attempt 1). Nested blocks are measured on their own.
+        // A line: [top, bottom, left, right]; fragments of different fonts on one line overlap vertically.
+        const lines: [number, number, number, number][] = [];
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+          let inFlow = true;
+          for (let p = t.parentElement; p && p !== el; p = p.parentElement) {
+            if (!getComputedStyle(p).display.startsWith('inline')) inFlow = false;
+          }
+          if (!inFlow) continue;
+          const range = document.createRange();
+          range.selectNodeContents(t);
+          for (const r of range.getClientRects()) {
+            if (r.width === 0) continue;
+            const mid = (r.top + r.bottom) / 2;
+            const same = lines.find(([t, b]) => mid > t && mid < b);
+            if (same) {
+              same[2] = Math.min(same[2], r.left);
+              same[3] = Math.max(same[3], r.right);
+            } else lines.push([r.top, r.bottom, r.left, r.right]);
+          }
+        }
+        const line = Math.max(0, ...lines.map(([, , l, r]) => r - l));
         // 72ch plus rounding and a trailing inline code or pill.
         if (line > ch * 74) out.push(`${Math.round(line / ch)}ch: ${el.textContent!.trim().slice(0, 60)}`);
       }

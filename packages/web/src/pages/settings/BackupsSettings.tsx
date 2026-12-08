@@ -165,12 +165,14 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
       <Card>
         <CardHeader title="Updates" />
         <p className="px-4 py-3 text-[13px] text-tx2">
-          Node updates are on each node&apos;s page (
-          <Link to="/nodes" className="text-blue hover:underline">
-            Nodes
-          </Link>{' '}
-          › a node › System). A native install updates the master with <code className={CODE}>vibem self-update</code>,
-          which backs it up first.
+          <span className="block max-w-[72ch]">
+            Node updates are on each node&apos;s page (
+            <Link to="/nodes" className="text-blue hover:underline">
+              Nodes
+            </Link>{' '}
+            › a node › System). A native install updates the master with <code className={CODE}>vibem self-update</code>
+            , which backs it up first.
+          </span>
         </p>
       </Card>
     </>

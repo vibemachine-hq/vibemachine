@@ -196,18 +196,24 @@ function WebPushCard() {
       ) : null}
       {support === 'insecure' ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
-          This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine over
-          HTTPS (or on localhost) to enable them here; devices enabled elsewhere keep working.
+          <span className="block max-w-[72ch]">
+            This page is served over plain HTTP, so this browser cannot receive push notifications. Open VibeMachine
+            over HTTPS (or on localhost) to enable them here; devices enabled elsewhere keep working.
+          </span>
         </p>
       ) : denied && !enabledHere ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-yellow">
-          Notifications are blocked for this site, so this browser cannot be enabled. Allow them in the browser’s site
-          settings, then reload this page; devices enabled elsewhere keep working.
+          <span className="block max-w-[72ch]">
+            Notifications are blocked for this site, so this browser cannot be enabled. Allow them in the browser’s site
+            settings, then reload this page; devices enabled elsewhere keep working.
+          </span>
         </p>
       ) : support === 'unsupported' ? (
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
-          This browser has no Web Push. On iPhone and iPad, add VibeMachine to the Home Screen first (Share → Add to
-          Home Screen), then enable notifications in the installed app.
+          <span className="block max-w-[72ch]">
+            This browser has no Web Push. On iPhone and iPad, add VibeMachine to the Home Screen first (Share → Add to
+            Home Screen), then enable notifications in the installed app.
+          </span>
         </p>
       ) : null}
       {list.error ? (
