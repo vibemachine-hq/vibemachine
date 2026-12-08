@@ -55,6 +55,7 @@ import { builtinCommands, settingCommand, statusLines, SystemLines, type SystemL
 import { ActivityButton, useRunActivity } from '../../ui/activity.js';
 import { chatRequestBlocks, useChatRequests } from '../../transcript/ChatRequestCard.js';
 import { RequestsButton } from '../../transcript/RequestsButton.js';
+import { REVEAL_ROW } from '../../transcript/VirtualList.js';
 
 export interface ControllerChatProps {
   /**
@@ -942,9 +943,15 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     if (typeof ResizeObserver === 'undefined') {
       return () => {
         el.removeEventListener('scroll', onScroll);
+        window.removeEventListener(REVEAL_ROW, onReveal);
         offIntent();
       };
     }
+    // A jump to a row far up (the requests panel's Show, VM-1363) leaves the end: unpin before the rows it mounts grow.
+    const onReveal = () => {
+      s.pinned = false;
+    };
+    window.addEventListener(REVEAL_ROW, onReveal);
     // Content growth fires no scroll event: keep the end in view while the owner is pinned (never during a touch).
     const ro = new ResizeObserver(() => {
       if (s.canFollow() && opened.current !== null) toEnd(el);
@@ -958,6 +965,7 @@ export function useChatScroll(count: number, sessionKey: string | null) {
     mo?.observe(el, { childList: true });
     return () => {
       el.removeEventListener('scroll', onScroll);
+      window.removeEventListener(REVEAL_ROW, onReveal);
       offIntent();
       ro.disconnect();
       mo?.disconnect();

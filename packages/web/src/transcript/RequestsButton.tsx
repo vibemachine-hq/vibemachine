@@ -5,7 +5,7 @@
 // every live run event refreshes (SSE), so the panel follows arming, firing and cancelling as they happen.
 import type { ChatRequest, ChatRequestFollowUpAnswer, ChatRequestFollowUpSpec, ChatRequestKind } from '@vibem/shared';
 import { AlarmClock, ArrowDownToLine, ListChecks } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { errorMessage } from '../lib/api.js';
 import { Button } from '../pages/controls.js';
 import { useNow } from '../ui/activity.js';
@@ -13,6 +13,7 @@ import { fullTime, messageFullTime, messageTime } from '../ui/format.js';
 import { Pill, type Tone } from '../ui/kit.js';
 import { useChatRequests, useRequestActions } from './chatRequestParts.js';
 import { followUpWhenLabel } from './FollowUpRequestCard.js';
+import { revealRow } from './VirtualList.js';
 
 /** How far back the panel's "recent" section reaches. */
 export const RECENT_DAYS = 7;
@@ -83,6 +84,9 @@ export function recentResult(r: ChatRequest): { label: string; tone: Tone; text:
   return { label: r.state, tone: 'gray', text: r.summary ?? '' };
 }
 
+/** Markdown as plain text for a clamped preview: emphasis and code markers out (the card renders it in full). */
+export const plain = (md: string) => md.replace(/(\*\*|__|`)/g, '').replace(/^#{1,6}\s+/gm, '');
+
 const titleOf = (r: ChatRequest) => {
   const spec = r.spec as { title?: string };
   if (spec.title) return spec.title;
@@ -90,12 +94,22 @@ const titleOf = (r: ChatRequest) => {
   return OPEN_KINDS[r.kind] ?? r.kind;
 };
 
-/** Scrolls the request's card into view (its title carries the id); false when it is not on the page. */
-function jumpTo(id: string): boolean {
-  const el = document.getElementById(`chat-request-${id}`);
+/**
+ * Scrolls the request's card into view (its title carries the id). A long transcript is windowed: the card's row is
+ * revealed first (mounted), then the card is centred and flashed. False when the card is not in this chat.
+ */
+async function jumpTo(id: string): Promise<boolean> {
+  const find = () => document.getElementById(`chat-request-${id}`);
+  // Always through the list: it scrolls to the row (mounting it) and the chat stops following its end.
+  revealRow(`chat-request-${id}`);
+  for (let i = 0; i < 10 && !find(); i++) await new Promise((r) => requestAnimationFrame(r));
+  const el = find();
   if (!el) return false;
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  (el.closest('section') ?? el).animate?.([{ outlineColor: 'var(--ac)' }, { outlineColor: 'transparent' }], 1200);
+  el.scrollIntoView({ block: 'center' });
+  (el.closest('section') ?? el).animate?.(
+    [{ boxShadow: '0 0 0 3px var(--ac)' }, { boxShadow: '0 0 0 3px transparent' }],
+    1500,
+  );
   return true;
 }
 
@@ -117,6 +131,26 @@ export function RequestsButton({ runId }: { runId: string }) {
       window.removeEventListener('pointerdown', close);
       window.removeEventListener('keydown', close);
     };
+  }, [open]);
+  // The panel fits the space below its top, above a fixed bar (the phone's bottom navigation): scrolls inside.
+  const panelEl = useRef<HTMLDivElement>(null);
+  const [maxHeight, setMaxHeight] = useState<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const fit = () => {
+      const el = panelEl.current;
+      if (!el) return;
+      const top = el.getBoundingClientRect().top;
+      let bottom = window.innerHeight;
+      for (const nav of document.querySelectorAll('nav')) {
+        const r = nav.getBoundingClientRect();
+        if (getComputedStyle(nav).position === 'fixed' && r.height > 0 && r.top > top) bottom = Math.min(bottom, r.top);
+      }
+      setMaxHeight(Math.max(160, Math.min(512, bottom - top - 8)));
+    };
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
   }, [open]);
   const panel = requestsPanel(requests.data ?? [], now);
   // Nothing armed, open or recent: no button (the bar stays as it was).
@@ -147,9 +181,15 @@ export function RequestsButton({ runId }: { runId: string }) {
           role="dialog"
           aria-label="Follow-ups and requests"
           data-testid="chat-requests-panel"
+          ref={panelEl}
+          style={maxHeight ? { maxHeight } : undefined}
           className="absolute top-full right-2 z-30 mt-1 flex max-h-[min(70vh,32rem)] w-[26rem] max-w-[calc(100%-1rem)] flex-col gap-3 overflow-y-auto rounded-lg border border-bd bg-s1 p-3 text-[12px] shadow-xl"
         >
-          <RequestsPanelBody panel={panel} now={now} onJump={(id) => jumpTo(id) && setOpen(false)} />
+          <RequestsPanelBody
+            panel={panel}
+            now={now}
+            onJump={(id) => void jumpTo(id).then((ok) => ok && setOpen(false))}
+          />
         </div>
       ) : null}
     </div>
@@ -214,9 +254,9 @@ function FollowUpRow({ request, now }: { request: ChatRequest; now: number }) {
       </p>
       <p
         className="line-clamp-3 min-w-0 [overflow-wrap:anywhere] whitespace-pre-line text-tx2"
-        title={spec.instruction}
+        title={plain(spec.instruction)}
       >
-        {spec.instruction}
+        {plain(spec.instruction)}
       </p>
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-tx3">
         <span>

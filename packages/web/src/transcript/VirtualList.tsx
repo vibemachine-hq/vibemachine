@@ -53,6 +53,17 @@ export function findIndex(offsets: readonly number[], y: number): number {
   return lo;
 }
 
+/** The window event that asks the windowed lists to bring a row into view by its key ({@link revealRow}). */
+export const REVEAL_ROW = 'vibem:reveal-row';
+
+/**
+ * Brings the row `key` into view in whichever windowed list has it, mounting it first (task VM-1363: the chat's requests
+ * panel jumps to a card far up a long transcript). Rows already mounted are just scrolled to.
+ */
+export function revealRow(key: string): void {
+  window.dispatchEvent(new CustomEvent<string>(REVEAL_ROW, { detail: key }));
+}
+
 export interface VirtualListProps {
   count: number;
   keyOf: (i: number) => string;
@@ -102,6 +113,8 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
   estimateRef.current = estimate;
   /** key → index of the mounted rows. */
   const mounted = useRef(new Map<string, number>());
+  const keyOfRef = useRef(keyOf);
+  keyOfRef.current = keyOf;
 
   /** Recomputes the mounted range from the scroll position. */
   const update = useCallback(() => {
@@ -153,6 +166,35 @@ export function VirtualList({ count, keyOf, estimate, render, follow, gap = 8, j
       offIntent();
     };
   }, [update, toEnd, follow]);
+
+  // A row asked for by key (VM-1363): scroll to its offset (a third down the view) so it mounts; that unpins the end.
+  useEffect(() => {
+    const onReveal = (e: Event) => {
+      const key = (e as CustomEvent<string>).detail;
+      const el = list.current;
+      const s = scroller.current;
+      const o = offsetsRef.current;
+      if (!el || !s) return;
+      let i = -1;
+      for (let j = 0; j < o.length - 1; j++) {
+        if (keyOfRef.current(j) === key) {
+          i = j;
+          break;
+        }
+      }
+      if (i < 0) return;
+      const listTop =
+        s instanceof Window
+          ? el.getBoundingClientRect().top + window.scrollY
+          : el.getBoundingClientRect().top - s.getBoundingClientRect().top + s.scrollTop;
+      stick.current.pinned = false;
+      stick.current.expectScroll();
+      scrollToY(s, Math.max(0, listTop + o[i]! - metrics(s).height / 3));
+      update();
+    };
+    window.addEventListener(REVEAL_ROW, onReveal);
+    return () => window.removeEventListener(REVEAL_ROW, onReveal);
+  }, [update]);
 
   // New rows or new measurements: recompute the range; stay at the end while pinned.
   useIsoLayoutEffect(() => {
