@@ -771,6 +771,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   const branches = Object.entries(run.branches ?? {});
   const s = run.stamps;
+  const none = noUsage(run);
   return (
     <div className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
       <Card>
@@ -820,14 +821,17 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
         <CardHeader title="Usage" />
         <dl className="py-2">
           {/* Token counts and cost in mono, like the run meta (DESIGN §6, VM-393). */}
+          {/* A run that ended before it started used nothing: "–" as in the runs list, not 0 / 0 (VM-393, VM-1238). */}
           <Row label="Input">
-            <span className={mono}>{tokens(run.usage.input)}</span>
+            <span className={mono}>{none ? '–' : tokens(run.usage.input)}</span>
           </Row>
           <Row label="Output">
-            <span className={mono}>{tokens(run.usage.output)}</span>
+            <span className={mono}>{none ? '–' : tokens(run.usage.output)}</span>
           </Row>
           <Row label="Cache read / write">
-            <span className={mono}>{`${tokens(run.usage.cache_read)} / ${tokens(run.usage.cache_write)}`}</span>
+            <span className={mono}>
+              {none ? '–' : `${tokens(run.usage.cache_read)} / ${tokens(run.usage.cache_write)}`}
+            </span>
           </Row>
           {run.usage.reasoning ? (
             <Row label="Reasoning">

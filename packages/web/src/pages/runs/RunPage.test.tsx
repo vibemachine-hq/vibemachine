@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
-import { emptyFailedText, FailedEmpty, runGpusText, runKey, runReasonText } from './RunPage.js';
+import { emptyFailedText, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
@@ -336,5 +336,34 @@ describe('the live run keeps its transcript room at 1280×800 (VM-1235, attempt 
     );
     expect(hint).toMatch(/^[^>]*lg:whitespace-nowrap/);
     expect(hint).toContain('lg:truncate');
+  });
+});
+
+describe('Details › Usage of a run that never started (VM-1238)', () => {
+  const details = (r: Run) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunDetails run={r} project={project} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  const usage = (html: string) => html.slice(html.indexOf('>Usage</h2>'), html.indexOf('>Versions</h2>'));
+
+  it('says "–" like the runs list, not 0 / 0', () => {
+    const never = {
+      ...ended,
+      started_at: null,
+      usage: { input: 0, output: 0, cache_read: 0, cache_write: 0, cost_usd: 0 },
+    } as unknown as Run;
+    const u = usage(details(never));
+    expect(u).not.toMatch(/>0<|0 \/ 0/);
+    expect(u.match(/>–</g)?.length).toBe(4);
+  });
+
+  it('a run that ran keeps its numbers', () => {
+    const u = usage(details(ended));
+    expect(u).toContain('>48k<');
+    expect(u).toContain('0 / 0');
   });
 });

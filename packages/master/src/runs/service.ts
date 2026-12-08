@@ -2363,7 +2363,8 @@ export class RunService {
           ? reason?.includes(OOM_CHILD_NOTE)
             ? 'warn'
             : 'ok'
-          : status === 'failed'
+          : // A lost run is a failure like a failed one (VM-400): red, not a warning (VM-1238).
+            status === 'failed' || status === 'lost'
             ? 'failed'
             : 'warn',
       detail: `${status}${reason ? `: ${reason}` : ''} (by ${actor})`,

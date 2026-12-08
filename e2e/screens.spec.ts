@@ -17094,6 +17094,41 @@ test("board live mark, runs rows, project header and the run page say when a liv
   expect(w.problems).toEqual([]);
 });
 
+test('run page cosmetics round 3: Details usage of a run that never started, one duration format, one todo name (VM-1238)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  type R = Item & { mode: string; status: string; started_at: string | null };
+  const long = 'kvartyrna-bukhhalteriia';
+  const p = await api<Item>(page, `/projects/${long}`);
+  const runs = (await api<{ items: R[] }>(page, `/runs?project=${p.id}&limit=50`)).items;
+  // Details › Usage of a run that failed before it started: "–" like the runs list, not 0 / 0.
+  const never = runs.find((r) => r.status === 'failed' && !r.started_at)!;
+  expect(never, 'a seeded run that failed before it started').toBeTruthy();
+  await page.goto(`${base()}/projects/${long}/runs/${never.id}?tab=details`);
+  await settle(page);
+  const usage = page
+    .locator('section, div')
+    .filter({ has: page.getByRole('heading', { name: 'Usage', exact: true }) })
+    .last();
+  await expect(usage).toContainText(/Input\s*–\s*Output\s*–\s*Cache read \/ write\s*–/);
+  await expect(usage).not.toContainText('0 / 0');
+  await check(page, w, info, 'run1238-details-never-started');
+  // Live: the control bar says how long the run ran like the header (`1h 55m`), the todo card has the transcript's
+  // name, and without live data Subagent calls is "—", not 0.
+  const live = runs.find((r) => r.status === 'running')!;
+  expect(live, 'the seeded running run').toBeTruthy();
+  await page.goto(`${base()}/projects/${long}/runs/${live.id}?tab=live`);
+  await settle(page);
+  const bar = page.getByLabel('Run control');
+  await expect(bar).toContainText(/ran (\d+s|\d+m|\d+h \d{2}m|\d+d \d+h)/);
+  await expect(bar).not.toContainText(/ran \d+ min/);
+  await expect(page.getByText("Agent's plan")).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Todos', exact: true })).toBeVisible();
+  await check(page, w, info, 'run1238-live');
+  expect(w.problems).toEqual([]);
+});
+
 test('run page cosmetics round 2: phone tabs span the cards, Log one column and 1 CPU, Skills mono (VM-623)', async ({
   page,
 }, info) => {
