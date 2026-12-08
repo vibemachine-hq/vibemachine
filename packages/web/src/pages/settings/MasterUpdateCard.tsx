@@ -206,7 +206,9 @@ function ApplyLine({ status: s, error }: { status: MasterUpdateStatus; error: un
           <span className="min-w-0 break-words">
             {a.run.status === 'waiting_approval'
               ? `Update to ${a.run.tag ?? '?'} waits for your approval in the inbox.`
-              : `Last update${a.run.tag ? ` to ${a.run.tag}` : ''} ${a.run.status.replace('_', ' ')} ${ago(a.run.ended_at ?? a.run.created_at)}`}
+              : ACTIVE.has(a.run.status)
+                ? `Update${a.run.tag ? ` to ${a.run.tag}` : ''} ${a.run.status.replace('_', ' ')}, started ${ago(a.run.created_at)}`
+                : `Last update${a.run.tag ? ` to ${a.run.tag}` : ''} ${a.run.status.replace('_', ' ')} ${ago(a.run.ended_at ?? a.run.created_at)}`}
             {a.run.error && a.run.status === 'failed' ? `: ${a.run.error}` : ''}
           </span>
           <Link to={`/pipelines/${a.pipeline}/runs/${a.run.id}`} className="ml-auto text-blue hover:underline">

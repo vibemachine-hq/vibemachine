@@ -55,7 +55,7 @@ export class MasterUpdater {
       ? 'the pipeline executor is not running on this master'
       : !p
         ? `no global pipeline "${this.name}": add docs/pipelines/self-update.yaml (edit its hosts and vars first) ` +
-          'with `vibem pipeline add -f self-update.yaml --global`'
+          'with vibem pipeline add -f self-update.yaml --global'
         : !p.enabled
           ? `the global pipeline "${this.name}" is disabled`
           : null;

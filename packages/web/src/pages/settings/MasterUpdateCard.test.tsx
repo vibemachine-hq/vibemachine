@@ -110,6 +110,7 @@ describe('VibeMachine updates card (VM-1334)', () => {
     const html = render(status({ apply: { ...status().apply, run } }));
     expect(html).toContain(`href="/pipelines/self-update/runs/${RUN}"`);
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Update now<\/button>/);
+    expect(html).toContain('Update to v0.5.0 running, started');
     const waiting = render(status({ apply: { ...status().apply, run: { ...run, status: 'waiting_approval' } } }));
     expect(waiting).toContain('waits for your approval in the inbox');
   });

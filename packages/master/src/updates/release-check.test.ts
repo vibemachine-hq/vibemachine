@@ -297,6 +297,13 @@ describe('githubReleaseSource', () => {
     expect(await source.release('v9.9.9')).toBeNull();
   });
 
+  it('an unreachable host names the host and the cause', async () => {
+    const fetch = vi.fn(async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+    });
+    await expect(githubReleaseSource({ fetch }).tags()).rejects.toThrow('ghcr.io unreachable: ECONNREFUSED');
+  });
+
   it('a GitHub error is an error, not "no release"', async () => {
     const fetch = vi.fn(async () => new Response('rate limited', { status: 403 }));
     await expect(githubReleaseSource({ fetch }).commits()).rejects.toThrow('answered 403');

@@ -108,7 +108,17 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
   const repo = opts.repo ?? DEFAULT_UPDATE_REPO;
   const api = (opts.api ?? DEFAULT_GITHUB_API).replace(/\/+$/, '');
   const branch = opts.branch ?? 'main';
-  const doFetch: Fetch = opts.fetch ?? ((url, init) => fetch(url, init));
+  const plain: Fetch = opts.fetch ?? ((url, init) => fetch(url, init));
+  // "fetch failed" says nothing: name the host and the cause (ECONNREFUSED, ENOTFOUND, a timeout).
+  const doFetch: Fetch = async (url, init) => {
+    try {
+      return await plain(url, init);
+    } catch (err) {
+      const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+      const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
+      throw new Error(`${new URL(url).host} unreachable: ${why}`);
+    }
+  };
   const timed = (signal?: AbortSignal) =>
     signal
       ? AbortSignal.any([signal, AbortSignal.timeout(REQUEST_TIMEOUT_MS)])
@@ -141,7 +151,11 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
       headers: { 'user-agent': USER_AGENT },
       signal: timed(signal),
     });
-    if (!t.ok) throw new Error(`${registry} refused an anonymous pull token (${t.status})`);
+    if (!t.ok) {
+      throw new Error(
+        `${registry} refused an anonymous pull token (${t.status}): ${image} is not published or not public`,
+      );
+    }
     const body = (await t.json()) as { token?: string; access_token?: string };
     token = body.token ?? body.access_token ?? null;
     if (!token) throw new Error(`${registry} sent no pull token`);
@@ -162,7 +176,9 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
   return {
     async tags(signal) {
       const tags: string[] = [];
-      let url: string | null = `https://${registry}/v2/${path}/tags/list?n=1000`;
+      // Like Docker, a registry on this machine is plain http (a local mirror or a test registry).
+      const scheme = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(registry) ? 'http' : 'https';
+      let url: string | null = `${scheme}://${registry}/v2/${path}/tags/list?n=1000`;
       for (let page = 0; url && page < MAX_TAG_PAGES; page++) {
         const res = await registryGet(url, signal);
         if (res.status === 404) throw new Error(`${image} is not on ${registry} (404)`);
