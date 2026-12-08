@@ -6354,6 +6354,8 @@ async function smallTargets(page: Page): Promise<string[]> {
     for (const el of els) {
       const r = el.getBoundingClientRect();
       if (r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === 'hidden') continue;
+      // The body of a closed <details> keeps a layout box but is not rendered (content-visibility: hidden).
+      if (!el.checkVisibility({ visibilityProperty: true })) continue;
       if (el.closest('[aria-hidden="true"], [inert], [aria-readonly="true"]')) continue;
       let [l, t, rr, b] = [r.left, r.top, r.right, r.bottom];
       const after = getComputedStyle(el, '::after');
@@ -6434,6 +6436,53 @@ test('phone touch targets are at least 44 px: Settings, Notifications, Prompt bu
     found.push(...(await smallTargets(page)).map((s) => `${path}: ${s}`));
     await check(page, w, info, shot);
   }
+  expect(found).toEqual([]);
+  expect(w.problems).toEqual([]);
+});
+
+test('phone touch targets are at least 44 px: run pages and their tabs, the Stop dialog, the runs list, a stopped chat (VM-1237)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== 'phone', 'touch targets are a phone check; desktop keeps its density');
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const runsOf = async (slug: string) => {
+    const p = await api<Item>(page, `/projects/${slug}`);
+    return (await api<{ items: (Item & { mode: string; status: string })[] }>(page, `/runs?project=${p.id}&limit=50`))
+      .items;
+  };
+  const shop = await runsOf('shop');
+  const live = shop.find((r) => r.status === 'running' && r.mode === 'dev')!;
+  expect(live, LIVE_SHOP_RUN).toBeTruthy();
+  const chat = shop.find((r) => r.mode === 'chat' && ['stopped', 'succeeded', 'failed'].includes(r.status));
+  const failed = (await runsOf('sync-music')).find((r) => r.mode === 'test' && r.status === 'failed')!;
+  const screens: [string, string][] = [
+    ...['transcript', 'live', 'log', 'artifacts', 'details'].map((t): [string, string] => [
+      `/projects/shop/runs/${live.id}?tab=${t}`,
+      `touch1237-live-${t}`,
+    ]),
+    ...['transcript', 'log', 'artifacts', 'details'].map((t): [string, string] => [
+      `/projects/sync-music/runs/${failed.id}?tab=${t}`,
+      `touch1237-failed-${t}`,
+    ]),
+    ['/projects/shop/runs', 'touch1237-runs'],
+    ['/projects/sync-music/runs', 'touch1237-runs-music'],
+    ...(chat ? [[`/projects/shop/chats/${chat.id}`, 'touch1237-chat-ended'] as [string, string]] : []),
+  ];
+  const found: string[] = [];
+  for (const [path, shot] of screens) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    found.push(...(await smallTargets(page)).map((s) => `${path}: ${s}`));
+    await check(page, w, info, shot);
+  }
+  // The Stop dialog (its close × and buttons) on the live run.
+  await page.goto(`${base()}/projects/shop/runs/${live.id}`);
+  await settle(page);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  found.push(...(await smallTargets(page)).map((s) => `Stop dialog: ${s}`));
+  await check(page, w, info, 'touch1237-stop-dialog');
   expect(found).toEqual([]);
   expect(w.problems).toEqual([]);
 });

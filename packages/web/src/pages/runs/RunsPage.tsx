@@ -97,7 +97,8 @@ export function useRunNames(): RunNames {
   };
 }
 
-const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
+// 44 px on phones (VM-1237, DESIGN §6): a select gets no `hit` area of its own.
+const select = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11';
 
 /** Sortable columns of the runs table (VM-1015): the loaded runs sort in the page; default newest first. */
 export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColumns<Run> {
