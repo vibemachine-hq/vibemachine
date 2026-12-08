@@ -1,17 +1,18 @@
-// VM-1223 repro (data): history retention (`gc`, history.retention_days.task = 90) deletes *every* record of a task
-// untouched for 90 days, including the snapshot of its current version. The first write after that can no longer be
-// reverted: revert-own says "your last write created the task", undo-by-actor skips it ("no earlier version").
-import type { HistoryUndoResult, Project, Task } from '../../../../packages/shared/src/index.js';
+// VM-1289 (found by the VM-1223 backend bug hunt): history retention (`gc`, history.retention_days.task = 90) deleted
+// *every* record of a task untouched for 90 days, including the snapshot of its current version, so the first write
+// after that could no longer be reverted (revert-own: "your last write created the task"; undo-by-actor skipped it).
+// Retention now keeps each entity's newest record.
+import type { HistoryUndoResult, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { gcRunner } from '../../../../packages/master/src/jobs/gc.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { gcRunner } from '../src/jobs/gc.js';
+import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance;
@@ -50,7 +51,10 @@ async function call<T = Record<string, unknown>>(method: string, url: string, pa
 
 const DAY = 86_400_000;
 const runGc = () =>
-  gcRunner(mdb.repos, () => Date.now() + 100 * DAY)({
+  gcRunner(
+    mdb.repos,
+    () => Date.now() + 100 * DAY,
+  )({
     progress: () => {},
     log: () => {},
     signal: new AbortController().signal,
@@ -63,8 +67,8 @@ it('a task untouched for > 90 days keeps its current version in history, so the 
   // The controller edits the task, then wants to undo its own write.
   expect((await call('PATCH', `/tasks/${t.key}`, { title: 'wrong edit' }, ctl)).status).toBe(200);
   const undone = await call<{ message?: string }>('POST', `/tasks/${t.key}/revert`, undefined, ctl);
-  expect(JSON.stringify(undone.body)).not.toMatch(/created/);
-  expect(undone.status).toBe(200);
+  // Before the fix: 409 "your last write created DEM-1; there is no earlier version".
+  expect(undone.status, JSON.stringify(undone.body)).toBe(200);
   expect((await call<Task>('GET', `/tasks/${t.key}`)).body.title).toBe('original title');
 });
 

@@ -1417,7 +1417,8 @@ Layered: **global → project → mode → task** (deep merge, later wins). Stor
 `vibem config`. Schema in `packages/shared` (zod), validated on write, effective config visible with provenance
 (`vibem config get --effective --explain`). Writes are JSON Merge Patches per layer (API.md "Config": `null` removes an override, `{"$null": true}` stores an
 explicit `null` that turns off a key whose default is not null, e.g. quiet hours or the digest); history
-retention is config `history.retention_days` (default: tasks 90 days, everything else kept), applied by the `gc` job.
+retention is config `history.retention_days` (default: tasks 90 days, everything else kept), applied by the `gc` job;
+it never removes an entity's newest record, its current version, which revert and undo by actor restore (VM-1289).
 
 ```yaml
 modes:

@@ -211,9 +211,10 @@ describe('project config', () => {
 });
 
 describe('history retention (gc job)', () => {
-  it('purges task history older than history.retention_days.task', async () => {
+  it('purges task history older than history.retention_days.task but the current version (VM-1289)', async () => {
     const t = (await call<{ key: string }>('POST', '/projects/sync-music/tasks', { title: 'old' })).body;
-    expect((await call<{ items: unknown[] }>('GET', `/history?entity=task&id=${t.key}`)).body.items).toHaveLength(1);
+    await call('PATCH', `/tasks/${t.key}`, { title: 'older' });
+    expect((await call<{ items: unknown[] }>('GET', `/history?entity=task&id=${t.key}`)).body.items).toHaveLength(2);
     // The record is stamped by the database clock (2026-11-24); the gc job runs with the app clock (2027-01-01).
     await call('PATCH', '/config', { history: { retention_days: { task: 1 } } });
     const gc = await call<JobAccepted>('POST', '/system/gc', {});
@@ -221,6 +222,8 @@ describe('history retention (gc job)', () => {
     const job = (await call<Job>('GET', `/jobs/${gc.body.job_id}`)).body;
     expect(job.status).toBe('succeeded');
     expect(job.result).toMatchObject({ history_purged: { task: 1 } });
-    expect((await call<{ items: unknown[] }>('GET', `/history?entity=task&id=${t.key}`)).body.items).toEqual([]);
+    // The newest record is the current version: revert and undo-by-actor of the next write need it.
+    const left = (await call<{ items: { version: number }[] }>('GET', `/history?entity=task&id=${t.key}`)).body.items;
+    expect(left.map((r) => r.version)).toEqual([2]);
   });
 });
