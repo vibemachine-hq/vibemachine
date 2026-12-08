@@ -32,6 +32,13 @@ def vibem(*a):
     return r.stdout
 
 
+def attach(key, fid, shots):
+    # Run tokens may not attach files to tasks they did not start (403), but a run artifact may be linked to any task
+    # of the project (`vibem artifact add --task`, API.md POST /runs/:id/artifacts): the task's attachments list it.
+    for n, s in enumerate(shots, 1):
+        vibem('artifact', 'add', s, '--task', key, '--kind', 'screenshot', '--name', f'{fid}-{n}.png')
+
+
 def body(f):
     parts = [f"**Screen:** {f['screen']} (`{f.get('path', '')}`)",
              f"**Viewport / theme:** {', '.join(VARIANT.get(v, v) for v in f.get('variants', []))}",
@@ -57,17 +64,15 @@ for f in findings:
         key = f['existing']
         note = f"Round 3 (UI audit VM-1222, 2026-12-08): {f['title']}\n\n" + body(f)
         vibem('task', 'note', key, note)
-        if shots:
-            vibem('task', 'attach', key, *shots)
+        attach(key, f['id'], shots)
         print(f"{f['id']}: note on {key}")
     else:
         a = ['task', 'add', f['title'], '-d', body(f), '--type', 'bug', '--priority', str(f['priority']),
              '--milestone', f['milestone'], '--label', ','.join(['ui', *f.get('labels', [])]), '--backlog', '--json']
         for acc in f.get('acc', []):
             a += ['--acc', acc]
-        for s in shots:
-            a += ['--attach', s]
         key = json.loads(vibem(*a))['key']
+        attach(key, f['id'], shots)
         print(f"{f['id']}: {key}  {f['title']}")
     if not dry:
         filed[f['id']] = key

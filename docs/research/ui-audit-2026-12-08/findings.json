@@ -640,7 +640,7 @@
    "project1"
   ],
   "kind": "cosmetic",
-  "title": "Integrations cosmetics: test error shown twice with nested '(host not found (DNS))', 'Add a ai integration', 'GitHub (GitHub)', Registry Add opens on a git preset, two primary buttons on AI, raw role names 'Repo Host'/'Ai' in project Settings",
+  "title": "Integrations cosmetics: test error shown twice, 'Add a ai integration', 'GitHub (GitHub)', Registry Add opens on a git preset, two primary buttons on AI, raw role names 'Repo Host'/'Ai'",
   "screen": "Integrations pages, project Settings › Integrations",
   "path": "",
   "variants": [
@@ -1010,7 +1010,7 @@
    "project10"
   ],
   "kind": "cosmetic",
-  "title": "Project pages cosmetics: Repos link says 'Settings › Git', project Inbox wraps everything in a 'Shop' group, 'sleeping' vs 'idle' for one chat, stuck lane as plain yellow text, dormant workshop 'Status active'",
+  "title": "Project pages cosmetics: Repos link 'Settings › Git', project Inbox wraps all in a 'Shop' group, 'sleeping' vs 'idle' for one chat, stuck lane as plain yellow text, dormant workshop 'Status active'",
   "screen": "Project tabs (Repos, Inbox, Chats/Runs, Lanes, workshop Settings)",
   "path": "",
   "variants": [
@@ -1076,5 +1076,150 @@
   ],
   "recheck": "Cards shot by my own script (the background job's /tmp/audit/widgets/ did not exist yet), light theme, Shop controller, tall viewports so the virtualised transcript does not overlap. Phone table: Mode column 50 px wide, 'merg / e' and the long research value in ~25 lines; 'More columns to the right'. Follow-ups now read 'stops waiting 15 Dec 2026, 01:47' / 'When: at 2026-12-09 13:47 UTC' and 'When: cron 0 9 * * 1 (Europe/Kyiv), at 2026-12-14 07:00 UTC' (times differ from the finding's 00:54/12:54). Node chart axis now '7 Dec 02:03 · 7 Dec 13:45 · 01:47'. Toggle: on phone it sits on its own line at the left under a wrapped note (Node chart, Runs by mode) but at the right when there is no note (Cost per day); at 1280 it is right of the note, or alone on its own line at the right with no note. Also seen (not in the finding): the 'Cost per day' chart's axis uses ISO dates '2026-12-01 · 2026-12-04 · 2026-12-07' while the Node chart uses '7 Dec 02:03' (another format mix); the table's Succeeded column shows 0.8% / 0.7% / 1%: the seed (seed-widgets.mjs:93-99) passes fractions (ok: 0.8) with format percent, while the format means 0-100 (CPU columns, DataRequestCard.tsx:44-45) — a seed artefact, not a UI bug; do not file it.",
   "reproduces": true
+ },
+ {
+  "kind": "bug",
+  "existing": null,
+  "regression_of": null,
+  "screen": "usage (Accounts section; also usage-by-account, usage-tokens-30d-model, usage-by-project-split)",
+  "path": "/usage",
+  "variants": [
+   "dark-d",
+   "light-wide",
+   "light-w1440",
+   "dark-w1440"
+  ],
+  "title": "Usage › Accounts: the red 'at its limit' band runs past the chart, out of the account card and the section card into the page gutter",
+  "wrong": "codex-pi card ('limited until 02:57', 'At its limit 25 min in this range'), history of 2 slots (8 Dec 01:00 – 8 Dec 02:00): the band of the last slot starts mid-plot and runs half a plot width past the chart's right edge. At 1280 it crosses the codex-pi card border and the Accounts card border; at 1920 it reaches into the empty gutter right of the 1240 px column. Where the two slot bands overlap the red is darker, so the plot reads as two different levels of 'limited'. Light 1280 at 01:4x showed the same plot fully red without the spill only because both slots were limited inside the plot.",
+  "steps": "Seeded master with an account limited now (codex-pi). Open /usage at 1280 or 1920, Accounts card, codex-pi chart.",
+  "expected": "The band marks only the at-limit periods inside the plot (AccountsSection.tsx:5 'range with the periods the account was at its limit'); nothing is drawn outside the card (DESIGN §1: 1 px borders define structure; brief: no overflow/overlap). First and last slot bands should be clipped to [0, W] (half bands at the ends), or the svg should clip.",
+  "cause": "packages/web/src/pages/usage/AccountsSection.tsx:203-204 — rect x = max(0, x(i) - band/2), width = band: the last slot's rect ends at W + band/2 (with 2 slots band = W, so it spans W/2…1.5W) and the first slot's clamped rect is not shortened; the svg has overflow-visible (line 179) so nothing clips it.",
+  "priority": 2,
+  "milestone_hint": "usage",
+  "screenshots": [
+   "/tmp/audit/darkwide/f-usage-limit-band-dark-d.png",
+   "/tmp/audit/darkwide/f-usage-limit-band-1920.png",
+   "/tmp/audit/darkwide/f-usage-limit-band-dark-w1440.png"
+  ],
+  "id": "dw-usage-limit-band",
+  "milestone": "M22",
+  "labels": [
+   "usage"
+  ],
+  "acc": [
+   "The band marks only the at-limit periods inside the plot (AccountsSection.tsx:5 'range with the periods the account was at its limit'); nothing is drawn outside the card (DESIGN §1: 1 px borders define structure; brief: no overflow/overlap). First and last slot bands should be clipped to [0, W] (half bands at the ends), or the svg should clip.",
+   "e2e at 1280, 1440 and 1920 px (light/dark) asserts the fix"
+  ],
+  "refs": [
+   "darkwide"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "regression_of": null,
+  "screen": "workshop-home (Where we left off), global-controller and project controller intros (shop/music/long), Integrations › Notifications and Git help, Settings help paragraphs",
+  "path": "/projects/tcl-tv-cleanup/",
+  "variants": [
+   "light-w1440",
+   "dark-w1440",
+   "light-wide"
+  ],
+  "title": "Wide screens: prose runs the full 1240 px column — workshop 'Where we left off' chat summary ~170 characters per line, controller intros one 1200 px line, help paragraphs ~190 characters",
+  "wrong": "At 1920: workshop 'Where we left off' summary paragraph is 1204 px wide ('Asked: the ads came back after last night's update. Found 4 removed packages re-enabled by firmware V8-T658T02 and removed them again; saved the steps as the runbook Re-apply debloat.' on one line); at 1440 1100 px. Global controller intro 'It sees every project, node and account. Describe something … once you agree.' is a single 1206 px line; project controller intro 'It plans milestones and tasks, …' 1206 px. Help text: Integrations › Notifications 'Create a bot with @BotFather…' and 'Subscribe to the topic in the ntfy app…' 1206 px at 12 px (~190 chars), Integrations › Git 'Any other git remote works too…' 1206 px, Settings › Permissions/Security/General/Templates/Updates explanations 1000–1040 px (~150–165 chars).",
+  "steps": "Open /projects/tcl-tv-cleanup/, /controller, /projects/sync-music/controller, /integrations/notifications, /integrations/git at 1440×900 or 1920×1080.",
+  "expected": "DESIGN §3 line 70-71: 'Inside the column, prose keeps a readable measure of its own (transcript messages and chat summaries at most 72ch)'; VM-386's accepted rule: 'Prose keeps its 72ch measure inside'. The SummaryStrip (DESIGN line 171) is a chat summary and the controller intro sits in the transcript; help paragraphs should take the same cap (e.g. max-w-[72ch] like RegistrySettings.tsx:193 already does).",
+  "cause": "packages/web/src/pages/workshop/WorkshopSummary.tsx:53 (summary <p> without max-w-[72ch]); packages/web/src/pages/Pages.tsx:68 and packages/web/src/pages/ProjectPage.tsx:1009 (intro <p> without a measure); packages/web/src/pages/settings/NotificationsSettings.tsx:516, packages/web/src/pages/settings/GitSettings.tsx:616 (help paragraphs) — only RegistrySettings.tsx:193 caps help text at 72ch.",
+  "priority": 3,
+  "milestone_hint": "ui-polish (wide screens)",
+  "screenshots": [
+   "/tmp/audit/darkwide/f-workshop-summary-1920.png",
+   "/tmp/audit/darkwide/f-gc-intro-1920.png",
+   "/tmp/audit/darkwide/f-integrations-help-1920.png",
+   "/tmp/audit/darkwide/f-workshop-summary-dark-w1440.png"
+  ],
+  "id": "dw-wide-prose",
+  "milestone": "M12",
+  "labels": [
+   "wide"
+  ],
+  "acc": [
+   "DESIGN §3 line 70-71: 'Inside the column, prose keeps a readable measure of its own (transcript messages and chat summaries at most 72ch)'; VM-386's accepted rule: 'Prose keeps its 72ch measure inside'. The SummaryStrip (DESIGN line 171) is a chat summary and the controller intro sits in the transcript; help paragraphs should take the same cap (e.g. max-w-[72ch] like RegistrySettings.tsx:193 already does).",
+   "e2e at 1280, 1440 and 1920 px (light/dark) asserts the fix"
+  ],
+  "refs": [
+   "darkwide"
+  ]
+ },
+ {
+  "kind": "cosmetic",
+  "existing": null,
+  "regression_of": null,
+  "screen": "every page with the top bar; project pages and Dashboard with the 'Scheduler is off' banner",
+  "path": "/projects/shop/board",
+  "variants": [
+   "light-wide"
+  ],
+  "title": "Wide screens: top bar (title, search, health, live) and the 'Scheduler is off' banner span the whole main area while the content is the centred 1240 px column — project name shown twice 190 px apart",
+  "wrong": "At 1920 on /projects/shop/board: top-bar title 'Shop' at x≈256, the project header 'Shop' (h1 too) at x≈449; search/health/live end at x≈1895 while the column (Run now) ends at x≈1688; the banner's 'Turn on' sits at x≈1880, 190 px right of the content edge. Same on Dashboard ('Dashboard' title at 256, KPI tiles from 449). At 1280 and 1440 the edges coincide (the column fills the main area); the misalignment appears once the 1240 px column is centred, i.e. windows wider than ~1520 px, and grows to ~190 px per side at 1920.",
+  "steps": "Open /projects/shop/board or / at 1920×1080 and compare the left/right edges of the top bar and banner with the page header and cards.",
+  "expected": "DESIGN §3 'Wide screens' (lines 68-74): one centred 1240 px column 'so the content edges never jump'; the project tab-bar divider was already made to end at the column edges (VM-433/VM-386). The top bar content and the scheduler banner content should sit in the same column (inner wrapper mx-auto max-w-[1240px], background/border full width), which also stops the duplicated project name drifting apart.",
+  "cause": "packages/web/src/shell/Shell.tsx:410 (header flex px-6 over the full main width, title <h1> at line 414); packages/web/src/ui/scheduler.tsx:65 (banner px-6 full width); page column in packages/web/src/pages/ProjectPage.tsx:236 / DashboardPage.tsx:189 (mx-auto max-w-[1240px]).",
+  "priority": 3,
+  "milestone_hint": "ui-polish (wide screens)",
+  "screenshots": [
+   "/tmp/audit/darkwide/f-topbar-1920-shop.png",
+   "/tmp/audit/darkwide/f-topbar-1920-dash.png"
+  ],
+  "id": "dw-wide-topbar",
+  "milestone": "M12",
+  "labels": [
+   "wide",
+   "shell"
+  ],
+  "acc": [
+   "DESIGN §3 'Wide screens' (lines 68-74): one centred 1240 px column 'so the content edges never jump'; the project tab-bar divider was already made to end at the column edges (VM-433/VM-386). The top bar content and the scheduler banner content should sit in the same column (inner wrapper mx-auto max-w-[1240px], background/border full width), which also stops the duplicated project name drifting apart.",
+   "e2e at 1280, 1440 and 1920 px (light/dark) asserts the fix"
+  ],
+  "refs": [
+   "darkwide"
+  ]
+ },
+ {
+  "id": "l-earlier-session-pending",
+  "kind": "bug",
+  "refs": [
+   "lead"
+  ],
+  "title": "Global controller: open requests (questions, owner_action, plan, diff) of a lost session stay 'pending' but are hidden behind 'Show earlier session (1 more)'; expanded, they look answerable",
+  "screen": "global-controller (also project controllers)",
+  "path": "/controller",
+  "variants": [
+   "light-d",
+   "dark-d",
+   "light-p",
+   "dark-p"
+  ],
+  "steps": "Seeded master with seed-widgets.mjs: the global controller session holds pending questions, owner_action, plan and diff requests. Let the session end (here: node pi5-master unreachable for 10 min → run 'lost'). Open /controller at 1280 or 390.",
+  "wrong": "The page opens on an empty new session ('Your next message starts a new session.') with a 'Show earlier session (1 more)' pill; nothing says that four owner requests are still open, and they are not in the Inbox. GET /runs/<session>/chat-requests returns questions/owner_action/plan/diff with state 'pending' although the run is 'lost' ('the session is gone'). Clicking 'Show earlier session' shows the cards with live radio buttons, checkboxes and Submit, as if they could still be answered (answering a gone session returns 409 no_session). Plain chats close their requests at the end ('the chat ended'); controller sessions do not.",
+  "expected": "DESIGN.md: the owner must see what waits for them (Needs-you/Inbox principle) and a card that cannot be answered must not look answerable; plain chats already cancel their open requests when the chat ends ('the chat ended', packages/master/src/runs/chat-requests.ts:933-936). Either the requests of an ended controller session are carried over / re-asked in the next session, or they are closed with a reason, and the collapsed 'Show earlier session' row says how many requests still wait.",
+  "acc": [
+   "DESIGN.md: the owner must see what waits for them (Needs-you/Inbox principle) and a card that cannot be answered must not look answerable; plain chats already cancel their open requests when the chat ends ('the chat ended', packages/master/src/runs/chat-requests.ts:933-936). Either the requests of an ended controller session are carried over / re-asked in the next session, or they are closed with a reason, and the collapsed 'Show earlier session' row says how many requests still wait.",
+   "Checked at 1280 and 390 px in light and dark; a unit test (chat-requests settle for controller runs) and an e2e test cover it"
+  ],
+  "cause": "packages/master/src/runs/chat-requests.ts:925-936 settle() cancels pending requests only for run.mode === 'chat'; inheritedFollowUps (:244-256) carries only follow_up requests into the next controller session; packages/web/src/pages/controller/EarlierSessions.tsx (collapsed pill without a pending count)",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "controller",
+   "widgets"
+  ],
+  "regression_of": null,
+  "existing": null,
+  "screenshots": [
+   "/tmp/audit/lead/earlier-collapsed-d.png",
+   "/tmp/audit/lead/earlier-expanded-d.png",
+   "/tmp/audit/lead/earlier-collapsed-p.png"
+  ]
  }
 ]
