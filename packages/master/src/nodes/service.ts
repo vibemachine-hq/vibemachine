@@ -6,6 +6,7 @@
 import type { Readable } from 'node:stream';
 import {
   IMAGE_BUILD_PROTOCOL,
+  parseExternalSecretRef,
   NODE_LOG_PROTOCOL,
   type NodeLogBatch,
   NodeImageBuildResult,
@@ -177,6 +178,11 @@ export interface NodeServiceOptions {
    * Session secrets for `secrets.request` (protocol 5, task 214): the env of a run of this node, or a thrown
    * `HttpError` whose code is sent back (`not_found`, `forbidden`, `insecure`). Without it requests are refused.
    */
+  /**
+   * Why a node env var's `secret` cannot be referenced (VM-1221): an external ref must name an existing `secrets`
+   * integration (`SecretVault.refProblem`); null = fine. Vault names are not checked here (as before).
+   */
+  secretRefProblem?: (ref: string) => string | null;
   sessionSecrets?: (
     nodeId: string,
     runId: string,
@@ -2294,6 +2300,10 @@ export class NodeService {
   setEnv(ref: string, name: string, input: unknown, actor = 'owner'): Node {
     const node = this.load(ref);
     const { env, set } = withEnv(node.env ?? [], name, input);
+    if (set.secret && parseExternalSecretRef(set.secret)) {
+      const problem = this.opts.secretRefProblem?.(set.secret) ?? null;
+      if (problem) throw HttpError.badRequest(problem, { field: 'secret' });
+    }
     const updated = this.repos.nodes.update(node.id, { env }) ?? node;
     this.auditMounts(updated, actor, `env ${name} set${set.secret ? ` from secret ${set.secret}` : ''}`, {
       env: { name, ...(set.secret ? { secret: set.secret } : {}), scope: set.scope },

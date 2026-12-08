@@ -1303,7 +1303,8 @@ export const nodeCommands: Command[] = [
       secret: {
         type: 'string',
         value: '<name>',
-        description: 'a vault secret (delivered only to runs of projects it is scoped to); give NAME without =value',
+        description:
+          'a vault secret (delivered only to runs of projects it is scoped to) or <integration>:<mount>/<path>#<key> of a secrets integration; give NAME without =value',
       },
       projects: { type: 'string', multiple: true, value: '<slug,…>', description: 'only runs of these projects' },
       modes: { type: 'string', multiple: true, value: '<mode,…>', description: 'only these modes' },

@@ -1,4 +1,4 @@
-// External secret refs in MCP server env over the node channel (task VM-1217): a real master and node agent. A dev
+// External secret refs in MCP server env and node env vars over the node channel (tasks VM-1217, VM-1221): a real master and node agent. A dev
 // run whose MCP server names `{{secret:vault-main:secret/vibem/jira#token}}` gets the value read from the (in-memory)
 // Vault in its session secrets under `secretEnvName(ref)` — read async before the answer, so the first request has
 // it — and its run.start would name that variable; with Vault down past the TTL the value is left out, never stale.
@@ -23,6 +23,8 @@ import { NodeAgent, NodeDataDir, joinMaster, nodeCapabilities, nodeHello } from 
 const ROOT = 'hvs.fake-root-token-1234';
 const JIRA_TOKEN = 'jira-token-from-vault-0001'; // secret-scan: allow (fake test value)
 const REF = 'vault-main:secret/vibem/jira#token';
+const NPM_TOKEN = 'npm-token-from-vault-0002'; // secret-scan: allow (fake test value)
+const NPM_REF = 'vault-main:secret/vibem/npm#token';
 
 const cleanups: (() => Promise<void> | void)[] = [];
 afterEach(async () => {
@@ -37,7 +39,7 @@ async function until(cond: () => boolean, ms = 8000): Promise<void> {
   }
 }
 
-describe('external secret refs in MCP env over the node channel (VM-1217)', () => {
+describe('external secret refs in MCP env and node env over the node channel (VM-1217, VM-1221)', () => {
   it('the first secrets request of a run carries the value read from Vault; Vault down leaves it out', async () => {
     const db = memoryDb();
     const tokens = new TokenService({ repos: db.repos });
@@ -150,9 +152,25 @@ describe('external secret refs in MCP env over the node channel (VM-1217)', () =
       status: 'running',
     } as never);
     const name = secretEnvName(REF);
+    // A node env var backed by a ref (VM-1221): checked on write; one scoped to another project never reaches the run.
+    fake.put('secret/vibem/npm', { token: NPM_TOKEN });
+    const nodeId = joined.node.id;
+    const badEnv = await call('PUT', `/nodes/${nodeId}/env/NPM_TOKEN`, { secret: 'nowhere:secret/x#y' });
+    expect(badEnv.status).toBe(400);
+    expect(JSON.stringify(badEnv.body)).toContain('no integration named nowhere');
+    const setEnv = await call('PUT', `/nodes/${nodeId}/env/NPM_TOKEN`, { secret: NPM_REF });
+    expect(setEnv.status, JSON.stringify(setEnv.body)).toBe(200);
+    db.repos.projects.create({ slug: 'other', name: 'Other' });
+    const scoped = await call('PUT', `/nodes/${nodeId}/env/OTHER_TOKEN`, {
+      secret: 'vault-main:secret/vibem/other#token',
+      scope: { projects: ['other'] },
+    });
+    expect(scoped.status, JSON.stringify(scoped.body)).toBe(200);
     // Nothing was read before: the request itself waits for Vault.
     const env = await agent.requestSecrets(run.id);
     expect(env[name]).toBe(JIRA_TOKEN);
+    expect(env.NPM_TOKEN).toBe(NPM_TOKEN);
+    expect(env.OTHER_TOKEN).toBeUndefined();
     expect(Object.keys(env).some((k) => k.includes(':'))).toBe(false);
     expect(redactor.redactString(`t=${JIRA_TOKEN}`)).not.toContain(JIRA_TOKEN);
 
@@ -164,6 +182,7 @@ describe('external secret refs in MCP env over the node channel (VM-1217)', () =
     fake.down = true;
     const down = await agent.requestSecrets(run.id);
     expect(down[name]).toBeUndefined();
+    expect(down.NPM_TOKEN).toBeUndefined();
     expect(Object.values(down)).not.toContain(JIRA_TOKEN);
     expect(down.VIBEM_TOKEN).toBeTruthy();
   });

@@ -3,6 +3,7 @@
  * `node-mounts-rules.ts` (no zod, shared with light clients).
  */
 import { z } from 'zod';
+import { parseExternalSecretRef } from './misc.js';
 import { named } from './registry.js';
 import { NODE_RUN_MODES } from './node-settings-meta.js';
 import { NODE_ENV_VALUE_MAX, NODE_MOUNT_MODES } from './node-mounts-rules.js';
@@ -63,8 +64,11 @@ export const NodeEnvVar = named(
     name: z.string().min(1).max(128),
     /** Plain value (shown to owners and controllers); exclusive with `secret`. */
     value: z.string().max(NODE_ENV_VALUE_MAX).optional(),
-    /** Vault secret name: resolved for a run only when the secret is scoped to the run's project. */
-    secret: z.string().min(1).max(128).optional(),
+    /**
+     * Vault secret name (resolved for a run only when the secret is scoped to the run's project) or an external ref
+     * `<integration>:<mount>/<path>#<key>` (VM-1221; the secrets integration must allow the run's project).
+     */
+    secret: z.string().min(1).max(600).optional(),
     scope: NodeMountScope,
   }),
   'An env var a node passes into runs automatically (task VM-135)',
@@ -76,9 +80,12 @@ export const NodeEnvInput = named(
   z
     .object({
       value: z.string().max(NODE_ENV_VALUE_MAX).optional(),
+      /** A vault secret name or an external ref into a `secrets` integration (VM-1221). */
       secret: z
         .string()
-        .regex(/^[A-Z][A-Z0-9_]{0,127}$/)
+        .refine((s) => /^[A-Z][A-Z0-9_]{0,127}$/.test(s) || parseExternalSecretRef(s) !== null, {
+          message: 'expected a vault secret name or <integration>:<mount>/<path>#<key>',
+        })
         .optional(),
       scope: NodeMountScope.optional(),
     })
