@@ -240,6 +240,7 @@ describe('mirror form (VM-870)', () => {
       credential: 'X',
       credentialValue: 'tok',
       auto: false,
+      public: true,
     });
     expect(added[2]).toEqual({
       name: 'gh',
@@ -249,7 +250,27 @@ describe('mirror form (VM-870)', () => {
     });
     expect(mirrorsBody(mirrors, 'vbt', null)).toEqual([mirrors[1]]);
     expect(mirrorsBody(mirrors, 'backup', { ...mirrorForm(mirrors[1]!), name: 'bk' })[1]).toMatchObject({ name: 'bk' });
-    expect(mirrorForm(null)).toEqual({ name: '', url: '', credential: '', credentialValue: '', auto: false });
+    expect(mirrorForm(null)).toEqual({
+      name: '',
+      url: '',
+      credential: '',
+      credentialValue: '',
+      auto: false,
+      public: true,
+    });
+  });
+  it('a private mirror keeps its flag when another mirror changes; the form turns it on and off (VM-1365)', () => {
+    const withPrivate = [mirrors[0]!, { ...mirrors[1]!, public: false }];
+    expect(mirrorForm(withPrivate[1]!).public).toBe(false);
+    expect(mirrorsBody(withPrivate, 'vbt', { ...mirrorForm(withPrivate[0]!), auto: false })[1]).toEqual({
+      ...mirrors[1],
+      public: false,
+    });
+    expect(mirrorsBody(withPrivate, 'backup', { ...mirrorForm(withPrivate[1]!), public: true })[1]).toEqual(mirrors[1]);
+    expect(mirrorsBody(mirrors, 'vbt', { ...mirrorForm(mirrors[0]!), public: false })[0]).toMatchObject({
+      name: 'vbt',
+      public: false,
+    });
   });
   it('explains what blocks a save', () => {
     const f = mirrorForm(null);

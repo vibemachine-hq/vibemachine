@@ -365,6 +365,19 @@ describe('MirrorTriggers (task 335)', () => {
     expect(queued[1]).toEqual({ repo_id: repo.id, mirror: 'gh', branch: 'main' });
   });
 
+  it('under push_public a private mirror is pushed straight away, the public one waits (VM-1365)', () => {
+    const { queued, asked, repo, merged } = setup();
+    const backup = { name: 'backup', url: 'https://gitea.example.com/o/code.git', auto: true, public: false };
+    mdb.repos.repos.update(repo.id, { mirrors: [...repo.mirrors, backup] });
+    expect(mdb.repos.repos.get(repo.id)!.mirrors.map((m) => m.public)).toEqual([undefined, undefined, false]);
+    merged();
+    expect(queued).toEqual([
+      { repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true },
+      { repo_id: repo.id, mirror: 'backup', branch: 'main' },
+    ]);
+    expect(asked).toEqual([]);
+  });
+
   it('without the gate: auto mirrors are pushed after every merge', () => {
     mdb.repos.config.put({ gates: ['deploy'] });
     const { queued, asked, repo, merged } = setup();

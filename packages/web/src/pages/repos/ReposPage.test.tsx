@@ -113,7 +113,7 @@ describe('mirrors (VM-870)', () => {
     expect(html).toContain('aria-label="Edit mirror gh"');
     expect(html).toContain('aria-label="Remove mirror gh"');
     expect(html).toMatch(/role="switch" aria-checked="true" aria-label="Auto push to gh"/);
-    expect(html).toContain('auto pushes still ask for your approval');
+    expect(html).toContain('auto pushes to public mirrors still ask for your approval');
     expect(html).toContain('href="/projects/shop/settings?setting=gates"');
     expect(html).toContain('never pushed');
     expect(html).toContain('not scanned yet');

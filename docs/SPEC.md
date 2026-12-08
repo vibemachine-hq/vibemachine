@@ -5096,6 +5096,10 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   Implemented (task 335): `repo.mirrors[{name, url, credential, auto}]` (owner-only field, http(s)); pushes are
   `mirror_push` master jobs from a master-side fetch cache, never forced. The owner pushes directly (API/CLI);
   `auto` mirrors follow every merge into `merge_to` through a `push_public` approval item when the gate is on.
+  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. the old Gitea after a move to
+  GitHub) whose auto pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still
+  runs; only `false` is stored. Repos page: a **Public mirror** switch in the mirror dialog and a `private` pill;
+  CLI `vibem repo mirror add … --private`, `repo mirror set … --private|--public`, `repo set --mirror name=url,private`.
   Failures (task VM-59): the job error names the step (fetch from the source / push to the mirror), keeps git's
   `remote:` lines (up to 2000 characters) and adds a hint for the usual causes (credential refused, token without
   write access, non-fast-forward, branch protection/ruleset, GitHub push protection, repo not found). A push that

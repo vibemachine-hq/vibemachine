@@ -99,7 +99,7 @@ const AgentBranchPattern = NonEmptyString.max(200).refine((s) => s.includes('{ru
 
 /**
  * A push-only mirror of a repo (SPEC §17.33, task 335): VibeMachine pushes branches there, never fetches from it.
- * Pushes are gated like `push_public`; `auto` asks after every merge into `merge_to`.
+ * Auto pushes of a public mirror are gated like `push_public`; `auto` pushes after every merge into `merge_to`.
  */
 export const RepoMirror = named(
   'RepoMirror',
@@ -112,6 +112,11 @@ export const RepoMirror = named(
     credential: SecretName.nullable().default(null),
     /** Push `merge_to` after every merge (through the `push_public` gate when that gate is on). */
     auto: z.boolean().default(false),
+    /**
+     * A public mirror (task VM-1365; absent = true): its auto pushes go through the `push_public` gate. `false` for a
+     * private backup mirror, pushed without asking (the pre-push scan still runs).
+     */
+    public: z.boolean().optional(),
   }),
 );
 export type RepoMirror = z.infer<typeof RepoMirror>;

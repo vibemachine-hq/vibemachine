@@ -779,7 +779,7 @@ export const adminCommands: Command[] = [
       mirror: {
         type: 'string',
         multiple: true,
-        value: '<name=url[,credential=S][,auto]>',
+        value: '<name=url[,credential=S][,auto][,private]>',
         description: 'push-only mirror remote (replaces the list; owner only)',
       },
       'no-mirrors': { type: 'boolean', description: 'remove every mirror remote' },
@@ -1215,6 +1215,10 @@ export const adminCommands: Command[] = [
       url: { type: 'string', value: '<url>', description: 'http(s) URL of the mirror (required)' },
       ...mirrorCredentialOpts,
       auto: { type: 'boolean', description: 'push merge_to after every merge (through the push_public gate)' },
+      private: {
+        type: 'boolean',
+        description: 'a private backup mirror: auto pushes skip the push_public gate (still scanned; VM-1365)',
+      },
     },
     async run(ctx) {
       const name = ctx.arg('mirror') as string;
@@ -1225,7 +1229,8 @@ export const adminCommands: Command[] = [
         if (mirrors.some((m) => m.name.toLowerCase() === name.toLowerCase())) {
           throw new UsageError(`mirror ${name} exists; change it with vibem repo mirror set`, ctx.command);
         }
-        return [...mirrors, { name, url, credential: credential ?? null, auto: ctx.flag('auto') }];
+        const mirror = { name, url, credential: credential ?? null, auto: ctx.flag('auto') };
+        return [...mirrors, ctx.flag('private') ? { ...mirror, public: false } : mirror];
       });
       ctx.print(r, () => [`added mirror ${name} to ${r.name}`, ...r.mirrors.map(mirrorLine)]);
     },
@@ -1246,6 +1251,8 @@ export const adminCommands: Command[] = [
       'no-credential': { type: 'boolean', description: 'push anonymously' },
       auto: { type: 'boolean', description: 'push merge_to after every merge (through the push_public gate)' },
       'no-auto': { type: 'boolean', description: 'push only on request (vibem repo push-mirror)' },
+      private: { type: 'boolean', description: 'a private backup mirror: auto pushes skip the push_public gate' },
+      public: { type: 'boolean', description: 'a public mirror: auto pushes go through the push_public gate' },
     },
     async run(ctx) {
       const name = ctx.arg('mirror') as string;
@@ -1254,6 +1261,7 @@ export const adminCommands: Command[] = [
         throw new UsageError('give --credential or --no-credential, not both', ctx.command);
       }
       if (ctx.flag('auto') && ctx.flag('no-auto')) throw new UsageError('give --auto or --no-auto', ctx.command);
+      if (ctx.flag('private') && ctx.flag('public')) throw new UsageError('give --private or --public', ctx.command);
       const change: Record<string, unknown> = {};
       if (ctx.str('name')) change.name = ctx.str('name');
       if (ctx.str('url')) change.url = ctx.str('url');
@@ -1261,6 +1269,8 @@ export const adminCommands: Command[] = [
       if (ctx.flag('no-credential')) change.credential = null;
       if (ctx.flag('auto')) change.auto = true;
       if (ctx.flag('no-auto')) change.auto = false;
+      if (ctx.flag('private')) change.public = false;
+      if (ctx.flag('public')) change.public = true;
       if (Object.keys(change).length === 0) throw new UsageError('nothing to change', ctx.command);
       const r = await editMirrors(ctx, (mirrors) => {
         const at = mirrorIndex(mirrors, name, ctx);
@@ -1710,7 +1720,13 @@ export const adminCommands: Command[] = [
 ];
 
 const mirrorLine = (m: Repo['mirrors'][number]) =>
-  line(m.name, m.url, m.credential ? `vault ${m.credential}` : 'anonymous', m.auto ? 'auto' : 'manual');
+  line(
+    m.name,
+    m.url,
+    m.credential ? `vault ${m.credential}` : 'anonymous',
+    m.auto ? 'auto' : 'manual',
+    ...(m.public === false ? ['private'] : []),
+  );
 
 /** `--credential S` / `--credential-value -|@file` → the mirror's `SecretInput`; undefined = not given. */
 async function mirrorCredential(ctx: Context): Promise<SecretInput | undefined> {
@@ -1747,14 +1763,17 @@ async function editMirrors(ctx: Context, edit: (mirrors: Repo['mirrors']) => Rec
   }
 }
 
-/** `name=url[,credential=SECRET][,auto]` → a mirror body (task 335). */
+/** `name=url[,credential=SECRET][,auto][,private]` → a mirror body (task 335, `private` VM-1365). */
 function parseMirror(spec: string, command?: Command): Record<string, unknown> {
   const [head, ...flags] = spec.split(',');
   const eq = head?.indexOf('=') ?? -1;
-  if (!head || eq <= 0) throw new UsageError(`--mirror ${spec}: expected name=url[,credential=S][,auto]`, command);
+  if (!head || eq <= 0) {
+    throw new UsageError(`--mirror ${spec}: expected name=url[,credential=S][,auto][,private]`, command);
+  }
   const mirror: Record<string, unknown> = { name: head.slice(0, eq), url: head.slice(eq + 1) };
   for (const f of flags) {
     if (f === 'auto') mirror.auto = true;
+    else if (f === 'private') mirror.public = false;
     else if (f.startsWith('credential=')) mirror.credential = f.slice('credential='.length);
     else throw new UsageError(`--mirror ${spec}: unknown option ${f}`, command);
   }

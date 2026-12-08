@@ -478,7 +478,8 @@ export class MirrorTriggers {
     if (!repo || data.base !== repo.merge_to) return;
     const gated = this.gated(repo.project_id);
     for (const mirror of repo.mirrors.filter((m) => m.auto)) {
-      if (!gated) {
+      // A private mirror (VM-1365) is no publication: pushed without the gate, still scanned.
+      if (!gated || mirror.public === false) {
         enqueueMirrorPush(this.opts.jobs, repo, mirror, repo.merge_to, 'system');
         continue;
       }
@@ -617,7 +618,7 @@ export class MirrorTriggers {
       );
       this.opts.allowFindings?.(projectId, entries);
       enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'owner', {
-        await_approval: this.gated(projectId),
+        await_approval: mirror.public !== false && this.gated(projectId),
       });
     }
   }

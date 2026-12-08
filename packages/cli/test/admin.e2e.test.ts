@@ -185,6 +185,18 @@ describe('vibem repo', () => {
     ]);
     expect(renamed.code).toBe(0);
     expect(renamed.out).toContain('bk  https://git.example.com/b.git  anonymous  auto');
+    // A private backup mirror skips the push_public gate (VM-1365); --public makes it public again.
+    const priv = await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--private']);
+    expect(priv.out).toContain('bk  https://git.example.com/b.git  anonymous  auto  private');
+    expect(priv.out).toContain('vbt  https://github.example.com/acme/vbt.git  vault VBT_TOKEN  manual');
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p, '--auto'])).out).toContain(
+      'bk  https://git.example.com/b.git  anonymous  auto  private',
+    );
+    await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p, '--no-auto']);
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--public'])).out).toContain(
+      'bk  https://git.example.com/b.git  anonymous  auto',
+    );
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--private', '--public'])).code).toBe(2);
     expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p])).code).toBe(2);
     const missing = await vibem(['repo', 'mirror', 'set', 'workspace', 'nope', ...p, '--auto']);
     expect(missing.code).toBe(2);

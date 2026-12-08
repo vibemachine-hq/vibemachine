@@ -301,6 +301,8 @@ export interface MirrorForm {
   /** A value pasted in place (stored as `MIRROR_<PROJECT>_<REPO>_<MIRROR>`, VM-68); wins over `credential`. */
   credentialValue: string;
   auto: boolean;
+  /** Public mirror: auto pushes go through the `push_public` gate (VM-1365); off for a private backup. */
+  public: boolean;
 }
 
 export function mirrorForm(m: RepoMirror | null): MirrorForm {
@@ -310,6 +312,7 @@ export function mirrorForm(m: RepoMirror | null): MirrorForm {
     credential: m?.credential ?? '',
     credentialValue: '',
     auto: !!m?.auto,
+    public: m?.public !== false,
   };
 }
 
@@ -324,13 +327,20 @@ export function mirrorsBody(
   original: string | null,
   form: MirrorForm | null,
 ): Record<string, unknown>[] {
-  const keep = (m: RepoMirror) => ({ name: m.name, url: m.url, credential: m.credential, auto: m.auto });
+  const keep = (m: RepoMirror) => ({
+    name: m.name,
+    url: m.url,
+    credential: m.credential,
+    auto: m.auto,
+    ...(m.public === false ? { public: false } : {}),
+  });
   const edited = form
     ? {
         name: form.name.trim(),
         url: form.url.trim(),
         credential: form.credentialValue ? { value: form.credentialValue } : form.credential || null,
         auto: form.auto,
+        ...(form.public ? {} : { public: false }),
       }
     : null;
   if (original === null) return [...mirrors.map(keep), ...(edited ? [edited] : [])];

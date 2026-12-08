@@ -77,7 +77,8 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
   const [pushing, setPushing] = useState<RepoMirror | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
   if (!owner && r.mirrors.length === 0) return null;
-  const autoOn = r.mirrors.some((m) => m.auto);
+  // Only auto pushes to public mirrors wait for the push_public approval (VM-1365).
+  const autoOn = r.mirrors.some((m) => m.auto && m.public !== false);
   return (
     <section aria-label={`Mirrors of ${r.name}`} className="mt-auto border-t border-bd px-4 py-2">
       <div className="mb-1 flex min-w-0 items-center gap-2">
@@ -113,7 +114,9 @@ export function MirrorsSection({ repo: r, project, owner }: { repo: Repo; projec
       )}
       {gated && (autoOn || owner) ? (
         <p className="mt-1.5 text-[12px] text-tx2" data-testid="mirror-gate-note">
-          {'push_public is a gated action in this project: auto pushes still ask for your approval in the inbox. '}
+          {
+            'push_public is a gated action in this project: auto pushes to public mirrors still ask for your approval in the inbox. '
+          }
           <Link
             to={`/projects/${project.slug}/settings?setting=gates`}
             className="text-blue hover:underline"
@@ -216,6 +219,11 @@ function MirrorRow({
         ) : (
           <Pill tone="tx3">manual</Pill>
         )}
+        {m.public === false ? (
+          <Pill tone="tx3" title="Private mirror: auto pushes skip the push_public gate (still scanned)">
+            private
+          </Pill>
+        ) : null}
         {m.credential ? (
           <Pill tone="yellow" mono wrap title="Vault secret with the mirror's credential">
             {m.credential}
@@ -283,7 +291,8 @@ function MirrorDialog({
     form.name.trim() === mirror.name &&
     form.url.trim() === mirror.url &&
     (form.credential || null) === mirror.credential &&
-    form.auto === mirror.auto;
+    form.auto === mirror.auto &&
+    form.public === (mirror.public !== false);
   const id = useId();
   return (
     <Dialog
@@ -354,7 +363,15 @@ function MirrorDialog({
           <Toggle on={form.auto} label="Auto push after merges" onChange={(v) => set('auto', v)} />
           <span id={id} className="min-w-0 pt-1.5">
             {`Auto: push ${r.merge_to} after every merge into it.`}
-            {gated ? ' push_public is gated here, so each auto push asks for your approval first.' : ''}
+            {gated && form.public ? ' push_public is gated here, so each auto push asks for your approval first.' : ''}
+          </span>
+        </div>
+        <div className="flex items-start gap-2 text-[13px]">
+          <Toggle on={form.public} label="Public mirror" onChange={(v) => set('public', v)} />
+          <span className="min-w-0 pt-1.5">
+            {form.public
+              ? 'Public: anyone may read it, so auto pushes go through the push_public gate.'
+              : 'Private backup: auto pushes skip the push_public gate. The pre-push scan still runs.'}
           </span>
         </div>
         {invalid && (form.name || form.url) ? <p className="text-[12px] text-tx3">{invalid}</p> : null}

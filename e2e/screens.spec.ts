@@ -5069,7 +5069,7 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
   await check(page, w, info, 'vm869-repos-mirror-scan');
 });
 
-test('repos mirrors managed on the page: add, edit, auto, push now, remove; project settings gates as checkboxes (VM-870)', async ({
+test('repos mirrors managed on the page: add, edit, auto, private, push now, remove; project settings gates as checkboxes (VM-870, VM-1365)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -5081,7 +5081,7 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     name: string;
     version: number;
     merge_to: string;
-    mirrors: { name: string; url: string; credential: string | null; auto: boolean }[];
+    mirrors: { name: string; url: string; credential: string | null; auto: boolean; public?: boolean }[];
   };
   const repo = `mirrored-${p}`;
   const workspace = async () =>
@@ -5121,7 +5121,9 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     await expect(row).toContainText('manual pushes only');
     await expect(row).toContainText('never pushed');
     // The push_public gate is on by default: the note links to the gates setting.
-    await expect(card.getByTestId('mirror-gate-note')).toContainText('auto pushes still ask for your approval');
+    await expect(card.getByTestId('mirror-gate-note')).toContainText(
+      'auto pushes to public mirrors still ask for your approval',
+    );
     // Auto on, in place.
     await row.getByRole('switch', { name: `Auto push to ${mirror}` }).click();
     await expect(row.getByRole('switch', { name: `Auto push to ${mirror}` })).toHaveAttribute('aria-checked', 'true');
@@ -5137,6 +5139,23 @@ test('repos mirrors managed on the page: add, edit, auto, push now, remove; proj
     await expect(row).toContainText(secret);
     const saved = (await workspace()).mirrors.find((m) => m.name === mirror)!;
     expect(saved).toMatchObject({ credential: secret, auto: true });
+    // A private backup mirror (VM-1365): its auto pushes skip push_public, so the gate note goes; public again after.
+    await row.getByRole('button', { name: `Edit mirror ${mirror}` }).click();
+    dialog = page.getByRole('dialog');
+    await dialog.getByRole('switch', { name: 'Public mirror' }).click();
+    await expect(dialog).toContainText('Private backup: auto pushes skip the push_public gate.');
+    await check(page, w, info, 'vm1365-mirror-private');
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row.getByTitle(/^Private mirror/)).toHaveText('private');
+    expect((await workspace()).mirrors.find((m) => m.name === mirror)).toMatchObject({ public: false, auto: true });
+    await row.getByRole('button', { name: `Edit mirror ${mirror}` }).click();
+    dialog = page.getByRole('dialog');
+    await dialog.getByRole('switch', { name: 'Public mirror' }).click();
+    await dialog.getByRole('button', { name: 'Save' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row.getByTitle(/^Private mirror/)).toHaveCount(0);
+    expect((await workspace()).mirrors.find((m) => m.name === mirror)?.public).toBeUndefined();
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
       await page.reload();
