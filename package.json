@@ -18,7 +18,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "pnpm -r --workspace-concurrency=2 build",
+    "build": "pnpm -r --workspace-concurrency=2 build && node scripts/latin1-dist.mjs packages/shared/dist packages/agent-adapters/dist packages/master/dist packages/node/dist",
     "test": "node scripts/test-rerun.mjs",
     "test:watch": "vitest",
     "docs:config": "VIBEM_UPDATE_CONFIG_DOCS=1 vitest run packages/shared/src/config/reference.test.ts && prettier --write docs/CONFIG.md",
