@@ -251,6 +251,11 @@ describe('cards, columns and filters (task 63)', () => {
     expect(taskFlags(task({ attempts: 3, status: 'blocked' })).map((f) => f.label)).toContain('rejected (max)');
     expect(taskFlags(task({ owner_review: true })).map((f) => f.label)).toEqual(['owner review']);
     expect(taskFlags(task({ owner_review: true, attempts: 2, status: 'done' }))).toEqual([]);
+    // Untrusted external content (VM-844): red until approved, then yellow.
+    expect(taskFlags(task({ untrusted: true }))).toEqual([{ label: 'untrusted', tone: 'red' }]);
+    expect(taskFlags(task({ untrusted: true, trust_approved_by: 'owner' }))).toEqual([
+      { label: 'untrusted', tone: 'yellow' },
+    ]);
   });
 
   it('groups by status, ordered by priority then key number', () => {

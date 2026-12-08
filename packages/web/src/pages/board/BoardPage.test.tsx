@@ -355,6 +355,30 @@ describe('task board (task 63)', () => {
     }
   });
 
+  it('VM-844: an untrusted task shows the Trust row with its source link and whether it is approved', () => {
+    const url = 'https://gitea.example.com/acme/shop/issues/7';
+    const t3 = task(3, { status: 'backlog', source: 'external:gitea', untrusted: true, external_url: url });
+    let html = render(
+      '/projects/shop/board?task=SH-3',
+      client((c) => c.setQueryData(taskKey('SH-3'), t3)),
+    );
+    expect(html).toContain('data-testid="task-untrusted"');
+    expect(html).toContain(`href="${url}"`);
+    expect(html).toContain('needs approval: moving it to ready approves it');
+    const approved = { ...t3, status: 'ready' as const, trust_approved_by: 'owner' };
+    html = render(
+      '/projects/shop/board?task=SH-3',
+      client((c) => c.setQueryData(taskKey('SH-3'), approved)),
+    );
+    expect(html).toContain('approved by owner');
+    // A trusted task has no Trust row.
+    html = render(
+      '/projects/shop/board?task=SH-2',
+      client((c) => c.setQueryData(taskKey('SH-2'), tasks[1]!)),
+    );
+    expect(html).not.toContain('data-testid="task-untrusted"');
+  });
+
   it('VM-775: a task waiting on its pull request links it and lists its PR with the state', () => {
     const url = 'https://gitea.example.com/vibem/shop/pulls/12';
     const t3 = task(3, { status: 'waiting', waiting_on: url });
