@@ -4,15 +4,15 @@
 // (SPEC §12 rights table, `runs.read`: "related runs" for dev/test/merge, VM-883). The WebSocket only confines to the
 // project (events/ws.ts subscriptionFor), so the per-role read rules are bypassed.
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
-import WebSocket from '../../../../packages/master/node_modules/ws/index.js';
+import { pino } from 'pino';
+import { WebSocket } from 'ws';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { listenOnTestPort } from '../../../../packages/master/test/ports.js';
+import { buildApp } from '../app.js';
+import { TokenService } from '../auth/tokens.js';
+import type { MasterDatabase } from '../db/index.js';
+import { loadEnv } from '../env.js';
+import { memoryDb } from '../../test/db.js';
+import { listenOnTestPort } from '../../test/ports.js';
 
 let db: MasterDatabase;
 let app: FastifyInstance & { transcripts?: { ingest: (...a: unknown[]) => unknown } };
@@ -23,7 +23,12 @@ let otherRunId: string;
 beforeEach(async () => {
   db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
-  app = (await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens })) as never;
+  app = (await buildApp({
+    env: loadEnv({ VIBEM_ROLE: 'master' }),
+    logger: pino({ level: 'silent' }),
+    db,
+    tokens,
+  })) as never;
   const r = db.repos;
   const project = r.projects.create({ slug: 'shop', name: 'Shop' });
   const node = r.nodes.create({ name: 'pi', arch: 'arm64' } as never);
@@ -31,7 +36,16 @@ beforeEach(async () => {
   const mine = r.tasks.create({ project_id: project.id, title: 'mine', created_by: 'owner' } as never);
   const theirs = r.tasks.create({ project_id: project.id, title: 'theirs', created_by: 'owner' } as never);
   const mk = (task: string) =>
-    r.runs.create({ project_id: project.id, mode: 'dev', node_id: node.id, provider: 'claude', model: 'm', effort: 'low', status: 'running', task_ids: [task] } as never);
+    r.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      node_id: node.id,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+      task_ids: [task],
+    } as never);
   const dev = mk(mine.id);
   otherRunId = mk(theirs.id).id;
   devSecret = tokens.create({ scope: `run:${dev.id}` }).secret;
@@ -62,7 +76,12 @@ describe('events WebSocket follows the run read rules', () => {
     });
     ws.on('message', (m) => received.push(String(m)));
     app.transcripts!.ingest(nodeId, otherRunId, [
-      { seq: 1, at: '2026-12-08T10:00:00.000Z', line: '{}', events: [{ kind: 'text', text: 'PRIVATE-TRANSCRIPT-LINE' }] },
+      {
+        seq: 1,
+        at: '2026-12-08T10:00:00.000Z',
+        line: '{}',
+        events: [{ kind: 'text', text: 'PRIVATE-TRANSCRIPT-LINE' }],
+      },
     ]);
     await new Promise((r) => setTimeout(r, 300));
     ws.terminate();

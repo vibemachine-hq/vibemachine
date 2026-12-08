@@ -1033,7 +1033,10 @@ Operations that outlast a request return **202** `{job_id, job}`; follow the job
 - Query: `topics` (comma list of types or prefixes, e.g. `task,inbox.created`; unknown → 400; default all),
   `project` (ULID or slug), `since_seq` (replay durable events with a greater seq, then go live).
 - Scopes: O, C, R (cookie or `Authorization: Bearer`; errors are HTTP responses before the upgrade). Project
-  controller and run tokens only receive events of their own project; N/join → 403.
+  controller and run tokens only receive events of their own project; N/join → 403. Run tokens follow the `runs.read`
+  rule of the transcript and log reads (VM-883, VM-1284): `run.event` / `run.log` of other runs arrive only for runs
+  they may read (dev/test/merge: their own and related runs; research/design/chat or an explicit allow: the project;
+  an explicit deny: their own run only), so nothing streams that `GET /runs/:id/transcript` answers 403.
 - Durable events are rows of the activity log (`seq` = cursor); activity types outside the list arrive as
   `activity` with the whole log entry as `data`. `run.event` and `node.heartbeat` are live only and repeat the last
   durable `seq` (dedupe by seq only for durable types). Post-run merges (task 52) are activity types

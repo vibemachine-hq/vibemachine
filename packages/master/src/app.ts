@@ -5522,7 +5522,7 @@ export async function buildApp({
           now,
         });
       }
-      if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos });
+      if (db && authService && bus) registerEventsWs(api, { bus, repos: db.repos, permissions: permissionService });
       if (db) {
         registerNativeBundleRoutes(
           api,
