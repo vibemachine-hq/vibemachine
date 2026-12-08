@@ -12,7 +12,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
 import { StatusPill } from '../../ui/kit.js';
-import { boardKey } from './model.js';
+import { laneSaved } from './model.js';
 
 type LaneTask = LaneView['tasks'][number];
 
@@ -65,10 +65,7 @@ export function LaneOrder({
   const save = useMutation({
     mutationFn: (body: LanePatch) =>
       api.ops.updateLane({ params: { id: project.id, lane: lane.key }, body }, { ifVersion: lane.version }),
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ['lanes', project.id] });
-      void client.invalidateQueries({ queryKey: boardKey(project.id) });
-    },
+    onSuccess: (saved) => laneSaved(client, project.id, saved as LaneView),
   });
   const busy = save.isPending;
   const dnd = usePointerDrag<LaneTask>((t, hit) => {
