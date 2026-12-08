@@ -4246,3 +4246,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the default, nothing breaks). Merges a git provider performs through its API keep the provider account as author:
   those APIs either ignore an author or need extra per-provider calls, out of scope here. The optional
   `mode_suffix` was left out.
+- **2026-12-08 — The master update check reads GHCR tags and GitHub releases without a token; Update now is the
+  self-update pipeline (task VM-1334).** The tags of the published image are the truth of what can be deployed (a
+  GitHub release without its image cannot be pulled), so the check lists them through the registry's anonymous pull
+  token and only reads the release notes from GitHub; `main` takes the newest commit that already has its
+  `sha-<short>` image. The find is a small file in the data dir rather than a table: it is a cache of a remote state,
+  rebuilt by the next check. It joins the one Updates digest item instead of an item of its own (a new version is not a
+  problem). Update now starts the existing global `self-update` pipeline with `TAG` instead of a second update path,
+  so backup, health check and rollback stay in one place; a global pipeline is the owner's, so the global
+  controller's `vibem system update apply` starts the run itself but it waits for the owner's approval card.
+  `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on).
+

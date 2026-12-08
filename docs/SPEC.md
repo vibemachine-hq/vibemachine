@@ -7076,6 +7076,21 @@ and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). No
 `packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
 update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
 images; runs inside runs).
+*Update check and Update now (VM-1334):* the master looks for a newer release of itself every
+`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|main, `updates.auto_apply` false;
+global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
+registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
+version; `main` = the newest default-branch commit whose `sha-<8 hex>` image is published, when GitHub's compare says
+it is ahead of the running commit (notes = the commit subjects in between). The find is kept in
+`<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
+running build on every read, so an updated master stops offering its own version at once. A newer release leads the
+Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &
+backups shows it with its notes (`GET /system/update`, Check now = `POST /system/update/check`). **Update now**
+(`POST /system/update/apply`, `vibem system update apply`) starts the enabled global pipeline `self-update` with
+`TAG` = the release's tag: the owner's click is the approval; the global controller's request waits for the owner's
+approval card; `auto_apply` starts it by itself once per tag under the pipeline's own approval setting. Nothing
+updates by default. Without that pipeline Update now says so (the reason, the install method from
+`VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR`); a pipeline that install.sh installs get without SSH is VM-1345.
 
 #### 17.45.10 Agent steps (VM-1190)
 An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor
