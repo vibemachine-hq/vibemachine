@@ -454,4 +454,39 @@ describe('follow-ups: deployed in another project (VM-1112)', () => {
     // Without a project: the session's own, stored as sent.
     expect(when(followUp(svc, chat, { on: 'deployed' }))).toEqual({ on: 'deployed' });
   });
+
+  // The bug hunt's repro (VM-1298): "tell me when the running deploy is done".
+  it('a deploy running when the follow-up is registered fires it when it succeeds; one that ended before does not', async () => {
+    const svc = service();
+    const chat = session('chat');
+    const prod = pipeline(project.id, 'prod');
+    const earlier = succeeded(prod);
+    mdb.repos.pipelineRuns.update(earlier.id, {
+      started_at: new Date(clock - 10 * 60_000).toISOString(),
+      ended_at: new Date(clock - 5 * 60_000).toISOString(),
+    });
+    const deploy = mdb.repos.pipelineRuns.create({
+      pipeline_id: prod.id,
+      pipeline_name: prod.name,
+      pipeline_version: 1,
+      project_id: project.id,
+      trigger: { type: 'manual', event_seq: null, ref: null, sha: null, data: {} },
+      vars: {},
+      status: 'running',
+      steps: [],
+      rerun_of: null,
+      from_step: null,
+      created_by: 'owner',
+      started_at: new Date(clock - 60_000).toISOString(),
+    });
+    const req = followUp(svc, chat, { on: 'deployed', pipeline: 'prod' }, 'Smoke-test prod.');
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'pending' }); // the earlier deploy does not count
+    clock += 5 * 60_000;
+    mdb.repos.pipelineRuns.update(deploy.id, { status: 'succeeded', ended_at: new Date(clock).toISOString() });
+    svc.onEvent({ type: 'pipeline.succeeded', data: {} } as never);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(delivered.map((d) => d.text)).toEqual([expect.stringContaining(`succeeded (run ${deploy.id})`)]);
+  });
 });

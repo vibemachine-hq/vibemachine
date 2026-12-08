@@ -164,7 +164,8 @@ export class ChatFollowUps {
         const scope = w.project_id !== undefined ? w.project_id : projectId;
         const pipelineId = w.pipeline ? r.pipelines.getByName(scope, w.pipeline)?.id : undefined;
         if (w.pipeline && !pipelineId) return { met: false, note: `pipeline ${w.pipeline} is gone` };
-        const run = r.pipelineRuns.succeededSince(scope, createdAt, pipelineId);
+        // Ended after the registration (VM-1298): "tell me when the running deploy is done" counts that deploy.
+        const run = r.pipelineRuns.succeededSince(scope, createdAt, pipelineId, 'ended');
         return run ? { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
       }
     }

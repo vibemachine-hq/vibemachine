@@ -44,11 +44,21 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
     },
 
     /**
-     * The first succeeded run of a project's pipelines (of `pipelineId` when given) that started after `since`, oldest
-     * first (`deployed:` follow-ups, VM-991).
+     * The first succeeded run of a project's pipelines (null: the global ones; of `pipelineId` when given) after
+     * `since`, oldest first (`deployed:` follow-ups, VM-991). `by: 'started'` (task follow-ups, VM-887): it started
+     * after `since`; `by: 'ended'` (chat follow-ups, VM-1298): it ended after `since`, so a deploy already running when
+     * the follow-up was registered counts.
      */
-    /** A succeeded run started after `since`, of the project's pipelines (null: the global ones). */
-    succeededSince(projectId: string | null, since: string, pipelineId?: string): PipelineRun | undefined {
+    succeededSince(
+      projectId: string | null,
+      since: string,
+      pipelineId?: string,
+      by: 'started' | 'ended' = 'started',
+    ): PipelineRun | undefined {
+      const at =
+        by === 'ended'
+          ? sql`coalesce(${pipelineRuns.ended_at}, ${pipelineRuns.started_at}, ${pipelineRuns.created_at})`
+          : sql`coalesce(${pipelineRuns.started_at}, ${pipelineRuns.created_at})`;
       return db
         .select()
         .from(pipelineRuns)
@@ -57,10 +67,10 @@ export function pipelineRunRepository({ db, newId, now }: RepoContext) {
             projectId === null ? isNull(pipelineRuns.project_id) : eq(pipelineRuns.project_id, projectId),
             pipelineId ? eq(pipelineRuns.pipeline_id, pipelineId) : undefined,
             eq(pipelineRuns.status, 'succeeded'),
-            sql`coalesce(${pipelineRuns.started_at}, ${pipelineRuns.created_at}) > ${since}`,
+            sql`${at} > ${since}`,
           ),
         )
-        .orderBy(pipelineRuns.created_at, pipelineRuns.id)
+        .orderBy(by === 'ended' ? at : pipelineRuns.created_at, pipelineRuns.id)
         .get();
     },
 
