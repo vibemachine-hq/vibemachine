@@ -213,6 +213,16 @@ export class AccountService {
   }
 
   /**
+   * The account as the API shows it (VM-1323): `secret_missing` when its vault secret is gone — the doctor's check — so
+   * the AI tab says the credential is missing instead of a green `ok` until someone presses Test.
+   */
+  present(account: Account): Account {
+    const { secret_missing: _stored, ...rest } = account;
+    if (!rest.secret || !this.opts.vault) return rest;
+    return this.opts.vault.get(rest.secret) === undefined ? { ...rest, secret_missing: true } : rest;
+  }
+
+  /**
    * `limited` accounts whose `limited_until` has passed go back to `ok` (task VM-452): checked on every read (list, get)
    * and by placement, so the stored state never stays `limited` after the reset. Publishes `account.state` per account.
    */

@@ -101,6 +101,25 @@ describe('AccountService credentials', () => {
   });
 });
 
+describe('AccountService.present (VM-1323)', () => {
+  it('flags a vault-backed account whose secret is gone; node logins and present secrets carry no flag', () => {
+    vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-abcdef' });
+    const acc = svc.create(
+      { provider: 'claude', name: 'claude-max', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const node = svc.create({ provider: 'codex', name: 'codex-pi', kind: 'subscription' }, 'owner');
+    expect(svc.present(acc).secret_missing).toBeUndefined();
+    expect(svc.present(node).secret_missing).toBeUndefined();
+    vault.delete('CLAUDE_SETUP_TOKEN');
+    expect(svc.present(svc.load(acc.id)).secret_missing).toBe(true);
+    // Never stored: the record itself stays as it was.
+    expect(mdb.repos.accounts.get(acc.id)).not.toHaveProperty('secret_missing');
+    vault.put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-again' });
+    expect(svc.present({ ...svc.load(acc.id), secret_missing: true }).secret_missing).toBeUndefined();
+  });
+});
+
 describe('AccountService credential in one step (task 527)', () => {
   it('stores the credential as VIBEM_ACCOUNT_<NAME> (no project scope), never in events; removed with the account', () => {
     const a = svc.create(

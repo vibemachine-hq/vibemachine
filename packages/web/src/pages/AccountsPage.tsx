@@ -147,6 +147,26 @@ export function resetLabel(iso: string | null, now = Date.now()): string {
     : `${d.toLocaleDateString('en-GB', { weekday: 'short' })} ${time}`;
 }
 
+/**
+ * A vault-backed account whose secret is gone (VM-1323, the doctor's `account.<id>` check): runs on it fail, or work only
+ * on the nodes with their own login. Null while the secret is there (or the account has none).
+ */
+export function missingCredential(a: Account): { label: string; tone: Tone; reason: string } | null {
+  if (!a.secret_missing || !a.secret) return null;
+  const fix = `store it again (Re-login, or vibem secret set ${a.secret})`;
+  return a.nodes.length
+    ? {
+        label: 'secret missing',
+        tone: 'yellow',
+        reason: `Vault secret ${a.secret} not found: works only on the ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'} it is logged in on; ${fix}.`,
+      }
+    : {
+        label: 'no credential',
+        tone: 'red',
+        reason: `Vault secret ${a.secret} not found: runs on ${a.name} fail; ${fix}.`,
+      };
+}
+
 export function stateTone(state: Account['state']): Tone {
   // DESIGN §4: a limited account is red like the other states that stop work (task 372).
   return state === 'ok' ? 'green' : 'red';
@@ -560,6 +580,7 @@ function EnabledSwitch({ a }: { a: Account }) {
 
 function AccountState({ a, now }: { a: Account; now: number }) {
   const state = shownState(a, now);
+  const missing = missingCredential(a);
   // The stored reset or the provider's full window, whichever is later (VM-738).
   const until = limitedUntil(a, now);
   return (
@@ -571,10 +592,25 @@ function AccountState({ a, now }: { a: Account; now: number }) {
             disabled
           </Pill>
         )}
-        <Pill tone={stateTone(state)} title={a.state_reason ?? undefined}>
-          {state}
-        </Pill>
+        {/* A missing vault credential replaces a green `ok` (VM-1323): the state alone said nothing was wrong. */}
+        {missing && state === 'ok' ? null : (
+          <Pill tone={stateTone(state)} title={a.state_reason ?? undefined}>
+            {state}
+          </Pill>
+        )}
+        {missing ? (
+          <Pill tone={missing.tone} title={missing.reason}>
+            {missing.label}
+          </Pill>
+        ) : null}
       </div>
+      {missing ? (
+        <div
+          className={`mt-0.5 line-clamp-3 text-[11px] [overflow-wrap:anywhere] ${missing.tone === 'red' ? 'text-red' : 'text-tx2'}`}
+        >
+          {missing.reason}
+        </div>
+      ) : null}
       {state === 'limited' && until && (
         <div className="mt-0.5 truncate text-[11px] text-tx3">until {resetLabel(until, now)}</div>
       )}
@@ -593,7 +629,7 @@ function NodeList({ a, ctx }: { a: Account; ctx: RowCtx }) {
   if (a.secret)
     return (
       <span className="block min-w-0 text-[12px] text-tx3">
-        vault · all nodes
+        {a.secret_missing ? 'vault · secret missing' : 'vault · all nodes'}
         {/* The whole name, wrapped at any point if it must (VM-433: 'CLAUDE_SETUP_TOK…' at 1280). */}
         <span className="block font-mono text-[11px] [overflow-wrap:anywhere]" title={a.secret}>
           {a.secret}

@@ -187,6 +187,12 @@ export const Account = named(
      * `<node data>/accounts/<id>/` (Codex device login, Claude OAuth fallback; SPEC §17.30.1).
      */
     secret: SecretName.nullable(),
+    /**
+     * Read-only, set by the API (VM-1323): true when `secret` names a vault secret that does not exist (the doctor's
+     * `account.<id>` check): runs on the account fail unless a node has its own login. Absent = the secret is there, the
+     * account has none, or an older master.
+     */
+    secret_missing: z.boolean().optional(),
     /** Why the account is `invalid`/`exhausted` (last provider error), null otherwise. */
     state_reason: z.string().nullable(),
     /** Node-login state per node ULID (task 215); nodes without an entry are fine. */
