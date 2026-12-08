@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { machineUsername } from './naming.js';
 import {
   GitProviderError,
+  type BranchChecks,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -14,6 +15,7 @@ import {
   type MergeBranchInput,
   type MergeBranchResult,
   type OpenPullRequestInput,
+  type ProviderCheck,
   type ProviderComment,
   type ProviderIssue,
   type IssueAuthorInfo,
@@ -68,6 +70,20 @@ export class FakeGitProvider implements GitProvider {
   readonly issues = new Map<string, ProviderIssue[]>();
   /** Branch heads by `repo:branch` (task VM-14). */
   readonly heads = new Map<string, string>();
+  /** CI checks of a commit by `repo:sha` (task VM-1356; read by `branchChecks` once {@link withChecks} turned it on). */
+  readonly checks = new Map<string, ProviderCheck[]>();
+  /** Absent until a test calls {@link withChecks}: providers without it are not polled for CI. */
+  branchChecks?: (repo: string, branch: string) => Promise<BranchChecks | null>;
+
+  /** Test helper: the provider reports CI checks of branch heads (`heads` + `checks`). */
+  withChecks(): this {
+    this.branchChecks = async (repo, branch) => {
+      this.guard(`branchChecks:${repo}:${branch}`);
+      const sha = this.heads.get(`${repo}:${branch}`);
+      return sha ? { sha, checks: this.checks.get(`${repo}:${sha}`) ?? [] } : null;
+    };
+    return this;
+  }
   /** Webhooks by repo name (task VM-14). */
   readonly webhooks = new Map<string, EnsureWebhookInput[]>();
   /** `commentIssue` calls. */

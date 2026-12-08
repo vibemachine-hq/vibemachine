@@ -1,4 +1,5 @@
 // GitHub provider (task VM-16) against a scripted REST API: no network, no real tokens.
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { FetchLike } from './fetch.js';
 import { associationTrust, GitHubProvider } from './github.js';
@@ -49,6 +50,10 @@ const repoJson = (owner: string, name: string, extra: Record<string, unknown> = 
   size: 0,
   ...extra,
 });
+
+/** A recorded-shape GitHub answer from `test/fixtures/github-ci/` (task VM-1356). */
+const ciFixture = (name: string): unknown =>
+  JSON.parse(readFileSync(new URL(`../../test/fixtures/github-ci/${name}.json`, import.meta.url), 'utf8'));
 
 const me: Record<string, Handler> = {
   'GET /user': () => [200, { login: 'octo' }],
@@ -552,5 +557,65 @@ describe('GitHubProvider (VM-16)', () => {
       code: 'invalid',
       message: expect.stringMatching(/GitHub refused the webhook.*Validation Failed/),
     });
+  });
+
+  it('branchChecks: check runs and commit statuses of the branch head, mapped to failure/success/pending (VM-1356)', async () => {
+    const sha = '4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c';
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha } }],
+      [`GET /repos/octo/app/commits/${sha}/check-runs`]: () => [200, ciFixture('check-runs-failed')],
+      [`GET /repos/octo/app/commits/${sha}/status`]: () => [200, ciFixture('status-failed')],
+    });
+    const gh = provider(s.fetchFn);
+    const head = await gh.branchChecks('app', 'main');
+    expect(head?.sha).toBe(sha);
+    expect(head?.checks).toEqual([
+      {
+        name: 'gate',
+        state: 'failure',
+        url: 'https://github.com/octo/app/actions/runs/12000000001/job/31000000001',
+        description: 'Process completed with exit code 1.',
+      },
+      {
+        name: 'images (arm64)',
+        state: 'success',
+        url: 'https://github.com/octo/app/actions/runs/12000000002/job/31000000002',
+        description: '',
+      },
+      { name: 'e2e', state: 'pending', url: expect.stringContaining('/job/31000000003'), description: '' },
+      { name: 'docs', state: 'success', url: expect.stringContaining('/job/31000000004'), description: '' },
+      { name: 'ci/external', state: 'failure', url: 'https://ci.example.com/builds/77', description: 'Build errored' },
+      {
+        name: 'license/cla',
+        state: 'success',
+        url: null,
+        description: 'Contributor License Agreement is signed.',
+      },
+    ]);
+    expect(s.calls.find((c) => c.path.includes('/check-runs'))?.path).toContain('filter=latest');
+    // A missing branch has no checks; a token that may read neither is an error naming the permissions.
+    expect(await gh.branchChecks('app', 'gone')).toBeNull();
+    const refused = scripted({
+      ...me,
+      'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha } }],
+      [`GET /repos/octo/app/commits/${sha}/check-runs`]: () => [403, { message: 'Resource not accessible' }],
+      [`GET /repos/octo/app/commits/${sha}/status`]: () => [403, { message: 'Resource not accessible' }],
+    });
+    await expect(provider(refused.fetchFn).branchChecks('app', 'main')).rejects.toMatchObject({
+      code: 'unauthorized',
+      message: expect.stringContaining('Checks and Commit statuses read'),
+    });
+    // Statuses alone still count when check runs are refused.
+    const statusOnly = scripted({
+      ...me,
+      'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha } }],
+      [`GET /repos/octo/app/commits/${sha}/check-runs`]: () => [403, { message: 'Resource not accessible' }],
+      [`GET /repos/octo/app/commits/${sha}/status`]: () => [200, ciFixture('status-failed')],
+    });
+    expect((await provider(statusOnly.fetchFn).branchChecks('app', 'main'))?.checks.map((c) => c.name)).toEqual([
+      'ci/external',
+      'license/cla',
+    ]);
   });
 });

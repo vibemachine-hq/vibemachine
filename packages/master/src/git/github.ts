@@ -1,7 +1,8 @@
 /**
  * GitHub implementation of {@link GitProvider} over the REST API (task VM-16): github.com (`https://api.github.com`)
  * or GitHub Enterprise Server (`<url>/api/v3`), with a personal access token (classic: `repo`, plus `delete_repo` to
- * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos).
+ * remove repos; fine-grained: Administration, Contents, Issues, Pull requests read/write on the repos; Checks and
+ * Commit statuses read for the CI polling, VM-1356).
  *
  * GitHub cannot mint repo-scoped tokens from a personal token, so `scopedTokens` is false: like Gitea's regular mode
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
@@ -20,6 +21,7 @@ import {
 } from './provider-http.js';
 import {
   GitProviderError,
+  type BranchChecks,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -34,6 +36,7 @@ import {
   type MergeBranchResult,
   type OpenPullRequestInput,
   type ProtectBranchesInput,
+  type ProviderCheck,
   type ProviderComment,
   type ProviderIssue,
   type PullRequestInfo,
@@ -133,6 +136,22 @@ interface GhIssue {
   updated_at: string;
   pull_request?: unknown;
   author_association?: string;
+}
+
+interface GhCheckRun {
+  name: string;
+  status?: string;
+  conclusion?: string | null;
+  html_url?: string | null;
+  details_url?: string | null;
+  output?: { title?: string | null } | null;
+}
+
+interface GhStatus {
+  context?: string;
+  state?: string;
+  target_url?: string | null;
+  description?: string | null;
 }
 
 interface Opts {
@@ -658,6 +677,39 @@ export class GitHubProvider implements GitProvider {
     return r.status === 200 ? (r.body?.object?.sha ?? null) : null;
   }
 
+  /**
+   * The CI checks of a branch head (task VM-1356): its check runs (GitHub Actions jobs and other apps, the latest run
+   * of each) and its commit statuses (the newest per context). A token that may read neither (fine-grained without
+   * Checks/Commit statuses read) is reported as forbidden.
+   */
+  async branchChecks(name: string, branch: string): Promise<BranchChecks | null> {
+    const repo = await this.repoPath(name);
+    const sha = await this.branchHead(name, branch);
+    if (!sha) return null;
+    const runs = await this.request<{ check_runs?: GhCheckRun[] }>(
+      'GET',
+      `${repo}/commits/${sha}/check-runs?filter=latest&per_page=100`,
+      { allow: [403, 404] },
+    );
+    const statuses = await this.request<{ statuses?: GhStatus[] }>(
+      'GET',
+      `${repo}/commits/${sha}/status?per_page=100`,
+      { allow: [403, 404] },
+    );
+    if (runs.status === 403 && statuses.status === 403) {
+      throw new GitProviderError(
+        'unauthorized',
+        `GitHub refused to show the checks of ${branch}: the token needs Checks and Commit statuses read access`,
+        403,
+      );
+    }
+    const checks: ProviderCheck[] = [
+      ...(runs.status === 200 ? (runs.body?.check_runs ?? []) : []).map(toCheck),
+      ...(statuses.status === 200 ? (statuses.body?.statuses ?? []) : []).map(statusCheck),
+    ];
+    return { sha, checks };
+  }
+
   /** `base...head`: GitHub's verdict (`ahead`, `behind`, `diverged`, `identical`), commits ahead and changed files. */
   private async compare(
     repo: string,
@@ -760,6 +812,34 @@ export class GitHubProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+/** A check run's state: completed with a failing conclusion → failure, a passing one → success, else pending. */
+function toCheck(c: GhCheckRun): ProviderCheck {
+  const conclusion = c.status === 'completed' ? (c.conclusion ?? '') : '';
+  const state = ['failure', 'timed_out', 'startup_failure'].includes(conclusion)
+    ? 'failure'
+    : ['success', 'neutral', 'skipped'].includes(conclusion)
+      ? 'success'
+      : 'pending';
+  return {
+    name: c.name,
+    state,
+    url: c.html_url ?? c.details_url ?? null,
+    description: state === 'failure' ? (c.output?.title ?? '').slice(0, 300) : '',
+  };
+}
+
+/** A commit status: `failure`/`error` → failure, `success` → success, `pending` → pending. */
+function statusCheck(s: GhStatus): ProviderCheck {
+  const state =
+    s.state === 'failure' || s.state === 'error' ? 'failure' : s.state === 'success' ? 'success' : 'pending';
+  return {
+    name: s.context || 'ci',
+    state,
+    url: s.target_url ?? null,
+    description: (s.description ?? '').slice(0, 300),
+  };
 }
 
 function toIssue(i: GhIssue): ProviderIssue {

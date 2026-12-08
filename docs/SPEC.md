@@ -4162,6 +4162,17 @@ the head branch of an open pull request
 VibeMachine opened add a `## CI failed on pull request #n` note to its tasks; on `merge_to`/the default branch they file
 one open bug task per repo, branch and check (`CI failed: <check> on <branch> (<repo>)`, priority 1, label `ci`; a
 repeat adds a note; `source` `external:<kind>`); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+**CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
+(`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
+`merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the
+commit's check runs, latest per name — the Actions jobs — and its commit statuses; failure/timed_out/error = failed,
+success/neutral/skipped = passed, the rest pending; one result per name, failed over pending over passed). A failed
+check follows the webhook rules above (same task title, so either path finds the other's task; `source`
+`external:<provider>`), but only once per commit: a failure at a commit the open task already names changes nothing,
+a new failing commit adds the `## CI failed again` note. A check that passes again closes its open `ci` task:
+cancelled from backlog/ready/blocked/waiting, done from review, a `## CI passes again` note (once) while a run has it
+in progress; event `git.ci_passed {repo, branch, sha, context, url, task_ids}`. `GitSyncReport` counts `ci_failed`
+and `ci_fixed`. A token that may read neither check runs nor statuses is a sync error naming the permissions.
 Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
 `created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
 generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s

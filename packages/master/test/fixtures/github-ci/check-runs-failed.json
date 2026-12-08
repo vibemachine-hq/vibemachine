@@ -1,0 +1,51 @@
+{
+  "total_count": 4,
+  "check_runs": [
+    {
+      "id": 31000000001,
+      "name": "gate",
+      "head_sha": "4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c",
+      "status": "completed",
+      "conclusion": "failure",
+      "html_url": "https://github.com/octo/app/actions/runs/12000000001/job/31000000001",
+      "details_url": "https://github.com/octo/app/actions/runs/12000000001/job/31000000001",
+      "started_at": "2026-12-08T20:01:00Z",
+      "completed_at": "2026-12-08T20:09:30Z",
+      "output": { "title": "Process completed with exit code 1.", "summary": null, "annotations_count": 1 },
+      "app": { "slug": "github-actions" }
+    },
+    {
+      "id": 31000000002,
+      "name": "images (arm64)",
+      "head_sha": "4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/octo/app/actions/runs/12000000002/job/31000000002",
+      "details_url": "https://github.com/octo/app/actions/runs/12000000002/job/31000000002",
+      "output": { "title": null, "summary": null, "annotations_count": 0 },
+      "app": { "slug": "github-actions" }
+    },
+    {
+      "id": 31000000003,
+      "name": "e2e",
+      "head_sha": "4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c",
+      "status": "in_progress",
+      "conclusion": null,
+      "html_url": "https://github.com/octo/app/actions/runs/12000000001/job/31000000003",
+      "details_url": "https://github.com/octo/app/actions/runs/12000000001/job/31000000003",
+      "output": { "title": null, "summary": null, "annotations_count": 0 },
+      "app": { "slug": "github-actions" }
+    },
+    {
+      "id": 31000000004,
+      "name": "docs",
+      "head_sha": "4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c",
+      "status": "completed",
+      "conclusion": "skipped",
+      "html_url": "https://github.com/octo/app/actions/runs/12000000001/job/31000000004",
+      "details_url": "https://github.com/octo/app/actions/runs/12000000001/job/31000000004",
+      "output": { "title": null, "summary": null, "annotations_count": 0 },
+      "app": { "slug": "github-actions" }
+    }
+  ]
+}

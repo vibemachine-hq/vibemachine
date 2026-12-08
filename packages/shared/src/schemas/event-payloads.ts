@@ -496,10 +496,25 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   // A pull request VibeMachine opened was merged (its tasks are done) or closed without a merge (VM-21).
   .define(v1('git.pr_merged', GitLinkChange))
   .define(v1('git.pr_closed', GitLinkChange))
-  // A CI check failed on a pull request's branch (note on its tasks) or a merge branch (a bug task; VM-14 webhooks).
+  // A CI check failed on a pull request's branch (note on its tasks) or a merge branch (a bug task; VM-14 webhooks,
+  // VM-1356 polling).
   .define(
     v1(
       'git.ci_failed',
+      loose({
+        repo: z.string(),
+        branch: z.string(),
+        sha: z.string(),
+        context: z.string(),
+        url: z.string().nullable(),
+        task_ids: z.array(Ulid),
+      }),
+    ),
+  )
+  // A check passes again on a merge branch: the provider sync closed its CI task (VM-1356, polling).
+  .define(
+    v1(
+      'git.ci_passed',
       loose({
         repo: z.string(),
         branch: z.string(),

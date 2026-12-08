@@ -12,6 +12,10 @@
  *   The task key is commented on the issue (`comment_task_key`). Comments become notes, closing the issue cancels a
  *   task nobody started, reopening it reopens a cancelled task; a synced task that is done or cancelled is reported on
  *   its issue, which is closed with it unless `close_on_done` is off (`git.issue_synced`).
+ * - the CI checks of each provider repo's `merge_to` and default branch head (task VM-1356; providers with
+ *   `branchChecks`, GitHub): a master webhooks cannot reach still files the CI bug task of a failed check (the
+ *   webhook path's rules, `ci-failures.ts`: one open task per repo, branch and check, a failure at a new commit is a
+ *   note) and closes it once the check passes again (`git.ci_passed`).
  * Comments VibeMachine writes itself carry {@link VIBEM_MARK} and are never read back.
  */
 import {
@@ -24,6 +28,7 @@ import {
   type GitLink,
   type GitProvider,
   type JsonObject,
+  type ProviderCheck,
   type ProviderComment,
   type ProviderIssue,
   type Repo,
@@ -45,6 +50,7 @@ import { VIBEM_MARK } from '../runs/merge.js';
 import { projectConfigOf } from '../runs/side-modes.js';
 import { findDuplicates } from '../tasks/duplicates.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
+import { fileCiFailure, noteTask, openCiTask, type CiFailure } from './ci-failures.js';
 import type { ProjectGit } from './providers.js';
 
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
@@ -117,6 +123,10 @@ export interface ProviderSyncReport {
   issues_ignored: number;
   issues_pending: number;
   statuses_synced: number;
+  /** Failed CI checks on merge branches that filed a task or a note on it (task VM-1356). */
+  ci_failed: number;
+  /** CI tasks closed because their check passes again. */
+  ci_fixed: number;
   errors: string[];
 }
 
@@ -134,6 +144,8 @@ const emptyReport = (): ProviderSyncReport => ({
   issues_ignored: 0,
   issues_pending: 0,
   statuses_synced: 0,
+  ci_failed: 0,
+  ci_fixed: 0,
   errors: [],
 });
 
@@ -167,6 +179,11 @@ export class ProviderSync {
     this.last = now;
     const projects = new Set([
       ...this.candidates().map((r) => r.project_id),
+      // Merge branches' CI checks (VM-1356): every project with a provider repo; the pass asks its provider.
+      ...this.opts.repos.repos
+        .listAll()
+        .filter((r) => r.provider_access && remoteName(r))
+        .map((r) => r.project_id),
       // Issues of any synced repo may come from a tracker (VM-846); the pass finds out.
       ...this.opts.repos.repos
         .listAll()
@@ -254,6 +271,13 @@ export class ProviderSync {
     const git = this.opts.gitFor.forProject(projectId);
     const { tracker, error } = await this.trackerOf(projectId);
     if (error) report.errors.push(`issues: the project's issue tracker cannot be used: ${error}`);
+    if (git.branchChecks) {
+      for (const repo of this.opts.repos.repos.list(projectId)) {
+        const remote = remoteName(repo);
+        if (repo.provider_access && remote)
+          await this.guard(report, repo, 'CI checks', () => this.syncChecks(git, repo, remote, report));
+      }
+    }
     const pulls = git.capabilities.pullRequests;
     if (!pulls && !tracker) return report;
     const author = issueAuthorLookup(tracker ?? git);
@@ -280,6 +304,61 @@ export class ProviderSync {
       }
     }
     return report;
+  }
+
+  /**
+   * The CI checks of the heads of `merge_to` and the default branch (task VM-1356): a failed check files or notes its
+   * bug task (once per commit), a passing one closes the open task of that check.
+   */
+  private async syncChecks(git: GitProvider, repo: Repo, remote: string, report: ProviderSyncReport): Promise<void> {
+    const deps = { repos: this.opts.repos, tasks: this.opts.tasks, events: this.opts.events };
+    for (const branch of new Set([repo.merge_to, repo.default_branch].filter(Boolean))) {
+      const head = await git.branchChecks!(remote, branch);
+      if (!head) continue;
+      for (const check of worstPerName(head.checks)) {
+        const f: CiFailure = {
+          branch,
+          sha: head.sha,
+          context: check.name,
+          url: check.url,
+          description: check.description,
+        };
+        if (check.state === 'failure') {
+          const { action } = fileCiFailure(deps, repo, f, `external:${git.name}`, { once: true });
+          if (action !== 'seen') report.ci_failed++;
+        } else if (check.state === 'success' && this.ciPassed(repo, f)) {
+          report.ci_fixed++;
+        }
+      }
+    }
+  }
+
+  /**
+   * A check passes again: its open CI task is cancelled when nobody works on it (backlog, ready, blocked, waiting),
+   * done when a fix is in review; a task a run works on gets a note once. True when the task was closed.
+   */
+  private ciPassed(repo: Repo, f: CiFailure): boolean {
+    const task = openCiTask(this.opts.repos, repo.project_id, repo, f);
+    if (!task || !task.labels.includes('ci')) return false;
+    const line = `CI check \`${f.context}\` passes again on \`${f.branch}\` at ${f.sha.slice(0, 12)}`;
+    let closed = false;
+    if (task.status === 'in_progress') {
+      if (!(task.handoff ?? '').includes(line)) noteTask(this.opts, task, `## CI passes again\n- ${line}`);
+    } else if (task.status === 'review') {
+      closed = this.act(task, 'done', `${line}.`);
+    } else {
+      closed = this.act(task, 'cancel', `${line}: closed by the provider sync.`);
+    }
+    if (!closed) return false;
+    this.opts.events?.publish({
+      type: 'git.ci_passed',
+      actor: 'system',
+      project_id: repo.project_id,
+      summary: `CI ${f.context} passes again on ${f.branch}: ${task.key} closed (${repo.name})`,
+      task_id: task.id,
+      data: { repo: repo.name, branch: f.branch, sha: f.sha, context: f.context, url: f.url, task_ids: [task.id] },
+    });
+    return true;
   }
 
   private async guard(report: ProviderSyncReport, repo: Repo, what: string, fn: () => Promise<void>): Promise<void> {
@@ -1184,6 +1263,17 @@ function linkIssue(link: GitLink): ProviderIssue {
     author: link.author ?? '',
     updatedAt: link.updated_at,
   };
+}
+
+/** One check per name (re-runs and same-named jobs of several workflows): failure over pending over success. */
+export function worstPerName(checks: readonly ProviderCheck[]): ProviderCheck[] {
+  const rank = { success: 0, pending: 1, failure: 2 } as const;
+  const out = new Map<string, ProviderCheck>();
+  for (const c of checks) {
+    const seen = out.get(c.name);
+    if (!seen || rank[c.state] > rank[seen.state]) out.set(c.name, c);
+  }
+  return [...out.values()];
 }
 
 /** Full repo path on the git provider (`acme/shop`) of an http(s) remote, for intake rules naming repos. */

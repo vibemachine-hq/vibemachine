@@ -293,6 +293,10 @@ export const GitSyncReport = named(
     issues_pending: z.int(),
     /** Statuses synced between tasks and their tracker issues, either way (task VM-846; trackers only). */
     statuses_synced: z.int().optional(),
+    /** Failed CI checks on merge branches that filed a task or a note on it (task VM-1356, polling). */
+    ci_failed: z.int().optional(),
+    /** CI tasks closed because their check passes again (task VM-1356). */
+    ci_fixed: z.int().optional(),
     errors: z.array(z.string()),
   }),
 );

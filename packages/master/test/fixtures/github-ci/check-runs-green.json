@@ -1,0 +1,16 @@
+{
+  "total_count": 1,
+  "check_runs": [
+    {
+      "id": 31000000011,
+      "name": "gate",
+      "head_sha": "9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c4d3e2f1a0b",
+      "status": "completed",
+      "conclusion": "success",
+      "html_url": "https://github.com/octo/app/actions/runs/12000000011/job/31000000011",
+      "details_url": "https://github.com/octo/app/actions/runs/12000000011/job/31000000011",
+      "output": { "title": null, "summary": null, "annotations_count": 0 },
+      "app": { "slug": "github-actions" }
+    }
+  ]
+}

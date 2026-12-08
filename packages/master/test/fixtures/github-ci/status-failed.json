@@ -1,0 +1,21 @@
+{
+  "state": "failure",
+  "sha": "4f1c2a9e0b7d4c3a8e6f5d2b1a0c9e8d7f6a5b4c",
+  "total_count": 2,
+  "statuses": [
+    {
+      "context": "ci/external",
+      "state": "error",
+      "description": "Build errored",
+      "target_url": "https://ci.example.com/builds/77",
+      "created_at": "2026-12-08T20:05:00Z"
+    },
+    {
+      "context": "license/cla",
+      "state": "success",
+      "description": "Contributor License Agreement is signed.",
+      "target_url": null,
+      "created_at": "2026-12-08T20:00:10Z"
+    }
+  ]
+}

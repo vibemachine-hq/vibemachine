@@ -18,14 +18,17 @@
  * - anything else is acknowledged and ignored.
  */
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { JsonObject, Project, Repo, Task } from '@vibem/shared';
+import type { JsonObject, Project, Repo } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { ciFailureLine, fileCiFailure, noteTask, publishCiFailed, type CiFailure } from '../git/ci-failures.js';
 import { ownMergeShas } from '../git/poll.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { ProjectGit } from '../git/providers.js';
-import type { TaskActor, TaskService } from '../tasks/service.js';
+import type { TaskService } from '../tasks/service.js';
+
+export { ciTaskTitle, type CiFailure } from '../git/ci-failures.js';
 
 /** Vault secret of a project's webhook secret (not scoped to the project: runs never see it). */
 export const WEBHOOK_SECRET_PREFIX = 'VIBEM_WEBHOOK_';
@@ -111,7 +114,6 @@ const GITLAB_SYNC_KINDS: Record<string, string> = {
 };
 /** Bitbucket event key families (`pullrequest:created`, `issue:comment_created`) mapped onto the sync event names. */
 const BITBUCKET_SYNC_FAMILIES: Record<string, string> = { pullrequest: 'pull_request', issue: 'issues' };
-const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
 export interface WebhookVault {
   get(name: string): unknown;
@@ -158,16 +160,6 @@ export function validToken(secret: string, token: string | undefined): boolean {
   if (!token) return false;
   const digest = (v: string) => createHash('sha256').update(v).digest();
   return timingSafeEqual(digest(token), digest(secret));
-}
-
-/** What a CI failure is about. */
-export interface CiFailure {
-  branch: string;
-  sha: string;
-  /** Check name (status context, workflow job name). */
-  context: string;
-  url: string | null;
-  description: string;
 }
 
 /** The CI failure a Gitea `status` / `workflow_job` / `workflow_run` payload reports, or null. */
@@ -336,10 +328,6 @@ export function payloadRepoName(kind: WebhookKind, payload: Record<string, unkno
   const name = (payload.repository as { name?: unknown } | undefined)?.name;
   return typeof name === 'string' ? name : null;
 }
-
-/** Title of the task of a CI failure on a merge branch (one open task per repo, branch and check). */
-export const ciTaskTitle = (f: Pick<CiFailure, 'context' | 'branch'>, repo: string) =>
-  `CI failed: ${f.context} on ${f.branch} (${repo})`.slice(0, 200);
 
 /** What the headers of a delivery say. */
 export interface DeliveryMeta {
@@ -534,7 +522,7 @@ export class GitWebhooks {
         if (!failure.branch) failure.branch = (await this.branchOf(project, repo, failure.sha)) ?? '';
         if (!failure.branch)
           return { status: 202, body: { accepted: false, reason: 'commit is no branch head we watch' } };
-        const action = this.ciFailed(project, repo, failure, kind);
+        const action = this.ciFailed(repo, failure, kind);
         return { status: 202, body: { accepted: true, action } };
       } catch (err) {
         this.opts.log?.('webhook CI failure handling failed', { project_id: project.id, error: String(err) });
@@ -567,54 +555,22 @@ export class GitWebhooks {
   }
 
   /** A CI failure: a note on the tasks of the pull request on that branch, or a bug task for a merge branch. */
-  private ciFailed(
-    project: Project,
-    repo: Repo,
-    f: CiFailure,
-    kind: WebhookKind,
-  ): 'noted' | 'task_created' | 'task_noted' | 'ignored' {
+  private ciFailed(repo: Repo, f: CiFailure, kind: WebhookKind): 'noted' | 'task_created' | 'task_noted' | 'ignored' {
     const { repos } = this.opts;
-    const line =
-      `CI check \`${f.context}\` failed on \`${f.branch}\`${f.sha ? ` at ${f.sha.slice(0, 12)}` : ''}` +
-      `${f.description ? `: ${f.description}` : ''}${f.url ? ` (${f.url})` : ''}`;
     const link = repos.gitLinks
       .list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })
       .find((l) => l.head === f.branch);
     if (link) {
       for (const id of link.task_ids) {
         const task = repos.tasks.get(id);
-        if (task) this.note(task, `## CI failed on pull request #${link.number}\n- ${line}`);
+        if (task) noteTask(this.opts, task, `## CI failed on pull request #${link.number}\n- ${ciFailureLine(f)}`);
       }
-      this.publish(project, repo, f, link.task_ids, `CI ${f.context} failed on pull request #${link.number}`);
+      publishCiFailed(this.opts, repo, f, link.task_ids, `CI ${f.context} failed on pull request #${link.number}`);
       return 'noted';
     }
     if (f.branch !== repo.merge_to && f.branch !== repo.default_branch) return 'ignored';
-    const title = ciTaskTitle(f, repo.name);
-    const open = repos.tasks
-      .list(project.id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'] })
-      .find((t) => t.title === title);
-    if (open) {
-      this.note(open, `## CI failed again\n- ${line}`);
-      this.publish(project, repo, f, [open.id], `CI ${f.context} failed again on ${f.branch} (${open.key})`);
-      return 'task_noted';
-    }
-    const task = this.opts.tasks.create(
-      project.id,
-      {
-        title,
-        type: 'bug',
-        priority: 1,
-        labels: ['ci'],
-        source: `external:${kind}`,
-        description:
-          `${line}\n\nRepo \`${repo.name}\`, branch \`${f.branch}\`. Find the cause from the CI log, fix it and ` +
-          `make the check pass again.`,
-        acceptance: [`the \`${f.context}\` check passes on \`${f.branch}\``],
-      },
-      SYSTEM,
-    );
-    this.publish(project, repo, f, [task.id], `CI ${f.context} failed on ${f.branch}: ${task.key}`);
-    return 'task_created';
+    const { action } = fileCiFailure(this.opts, repo, f, `external:${kind}`);
+    return action === 'seen' ? 'task_noted' : action;
   }
 
   /** Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits. */
@@ -639,28 +595,5 @@ export class GitWebhooks {
       },
     });
     return true;
-  }
-
-  private note(task: Task, section: string): void {
-    const handoff = task.handoff?.trim() ? `${task.handoff.trim()}\n\n${section}` : section;
-    this.opts.tasks.handoff(task, handoff.slice(-60_000), SYSTEM);
-  }
-
-  private publish(project: Project, repo: Repo, f: CiFailure, taskIds: string[], summary: string): void {
-    this.opts.events?.publish({
-      type: 'git.ci_failed',
-      actor: 'system',
-      project_id: project.id,
-      summary: `${summary} (${repo.name})`,
-      ...(taskIds[0] ? { task_id: taskIds[0] } : {}),
-      data: {
-        repo: repo.name,
-        branch: f.branch,
-        sha: f.sha,
-        context: f.context,
-        url: f.url,
-        task_ids: taskIds,
-      },
-    });
   }
 }

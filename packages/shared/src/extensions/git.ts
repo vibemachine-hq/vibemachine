@@ -127,6 +127,26 @@ export interface ProviderComment {
   createdAt: string;
 }
 
+/**
+ * One CI check of a commit (task VM-1356): a check run (GitHub Actions job) or a commit status. `state` is
+ * `pending` while it runs (or was cancelled), `failure` for a failed, errored or timed-out check, `success` for a
+ * passed, neutral or skipped one.
+ */
+export interface ProviderCheck {
+  /** Check run name (the workflow job name) or status context. */
+  name: string;
+  state: 'pending' | 'success' | 'failure';
+  url: string | null;
+  /** Short reason (check run output title, status description); empty when none. */
+  description: string;
+}
+
+/** The CI checks of a branch's head commit (task VM-1356). */
+export interface BranchChecks {
+  sha: string;
+  checks: ProviderCheck[];
+}
+
 /** An issue as the git server reports it (pull requests excluded). */
 export interface ProviderIssue {
   number: number;
@@ -411,6 +431,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    */
   /** Head commit of a branch; null when it does not exist (task VM-14: which branch a commit status is about). */
   branchHead?(repo: string, branch: string): Promise<string | null>;
+  /**
+   * The CI checks of a branch's head commit (task VM-1356): what the provider sync polls on `merge_to` and the
+   * default branch where webhooks cannot reach the master. Null when the branch does not exist.
+   */
+  branchChecks?(repo: string, branch: string): Promise<BranchChecks | null>;
   ensureWebhook?(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }>;
 }
 

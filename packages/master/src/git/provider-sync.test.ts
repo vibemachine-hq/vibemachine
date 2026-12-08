@@ -607,3 +607,118 @@ describe('issue intake (task VM-1227)', () => {
     expect(issue.state).toBe('open');
   });
 });
+
+describe('CI checks of merge branches by polling (task VM-1356)', () => {
+  const sha = (c: string) => c.repeat(40);
+  const gate = (state: 'failure' | 'success' | 'pending', url = 'https://ci.example.com/run/1') => ({
+    name: 'gate',
+    state,
+    url,
+    description: state === 'failure' ? 'Process completed with exit code 1.' : '',
+  });
+  const title = 'CI failed: gate on main (lib)';
+  const ciTask = () =>
+    mdb.repos.tasks.list(projectId).find((t) => t.title === title && !['done', 'cancelled'].includes(t.status));
+
+  beforeEach(() => {
+    git.withChecks();
+    git.heads.set('p-lib:main', sha('a'));
+  });
+
+  it('a failed check on main files one bug task, once per commit; a new failing commit is a note', async () => {
+    git.checks.set(`p-lib:${sha('a')}`, [gate('failure'), { ...gate('success'), name: 'lint' }]);
+    let report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ ci_failed: 1, ci_fixed: 0, errors: [] });
+    const task = ciTask()!;
+    expect(task).toMatchObject({ type: 'bug', priority: 1, labels: ['ci'], source: 'external:fake' });
+    expect(task.description).toContain(
+      `CI check \`gate\` failed on \`main\` at ${sha('a').slice(0, 12)}: Process completed with exit code 1. (https://ci.example.com/run/1)`,
+    );
+    expect(task.acceptance).toEqual(['the `gate` check passes on `main`']);
+    expect(mdb.repos.events.list({ type: 'git.ci_failed' })[0]).toMatchObject({
+      task_id: task.id,
+      data: { repo: 'lib', branch: 'main', sha: sha('a'), context: 'gate', task_ids: [task.id] },
+    });
+    // The next pass sees the same commit: nothing new.
+    report = await sync.syncProject(projectId);
+    expect(report.ci_failed).toBe(0);
+    expect(ciTask()?.handoff ?? '').toBe('');
+    // A new commit still failing: a note on the same task.
+    git.heads.set('p-lib:main', sha('b'));
+    git.checks.set(`p-lib:${sha('b')}`, [gate('failure', 'https://ci.example.com/run/2')]);
+    report = await sync.syncProject(projectId);
+    expect(report.ci_failed).toBe(1);
+    expect(mdb.repos.tasks.list(projectId).filter((t) => t.title === title)).toHaveLength(1);
+    expect(ciTask()?.handoff).toContain(
+      `## CI failed again\n- CI check \`gate\` failed on \`main\` at ${sha('b').slice(0, 12)}`,
+    );
+    expect((await sync.syncProject(projectId)).ci_failed).toBe(0);
+    expect(mdb.repos.events.list({ type: 'git.ci_failed' })).toHaveLength(2);
+  });
+
+  it('green again closes the task: cancelled when nobody works on it, done in review, a note while in progress', async () => {
+    git.checks.set(`p-lib:${sha('a')}`, [gate('failure')]);
+    await sync.syncProject(projectId);
+    const task = ciTask()!;
+    // Pending and other branches change nothing.
+    git.heads.set('p-lib:main', sha('b'));
+    git.checks.set(`p-lib:${sha('b')}`, [gate('pending')]);
+    expect(await sync.syncProject(projectId)).toMatchObject({ ci_failed: 0, ci_fixed: 0 });
+    git.heads.set('p-lib:main', sha('c'));
+    git.checks.set(`p-lib:${sha('c')}`, [gate('success')]);
+    expect((await sync.syncProject(projectId)).ci_fixed).toBe(1);
+    expect(mdb.repos.tasks.get(task.id)?.status).toBe('cancelled');
+    expect(mdb.repos.events.list({ type: 'git.ci_passed' })[0]).toMatchObject({
+      task_id: task.id,
+      data: { repo: 'lib', branch: 'main', sha: sha('c'), context: 'gate', task_ids: [task.id] },
+    });
+    expect((await sync.syncProject(projectId)).ci_fixed).toBe(0);
+
+    // Red again files a new task; one in progress only gets a note, one in review is done.
+    git.heads.set('p-lib:main', sha('d'));
+    git.checks.set(`p-lib:${sha('d')}`, [gate('failure')]);
+    await sync.syncProject(projectId);
+    const second = ciTask()!;
+    expect(second.id).not.toBe(task.id);
+    mdb.repos.tasks.update(second.id, { status: 'in_progress' });
+    git.heads.set('p-lib:main', sha('e'));
+    git.checks.set(`p-lib:${sha('e')}`, [gate('success')]);
+    expect((await sync.syncProject(projectId)).ci_fixed).toBe(0);
+    expect(mdb.repos.tasks.get(second.id)?.status).toBe('in_progress');
+    expect(mdb.repos.tasks.get(second.id)?.handoff).toContain('## CI passes again');
+    await sync.syncProject(projectId);
+    expect(mdb.repos.tasks.get(second.id)?.handoff?.match(/## CI passes again/g)).toHaveLength(1);
+    mdb.repos.tasks.update(second.id, { status: 'review' });
+    expect((await sync.syncProject(projectId)).ci_fixed).toBe(1);
+    expect(mdb.repos.tasks.get(second.id)?.status).toBe('done');
+  });
+
+  it('a task the webhook filed is found by the poller; a failing check of the same name in two workflows counts once', async () => {
+    const created = tasks.create(
+      projectId,
+      { title, type: 'bug', priority: 1, labels: ['ci'], description: `failed at ${sha('a').slice(0, 12)}` },
+      { kind: 'controller', actor: 'system' },
+    );
+    git.checks.set(`p-lib:${sha('a')}`, [gate('success'), gate('failure')]);
+    expect((await sync.syncProject(projectId)).ci_failed).toBe(0);
+    expect(
+      mdb.repos.tasks
+        .list(projectId)
+        .filter((t) => t.title === title)
+        .map((t) => t.id),
+    ).toEqual([created.id]);
+  });
+
+  it('the timer polls repos without pull requests or issue sync; providers without checks are not asked', async () => {
+    git.checks.set(`p-lib:${sha('a')}`, [gate('failure')]);
+    await sync.tick();
+    expect(git.calls).toContain('branchChecks:p-lib:main');
+    expect(ciTask()).toBeDefined();
+
+    const plain = new FakeGitProvider();
+    plain.capabilities.pullRequests = true;
+    const other = new ProviderSync({ repos: mdb.repos, gitFor: { forProject: () => plain }, tasks, events });
+    expect(await other.syncProject(projectId)).toMatchObject({ ci_failed: 0, errors: [] });
+    expect(plain.calls.some((c) => c.startsWith('branchChecks'))).toBe(false);
+  });
+});
