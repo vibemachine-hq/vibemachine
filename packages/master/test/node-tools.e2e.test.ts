@@ -296,6 +296,19 @@ describe('tool updates over the node channel (task 211)', () => {
     setLatest('0.177.0');
     await check();
     expect(digest()).toHaveLength(1);
+    // The Tools tab's held updates (VM-1266); Skip (tools.skip) hides that version from it and from the digest, an
+    // older skipped version does not.
+    const held = await call('GET', '/updates/tools');
+    expect(held.status).toBe(200);
+    expect(held.body.items).toMatchObject([
+      { tool: 'codex', latest: '0.177.0', nodes: [{ node_name: 'pi', current: '0.175.0' }] },
+    ]);
+    expect((await call('PATCH', '/config', { tools: { skip: { codex: '0.177.0' } } })).status).toBe(200);
+    expect((await call('GET', '/updates/tools')).body.items).toEqual([]);
+    expect(digest()).toEqual([]);
+    expect((await call('PATCH', '/config', { tools: { skip: { codex: '0.176.0' } } })).status).toBe(200);
+    expect((await call('GET', '/updates/tools')).body.items).toHaveLength(1);
+    expect(digest()).toHaveLength(1);
     const applied = await call('POST', '/updates/apply');
     expect(applied.status).toBe(202);
     const jobs = applied.body.jobs as { id: string; params: { apply?: boolean } }[];

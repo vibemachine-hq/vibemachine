@@ -369,7 +369,7 @@ import {
   registerNodeSourceRoute,
 } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
-import { UpdateDigest } from './updates/digest.js';
+import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
 import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
@@ -5071,6 +5071,9 @@ export async function buildApp({
           });
         }
         // "Update all" of the updates digest (task VM-486): install the offered tool versions on every node.
+        registerRoute(api, routes.getHeldToolUpdates, { repos: db.repos }, () => ({
+          items: updateDigest ? heldToolUpdates(updateDigest.offers()) : [],
+        }));
         registerRoute(api, routes.applyUpdates, { repos: db.repos }, ({ principal }) => {
           if (!jobs || !updateDigest) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
           const nodeIds = [...new Set(updateDigest.offers().map((o) => o.node_id))];

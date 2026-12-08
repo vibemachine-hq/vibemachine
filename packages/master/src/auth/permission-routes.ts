@@ -309,6 +309,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   applyFix: 'system.manage',
   inspectMachine: 'system.manage',
   runGc: 'system.manage',
+  getHeldToolUpdates: 'system.manage',
   applyUpdates: 'system.manage',
   checkPreviewDns: 'system.manage',
 };

@@ -212,6 +212,7 @@ import {
   PackagesUpdateRequest,
   PruneRequest,
   UpdatesApplied,
+  HeldToolUpdates,
 } from '../schemas/job.js';
 import {
   MILESTONE_STATUSES,
@@ -4454,6 +4455,16 @@ const nodeRoutes = defineRoutes({
     body: PackagesUpdateRequest,
     response: UpdatesApplied,
     status: 202,
+  },
+  getHeldToolUpdates: {
+    method: 'GET',
+    path: '/updates/tools',
+    summary:
+      'Held tool updates (task VM-1266): per tool and offered version the nodes whose newest check found it (policy ' +
+      'notify), without versions skipped in tools.skip — the Tools tab\'s "Updates waiting for you" row',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    response: HeldToolUpdates,
   },
   applyUpdates: {
     method: 'POST',

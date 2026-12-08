@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { HealthItems } from '../inbox/health.js';
-import { renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
+import { heldToolUpdates, renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
 
 let db: MasterDatabase;
 afterEach(() => db?.close());
@@ -145,5 +145,34 @@ describe('UpdateDigest (VM-486)', () => {
 
   it('renders nothing when nothing is due', () => {
     expect(renderDigest([], [])).toBeNull();
+  });
+});
+
+describe('held tool updates (VM-1266)', () => {
+  it('groups the offers per tool and version with their nodes, newer versions first', () => {
+    const t = setup();
+    const pi = t.node('pi');
+    const deck = t.node('steamdeck');
+    const box = t.node('box');
+    t.check(deck.id, { codex: ['0.141.0', '0.142.1'], claude: ['2.1.333', '2.1.333'] });
+    t.check(pi.id, { codex: ['0.140.0', '0.142.1'] });
+    t.check(box.id, { codex: ['0.141.0', '0.143.0'] });
+    const held = heldToolUpdates(t.digest.offers());
+    expect(held.map((h) => [h.tool, h.latest, h.nodes.map((n) => `${n.node_name} ${n.current}`)])).toEqual([
+      ['codex', '0.143.0', ['box 0.141.0']],
+      ['codex', '0.142.1', ['pi 0.140.0', 'steamdeck 0.141.0']],
+    ]);
+    expect(held[0]!.checked_at).toMatch(/^\d{4}-/);
+  });
+
+  it('a skipped version (tools.skip) is held no more; a newer one is offered again', () => {
+    const t = setup();
+    const pi = t.node('pi');
+    t.check(pi.id, { codex: ['0.141.0', '0.142.1'], claude: ['2.1.333', '2.1.334'] });
+    db.repos.config.put({ tools: { policy: { claude: 'notify', codex: 'notify' }, skip: { codex: '0.142.1' } } });
+    expect(t.digest.offers().map((o) => o.tool)).toEqual(['claude']);
+    expect(t.digest.refresh()!.title).toBe('Updates available: claude 2.1.334 on pi');
+    t.check(pi.id, { codex: ['0.141.0', '0.143.0'] });
+    expect(t.digest.offers().map((o) => `${o.tool} ${o.latest}`)).toEqual(['codex 0.143.0']);
   });
 });

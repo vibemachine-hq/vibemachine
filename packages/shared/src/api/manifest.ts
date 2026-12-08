@@ -382,6 +382,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   checkNodeTools: { operationId: 'checkNodeTools', method: 'POST', path: '/nodes/:id/tools/check', body: false },
   updateNodePackages: { operationId: 'updateNodePackages', method: 'POST', path: '/nodes/:id/packages/update', body: true },
   updateAllNodePackages: { operationId: 'updateAllNodePackages', method: 'POST', path: '/nodes/packages/update', body: true },
+  getHeldToolUpdates: { operationId: 'getHeldToolUpdates', method: 'GET', path: '/updates/tools', body: false },
   applyUpdates: { operationId: 'applyUpdates', method: 'POST', path: '/updates/apply', body: false },
   updateNodeTool: { operationId: 'updateNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/update', body: true },
   rollbackNodeTool: { operationId: 'rollbackNodeTool', method: 'POST', path: '/nodes/:id/tools/:name/rollback', body: true },

@@ -3,7 +3,7 @@
  * catalog entry (`NodeVersions`: node tools for `tool`/`mcp` entries, the shared Nix profile for `nix` entries), its
  * one-line summary, the catalog filters with their counts and the sub-tab URLs.
  */
-import type { NodeTools, PackagesOverview, ToolCatalog } from '@vibem/shared';
+import type { HeldToolUpdates, NodeTools, PackagesOverview, ToolCatalog } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
 export type CatalogTool = ToolCatalog['tools'][number];
@@ -144,11 +144,12 @@ export const CELL_LABEL: Record<CellState, string> = {
   unknown: 'unknown (unreachable)',
 };
 
-export type CatalogFilter = 'all' | 'every' | 'recommended' | 'problems' | 'custom';
+export type CatalogFilter = 'all' | 'every' | 'recommended' | 'updates' | 'problems' | 'custom';
 export const CATALOG_FILTERS: { key: CatalogFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'every', label: 'On every node' },
   { key: 'recommended', label: '★ Recommended' },
+  { key: 'updates', label: 'Updates' },
   { key: 'problems', label: 'Problems' },
   { key: 'custom', label: 'Custom' },
 ];
@@ -160,6 +161,8 @@ export interface FilterInput {
   text: string;
   preinstall: readonly string[];
   failed: ReadonlySet<string>;
+  /** Tools with a held update (`GET /updates/tools`, VM-1266). */
+  updates?: ReadonlySet<string>;
 }
 
 export function matchesFilter(t: CatalogTool, f: CatalogFilter, input: Omit<FilterInput, 'filter'>): boolean {
@@ -171,6 +174,8 @@ export function matchesFilter(t: CatalogTool, f: CatalogFilter, input: Omit<Filt
       return input.preinstall.includes(t.name);
     case 'recommended':
       return t.recommended;
+    case 'updates':
+      return !!input.updates?.has(t.name);
     case 'problems':
       return input.failed.has(t.name);
     case 'custom':
@@ -185,6 +190,23 @@ export function filterCounts(tools: readonly CatalogTool[], input: Omit<FilterIn
   return Object.fromEntries(
     CATALOG_FILTERS.map((f) => [f.key, tools.filter((t) => matchesFilter(t, f.key, input)).length]),
   ) as Record<CatalogFilter, number>;
+}
+
+export const HELD_UPDATES_KEY = ['tools', 'held-updates'] as const;
+export type HeldUpdate = HeldToolUpdates['items'][number];
+
+/**
+ * The "from" side of a held update (VM-1266): `0.141.0` when every node has the same version, else the distinct
+ * versions oldest first (`0.140.0, 0.141.0`).
+ */
+export function heldFrom(u: Pick<HeldUpdate, 'nodes'>): string {
+  const versions = [...new Set(u.nodes.map((n) => n.current))];
+  return versions.sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join(', ');
+}
+
+/** `Install on 3 nodes` / `Install on pi`. */
+export function installLabel(u: Pick<HeldUpdate, 'nodes'>): string {
+  return u.nodes.length === 1 ? `Install on ${u.nodes[0]!.node_name}` : `Install on ${u.nodes.length} nodes`;
 }
 
 /** Human labels of `tools.agent_policy` / `packages.agent_policy` (design VM-877: `catalog` reads Allowlist). */

@@ -4461,6 +4461,11 @@ volume `vibem-node-data` in compose) that holds everything that must change with
   /nodes/:id/tools/check` / `vibem tool check` now). The job asks the registry (npm, `VIBEM_NPM_REGISTRY`) from the
   master: `auto` installs through `tools.update`, `notify` makes the update a line of the updates digest (§4.5, one
   `update` item, task VM-486; its **Update all** = `POST /updates/apply`, job param `apply`), `manual` does nothing;
+  Settings › Tools lists the held (`notify`) updates as **Updates waiting for you** (`GET /updates/tools`, one row per
+  tool and offered version with its nodes, task VM-1266): **Install on n nodes** installs that version per node
+  (`POST /nodes/:id/tools/:name/update`), **Skip <version>** stores it in config `tools.skip {<tool>: "<x.y.z>"}`
+  (global), which leaves that version and older ones out of the digest and the row until a newer one is found; the
+  catalog's **Updates** chip filters the tools with a held update (pill `update`);
   successful automatic updates go into the day's summary item. An available or installed update is information, never
   a health problem: only failed updates are a problem (task VM-488) — one `health` item per node
   (`tool-update-failed@<node>`) listing what failed, old versions kept, rewritten by each check and resolved by the next
