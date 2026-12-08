@@ -335,6 +335,13 @@ export class ProviderSync {
       }
       if (issue.state === 'open' && link.state === 'closed') {
         const reopened = gitLinks.update(link.id, { state: 'open' }) ?? link;
+        // Its card was resolved when the issue closed: the owner gets a fresh one.
+        if (link.intake === 'pending') {
+          this.raiseCard(repo, reopened, issue, {
+            status: mapIssueLabels(issue.labels).status,
+            duplicate_of: this.duplicateOf(repo.project_id, issueTitle(issue), issue.body),
+          });
+        }
         if (task?.status === 'cancelled') {
           if (this.act(task, 'reopen', `Issue #${issue.number} was reopened (${issue.url}).`)) report.tasks_reopened++;
         }
@@ -696,7 +703,9 @@ export class ProviderSync {
         const issue = (await git.getIssue?.(remote, link.number).catch(() => null)) ?? linkIssue(link);
         const why = named
           ? `${named.slice(0, 64)} is not a task of this project: pick again.`
-          : 'Merge needs the task key in the note: pick again.';
+          : option
+            ? 'Merge needs the task key in the note: pick again.'
+            : 'Answer with one of the options: pick again.';
         const merge = card.options.find((o) => o.key.startsWith(`${INTAKE_MERGE}:`))?.key;
         this.raiseCard(
           repo,

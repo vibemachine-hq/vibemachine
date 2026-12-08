@@ -478,13 +478,20 @@ describe('issue intake (task VM-1227)', () => {
     expect(mdb.repos.tasks.list(projectId)).toHaveLength(1);
   });
 
-  it('closing a waiting issue resolves its card', async () => {
+  it('closing a waiting issue resolves its card; reopening raises a fresh one', async () => {
     const issue = git.addIssue('p-lib', { title: 'Gone', author: 'dave' });
     await sync.syncProject(projectId);
     issue.state = 'closed';
     await sync.syncProject(projectId);
     expect(cards()[0]).toMatchObject({ status: 'resolved' });
     expect(cards()[0]!.context).toContain('No longer needed');
+    // Reopened: a fresh card, the issue still waits for the owner.
+    issue.state = 'open';
+    expect((await sync.syncProject(projectId)).issues_pending).toBe(0);
+    expect(cards().map((c) => c.status)).toEqual(['open', 'resolved']);
+    expect((await sync.syncProject(projectId)).issues_pending).toBe(1);
+    expect(issueLink(issue.number).intake).toBe('pending');
+    expect(cards()).toHaveLength(2);
   });
 
   it('close_on_done off: the done task is reported once and the issue stays open', async () => {
