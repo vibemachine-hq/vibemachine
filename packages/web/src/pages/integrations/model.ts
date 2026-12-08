@@ -3,6 +3,7 @@
  * and the small texts of a card (health, where a row is managed, who uses it). Pure functions, tested without a DOM.
  */
 import {
+  INTEGRATION_EXTRA_SECRET_FIELDS,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_SETTING_FIELDS,
   POLL_SECONDS_MAX,
@@ -15,6 +16,7 @@ import {
   type IntegrationProviderInfo,
   type ProjectIntegrations,
   type RunMode,
+  type SecretInput,
 } from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
@@ -121,6 +123,8 @@ export interface ProviderChoice {
   auth: readonly AuthChoice[];
   /** Provider settings the dialog asks for (VM-1176). */
   settings: readonly SettingField[];
+  /** Further secrets the dialog asks for, stored as `auth.extra.<key>` (VM-1210, e.g. a GitHub App's key). */
+  extraSecrets?: readonly ExtraSecretField[];
   /** Settings a preset fixes (e.g. its owner); merged under the fields. */
   presetSettings?: Readonly<Record<string, unknown>>;
 }
@@ -138,6 +142,55 @@ export function settingFieldsOf(i: Pick<IntegrationProviderInfo, 'provider' | 's
     placeholder: f.placeholder ?? null,
     required: f.required ?? false,
   }));
+}
+
+/**
+ * Why the "Command in run containers" form cannot be saved for this integration (VM-1210), as the API would answer
+ * (`run_tokens_unsupported`): the provider mints no per-run tokens, or the row lacks their setup (a GitHub App). Null =
+ * it can, or an older master that does not say (the API still checks on save).
+ */
+export function runTokensProblem(i: Pick<Integration, 'run_tokens' | 'provider'>): string | null {
+  if (i.run_tokens === undefined) return null;
+  if (i.run_tokens === null) return 'This provider cannot mint per-run tokens: use a remote or a stdio server.';
+  if (i.run_tokens.problem === null) return null;
+  const fix =
+    i.provider === 'github'
+      ? ' Add the GitHub App id and its private key with Edit on this integration.'
+      : ' Complete the setup with Edit on this integration.';
+  return `${i.run_tokens.problem.charAt(0).toUpperCase()}${i.run_tokens.problem.slice(1)}.${fix}`;
+}
+
+/** One further secret of the dialog (VM-1210): `GET /integration-providers` `extra_secret_fields`. */
+export type ExtraSecretField = NonNullable<IntegrationProviderInfo['extra_secret_fields']>[number];
+
+/** The provider's extra secret fields: the master's list, else the shared table (older masters, no list loaded). */
+export function extraSecretFieldsOf(
+  i: Pick<IntegrationProviderInfo, 'provider' | 'extra_secret_fields'>,
+): ExtraSecretField[] {
+  if (i.extra_secret_fields) return [...i.extra_secret_fields];
+  return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider] ?? []).map((f) => ({
+    key: f.key,
+    label: f.label,
+    help: f.help ?? null,
+    multiline: f.multiline ?? false,
+  }));
+}
+
+/**
+ * The `auth.extra` to write after the dialog's extra secret fields (VM-1210), or undefined when nothing changed. The API
+ * replaces the whole map, so kept entries are sent by their current names; a removed one is left out.
+ */
+export function extraSecretsPatch(
+  current: Readonly<Record<string, string>>,
+  inputs: Readonly<Record<string, SecretInput | null>>,
+  removed: ReadonlySet<string>,
+): Record<string, SecretInput> | undefined {
+  const changed = Object.values(inputs).some((v) => v !== null) || [...removed].some((k) => k in current);
+  if (!changed) return undefined;
+  const next: Record<string, SecretInput> = {};
+  for (const [k, v] of Object.entries(current)) if (!removed.has(k)) next[k] = v;
+  for (const [k, v] of Object.entries(inputs)) if (v !== null) next[k] = v;
+  return next;
 }
 
 /** Text values of the fields from stored settings (non-strings and absent keys → ''). */
@@ -269,6 +322,7 @@ export function providerChoices(
       needsUrl: needsUrlOf(i),
       auth: authOf(i),
       settings: settingFieldsOf(i),
+      extraSecrets: extraSecretFieldsOf(i),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const byProvider = new Map(serving.map((i) => [i.provider, i]));
@@ -277,6 +331,7 @@ export function providerChoices(
       ...x,
       auth: x.auth ?? authOf(byProvider.get(x.provider)!),
       settings: settingFieldsOf(byProvider.get(x.provider)!),
+      extraSecrets: extraSecretFieldsOf(byProvider.get(x.provider)!),
     })),
     ...serving.flatMap((i) =>
       i.presets
@@ -288,6 +343,7 @@ export function providerChoices(
           url: p.url ?? '',
           auth: authOf(i),
           settings: settingFieldsOf(i),
+          extraSecrets: extraSecretFieldsOf(i),
           ...(Object.keys(p.settings).length ? { presetSettings: p.settings } : {}),
         })),
     ),

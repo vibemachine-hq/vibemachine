@@ -6237,7 +6237,7 @@ or by the 10-minute sweep. Minters: GitLab project access tokens on the workspac
 write; tokens never expire, so the revoke deletes the account, VM-1207); GitHub App installation tokens (VM-1208: an App
 set up beside the personal token — settings `app_id`, optional `app_installation_id`, extra secret `app_private_key`;
 one-hour tokens on the project's repos with contents/issues/pull_requests read or write, revoked as themselves and
-kept only in the master's memory; a row without the App refuses the form). Not yet: MCP tools generated from the op catalog in vibem-mcp
+kept only in the master's memory; a row without the App refuses the form; the add/edit dialog has fields for the App id, installation id and private key — the key a vault secret — and the MCP dialog shows the integration's `run_tokens.problem` on the in-container choice, VM-1210). Not yet: MCP tools generated from the op catalog in vibem-mcp
 (follow-up of VM-821).
 - **Through vibem, executed by the master.** Each adapter declares **ops** — named, typed operations on a capability:
   `pr.list`, `pr.get`, `pr.comment`, `pr.checks`, `issue.list`, `issue.get`, `issue.comment`, `issue.create`,

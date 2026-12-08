@@ -14,6 +14,8 @@ import {
   cardsFor,
   generatedFrom,
   eventsText,
+  extraSecretFieldsOf,
+  extraSecretsPatch,
   intervalText,
   pollSecondsProblem,
   pollSettings,
@@ -33,6 +35,7 @@ import {
   managedElsewhere,
   nameProblem,
   providerChoices,
+  runTokensProblem,
   sameSettings,
   settingFieldsOf,
   settingProblem,
@@ -594,5 +597,52 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
     ).toEqual({ project: 'apps', events: 'poll', poll_seconds: 60 });
     expect(sameSettings({ a: 1, b: 'x' }, { b: 'x', a: 1 })).toBe(true);
     expect(sameSettings({ a: 1 }, { a: 2 })).toBe(false);
+  });
+});
+
+describe('GitHub App for per-run MCP tokens in the dialogs (VM-1210)', () => {
+  it('github choices ask for the App id, installation id and private key; others for no extra secret', () => {
+    const gh = providerChoices('git').find((c) => c.id === 'github.com')!;
+    expect(gh.settings.map((f) => f.key)).toEqual(['owner', 'app_id', 'app_installation_id']);
+    expect(gh.extraSecrets).toEqual([expect.objectContaining({ key: 'app_private_key', multiline: true })]);
+    expect(providerChoices('git').find((c) => c.provider === 'gitea')?.extraSecrets).toEqual([]);
+    // The master's list wins.
+    expect(
+      extraSecretFieldsOf({
+        provider: 'github',
+        extra_secret_fields: [{ key: 'k', label: 'K', help: null, multiline: false }],
+      }).map((f) => f.key),
+    ).toEqual(['k']);
+  });
+
+  it('auth.extra sent: nothing when untouched, kept entries by name, new values, removals', () => {
+    expect(extraSecretsPatch({ pull_secret: 'PULL' }, { app_private_key: null }, new Set())).toBeUndefined();
+    expect(extraSecretsPatch({}, {}, new Set(['app_private_key']))).toBeUndefined();
+    expect(extraSecretsPatch({ pull_secret: 'PULL' }, { app_private_key: { value: 'pem' } }, new Set())).toEqual({
+      pull_secret: 'PULL',
+      app_private_key: { value: 'pem' },
+    });
+    expect(
+      extraSecretsPatch({ pull_secret: 'PULL', app_private_key: 'GH_KEY' }, {}, new Set(['app_private_key'])),
+    ).toEqual({ pull_secret: 'PULL' });
+    expect(extraSecretsPatch({ app_private_key: 'OLD' }, { app_private_key: 'OTHER' }, new Set())).toEqual({
+      app_private_key: 'OTHER',
+    });
+  });
+
+  it('the container form says why it cannot be saved, as the API would', () => {
+    expect(runTokensProblem({ provider: 'gitea', run_tokens: { problem: null } })).toBeNull();
+    expect(runTokensProblem({ provider: 'gitea' } as Integration)).toBeNull(); // older master: the API checks
+    expect(runTokensProblem({ provider: 'ntfy', run_tokens: null })).toMatch(/cannot mint per-run tokens/);
+    expect(
+      runTokensProblem({
+        provider: 'github',
+        run_tokens: {
+          problem: 'per-run tokens on GitHub need a GitHub App on the integration: missing setting app_id',
+        },
+      }),
+    ).toBe(
+      'Per-run tokens on GitHub need a GitHub App on the integration: missing setting app_id. Add the GitHub App id and its private key with Edit on this integration.',
+    );
   });
 });

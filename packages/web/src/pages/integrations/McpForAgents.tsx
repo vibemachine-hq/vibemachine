@@ -22,6 +22,7 @@ import {
   mcpView,
   parseEnvLines,
   parseToolList,
+  runTokensProblem,
   stdioCommandLine,
   stdioProblem,
   ttlProblem,
@@ -217,6 +218,8 @@ function McpDialog({
   const [writeTools, setWriteTools] = useState(view.writeTools);
   const credential = i.auth.method !== 'none';
   const inRun = transport === 'container';
+  // The API refuses the container form without a minter or its setup (`run_tokens_unsupported`): say so up front.
+  const mintErr = inRun ? runTokensProblem(i) : null;
   const stdio = transport === 'stdio' || inRun;
   const argList = args.split('\n').filter((a) => a.trim() !== '');
   const env = parseEnvLines(envText);
@@ -236,7 +239,13 @@ function McpDialog({
   const prefixErr = !stdio && prefix.length > 40 ? 'At most 40 characters.' : null;
   const toolList = parseToolList(tools);
   const toolsErr = toolListProblem(toolList);
-  const ok = urlErr === null && stdioErr === null && headerErr === null && prefixErr === null && toolsErr === null;
+  const ok =
+    mintErr === null &&
+    urlErr === null &&
+    stdioErr === null &&
+    headerErr === null &&
+    prefixErr === null &&
+    toolsErr === null;
   const save = useMutation({
     mutationFn: () => {
       const mcp: IntegrationMcpInput = {
@@ -330,6 +339,11 @@ function McpDialog({
         </fieldset>
         {stdio ? (
           <>
+            {mintErr ? (
+              <p role="alert" className="text-[12px] [overflow-wrap:anywhere] text-red">
+                {mintErr}
+              </p>
+            ) : null}
             {inRun ? (
               <p className="text-[12px] text-tx3">
                 For servers that must run beside the agent. Each run gets its own short-lived token minted from the

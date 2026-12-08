@@ -201,6 +201,14 @@ describe('integrations API (VM-817)', () => {
     expect(fields('bitbucket')).toEqual([
       expect.objectContaining({ key: 'owner', label: 'Workspace', required: true }),
     ]);
+    // GitHub App for per-run MCP tokens (VM-1210): its settings and its private key as an extra secret.
+    expect(fields('github').map((f) => f.key)).toEqual(['owner', 'app_id', 'app_installation_id']);
+    const extras = (p: string) =>
+      (items as { provider: string; extra_secret_fields: { key: string; multiline: boolean }[] }[]).find(
+        (i) => i.provider === p,
+      )!.extra_secret_fields;
+    expect(extras('github')).toEqual([expect.objectContaining({ key: 'app_private_key', multiline: true })]);
+    expect(extras('gitea')).toEqual([]);
     // ntfy's adapter (VM-838) reads `topic`; the dialog offers it from the adapter schema.
     expect(fields('ntfy').map((f) => f.key)).toEqual(['topic']);
   });

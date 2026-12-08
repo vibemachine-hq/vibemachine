@@ -46,6 +46,8 @@ import {
   budgetTone,
   cardsFor,
   eventsText,
+  extraSecretFieldsOf,
+  extraSecretsPatch,
   globalRoles,
   HEALTH_TONE,
   healthText,
@@ -481,6 +483,7 @@ function IntegrationDialog({
         needsUrl: entry.url !== null,
         auth: [keptMethod(entry.auth.method)],
         settings: settingFieldsOf({ provider: entry.provider }),
+        extraSecrets: extraSecretFieldsOf({ provider: entry.provider }),
       })
     : choices[0];
   const [choice, setChoice] = useState<ProviderChoice | undefined>(initial);
@@ -493,6 +496,9 @@ function IntegrationDialog({
   const [username, setUsername] = useState(entry?.auth.username ?? '');
   const [secret, setSecret] = useState<SecretInput | null>(null);
   const [allowed, setAllowed] = useState<string[]>(entry?.allowed_projects ?? []);
+  // Further secrets (VM-1210: a GitHub App's private key) as auth.extra; untouched ones keep their vault secret.
+  const [extras, setExtras] = useState<Record<string, SecretInput | null>>({});
+  const [removedExtras, setRemovedExtras] = useState<ReadonlySet<string>>(new Set());
   // Provider settings (VM-1176): Harbor project, OCI namespace, the git host's owner, … as text fields.
   const [values, setValues] = useState<Record<string, string>>(() =>
     settingValues(initial?.settings ?? [], entry?.settings ?? initial?.presetSettings),
@@ -508,6 +514,7 @@ function IntegrationDialog({
     typeof entry?.settings.poll_seconds === 'number' ? String(entry.settings.poll_seconds) : '',
   );
   const fields = choice?.settings ?? [];
+  const extraFields = method === 'none' ? [] : (choice?.extraSecrets ?? []);
   const pollable = (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
   const pollErr = pollSecondsProblem(pollSeconds.trim());
   const pick = (id: string) => {
@@ -522,10 +529,20 @@ function IntegrationDialog({
       for (const f of next.settings) if (prev[f.key]) fresh[f.key] = prev[f.key]!;
       return fresh;
     });
+    setExtras({});
     setChoice(next);
   };
   const save = useMutation({
     mutationFn: async () => {
+      const offered = new Set(extraFields.map((f) => f.key));
+      const extra =
+        method === 'none'
+          ? undefined
+          : extraSecretsPatch(
+              entry?.auth.extra ?? {},
+              Object.fromEntries(Object.entries(extras).filter(([k]) => offered.has(k))),
+              removedExtras,
+            );
       const auth =
         method === 'none'
           ? { method }
@@ -533,6 +550,7 @@ function IntegrationDialog({
               method,
               ...(secret ? { secret } : {}),
               ...(WITH_USERNAME.has(method) ? { username: username.trim() || null } : {}),
+              ...(extra ? { extra } : {}),
             };
       const base = withSettingFields(entry?.settings ?? choice?.presetSettings ?? {}, fields, values);
       const events = pollable ? pollSettings(base, eventMode, pollSeconds.trim() ? Number(pollSeconds) : null) : null;
@@ -544,6 +562,7 @@ function IntegrationDialog({
           url: url.trim() || null,
           allowed_projects: allowed,
           ...(secret ||
+          extra ||
           method !== entry.auth.method ||
           (WITH_USERNAME.has(method) && username !== (entry.auth.username ?? ''))
             ? { auth: auth as IntegrationPatch['auth'] }
@@ -705,6 +724,34 @@ function IntegrationDialog({
                 {shown ? <span className="text-red">{err}</span> : null}
                 {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
               </label>
+            );
+          })}
+          {extraFields.map((f) => {
+            const current = removedExtras.has(f.key) ? null : (entry?.auth.extra[f.key] ?? null);
+            return (
+              <div key={f.key} className="flex min-w-0 flex-col gap-1">
+                <SecretField
+                  label={`${f.label} (optional)`}
+                  current={current}
+                  value={extras[f.key] ?? null}
+                  onChange={(v) => setExtras((x) => ({ ...x, [f.key]: v }))}
+                  multiline={f.multiline}
+                  upload={f.multiline}
+                  {...(f.help ? { hint: f.help } : {})}
+                />
+                {current ? (
+                  <button
+                    type="button"
+                    className="self-start text-[12px] text-tx3 underline hover:text-tx max-md:min-h-11"
+                    onClick={() => {
+                      setRemovedExtras((r) => new Set(r).add(f.key));
+                      setExtras((x) => ({ ...x, [f.key]: null }));
+                    }}
+                  >
+                    {`Remove ${f.label.toLowerCase()} from this integration`}
+                  </button>
+                ) : null}
+              </div>
             );
           })}
           {pollable ? (

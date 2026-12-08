@@ -129,6 +129,26 @@ describe('per-run MCP tokens (VM-1205)', () => {
     expect(() => enable()).toThrow(/cannot mint/);
   });
 
+  it('the view says whether the row can mint and what setup it lacks (VM-1210)', () => {
+    expect(service.get('hub').run_tokens).toEqual({ problem: null });
+    const minter = adapter.runTokens;
+    (adapter as { runTokens?: unknown }).runTokens = {
+      ...minter,
+      unavailable: ({ extra }: { extra: readonly string[] }) => (extra.includes('app_key') ? null : 'missing app_key'),
+    };
+    expect(service.get('hub').run_tokens).toEqual({ problem: 'missing app_key' });
+    service.patch(
+      'hub',
+      { auth: { method: 'token', extra: { app_key: { value: 'pem-value-12345' } } } },
+      undefined,
+      'owner',
+    );
+    expect(service.get('hub').run_tokens).toEqual({ problem: null });
+    expect(JSON.stringify(service.get('hub'))).not.toContain('pem-value-12345');
+    (adapter as { runTokens?: unknown }).runTokens = undefined;
+    expect(service.get('hub').run_tokens).toBeNull();
+  });
+
   it('generates an in-container entry with the token variable; the proxy refuses it', async () => {
     enable();
     const id = service.rowOf('hub').id;

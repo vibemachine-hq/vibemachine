@@ -69,13 +69,50 @@ export interface IntegrationSettingFieldDef {
 const OWNER_HELP = "Organization or user that holds the projects' repositories; empty = the token's own user.";
 
 /**
+ * A further secret the add/edit dialog asks for (VM-1210): stored in the vault and referenced as `auth.extra.<key>`.
+ * Optional; `multiline` = a key or certificate that keeps its line breaks.
+ */
+export interface IntegrationExtraSecretFieldDef {
+  key: string;
+  label: string;
+  help?: string;
+  multiline?: boolean;
+}
+
+/** Extra secrets the dialog offers per provider (VM-1210); keys are the ones the adapters read. */
+export const INTEGRATION_EXTRA_SECRET_FIELDS: Readonly<Record<string, readonly IntegrationExtraSecretFieldDef[]>> = {
+  github: [
+    {
+      key: 'app_private_key',
+      label: 'GitHub App private key',
+      help: "The App's private key (PEM), kept in the vault. Needed with the App id for per-run tokens of MCP servers in run containers.",
+      multiline: true,
+    },
+  ],
+};
+
+/**
  * Provider settings the dialog offers per provider (VM-1176), before what an adapter's `settingsSchema` adds. Keys
  * are the ones the adapters read; `events`/`poll_seconds` have their own controls (VM-859).
  */
 export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly IntegrationSettingFieldDef[]>> = {
   gitea: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
   forgejo: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
-  github: [{ key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' }],
+  github: [
+    { key: 'owner', label: 'Owner', help: OWNER_HELP, placeholder: 'my-org' },
+    {
+      key: 'app_id',
+      label: 'GitHub App id',
+      help: 'Only for MCP servers in run containers: the App that mints per-run tokens (with its private key below). Empty = no App; the token above serves everything else.',
+      placeholder: '123456',
+    },
+    {
+      key: 'app_installation_id',
+      label: 'App installation id',
+      help: "The App's installation on the owner; empty = looked up from the owner.",
+      placeholder: '12345678',
+    },
+  ],
   gitlab: [
     {
       key: 'owner',
@@ -530,6 +567,11 @@ export const Integration = named(
     migrated_from: z.object({ table: z.string(), key: z.string() }).nullable(),
     /** This master has an adapter for the provider (Test and health need one). */
     adapter: z.boolean(),
+    /**
+     * Per-run tokens for an MCP server in run containers (VM-1205/VM-1210): null = the provider cannot mint them;
+     * `problem` = why this integration cannot yet (missing setup, e.g. a GitHub App), null = it can.
+     */
+    run_tokens: z.object({ problem: z.string().nullable() }).nullable().optional(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
@@ -600,6 +642,17 @@ export const IntegrationProviderInfo = named(
           help: z.string().nullable(),
           placeholder: z.string().nullable(),
           required: z.boolean(),
+        }),
+      )
+      .optional(),
+    /** Further secrets the dialog asks for, stored as `auth.extra.<key>` (VM-1210). */
+    extra_secret_fields: z
+      .array(
+        z.object({
+          key: z.string(),
+          label: z.string(),
+          help: z.string().nullable(),
+          multiline: z.boolean(),
         }),
       )
       .optional(),

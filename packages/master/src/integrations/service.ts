@@ -13,6 +13,7 @@ import {
   type Config,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_RESERVED_SETTINGS,
+  INTEGRATION_EXTRA_SECRET_FIELDS,
   INTEGRATION_SETTING_FIELDS,
   type IntegrationSettingFieldDef,
   INTEGRATION_ROLE_NAMES,
@@ -395,6 +396,12 @@ export class IntegrationService {
           adapter?.settingsFields ?? INTEGRATION_SETTING_FIELDS[provider] ?? [],
           adapter?.settingsSchema,
         ),
+        extra_secret_fields: (INTEGRATION_EXTRA_SECRET_FIELDS[provider] ?? []).map((f) => ({
+          key: f.key,
+          label: f.label,
+          help: f.help ?? null,
+          multiline: f.multiline ?? false,
+        })),
         presets: (adapter?.presets ?? []).map((p) => ({
           id: p.id,
           label: p.label,
@@ -482,9 +489,17 @@ export class IntegrationService {
       migrated_from:
         row.migrated_table && row.migrated_key ? { table: row.migrated_table, key: row.migrated_key } : null,
       adapter: this.adapter(row.provider) !== undefined,
+      run_tokens: this.runTokensView(row),
       created_at: row.created_at,
       updated_at: row.updated_at,
     };
+  }
+
+  /** Can this row mint per-run tokens (VM-1210): null = its provider cannot; else why it cannot yet (null = it can). */
+  private runTokensView(row: IntegrationRow): Integration['run_tokens'] {
+    const minter = this.adapter(row.provider)?.runTokens;
+    if (!minter) return null;
+    return { problem: minter.unavailable?.({ settings: row.settings, extra: Object.keys(row.auth.extra) }) ?? null };
   }
 
   list(viewer?: IntegrationViewer): Integration[] {
