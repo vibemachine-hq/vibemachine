@@ -265,37 +265,37 @@ describe('AccountService selection (SPEC §9)', () => {
 
 describe('AccountService rename (task VM-46)', () => {
   it('keeps account_order, the pick and the old name working; audits the rename; names stay unique', () => {
-    const bio = svc.create({ provider: 'claude', name: 'claude-bio', kind: 'subscription' }, 'owner');
+    const solo = svc.create({ provider: 'claude', name: 'claude-solo', kind: 'subscription' }, 'owner');
     const spare = svc.create({ provider: 'claude', name: 'claude-spare', kind: 'subscription' }, 'owner');
-    mdb.repos.config.put({ limits: { account_order: ['claude-spare', 'claude-bio'] } });
+    mdb.repos.config.put({ limits: { account_order: ['claude-spare', 'claude-solo'] } });
     mdb.repos.projects.update(project.id, {
-      config_overrides: { limits: { account_order: ['claude-bio', 'claude-spare'] } },
+      config_overrides: { limits: { account_order: ['claude-solo', 'claude-spare'] } },
     });
     const n = node('pi');
     const q = { provider: 'claude' as const, projectId: project.id, nodeId: n.id };
-    mdb.repos.accounts.update(bio.id, { nodes: [n.id] } as never);
+    mdb.repos.accounts.update(solo.id, { nodes: [n.id] } as never);
     mdb.repos.accounts.update(spare.id, { nodes: [n.id] } as never);
-    expect(svc.select(q)?.id).toBe(bio.id);
+    expect(svc.select(q)?.id).toBe(solo.id);
 
-    expect(() => svc.update(svc.load('claude-bio'), { name: 'claude-spare' }, 'owner')).toThrow(/already exists/);
-    const renamed = svc.update(svc.load('claude-bio'), { name: 'claude-main' }, 'owner');
-    expect(renamed).toMatchObject({ id: bio.id, name: 'claude-main' });
+    expect(() => svc.update(svc.load('claude-solo'), { name: 'claude-spare' }, 'owner')).toThrow(/already exists/);
+    const renamed = svc.update(svc.load('claude-solo'), { name: 'claude-main' }, 'owner');
+    expect(renamed).toMatchObject({ id: solo.id, name: 'claude-main' });
     expect(mdb.repos.config.get()?.data).toMatchObject({ limits: { account_order: ['claude-spare', 'claude-main'] } });
     expect(mdb.repos.projects.get(project.id)?.config_overrides).toMatchObject({
       limits: { account_order: ['claude-main', 'claude-spare'] },
     });
     // Runs still pick it first in this project; the other project follows the global order.
-    expect(svc.select(q)?.id).toBe(bio.id);
+    expect(svc.select(q)?.id).toBe(solo.id);
     expect(svc.select({ ...q, projectId: other.id })?.id).toBe(spare.id);
     const [ev] = mdb.repos.events.list({ type: 'account.renamed' });
     expect(ev).toMatchObject({
-      summary: 'account renamed claude-bio → claude-main (account lists in global, alpha)',
-      data: { account_id: bio.id, from: 'claude-bio', name: 'claude-main' },
+      summary: 'account renamed claude-solo → claude-main (account lists in global, alpha)',
+      data: { account_id: solo.id, from: 'claude-solo', name: 'claude-main' },
     });
     // The old name still finds it (callers see the new name); a reused old name wins over the alias.
-    expect(svc.load('claude-bio').id).toBe(bio.id);
-    const reused = svc.create({ provider: 'codex', name: 'claude-bio', kind: 'subscription' }, 'owner');
-    expect(svc.load('claude-bio').id).toBe(reused.id);
+    expect(svc.load('claude-solo').id).toBe(solo.id);
+    const reused = svc.create({ provider: 'codex', name: 'claude-solo', kind: 'subscription' }, 'owner');
+    expect(svc.load('claude-solo').id).toBe(reused.id);
     expect(() => svc.load('never-existed')).toThrow(/not found/);
   });
 });
@@ -426,7 +426,7 @@ describe('AccountService state from transcripts', () => {
 
   it('the replayed weekly-limit Claude transcript leaves the account limited until the reset in it (VM-738)', () => {
     clock = Date.parse('2026-12-04T06:22:00.000Z');
-    const acc = svc.create({ provider: 'claude', name: 'claude-trofa', kind: 'subscription' }, 'owner');
+    const acc = svc.create({ provider: 'claude', name: 'claude-team', kind: 'subscription' }, 'owner');
     const run = runOf(acc.id);
     const adapter = new ClaudeCodeAdapter({ now: () => new Date(clock) });
     const lines = readFileSync(
@@ -991,22 +991,22 @@ describe('account strategy (VM-968)', () => {
   };
 
   it('balanced (the default) picks the account with the most headroom and explains it; order keeps the order', () => {
-    const trofa = vaultAccount('claude-trofa');
-    const bio = vaultAccount('claude-bio');
-    mdb.repos.config.put({ limits: { account_order: ['claude-trofa', 'claude-bio'] } });
-    expect(svc.select(q())?.id).toBe(trofa.id); // no reports yet: a tie, the order decides
-    report(trofa.id, 0.6, 0.06);
-    report(bio.id, 0.03, 0.34);
+    const team = vaultAccount('claude-team');
+    const solo = vaultAccount('claude-solo');
+    mdb.repos.config.put({ limits: { account_order: ['claude-team', 'claude-solo'] } });
+    expect(svc.select(q())?.id).toBe(team.id); // no reports yet: a tie, the order decides
+    report(team.id, 0.6, 0.06);
+    report(solo.id, 0.03, 0.34);
     const chosen = svc.choose(q());
-    expect(chosen?.account.id).toBe(bio.id);
+    expect(chosen?.account.id).toBe(solo.id);
     expect(chosen?.strategy).toBe('balanced');
     expect(chosen?.reason).toBe(
-      'claude-bio by balanced: claude-bio 0.34 (5h 3%, 7d 34%) · claude-trofa 0.60 (5h 60%, 7d 6%)',
+      'claude-solo by balanced: claude-solo 0.34 (5h 3%, 7d 34%) · claude-team 0.60 (5h 60%, 7d 6%)',
     );
-    mdb.repos.config.put({ limits: { account_order: ['claude-trofa', 'claude-bio'], account_strategy: 'order' } });
+    mdb.repos.config.put({ limits: { account_order: ['claude-team', 'claude-solo'], account_strategy: 'order' } });
     expect(svc.choose(q())).toMatchObject({
-      account: { id: trofa.id },
-      reason: 'claude-trofa: order: first usable account in the account order',
+      account: { id: team.id },
+      reason: 'claude-team: order: first usable account in the account order',
     });
     // A project layer may choose its own strategy.
     mdb.repos.projects.update(project.id, { config_overrides: { limits: { account_strategy: 'pace' } } });
@@ -1095,7 +1095,7 @@ describe('usage windows aligned to the provider (VM-969)', () => {
   });
 
   it("a report re-cuts a misaligned window from the usage buckets (the owner's weekly that began 6 days early)", () => {
-    const acc = vaultAccount('claude-trofa');
+    const acc = vaultAccount('claude-team');
     // Ours began at the first use on Monday; usage on Monday ($5), and after the provider's window began ($2 + $3).
     const weekStart = NOW - 24 * H; // the provider's seven_day began yesterday (resets in 6 days)
     usage(acc.id, NOW - 5 * 24 * H, 5);
@@ -1206,23 +1206,23 @@ describe('usage windows never lose counted usage (VM-1163)', () => {
     cost_usd: cost,
     runs,
   });
-  const weekStart = NOW - 26 * H; // the provider's seven_day began 26 h ago (trofa: 12-06 09:00 → 12-07 11:00)
+  const weekStart = NOW - 26 * H; // the provider's seven_day began 26 h ago (team: 12-06 09:00 → 12-07 11:00)
   const limits = (fiveStart: number) => [
     { name: 'five_hour', utilization: 0.1, resetsAt: iso(fiveStart + 5 * H) },
     { name: 'seven_day', utilization: 0.42, resetsAt: iso(weekStart + 168 * H) },
   ];
 
-  it('the trofa case: a wiped weekly counter is summed again from the usage buckets (at start and on reports)', () => {
-    const trofa = vaultAccount('claude-trofa');
+  it('the team case: a wiped weekly counter is summed again from the usage buckets (at start and on reports)', () => {
+    const team = vaultAccount('claude-team');
     // $319 + $205 spent in the provider's week; the counter only holds the $2.84 since the 5 h window began.
-    bucket(trofa.id, weekStart + 2 * H, 319);
-    bucket(trofa.id, NOW - 3 * H, 202.16);
-    bucket(trofa.id, NOW - 20 * 60_000, 2.84);
+    bucket(team.id, weekStart + 2 * H, 319);
+    bucket(team.id, NOW - 3 * H, 202.16);
+    bucket(team.id, NOW - 20 * 60_000, 2.84);
     for (let i = 0; i < 3; i++) {
-      const r = runOf(trofa.id);
+      const r = runOf(team.id);
       mdb.repos.runs.update(r.id, { status: 'succeeded', ended_at: iso(NOW - (i + 1) * H) } as never);
     }
-    mdb.repos.accounts.update(trofa.id, {
+    mdb.repos.accounts.update(team.id, {
       provider_limits: {
         windows: limits(NOW - H).map((w) => ({
           name: w.name,
@@ -1235,10 +1235,10 @@ describe('usage windows never lose counted usage (VM-1163)', () => {
       },
       usage_windows: { five_hour: win(NOW - H, 2.84), weekly: win(weekStart, 2.84) },
     });
-    expect(windowCapacity(svc.load(trofa.id), 'weekly', NOW)).toBeCloseTo(6.76, 2);
+    expect(windowCapacity(svc.load(team.id), 'weekly', NOW)).toBeCloseTo(6.76, 2);
     // The master's start: every account's windows are summed again.
-    expect(svc.resyncWindows()).toEqual(['claude-trofa']);
-    const w = svc.load(trofa.id).usage_windows;
+    expect(svc.resyncWindows()).toEqual(['claude-team']);
+    const w = svc.load(team.id).usage_windows;
     expect(w.weekly).toEqual({
       window_start: iso(weekStart),
       input: 300,
@@ -1249,18 +1249,18 @@ describe('usage windows never lose counted usage (VM-1163)', () => {
       runs: 3,
     });
     expect(w.five_hour).toMatchObject({ window_start: iso(NOW - H), cost_usd: 2.84, runs: 1 });
-    expect(windowCapacity(svc.load(trofa.id), 'weekly', NOW)).toBeCloseTo(1247.6, 1);
+    expect(windowCapacity(svc.load(team.id), 'weekly', NOW)).toBeCloseTo(1247.6, 1);
     // Nothing to fix: no change.
     expect(svc.resyncWindows()).toEqual([]);
     // A provider report sums again too, at most every 10 minutes per account.
-    mdb.repos.accounts.update(trofa.id, { usage_windows: { five_hour: w.five_hour, weekly: win(weekStart, 1) } });
+    mdb.repos.accounts.update(team.id, { usage_windows: { five_hour: w.five_hour, weekly: win(weekStart, 1) } });
     clock = NOW + 11 * 60_000;
-    svc.recordProviderLimits(trofa.id, limits(NOW - H));
-    expect(svc.load(trofa.id).usage_windows.weekly.cost_usd).toBe(524);
-    mdb.repos.accounts.update(trofa.id, { usage_windows: { five_hour: w.five_hour, weekly: win(weekStart, 1) } });
+    svc.recordProviderLimits(team.id, limits(NOW - H));
+    expect(svc.load(team.id).usage_windows.weekly.cost_usd).toBe(524);
+    mdb.repos.accounts.update(team.id, { usage_windows: { five_hour: w.five_hour, weekly: win(weekStart, 1) } });
     clock = NOW + 15 * 60_000;
-    svc.recordProviderLimits(trofa.id, limits(NOW - H));
-    expect(svc.load(trofa.id).usage_windows.weekly.cost_usd).toBe(1);
+    svc.recordProviderLimits(team.id, limits(NOW - H));
+    expect(svc.load(team.id).usage_windows.weekly.cost_usd).toBe(1);
   });
 
   it('a usage event never empties a window of ours that began before the provider window but runs into it', () => {

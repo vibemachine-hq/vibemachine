@@ -286,7 +286,7 @@ environment:
   gate: approval                    # none | approval (+ standing approval until <time>, owner-set)
   runs_may_deploy: false            # runs of the project may trigger it (gate still applies)
   expose: { host: true, auth: owner }   # <env>--<project>.<preview suffix> through the master
-  url: http://staging-myapp.10-0-1-140.sslip.io:3100/
+  url: http://staging-myapp.192-0-2-10.sslip.io:3100/
 ```
 
 ```text

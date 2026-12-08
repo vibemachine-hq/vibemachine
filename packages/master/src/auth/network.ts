@@ -2,7 +2,7 @@ import { BlockList, isIP } from 'node:net';
 
 /**
  * Trusted networks (SPEC §12): requests whose client address is inside one of the `trusted_cidrs` get an owner
- * principal without a password. Entries are CIDRs (`10.0.1.0/24`, `fd00::/8`) or single addresses.
+ * principal without a password. Entries are CIDRs (`192.0.2.0/24`, `fd00::/8`) or single addresses.
  */
 
 /** Parses one entry into `[address, prefix, family]`, or an error message. */
@@ -23,7 +23,7 @@ export function cidrProblems(entries: readonly string[]): string[] {
   return entries.map(parseCidr).filter((r): r is string => typeof r === 'string');
 }
 
-/** Strips the IPv4-mapped IPv6 prefix (`::ffff:10.0.1.5` → `10.0.1.5`) of dual-stack sockets. */
+/** Strips the IPv4-mapped IPv6 prefix (`::ffff:192.0.2.5` → `192.0.2.5`) of dual-stack sockets. */
 export function normalizeIp(ip: string): string {
   const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
   return m ? (m[1] as string) : ip;

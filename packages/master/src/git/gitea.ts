@@ -32,7 +32,7 @@ import {
 } from './provider.js';
 
 export interface GiteaProviderOptions {
-  /** Base URL of the Gitea server, e.g. `http://10.0.1.10:3000`. */
+  /** Base URL of the Gitea server, e.g. `http://192.0.2.10:3000`. */
   url: string;
   /**
    * API token, read on every call (it lives in the vault and may be set or rotated after startup). A site admin's

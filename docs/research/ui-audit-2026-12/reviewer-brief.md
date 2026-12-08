@@ -1,7 +1,7 @@
 # VM-350 UI audit — reviewer brief
 
 You review screenshots of VibeMachine's web UI (React/Tailwind; repo at
-/home/agent/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/01M8TB1F4AA8GTV1ZHTZN23QY2/ws, web
+/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M8TB1F4AA8GTV1ZHTZN23QY2/ws, web
 code in packages/web/src) and report interface bugs and bad-looking elements. You do NOT change any repo file and
 do NOT file tasks — you write findings to a JSON file; the lead files them.
 

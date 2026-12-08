@@ -211,8 +211,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
    an entry to `docs/DECISIONS.md`. Owner decisions in `DECISIONS.md` are not reversed.
 9. Everything in English: docs, code comments, agent prompts and the UI (English-only, no locales).
 10. **Public tree.** This repo is published. No personal names or emails (the only contact is
-    `vibemachinehq@gmail.com`), no real LAN addresses or host names (use `gitea.example.com`, `10.0.1.x`,
-    `192.0.2.x`), no installation-specific deploy scripts — those belong in a private companion repo. The gate's
+    `vibemachinehq@gmail.com`), no real LAN addresses or host names (use `gitea.example.com`; `192.0.2.x` in
+    docs, examples and UI text, `10.0.1.x` only where a test needs a private address), no installation-specific deploy scripts — those belong in a private companion repo. The gate's
     public-tree check (`scripts/public-tree-check.mjs`) fails on known private values.
 11. No long-lived processes via nohup; a dev instance you leave running must be a compose project `vibem-dev`
     with a memory limit.

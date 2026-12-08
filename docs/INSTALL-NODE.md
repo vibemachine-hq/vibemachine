@@ -15,8 +15,8 @@ vibem node token create --name x86
 It prints a single-use join token (1 hour by default) and the commands for the node, e.g.
 
 ```text
-on the node: vibem-node join --master https://10.0.1.140:3100 --token <token> --ca-sha256 sha256:3f…
-or with Docker: VIBEM_MASTER_URL=https://10.0.1.140:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… docker compose -p vibem-node --profile node up -d --build
+on the node: vibem-node join --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
+or with Docker: VIBEM_MASTER_URL=https://192.0.2.10:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… docker compose -p vibem-node --profile node up -d --build
 ```
 
 On the node, in a checkout of this repository (the image builds natively for the node's architecture — `arm64` on a
@@ -25,7 +25,7 @@ Pi, `amd64` on a PC):
 ```sh
 sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node   # the node data dir (see below)
 export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)
-VIBEM_MASTER_URL=https://10.0.1.140:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… \
+VIBEM_MASTER_URL=https://192.0.2.10:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… \
   docker compose -p vibem-node --profile node up -d --build
 ```
 
@@ -99,7 +99,7 @@ every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS n
 
 - Set `VIBEM_RUN_MASTER_URL=http://<host LAN IP>:<port>` (deploy scripts usually do), which puts the LAN IP in the
   certificate; also set `VIBEM_PUBLIC_HOSTS` to every name/IP nodes and browsers use
-  (e.g. `VIBEM_PUBLIC_HOSTS=10.0.1.185,vibem.lan`).
+  (e.g. `VIBEM_PUBLIC_HOSTS=192.0.2.10,vibem.lan`).
 - The certificate is re-issued on the next start when an address is missing; the CA stays, so joined nodes keep working.
 - The Add-node dialog warns when the address it shows is not in the certificate; open VibeMachine by one of the listed
   addresses or add yours as above. Check with

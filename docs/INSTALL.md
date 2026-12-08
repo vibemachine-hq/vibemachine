@@ -107,7 +107,7 @@ The master speaks plain HTTP on `VIBEM_PORT` (fine on a LAN or behind a VPN). Fo
 with the override file `docker-compose.proxy.yml` (task VM-13):
 
 ```sh
-VIBEM_PROXY_DOMAIN=10.0.1.140 docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile master up -d
+VIBEM_PROXY_DOMAIN=192.0.2.10 docker compose -f docker-compose.yml -f docker-compose.proxy.yml --profile master up -d
 ```
 
 - `VIBEM_PROXY_DOMAIN` — the host name or IP browsers use (several: comma-separated; default `localhost`).
@@ -142,7 +142,7 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_ROLE` | `master+node` | `master` alone runs no sessions on this machine. |
 | `VIBEM_NODE_NAME` | `master` | Name of the master's own node. |
 | `VIBEM_PUBLIC_HOSTS` | — | Host names / IPs the master is reached by (e.g. `myagent.local,192.0.2.10`); they go into the node TLS certificate and allow trusted-network sign-in. |
-| `VIBEM_TRUSTED_CIDRS` | — | Networks whose browsers are signed in as the owner without a password (e.g. `10.0.1.0/24`); empty = always ask. |
+| `VIBEM_TRUSTED_CIDRS` | — | Networks whose browsers are signed in as the owner without a password (e.g. `192.0.2.0/24`); empty = always ask. |
 | `VIBEM_TRUSTED_PROXIES` | — | Reverse proxies whose `X-Forwarded-For`/`-Proto` are honoured (a TLS proxy's address; the proxy override sets the bundled one's). |
 | `VIBEM_PROXY_DOMAIN`, `VIBEM_PROXY_TLS` | `localhost`, `internal` | HTTPS proxy (`docker-compose.proxy.yml`, section 7): the site name/IP and `internal` or a Let's Encrypt e-mail. |
 | `VIBEM_ALLOWED_ORIGINS` | — | Extra browser origins allowed to use the API with cookies (a UI dev server). |

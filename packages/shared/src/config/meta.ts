@@ -2054,7 +2054,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.ui_url': {
       label: 'VibeMachine address',
       description:
-        'Where you open VibeMachine, e.g. http://10.0.1.140:3100: used for Open links in Telegram and ntfy and ' +
+        'Where you open VibeMachine, e.g. http://192.0.2.10:3100: used for Open links in Telegram and ntfy and ' +
         'for ntfy answer buttons. Empty = no links or buttons.',
       control: text,
       effect: 'immediate',

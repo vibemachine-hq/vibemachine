@@ -44,7 +44,7 @@ const long = 'checkout-service-production-eu-west-1-blue-green-deployment-with-a
 
 const specs = [
   ['text', { title: 'Which branch should the release be cut from?', text: 'Both are green. **main** has 3 more commits.', placeholder: 'Branch name', options: ['main', 'release/1.4'] }],
-  ['secret', { name: 'DEPLOY_SSH_KEY', type: 'ssh_private_key', description: 'SSH key for deploys to `web-1` (10.0.1.20).', public_key_hint: '~/.ssh/authorized_keys of deploy@web-1' }],
+  ['secret', { name: 'DEPLOY_SSH_KEY', type: 'ssh_private_key', description: 'SSH key for deploys to `web-1` (192.0.2.20).', public_key_hint: '~/.ssh/authorized_keys of deploy@web-1' }],
   ['questions', {
     title: 'Three choices for the checkout milestone',
     questions: [

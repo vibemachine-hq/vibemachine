@@ -1,5 +1,5 @@
 import json, glob, re, sys
-p = '/home/agent/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/01M8TB1F4AA8GTV1ZHTZN23QY2/ws/docs/research/UI-AUDIT-2026-12.md'
+p = '/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M8TB1F4AA8GTV1ZHTZN23QY2/ws/docs/research/UI-AUDIT-2026-12.md'
 s = open(p).read()
 table_end = s.index('\n## Coverage')
 existing = set(re.findall(r'\| (VM-\d+) \|', s))

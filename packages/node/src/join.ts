@@ -3,7 +3,7 @@ import type { NodeHelloInfo, NodeJoined } from '@vibem/shared';
 import { API_PREFIX } from '@vibem/shared/node';
 
 export interface JoinOptions {
-  /** Master base URL, e.g. `http://10.0.1.140:3100`. */
+  /** Master base URL, e.g. `http://192.0.2.10:3100`. */
   master: string;
   /** Single-use join token from `vibem node token create`. */
   joinToken: string;

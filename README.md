@@ -8,29 +8,58 @@ on your own machines. A **master** keeps projects, tasks, memory, an inbox for y
 services. Agents work on a task backlog in development, testing and controller runs, commit to their own branches,
 ask you only when they cannot continue, and VibeMachine merges and verifies their work.
 
-Highlights:
+<p align="center">
+  <img src="docs/images/board.png" alt="A project's task board with tasks in every state and live runs" width="49%">
+  <img src="docs/images/run.png" alt="A run: the agent's transcript, its task and the run's resources" width="49%">
+  <img src="docs/images/inbox.png" alt="The inbox: questions, approvals and health items waiting for the owner" width="49%">
+  <img src="docs/images/nodes.png" alt="Nodes: the machines that run agent sessions, with their resources" width="49%">
+</p>
 
-- Projects with several repos, a task board, handoffs, assumptions and structured memory per project
-- Runs in isolated containers with resource limits, per-run git branches and credentials, usage-limit handling and
-  account rotation across providers
-- An inbox for questions, approvals and health problems, with push notifications (Web Push, ntfy, Telegram)
-- Project and global controllers you can chat with, which plan work and set up projects
-- A workbench in the browser: transcripts, terminals, diffs, app previews and a built-in Chromium per project
-- A cluster: join more machines as nodes, placement by labels and resources, devices (USB, adb, GPU)
-- Plain HTTP on a LAN works (a phone on the same network is a first-class client); TLS between master and nodes
+## Features
+
+- **Projects and a task board**: several repos per project, tasks with acceptance criteria, handoffs, assumptions and
+  structured memory, milestones and lanes
+- **Autonomous runs** in isolated containers: resource limits, a git branch and credentials per run, usage-limit
+  handling and account rotation across Claude and Codex accounts; development, testing and controller runs
+- **An inbox** for questions, approvals and health problems, with push notifications (Web Push, ntfy, Telegram)
+- **Controllers you can chat with**, per project and global, that plan work and set up projects
+- **A workbench in the browser**: transcripts, terminals, diffs, app previews and a built-in Chromium per project
+- **A cluster**: join more machines as nodes (PCs, servers, small arm64 boards), placement by labels and resources,
+  devices (USB, adb, GPU)
+- **Your network, your data**: plain HTTP on a LAN works (a phone on the same network is a first-class client), TLS
+  between master and nodes, built-in git hosting or your own Gitea/GitHub/GitLab, daily backups
 
 ## Status
 
-Pre-1.0 and under active development (version `0.4.x`). The core (projects, tasks, runs, controllers, inbox, web UI,
+Pre-1.0 and under active development (version `0.5.x`). The core (projects, tasks, runs, controllers, inbox, web UI,
 cluster) works and VibeMachine develops itself with it. APIs, the database schema and the configuration can still
 change between versions; migrations are shipped, but take a backup before upgrading (`vibem backup`; restore with
-`vibem-master restore`, see `docs/SPEC.md` §15). See
-[`docs/ROADMAP.md`](docs/ROADMAP.md) for milestones.
+`vibem-master restore`, see [`docs/OPERATIONS.md`](docs/OPERATIONS.md)). See [`docs/ROADMAP.md`](docs/ROADMAP.md) for
+milestones.
 
 ## Quick start
 
-Requirements: Linux with Docker (Compose v2), 2 GB free memory, `amd64` or `arm64`, and a Claude or Codex
-subscription or API key for the agents.
+Requirements: Linux (`amd64` or `arm64`) with Docker (Compose v2), 2 GB free memory, and a Claude or Codex
+subscription or API key for the agents. Install the master with one line:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+```
+
+The script is short and commented: read it first if you like
+([`install.sh`](https://github.com/vibemachine-hq/vibemachine/blob/main/install.sh)). It pulls the images of the
+latest release from GHCR, starts the master on port 3100 and prints its URL and a setup code. Open the URL, enter the
+setup code, choose the owner password and follow the setup (provider accounts, git hosting, first project).
+
+- Installing step by step, from source and every environment variable: [`docs/INSTALL.md`](docs/INSTALL.md)
+- More machines as nodes: [`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md); without Docker (systemd, release bundle):
+  [`docs/INSTALL-NATIVE.md`](docs/INSTALL-NATIVE.md)
+- Upgrades, backups and troubleshooting: [`docs/OPERATIONS.md`](docs/OPERATIONS.md); every setting:
+  [`docs/CONFIG.md`](docs/CONFIG.md); preview URLs for apps under development: [`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md)
+
+### From source
+
+To build the images yourself from a checkout instead (also the way to run an unreleased `main`):
 
 ```sh
 git clone https://github.com/vibemachine-hq/vibemachine.git
@@ -44,13 +73,8 @@ docker compose -p vibem --profile master up -d --build
 docker logs vibem-master-1 2>&1 | grep 'setup code'
 ```
 
-Open `http://<this machine>:3100`, enter the setup code, choose the owner password and follow the setup (provider
-accounts, git provider, first project). The full walk-through, with every environment variable:
-[`docs/INSTALL.md`](docs/INSTALL.md); upgrades, backups and troubleshooting: [`docs/OPERATIONS.md`](docs/OPERATIONS.md);
-every setting: [`docs/CONFIG.md`](docs/CONFIG.md). If your user id is not 1000, hand the data volume to it once as
-`scripts/lib/compose-host.sh` (`compose_host_chown_data`) shows. More machines join as nodes:
-[`docs/INSTALL-NODE.md`](docs/INSTALL-NODE.md). Preview URLs for apps under development:
-[`docs/PREVIEW-DNS.md`](docs/PREVIEW-DNS.md).
+If your user id is not 1000, hand the data volume to it once as `scripts/lib/compose-host.sh`
+(`compose_host_chown_data`) shows. Details: [`docs/INSTALL.md`](docs/INSTALL.md).
 
 Runs use the run image `vibemachine-run` (`VIBEM_RUN_IMAGE`, default `vibemachine-run:latest`). A deploy script of your
 own should build it from the commit it deploys and pass it to the master, as `scripts/lib/run-image.sh` does
@@ -108,10 +132,12 @@ Node 22 and pnpm (via corepack). `pnpm install`, then `pnpm build`, `pnpm test`,
 full quality gate is `scripts/gate.sh`. Rules for contributors and coding agents: [`CONTRIBUTING.md`](CONTRIBUTING.md)
 and [`CLAUDE.md`](CLAUDE.md) (`AGENTS.md` for Codex).
 
-## Contact and security
+## Contributing, contact and security
 
-Questions and vulnerability reports: **vibemachinehq@gmail.com** (see [`docs/SECURITY.md`](docs/SECURITY.md) for
-reporting vulnerabilities).
+Bug reports and feature requests: [GitHub issues](https://github.com/vibemachine-hq/vibemachine/issues); pull requests
+are welcome, see [`CONTRIBUTING.md`](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). Questions:
+**vibemachinehq@gmail.com**. Vulnerabilities privately to the same address, never in a public issue (see
+[`docs/SECURITY.md`](docs/SECURITY.md#reporting-a-vulnerability)).
 
 ## Licence
 

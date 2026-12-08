@@ -1,7 +1,7 @@
 #!/bin/bash
 # usage: start-master.sh <port> <datadir> [noseed]
 set -e
-WS=/home/agent/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/01M8TB1F4AA8GTV1ZHTZN23QY2/ws
+WS=/var/lib/vibemachine/node/workspaces/vibe-machine/sessions/01M8TB1F4AA8GTV1ZHTZN23QY2/ws
 PORT=$1; DIR=$2
 rm -rf "$DIR"; mkdir -p "$DIR"
 [ "$3" = noseed ] || node $WS/scripts/seed-ui.mjs "$DIR" >/dev/null

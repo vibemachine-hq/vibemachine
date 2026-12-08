@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in VibeMachine does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Security problems go privately to vibemachinehq@gmail.com, not here
+        (see docs/SECURITY.md). Remove tokens, passwords, private addresses and host names from logs before you paste them.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Shown in Settings › About or by `vibem --version` (e.g. 0.5.0, or the commit).
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install method
+      options:
+        - install.sh (Docker / GHCR images)
+        - Docker Compose from a git checkout
+        - Native bundle (no Docker)
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: OS, architecture (amd64/arm64), Docker version; for node problems also the node's.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Relevant master/node log lines or the browser console. Redact secrets.
+      render: text

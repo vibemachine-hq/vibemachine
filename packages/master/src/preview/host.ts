@@ -2,7 +2,7 @@
  * Preview origin host suffix (SPEC §17.10, decision 47, task 271). Per-run previews live at `<run>-<port>.<suffix>`;
  * the suffix is, in this order: global config `preview.host` (an own wildcard domain, or `off` = sandboxed path mode
  * only), `VIBEM_PREVIEW_HOST`, else the zero-setup default `<master IPv4 with dashes>.sslip.io` — a public wildcard DNS
- * service that answers `*.10-0-1-140.sslip.io` with 10.0.1.140 (nip.io works the same way). The suffix is read
+ * service that answers `*.192-0-2-10.sslip.io` with 192.0.2.10 (nip.io works the same way). The suffix is read
  * per request (re-resolved only when the config version changes), so a config change applies without a restart. `checkDns` resolves a random preview name under the
  * suffix and tells whether it points at the master.
  */
@@ -62,7 +62,7 @@ export function detectMasterIp(input: {
   return all.find((a) => /^(192\.168|10)\./.test(a)) ?? all.find((a) => !a.startsWith('172.17.')) ?? all[0] ?? null;
 }
 
-/** `10.0.1.140` → `10-0-1-140.sslip.io`. */
+/** `192.0.2.10` → `192-0-2-10.sslip.io`. */
 export const sslipSuffix = (ip: string) => `${ip.replaceAll('.', '-')}.sslip.io`;
 
 export interface PreviewHostOptions {

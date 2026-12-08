@@ -27,7 +27,7 @@ sha256sum -c vibemachine-<version>-linux-<arch>.tar.gz.sha256
 tar -xzf vibemachine-<version>-linux-<arch>.tar.gz
 sudo ./vibemachine-<version>-linux-<arch>/install.sh                      # master + in-process node, port 3100
 sudo ./vibemachine-<version>-linux-<arch>/install.sh --role master --port 3100
-sudo ./vibemachine-<version>-linux-<arch>/install.sh --role node --master http://10.0.1.140:3100 --token <join token>
+sudo ./vibemachine-<version>-linux-<arch>/install.sh --role node --master http://192.0.2.10:3100 --token <join token>
 ```
 
 Options: `--role master+node|master|node` (default `master+node`), `--port` (master, default 3100), `--user <user>`

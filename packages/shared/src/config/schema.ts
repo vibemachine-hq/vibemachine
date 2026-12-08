@@ -1001,7 +1001,7 @@ function build() {
           .nullable(),
       }),
       /**
-       * Where the owner opens VibeMachine (e.g. http://10.0.1.140:3100): "Open" links in Telegram and ntfy and the
+       * Where the owner opens VibeMachine (e.g. http://192.0.2.10:3100): "Open" links in Telegram and ntfy and the
        * address ntfy answer buttons call; null = no links or buttons.
        */
       ui_url: z

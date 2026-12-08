@@ -15,6 +15,9 @@ Please report vulnerabilities privately by email to **vibemachinehq@gmail.com** 
 version or commit, steps to reproduce and the impact you expect. You get an answer within a few days; fixes are
 released as soon as they are ready and credited if you wish.
 
+Supported versions: security fixes go into the newest release (`0.5.x` at the moment, see the GitHub releases) and
+`main`; there are no backports to older versions before 1.0. Upgrades: [`OPERATIONS.md`](OPERATIONS.md).
+
 ## 1. Assets
 
 | Asset                                                           | Where it lives                                                                                                                          | Impact if lost                                               |
@@ -31,7 +34,7 @@ released as soon as they are ready and credited if you wish.
 
 ```
  owner (browser / vibem CLI)
-        │  B1: password → cookie session, owner token; Origin/Host checks; plain HTTP on the LAN today
+        │  B1: password → cookie session, owner token; Origin/Host checks; plain HTTP on a LAN or HTTPS (proxy)
  master (Fastify + SQLite, vault, transcripts)            ◄── B4 also: run/controller tokens call the API from sessions
         │  B2: join token → node token; WSS /api/v1/nodes/ws; hello.proto
  node daemon (host user, docker socket, git credentials, data dir)

@@ -219,7 +219,7 @@ describe('scopes', () => {
         .status,
     ).toBe(201);
     // Remotes that would make the node run commands or read host paths are refused (task 235).
-    for (const remote of ['ext::sh -c touch% /tmp/pwned', 'file:///home/agent/.ssh', '/srv/other-project.git', 'r']) {
+    for (const remote of ['ext::sh -c touch% /tmp/pwned', 'file:///home/user/.ssh', '/srv/other-project.git', 'r']) {
       const res = await call('POST', '/projects/sync-music/repos', { name: 'c3', remote }, ctl);
       expect(res.status, remote).toBe(400);
     }

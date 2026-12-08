@@ -1213,7 +1213,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `VIBEM_DEV_SCHEDULER=0|1` is given, otherwise Settings decides (an instance without a stored value starts on).
 - 2026-11-29 (agent, task 528): **Limit bars come from the provider.** Claude reports account-wide windows in every
   `rate_limit_event` (`unifiedWindows`), so the master stores them per account (`provider_limits`, migration 0055) and
-  the UI shows that share (16 % / 24 % on the owner's claude-bio account instead of full token bars). `codex exec
+  the UI shows that share (16 % / 24 % on one of the owner's Claude accounts instead of full token bars). `codex exec
   --json` prints no rate limits (only the session rollout file under the account's `CODEX_HOME` has `rate_limits`
   primary/secondary): reading it on the node after a session is task 540; the "Refresh now" minimal call (and the
   Add-account wizard's test step using it) is task 541. Until then Codex accounts show "unknown".
@@ -3951,7 +3951,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   portainer and kubernetes steps; the node side and deploy targets are unchanged. (6) The browser pane's quick links
   only listed environment URLs and left with them.
 - **2026-12-07 — Account usage windows are re-summed from the usage buckets; implausible capacities are discarded
-  (task VM-1163).** claude-trofa's weekly counter held $2.84 of a $524 week (start = the provider's, counts since a 5 h
+  (task VM-1163).** One Claude account's weekly counter held $2.84 of a $524 week (start = the provider's, counts since a 5 h
   restart), so its capacity looked like $5 and `balanced` never picked it. (1) The running counters are no longer
   trusted alone: a re-cut to the provider's window sums again from `usage_buckets` (a usage event no longer empties a
   window of ours that ran into the provider's; without the usage repository the counts are kept), and every account's

@@ -10,7 +10,7 @@
  *     "binds": ["/var/run/docker.sock", "/home/user/.local/share/vibemachine/node"],
  *     "volumes": ["vibem-dev-data"],
  *     "image_repos": ["vibemachine:deploy-*", "vibemachine-run:dev-*"],
- *     "env": { "VIBEM_DEV_URL": "http://10.0.1.5:3100", "VIBEM_DEV_NODE_DATA": "/home/user/.local/share/vibemachine/node" } } } }
+ *     "env": { "VIBEM_DEV_URL": "http://192.0.2.5:3100", "VIBEM_DEV_NODE_DATA": "/home/user/.local/share/vibemachine/node" } } } }
  * ```
  *
  * A deploy container of target `dev` gets a Docker socket (`deploy-proxy.ts`) that reaches only containers, networks

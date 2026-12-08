@@ -37,11 +37,11 @@ services:
       # Tools every node preinstalls, chosen at the owner setup unless it names them: recommended (Claude Code, Codex,
       # Playwright + Chromium), none (installed on first use) or a list such as "codex,playwright" (task 266).
       VIBEM_SETUP_TOOLS: ${VIBEM_SETUP_TOOLS:-recommended}
-      # Owner auto-login from these networks (e.g. "10.0.1.0/24,10.8.0.0/24"); empty = always ask for the password.
+      # Owner auto-login from these networks (e.g. "192.0.2.0/24,10.8.0.0/24"); empty = always ask for the password.
       VIBEM_TRUSTED_CIDRS: ${VIBEM_TRUSTED_CIDRS:-}
       # Reverse proxies whose X-Forwarded-For/-Proto are honoured (e.g. a TLS proxy's address); empty = none.
       VIBEM_TRUSTED_PROXIES: ${VIBEM_TRUSTED_PROXIES:-}
-      # Host names / IPs the master is reached by (e.g. "myagent.local,10.0.1.185"); trusted-network auto-login works
+      # Host names / IPs the master is reached by (e.g. "myagent.local,192.0.2.10"); trusted-network auto-login works
       # only for these, IP addresses and localhost (DNS rebinding protection). They and the host of VIBEM_RUN_MASTER_URL
       # go into the node TLS certificate (the bootstrap line of Add node needs its address there, task VM-81).
       VIBEM_PUBLIC_HOSTS: ${VIBEM_PUBLIC_HOSTS:-}
@@ -67,7 +67,7 @@ services:
       # Create it before the first start, owned by VIBEM_UID:VIBEM_GID (a deploy script typically does).
       VIBEM_NODE_DATA: ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
       # URL run containers use to reach this master (VIBEM_API); the in-process node's own URL is loopback inside this
-      # container, so set it to an address reachable from containers, e.g. "http://10.0.1.140:3100".
+      # container, so set it to an address reachable from containers, e.g. "http://192.0.2.10:3100".
       VIBEM_RUN_MASTER_URL: ${VIBEM_RUN_MASTER_URL:-}
       # Run image of the node's sessions; empty = the published vibemachine-run image of this version.
       VIBEM_RUN_IMAGE: ${VIBEM_RUN_IMAGE:-}
@@ -128,7 +128,7 @@ services:
     # (kind "gitea"); the master's built-in registry stays the default (VM-292). Start it together with the master:
     #   docker compose --profile master --profile gitea up -d
     # Its web UI and clone URLs use VIBEM_GITEA_ROOT_URL: set it to an address nodes and browsers reach (e.g.
-    # http://10.0.1.140:3120/). The admin's password is in the vibem-gitea-token volume (admin-password).
+    # http://192.0.2.10:3120/). The admin's password is in the vibem-gitea-token volume (admin-password).
     image: gitea/gitea:1.22
     profiles: [gitea]
     environment:

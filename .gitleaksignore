@@ -22,3 +22,8 @@ b788059730b93495a749fa8bcf22c5b8a4968fdf:packages/master/src/accounts/service.te
 cad8a959311841c7314c0d2e645b188af24ccd25:packages/master/src/push/webpush.test.ts:generic-api-key:57
 de6949231c936d5544d4369c0be0f355b3e16acb:packages/master/test/jobs.test.ts:generic-api-key:75
 de6949231c936d5544d4369c0be0f355b3e16acb:packages/master/test/jobs.test.ts:generic-api-key:77
+74b8e52bd76f17d595de9ecc09bc0b226354a757:docs/research/backend-bug-hunt-2026-12-08/repro/pipe-output-problem-partial-secret.test.ts:generic-api-key:24
+74b8e52bd76f17d595de9ecc09bc0b226354a757:docs/research/backend-bug-hunt-2026-12-08/findings.json:generic-api-key:75
+3a8c9b80db2a66c56b3ad7d95d336b9f0509e8c0:packages/master/src/integrations/mcp-proxy.test.ts:generic-api-key:250
+0cb774afbdd3ab0bf03d152f2bef777aded87f13:packages/master/src/integrations/secrets-vault.test.ts:generic-api-key:20
+2f14079ffd2ecde83d24a13ee24092fe04101e9b:packages/cli/src/commands/provision-join-token.test.ts:generic-api-key:7
