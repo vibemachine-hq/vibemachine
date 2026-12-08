@@ -217,9 +217,11 @@ export class GitTarget implements PipelineTargetRunner {
     }
   }
 
+  /** The commit a branch names (a branch head needs no CI read access), else a tag or commit through the checks. */
   private async sha(g: GitProvider, repo: string, ref: string): Promise<string | null> {
-    if (g.commitChecks) return (await g.commitChecks(repo, ref))?.sha ?? null;
-    return g.branchHead ? g.branchHead(repo, ref) : null;
+    const head = g.branchHead ? await g.branchHead(repo, ref) : null;
+    if (head) return head;
+    return g.commitChecks ? ((await g.commitChecks(repo, ref))?.sha ?? null) : null;
   }
 }
 
