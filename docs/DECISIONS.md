@@ -4266,3 +4266,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   resume after the restart and the rollback step are the pipeline's like any deploy; the pipeline is created once at
   start and stays the owner's to edit or delete.
 
+- **2026-12-08 — Releases are cut by a tag push; the GitHub Release waits for the images and carries the changelog
+  section (task VM-1335).** One trigger (`v<package version>`) for images.yml and release.yml keeps the image tags, the
+  release and install.sh's `releases/latest` on the same commit; the release job polls the tag's Images run instead of
+  a `workflow_run` trigger so a dispatch (dry run) of an existing tag behaves the same. The notes come from
+  `CHANGELOG.md` (generated from commits and done tasks, edited by hand) rather than GitHub's generated notes, because
+  the history is one long series of agent commits whose task keys say more than PR titles. The assets are the three
+  files install.sh fetches plus `SHA256SUMS`; image signing (cosign) is left for later: GHCR images already carry
+  SBOM and provenance attestations (VM-61).

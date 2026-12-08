@@ -1,0 +1,62 @@
+# GitHub Release of a vX.Y.Z tag (task VM-1335, docs/RELEASING.md). A pushed tag `v<package.json version>` builds and
+# publishes the images (images.yml, same push); this workflow checks the tag against package.json and CHANGELOG.md
+# (scripts/release.mjs assets), waits for that Images run to succeed and creates the GitHub Release with the
+# changelog section as notes and install.sh, docker-compose.yml, docker-compose.release.yml and SHA256SUMS as assets
+# (scripts/github-release.sh). A stable version is marked latest: install.sh resolves its default version from
+# releases/latest. Run it by hand (workflow_dispatch) for an existing tag; dry_run (the default there) prepares and
+# prints everything and publishes nothing. Actions are pinned by commit SHA (tag in the comment).
+name: Release
+
+on:
+  push:
+    tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+      dry_run:
+        description: Prepare and check only, publish nothing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: GitHub Release
+    runs-on: ubuntu-24.04
+    # Waits for the Images workflow (both arches, smoke tests) of the same tag: up to 120 min.
+    timeout-minutes: 150
+    permissions:
+      contents: write
+      actions: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: Release files (tag = package.json version, changelog section, SHA256SUMS)
+        run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"
+
+      - name: Wait for the images and publish the release
+        run: scripts/github-release.sh release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}

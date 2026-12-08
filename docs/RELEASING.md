@@ -1,0 +1,87 @@
+# Releasing VibeMachine
+
+A release is a git tag `vX.Y.Z` on `main` that equals the version in `package.json`. Pushing the tag publishes the
+multi-arch images to GHCR (`.github/workflows/images.yml`) and then a GitHub Release with the changelog section as
+notes (`.github/workflows/release.yml`). install.sh installs the latest GitHub Release by default, and masters on
+the `stable` update channel offer it in Settings > Updates.
+
+Pushing a release tag is public and cannot be taken back once images and the release are out. Agents prepare a
+release up to the tag and ask the owner; only the owner (or an agent with the owner's explicit approval) pushes it.
+
+## Versions
+
+- `X.Y.Z`: a stable release. It gets the image tags `vX.Y.Z` and `latest`, and the GitHub Release is marked latest.
+- `X.Y.Z-rc.N`: a release candidate. It gets the image tag `vX.Y.Z-rc.N` (no `latest`) and a GitHub pre-release.
+  install.sh and the update check ignore it.
+- Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
+  `docs/COMPATIBILITY.md`.
+
+## Steps
+
+1. **Start from a green `main`.** The gate must pass on the release commit (`scripts/gate.sh`, `VIBEM_GATE_E2E=all`),
+   and CI on GitHub must be green for it.
+2. **Bump the version** in the root `package.json`, every `packages/*/package.json` and `VERSION` in
+   `packages/shared/src/constants.ts`. They are always equal (`packages/master/src/build-info.test.ts` checks it), and
+   `scripts/build-info.mjs` reads the root's.
+
+   ```sh
+   v=0.5.1
+   for f in package.json packages/*/package.json; do
+     sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$v\"/" "$f"
+   done
+   sed -i "s/^export const VERSION = '[^']*';/export const VERSION = '$v';/" packages/shared/src/constants.ts
+   ```
+
+3. **Write the changelog section.** Generate it from the commits since the last tag, using the done tasks for titles
+   and groups, then edit it by hand: merge related entries, drop internal ones, add upgrade notes.
+
+   ```sh
+   vibem task ls --status done --all --json > /tmp/done-tasks.json
+   node scripts/release.mjs changelog --tasks /tmp/done-tasks.json --write   # section for package.json's version
+   $EDITOR CHANGELOG.md
+   node scripts/release.mjs notes                                           # what the release notes will say
+   ```
+
+   Without a previous tag, pass `--since <ref>`.
+4. **Check the release files locally.** This fails on a tag that is not the package version or on a missing
+   changelog section, exactly as the workflow does:
+
+   ```sh
+   git tag v$v                    # local only, not pushed
+   node scripts/release.mjs assets --tag v$v --out /tmp/release
+   TAG=v$v DRY_RUN=1 scripts/github-release.sh /tmp/release
+   (cd /tmp/release/assets && sha256sum -c SHA256SUMS)
+   git tag -d v$v
+   ```
+
+5. **Commit and merge** `chore(release): v$v (VM-<n>)` to `main` through the usual merge (green gate).
+6. **Tag and push** (owner). Tag the merged commit on `main`:
+
+   ```sh
+   git fetch origin && git tag -a v$v -m "VibeMachine v$v" origin/main && git push origin v$v
+   ```
+
+7. **Watch the workflows.**
+   - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.
+   - **Release** checks the tag and the changelog, waits for that Images run (up to 120 min), then creates the GitHub
+     Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml` and `SHA256SUMS`. If the images
+     fail, no release is created. Fix the problem and rerun the failed jobs. A rerun replaces the notes and assets of
+     an existing release.
+8. **Check the result.**
+   - `curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/v$v/install.sh | sh -s -- --version v$v`
+     on a clean machine, or `scripts/install-it.sh` (it installs the GHCR images of `v<package.json version>`).
+   - `docker pull ghcr.io/vibemachine-hq/vibemachine:v$v` works anonymously on amd64 and arm64.
+   - A master on the previous release shows the update in Settings > Updates (Check now). Update now finishes
+     healthy.
+
+## Dry run
+
+Actions > Release > Run workflow with an existing tag and `dry_run` on (the default) runs the checks and prints the
+notes, the `gh release create` command and `SHA256SUMS`, and publishes nothing. On a fork, pushing a tag runs the
+whole thing against the fork. images.yml builds there but never pushes, and the fork gets a GitHub Release. Locally,
+`act -n -W .github/workflows/release.yml push` validates the workflow, and step 4 runs its scripts.
+
+## Not yet
+
+- Image signing (cosign). The images carry SBOM and provenance attestations (BuildKit) since VM-61.
+- Release bundles of the native install (`scripts/native-bundle.sh`) are not attached yet.

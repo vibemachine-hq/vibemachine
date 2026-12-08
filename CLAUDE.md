@@ -70,6 +70,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   runners, smoke-tests each arch by digest (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch a]
   [--commit sha] [--version ident]`, works in runs too: no published port) and pushes multi-arch manifests to
   `ghcr.io/vibemachine-hq/*` (tags from `scripts/image-release.mjs`).
+- Releases (task VM-1335): `docs/RELEASING.md`. `node scripts/release.mjs changelog|notes|assets` (CHANGELOG.md section
+  from commits + done tasks; release notes; release files + SHA256SUMS), `.github/workflows/release.yml` on a pushed
+  `vX.Y.Z` tag (waits for images.yml, `scripts/github-release.sh`). Agents never push a release tag: the owner does.
 - Git provider integration (task 14): `scripts/gitea-it.sh` starts a throwaway `vibem-test-gitea` (512 MB, port 3118),
   runs `packages/master/test/gitea.it.test.ts` and the `gitea` adapter contract (`gitea.contract.test.ts`, VM-828; `VIBEM_FIXTURES_RECORD=1`
   re-records its fixtures) against it (an admin and a regular user; the regular user's run clones
