@@ -77,7 +77,8 @@ test('milestones: forecast on the cards, dependency graph with blocked chain and
   // Told apart by shape, not only colour (VM-1185): the blocked chain is dashed, the critical path solid.
   for (const t of [e, f]) await expect(node(t)).toHaveClass(/border-dashed/);
   for (const t of [b, c, d]) await expect(node(t)).not.toHaveClass(/border-dashed/);
-  await expect(graph.locator('path[data-edge][stroke-dasharray]').first()).toBeVisible();
+  // A straight edge has a zero-height box, which Playwright calls hidden: count the dashed edges instead.
+  await expect(graph.locator('path[data-edge][stroke-dasharray]')).toHaveCount(1);
   await expect(graph.getByTestId('graph-summary')).toHaveText('5 tasks · critical path 3 tasks · 2 in blocked chains');
   await expect(graph.locator('path[data-edge]')).toHaveCount(3);
   await shot(page, info, 'milestones1023-graph');
