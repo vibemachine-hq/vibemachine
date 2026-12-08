@@ -1,0 +1,120 @@
+// VM-1223 repro: a kubernetes manifests step with two workloads whose rollouts never finish. The script gives EACH
+// `kubectl rollout status` the whole wait budget (step timeout - 20 s), one after the other, so two stuck workloads
+// outlast the step timeout; the node kills the step before the wrapper prints `$VIBEM_OUTPUT` (where previous_state
+// was written before the apply), NodeTarget throws "timed out", and the target records nothing. The rollback step
+// then gets no VIBEM_K8S_RESTORE and re-applies the broken manifests ("without a record it deploys like any step").
+//
+// The script runs for real under `sh` with a fake kubectl; time is scaled 1:20 (a fake `rollout status --timeout=40s`
+// sleeps 2 s, the fake node kills the step after timeout_s / 20).
+import { spawn } from 'node:child_process';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { PipelineStep } from '../../../../packages/shared/src/index.js';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { PipelineStepContext, PipelineStepResult } from '../../../../packages/master/src/pipelines/targets.js';
+import { KubernetesTarget } from '../../../../packages/master/src/pipelines/targets/kubernetes.js';
+import { MarkerSplitter, outputMarker, wrapCommand } from '../../../../packages/master/src/pipelines/targets/shell.js';
+import { stepContext } from '../../../../packages/master/test/pipeline-step-context.js';
+
+const SCALE = 20;
+const KUBECONFIG = 'apiVersion: v1\nkind: Config\nclusters:\n- name: c\n  cluster: {server: "https://192.0.2.5:6443"}\n';
+const dir = mkdtempSync(join(tmpdir(), 'vibem-k8s-repro-'));
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const bin = join(dir, 'bin');
+const log = join(dir, 'kubectl.log');
+
+function setup() {
+  rmSync(bin, { recursive: true, force: true });
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(join(dir, 'web.yaml'), 'kind: Deployment\n');
+  writeFileSync(join(dir, 'api.yaml'), 'kind: Deployment\n');
+  writeFileSync(
+    join(bin, 'kubectl'),
+    `#!/bin/sh
+echo "$*" >> ${log}
+shift 2 # --namespace ns
+case "$1 $2" in
+  "apply --dry-run=client") printf 'deployment.apps/web\\ndeployment.apps/api\\n';;
+  "get "*) exit 0;;
+  "rollout history") printf 'REVISION  CHANGE-CAUSE\\n1         <none>\\n2         <none>\\n';;
+  "rollout status") s="\${4#--timeout=}"; s="\${s%s}"; sleep $((s / ${SCALE})); exit 1;;
+  "apply "*) exit 0;;
+esac
+`,
+  );
+  chmodSync(join(bin, 'kubectl'), 0o755);
+}
+
+/** Like NodeTarget.runOnNode: the wrapper with $VIBEM_OUTPUT, killed at the step timeout ("timed out" thrown). */
+const node = {
+  runOnNode(
+    ctx: PipelineStepContext,
+    _t: object,
+    extra: { env?: Record<string, string>; command?: { script: string } } = {},
+  ): Promise<PipelineStepResult> {
+    const timeoutS = (ctx.step.timeout_minutes ?? 15) * 60;
+    const marker = outputMarker();
+    const wrapper = wrapCommand('vibem_cmd="$VIBEM_STEP_COMMAND"; unset VIBEM_STEP_COMMAND; sh -c "$vibem_cmd"', marker);
+    return new Promise((resolve, reject) => {
+      const child = spawn('sh', ['-c', wrapper], {
+        cwd: dir,
+        env: { PATH: `${bin}:${process.env.PATH}`, ...extra.env, VIBEM_STEP_COMMAND: extra.command!.script },
+      });
+      let out = '';
+      child.stdout.on('data', (d) => (out += String(d)));
+      child.stderr.on('data', (d) => ctx.log(String(d)));
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        child.kill('SIGKILL');
+      }, (timeoutS / SCALE) * 1000);
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const split = new MarkerSplitter(marker, (t) => ctx.log(t));
+        split.write(out);
+        const output = split.end();
+        if (timedOut) return reject(new Error(`timed out on node test after ${timeoutS} s`));
+        resolve({ exit_code: code ?? 1, ...(output ? { output } : {}) });
+      });
+    });
+  },
+};
+
+describe('kubernetes target: two stuck rollouts', () => {
+  it('the rollback step still gets the revisions recorded before the apply', async () => {
+    setup();
+    const calls: Record<string, string>[] = [];
+    const recording = {
+      runOnNode: (ctx: PipelineStepContext, t: object, extra: { env?: Record<string, string> } = {}) => {
+        calls.push(extra.env ?? {});
+        return node.runOnNode(ctx, t, extra as never);
+      },
+    };
+    const target = new KubernetesTarget({
+      node: recording,
+      integration: () => ({ provider: 'kubernetes', url: null, secret: 'KUBECONFIG', extra: {}, enabled: true }),
+    });
+    const step = {
+      name: 'deploy',
+      timeout_minutes: 1,
+      target: { kubernetes: { integration: 'k8s', namespace: 'shop', manifests: ['web.yaml', 'api.yaml'] } },
+    } as PipelineStep;
+    const ctx = (phase: 'main' | 'rollback') => ({ ...stepContext(step, { secrets: { KUBECONFIG } }), phase });
+
+    // The deploy: each rollout wait gets 40 s of a 60 s step; two of them outlast it.
+    await expect(target.run(ctx('main'))).rejects.toThrow(/timed out/);
+    const { readFileSync } = await import('node:fs');
+    const waits = readFileSync(log, 'utf8')
+      .split('\n')
+      .filter((l) => l.includes('rollout status'))
+      .map((l) => Number(/--timeout=(\d+)s/.exec(l)?.[1]));
+    // The rollout waits of one step together must fit in the step's timeout (SPEC §17.45.2: "the wait's timeout
+    // is the step's timeout less 20 s").
+    expect.soft(waits.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(60 - 20);
+
+    // The rollback step (rollback_steps after the failed deploy).
+    await target.run(ctx('rollback')).catch(() => undefined);
+    expect.soft(calls[1]).toHaveProperty('VIBEM_K8S_RESTORE', 'deployment.apps/web=2,deployment.apps/api=2');
+  }, 30_000);
+});
