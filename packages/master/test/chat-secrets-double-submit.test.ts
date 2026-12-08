@@ -1,16 +1,15 @@
-// VM-1223 backend bug hunt, chat requests: two overlapping answers of one `secret` request (double submit, two tabs).
-// Both pass prepare() (the name does not exist yet), both are delivered, both run store() — vault.put() upserts — and
-// only then the second resolve fails with 409. The vault ends up with the *losing* submit's value while the request
-// (and the session's first message) carry the winner's answer. With `source: generate` that is a private key in the
-// vault that does not match the public key the session was told to install as a deploy key.
+// VM-1280 (found by the VM-1223 backend bug hunt): two overlapping answers of one `secret` request (double submit,
+// two tabs). Before the fix both passed prepare(), both were delivered and both ran store() (vault.put() upserts), so
+// the vault kept the losing submit's value while the request carried the winner's. The per-request reservation of
+// answer() (VM-1279) now refuses the second answer with 409 not_pending before anything is delivered or stored.
 import { randomBytes } from 'node:crypto';
 import type { Project, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { ChatRequests } from '../../../../packages/master/src/runs/chat-requests.js';
-import { ChatSecrets } from '../../../../packages/master/src/runs/chat-secrets.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { ChatRequests } from '../src/runs/chat-requests.js';
+import { ChatSecrets } from '../src/runs/chat-secrets.js';
+import { SecretVault } from '../src/secrets/vault.js';
+import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
 let vault: SecretVault;
@@ -36,7 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => mdb.close());
 
-describe('secret request double submit (VM-1223 repro)', () => {
+describe('secret request double submit (VM-1280)', () => {
   it('the vault keeps the value of the answer the request records', async () => {
     const run = mdb.repos.runs.create({
       project_id: project.id,
@@ -52,7 +51,11 @@ describe('secret request double submit (VM-1223 repro)', () => {
       undefined,
       'owner',
     );
-    const first = svc.answer(req.id, { source: 'value', name: 'DEPLOY_TOKEN', secret: { value: 'token-one' } }, 'owner');
+    const first = svc.answer(
+      req.id,
+      { source: 'value', name: 'DEPLOY_TOKEN', secret: { value: 'token-one' } },
+      'owner',
+    );
     const second = svc.answer(
       req.id,
       { source: 'value', name: 'DEPLOY_TOKEN', secret: { value: 'token-two' } },
