@@ -1,17 +1,18 @@
-// VM-1223 repro: a run left `queued` by a master restart (the master died between creating the run and dispatching it:
+// VM-1277 (found by the backend bug hunt VM-1223): a run left `queued` by a master restart (the master died between creating the run and dispatching it:
 // RunService.start awaits attachments and task files before dispatcher.start sets `starting`) is never recovered.
 // Nothing at startup or on the node's reconnect (onNodeSessions looks at starting/running only) ends or re-dispatches
-// it, yet the scheduler counts it as active: the project's one stream and a max_parallel_runs slot stay taken for good.
+// it, yet the scheduler counted it as active: the project's one stream and a max_parallel_runs slot stayed taken for
+// good. The master now ends such runs `lost` when it starts, which releases their tasks.
 import type { Project, Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { pino } from '../../../../packages/master/node_modules/pino/pino.js';
+import { pino } from 'pino';
 import { afterEach, expect, it } from 'vitest';
-import { buildApp } from '../../../../packages/master/src/app.js';
-import { TokenService } from '../../../../packages/master/src/auth/tokens.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { loadEnv } from '../../../../packages/master/src/env.js';
-import { FakeGitProvider } from '../../../../packages/master/src/git/index.js';
-import { memoryDb } from '../../../../packages/master/test/db.js';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { memoryDb } from './db.js';
 
 let mdb: MasterDatabase;
 let app: FastifyInstance | undefined;
@@ -60,9 +61,12 @@ it('a run left queued by a master restart does not hold its project and a slot f
   const entry = (res.json() as { projects: { slug: string; state: string; reason: string }[] }).projects.find(
     (p) => p.slug === 'alpha',
   );
-  // Fails today: the run is still 'queued' hours later and the scheduler reports the project as running a dev run.
   expect({ status: mdb.repos.runs.get(run.id)?.status, scheduler: entry?.state }).not.toEqual({
     status: 'queued',
     scheduler: 'running',
   });
+  const ended = mdb.repos.runs.get(run.id)!;
+  expect(ended).toMatchObject({ status: 'lost', reason: 'the master restarted before the run was sent to its node' });
+  // Its task is free for the next run.
+  expect(mdb.repos.tasks.get(task.id)?.status).not.toBe('in_progress');
 });

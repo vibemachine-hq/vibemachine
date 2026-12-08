@@ -4351,7 +4351,10 @@ removed with the run; `reapOrphans` removes those of inactive runs.
 ### 17.27 Upgrades without killing runs
 Master upgrades: automatic DB backup before migrations, migrations are forward-only and tested on a copy of real
 data, protocol compatibility matrix (master supports node protocol N and N-1), nodes keep running sessions while the
-master restarts (§3.3 buffering), UI shows "reconnecting". A **single-master lock** in the data dir (and DB) prevents
+master restarts (§3.3 buffering), UI shows "reconnecting". A run still `queued` when the master starts was never sent
+to a node (the previous process died between creating and dispatching it): it ends `lost` ("the master restarted
+before the run was sent to its node", its tasks released) before the scheduler or a node's hello sees it (VM-1277).
+A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
 Implementation (task 179): `<data>/master.lock` and `<db>.lock` next to the database (always, its directory resolved
 through symlinks — another master may point `VIBEM_DB_PATH` at this database; task 249) hold

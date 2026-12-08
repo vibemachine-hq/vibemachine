@@ -2542,6 +2542,20 @@ export async function buildApp({
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
       })
     : undefined;
+  // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
+  // node, so it runs nowhere, yet it held its project's stream, a max_parallel_runs slot and its tasks for ever. Every
+  // queued run in the database now is such a run (this process has created none yet): it ends `lost` (tasks released
+  // with the reason) before anything — the scheduler, a node's hello — looks at active runs.
+  if (db && runService) {
+    for (const run of db.repos.runs.list({ status: 'queued' })) {
+      try {
+        runService.end(run, 'lost', 'the master restarted before the run was sent to its node', 'system');
+        app.log.info({ run: run.id }, 'ended a run left queued by a master restart');
+      } catch (err) {
+        app.log.warn({ err, run: run.id }, 'ending a run left queued by the previous master failed');
+      }
+    }
+  }
   // Turn tracking of interactive sessions (task VM-172): their run events say when a turn runs and ends.
   if (runService && bus) {
     const off = bus.subscribe((event) => {
