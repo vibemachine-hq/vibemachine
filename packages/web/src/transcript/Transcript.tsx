@@ -128,9 +128,15 @@ export function RunTranscript({
   boxed = false,
   fit = false,
   empty,
+  offline = false,
 }: {
   runId: string;
   live: boolean;
+  /**
+   * The run's node stopped reporting (VM-1233): the transcript stays subscribed (it catches up once the node is back),
+   * but the toolbar shows a still "node offline" mark instead of the pulsing "live" dot.
+   */
+  offline?: boolean;
   boxed?: boolean;
   /** With `boxed`: the box ends above what follows it in its `[data-fit-column]` (VM-937). */
   fit?: boolean;
@@ -154,6 +160,7 @@ export function RunTranscript({
     <TranscriptView
       blocks={blocks}
       live={live}
+      offline={offline}
       boxed={boxed}
       fit={fit}
       loading={snap.loading}
@@ -202,24 +209,40 @@ interface ToolbarProps {
   expandAll: boolean;
   setExpandAll: (on: boolean) => void;
   live: boolean;
+  /** Live, but the node does not report (VM-1233): no pulsing dot. */
+  offline?: boolean;
   stats: ReturnType<typeof statsOf>;
   /** The chat status bar's form (task VM-76): a segmented control (a select on phones), icon toggle, stats popover. */
   compact?: boolean;
 }
 
-function TranscriptToolbar({ filter, setFilter, counts, expandAll, setExpandAll, live, stats, compact }: ToolbarProps) {
-  const liveDot = live ? (
+function TranscriptToolbar({
+  filter,
+  setFilter,
+  counts,
+  expandAll,
+  setExpandAll,
+  live,
+  offline = false,
+  stats,
+  compact,
+}: ToolbarProps) {
+  const liveDot = !live ? null : offline ? (
+    <span className="inline-flex items-center gap-1 text-red" data-testid="transcript-offline">
+      <span className="size-1.5 rounded-full bg-red" aria-hidden="true" /> node offline
+    </span>
+  ) : (
     <span className="inline-flex items-center gap-1 text-green">
       <span className="size-1.5 animate-pulse rounded-full bg-green" aria-hidden="true" /> live
     </span>
-  ) : null;
+  );
   // Same counts as the filter chips, so "Messages 2" never sits beside "1 msg" (task 342).
   const counted = `${counts.messages} msg · ${plural(counts.tools, 'tool')}`;
   const usage = `${tokens(stats.input)} in · ${tokens(stats.output)} out · ${tokens(stats.cache)} cache`;
   if (compact) {
     return (
       <div className="flex min-w-0 items-center gap-1.5">
-        <StatsPopover live={live} summary={stats.cost !== null ? usd(stats.cost) : counted}>
+        <StatsPopover live={live && !offline} summary={stats.cost !== null ? usd(stats.cost) : counted}>
           <p>{counted}</p>
           <p title="input / output tokens (cache read + write)">{usage}</p>
           {stats.cost !== null ? <p>{`cost ${usd(stats.cost)}`}</p> : null}
@@ -348,6 +371,7 @@ function StatsPopover({ live, summary, children }: { live: boolean; summary: str
 export function TranscriptView({
   blocks: allBlocks,
   live = false,
+  offline = false,
   loading = false,
   error = null,
   defaultExpanded = [],
@@ -358,6 +382,8 @@ export function TranscriptView({
 }: {
   blocks: readonly Block[];
   live?: boolean;
+  /** Live, but the run's node does not report (VM-1233): the toolbar says "node offline" instead of pulsing "live". */
+  offline?: boolean;
   /** The empty text of an ended run without a transcript (default "This run has no transcript."). */
   empty?: ReactNode;
   /**
@@ -424,7 +450,7 @@ export function TranscriptView({
     return undefined;
   }, [blocks, live]);
 
-  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, stats };
+  const toolbar = { filter, setFilter, counts, expandAll, setExpandAll, live, offline, stats };
 
   const items = useMemo(() => withDays(groupTools(shown)), [shown]);
   const isOpen = useCallback(

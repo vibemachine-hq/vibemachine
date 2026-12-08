@@ -16891,7 +16891,7 @@ test('dashboard shows node problems: live runs on an unreachable node warn, a no
   expect(w.problems).toEqual([]);
 });
 
-test("board live mark, runs rows and project header say when a live run's node is unreachable (VM-683)", async ({
+test("board live mark, runs rows, project header and the run page say when a live run's node is unreachable (VM-683, VM-1233)", async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -16960,6 +16960,20 @@ test("board live mark, runs rows and project header say when a live run's node i
       /node pi5-master unreachable · last seen 7 min ago/,
     );
     await check(page, w, info, `runs683-node-down-${theme}`);
+    // The run page (VM-1233): red "node offline" beside the status and the node line under the facts, a still
+    // "node offline" mark instead of the pulsing live dot, and steer text that says the note cannot reach the agent now.
+    await page.goto(`${base()}/projects/sync-music/runs/${live.id}`);
+    await settle(page);
+    const runHeader = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+    await expect(runHeader.getByTestId('run-node-down')).toContainText('node offline');
+    const line = runHeader.getByTestId('run-node-down-text');
+    await expect(line).toContainText('node pi5-master unreachable · last seen 7 min ago');
+    await expect(line).toHaveCSS('color', await color('var(--red)'));
+    await expect(page.getByTestId('transcript-offline')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Transcript' }).locator('.animate-pulse')).toHaveCount(0);
+    await expect(page.getByTestId('read-only-banner')).toContainText('once node pi5-master reports again');
+    await expect(page.getByText('write the note now, Send works once the node reports again')).toBeVisible();
+    await check(page, w, info, `run1233-node-down-${theme}`);
   }
   await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
   expect(w.problems).toEqual([]);

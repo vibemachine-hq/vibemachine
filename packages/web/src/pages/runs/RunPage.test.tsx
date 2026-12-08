@@ -8,6 +8,7 @@ import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
 import { runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
+import { NODES_KEYS } from '../NodesPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const R = '01JRUN00000000000000ABCDEF';
@@ -66,7 +67,7 @@ const ended = {
   },
 } as unknown as Run;
 
-function render(path: string) {
+function render(path: string, setup?: (c: QueryClient) => void) {
   const c = new QueryClient();
   c.setQueryData(projectKey('shop'), project);
   c.setQueryData(runKey(R), run);
@@ -107,6 +108,7 @@ function render(path: string) {
     pages: [{ items: [], next_cursor: null }],
     pageParams: [undefined],
   });
+  setup?.(c);
   return renderToString(
     <QueryClientProvider client={c}>
       <StaticRouter location={path}>
@@ -224,5 +226,39 @@ describe('run reason (VM-623)', () => {
       'Ended by Fresh context (owner) — the chat continues in a new session',
     );
     expect(runReasonText({ mode: 'dev', reason: 'stopped by owner' })).toBe('stopped by owner');
+  });
+});
+
+describe('a live run on a node that stopped reporting (VM-1233)', () => {
+  const N = '01JNODE0000000000000000001';
+  const withNode = (status: string, seenMinAgo: number) => (c: QueryClient) => {
+    c.setQueryData(runKey(R), { ...run, node_id: N });
+    c.setQueryData(NODES_KEYS.list, [
+      {
+        id: N,
+        name: 'pi5-master',
+        status,
+        last_heartbeat: { at: new Date(Date.now() - seenMinAgo * 60_000).toISOString() },
+      },
+    ]);
+  };
+
+  it('the header says node offline in red, the steer hint and banner say the note cannot reach the agent now', () => {
+    const html = render(`/projects/shop/runs/${R}`, withNode('unreachable', 7));
+    const header = html.slice(0, html.indexOf('aria-label="Run view"'));
+    expect(header).toContain('data-testid="run-node-down"');
+    expect(header).toContain('node offline');
+    expect(header).toContain('node pi5-master unreachable · last seen 7 min ago');
+    expect(html).toContain('once node pi5-master reports again');
+    expect(html).not.toContain('(the agent reads it at its next turn)');
+    expect(html).toContain('Node pi5-master is offline: write the note now, Send works once the node reports again');
+  });
+
+  it('a reporting node changes nothing', () => {
+    const html = render(`/projects/shop/runs/${R}`, withNode('online', 0));
+    expect(html).not.toContain('run-node-down');
+    expect(html).not.toContain('node offline');
+    expect(html).toContain('(the agent reads it at its next turn)');
+    expect(html).toContain('Delivered at the agent&#x27;s next turn');
   });
 });
