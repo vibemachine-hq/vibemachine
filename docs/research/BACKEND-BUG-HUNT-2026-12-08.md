@@ -1,12 +1,11 @@
 # Backend bug hunt, 2026-12-08 (VM-1223)
 
-Status: hunt done in run 01M99RGA (2026-12-08). **33 verified defects**: 4 P1 (security), 23 P2, 6 P3. Each one has a
-**reproduction test that fails while the bug is there** (`backend-bug-hunt-2026-12-08/repro/`, re-run by the lead
-before filing). 32 are filed as backlog bug tasks **VM-1269..VM-1300**, each with a milestone, the code location, the
-reproduction, the impact and the expected behaviour cited from SPEC/API/DECISIONS or a done task. The 33rd (run
-monitor `--` marker, P3) could not be filed because the run's API token stopped working at 03:43Z; it is ready in
-`findings.json` (see "Left to file"). No duplicates of open tasks (`vibem task similar` per finding). No product code
-changed.
+Status: done (runs 01M99RGA and 01M99XJ9, 2026-12-08). **33 verified defects**: 4 P1 (security), 23 P2, 6 P3. Each one
+has a **reproduction test that fails while the bug is there** (`backend-bug-hunt-2026-12-08/repro/`). All 33 are filed
+as backlog bug tasks — **VM-1269..VM-1300 and VM-1302** — each with a milestone, the code location, the reproduction,
+the impact and the expected behaviour cited from SPEC/API/DECISIONS or a done task. No duplicates of open tasks
+(`vibem task similar` per finding). No product code changed. Re-verified on main `9da1cf29` (2026-12-08 04:12Z): all
+34 reproduction files fail as quoted (43 tests), the one control test passes.
 
 ## Question
 
@@ -68,7 +67,7 @@ precise bug with a reproduction. Examples of the kind wanted: VM-1163, VM-1074, 
 | VM-1298 | P2 | M5 | Follow-ups | A 'deployed' chat follow-up never fires for the deploy already running when it is registered: succeededSince compares the pipeline run's start, not its end, with the registration time | `repro/steer-followup-deployed-running-pipeline.test.ts` |
 | VM-1299 | P2 | M7 | Node / start-up cleanup | Node start-up cleanup deletes the session directory of a run dispatched while the cleanup is still running (it uses the active-run list taken at its start) | `repro/node-reap-removes-new-session-dir.test.ts` |
 | VM-1300 | P3 | M12 | Run holds | A controller or chat waking from sleep lifts the setup-failure hold of the work loop without any fix; two more dev runs fail in setup and another blocked item opens, over and over | `repro/node-setup-hold-lifted-by-controller-wake.test.ts` |
-| not filed (see below) | P3 | M7 | Node run monitor | Run monitor: a process command line containing a line that starts with '--' (SQL comment in psql -c, multi-line bash -c) hides every later process and the listening-port owners | `repro/node-monitor-cmdline-section-marker.test.ts` |
+| VM-1302 | P3 | M7 | Node run monitor | Run monitor: a process command line containing a line that starts with '--' (SQL comment in psql -c, multi-line bash -c) hides every later process and the listening-port owners | `repro/node-monitor-cmdline-section-marker.test.ts` |
 
 ### The P1s in short
 
@@ -87,7 +86,7 @@ precise bug with a reproduction. Examples of the kind wanted: VM-1163, VM-1074, 
 
 ### Clusters
 
-- **Runs and nodes lifecycle** (VM-1274..1278, 1295, 1299, 1300): a stop during dispatch revives the run; a `queued`
+- **Runs and nodes lifecycle** (VM-1274..1278, 1295, 1299, 1300, 1302): a stop during dispatch revives the run; a `queued`
   run survives a restart for ever; a cordoned node never loses its runs; a finished run's exit is lost on a dead socket
   and the run ends `lost`; node start-up cleanup deletes a fresh run's session dir; the OOM retry counts the killed
   run's own memory and skips research runs; any controller wake lifts the setup hold.
@@ -101,13 +100,12 @@ precise bug with a reproduction. Examples of the kind wanted: VM-1163, VM-1074, 
   usage estimate counted twice after a restart, `restore --force` moving the node's workspaces aside, lost tool-list
   updates, the artifact cap exceeded by parallel uploads.
 
-## Left to file
+## Filing note
 
-`node-monitor-cmdline-marker` (P3, M7): "Run monitor: a process command line containing a line that starts with `--`
-hides every later process and the listening-port owners" — `packages/node/src/run-monitor.ts:70`, repro
-`repro/node-monitor-cmdline-section-marker.test.ts` (`expected [ 1, 40 ] to deeply equal [ 1, 40, 41 ]`). File it
-with `python3 -I docs/research/backend-bug-hunt-2026-12-08/file.py node-monitor-cmdline-marker` (idempotent; the
-run's `tasks_created` guard was raised to 36, 35 used).
+32 findings were filed by run 01M99RGA; its API token stopped working at 03:43Z before the 33rd
+(`node-monitor-cmdline-marker`). Run 01M99XJ9 re-ran its reproduction on main `9da1cf29` (still
+`expected [ 1, 40 ] to deeply equal [ 1, 40, 41 ]`) and filed it as VM-1302 with the same tool
+(`python3 -I docs/research/backend-bug-hunt-2026-12-08/file.py`, idempotent through `filed.json`).
 
 ## Unconfirmed candidates (not filed)
 

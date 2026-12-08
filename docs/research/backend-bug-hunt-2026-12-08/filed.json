@@ -30,5 +30,6 @@
  "steer-held-messages-lost": "VM-1297",
  "followup-deployed-running": "VM-1298",
  "node-reap-new-session": "VM-1299",
- "node-setup-hold-controller-wake": "VM-1300"
+ "node-setup-hold-controller-wake": "VM-1300",
+ "node-monitor-cmdline-marker": "VM-1302"
 }
