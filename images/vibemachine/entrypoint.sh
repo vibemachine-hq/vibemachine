@@ -63,6 +63,52 @@ case " ${NODE_OPTIONS:-} " in
     ;;
 esac
 
+# A uid without a passwd entry (task VM-1325): compose runs the container as the host user (VIBEM_UID:VIBEM_GID, e.g.
+# 1001:1002), which the image does not know. OpenSSH's ssh refuses to start without an entry ("No user exists for uid
+# 1001"), so every pipeline ssh step, the docker-over-ssh target and SSH git remotes from the master failed. Like the
+# run image (VM-752): /etc/passwd and /etc/group are writable for any uid and get a `vibem` entry for it, with a
+# writable HOME (the given one, else the data dir /data, else /tmp/vibem-home). The image has no setuid/setgid binaries, so a
+# forged entry gains nothing. VIBEM_PASSWD_FILE/VIBEM_GROUP_FILE stand in for both files in tests.
+vibem_passwd_entry() {
+  pw="${VIBEM_PASSWD_FILE:-/etc/passwd}"
+  gr="${VIBEM_GROUP_FILE:-/etc/group}"
+  uid="$(id -u)"
+  gid="$(id -g)"
+  if [ -n "${VIBEM_PASSWD_FILE:-}" ]; then
+    has_user() { grep -q "^[^:]*:[^:]*:$1:" "$pw"; }
+    has_group() { grep -q "^[^:]*:[^:]*:$1:" "$gr"; }
+    has_name() { grep -q "^$1:" "$2"; }
+  else
+    has_user() { getent passwd "$1" >/dev/null 2>&1; }
+    has_group() { getent group "$1" >/dev/null 2>&1; }
+    has_name() { if [ "$2" = "$pw" ]; then getent passwd "$1" >/dev/null 2>&1; else getent group "$1" >/dev/null 2>&1; fi; }
+  fi
+  has_user "$uid" && return 0
+  if [ -z "${HOME:-}" ] || [ "$HOME" = / ] || [ ! -w "$HOME" ]; then
+    if [ -w "${VIBEM_DATA_DIR:-/data}" ]; then
+      HOME="${VIBEM_DATA_DIR:-/data}"
+    else
+      HOME=/tmp/vibem-home
+      mkdir -p "$HOME" 2>/dev/null || true
+    fi
+    export HOME
+  fi
+  if [ ! -w "$pw" ] || [ ! -w "$gr" ]; then
+    echo "vibemachine: uid $uid has no passwd entry and $pw is not writable: ssh will refuse to start" >&2
+    return 0
+  fi
+  name=vibem
+  has_name "$name" "$pw" && name="vibem-$uid"
+  echo "$name:x:$uid:$gid:VibeMachine:$HOME:/bin/sh" >>"$pw"
+  if ! has_group "$gid"; then
+    gname=vibem
+    has_name "$gname" "$gr" && gname="vibem-$gid"
+    echo "$gname:x:$gid:" >>"$gr"
+  fi
+  export USER="$name" LOGNAME="$name"
+}
+vibem_passwd_entry
+
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
