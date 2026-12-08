@@ -2044,6 +2044,30 @@ export const WatchdogChannels = z.object({
 });
 export type WatchdogChannels = z.infer<typeof WatchdogChannels>;
 
+/**
+ * One notification target a node pushes to by name (task VM-1354): the built-in `ntfy` / `telegram` channels and the
+ * enabled notify integrations the owner added (e.g. a second ntfy server `ntfy-phone`) that `notifications.channels`
+ * names, with their credentials. The node reports a delivery under `name`. Providers a node cannot push to itself
+ * (Discord, Slack, Matrix, email, webhooks) are not handed out.
+ */
+export const WatchdogTarget = z.discriminatedUnion('provider', [
+  z.object({
+    name: z.string().min(1).max(64),
+    provider: z.literal('ntfy'),
+    server: z.string().max(500),
+    topic: z.string().max(64),
+    /** The full `Authorization` header (Bearer token or Basic login); null = anonymous. */
+    authorization: z.string().max(1000).nullable(),
+  }),
+  z.object({
+    name: z.string().min(1).max(64),
+    provider: z.literal('telegram'),
+    token: z.string().max(200),
+    chat_id: z.string().max(64),
+  }),
+]);
+export type WatchdogTarget = z.infer<typeof WatchdogTarget>;
+
 export const NodeWatchdogConfigMessage = z.object({
   type: z.literal('watchdog.config'),
   enabled: z.boolean(),
@@ -2052,6 +2076,11 @@ export const NodeWatchdogConfigMessage = z.object({
   /** Where the owner opens VibeMachine (links in the alert); null = none. */
   ui_url: z.string().max(500).nullable(),
   channels: WatchdogChannels,
+  /**
+   * ntfy / Telegram targets by name (VM-1354). A node that reads it pushes to exactly these and ignores
+   * `channels.ntfy` / `channels.telegram`, which stay filled for nodes before it; absent = a master before VM-1354.
+   */
+  integrations: z.array(WatchdogTarget).max(20).optional(),
   /** Why credentials were left out (a plain-text channel to the master); null = all configured channels are here. */
   withheld: z.string().max(300).nullable(),
 });

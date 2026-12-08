@@ -270,6 +270,7 @@ import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
 import { addedNotify, IntegrationChannel } from './push/integration-channel.js';
+import { withNotifyRole } from './integrations/notify-role.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
@@ -463,7 +464,7 @@ import { reconcileOrphanTasks } from './tasks/release.js';
 import { HealthItems } from './inbox/health.js';
 import { queueVulnScans, VULN_SCAN_JOB, vulnScanRunner } from './security/vuln-scan.js';
 import { MERGE_SCAN_GATE, MERGE_SCAN_OPTIONS, MergeSecretScan, securityConfig } from './git/merge-scan.js';
-import { MasterDownItems, watchdogConfig } from './inbox/master-down.js';
+import { MasterDownItems, watchdogConfig, watchdogTarget } from './inbox/master-down.js';
 import { SetupHoldMonitor } from './runs/setup-hold.js';
 import { StallMonitor } from './runs/stall.js';
 import { LimitPolicy } from './accounts/limits.js';
@@ -1920,6 +1921,9 @@ export async function buildApp({
                 integrationService.checkRoles(before, next, projectId),
               // Run modes of ai integrations (VM-903): a mode pointed at a provider that does not serve it.
               checkModeProviders: (config: Config) => integrationService.modeProviderProblems(config),
+              // The notify role switches delivery (VM-1354): its integrations become the layer's notification channels.
+              rolePatch: (patch: JsonObject, effective: Config | null) =>
+                withNotifyRole(patch, effective ?? undefined, (name) => db.repos.integrations.byName(name)),
             }
           : {}),
         // Danger mode's host node (task VM-471): by id or name.
@@ -4768,6 +4772,10 @@ export async function buildApp({
                       subscriptions: subs.slice(0, 100).map((s) => ({ endpoint: s.endpoint, ...s.keys })),
                     };
                   },
+                  // Added notify integrations by name (VM-1354): ntfy and Telegram, with their own credentials.
+                  ...(integrationService
+                    ? { integration: (name: string) => watchdogTarget(db.repos, integrationService, name) }
+                    : {}),
                   allowInsecure: env.nodeSecretsInsecure === true,
                 },
                 channel,

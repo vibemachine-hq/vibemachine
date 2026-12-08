@@ -1,10 +1,16 @@
 // Master-down watchdog, master side (task VM-144): what a node may push with (credentials only over TLS/loopback or
 // with the opt-in), and the nodes' queued outages becoming one `master-down` health item.
-import type { WatchdogEvent } from '@vibem/shared';
+import { NodeWatchdogConfigMessage, type WatchdogEvent, type WatchdogTarget } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
-import { MASTER_DOWN_KEY, MasterDownItems, watchdogConfig, type WatchdogConfigSources } from './master-down.js';
+import {
+  MASTER_DOWN_KEY,
+  MasterDownItems,
+  watchdogConfig,
+  watchdogTarget,
+  type WatchdogConfigSources,
+} from './master-down.js';
 
 let db: MasterDatabase;
 beforeEach(() => {
@@ -61,8 +67,52 @@ describe('watchdogConfig', () => {
           subscriptions: [{ endpoint: 'https://push.example.com/1', p256dh: 'p', auth: 'a' }],
         },
       },
+      integrations: [
+        { name: 'ntfy', provider: 'ntfy', server: 'https://ntfy.example.com', topic: 'vibem', authorization: null },
+      ],
       withheld: null,
     });
+  });
+
+  it('hands the enabled notify integrations by name, with their own credentials (VM-1354)', () => {
+    setNotifications({ channels: ['telegram', 'ntfy-phone', 'webpush', 'tg-ops', 'slack-x', 'ntfy-off', 'ntfy'] });
+    const targets: Record<string, WatchdogTarget> = {
+      'ntfy-phone': {
+        name: 'ntfy-phone',
+        provider: 'ntfy',
+        server: 'https://phone.example.com',
+        topic: 'alerts',
+        authorization: 'Basic dTpw',
+      },
+      'tg-ops': { name: 'tg-ops', provider: 'telegram', token: '2:y', chat_id: '-100' },
+    };
+    const cfg = watchdogConfig(
+      sources({
+        ntfy: () => ({ server: 'https://ntfy.example.com', topic: 'vibem', token: 'tk' }),
+        integration: (name) => targets[name] ?? null,
+      }),
+      { secure: true },
+    );
+    // In the order of notifications.channels; the built-in channels under their own names.
+    expect(cfg.integrations).toEqual([
+      { name: 'telegram', provider: 'telegram', token: '1:x', chat_id: '42' },
+      targets['ntfy-phone'],
+      targets['tg-ops'],
+      {
+        name: 'ntfy',
+        provider: 'ntfy',
+        server: 'https://ntfy.example.com',
+        topic: 'vibem',
+        authorization: 'Bearer tk',
+      },
+    ]);
+    // Nodes before VM-1354 keep the per-channel slots.
+    expect(cfg.channels.ntfy).toEqual({ server: 'https://ntfy.example.com', topic: 'vibem', token: 'tk' });
+    expect(NodeWatchdogConfigMessage.parse({ type: 'watchdog.config', ...cfg }).integrations).toHaveLength(4);
+    // Plain HTTP: none of them.
+    expect(watchdogConfig(sources({ integration: (n) => targets[n] ?? null }), { secure: false }).integrations).toEqual(
+      [],
+    );
   });
 
   it('withholds credentials over plain HTTP unless the owner opted in; a failing source is left out', () => {
@@ -92,6 +142,70 @@ describe('watchdogConfig', () => {
       after_s: 180,
       channels: { ntfy: null, telegram: null, webpush: null },
     });
+  });
+});
+
+describe('watchdogTarget (VM-1354)', () => {
+  type Row = {
+    name: string;
+    provider: string;
+    kinds: string[];
+    source: string;
+    enabled: boolean;
+    url: string | null;
+    settings: Record<string, unknown>;
+    auth: { method: string; secret: string | null; username: string | null; extra: Record<string, string> };
+  };
+  const row = (over: Partial<Row> & Pick<Row, 'name' | 'provider'>): Row => ({
+    kinds: ['notify'],
+    source: 'owner',
+    enabled: true,
+    url: null,
+    settings: {},
+    auth: { method: 'none', secret: null, username: null, extra: {} },
+    ...over,
+  });
+  const rows = [
+    row({ name: 'ntfy-phone', provider: 'ntfy', url: 'https://phone.example.com/', settings: { topic: 'alerts' } }),
+    row({
+      name: 'ntfy-basic',
+      provider: 'ntfy',
+      url: 'https://phone.example.com',
+      settings: { topic: 'a' },
+      auth: { method: 'basic', secret: 'pw-ref', username: 'u', extra: {} },
+    }),
+    row({
+      name: 'tg-ops',
+      provider: 'telegram',
+      settings: { chat_id: -100 },
+      auth: { method: 'token', secret: 'tg-ref', username: null, extra: {} },
+    }),
+    row({ name: 'ntfy-off', provider: 'ntfy', enabled: false, url: 'https://x.example.com', settings: { topic: 't' } }),
+    row({ name: 'ntfy-notopic', provider: 'ntfy', url: 'https://x.example.com' }),
+    row({ name: 'slack-x', provider: 'slack', auth: { method: 'token', secret: 's', username: null, extra: {} } }),
+    row({ name: 'ntfy', provider: 'ntfy', source: 'migrated', url: 'https://ntfy.sh', settings: { topic: 't' } }),
+  ];
+  const repos = { integrations: { byName: (n: string) => rows.find((r) => r.name === n) } } as never;
+  const revealed = { 'pw-ref': 'pw', 'tg-ref': '3:z' } as Record<string, string>;
+  const integrations = {
+    adapterConfig: (r: never) => {
+      const x = r as Row;
+      return { ...x, auth: { ...x.auth, secret: x.auth.secret ? revealed[x.auth.secret]! : null } } as never;
+    },
+  };
+
+  it('answers ntfy and Telegram rows the owner added, with resolved credentials; nothing else', () => {
+    const t = (name: string) => watchdogTarget(repos, integrations, name);
+    expect(t('ntfy-phone')).toEqual({
+      name: 'ntfy-phone',
+      provider: 'ntfy',
+      server: 'https://phone.example.com',
+      topic: 'alerts',
+      authorization: null,
+    });
+    expect(t('ntfy-basic')).toMatchObject({ authorization: `Basic ${Buffer.from('u:pw').toString('base64')}` });
+    expect(t('tg-ops')).toEqual({ name: 'tg-ops', provider: 'telegram', token: '3:z', chat_id: '-100' });
+    for (const name of ['ntfy-off', 'ntfy-notopic', 'slack-x', 'ntfy', 'missing']) expect(t(name)).toBeNull();
   });
 });
 

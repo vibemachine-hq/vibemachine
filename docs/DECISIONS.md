@@ -4280,3 +4280,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the history is one long series of agent commits whose task keys say more than PR titles. The assets are the three
   files install.sh fetches plus `SHA256SUMS`; image signing (cosign) is left for later: GHCR images already carry
   SBOM and provenance attestations (VM-61).
+- **2026-12-08 — The notify role writes `notifications.channels` in the same config write; nodes get ntfy/Telegram
+  targets by name** (task VM-1354, part of VM-1322; SPEC §17.44.5, §17.37). The role used to reach the channels through
+  the legacy bridge after the write (built-in channels only), which also had to guess which channels the role did not
+  speak for. A `rolePatch` hook of the config service extends the patch that sets the role, so the role and the
+  channels change together, per layer, and a patch that sets the channels itself wins. An added integration with no
+  route yet joins the events already routed somewhere, because a channel without routes delivers nothing and "switch
+  it on" should mean notifications arrive. The master-down watchdog keeps its per-channel slots for older nodes and
+  adds an optional `integrations` list (no protocol bump: older nodes drop the unknown key); only ntfy and Telegram,
+  the providers a node already pushes to without the master.

@@ -261,18 +261,12 @@ export type IntegrationHealthState = (typeof INTEGRATION_HEALTH_STATES)[number];
 /**
  * Whether a notify integration is reached through a built-in channel (VM-1249): the built-in web push row and the rows
  * mirrored from the legacy channel settings are; a notify integration added on Integrations is reached only when its
- * name is routed (`notifications.channels` and `.routes`, VM-1352), which the Settings routing table does not offer yet
- * (VM-1353). Rows of other kinds answer true.
+ * name is routed (`notifications.channels` and `.routes`, VM-1352: the routing table in Settings, or the `notify` role,
+ * VM-1354). Rows of other kinds answer true.
  */
 export function notifyRouted(i: { kinds: readonly string[]; source: IntegrationSource }): boolean {
   return !i.kinds.includes('notify') || i.source === 'builtin' || i.source === 'migrated';
 }
-
-/** Why an added notify integration receives nothing yet, and what to do instead (card, Add dialog, role warnings). */
-export const NOTIFY_NOT_ROUTED =
-  'Not used for notifications until routed by its name: add the name to notifications.channels and to the events it ' +
-  'should get in notifications.routes (the routing table in Settings › Notifications lists only the built-in channels ' +
-  'so far).';
 
 /** Key of an integration's `health` inbox item (§17.44.3). */
 export const integrationHealthKey = (id: string): string => `integration:${id}`;

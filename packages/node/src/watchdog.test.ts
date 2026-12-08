@@ -167,6 +167,40 @@ describe('master-down watchdog (task VM-144)', () => {
     expect((await t.wd.pending())[0]).toMatchObject({ pushed: ['local'], reason: 'no connection yet' });
   });
 
+  it('pushes to the ntfy / Telegram targets by name when the master hands them (VM-1354)', async () => {
+    const t = await setup();
+    await t.wd.configure(
+      config({
+        integrations: [
+          {
+            name: 'ntfy-phone',
+            provider: 'ntfy',
+            server: 'https://phone.example.com/',
+            topic: 'alerts',
+            authorization: 'Basic dTpw',
+          },
+          { name: 'tg-ops', provider: 'telegram', token: '9:zz', chat_id: '-100' },
+        ],
+      }),
+    );
+    t.wd.onState('waiting');
+    t.advance(180_000);
+    t.wd.tick();
+    await t.wd.idle();
+    // Exactly the named targets: the per-channel slots (kept for older nodes) are not used as well.
+    expect(t.calls.map((c) => c.url).sort()).toEqual([
+      'https://api.telegram.org/bot9:zz/sendMessage',
+      'https://phone.example.com',
+    ]);
+    const phone = t.calls.find((c) => c.url.includes('phone'))!;
+    expect(phone.headers.authorization).toBe('Basic dTpw');
+    expect(phone.body).toMatchObject({ topic: 'alerts', title: 'VibeMachine master unreachable' });
+    expect(t.calls.find((c) => c.url.includes('telegram'))!.body).toMatchObject({ chat_id: '-100' });
+    t.wd.onState('connected');
+    const [event] = await t.wd.pending();
+    expect(event!.pushed.sort()).toEqual(['ntfy-phone', 'tg-ops']);
+  });
+
   it('records failing channels and is off when disabled', async () => {
     const t = await setup({
       http: async (url) =>
