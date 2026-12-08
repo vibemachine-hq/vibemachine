@@ -638,6 +638,7 @@ export const nodeCommands: Command[] = [
           ['allocatable', amounts(n.effective_resources.allocatable)],
           ['per-run max', `${amounts(n.effective_resources.limits_per_run_max)} (runs without a set limit get it)`],
           ['requested', requestedLine(n)],
+          ['memory counted', memoryCountedLine(n)],
           ['runs', runLines(n)],
           ['vibem disk', diskLine(n)],
           ['warnings', n.effective_resources.warnings],
@@ -1642,6 +1643,23 @@ function requestedLine(n: Node): string | undefined {
     `cpus ${of(r.requested.cpus, a.cpus)}, memory ${of(r.requested.memory_mb, a.memory_mb, ' MB')}, ` +
     `disk ${of(r.requested.disk_gb, a.disk_gb, ' GB')} (${r.active_runs} active run${r.active_runs === 1 ? '' : 's'})`
   );
+}
+
+/**
+ * How placement counts the node's run memory (VM-1311): `reserved 12288 MB, counted 2048 MB (used mode: peak 864 MB +
+ * 30 %)`, `… (reserved mode)` or `… (reserved: <why used mode is off now>)`.
+ */
+export function memoryCountedLine(n: Pick<Node, 'runs_resources'>): string | undefined {
+  const m = n.runs_resources?.memory;
+  if (!m) return undefined;
+  const mb = (v: number) => `${Math.round(v)} MB`;
+  const how =
+    m.mode === 'used'
+      ? `used mode${m.used_mb !== null ? `: peak ${mb(m.used_mb)} + ${m.headroom_pct ?? 0} %` : ''}`
+      : m.fallback
+        ? `reserved: ${m.fallback}`
+        : 'reserved mode';
+  return `reserved ${mb(m.reserved_mb)}, counted ${mb(m.counted_mb)} (${how})`;
 }
 
 /** Per active run: `<id> running  req 1 CPU/2048 MB  limit 2 CPUs/3072 MB  now 35% CPU, 812 MB, disk 120 MB`. */

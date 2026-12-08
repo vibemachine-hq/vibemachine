@@ -17,6 +17,8 @@ export const NODE_RUNTIMES = ['docker', 'host'] as const;
 export const NETWORK_CEILINGS = ['full', 'allowlist', 'none'] as const;
 export const THERMAL_POLICIES = ['throttle', 'refuse', 'off'] as const;
 export const AUTO_UPDATE_CHANNELS = ['off', 'stable', 'latest'] as const;
+/** How placement counts the memory of a node's active runs (VM-1311); `inherit` = the config's `placement.memory_mode`. */
+export const NODE_MEMORY_MODES = ['inherit', 'reserved', 'used'] as const;
 
 export type NodeSettingType =
   /** Number (`int` = whole), with `min`/`max`; `nullable` = null is a value of its own (e.g. "no limit"). */
@@ -176,6 +178,21 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     max: 16 * 1024 * 1024,
     default: 1024,
     storage: 'capacity',
+    applies: 'placement',
+  },
+  {
+    key: 'placement.memory_mode',
+    group: 'resources',
+    label: 'Memory counting',
+    description:
+      "How placement counts the memory of this node's active runs: reserved = their memory requests; used = their " +
+      'recent peak use plus headroom (config placement.memory_headroom_pct, at least placement.memory_floor_mb), so ' +
+      "more runs fit while they use less than they reserve; inherit = the config's placement.memory_mode. After an " +
+      'OOM kill on the node it counts reserved for a while.',
+    type: 'enum',
+    options: NODE_MEMORY_MODES,
+    default: 'inherit',
+    storage: 'settings',
     applies: 'placement',
   },
   {

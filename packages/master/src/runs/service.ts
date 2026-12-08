@@ -1,5 +1,6 @@
 import { boundedSet } from '../bounded-map.js';
 import {
+  nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
   RUN_GROUP_FIELDS,
@@ -73,12 +74,17 @@ import {
   requestShare,
   resourceRefusal,
   resourceShortfall,
+  memoryAccount,
+  memoryFitNote,
   type LiveMemory,
+  type MemoryAccount,
+  type MemoryCounting,
   runResources,
   type WantedResources,
 } from './resources.js';
 import { gitStatusFromNode, gitStatusFromRun, recordPushedTip, type PushedRuns } from './git-status.js';
 import { measuredMemory, memorySetBy, withMeasuredMemory } from './memory-stats.js';
+import { RunMemoryWindow } from './memory-window.js';
 import { groupRuns, stampHash } from './stamps.js';
 import { settledByRuns } from './test-continuation.js';
 import { gateSuccessor, gateTakeoverMessage, testRoleFor } from './test-gate.js';
@@ -366,6 +372,88 @@ export class RunService {
   constructor(private readonly opts: RunServiceOptions) {
     this.dispatcher = opts.dispatcher;
     this.now = opts.now ?? Date.now;
+    this.memoryWindow = new RunMemoryWindow(() => this.now());
+    // Recent memory peaks of active runs for placement's used mode (VM-1311), from the nodes' heartbeats.
+    opts.events?.subscribe((event) => this.memoryWindow.onEvent(event));
+  }
+
+  /** Live memory samples of active runs (VM-1311). */
+  readonly memoryWindow: RunMemoryWindow;
+
+  /**
+   * How placement counts the memory of `node`'s active runs (VM-1311): the node setting `placement.memory_mode`, else
+   * the config's; `used` falls back to reserved after a recent OOM kill on the node and reports swap pressure.
+   */
+  memoryCounting(node: Node, config: Pick<Config, 'placement'>): MemoryCounting {
+    const p = config.placement;
+    const own = nodeSetting(node.settings, 'placement.memory_mode');
+    const mode = own === 'reserved' || own === 'used' ? own : p.memory_mode;
+    const windowMs = p.memory_window_min * 60_000;
+    const hb = node.last_heartbeat;
+    const at = hb?.at ? Date.parse(hb.at) : NaN;
+    const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
+    const swap = fresh ? hb?.system?.swap : null;
+    const swapPct = swap && swap.total_mb > 0 ? ((swap.total_mb - swap.free_mb) / swap.total_mb) * 100 : null;
+    return {
+      mode,
+      headroomPct: p.memory_headroom_pct,
+      floorMb: p.memory_floor_mb,
+      windowMin: p.memory_window_min,
+      peakMb: (runId) => this.memoryWindow.peakMb(runId, windowMs),
+      fallback: mode === 'used' ? this.recentOomKill(node, p.memory_oom_fallback_min) : null,
+      pressure:
+        swapPct !== null && swapPct > p.memory_swap_max_pct
+          ? `swap ${Math.round(swapPct)} % used > placement.memory_swap_max_pct ${p.memory_swap_max_pct} %`
+          : null,
+    };
+  }
+
+  /**
+   * Live memory of `node` for placement (VM-973): its last heartbeat while fresh — per-run use and free RAM; idle
+   * sessions; how active runs' memory counts under `config` (VM-1311).
+   */
+  liveMemory(node: Node, config: Pick<Config, 'placement'>): LiveMemory {
+    const hb = node.last_heartbeat;
+    const at = hb?.at ? Date.parse(hb.at) : NaN;
+    const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
+    const stats = fresh ? (hb?.run_stats ?? {}) : {};
+    return {
+      usedMb: (id) => stats[id]?.memory_mb ?? null,
+      idle: (run) =>
+        (run.mode === 'controller' || run.mode === 'chat') &&
+        this.opts.repos.runs.get(run.id)?.status === 'running' &&
+        (this.opts.turnEnded?.(run.id) ?? false),
+      freeMb: fresh && hb?.ram ? hb.ram.free_mb : null,
+      minFreeMb: node.capacity.min_free_ram_mb,
+      counting: this.memoryCounting(node, config),
+    };
+  }
+
+  /**
+   * How placement counts the memory of `node`'s active runs under the global config (VM-1311; `GET /nodes`
+   * `runs_resources.memory`): projects that set their own `placement.memory_mode` count their runs their way.
+   */
+  nodeMemoryAccount(node: Node, active: readonly Run[]): MemoryAccount {
+    const global = resolveConfig({ global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides }).config;
+    return memoryAccount(active, this.liveMemory(node, global));
+  }
+
+  /** A run on the node killed for memory (or that lost a process to the OOM killer) in the last `minutes`, said. */
+  private recentOomKill(node: Pick<Node, 'id' | 'name'>, minutes: number): string | null {
+    if (minutes <= 0) return null;
+    const since = this.now() - minutes * 60_000;
+    // The newest runs of the node: one that ended within the window started among them.
+    for (const r of this.opts.repos.runs.list({ node_id: node.id, limit: 50 }) as Run[]) {
+      const ended = r.ended_at ? Date.parse(r.ended_at) : NaN;
+      if (!Number.isFinite(ended) || ended < since) continue;
+      if (!isOomFailure(r) && !r.reason?.includes(OOM_CHILD_NOTE)) continue;
+      const until = new Date(ended + minutes * 60_000).toISOString().slice(11, 16);
+      return (
+        `OOM kill of run ${r.id} on ${node.name} at ${(r.ended_at ?? '').slice(11, 16)} UTC ` +
+        `(placement.memory_oom_fallback_min ${minutes}: until ${until} UTC)`
+      );
+    }
+    return null;
   }
 
   /** Late binding: the node channel is built after the service (task 268). */
@@ -2688,24 +2776,14 @@ export class RunService {
         .map((r) => r.node_id)
         .filter((id): id is string => !!id),
     );
-    // Live memory (VM-973): the node's last heartbeat while fresh — per-run use and free RAM; idle sessions.
+    // Live memory (VM-973): the node's last heartbeat while fresh — per-run use and free RAM; idle sessions; how
+    // active runs' memory counts (VM-1311: the project's placement.memory_* and the node's override).
+    const projectConfig = this.config(project);
     const liveCache = new Map<string, LiveMemory>();
     const live = (node: Node): LiveMemory => {
       let view = liveCache.get(node.id);
       if (!view) {
-        const hb = node.last_heartbeat;
-        const at = hb?.at ? Date.parse(hb.at) : NaN;
-        const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
-        const stats = fresh ? (hb?.run_stats ?? {}) : {};
-        view = {
-          usedMb: (id) => stats[id]?.memory_mb ?? null,
-          idle: (run) =>
-            (run.mode === 'controller' || run.mode === 'chat') &&
-            repos.runs.get(run.id)?.status === 'running' &&
-            (this.opts.turnEnded?.(run.id) ?? false),
-          freeMb: fresh && hb?.ram ? hb.ram.free_mb : null,
-          minFreeMb: node.capacity.min_free_ram_mb,
-        };
+        view = this.liveMemory(node, projectConfig);
         liveCache.set(node.id, view);
       }
       return view;
@@ -2786,7 +2864,10 @@ export class RunService {
     const explain = explainPlacement(result);
     if (result.chosen) {
       const { node } = result.chosen;
-      const resources = resolveRunResources(node, wanted);
+      const fitted = resolveRunResources(node, wanted);
+      // How the memory fit was counted (VM-1311): in the run's resource notes (run log), in used mode only.
+      const fitNote = memoryFitNote(node, fitted, active(node.id), live(node));
+      const resources = fitNote ? { ...fitted, notes: [...(fitted.notes ?? []), fitNote] } : fitted;
       const overcommit = force ? resourceShortfall(node, resources, active(node.id), live(node)) : null;
       return {
         node,

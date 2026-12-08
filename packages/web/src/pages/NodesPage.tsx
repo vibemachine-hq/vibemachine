@@ -128,6 +128,23 @@ export type StackRow = {
 };
 
 /**
+ * How placement counts the node's run memory (VM-1311), under the Memory row: `Placement counts 2048 MB of 12288 MB
+ * reserved · used mode: peak 864 MB + 30 %`; null without active runs or from older masters.
+ */
+export function memoryCountedText(node: Pick<Node, 'runs_resources'>): string | null {
+  const m = node.runs_resources?.memory;
+  if (!m || node.runs_resources?.active_runs === 0) return null;
+  const mb = (v: number) => `${Math.round(v)} MB`;
+  const how =
+    m.mode === 'used'
+      ? `used mode${m.used_mb !== null ? `: peak ${mb(m.used_mb)} + ${m.headroom_pct ?? 0} %` : ''}`
+      : m.fallback
+        ? `reserved mode for now: ${m.fallback}`
+        : 'reserved mode';
+  return `Placement counts ${mb(m.counted_mb)} of ${mb(m.reserved_mb)} reserved · ${how}`;
+}
+
+/**
  * Resource rows of a node (DESIGN `ResourceStack`): memory in MB, disk in GB. Used CPU = heartbeat CPU % of the
  * detected cores; used memory = total − free; used disk = what VibeMachine uses on the node (heartbeat `disk_usage`).
  */
@@ -1671,6 +1688,11 @@ function ResourcesCard({ node }: { node: Node }) {
                 );
               })}
             </dl>
+            {r.key === 'memory' && memoryCountedText(node) ? (
+              <p className="mt-1.5 text-[12px] break-words text-tx2" data-testid="memory-counted">
+                {memoryCountedText(node)}
+              </p>
+            ) : null}
           </li>
         ))}
       </ul>

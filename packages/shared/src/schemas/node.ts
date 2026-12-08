@@ -711,6 +711,24 @@ export const Node = named(
          */
         work_runs: z.int().optional(),
         requested: z.object({ cpus: z.number(), memory_mb: z.number(), pids: z.number(), disk_gb: z.number() }),
+        /**
+         * How placement counts their memory (VM-1311) under the global config (a project may set its own mode):
+         * `mode` in effect (`reserved` while `fallback` says why a node configured for `used` counts reserved),
+         * `reserved_mb` = summed requests, `counted_mb` = what placement counts, `used_mb` = summed recent peak (used)
+         * or live use (reserved) of the `measured` runs (null = none), `headroom_pct` in used mode. Absent from older
+         * masters.
+         */
+        memory: z
+          .object({
+            mode: z.enum(['reserved', 'used']),
+            fallback: z.string().nullable(),
+            reserved_mb: z.number(),
+            counted_mb: z.number(),
+            used_mb: z.number().nullable(),
+            measured: z.int(),
+            headroom_pct: z.number().nullable(),
+          })
+          .optional(),
         runs: z.array(
           z.object({
             run_id: Ulid,

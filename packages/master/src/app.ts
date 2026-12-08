@@ -5024,6 +5024,7 @@ export async function buildApp({
           },
           nodeLogService,
           () => inboxService,
+          runService ? (node, active) => runService.nodeMemoryAccount(node, active) : undefined,
         );
         // Test machines for runs (task VM-534): node-managed privileged machines, removed at run end, TTL and by
         // orphan reaping when a node connects and every few minutes.

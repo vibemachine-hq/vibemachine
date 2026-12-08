@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import {
   effectiveMemory,
   IDLE_SESSION_BASELINE_MB,
+  memoryAccount,
+  memoryFitNote,
   noNodeFits,
   nodeRunResources,
   requestShare,
@@ -12,6 +14,7 @@ import {
   resourceRefusal,
   runResources,
   type LiveMemory,
+  type MemoryCounting,
 } from './resources.js';
 
 /** Raspberry Pi 5, 8 GB: 4 cores, 8062 MB RAM. */
@@ -194,6 +197,100 @@ describe('live memory in placement (VM-973, VM-947)', () => {
     expect(resourceRefusal(master, wanted, ctl, false, view({ G: 231, P: 196 }, ['G', 'P'], null))).toBeNull();
     // The owner's forced start skips the fit (task VM-177).
     expect(resourceRefusal(master, wanted, ctl, true, live)).toBeNull();
+  });
+});
+
+describe('placement memory mode used (VM-1311)', () => {
+  // steamdeck on 2026-12-08: 14066 MB allocatable, 4 dev runs requesting 3072 MB each and using ~864 MB in total.
+  const deck = {
+    name: 'steamdeck',
+    effective_resources: {
+      ...pi.effective_resources,
+      allocatable: { ...pi.effective_resources.allocatable, memory_mb: 14066 },
+    },
+  };
+  const dev = (id: string) =>
+    ({ id, mode: 'dev', resources: { requests: { cpus: 0.5, memory_mb: 3072, pids: 1024, disk_gb: 1 } } }) as Pick<
+      Run,
+      'id' | 'mode' | 'resources'
+    >;
+  const four = ['A', 'B', 'C', 'D'].map(dev);
+  const peaks: Record<string, number> = { A: 300, B: 250, C: 200, D: 114 };
+  const wanted = runResources(withLimits({ memory_mb: 6000 }, { memory_mb: 3072, cpus: 0.5 }));
+  const counting = (over: Partial<MemoryCounting> = {}): MemoryCounting => ({
+    mode: 'used',
+    headroomPct: 30,
+    floorMb: 512,
+    windowMin: 10,
+    peakMb: (id) => peaks[id] ?? null,
+    fallback: null,
+    pressure: null,
+    ...over,
+  });
+  const view = (c: MemoryCounting | undefined, freeMb: number | null = 12000): LiveMemory => ({
+    usedMb: (id) => (id in peaks ? peaks[id]! / 2 : null),
+    idle: () => false,
+    freeMb,
+    minFreeMb: 1024,
+    counting: c,
+  });
+
+  it('a 5th run fits by use; reserved refuses it as today', () => {
+    expect(resourceRefusal(deck, wanted, four, false, view(counting({ mode: 'reserved' })))).toBe(
+      'not enough allocatable resources (memory: 12288 MB held by 4 active runs (reserved 12288 / used 432 MB) + 3072 MB > 14066 MB)',
+    );
+    expect(resourceRefusal(deck, wanted, four, false, view(undefined))).toMatch(/12288 MB held by 4 active runs/);
+    expect(resourceRefusal(deck, wanted, four, false, view(counting()))).toBeNull();
+    // Each run: max(peak × 1.3, 512 floor) = 512 each (peaks are small) → 2048 held.
+    expect(effectiveMemory(four[0]!, view(counting()))).toBe(512);
+    expect(effectiveMemory(four[0]!, view(counting({ peakMb: () => 1000 })))).toBe(1300);
+    expect(memoryFitNote(deck, resolveRunResources(deck, wanted), four, view(counting()))).toBe(
+      'memory on steamdeck, used mode: held 2 GB by 4 active runs (peak 864 MB + 30 %, reserved 12 GB) + 3 GB ≤ 13.7 GB',
+    );
+    expect(memoryFitNote(deck, resolveRunResources(deck, wanted), four, view(counting({ mode: 'reserved' })))).toBe(
+      null,
+    );
+  });
+
+  it('unmeasured runs count their full request; the live free RAM still has to cover the new run', () => {
+    const one = [...four, dev('E')];
+    const live = view(counting());
+    expect(effectiveMemory(one[4]!, live)).toBe(3072);
+    expect(memoryAccount(one, live)).toEqual({
+      mode: 'used',
+      fallback: null,
+      reserved_mb: 15360,
+      counted_mb: 2048 + 3072,
+      used_mb: 864,
+      measured: 4,
+      headroom_pct: 30,
+    });
+    expect(resourceRefusal(deck, wanted, four, false, view(counting(), 3500))).toBe(
+      'not enough free memory now (free 3500 MB − 3072 MB < capacity.min_free_ram_mb 1024 MB)',
+    );
+    // Big peaks refuse in used mode too, and the refusal says how it counted.
+    const big = view(counting({ peakMb: () => 2600 }));
+    expect(resourceRefusal(deck, wanted, four, false, big)).toBe(
+      'not enough allocatable resources (memory, used mode: held 13.2 GB by 4 active runs (peak 10400 MB + 30 %, reserved 12 GB) + 3 GB > 13.7 GB)',
+    );
+  });
+
+  it('after an OOM kill the node counts reserved and says why; swap pressure refuses in used mode', () => {
+    const why = 'OOM kill of run R on steamdeck at 09:40 UTC (placement.memory_oom_fallback_min 30: until 10:10 UTC)';
+    const fallback = view(counting({ fallback: why }));
+    expect(resourceRefusal(deck, wanted, four, false, fallback)).toBe(
+      `not enough allocatable resources (memory: 12288 MB held by 4 active runs (reserved 12288 / used 432 MB; reserved mode: ${why}) + 3072 MB > 14066 MB)`,
+    );
+    expect(memoryAccount(four, fallback)).toMatchObject({ mode: 'reserved', fallback: why, counted_mb: 12288 });
+    expect(memoryFitNote(deck, resolveRunResources(deck, wanted), [], fallback)).toBe(
+      `memory on steamdeck counted as reserved: ${why}`,
+    );
+    const pressure = 'swap 80 % used > placement.memory_swap_max_pct 50 %';
+    expect(resourceRefusal(deck, wanted, four, false, view(counting({ pressure })))).toBe(
+      `memory pressure (used mode): ${pressure}`,
+    );
+    // Reserved mode keeps today's rules: swap does not refuse.
+    expect(resourceRefusal(deck, wanted, [], false, view(counting({ mode: 'reserved', pressure })))).toBeNull();
   });
 });
 

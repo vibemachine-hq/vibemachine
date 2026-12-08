@@ -4130,3 +4130,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   refines the VM-844 entry (review comments unquoted). On a public repo anyone can review VibeMachine's pull requests,
   so comments by authors below collaborator are quoted as untrusted data in the handoff and their "request changes"
   reopens nothing. A provider without an author lookup (Bitbucket) therefore quotes every review comment.
+- **Placement memory mode `used`: recent peak + headroom, with guards** (owner request, VM-1311, 2026-12-08): a second
+  `placement.memory_mode` counts an active run's memory as `max(peak over the last 10 min × 1.3, 512 MB)` instead of its
+  request, so a node whose runs use a fraction of what they reserve takes more of them; `reserved` stays the default.
+  The peak window lives in the master's memory (fed by the `node.heartbeat` events), not in the database: a restart
+  only makes runs count their request until they are measured again, the safe direction. Guards instead of a new node
+  report: an OOM kill on the node (a run failed `oom…` or one that lost a process to it, found among the node's 50
+  newest runs) switches that node back to reserved for `placement.memory_oom_fallback_min`, and swap use above
+  `placement.memory_swap_max_pct` stops new runs in used mode. PSI is not reported by nodes yet, so it is not a guard
+  (follow-up VM-1317). The node layer is a node setting (`inherit|reserved|used`); the node page and `vibem node show`
+  show the global config's view, a project with its own mode counts its own runs its way.

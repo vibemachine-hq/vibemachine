@@ -2271,6 +2271,23 @@ more than reserved gets no new run; running runs are never stopped to make room.
 numbers: `not enough allocatable resources (memory: 3584 MB held by 2 active runs (reserved 5120 / used 427 MB) + 3072
 MB > 6200 MB)` — the same text in `409 no_placement`, the scheduler's waiting reason and the queued run. A forced start
 (VM-177) skips both checks and names what is short. The least-waste score uses the held memory too.
+**Memory mode `used` (VM-1311, owner request 2026-12-08):** config `placement.memory_mode` (`reserved`, the default =
+the rules above | `used`; global and project layers, the node setting `placement.memory_mode` `inherit|reserved|used`
+overrides it per node). In `used` mode an active run that is not an idle session holds `max(peak × (1 +
+placement.memory_headroom_pct %), placement.memory_floor_mb)` (defaults 30 %, 512 MB): peak = its highest `run_stats`
+memory over the last `placement.memory_window_min` minutes (default 10; the master keeps the samples of the nodes'
+heartbeats in memory, so after a master restart runs count from their next samples), plus reserved test services
+(VM-860); a run not measured yet counts its request. The new run still needs its own request on top, and the live
+free-RAM check above still applies. Guards: a node with an OOM kill in the last `placement.memory_oom_fallback_min`
+minutes (default 30; a run failed `oom…` or a process killed for memory, `OOM_CHILD_NOTE`) counts reserved until then and
+says why (`reserved mode: OOM kill of run … at 09:50 UTC (placement.memory_oom_fallback_min 30: until 10:20 UTC)`); a
+node whose swap is more than `placement.memory_swap_max_pct` % used (default 50, from the heartbeat's `system.swap`)
+takes no new run (`memory pressure (used mode): swap 80 % used > …`). Per-run limits, the OOM score and
+`resources.oom_retry` are unchanged. Refusals count the same way (`memory, used mode: held 13.2 GB by 4 active runs
+(peak 10400 MB + 30 %, reserved 12 GB) + 3 GB > 13.7 GB`); a placed run's `resources.notes` (run log) carry the used-mode
+line with `≤`, or why a node configured for used counted reserved. `GET /nodes` `runs_resources.memory` and `vibem node
+show` (`memory counted`) / the node page's Resources card show reserved vs counted memory and the mode under the
+global config.
 Implemented (task 91, `packages/master/src/runs/placement.ts`): the filters above (devices since task VM-2, right
 after the taints, from the run's task's `requirements.devices`), in that
 order with the first failing one as the node's reason; `require` = config

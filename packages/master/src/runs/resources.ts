@@ -75,6 +75,31 @@ export interface LiveMemory {
   freeMb: number | null;
   /** `capacity.min_free_ram_mb`: live free RAM must stay at least this after the new run's request. */
   minFreeMb: number;
+  /** How active runs' memory counts (VM-1311); absent = `reserved`. */
+  counting?: MemoryCounting | undefined;
+}
+
+/**
+ * Placement memory mode of a node (VM-1311): `reserved` counts an active run's request (VM-973 rules); `used` counts
+ * its peak live use over the window × (1 + headroom), at least the floor — a run not measured yet counts its request.
+ */
+export interface MemoryCounting {
+  /** The mode configured for the node (node setting, else the project's config). */
+  mode: 'reserved' | 'used';
+  headroomPct: number;
+  floorMb: number;
+  windowMin: number;
+  /** The run's highest live memory over the window (MB), or null when it was not measured there. */
+  peakMb(runId: string): number | null;
+  /** Why `used` counts as `reserved` now (a recent OOM kill on the node), or null. */
+  fallback: string | null;
+  /** In `used` mode: why the node is under memory pressure and takes no new run (swap use), or null. */
+  pressure: string | null;
+}
+
+/** Whether active runs' memory counts by use (VM-1311): `used` mode and no OOM fallback. */
+export function countsUsed(live: LiveMemory | undefined): boolean {
+  return live?.counting?.mode === 'used' && !live.counting.fallback;
 }
 
 /** A heartbeat older than this says nothing about live memory any more (stats every 30 s, heartbeats more often). */
@@ -93,11 +118,55 @@ export function effectiveMemory(run: ActiveRun, live: LiveMemory | undefined): n
   if (!live || !run.id || !run.mode) return request;
   // Reserved test services (VM-860) may still be up while the session waits: they keep their share.
   const services = Math.min(run.resources?.services?.memory_mb ?? 0, request);
-  const base = live.idle({ id: run.id, mode: run.mode })
-    ? Math.min(request - services, IDLE_SESSION_BASELINE_MB) + services
-    : request;
+  const idle = live.idle({ id: run.id, mode: run.mode });
+  if (!idle && countsUsed(live)) {
+    // Used mode (VM-1311): the recent peak plus headroom, at least the floor; unmeasured = the full request. Sibling
+    // test services are not in the run's measurement: they keep their reserved share.
+    const peak = live.counting!.peakMb(run.id) ?? live.usedMb(run.id);
+    if (peak === null) return request;
+    return Math.max(Math.ceil(peak * (1 + live.counting!.headroomPct / 100)), live.counting!.floorMb) + services;
+  }
+  const base = idle ? Math.min(request - services, IDLE_SESSION_BASELINE_MB) + services : request;
   const used = live.usedMb(run.id);
   return used === null ? base : Math.max(used, base);
+}
+
+/**
+ * What a node's active runs hold in memory for placement, by mode (VM-1311): `reserved` = summed requests, `counted` =
+ * what placement counts ({@link heldBy}), `peak` = summed recent peaks of the measured runs (used mode) or live use.
+ */
+export interface MemoryAccount {
+  mode: 'reserved' | 'used';
+  /** The configured mode was `used` but counts `reserved` now (a recent OOM kill), and why. */
+  fallback: string | null;
+  reserved_mb: number;
+  counted_mb: number;
+  /** Summed recent peak (used mode) or live use (reserved mode) of the runs that were measured; null = none. */
+  used_mb: number | null;
+  measured: number;
+  headroom_pct: number | null;
+}
+
+export function memoryAccount(active: readonly ActiveRun[], live: LiveMemory | undefined): MemoryAccount {
+  const used = countsUsed(live);
+  let usedMb = 0;
+  let measured = 0;
+  for (const r of active) {
+    if (!r.id || !live) continue;
+    const mb = used ? (live.counting!.peakMb(r.id) ?? live.usedMb(r.id)) : live.usedMb(r.id);
+    if (mb === null) continue;
+    usedMb += mb;
+    measured++;
+  }
+  return {
+    mode: used ? 'used' : 'reserved',
+    fallback: live?.counting?.mode === 'used' ? live.counting.fallback : null,
+    reserved_mb: requestedBy(active).memory_mb,
+    counted_mb: heldBy(active, live).memory_mb,
+    used_mb: measured ? usedMb : null,
+    measured,
+    headroom_pct: used ? live!.counting!.headroomPct : null,
+  };
 }
 
 /** Summed requests of runs (runs from before task 212 have none and count as 0). */
@@ -210,6 +279,8 @@ export function resourceShortfall(
   const short = KEYS.filter((k) => alloc[k] !== null && held[k] + resources.requests[k] > alloc[k]);
   const runs = `${active.length} active run${active.length === 1 ? '' : 's'}`;
   const part = (k: Key) => {
+    if (k === 'memory_mb' && countsUsed(live))
+      return `memory, ${usedModeLine(active, resources, alloc[k]!, live!, '>')}`;
     if (k === 'memory_mb' && live) {
       // `reserved 5120 / used 427`: what the runs requested and what they use now, beside what placement counted.
       const reserved = requestedBy(active).memory_mb;
@@ -221,11 +292,14 @@ export function resourceShortfall(
       const detail = used.measured
         ? `reserved ${Math.round(reserved)} / used ${Math.round(used.mb)} MB`
         : `reserved ${Math.round(reserved)} MB`;
-      return `memory: ${fmt(k, held[k])} held by ${runs} (${detail}) + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
+      const fallback = live.counting?.fallback ? `; reserved mode: ${live.counting.fallback}` : '';
+      return `memory: ${fmt(k, held[k])} held by ${runs} (${detail}${fallback}) + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
     }
     return `${LABEL[k]}: ${fmt(k, held[k])} requested by ${runs} + ${fmt(k, resources.requests[k])} > ${fmt(k, alloc[k]!)}`;
   };
   if (short.length > 0) return `not enough allocatable resources (${short.map(part).join(', ')})`;
+  // Used mode never places onto a node under memory pressure (VM-1311).
+  if (countsUsed(live) && live!.counting!.pressure) return `memory pressure (used mode): ${live!.counting!.pressure}`;
   // Live headroom (VM-973): what the node has free now, beyond the reservations (other processes, runs above request).
   if (live?.freeMb != null && live.freeMb - resources.requests.memory_mb < live.minFreeMb) {
     return (
@@ -234,6 +308,48 @@ export function resourceShortfall(
     );
   }
   return null;
+}
+
+const GB = (mb: number) => `${Math.round((mb / 1024) * 10) / 10} GB`;
+
+/**
+ * The used-mode memory line of a placement (VM-1311), e.g. `used mode: held 1.1 GB by 4 active runs (peak 864 MB +
+ * 30 %, reserved 12 GB) + 3 GB ≤ 13.7 GB`.
+ */
+function usedModeLine(
+  active: readonly ActiveRun[],
+  resources: Pick<RunResources, 'requests'>,
+  allocMb: number,
+  live: LiveMemory,
+  op: '>' | '≤',
+): string {
+  const acc = memoryAccount(active, live);
+  const runs = `${active.length} active run${active.length === 1 ? '' : 's'}`;
+  const unmeasured = active.length - acc.measured;
+  const detail = [
+    acc.used_mb !== null ? `peak ${Math.round(acc.used_mb)} MB + ${acc.headroom_pct} %` : null,
+    unmeasured ? `${unmeasured} unmeasured at their request` : null,
+    `reserved ${GB(acc.reserved_mb)}`,
+  ]
+    .filter(Boolean)
+    .join(', ');
+  return `used mode: held ${GB(acc.counted_mb)} by ${runs} (${detail}) + ${GB(resources.requests.memory_mb)} ${op} ${GB(allocMb)}`;
+}
+
+/**
+ * How the run's memory fit was counted on the chosen node (VM-1311), for its run log: the used-mode line, or why a node
+ * configured for used counts reserved now; null in reserved mode or when the node reports no allocatable memory.
+ */
+export function memoryFitNote(
+  node: Pick<Node, 'name' | 'effective_resources'>,
+  resources: Pick<RunResources, 'requests'>,
+  active: readonly ActiveRun[],
+  live: LiveMemory | undefined,
+): string | null {
+  const alloc = node.effective_resources.allocatable.memory_mb;
+  if (alloc === null || !live?.counting || live.counting.mode !== 'used') return null;
+  if (live.counting.fallback) return `memory on ${node.name} counted as reserved: ${live.counting.fallback}`;
+  return `memory on ${node.name}, ${usedModeLine(active, resources, alloc, live, '≤')}`;
 }
 
 /**

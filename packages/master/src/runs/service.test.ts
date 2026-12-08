@@ -1,6 +1,6 @@
 // Manual runs (task 267): start → queued run with config profile, placement, account; stop; dispatcher.
 import { randomBytes } from 'node:crypto';
-import type { Node, Project, Run } from '@vibem/shared';
+import { DEFAULT_CONFIG, type Node, type Project, type Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
@@ -1186,6 +1186,154 @@ describe('placement with live memory (VM-973, VM-947)', () => {
       /master: not enough free memory now \(free 3500 MB − 3072 MB < capacity\.min_free_ram_mb 1024 MB\)/,
     );
     expect(mdb.repos.runs.list({ status: 'running' })).toHaveLength(2);
+  });
+});
+
+describe('placement memory mode used (VM-1311)', () => {
+  const NOW = Date.parse('2026-12-08T10:00:00.000Z');
+  let clock = NOW;
+  const setup = (opts: { mode?: 'reserved' | 'used'; nodeMode?: string; swapFreeMb?: number } = {}) => {
+    clock = NOW;
+    const deck = node('steamdeck');
+    connected.add(deck.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const ids = ['A', 'B', 'C', 'D'].map((k) => {
+      const r = mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        node_id: deck.id,
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        resources: {
+          limits: { cpus: 2, memory_mb: 6000, pids: 1024, disk_gb: 10 },
+          requests: { cpus: 1, memory_mb: 3072, pids: 256, disk_gb: 1 },
+        },
+      } as never);
+      mdb.repos.runs.update(r.id, { status: 'running' });
+      return [k, r.id] as const;
+    });
+    const id = Object.fromEntries(ids) as Record<string, string>;
+    const heartbeat = (at: number, mb: Record<string, number>) => ({
+      at: new Date(at).toISOString(),
+      cpus: 8,
+      load: [0, 0, 0],
+      ram: { total_mb: 16000, free_mb: 12000 },
+      system: { swap: opts.swapFreeMb === undefined ? null : { total_mb: 1000, free_mb: opts.swapFreeMb } },
+      run_stats: Object.fromEntries(Object.entries(mb).map(([k, m]) => [id[k]!, { cpu_pct: 0, memory_mb: m }])),
+    });
+    mdb.repos.nodes.update(deck.id, {
+      capacity: { max_runs: 8, min_free_ram_mb: 1024, max_temp_c: 85 },
+      resources: { allocatable: { memory_mb: 14066, cpus: 8 } },
+      ...(opts.nodeMode ? { settings: { 'placement.memory_mode': opts.nodeMode } } : {}),
+      last_heartbeat: heartbeat(NOW - 20_000, { A: 300, B: 250, C: 200, D: 114 }),
+    } as never);
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        resources: { requests: { memory_mb: 3072 } },
+        ...(opts.mode ? { placement: { memory_mode: opts.mode } } : {}),
+      },
+    })!;
+    svc = new RunService({
+      db: mdb,
+      repos: mdb.repos,
+      accounts,
+      events,
+      now: () => clock,
+      connectedNodes: () => mdb.repos.nodes.list().filter((n) => connected.has(n.id)),
+    });
+    // Heartbeats reach the service through the bus: 5 minutes ago run A peaked at 2000 MB.
+    const beat = (at: number, mb: Record<string, number>) => {
+      clock = at;
+      events.publish({
+        type: 'node.heartbeat',
+        actor: `node:${deck.id}`,
+        node_id: deck.id,
+        data: { node_id: deck.id, heartbeat: heartbeat(at, mb) } as never,
+      });
+      clock = NOW;
+    };
+    return { deck, id, beat };
+  };
+
+  it('reserved (the default) refuses the 5th run as today', async () => {
+    setup();
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      /steamdeck: not enough allocatable resources \(memory: 12288 MB held by 4 active runs \(reserved 12288 \/ used 864 MB\) \+ 3072 MB > 14066 MB\)/,
+    );
+  });
+
+  it('used mode places the 5th run and the run log says how it counted', async () => {
+    const { deck } = setup({ mode: 'used' });
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.node_id).toBe(deck.id);
+    expect(run.resources?.notes).toContain(
+      'memory on steamdeck, used mode: held 2 GB by 4 active runs (peak 864 MB + 30 %, reserved 12 GB) + 3 GB ≤ 13.7 GB',
+    );
+  });
+
+  it('counts the peak over the window, not the last sample; older peaks fall out of it', async () => {
+    const { beat, id, deck } = setup({ mode: 'used' });
+    beat(NOW - 5 * 60_000, { A: 2000 });
+    const counted = svc.nodeMemoryAccount(mdb.repos.nodes.get(deck.id)!, []);
+    expect(counted.mode).toBe('reserved'); // the global config stays reserved
+    const live = svc.liveMemory(mdb.repos.nodes.get(deck.id)!, {
+      placement: { ...DEFAULT_CONFIG.placement, memory_mode: 'used' },
+    });
+    expect(live.counting?.peakMb(id.A!)).toBe(2000);
+    const run = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(run.resources?.notes?.at(-1)).toMatch(/held 4 GB by 4 active runs \(peak 2564 MB \+ 30 %/);
+    // 11 minutes later the 2000 MB sample is out of the 10-minute window.
+    beat(NOW - 11 * 60_000, { A: 2000 });
+    expect(svc.memoryWindow.peakMb(id.B!, 10 * 60_000)).toBeNull();
+  });
+
+  it('a node setting reserved overrides a used project', async () => {
+    setup({ mode: 'used', nodeMode: 'reserved' });
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(/12288 MB held by 4 active runs/);
+  });
+
+  it('a node in used mode counts by use under a reserved project', async () => {
+    const { deck } = setup({ nodeMode: 'used' });
+    expect((await svc.start(project, { mode: 'dev' }, 'owner')).node_id).toBe(deck.id);
+  });
+
+  it('after an OOM kill on the node it counts reserved for the window and says so', async () => {
+    const { deck } = setup({ mode: 'used' });
+    const killed = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      node_id: deck.id,
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    mdb.repos.runs.update(killed.id, {
+      status: 'failed',
+      reason: 'oom: the run exceeded its memory limit',
+      ended_at: new Date(NOW - 10 * 60_000).toISOString(),
+    });
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      `reserved mode: OOM kill of run ${killed.id} on steamdeck at 09:50 UTC (placement.memory_oom_fallback_min 30: until 10:20 UTC)`,
+    );
+    expect(svc.nodeMemoryAccount(mdb.repos.nodes.get(deck.id)!, []).fallback).toBeNull(); // global: reserved anyway
+    // 31 minutes after the kill the window has passed.
+    clock = NOW + 21 * 60_000;
+    mdb.repos.nodes.update(deck.id, {
+      last_heartbeat: { ...mdb.repos.nodes.get(deck.id)!.last_heartbeat!, at: new Date(clock).toISOString() },
+    } as never);
+    const placed = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(placed.node_id).toBe(deck.id);
+  });
+
+  it('swap pressure keeps new runs off the node in used mode', async () => {
+    setup({ mode: 'used', swapFreeMb: 200 });
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      'steamdeck: memory pressure (used mode): swap 80 % used > placement.memory_swap_max_pct 50 %',
+    );
   });
 });
 

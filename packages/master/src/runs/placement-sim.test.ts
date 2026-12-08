@@ -5,7 +5,14 @@ import { effectiveNodeResources, type Device, type GpuRequest, type Node, type R
 import { describe, expect, it } from 'vitest';
 import { pickGpus, spareGpus } from '../nodes/devices.js';
 import { explainPlacement, placeRun } from './placement.js';
-import { requestShare, resolveRunResources, resourceRefusal, type WantedResources } from './resources.js';
+import {
+  requestShare,
+  resolveRunResources,
+  resourceRefusal,
+  type LiveMemory,
+  type MemoryCounting,
+  type WantedResources,
+} from './resources.js';
 
 const GIB = 1024;
 
@@ -91,6 +98,7 @@ function place(
   want: WantedResources,
   gpuReq: GpuRequest | null = null,
   prefer: Record<string, string> = {},
+  live?: (n: Node) => LiveMemory,
 ) {
   const running = new Set(Object.values(c.active).flatMap((l) => l.map((r) => r.id)));
   const result = placeRun({
@@ -101,8 +109,8 @@ function place(
     prefer,
     active: (id) => c.active[id] ?? [],
     countsTowardLimit: () => true,
-    resourceRefusal: (n, list) => resourceRefusal(n, want, list),
-    fitShare: (n, list) => requestShare(n, resolveRunResources(n, want), list),
+    resourceRefusal: (n, list) => resourceRefusal(n, want, list, false, live?.(n)),
+    fitShare: (n, list) => requestShare(n, resolveRunResources(n, want), list, live?.(n)),
     ...(gpuReq
       ? {
           deviceRefusal: (n: Node) => {
@@ -207,5 +215,42 @@ describe('resource-fit placement simulation (VM-18)', () => {
     c.nodes[1] = { ...c.nodes[1]!, labels: { speed: 'fast' } };
     const r = place(c, wanted(1, 2 * GIB), null, { speed: 'fast' });
     expect(r.chosen).toBe('x86');
+  });
+});
+
+describe('placement memory mode used (VM-1311)', () => {
+  // A 16 GB node, 13 GB allocatable, holding 4 dev runs that reserve 3 GB each and peak at ~250 MB.
+  const deck = () => {
+    const n = node('deck', 'amd64', 8, 16 * GIB, { allocatable: { memory_mb: 13 * GIB } });
+    return { ...n, capacity: { ...n.capacity, max_runs: 8 } };
+  };
+  const runs = ['A', 'B', 'C', 'D'].map((k) => activeRun(`01RUNDECK00000000000000000${k}`, 1, 3 * GIB));
+  const live =
+    (mode: MemoryCounting['mode'], fallback: string | null = null) =>
+    (n: Node): LiveMemory => ({
+      usedMb: () => 250,
+      idle: () => false,
+      freeMb: n.last_heartbeat?.ram?.free_mb ?? null,
+      minFreeMb: n.capacity.min_free_ram_mb,
+      counting: {
+        mode,
+        headroomPct: 30,
+        floorMb: 512,
+        windowMin: 10,
+        peakMb: () => 250,
+        fallback,
+        pressure: null,
+      },
+    });
+
+  it('a 5th 3 GB run fits by use, not by reservation; an OOM fallback refuses it again', () => {
+    const c: Cluster = { nodes: [deck()], active: { 'id-deck': runs }, devices: {} };
+    const reserved = place(c, wanted(1, 3 * GIB), null, {}, live('reserved'));
+    expect(reserved.chosen).toBeNull();
+    expect(reserved.explain[0]).toContain('memory: 12288 MB held by 4 active runs (reserved 12288 / used 1000 MB)');
+    expect(place(c, wanted(1, 3 * GIB), null, {}, live('used')).chosen).toBe('deck');
+    const after = place(c, wanted(1, 3 * GIB), null, {}, live('used', 'OOM kill of run X on deck at 09:50 UTC'));
+    expect(after.chosen).toBeNull();
+    expect(after.explain[0]).toContain('reserved mode: OOM kill of run X on deck at 09:50 UTC');
   });
 });
