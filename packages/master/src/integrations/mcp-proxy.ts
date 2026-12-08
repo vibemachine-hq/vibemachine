@@ -63,6 +63,8 @@ export interface McpToggle {
   modes: RunMode[];
   tool_allowlist: string[];
   write_tools: boolean;
+  /** The owner trusts its answers (VM-1306); off = tool calls are untrusted input (a run's merge is held, VM-856). */
+  trusted_answers: boolean;
 }
 
 export function toggleOf(row: Pick<IntegrationRow, 'mcp'>): McpToggle {
@@ -73,6 +75,7 @@ export function toggleOf(row: Pick<IntegrationRow, 'mcp'>): McpToggle {
     modes: (m.modes as RunMode[] | undefined) ?? [...DEFAULT_MCP_MODES],
     tool_allowlist: (m.tool_allowlist as string[] | undefined) ?? [],
     write_tools: m.write_tools === true,
+    trusted_answers: m.trusted_answers === true,
   };
 }
 
@@ -267,7 +270,15 @@ export class IntegrationMcpProxy {
   ): Promise<Answer> {
     if (msg.method !== 'tools/call') return this.forward(row, msg, headers, writes);
     const tool = typeof msg.params?.name === 'string' ? msg.params.name : '';
-    const entry = { integration: row.name, integration_id: row.id, op: `mcp:${tool}`, target: null };
+    // A third-party server's answer is text from outside unless the owner trusts it (VM-1306): recorded per call,
+    // so a run that read it has its merge held (VM-856).
+    const entry = {
+      integration: row.name,
+      integration_id: row.id,
+      op: `mcp:${tool}`,
+      target: null,
+      untrusted: !toggleOf(row).trusted_answers,
+    };
     const started = Date.now();
     if (!this.toolAllowed(row, tool, writes)) {
       this.deps.ops.audit(caller, actor, entry, projectId, 'refused', 0);

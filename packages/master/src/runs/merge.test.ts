@@ -792,6 +792,44 @@ describe('held merges of runs that worked on untrusted input (VM-856)', () => {
     expect(cards[0]!.context).toContain('- integration hub issue.show on acme/shop');
   });
 
+  it('a run that called an untrusted MCP tool is held, even when the tool answered with an error (VM-1306)', async () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Look up the docs' } as never);
+    const run = endedRun('succeeded', ['lib'], 'dev', [task.id]);
+    events.publish({
+      type: 'integration.called',
+      actor: `run:${run.id}`,
+      project_id: projectId,
+      run_id: run.id,
+      summary: 'integration docs mcp:search: tool_error',
+      data: { integration: 'docs', op: 'mcp:search', target: null, status: 'tool_error', untrusted: true },
+    });
+    const [m] = await held.afterRun(run);
+    expect(m!.result.status).toBe('held');
+    expect(cards[0]!.context).toContain('- integration docs mcp:search');
+  });
+
+  it('refused calls and trusted MCP answers do not hold the merge', async () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Look up the docs' } as never);
+    const run = endedRun('succeeded', ['lib'], 'dev', [task.id]);
+    for (const [status, untrusted] of [
+      ['refused', true],
+      ['429 rate_limited', true],
+      ['ok', false],
+    ] as const) {
+      events.publish({
+        type: 'integration.called',
+        actor: `run:${run.id}`,
+        project_id: projectId,
+        run_id: run.id,
+        summary: `integration docs mcp:search: ${status}`,
+        data: { integration: 'docs', op: 'mcp:search', target: null, status, untrusted },
+      });
+    }
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: 'f1' });
+    expect((await held.afterRun(run)).map((r) => r.result.status)).toEqual(['fast_forward']);
+    expect(cards).toEqual([]);
+  });
+
   it('the card is owner-only: a controller cannot answer it, even with approvals allowed to controllers', () => {
     const inbox = new InboxService({ db: mdb, tasks: new TaskService({ db: mdb, events }), events });
     const t = untrustedTask();

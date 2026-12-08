@@ -619,6 +619,14 @@ export const integrationCommands: Command[] = [
       tools: { type: 'string', value: '<tool,…>', description: 'only these tools (empty: all)' },
       'write-tools': { type: 'boolean', description: 'also tools not annotated read-only (needs ops_write too)' },
       'read-only': { type: 'boolean', description: 'only tools annotated read-only (the default)' },
+      'trust-answers': {
+        type: 'boolean',
+        description: "owner: runs that called its tools merge without the owner's review (VM-1306)",
+      },
+      'untrusted-answers': {
+        type: 'boolean',
+        description: "its answers are untrusted input: a run that called it waits for the owner's review (the default)",
+      },
     },
     async run(ctx) {
       const ref = ctx.arg('integration') as string;
@@ -681,6 +689,11 @@ export const integrationCommands: Command[] = [
           ...(modes ? { modes } : {}),
           ...(tools ? { tool_allowlist: tools } : {}),
           ...(ctx.flag('write-tools') ? { write_tools: true } : ctx.flag('read-only') ? { write_tools: false } : {}),
+          ...(ctx.flag('trust-answers')
+            ? { trusted_answers: true }
+            : ctx.flag('untrusted-answers')
+              ? { trusted_answers: false }
+              : {}),
           ...(ctx.flag('confirm-token-in-runs') ? { confirm_token_in_runs: true } : {}),
         },
       };
@@ -688,6 +701,7 @@ export const integrationCommands: Command[] = [
       const m = i.mcp as {
         enabled: boolean;
         modes?: string[];
+        trusted_answers?: boolean;
         server?: { transport: string; url?: string; command?: string; args?: string[]; node?: string | null } | null;
       };
       const where = !m.server
@@ -699,7 +713,10 @@ export const integrationCommands: Command[] = [
             : m.server.url;
       ctx.print(i.mcp, () => [
         m.enabled
-          ? `MCP for agents on: ${where} for ${(m.modes ?? []).join(', ')} runs of its allowed projects`
+          ? `MCP for agents on: ${where} for ${(m.modes ?? []).join(', ')} runs of its allowed projects` +
+            (m.trusted_answers
+              ? ' (answers trusted)'
+              : " (answers untrusted: runs that call it wait for the owner's review)")
           : `MCP for agents off for ${i.name}`,
       ]);
     },

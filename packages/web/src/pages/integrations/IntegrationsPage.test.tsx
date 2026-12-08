@@ -448,8 +448,10 @@ describe('MCP for agents on the card (VM-1057)', () => {
       modes: ['dev', 'test', 'chat', 'controller'],
       toolAllowlist: [],
       writeTools: false,
+      trustedAnswers: false,
       catalog: null,
     });
+    expect(mcpView({ mcp: { enabled: true, trusted_answers: true } }).trustedAnswers).toBe(true);
     expect(mcpView({ mcp: { enabled: true, catalog: 'gitea' } }).catalog).toBe('gitea');
     expect(mcpView(mcpRow).modes).toEqual(['dev', 'research']);
     expect(integrationMcpName('Linear Team')).toBe('integration-linear-team');

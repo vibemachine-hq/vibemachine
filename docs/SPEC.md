@@ -6397,7 +6397,8 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   token gets a short-lived per-run token minted from the integration (GitHub App installation token, GitLab project
   access token with expiry, Gitea scoped token), revoked at run end, only after the owner confirms the warning on the
   card ("a token enters runs"); providers that cannot mint one cannot use this form. The built-in `gitea` MCP entry
-  becomes this toggle on the Gitea integration.
+  becomes this toggle on the Gitea integration. A server's answers are untrusted input unless the owner switches on
+  `trusted_answers` (VM-1306): a run that called its tools has its merge held for the owner's review (§6.5, VM-856).
 
 #### 17.44.7 UI: Integrations menu and Settings
 - **Integrations** (top-level menu) with tabs **Git, Registry, Notifications, AI, Trackers, Deploy, Secrets, MCP**.

@@ -94,7 +94,9 @@ export function untrustedSources(
   }
   const calls = new Set<string>();
   for (const e of events) {
-    if (e.type !== 'integration.called' || e.data?.untrusted !== true || e.data.status !== 'ok') continue;
+    // An answer that reached the run: a result, or a tool's error text (VM-1306); refused or rate-limited calls did not.
+    if (e.type !== 'integration.called' || e.data?.untrusted !== true) continue;
+    if (!['ok', 'tool_error', 'error'].includes(String(e.data.status))) continue;
     const target = typeof e.data.target === 'string' && e.data.target ? ` on ${e.data.target}` : '';
     calls.add(`integration ${String(e.data.integration)} ${String(e.data.op)}${target}`);
   }

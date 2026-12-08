@@ -197,6 +197,7 @@ export function mcpToggle(
     modes: [...new Set(input.modes ?? (current.modes as RunMode[] | undefined) ?? DEFAULT_MCP_MODES)],
     tool_allowlist: [...(input.tool_allowlist ?? (current.tool_allowlist as string[] | undefined) ?? [])],
     write_tools: input.write_tools ?? (current.write_tools as boolean | undefined) ?? false,
+    trusted_answers: input.trusted_answers ?? (current.trusted_answers as boolean | undefined) ?? false,
   };
 }
 

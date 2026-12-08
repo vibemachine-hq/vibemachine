@@ -147,6 +147,22 @@ describe('MCP for agents proxy (VM-821)', () => {
     expect(JSON.stringify(mdb.repos.events.list({ type: 'integration.called', limit: 50 }))).not.toContain('cart');
   });
 
+  it('tool calls are untrusted input unless the owner trusts the answers (VM-1306): recorded per call', async () => {
+    const run = runGrant();
+    await rpc(run, 'tools/call', { name: 'search_issues', arguments: {} });
+    const flags = () =>
+      mdb.repos.events
+        .list({ type: 'integration.called', limit: 50 })
+        .reverse()
+        .map((e) => [e.run_id, e.data.untrusted]);
+    expect(flags()).toEqual([[run.kind === 'run' ? run.run : null, true]]);
+    const row = service.get('hub');
+    service.patch('hub', { mcp: { enabled: true, trusted_answers: true } }, [row.version], 'owner');
+    expect(service.get('hub').mcp).toMatchObject({ trusted_answers: true, enabled: true });
+    await rpc(run, 'tools/call', { name: 'search_issues', arguments: {} });
+    expect(flags().at(-1)?.[1]).toBe(false);
+  });
+
   it('write tools need the toggle’s write_tools and the caller’s ops_write; the allowlist narrows', async () => {
     service.patch('hub', { mcp: { enabled: true, write_tools: true } }, undefined, 'owner');
     // Dev runs have ops_write denied by default: still read-only.

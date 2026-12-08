@@ -573,6 +573,8 @@ export interface McpToggleView {
   modes: RunMode[];
   toolAllowlist: string[];
   writeTools: boolean;
+  /** The owner trusts the server's answers (VM-1306): runs that called it are merged without the owner's review. */
+  trustedAnswers: boolean;
   /** A migrated row whose toggle maps a catalog entry (the built-in gitea server): switch only, no server. */
   catalog: string | null;
 }
@@ -613,6 +615,7 @@ export function mcpView(i: Pick<Integration, 'mcp'>): McpToggleView {
     modes: Array.isArray(m.modes) ? (m.modes as RunMode[]) : [...DEFAULT_MCP_MODES],
     toolAllowlist: Array.isArray(m.tool_allowlist) ? (m.tool_allowlist as string[]) : [],
     writeTools: m.write_tools === true,
+    trustedAnswers: m.trusted_answers === true,
     catalog: typeof m.catalog === 'string' ? m.catalog : null,
   };
 }

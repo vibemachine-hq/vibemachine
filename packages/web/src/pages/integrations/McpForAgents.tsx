@@ -162,7 +162,7 @@ function McpSummary({
         <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
           {`${view.toolAllowlist.length ? view.toolAllowlist.join(', ') : 'all'} · ${
             view.writeTools ? 'write tools on' : 'read-only tools'
-          }`}
+          }${view.trustedAnswers ? ' · answers trusted' : ''}`}
         </dd>
       </dl>
       {on ? (
@@ -216,6 +216,7 @@ function McpDialog({
   const [modes, setModes] = useState<RunMode[]>(view.modes);
   const [tools, setTools] = useState(view.toolAllowlist.join('\n'));
   const [writeTools, setWriteTools] = useState(view.writeTools);
+  const [trustedAnswers, setTrustedAnswers] = useState(view.trustedAnswers);
   const credential = i.auth.method !== 'none';
   const inRun = transport === 'container';
   // The API refuses the container form without a minter or its setup (`run_tokens_unsupported`): say so up front.
@@ -277,6 +278,8 @@ function McpDialog({
         modes,
         tool_allowlist: toolList,
         write_tools: writeTools,
+        // Sent only when changed: the owner's alone (VM-1306).
+        ...(trustedAnswers !== view.trustedAnswers ? { trusted_answers: trustedAnswers } : {}),
         ...(inRun && confirmed && !view.tokenConfirmed ? { confirm_token_in_runs: true } : {}),
       };
       return api.ops.patchIntegration({ params: { ref: i.id }, body: { mcp } }, { ifVersion: i.version });
@@ -558,6 +561,22 @@ function McpDialog({
             Write tools
             <span className="block text-[12px] text-tx3">
               Off: only tools the server marks read-only. On: also the others, for runs whose permissions allow writes.
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 text-[13px] text-tx max-md:min-h-11">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={trustedAnswers}
+            onChange={(e) => setTrustedAnswers(e.target.checked)}
+            data-testid="mcp-trusted-answers"
+          />
+          <span className="min-w-0">
+            Trust its answers
+            <span className="block text-[12px] text-tx3">
+              Off: answers are untrusted input, so a run that called its tools waits for your review before its branch
+              is merged. On: such runs merge as usual.
             </span>
           </span>
         </label>

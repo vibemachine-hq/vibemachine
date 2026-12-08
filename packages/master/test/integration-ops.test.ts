@@ -322,6 +322,20 @@ describe('integration ops and MCP for agents (VM-821)', () => {
       expect(noServer.statusCode).toBe(400);
     });
 
+    it('trusting the answers (VM-1306) is the owner’s alone, whatever permissions open the toggle', async () => {
+      await setup();
+      const ctl = tokens.create({ scope: 'controller:global' }).secret;
+      const refused = await toggle(true, { trusted_answers: true }, ctl);
+      expect(refused.statusCode).toBe(403);
+      expect(refused.body).toContain('mcp.trusted_answers');
+      const on = await toggle(true, { trusted_answers: true });
+      expect(on.statusCode, on.body).toBe(200);
+      expect((on.json() as any).mcp).toMatchObject({ trusted_answers: true });
+      // Kept when a later edit leaves it out; off by default.
+      expect(((await toggle(true)).json() as any).mcp.trusted_answers).toBe(true);
+      expect(((await toggle(true, { trusted_answers: false })).json() as any).mcp.trusted_answers).toBe(false);
+    });
+
     it('the proxy refuses runs of other projects and modes the toggle leaves out', async () => {
       await setup();
       await toggle(true);

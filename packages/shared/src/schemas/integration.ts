@@ -393,6 +393,11 @@ export const IntegrationMcp = named(
       modes: z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).optional(),
       tool_allowlist: z.array(z.string().min(1).max(100)).max(200).optional(),
       write_tools: z.boolean().optional(),
+      /**
+       * The owner trusts the server's answers (VM-1306): a run that called its tools is merged like any other. Off (the
+       * default): its answers are untrusted input and hold the run's merge for the owner (VM-856).
+       */
+      trusted_answers: z.boolean().optional(),
       /** The owner confirmed that per-run tokens enter run containers (the `container` form, VM-1205). */
       token_in_runs: z.object({ confirmed_by: z.string(), confirmed_at: z.string() }).nullable().optional(),
     })
@@ -409,6 +414,8 @@ export const IntegrationMcpInput = named(
     modes: z.array(z.enum(RUN_MODES)).max(RUN_MODES.length).optional(),
     tool_allowlist: z.array(z.string().min(1).max(100)).max(200).optional(),
     write_tools: z.boolean().optional(),
+    /** Owner only (VM-1306): the server's answers do not hold a run's merge (default off). */
+    trusted_answers: z.boolean().optional(),
     /**
      * The owner confirms the warning "a token enters runs" (VM-1205): required to switch on the `container` form;
      * stored as `token_in_runs`, dropped when the form changes.
