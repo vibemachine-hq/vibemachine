@@ -1,14 +1,14 @@
-// VM-1223 repro (data): `vibem-master restore --force` over an existing data dir (the self-update rollback path) moves
-// the whole in-process node dir (`node/`) to pre-restore-<stamp>/ because `node` is a manifest entry, so the node's
-// tools, caches and workspaces are gone from the data dir after the restore. SPEC §15 Backups: "copies everything back
-// (the in-process node keeps its tools and workspaces)"; restoreBackup's own node branch means to keep them too.
+// VM-1292 (found by the VM-1223 backend bug hunt): `vibem-master restore --force` over an existing data dir (the
+// self-update rollback path) moved the whole in-process node dir (`node/`) to pre-restore-<stamp>/, because `node` is
+// a manifest entry, so the node's tools, caches and workspaces were gone after the restore. SPEC §15 Backups: "copies
+// everything back (the in-process node keeps its tools and workspaces)". Now only the backed-up node state moves aside.
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import Database from '../../../../packages/master/node_modules/better-sqlite3/lib/index.js';
+import Database from 'better-sqlite3';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { createBackup, restoreBackup } from '../../../../packages/master/src/backups/snapshot.js';
+import { createBackup, restoreBackup } from '../src/backups/snapshot.js';
 
 let tmp: string;
 let data: string;
@@ -61,4 +61,11 @@ it('a forced restore over the live data dir keeps the in-process node tools and 
   expect(existsSync(join(data, 'node/node.json'))).toBe(true);
   expect(existsSync(join(data, 'node/tools/claude/1.0/bin'))).toBe(true);
   expect(existsSync(join(data, 'node/workspaces/p/repo/uncommitted.txt'))).toBe(true);
+  // Only the backed-up node state was moved aside; the restored state replaces it.
+  const aside = r.moved_aside!;
+  expect(existsSync(join(aside, 'node/node.json'))).toBe(true);
+  expect(existsSync(join(aside, 'node/accounts/a1/creds.json'))).toBe(true);
+  expect(existsSync(join(aside, 'node/tools'))).toBe(false);
+  expect(existsSync(join(aside, 'node/workspaces'))).toBe(false);
+  expect(existsSync(join(data, 'node/accounts/a1/creds.json'))).toBe(true);
 });

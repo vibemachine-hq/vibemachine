@@ -363,7 +363,16 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
       if (existsSync(f)) await rename(f, join(movedAside, basename(f)));
     }
     for (const p of existing.filter((p) => p !== basename(dbPath))) {
-      if (existsSync(join(dataDir, p))) await rename(join(dataDir, p), join(movedAside, p));
+      const at = join(dataDir, p);
+      if (!existsSync(at)) continue;
+      if (p === 'node' && (await lstat(at)).isDirectory()) {
+        // The in-process node keeps its tools, caches and workspaces (VM-1292): only the backed-up state moves aside.
+        await mkdir(join(movedAside, p), { recursive: true, mode: 0o700 });
+        for (const child of await readdir(at, { withFileTypes: true })) {
+          if (child.isDirectory() && !NODE_STATE_DIRS.has(child.name)) continue;
+          await rename(join(at, child.name), join(movedAside, p, child.name));
+        }
+      } else await rename(at, join(movedAside, p));
     }
     log(`current state moved to ${movedAside}`);
   }
