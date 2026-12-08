@@ -2032,6 +2032,10 @@ test('diff window (VM-1000): config, prompt, lane and pipeline changes as a diff
     });
     await r.fulfill({ json: req });
   });
+  // The transcript is virtualised (VirtualList: rows within 900 px of the viewport are mounted). On an 844 px phone
+  // the four tall diff cards at the end did not always fit that window, so the first one was sometimes not mounted
+  // (VM-1231): a taller phone viewport keeps all four mounted; the width stays 390 px.
+  if (info.project.name === 'phone') await page.setViewportSize({ width: 390, height: 2400 });
   await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
   await settle(page);
   const cards = page.locator('[data-testid="chat-request"][data-kind="diff"]');
@@ -16252,14 +16256,21 @@ test('tables sort by a click on a column header, the direction toggles and the s
     (await runsTable.locator('tbody tr[data-run-id] td:nth-child(2)').allInnerTexts()).map(
       (t) => t.trim().split(/\s/)[0]!,
     );
+  // The URL and aria-sort change before the rows are re-rendered (VM-1231): wait for the sorted rows.
+  const ranks = async () => (await statuses()).map(rank);
+  await expect
+    .poll(async () => {
+      const r = await ranks();
+      return r.length > 2 && r.every((x, i) => i === 0 || r[i - 1]! <= x);
+    })
+    .toBe(true);
   const asc = await statuses();
-  expect(asc.length).toBeGreaterThan(2);
-  expect(asc.map(rank)).toEqual([...asc.map(rank)].sort((a, b) => a - b));
   expect(rank(asc[0]!)).toBeLessThanOrEqual(rank(asc.at(-1)!));
   await check(page, w, info, 'vm1015-runs-by-status');
   await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
   await expect(page).toHaveURL(/[?&]sort=-status(&|$)/);
-  expect((await statuses()).map(rank)).toEqual([...asc.map(rank)].sort((a, b) => b - a));
+  await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'descending');
+  await expect.poll(ranks).toEqual([...asc.map(rank)].sort((a, b) => b - a));
   // Kept on reload.
   await page.reload();
   await settle(page);
