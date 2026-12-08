@@ -52,3 +52,5 @@ core.[0-9]*
 # Python bytecode (VM-636)
 __pycache__/
 *.py[cod]
+# Credentials dirs of the pipeline docker target's prelude (VM-1327): a killed step leaves one in $PWD.
+.vibem-docker.*/

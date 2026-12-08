@@ -89,7 +89,14 @@ function harness(offered: string[] = [hostKey()], integrations: Record<string, R
           execFile(
             'sh',
             ['-c', script.command],
-            { env: { PATH: `${bin}:${process.env.PATH}`, ...env }, timeout: killAfterMs, killSignal: 'SIGKILL' },
+            // HOME and cwd in the test's temp dir (VM-1327): the prelude's credentials dir goes to HOME, else $PWD; a
+            // step killed at its timeout skips the EXIT trap, and in the repo root the dir got committed.
+            {
+              env: { PATH: `${bin}:${process.env.PATH}`, HOME: dir, ...env },
+              cwd: dir,
+              timeout: killAfterMs,
+              killSignal: 'SIGKILL',
+            },
             (err, stdout, stderr) =>
               resolve({
                 exit_code: err ? ((err as { code?: number }).code ?? 1) : 0,
