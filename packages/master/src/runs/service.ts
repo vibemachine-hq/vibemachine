@@ -289,6 +289,9 @@ const TURN_EVENTS = new Set(['text', 'tool', 'compacting']);
 /** A node's refusal of a message that the session takes once it is idle (it is answering or letting go). */
 const RESUMABLE_REFUSAL = /take no live input|went idle/;
 
+/** The node refuses a start of a run it is already running (`run.start` of an active run). */
+export const ALREADY_ACTIVE = /is already active on this node/;
+
 /**
  * Whether a run start is automatic (VM-939): the scheduler (lanes, side runs), the system (OOM retries), schedules and
  * automations. A paused project refuses only these; the owner, controllers and runs start by hand.
@@ -1173,7 +1176,7 @@ export class RunService {
       throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
     }
     // A session resuming (`starting` with a provider session) takes messages too: they wait for its turn (VM-172).
-    const resuming = run.status === 'starting' && !!run.session_ref && !stored;
+    let resuming = run.status === 'starting' && !!run.session_ref && !stored;
     if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
         reason: 'not_running',
@@ -1188,6 +1191,20 @@ export class RunService {
     // already has the note about them).
     const prepared =
       stored ?? (await this.prepareAttachments(run, this.validate(this.projectOf(run), attachments), actor));
+    if (!stored) {
+      // Storing the files awaited: another message may have resumed the session meanwhile (VM-1296). Decide on the
+      // run as it is now, so only one message resumes it and the other is held for its turn (VM-172).
+      const now = this.opts.repos.runs.get(run.id);
+      if (now && now.status !== run.status) {
+        run = now;
+        resuming = run.status === 'starting' && !!run.session_ref;
+        if (run.status !== 'running' && run.status !== 'idle' && !resuming) {
+          throw HttpError.conflict(`run ${run.id} is ${run.status}; only running or idle sessions take input`, {
+            reason: 'not_running',
+          });
+        }
+      }
+    }
     const message = stored ? text : messageWithAttachments(text, prepared.refs);
     const files = prepared.node.length ? [prepared.node] : [];
     let queued = false;
@@ -1223,8 +1240,11 @@ export class RunService {
         this.resumedWith.set(run.id, { text, actor, attachments: stored ? [] : attachments });
         this.resumeLost.delete(run.id);
       } catch (err) {
-        // The node was not reachable: the session stays resumable.
-        this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+        // The node was not reachable: the session stays resumable. A node already running it (a resume from
+        // elsewhere) keeps it: the run is not idle (VM-1296).
+        if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
+          this.opts.repos.runs.update(run.id, { status: 'idle', reason: run.reason });
+        }
         throw err instanceof HttpError
           ? err
           : HttpError.conflict(
@@ -1262,7 +1282,7 @@ export class RunService {
       actor,
       project_id: run.project_id,
       run_id: run.id,
-      node_id: run.node_id,
+      node_id: run.node_id ?? undefined,
       summary:
         `${runLabel(run)}: ${run.status === 'idle' ? 'resumed by' : queued ? 'message queued from' : 'message from'} ${actor}: ${text
           .replace(/\s+/g, ' ')
