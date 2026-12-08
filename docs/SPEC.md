@@ -968,7 +968,11 @@ cordon is held), so its "Node is offline" item stays open and no "recovered" is 
 heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;
 uncordoning a cordoned node whose heartbeat is stale (older than the sweep's limit, or none, not connected and not
 joined or greeted within that limit either — a fresh node between its join and its first heartbeat is not offline,
-VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule.
+VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule. A node cordoned by the owner or a drain
+(its active runs go on) that goes silent is swept to `unreachable` like a ready one, keeping its `cordon_reason`, so
+its runs are lost after the grace (VM-4) and it comes back `cordoned` (VM-1278). The master's own cordons
+(`protocol_mismatch`, node updates) are not swept: a mismatched node reconnects without heartbeats, an updating one
+restarts.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix

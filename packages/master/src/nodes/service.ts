@@ -2955,25 +2955,34 @@ export class NodeService {
   }
 
   /**
-   * Marks `ready`/`draining` nodes `unreachable` when their last heartbeat is older than 60 s (or they never sent
-   * one, are not connected and were not seen within 60 s: {@link stale}); 5 min after a heartbeat that showed overload
-   * (VM-1043). Connections silent for as long are closed first (VM-642). Returns the nodes that changed.
+   * Marks `ready`/`draining` nodes — and nodes the owner cordoned or a drain left cordoned (VM-1278: their active runs
+   * go on, so a node powered off after its cordon must still have them lost) — `unreachable` when their last heartbeat
+   * is older than 60 s (or they never sent one, are not connected and were not seen within 60 s: {@link stale}); 5 min
+   * after a heartbeat that showed overload (VM-1043). The cordon reason stays, so the node comes back cordoned
+   * ({@link backStatus}). Cordons the master manages itself (protocol mismatch, node updates) are left alone: a
+   * mismatched node reconnects without heartbeats and an updating one restarts, and their flows read `cordoned`.
+   * Connections silent for as long are closed first (VM-642). Returns the nodes that changed.
    */
   sweep(): Node[] {
     const limit = this.opts.unreachableAfterMs ?? NODE_UNREACHABLE_AFTER_MS;
     this.closeSilent(limit);
     const changed: Node[] = [];
     for (const node of this.repos.nodes.list()) {
-      if (node.status !== 'ready' && node.status !== 'draining') continue;
+      if (node.status !== 'ready' && node.status !== 'draining' && !heldCordon(node)) continue;
       if (!this.stale(node)) continue;
       // A draining node holds its drain while offline (VM-5): it comes back cordoned, not ready.
       const updated = this.repos.nodes.setState(node.id, {
         status: 'unreachable',
         ...(node.status === 'draining' ? { cordon_reason: 'drain' as const } : {}),
+        // A held cordon keeps its reason (leaving `cordoned` clears it otherwise); one without a recorded reason (older
+        // rows) still comes back as the owner's cordon.
+        ...(node.status === 'cordoned' ? { cordon_reason: node.cordon_reason ?? ('owner' as const) } : {}),
       });
       if (updated) {
         changed.push(updated);
-        this.publish('node.status', updated, `node ${node.name} is unreachable (no heartbeat)`);
+        const held =
+          node.status === 'cordoned' ? ` (cordoned: ${node.cordon_reason ?? 'owner'}; applies when it is back)` : '';
+        this.publish('node.status', updated, `node ${node.name} is unreachable (no heartbeat)${held}`);
       }
     }
     this.sweepLost();
@@ -3139,6 +3148,15 @@ export function routeSettings(input: NodePatch): PatchInput {
 }
 
 /** Effective settings that a patch changed, key → from/to (the `node.updated` audit, task VM-134). */
+/**
+ * A cordon the sweep may turn into `unreachable` while it is held (VM-1278): the owner's own and the one a drain leaves
+ * (or one without a recorded reason). The master's protocol and update cordons are not: see {@link NodeService.sweep}.
+ */
+function heldCordon(node: Node): boolean {
+  if (node.status !== 'cordoned') return false;
+  return !node.cordon_reason || node.cordon_reason === 'owner' || node.cordon_reason === 'drain';
+}
+
 function settingChanges(before: Node, after: Node): Record<string, { from: unknown; to: unknown }> {
   const out: Record<string, { from: unknown; to: unknown }> = {};
   const [effA, effB] = [before.effective_settings ?? {}, after.effective_settings ?? {}];

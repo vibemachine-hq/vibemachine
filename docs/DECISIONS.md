@@ -4169,3 +4169,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   allows only that list plus models declared in its config, so the node declares the run's model rather than limit
   runs to a catalog; ids are kept as `openrouter/<vendor>/<model>` so a bare `anthropic/...` never gets mistaken
   for another provider. (4) Cost = OpenRouter's billed `usage.cost` as opencode reports it; no price table entries.
+- **A silent cordoned node goes `unreachable` too; the master's own cordons are not swept (agent, VM-1278,
+  2026-12-08).** A cordon stops new runs but lets active ones finish, so a node cordoned by the owner (or left cordoned
+  by a drain, or without a recorded reason) and then powered off must have its runs lost after the grace like any other
+  node (VM-4). The sweep marks it `unreachable` and keeps the reason (a reason-less one becomes `owner`), so it comes back
+  `cordoned` (VM-557). `protocol_mismatch` and the update cordons (`image_update`, `auto_update`, `update_plan`) stay
+  out of the sweep: a mismatched node reconnects without heartbeats (it would flap every sweep) and the update flows
+  read `status: cordoned` while the node restarts.

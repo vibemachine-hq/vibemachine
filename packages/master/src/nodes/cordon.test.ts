@@ -241,9 +241,8 @@ describe('cordon of an offline node (task VM-557)', () => {
     offline.repos.nodes.update(node.id, { status: 'ready' });
     beat(node.id);
     nodes.cordon('pi', 'owner');
+    // Stale before the next sweep found it (a cordoned node is swept too since VM-1278).
     clock += 5 * 60_000;
-    // A cordoned node is not swept.
-    expect(nodes.sweep()).toEqual([]);
     expect(nodes.uncordon('pi', 'owner')).toMatchObject({ status: 'unreachable' });
     expect(item(node.id).map((i) => i.status)).toEqual(['open']);
     // With a fresh heartbeat it is ready at once.
