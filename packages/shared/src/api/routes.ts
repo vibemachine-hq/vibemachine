@@ -272,6 +272,8 @@ import {
   ProjectCreate,
   ProjectDelete,
   ProjectPatch,
+  ProjectGitProviderMove,
+  ProjectGitProviderMoveResult,
 } from '../schemas/project.js';
 import {
   DeployKey,
@@ -676,6 +678,18 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     body: ProjectPatch,
     response: Project,
+  },
+  moveProjectGitProvider: {
+    method: 'POST',
+    path: '/projects/:id/git-provider',
+    summary:
+      "Switch a project to another git provider after its repos were moved there by hand (task VM-1355): every repo the old provider served must be hosted by the new one; repos get the new provider's access, the old provider's PR/issue links are dropped",
+    tags: ['projects'],
+    scopes: [O],
+    destructive: true,
+    params: ProjectParams,
+    body: ProjectGitProviderMove,
+    response: ProjectGitProviderMoveResult,
   },
   pauseProject: {
     method: 'POST',

@@ -2487,7 +2487,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.repo_host': {
       label: 'Repo host',
       description:
-        'The git integration that hosts new repos of the project (kind git). Repos may name their own (repo.host). Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'The git integration that hosts new repos of the project (kind git). An existing project moves with vibem project move-git once its repos are on the new host. Only enabled integrations of that kind allowed for the project. Only you can change it.',
       control: text,
       effect: 'immediate',
       nullLabel: 'not set',

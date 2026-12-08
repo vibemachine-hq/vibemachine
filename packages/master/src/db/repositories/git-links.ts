@@ -94,6 +94,11 @@ export function gitLinkRepository({ db, newId, now }: RepoContext) {
       return this.list({ project_id: projectId }).filter((l) => l.task_ids.includes(taskId));
     },
 
+    /** Deletes every link of a project (its git provider changed, VM-1355); returns how many. */
+    removeForProject(projectId: string): number {
+      return db.delete(gitLinks).where(eq(gitLinks.project_id, projectId)).run().changes;
+    },
+
     update(id: string, patch: GitLinkUpdate): GitLink | undefined {
       return db
         .update(gitLinks)

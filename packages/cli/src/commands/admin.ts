@@ -641,6 +641,36 @@ export const adminCommands: Command[] = [
   ...projectActions,
   ...projectTrash,
   {
+    path: ['project', 'move-git'],
+    summary:
+      'switch a project to another git provider after its repos were moved there by hand (owner, VM-1355): push each repo to the new provider and point its remote there first (vibem repo set <repo> --remote …); --dry-run shows what it would do',
+    args: [{ name: 'project' }],
+    options: {
+      project: projectOpt,
+      to: { type: 'string', value: '<provider>', description: 'the git provider to move to (vibem git provider ls)' },
+      'dry-run': { type: 'boolean', description: 'only report which repos the new provider hosts' },
+    },
+    write: true,
+    async run(ctx) {
+      const to = ctx.str('to');
+      if (!to) throw new UsageError('--to <provider> is required', ctx.command);
+      const r = await ctx.call('moveProjectGitProvider', {
+        params: { id: ctx.arg('project') ?? ctx.project() },
+        body: { provider: to, ...(ctx.flag('dry-run') ? { dry_run: true } : {}) },
+      });
+      ctx.print(r, () => [
+        `${r.dry_run ? 'would move' : 'moved'} ${r.project.slug}: ${r.from} → ${r.to}`,
+        ...r.repos.map(
+          (x) =>
+            `  ${x.name}  ${x.remote || '(no remote)'}  ${x.hosted ? 'hosted' : 'not hosted'}` +
+            (x.provider_access_before && !x.hosted ? '  BLOCKS the move' : ''),
+        ),
+        `  provider links ${r.dry_run ? 'to drop' : 'dropped'}: ${r.links_removed}`,
+        ...(r.blocking.length ? [`blocking: ${r.blocking.join(', ')} (not hosted by ${r.to})`] : []),
+      ]);
+    },
+  },
+  {
     path: ['project', 'promote'],
     summary: 'turn a workshop into a product (the autonomous loop starts working on it)',
     args: [{ name: 'project' }],
