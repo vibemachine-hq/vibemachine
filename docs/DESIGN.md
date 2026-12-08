@@ -348,8 +348,10 @@ palette still jumps to Activity, Jobs and History by name.
 - **Terminal phone** (`TerminalPhone`): back + title + connection pill, session chips, terminal, `ExtraKeyRow`,
   system keyboard area.
 - **Activity** (`Activity`): live pill; project / actor / time-range selects; type chips (Tasks, Runs, Tests, Inbox,
-  Limits, Nodes, Config & prompts, Deployments, Automations, Jobs); `ActivityRow`s grouped by day with contextual
-  links (config rows link to History with "undo"); Load older (cursor pagination).
+  Limits, Nodes, Config & prompts, Deployments, Integrations, Automations, Jobs; Deployments = pipeline events, VM-1239);
+  `ActivityRow`s grouped by day with contextual links (config rows link to History with "undo", pipeline rows to their
+  pipeline run, integration rows to their Integrations tab); failed runs, jobs and pipelines are red; Load older (cursor
+  pagination).
 - **Search + palette** (`Search`): large query field with count + latency, type tabs with counts, `SearchResult`
   list with highlighted snippets, filter card (projects, date). `CommandPalette` overlay (Tweak `palette`).
 - **Global controller** (`GlobalController`): Controller layout with scope `controller:global`; example

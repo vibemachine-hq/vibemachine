@@ -14,11 +14,13 @@ import { Card, CardHeader, Chip, EmptyState, Note, Pill, toneVar, type Tone } fr
 import { useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { HeldItems, useLiveList } from '../ui/liveList.js';
+import { INTEGRATION_TABS } from './integrations/model.js';
 
 // ── Pure helpers (unit tested) ───────────────────────────────────────────────
 
 /** Domain of an activity type, from its dotted prefix; drives colour and the filter groups. */
-export type ActivityDomain = 'task' | 'run' | 'inbox' | 'config' | 'node' | 'limits' | 'job' | 'other';
+export type ActivityDomain =
+  'task' | 'run' | 'inbox' | 'config' | 'node' | 'limits' | 'job' | 'pipeline' | 'integration' | 'other';
 
 const DOMAIN_OF_PREFIX: Record<string, ActivityDomain> = {
   task: 'task',
@@ -35,6 +37,10 @@ const DOMAIN_OF_PREFIX: Record<string, ActivityDomain> = {
   docker: 'node',
   account: 'limits',
   job: 'job',
+  // Deploys are pipelines (VM-991); integrations and the git providers they mirror (VM-1239).
+  pipeline: 'pipeline',
+  integration: 'integration',
+  git_provider: 'integration',
 };
 
 export function activityDomain(type: string): ActivityDomain {
@@ -50,6 +56,9 @@ export const ACTIVITY_GROUPS = [
   { id: 'limits', label: 'Limits', types: ['account'] },
   { id: 'node', label: 'Nodes', types: ['node', 'tools', 'packages', 'docker'] },
   { id: 'config', label: 'Config & prompts', types: ['config', 'prompt', 'secret'] },
+  // DESIGN §5 Activity: deploys are pipelines (VM-991, VM-1239).
+  { id: 'pipeline', label: 'Deployments', types: ['pipeline'] },
+  { id: 'integration', label: 'Integrations', types: ['integration', 'git_provider'] },
   { id: 'job', label: 'Jobs', types: ['job'] },
   // Task 385: test reports/steps and gate approvals; automation rules and their executions.
   { id: 'tests', label: 'Tests', types: ['test', 'artifact', 'gate'] },
@@ -74,7 +83,16 @@ function isFailedRun(ev: Pick<ActivityEvent, 'type' | 'data'>): boolean {
   return status === 'failed' || status === 'killed';
 }
 
-/** Colour of the row square: task blue, run teal (red when failed), inbox orange, config yellow (red for DANGER)… */
+/** Status of a job event (`data.job.status`), if any. */
+function jobStatus(ev: Pick<ActivityEvent, 'data'>): string | undefined {
+  const job = ev.data['job'];
+  return job && typeof job === 'object' ? str((job as Record<string, unknown>)['status']) : undefined;
+}
+
+/**
+ * Colour of the row square: task blue, run teal (red when failed), inbox orange, config yellow (red for DANGER), jobs
+ * and pipelines green when done and red when failed, integrations by their health…
+ */
 export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'>): Tone {
   switch (activityDomain(ev.type)) {
     case 'task':
@@ -88,7 +106,21 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
     case 'limits':
       return 'tx2';
     case 'job':
-      return 'green';
+      // A failed job is red like every failed state (DESIGN §4 StatusPill, VM-1239), a cancelled one grey.
+      return jobStatus(ev) === 'failed' ? 'red' : jobStatus(ev) === 'cancelled' ? 'tx3' : 'green';
+    case 'pipeline':
+      return ev.type === 'pipeline.failed'
+        ? 'red'
+        : ev.type === 'pipeline.succeeded'
+          ? 'green'
+          : ev.type === 'pipeline.cancelled' || ev.type === 'pipeline.throttled'
+            ? 'tx3'
+            : 'tx2';
+    case 'integration': {
+      if (ev.type !== 'integration.health') return 'tx2';
+      const state = str(ev.data['state']);
+      return state === 'failing' ? 'red' : state === 'degraded' ? 'yellow' : state === 'ok' ? 'green' : 'tx2';
+    }
     default:
       return 'gray';
   }
@@ -99,10 +131,13 @@ export function activityTone(ev: Pick<ActivityEvent, 'type' | 'summary' | 'data'
  * "undo" (`/activity/history` for the global config, `?entity=project&project=<slug>` for a project's); jobs →
  * `/activity/jobs?job=<id>`; node events → `/nodes/<id>`; runs → `/projects/<slug>/runs/<run_id>`; tasks →
  * `/projects/<slug>/board?task=<task_id>`; milestones → `/projects/<slug>/milestones?m=<id>`; project events →
- * `/projects/<slug>`. Project-scoped links need the project slug.
+ * `/projects/<slug>`; pipeline events → their pipeline run; integration events → the integrations tab of their kind. Project-scoped links need the project slug.
  */
 export function activityLink(
-  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'> & { node_id?: string | null | undefined },
+  ev: Pick<ActivityEvent, 'type' | 'data' | 'run_id' | 'task_id'> & {
+    node_id?: string | null | undefined;
+    project_id?: string | null | undefined;
+  },
   slug?: string,
   /** The project is the master's internal one: its runs are the global controller's (task 419). */
   internal = false,
@@ -127,6 +162,26 @@ export function activityLink(
       (job && typeof job === 'object' ? str((job as Record<string, unknown>)['id']) : undefined) ??
       str(ev.data['job_id']);
     return id ? { href: `/activity/jobs?job=${encodeURIComponent(id)}`, label: 'job' } : null;
+  }
+  if (domain === 'pipeline') {
+    // The pipeline run (VM-1239): a project's under its pipelines, a global one under /pipelines.
+    const name = str(ev.data['pipeline']);
+    const id = str(ev.data['id']);
+    if (!name) return null;
+    let base = '/pipelines';
+    if (ev.project_id) {
+      if (!slug || internal) return null;
+      base = `/projects/${encodeURIComponent(slug)}/pipelines`;
+    }
+    const page = `${base}/${encodeURIComponent(name)}`;
+    return id
+      ? { href: `${page}/runs/${encodeURIComponent(id)}`, label: 'pipeline run' }
+      : { href: page, label: 'pipeline' };
+  }
+  if (domain === 'integration' && ev.type !== 'integration.deleted') {
+    const kinds = Array.isArray(ev.data['kinds']) ? (ev.data['kinds'] as unknown[]) : [];
+    const tab = prefix === 'git_provider' ? 'git' : INTEGRATION_TABS.find((t) => kinds.includes(t.kind))?.path;
+    return tab ? { href: `/integrations/${tab}`, label: 'integration' } : null;
   }
   if (internal && ev.run_id) return { href: '/controller', label: 'controller' };
   if (prefix === 'node' && !ev.run_id) {
