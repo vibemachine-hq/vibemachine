@@ -224,6 +224,7 @@ import { registerConfigSyncRoutes } from './api/config-sync.js';
 import { ProjectImporter } from './projects/import.js';
 import { RepoHistory } from './projects/history.js';
 import { WorkshopSleep } from './projects/workshop.js';
+import { repairProviderAccess } from './projects/provider-access.js';
 import { registerSecretRoutes } from './api/secrets.js';
 import { registerTaskRoutes } from './api/tasks.js';
 import { registerBrowserRoutes } from './api/browsers.js';
@@ -3702,6 +3703,18 @@ export async function buildApp({
   // Branch protection of hosted project repos (task 287): reconciled once per start, in the background.
   if (db) {
     app.addHook('onReady', async () => {
+      // Provider access only where the provider hosts the remote (VM-1369, rows bound before VM-1364).
+      void repairProviderAccess({
+        db,
+        gitFor: (id) => projectGit.forProject(id),
+        ...(bus ? { events: bus } : {}),
+        log: (msg) => app.log.warn(msg),
+      }).then(
+        (r) =>
+          r.cleared.length &&
+          app.log.warn(`provider access removed from ${r.cleared.join(', ')}: the git provider does not host them`),
+        (err: unknown) => app.log.warn({ err }, 'provider access repair failed'),
+      );
       // Per provider: the repos of the projects it hosts (task 411).
       const byProvider = new Map<GitProvider, Repo[]>();
       for (const p of db.repos.projects.list().filter((p) => p.status !== 'archived')) {

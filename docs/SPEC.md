@@ -557,8 +557,12 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   owner-set remote on another host gets none, so the provider's credential never goes to a foreign host; a provider
   that cannot answer makes the add/change fail with 503). A repo a controller adds never has it, and controllers cannot
   add a repo whose remote the project's provider hosts (or a provider ref) — 403; it may be another project's repo.
-  Repos from before the fix keep access unless their `repo.created` event was a controller's; rows bound before
-  VM-1364 keep their flag until their remote changes or the project moves provider (VM-1355 recomputes it).
+  Repos from before the fix keep access unless their `repo.created` event was a controller's. Rows bound before
+  VM-1364 are repaired on every master start (VM-1369, in the background): the flag is cleared where the project's
+  provider answers that it does not host the remote (never on a provider error, never for archived projects or a
+  provider without repos), with a `repo.updated` event (actor `system`, fields `[provider_access]`) and one low-urgency
+  `notice` per project (dedup `provider-access:<project id>`) naming the repos; setting the remote to the provider's
+  clone URL or a provider ref gives the access back.
 - `remote` (task 235): http(s)/ssh URL without a password, `user@host:path` or a provider ref; never a local path,
   `file://` or a git remote helper (`ext::` would run commands on the node). Nodes use only http(s) for remotes and
   give the git credentials only to the provider origin (`GitCredentials.origin`). A provider ref
