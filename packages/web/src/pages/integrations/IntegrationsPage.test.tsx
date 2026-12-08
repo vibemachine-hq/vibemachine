@@ -214,8 +214,8 @@ describe('integrations page (VM-1037)', () => {
     const notif = render('/integrations/notifications');
     const card = notif.slice(notif.indexOf('team-discord'));
     expect(card).toContain('not used yet');
-    expect(card).toContain('Not used for notifications yet');
-    expect(card).toContain('channel cards of Integrations › Notifications');
+    expect(card).toContain('Not used for notifications until routed by its name');
+    expect(card).toContain('notifications.channels');
     expect(card).toContain('href="/settings/notifications"');
     expect(notif.match(/data-testid="notify-not-routed"/g)).toHaveLength(1);
     // Rows of other kinds keep the bare dash.

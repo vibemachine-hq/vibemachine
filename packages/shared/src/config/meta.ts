@@ -1797,7 +1797,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'Channels VibeMachine notifies you through: webpush (browser or phone), telegram (a bot), ntfy, discord ' +
         '(a channel webhook or bot; no answer buttons), slack (a webhook or bot; answer buttons with an app token), ' +
         'matrix (a room), smtp (email) or webhook (a signed POST to your own receiver); the last three have no ' +
-        'answer buttons. Each channel needs its own setup below.',
+        'answer buttons. Each channel needs its own setup below. A notify integration added on Integrations (e.g. a ' +
+        'second ntfy server) is named here and in the routes by its name.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       basic: true,
       effect: 'immediate',
@@ -2092,8 +2093,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.routes.*': {
       label: 'Channels for {1}',
       description:
-        'Which channels notify you of {1} events. A channel must also be enabled in Notification channels; empty ' +
-        '= this event only shows in the UI.',
+        'Which channels (or added notify integrations, by name) notify you of {1} events. A channel must also be ' +
+        'enabled in Notification channels; empty = this event only shows in the UI.',
       control: chips(NOTIFICATION_CHANNELS, CHANNEL_LABELS),
       effect: 'immediate',
       risk: 'careful',

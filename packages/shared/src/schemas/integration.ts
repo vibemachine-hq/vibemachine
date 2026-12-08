@@ -259,10 +259,10 @@ export const INTEGRATION_HEALTH_STATES = ['ok', 'degraded', 'failing', 'unknown'
 export type IntegrationHealthState = (typeof INTEGRATION_HEALTH_STATES)[number];
 
 /**
- * Whether notifications can reach a notify integration (VM-1249). Delivery and routing still run on the legacy
- * channels (`notifications.channels`/`.routes`/`.<channel>`), which the built-in web push row and the rows mirrored
- * from those settings stand for; a notify integration added on Integrations is not routed yet (routing by integration
- * name, SPEC §17.44.5, is VM-1322). Rows of other kinds answer true.
+ * Whether a notify integration is reached through a built-in channel (VM-1249): the built-in web push row and the rows
+ * mirrored from the legacy channel settings are; a notify integration added on Integrations is reached only when its
+ * name is routed (`notifications.channels` and `.routes`, VM-1352), which the Settings routing table does not offer yet
+ * (VM-1353). Rows of other kinds answer true.
  */
 export function notifyRouted(i: { kinds: readonly string[]; source: IntegrationSource }): boolean {
   return !i.kinds.includes('notify') || i.source === 'builtin' || i.source === 'migrated';
@@ -270,9 +270,9 @@ export function notifyRouted(i: { kinds: readonly string[]; source: IntegrationS
 
 /** Why an added notify integration receives nothing yet, and what to do instead (card, Add dialog, role warnings). */
 export const NOTIFY_NOT_ROUTED =
-  'Not used for notifications yet: they still go out only through the channel cards of Integrations › Notifications ' +
-  '(Web push, Telegram, ntfy, …), routed per event in Settings › Notifications. To get notifications through this ' +
-  'service, set it up in its channel card.';
+  'Not used for notifications until routed by its name: add the name to notifications.channels and to the events it ' +
+  'should get in notifications.routes (the routing table in Settings › Notifications lists only the built-in channels ' +
+  'so far).';
 
 /** Key of an integration's `health` inbox item (§17.44.3). */
 export const integrationHealthKey = (id: string): string => `integration:${id}`;

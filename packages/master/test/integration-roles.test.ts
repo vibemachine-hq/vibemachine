@@ -166,7 +166,7 @@ describe('integration roles (VM-818)', () => {
     // Still resolved (the pick is kept), but the owner learns it receives nothing yet.
     expect(notify.effective.map((e) => e.name)).toEqual(['ntfy']);
     expect(notify.warnings).toEqual([
-      expect.stringMatching(/^ntfy: Not used for notifications yet.*channel cards of Integrations › Notifications/),
+      expect.stringMatching(/^ntfy: Not used for notifications until routed by its name: .*notifications\.channels/),
     ]);
   });
 

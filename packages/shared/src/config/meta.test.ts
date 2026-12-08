@@ -101,8 +101,11 @@ describe('setting metadata (task 546)', () => {
         // Suggested values of a free list (VM-870: gates), each with its line.
         expect(Object.keys(m.control.descriptions).sort(), path).toEqual([...(m.control.options ?? [])].sort());
       } else if (m.control.kind === 'chips' && m.control.options) {
-        const el = unwrap((s as z.ZodArray).element as z.ZodType) as z.ZodEnum;
-        expect([...m.control.options].sort(), path).toEqual([...el.options].sort());
+        const el = unwrap((s as z.ZodArray).element as z.ZodType);
+        // An enum list offers exactly its values; a free list of names suggests its options (VM-1352: notification
+        // targets = the built-in channels or a notify integration's name).
+        if (el instanceof z.ZodEnum) expect([...m.control.options].sort(), path).toEqual([...el.options].sort());
+        else expect(el, path).toBeInstanceOf(z.ZodString);
       }
       if (m.control.kind === 'model' && m.control.providerPath) {
         expect(

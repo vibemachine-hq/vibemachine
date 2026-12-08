@@ -44,6 +44,7 @@ import {
   SETTINGS_META,
   valueAtPath,
   CONFIG_REFS,
+  NOTIFICATION_CHANNELS,
   type ConfigRefKind,
   nodeSetting,
   isSideMode,
@@ -210,7 +211,8 @@ import { registerPreferencesRoutes } from './api/preferences.js';
 import { PreferencesService } from './preferences/service.js';
 import { ConfigService, secretSettingPaths } from './config/index.js';
 import { renameInConfig, swapSecretSettings } from './config/rename-refs.js';
-import type { ConfigRef } from './config/refs.js';
+import { renameInLayers, type ConfigRef } from './config/refs.js';
+import { clearDeletedRefs } from './config/cleanup.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
 import { registerProjectArchiveRoutes } from './api/project-archive.js';
@@ -267,6 +269,7 @@ import { SmtpIntegrationAdapter, type SmtpTransport } from './integrations/notif
 import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import type { FetchLike } from './git/fetch.js';
 import { NtfyChannel, type NtfyTransport } from './push/ntfy.js';
+import { addedNotify, IntegrationChannel } from './push/integration-channel.js';
 import type { PushTransport } from './push/webpush.js';
 import { RunbookService } from './runbooks/service.js';
 import { SCHEDULE_TICK_MS, ScheduleService } from './schedules/service.js';
@@ -1030,6 +1033,16 @@ export async function buildApp({
         registerSecret: (value) => redactor.addSecret(value),
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
+        // A notify integration routed by name (VM-1352): its name follows a rename and leaves the routes on removal.
+        onNameChange: (row, from, to) => {
+          if (!addedNotify(row)) return;
+          if (to === null) {
+            clearDeletedRefs({ repos: db.repos, ...(bus ? { events: bus } : {}), now }, 'notify', from);
+          } else {
+            for (const ref of CONFIG_REFS.filter((r) => r.kind === 'notify'))
+              renameInLayers(db.repos, ref.path, from, to);
+          }
+        },
       })
     : undefined;
   if (integrationService && db) {
@@ -2088,6 +2101,15 @@ export async function buildApp({
       skill: (projectId) =>
         new Set((skillService?.list(projectId ? { project: projectId } : {}, null) ?? []).map((k) => k.name)),
       project: () => new Set(db.repos.projects.list().map((p) => p.slug)),
+      // Notification targets (VM-1352): the built-in channels and the notify integrations the owner added.
+      notify: () =>
+        new Set<string>([
+          ...NOTIFICATION_CHANNELS,
+          ...db.repos.integrations
+            .list()
+            .filter(addedNotify)
+            .map((r) => r.name),
+        ]),
     };
     configRefs = () => CONFIG_REFS.map((r) => ({ ...r, known: known[r.kind] }));
   }
@@ -4658,6 +4680,10 @@ export async function buildApp({
           ...(registry.get('adapter', 'ntfy') ? { adapter: registry.get('adapter', 'ntfy')! } : {}),
           answer: (item, input) => inbox.answer(item, input, { kind: 'owner', actor: 'owner' }, 'ntfy'),
         });
+        // Notify integrations the owner added, routed by name (VM-1352): each through its own adapter and config.
+        if (integrationService) {
+          push.integrations = new IntegrationChannel({ repos: db.repos, integrations: integrationService, links });
+        }
         // Discord (task VM-839): posts through the discord integration adapter's notify facet.
         push.discord = new DiscordChannel({
           repos: db.repos,

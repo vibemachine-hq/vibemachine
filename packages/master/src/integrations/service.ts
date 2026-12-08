@@ -93,6 +93,11 @@ export interface IntegrationServiceDeps {
   healthMinutes?: () => number;
   now?: () => number;
   log?: (msg: string, data?: Record<string, unknown>) => void;
+  /**
+   * An integration was renamed (`to`) or removed (null), after the change (VM-1352): settings that name it follow
+   * (notification targets).
+   */
+  onNameChange?: (row: IntegrationRow, from: string, to: string | null) => void;
 }
 
 /** Who reads: a project controller sees only integrations its project may use. */
@@ -948,6 +953,7 @@ export class IntegrationService {
       return next;
     });
     if (body.enabled === false) this.health().resolve(integrationHealthKey(row.id), 'integration disabled');
+    if (rename) this.deps.onNameChange?.(updated, row.name, rename);
     // A secrets backend whose address or credential changed answers anew (VM-852).
     if (updated.kinds.includes('secrets')) {
       this.externalSecrets.forget(row.name);
@@ -1064,6 +1070,7 @@ export class IntegrationService {
       return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
     });
     this.health().resolve(integrationHealthKey(row.id), 'integration removed');
+    this.deps.onNameChange?.(row, row.name, null);
     return { ok: true, ...result };
   }
 

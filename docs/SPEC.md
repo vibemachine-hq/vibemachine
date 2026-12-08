@@ -6545,9 +6545,15 @@ like `notifications.*`: a controller that could re-point a role could route code
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
   hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
   `git.poll_minutes`, model policy and limits behaviour.
-- Until routing by integration name (VM-1322), notifications reach only the built-in web push row and the rows mirrored
-  from the channel settings (`notifications.<channel>`); a notify integration added on Integrations › Notifications is
-  marked "not used yet" on its card and in the Add dialog, and the `notify` role warns about it (VM-1249).
+- Routing by integration name (VM-1352): `notifications.channels` and `notifications.routes.*` hold the built-in
+  channel names (aliases of the built-in web push row and the rows mirrored from `notifications.<channel>`, which keep
+  their own senders) or the name of a notify integration the owner added; a patch naming anything else is refused
+  (config refs, kind `notify`), a renamed integration's name follows in every layer and a removed one leaves them. A
+  routed event goes through the integration's adapter `notify` facet with the row's own config; ntfy rows get the
+  ntfy channel's signed answer buttons (approvals per `allow_approvals_channels.ntfy`), other providers list the
+  options and link to the item. An added integration named like a built-in channel is reached through that channel.
+  Until the Settings routing table lists integrations (VM-1353) such a row is marked "not used yet" on its card and in
+  the Add dialog, the `notify` role warns about it (VM-1249), and its name shows as an "unknown to this page" chip.
 - API: `GET /projects/:id/integrations` → per role `{value, effective, source}`; set through config
   (`vibem config set integrations.roles.registry harbor --project p`) or `vibem integration use <name> --role
   registry [--project p]`.

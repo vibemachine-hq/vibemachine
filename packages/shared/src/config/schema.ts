@@ -143,7 +143,20 @@ export const IssueIntakeRuleSchema = z.strictObject({
 });
 export type IssueIntakeRule = z.infer<typeof IssueIntakeRuleSchema>;
 
-const channelList = z.array(z.enum(NOTIFICATION_CHANNELS));
+/**
+ * A notification target (VM-1352): one of {@link NOTIFICATION_CHANNELS} (the built-in channels, aliases of their
+ * migrated integration rows) or the name of a notify integration the owner added (e.g. a second ntfy server). The master
+ * refuses names nothing answers to (config refs, kind `notify`).
+ */
+export const NotificationTarget = z
+  .string()
+  .min(1)
+  .max(64)
+  .refine(
+    (s) => s.trim() === s && !s.includes('/') && [...s].every((c) => c.charCodeAt(0) >= 32 && c !== '\u007f'),
+    'a channel or notify integration name',
+  );
+const channelList = z.array(NotificationTarget);
 /** Free-text prompt block ("additional instructions"), null = none. */
 const extraText = z.string().max(8000).nullable();
 /** Actions the prompt builder can forbid (SPEC §6.3.1 "allowed actions"). */
@@ -858,7 +871,7 @@ function build() {
       stale_resolve_minutes: z.int().min(0).max(AUTO_RESOLVE_MAX_MINUTES),
     }),
     notifications: obj({
-      channels: z.array(z.enum(NOTIFICATION_CHANNELS)),
+      channels: channelList,
       urgent_bypass_quiet: z.boolean(),
       /**
        * Approvals answered from notifications (decision 66, task 488): approval items get their Approve/Reject
