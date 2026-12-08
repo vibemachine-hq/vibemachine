@@ -271,13 +271,16 @@ export function JobsPage() {
                   className="flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-left"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <KindTag kind={j.kind} />
-                    <span
-                      className="min-w-0 flex-1 truncate text-[13px] font-semibold"
-                      title={jobTitle(j) ?? undefined}
-                    >
-                      {jobTitle(j)}
-                    </span>
+                    {jobTitle(j) ? (
+                      <>
+                        <KindTag kind={j.kind} />
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={jobTitle(j)!}>
+                          {jobTitle(j)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{j.kind}</span>
+                    )}
                     <Pill tone={statusTone(j.status)}>{j.status}</Pill>
                   </span>
                   <span className="flex min-w-0 items-center gap-2 text-[12px]">
@@ -342,31 +345,52 @@ function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | 
   );
 }
 
-/** The Job cell of the table: kind tag, title (opens the drawer), short id and, for a pipeline run, its run link. */
+/**
+ * The Job cell of the table. A job with a title: the title (opens the drawer) and, for a pipeline run, its run link on
+ * the first line, the kind tag and short id below (one line squeezed the title to nothing in the narrow column). A job
+ * without one: the kind and short id on one line, as before.
+ */
 function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; onOpen: () => void }) {
   const title = jobTitle(job);
-  return (
-    <span className="flex min-w-0 items-center gap-2">
-      <KindTag kind={job.kind} />
-      <RowButton
-        className="min-w-0 truncate text-left text-[13px] font-semibold hover:underline"
-        title={title ?? job.kind}
-        aria-label={`${job.kind}${title ? ` ${title}` : ''} ${shortJobId(job)}`}
-        onClick={onOpen}
-      >
-        {title ?? <span className="font-mono text-[12px]">{job.kind}</span>}
-      </RowButton>
-      <span className="shrink-0 font-mono text-[11px] text-tx3">{shortJobId(job)}</span>
-      {runHref ? (
-        <Link
-          to={runHref}
-          aria-label={`Open pipeline run of ${title ?? job.kind}`}
-          title="Open the pipeline run"
-          className="ml-auto flex size-6 shrink-0 items-center justify-center rounded text-blue hover:bg-s3"
+  const id = <span className="shrink-0 font-mono text-[11px] text-tx3">{shortJobId(job)}</span>;
+  if (!title) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <RowButton
+          className="min-w-0 truncate text-left font-mono text-[12px] font-semibold hover:underline"
+          onClick={onOpen}
         >
-          <ArrowUpRight size={14} aria-hidden="true" />
-        </Link>
-      ) : null}
+          {job.kind}
+        </RowButton>
+        {id}
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 items-center gap-1">
+        <RowButton
+          className="min-w-0 truncate text-left text-[13px] font-semibold hover:underline"
+          title={title}
+          onClick={onOpen}
+        >
+          {title}
+        </RowButton>
+        {runHref ? (
+          <Link
+            to={runHref}
+            aria-label={`Open pipeline run of ${title}`}
+            title="Open the pipeline run"
+            className="flex size-6 shrink-0 items-center justify-center rounded text-blue hover:bg-s3"
+          >
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </Link>
+        ) : null}
+      </span>
+      <span className="flex min-w-0 items-center gap-2">
+        <KindTag kind={job.kind} />
+        {id}
+      </span>
     </span>
   );
 }
@@ -447,16 +471,17 @@ function JobDrawer({
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
         <KindTag kind={job.kind} />
+        {/* A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240). */}
         <span className="min-w-0 truncate text-[13px] font-semibold" title={jobTitle(job) ?? undefined}>
           {jobTitle(job) ?? ''}
         </span>
         <Pill tone={statusTone(job.status)}>{job.status}</Pill>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">{where}</span>
+        <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+          className="ml-auto flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -487,7 +512,7 @@ function JobDrawer({
             <>
               <dt className="text-tx3">Pipeline run</dt>
               <dd className="min-w-0 truncate">
-                <Link to={runHref} className="text-blue hover:underline">
+                <Link to={runHref} className="text-blue hover:underline" title={jobTitle(job) ?? undefined}>
                   {`${jobTitle(job) ?? 'pipeline'} · ${stringParam(job, 'run_id')!.slice(-6).toLowerCase()}`}
                 </Link>
               </dd>
