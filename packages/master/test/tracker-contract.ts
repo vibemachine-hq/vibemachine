@@ -2,8 +2,8 @@
  * Tracker contract (task VM-846, SPEC §17.13): every `tracker` facet ({@link TrackerSource}) behaves the same for the
  * provider sync. A test file calls {@link describeTrackerContract} with a `setup` that hands over a real adapter's
  * facet on recorded HTTP fixtures (`test/http-fixtures.ts`) or against a live test site, scoped to a project holding:
- * - issue `open` by a collaborator (someone who may edit the project's issues): open, status mapped to backlog, labels
- *   `bug` type and high priority, one comment by its author;
+ * - issue `open` by a collaborator (someone who may edit the project's issues): open, status mapped to backlog, type
+ *   bug and high priority (as labels the sync maps), one comment by its author;
  * - issue `stranger` by someone without any standing on the project: open;
  * - issue `done`: in a done status.
  * Checked: listing and reading, author trust, comments (VibeMachine's own come back marked), status moves both ways
@@ -11,6 +11,7 @@
  */
 import type { TrackerSource } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
+import { mapIssueLabels } from '../src/git/provider-sync.js';
 import { VIBEM_MARK } from '../src/runs/merge.js';
 
 export interface TrackerSubject {
@@ -47,7 +48,8 @@ export function describeTrackerContract(label: string, opts: TrackerContractOpti
       const open = byNumber.get(s.open.number)!;
       expect(open).toMatchObject({ title: s.open.title, state: 'open', author: s.open.author, taskStatus: 'backlog' });
       expect(open.url).toMatch(/^https:\/\//);
-      expect(open.labels).toEqual(expect.arrayContaining(['type:bug', 'priority:high']));
+      // Type and priority reach the task through the labels the provider sync maps.
+      expect(mapIssueLabels(open.labels)).toMatchObject({ type: 'bug', priority: 1 });
       expect(open.body.length).toBeGreaterThan(0);
       expect(byNumber.get(s.stranger.number)).toMatchObject({ state: 'open', author: s.stranger.author });
       expect(byNumber.get(s.done.number)).toMatchObject({ state: 'closed', taskStatus: 'done' });

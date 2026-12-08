@@ -29,6 +29,7 @@ import { WebhookIntegrationAdapter } from './integrations/notify-webhook.js';
 import { NtfyIntegrationAdapter } from './integrations/notify-ntfy.js';
 import { VaultIntegrationAdapter } from './integrations/secrets-vault.js';
 import { JiraIntegrationAdapter } from './integrations/tracker-jira.js';
+import { PlaneIntegrationAdapter } from './integrations/tracker-plane.js';
 import { TelegramIntegrationAdapter } from './integrations/notify-telegram.js';
 import { WebpushIntegrationAdapter, type WebpushDeps } from './integrations/notify-webpush.js';
 import type { BuiltinRegistryDeps } from './registry/facet.js';
@@ -97,6 +98,8 @@ export function registerMasterBuiltins({
   registry.registerBuiltin('adapter', new VaultIntegrationAdapter());
   // Jira Cloud as an issue tracker (VM-846): the issue source of a project's synced repos (role issue_sources).
   registry.registerBuiltin('adapter', new JiraIntegrationAdapter());
+  // Plane (cloud or self-hosted) as an issue tracker (VM-847).
+  registry.registerBuiltin('adapter', new PlaneIntegrationAdapter());
   registry.registerBuiltin('adapter', new TelegramIntegrationAdapter());
   registry.registerBuiltin('adapter', new DiscordIntegrationAdapter());
   registry.registerBuiltin('adapter', new SlackIntegrationAdapter());

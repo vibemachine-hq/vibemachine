@@ -4031,6 +4031,19 @@ Statuses move by the issue's workflow transitions (none leading there = no move)
 provider sync (`git.poll_minutes`); no webhooks yet. Contract: `packages/master/test/tracker-contract.ts`, Jira on
 synthetic fixtures from the scripted site `test/fake-jira.ts` (`jira.contract.test.ts`); the live check against a
 test Jira Cloud site is the owner's.
+**Plane** (`plane` adapter, task VM-847; REST API v1, cloud or self-hosted): auth `token` = an API key
+(`X-API-Key`); URL = the API host (`https://api.plane.so` for Plane Cloud, whose issue links go to
+`https://app.plane.so`; setting `web_url` overrides). Settings: `workspace` (slug), `project` (identifier), `projects`
+(`{repo name: identifier}`), `state_map` (`{state name: task status}`; unmapped states go by group: backlog → backlog,
+unstarted → ready, started → in_progress, completed → done, cancelled → cancelled; completed and cancelled issues are
+closed). Plane has no workflow: a task status sets the issue to a state mapped to it, else the first state of its
+group that no entry maps elsewhere. Descriptions and comments (HTML) are read as plain text and written escaped;
+VibeMachine's comments carry `external_source: vibemachine`. Comment ids are UUIDs, so a comment's number is its
+creation time (ms). Plane priorities give `priority:` labels; labels named `bug`, `feature`, … give the task type as
+for git issues. Author trust: the API key's own user = owner, a project member or admin = collaborator, guests and
+everyone else = anyone. The project, its states, labels and members are read once a minute at most. Ops and polling as
+for Jira. Contract: `plane.contract.test.ts` on synthetic fixtures from the scripted instance `test/fake-plane.ts`; a
+self-hosted Plane (API, worker, Postgres, Redis, object storage) is too heavy for a light integration service.
 **Webhooks** (tasks VM-14, VM-781, VM-784): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
 or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
 `github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project

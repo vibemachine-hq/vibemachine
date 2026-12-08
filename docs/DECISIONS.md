@@ -4122,3 +4122,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   ways keeps one agreed status per link (`reported`); VibeMachine wins when both sides moved, the tracker never sets
   statuses runs own, and a move the task cannot make (e.g. ready for an unapproved untrusted task) is reverted on the
   issue. Jira fixtures are synthetic (scripted site) until a test Jira Cloud site exists.
+- **Plane on synthetic fixtures, comment numbers from creation times** (agent, VM-847, 2026-12-08): a self-hosted Plane
+  needs five services and well over the 512 MB a light integration service may use, so its contract runs on fixtures
+  generated from a scripted instance (as the acceptance allows). Plane comment ids are UUIDs while the provider sync
+  orders comments by a numeric id; the adapter uses the creation time in ms, which orders them the same way.
