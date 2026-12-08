@@ -3509,16 +3509,17 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
   expect(w.problems, 'controller-queued: errors').toEqual([]);
 });
 
-test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
+test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353, VM-1258)', async ({
   page,
 }, info) => {
-  // 15 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
-  test.setTimeout(75_000);
+  // 15 tabs and 2 workshop tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  test.setTimeout(90_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
   /** The active item lies inside its row (2 px tolerance for the underline). */
   const inView = async (row: ReturnType<Page['locator']>) => {
-    const active = row.locator('[aria-current="page"]');
+    // The current tab's link, or the More toggle while a tab behind it is current (VM-1258).
+    const active = row.locator('[aria-current="page"], [data-current-tab]').first();
     const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
     return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
   };
@@ -3550,6 +3551,11 @@ test('project tabs: the active tab is fully in view on every tab after the count
     const moreRow = page.getByRole('navigation', { name: 'More project sections' });
     await expect(moreRow).toHaveCount(behindMore ? 1 : 0);
     await expect.poll(() => inView(behindMore ? moreRow : row), `${tab}: active tab in view`).toBe(true);
+    if (behindMore) {
+      // The main row keeps its current item, the More toggle, in view too (VM-1258: it was scrolled off at 390 px).
+      await expect(row.locator('button[aria-current="true"][data-current-tab]')).toHaveCount(1);
+      await expect.poll(() => inView(row), `${tab}: the More toggle in view`).toBe(true);
+    }
     if (!phone) {
       const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
       expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
@@ -3559,6 +3565,15 @@ test('project tabs: the active tab is fully in view on every tab after the count
       }
     }
     if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
+  }
+  // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
+  for (const tab of ['board', 'runs']) {
+    await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
+    await settle(page);
+    const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+    await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
+    await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
+    if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
   }
   // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
   for (const section of ['tools', 'notifications', 'diagnostics']) {

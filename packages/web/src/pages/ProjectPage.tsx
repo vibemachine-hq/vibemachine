@@ -368,6 +368,10 @@ function ProjectTabsNav({
             type="button"
             aria-expanded={moreOpen}
             aria-controls="project-more-tabs"
+            // The current item of the main row while one of its tabs is current: scrolled into view like a tab
+            // (VM-1258), announced as current.
+            aria-current={current.more ? 'true' : undefined}
+            data-current-tab={current.more ? '' : undefined}
             onClick={() => setMoreOpen((o) => !o)}
             className={`${TAB_CLASS} inline-flex items-center gap-1 ${current.more ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'}`}
           >
