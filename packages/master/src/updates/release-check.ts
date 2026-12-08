@@ -235,6 +235,8 @@ export interface ReleaseCheckState {
   error: string | null;
   /** The tag `auto_apply` last started (once per tag). */
   auto_applied: string | null;
+  /** The master created the self-update pipeline of an install.sh install once (VM-1345): not again after a delete. */
+  pipeline_created?: boolean;
 }
 
 const EMPTY: ReleaseCheckState = {
@@ -327,6 +329,11 @@ export class MasterReleaseCheck {
 
   state(): ReleaseCheckState {
     return this.deps.store.read() ?? EMPTY;
+  }
+
+  /** Records that the self-update pipeline was created (VM-1345). */
+  markPipelineCreated(): void {
+    this.deps.store.write({ ...this.state(), pipeline_created: true });
   }
 
   /** The newest release of the configured channel when it is newer than the running build; else null. */

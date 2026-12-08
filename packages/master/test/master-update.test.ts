@@ -17,6 +17,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import { SecretVault } from '../src/secrets/index.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
+import type { PipelineStepContext, PipelineTargets } from '../src/pipelines/targets.js';
 import type { ReleaseSource } from '../src/updates/release-check.js';
 import { memoryDb } from './db.js';
 import { shellTarget, type ShellTarget } from './pipeline-targets.js';
@@ -41,18 +42,21 @@ const source: ReleaseSource = {
   compare: async () => null,
 };
 
-beforeEach(async () => {
+/** A master; `install` = installed with install.sh (its self-update pipeline is created at start, VM-1345). */
+async function boot(opts: { install?: boolean; targets?: PipelineTargets } = {}): Promise<void> {
+  await app?.close();
+  db?.close();
   db = memoryDb();
-  dir = mkdtempSync(join(tmpdir(), 'vibem-master-update-'));
-  target = shellTarget(dir);
-  tags = ['v0.4.0', 'v0.5.0', 'latest'];
   const tokens = new TokenService({ repos: db.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   global = tokens.create({ scope: 'controller:global' }).secret;
   const vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
   vault.put({ name: 'SELF_UPDATE_PASSWORD', value: 'fake-password-0001' }); // secret-scan: allow (fake)
   app = await buildApp({
-    env: loadEnv({ VIBEM_ROLE: 'master', VIBEM_INSTALL_METHOD: 'install.sh', VIBEM_INSTALL_DIR: '/opt/vibemachine' }),
+    env: loadEnv({
+      VIBEM_ROLE: 'master',
+      ...(opts.install ? { VIBEM_INSTALL_METHOD: 'install.sh', VIBEM_INSTALL_DIR: '/opt/vibemachine' } : {}),
+    }),
     logger: pino({ level: process.env.DEBUG_LOG ? 'error' : 'silent' }),
     db,
     tokens,
@@ -66,9 +70,24 @@ beforeEach(async () => {
       release: true,
     },
     releaseSource: source,
-    pipelineTargets: { ssh: target },
+    pipelineTargets: { ssh: target, ...opts.targets },
+    // Retry waits are 1 ms per second (the health step retries 5 × 10 s).
+    pipelineTiming: {
+      sleep: (ms, signal) =>
+        new Promise((resolve) => {
+          const t = setTimeout(resolve, ms / 1000);
+          signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
+        }),
+    },
   });
   await app.ready();
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'vibem-master-update-'));
+  target = shellTarget(dir);
+  tags = ['v0.4.0', 'v0.5.0', 'latest'];
+  await boot();
 });
 afterEach(async () => {
   await app.close();
@@ -126,7 +145,7 @@ describe('master update check (VM-1334)', () => {
       available: false,
       latest: null,
       current: { version: '0.4.0', tag: 'v0.4.0' },
-      apply: { configured: false, pipeline: 'self-update', install: { method: 'install.sh', dir: '/opt/vibemachine' } },
+      apply: { configured: false, pipeline: 'self-update', install: null },
     });
     expect(before.apply.reason).toContain('no global pipeline "self-update"');
 
@@ -207,5 +226,54 @@ describe('master update check (VM-1334)', () => {
     expect((await call('GET', '/system/update', ctl)).status).toBe(200);
     expect((await call('POST', '/system/update/check', ctl)).status).toBe(403);
     expect((await call('POST', '/system/update/apply', ctl, {})).status).toBe(403);
+  });
+
+  describe('an install.sh install (VM-1345)', () => {
+    /** A fake `self` target: records the actions, answers the outputs the real one writes. */
+    const selfFake = (actions: string[]) => ({
+      run: async (ctx: PipelineStepContext) => {
+        const action = ctx.step.target.self!.action;
+        actions.push(`${action}${ctx.env.TAG ? ` ${ctx.env.TAG}` : ''}`);
+        if (action === 'backup') return { exit_code: 0, output: 'backup=/data/backups/b\n' };
+        if (action === 'update') return { exit_code: 0, output: 'previous=v0.4.0\n' };
+        return { exit_code: 0 };
+      },
+    });
+    const httpFake = (status: number) => ({
+      run: async () => ({ exit_code: status === 200 ? 0 : 1 }),
+    });
+
+    it('gets its self-update pipeline at start: Update now runs backup, update, wait and health', async () => {
+      const actions: string[] = [];
+      await boot({ install: true, targets: { self: selfFake(actions), http: httpFake(200) } });
+      const p = db.repos.pipelines.getByName(null, 'self-update')!;
+      expect(p).toMatchObject({ approval: true, created_by: 'system', project_id: null });
+      expect(p.steps.map((s) => Object.keys(s.target)[0])).toEqual(['self', 'self', 'self', 'http']);
+      const s = (await call('POST', '/system/update/check', owner)).body as unknown as MasterUpdateStatus;
+      expect(s.apply).toMatchObject({ configured: true, install: { method: 'install.sh', dir: '/opt/vibemachine' } });
+      const r = (await call('POST', '/system/update/apply', owner, {})).body as unknown as MasterUpdateApplyResult;
+      const done = await settled(r.run.id);
+      expect(done.status).toBe('succeeded');
+      expect(actions).toEqual(['backup v0.5.0', 'update v0.5.0', 'wait v0.5.0']);
+      // Deleted by the owner: not created again at the next start.
+      expect((await call('DELETE', '/pipelines/self-update', owner)).status).toBe(200);
+    });
+
+    it('a failed health check after the update runs the rollback step', async () => {
+      const actions: string[] = [];
+      await boot({ install: true, targets: { self: selfFake(actions), http: httpFake(503) } });
+      await call('POST', '/system/update/check', owner);
+      const r = (await call('POST', '/system/update/apply', owner, {})).body as unknown as MasterUpdateApplyResult;
+      const done = await settled(r.run.id);
+      expect(done.status).toBe('failed');
+      expect(actions).toEqual(['backup v0.5.0', 'update v0.5.0', 'wait v0.5.0', 'rollback v0.5.0']);
+      expect(done.steps.map((x) => `${x.phase}:${x.name}:${x.status}`)).toEqual([
+        'main:backup:succeeded',
+        'main:update:succeeded',
+        'main:wait:succeeded',
+        'main:health:failed',
+        'rollback:restore:succeeded',
+      ]);
+    });
   });
 });

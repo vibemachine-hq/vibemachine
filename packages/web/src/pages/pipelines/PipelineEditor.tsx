@@ -15,6 +15,7 @@ import { Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
   COMMAND_KINDS,
+  SELF_ACTION_LABELS,
   TARGET_KINDS,
   TARGET_LABELS,
   TRIGGER_LABELS,
@@ -883,7 +884,8 @@ function StepForm({
   const typical = useTypicalUsage(projectId, kind === 'agent' ? String(t.mode ?? 'test') : null);
   const cost = agentCostText(step, typical);
   // Script steps first (VM-1192): the agent check is the exception, listed apart.
-  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && k === 'node'));
+  // `self` (VM-1345) updates this master: global pipelines only.
+  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && k === 'node') && !(!global && k === 'self'));
   return (
     <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3 max-md:px-2">
       <Row label="Name">
@@ -1227,6 +1229,23 @@ function TargetFields({
             />
           </Row>
         </>
+      );
+    case 'self':
+      return (
+        <Row label="Action">
+          <select
+            aria-label="Self action"
+            value={String(t.action ?? 'backup')}
+            onChange={(e) => setT({ action: e.target.value })}
+            className={`${SELECT} md:w-96`}
+          >
+            {Object.entries(SELF_ACTION_LABELS).map(([k, label]) => (
+              <option key={k} value={k}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </Row>
       );
     case 'agent':
       return (

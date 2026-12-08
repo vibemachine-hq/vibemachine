@@ -185,7 +185,7 @@ import {
   toolUpdateJob,
   toolUpdateRunner,
 } from './tools/updates.js';
-import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
+import { DockerEngine, npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatRequestRoutes } from './api/chat-requests.js';
@@ -384,6 +384,8 @@ import {
   type UpdatesConfig,
 } from './updates/release-check.js';
 import { MasterUpdater, masterUpdateStatus } from './updates/apply.js';
+import { ensureSelfUpdatePipeline } from './updates/self-update-pipeline.js';
+import { SelfTarget } from './pipelines/targets/self.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
 import { NodeResourceHistory } from './nodes/resource-history.js';
@@ -4412,8 +4414,23 @@ export async function buildApp({
               }),
             }
           : {};
+        // The self-update of an install.sh install on the master's own Docker (VM-1345); tests replace it.
+        const selfTarget = new SelfTarget({
+          install: env.install ?? null,
+          docker: new DockerEngine(),
+          backup: backups ? (log) => backups.backupNow('self-update', log) : undefined,
+          currentTag: () => {
+            const image = masterBuildInfo.image;
+            const at = image ? image.lastIndexOf(':') : -1;
+            return image && at > image.lastIndexOf('/') ? image.slice(at + 1) : null;
+          },
+          selfContainer: process.env.HOSTNAME,
+          helperImage: process.env.VIBEM_SELF_UPDATE_HELPER_IMAGE?.trim() || undefined,
+          rawUrl: process.env.VIBEM_SELF_UPDATE_RAW_URL?.trim() || undefined,
+        });
         stepTargets = {
           ...agentTarget,
+          self: selfTarget,
           ...(pipelineTargets ??
             (() => {
               const onNodes = nodeScripts ? nodeTargets(nodeScripts) : {};
@@ -4536,6 +4553,24 @@ export async function buildApp({
         registerPipelineRoutes(api, { repos: db.repos }, pipelines, pipelineRuns);
         // "Update now" of the master (task VM-1334): the global self-update pipeline with TAG.
         masterUpdaterRef = new MasterUpdater({ repos: db.repos, runs: pipelineRuns, install: env.install ?? null });
+        // An install.sh install gets that pipeline by itself (VM-1345): `self` steps, no SSH.
+        if (releaseCheck) {
+          app.addHook('onReady', async () => {
+            try {
+              const done = ensureSelfUpdatePipeline({
+                pipelines,
+                exists: () => !!db.repos.pipelines.getByName(null, 'self-update'),
+                install: env.install,
+                port: env.port,
+                createdBefore: () => releaseCheck.state().pipeline_created === true,
+                markCreated: () => releaseCheck.markPipelineCreated(),
+              });
+              if (done === 'created') app.log.info({ dir: env.install?.dir }, 'self-update pipeline created');
+            } catch (err) {
+              app.log.warn({ err }, 'self-update pipeline');
+            }
+          });
+        }
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,

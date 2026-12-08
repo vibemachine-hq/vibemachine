@@ -165,7 +165,28 @@ export const PipelineAgentTarget = z.strictObject({
   account: z.string().min(1).max(100).optional(),
 });
 
-export const PIPELINE_TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'agent'] as const;
+/**
+ * `self` (VM-1345): this master's own installation, for its self-update pipeline (§17.45.9) on an install.sh install
+ * (`VIBEM_INSTALL_METHOD`, `VIBEM_INSTALL_DIR`) — `backup` (the master's own backup job, output `backup`), `update`
+ * (records the running version as output `previous` and starts a detached helper container on the master's Docker
+ * that runs the target release's install.sh with `--version $TAG` against the install), `wait` (that helper's result;
+ * mark it `resume_after_restart`) and `rollback` (the backup and the previous version back, detached). Global
+ * pipelines only; no `run`.
+ */
+export const PIPELINE_SELF_ACTIONS = ['backup', 'update', 'wait', 'rollback'] as const;
+export type PipelineSelfAction = (typeof PIPELINE_SELF_ACTIONS)[number];
+export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_ACTIONS) });
+
+export const PIPELINE_TARGET_KINDS = [
+  'node',
+  'ssh',
+  'docker',
+  'portainer',
+  'kubernetes',
+  'http',
+  'agent',
+  'self',
+] as const;
 export type PipelineTargetKind = (typeof PIPELINE_TARGET_KINDS)[number];
 /** Targets whose steps take a shell command (`run`). */
 export const PIPELINE_COMMAND_TARGETS: readonly PipelineTargetKind[] = ['node', 'ssh', 'docker'];
@@ -182,6 +203,7 @@ export const PipelineTarget = named(
       kubernetes: PipelineKubernetesTarget.optional(),
       http: PipelineHttpTarget.optional(),
       agent: PipelineAgentTarget.optional(),
+      self: PipelineSelfTarget.optional(),
     })
     .refine((t) => Object.values(t).filter((v) => v !== undefined).length === 1, {
       message: `a target names exactly one of ${PIPELINE_TARGET_KINDS.join(', ')}`,

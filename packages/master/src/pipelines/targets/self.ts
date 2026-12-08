@@ -1,0 +1,316 @@
+/**
+ * The `self` pipeline target (task VM-1345, SPEC §17.45.9): the self-update of a master installed with install.sh,
+ * without SSH. The master has the host's Docker socket (it is also the first node) and install.sh records where the
+ * install lives (`VIBEM_INSTALL_METHOD`, `VIBEM_INSTALL_DIR`), so the update runs in a helper container on that Docker
+ * with the install directory mounted at its host path:
+ *
+ * - `backup`: the master's own backup (the backup service, no API token), output `backup=<path>`.
+ * - `update`: output `previous=<running tag>`, then starts the detached helper `vibem-self-update-<run>` that downloads
+ *   the target release's install.sh and runs `install.sh --version $TAG` on the install (compose files, `.env`, pull,
+ *   `compose up -d`, health check). An unhealthy start rolls back in the helper: install.sh of the previous version with
+ *   `--no-start`, the backup restored (`vibem-master restore --force` in a one-off master container), the previous
+ *   version started. The helper survives the master's restart; its exit code is the result (0 updated, 1 rolled back,
+ *   2 failed).
+ * - `wait` (mark it `resume_after_restart`): waits for that helper, logs its output and answers its exit code.
+ * - `rollback`: the same rollback in a detached helper (`…-rollback`); returns at once (the master restarts).
+ * Global pipelines only.
+ */
+import { DockerApiError, type DockerEngine } from '@vibem/node';
+import type { PipelineCheck, PipelineStep } from '@vibem/shared';
+import type {
+  PipelineStepContext,
+  PipelineStepResult,
+  PipelineTargetPipeline,
+  PipelineTargetRunner,
+} from '../targets.js';
+
+export const DEFAULT_SELF_UPDATE_HELPER_IMAGE = 'docker:27-cli';
+export const DEFAULT_INSTALL_RAW_URL = 'https://raw.githubusercontent.com/vibemachine-hq/vibemachine';
+const HELPER_MEMORY = 256 * 1024 * 1024;
+const POLL_MS = 2000;
+const LOG_TAIL = 80;
+
+/**
+ * The helper (POSIX sh on the docker CLI image: busybox, docker, compose). Env: MODE update|rollback, TAG, PREVIOUS,
+ * DIR, METHOD, RAW_URL, BACKUP. Exit 0 = done, 1 = the update failed and was rolled back, 2 = failed.
+ */
+export const SELF_UPDATE_HELPER_SCRIPT = String.raw`
+set -u
+say() { echo "self-update: $*"; }
+cd "$DIR" || { say "no install in $DIR"; exit 2; }
+env_of() { sed -n "s/^$1=//p" .env | head -n1; }
+# install.sh as the install's own user, project, registry, run image and extra compose files.
+SUDO_UID=$(env_of VIBEM_UID); SUDO_GID=$(env_of VIBEM_GID)
+export SUDO_UID="\${SUDO_UID:-1000}" SUDO_GID="\${SUDO_GID:-1000}"
+export VIBEM_INSTALL_PROJECT="$(env_of COMPOSE_PROJECT_NAME)" VIBEM_INSTALL_RAW_URL="$RAW_URL"
+reg=$(env_of VIBEM_REGISTRY); [ -z "$reg" ] || export VIBEM_REGISTRY="$reg"
+run=$(env_of VIBEM_RUN_IMAGE); [ -z "$run" ] || export VIBEM_RUN_IMAGE="$run"
+files=$(env_of COMPOSE_FILE)
+extra=$(printf '%s' "$files" | sed -e 's#^docker-compose.yml:docker-compose.release.yml:\{0,1\}##' -e 's#^src/docker-compose.yml:\{0,1\}##')
+[ -z "$extra" ] || export VIBEM_INSTALL_EXTRA_COMPOSE="$extra"
+src=""; [ "$METHOD" = install.sh-source ] && src=--from-source
+tmp=$(mktemp -d)
+installer() { # installer <tag> [args]: install.sh of that release
+  tag=$1; shift
+  if ! wget -qO "$tmp/install-$tag.sh" "$RAW_URL/$tag/install.sh"; then
+    say "could not download install.sh of $tag from $RAW_URL"
+    return 1
+  fi
+  sh "$tmp/install-$tag.sh" --dir "$DIR" --version "$tag" $src "$@"
+}
+rollback() { # rollback <tag>: the previous version's files, the backup, then start it
+  prev=$1
+  [ -n "$prev" ] || { say "no previous version recorded"; return 1; }
+  say "rolling back to $prev"
+  installer "$prev" --no-start || return 1
+  if [ -n "$BACKUP" ]; then
+    say "restoring $BACKUP"
+    docker compose stop master || true
+    docker compose run --rm --no-deps -T master vibem-master restore "$BACKUP" --force || return 1
+  else
+    say "no backup recorded: only the version goes back"
+  fi
+  installer "$prev"
+}
+case "$MODE" in
+  update)
+    say "updating $DIR from \${PREVIOUS:-?} to $TAG"
+    # A moment for the pipeline to record the update step before the master restarts.
+    sleep "\${SELF_UPDATE_APPLY_DELAY:-3}"
+    if installer "$TAG"; then say "healthy on $TAG"; exit 0; fi
+    say "the update to $TAG failed"
+    if [ "$PREVIOUS" = "$TAG" ]; then exit 2; fi
+    if rollback "$PREVIOUS"; then say "rolled back to $PREVIOUS"; exit 1; fi
+    say "the rollback failed: see the log above"
+    exit 2
+    ;;
+  rollback)
+    sleep "\${SELF_UPDATE_APPLY_DELAY:-3}"
+    if rollback "$PREVIOUS"; then say "rolled back to $PREVIOUS"; exit 0; fi
+    exit 2
+    ;;
+  *) say "unknown MODE $MODE"; exit 2 ;;
+esac
+`.replaceAll('\\$', '$');
+
+export interface SelfInstall {
+  /** `install.sh` or `install.sh-source`. */
+  method: string;
+  dir: string | null;
+}
+
+export interface SelfTargetOptions {
+  /** The recorded install (`VIBEM_INSTALL_*`); null = not an install.sh install: every step fails with why. */
+  install: SelfInstall | null;
+  docker: Pick<DockerEngine, 'json' | 'imageExists' | 'imagePull' | 'logs'>;
+  /** The master's own backup; answers its path. */
+  backup?: ((log: (line: string) => void) => Promise<string>) | undefined;
+  /** The running image's tag (`VIBEM_IMAGE`), the version a rollback goes back to. */
+  currentTag: () => string | null;
+  /** This master's container id (its host name in Docker), to find the host path of its Docker socket. */
+  selfContainer?: string | undefined;
+  helperImage?: string | undefined;
+  rawUrl?: string | undefined;
+  /** Extra helper env (tests: `SELF_UPDATE_APPLY_DELAY`). */
+  helperEnv?: Record<string, string> | undefined;
+  pollMs?: number;
+}
+
+/** `vibem-self-update-<run id>` (lower case: Docker names). */
+export const helperName = (runId: string, rollback = false) =>
+  `vibem-self-update-${runId.toLowerCase()}${rollback ? '-rollback' : ''}`;
+
+const sleep = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const t = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
+  });
+
+const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$/;
+
+interface Inspect {
+  State?: { Status?: string; Running?: boolean; ExitCode?: number };
+  Mounts?: { Source?: string; Destination?: string }[];
+}
+
+export class SelfTarget implements PipelineTargetRunner {
+  constructor(private readonly opts: SelfTargetOptions) {}
+
+  /** Why this master cannot run `self` steps (null: it can). */
+  unavailable(): string | null {
+    const i = this.opts.install;
+    if (!i || !i.method.startsWith('install.sh')) {
+      return 'this master was not installed with install.sh (VIBEM_INSTALL_METHOD): use an ssh step to its host';
+    }
+    if (!i.dir) return 'the install directory is not known (VIBEM_INSTALL_DIR)';
+    return null;
+  }
+
+  validate(_step: PipelineStep, pipeline: PipelineTargetPipeline): string[] {
+    const out: string[] = [];
+    if (pipeline.project_id) out.push('only global pipelines update this master');
+    const why = this.unavailable();
+    if (why) out.push(why);
+    return out;
+  }
+
+  async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline): Promise<PipelineCheck[]> {
+    const problems = this.validate(step, pipeline);
+    if (problems.length) return problems.map((detail) => ({ check: 'self', status: 'error', detail }));
+    const action = step.target.self?.action ?? '?';
+    const image = this.helperImage();
+    const present = await this.opts.docker.imageExists(image).catch(() => false);
+    return [
+      {
+        check: 'self',
+        status: 'ok',
+        detail:
+          action === 'backup'
+            ? 'backs up this master'
+            : `${action} of the install in ${this.opts.install!.dir} through a helper container (${image}${present ? '' : ', pulled first'})`,
+      },
+    ];
+  }
+
+  private helperImage(): string {
+    return this.opts.helperImage ?? DEFAULT_SELF_UPDATE_HELPER_IMAGE;
+  }
+
+  async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
+    const why = this.unavailable();
+    if (why) throw new Error(why);
+    const action = ctx.step.target.self?.action;
+    switch (action) {
+      case 'backup': {
+        if (!this.opts.backup) throw new Error('this master keeps no backups (its database is in memory)');
+        const path = await this.opts.backup((line) => ctx.log(`${line}\n`));
+        ctx.log(`backup: ${path}\n`);
+        return { exit_code: 0, output: `backup=${path}\n` };
+      }
+      case 'update': {
+        const tag = ctx.env.TAG ?? '';
+        if (!TAG_RE.test(tag)) throw new Error(`TAG is not an image tag: "${tag}"`);
+        const previous = this.opts.currentTag() ?? '';
+        await this.startHelper(ctx, 'update', tag, previous);
+        ctx.log(`updating from ${previous || '?'} to ${tag} in ${helperName(ctx.run.id)} (detached)\n`);
+        return { exit_code: 0, output: `previous=${previous}\n` };
+      }
+      case 'wait':
+        return this.wait(ctx);
+      case 'rollback': {
+        const previous = ctx.env.VIBEM_STEP_UPDATE_PREVIOUS ?? this.opts.currentTag() ?? '';
+        await this.startHelper(ctx, 'rollback', previous, previous);
+        ctx.log(`rolling back to ${previous || '?'} in ${helperName(ctx.run.id, true)} (detached)\n`);
+        return { exit_code: 0 };
+      }
+      default:
+        throw new Error(`unknown self action ${String(action)}`);
+    }
+  }
+
+  /** The host path of the Docker socket this master uses (its own mount), else the default. */
+  private async socketSource(): Promise<string> {
+    if (this.opts.selfContainer) {
+      try {
+        const me = await this.opts.docker.json<Inspect>(
+          'GET',
+          `/containers/${encodeURIComponent(this.opts.selfContainer)}/json`,
+        );
+        const m = me.Mounts?.find((x) => x.Destination === '/var/run/docker.sock');
+        if (m?.Source) return m.Source;
+      } catch {
+        // Not in a container (or not visible): the default path.
+      }
+    }
+    return '/var/run/docker.sock';
+  }
+
+  private async startHelper(ctx: PipelineStepContext, mode: 'update' | 'rollback', tag: string, previous: string) {
+    const name = helperName(ctx.run.id, mode === 'rollback');
+    const existing = await this.inspect(name);
+    if (existing) {
+      // A retried step: the helper is already at work (or done); never start a second update.
+      ctx.log(`${name} exists already (${existing.State?.Status ?? '?'}): not started again\n`);
+      return;
+    }
+    const image = this.helperImage();
+    if (!(await this.opts.docker.imageExists(image))) {
+      ctx.log(`pulling ${image}\n`);
+      await this.opts.docker.imagePull(image);
+    }
+    const dir = this.opts.install!.dir!;
+    const env = {
+      MODE: mode,
+      TAG: tag,
+      PREVIOUS: previous,
+      DIR: dir,
+      METHOD: this.opts.install!.method,
+      RAW_URL: this.opts.rawUrl ?? DEFAULT_INSTALL_RAW_URL,
+      BACKUP: ctx.env.VIBEM_STEP_BACKUP_BACKUP ?? '',
+      ...this.opts.helperEnv,
+    };
+    const created = await this.opts.docker.json<{ Id: string }>(
+      'POST',
+      `/containers/create?name=${encodeURIComponent(name)}`,
+      {
+        Image: image,
+        Entrypoint: ['sh', '-c', SELF_UPDATE_HELPER_SCRIPT],
+        Cmd: [],
+        User: '0:0',
+        WorkingDir: dir,
+        Env: Object.entries(env).map(([k, v]) => `${k}=${v}`),
+        Labels: {
+          'vibem.managed': 'true',
+          'vibem.kind': 'self-update',
+          'vibem.created-by': 'system',
+          'vibem.pipeline-run': ctx.run.id,
+        },
+        HostConfig: {
+          Binds: [`${await this.socketSource()}:/var/run/docker.sock`, `${dir}:${dir}`],
+          Memory: HELPER_MEMORY,
+          MemorySwap: HELPER_MEMORY,
+          PidsLimit: 256,
+          RestartPolicy: { Name: 'no' },
+        },
+      },
+    );
+    await this.opts.docker.json('POST', `/containers/${created.Id}/start`);
+  }
+
+  private async inspect(name: string): Promise<Inspect | null> {
+    try {
+      return await this.opts.docker.json<Inspect>('GET', `/containers/${encodeURIComponent(name)}/json`);
+    } catch (err) {
+      if (err instanceof DockerApiError && err.status === 404) return null;
+      throw err;
+    }
+  }
+
+  /** Waits for the update helper; its log goes into the step log, its exit code is the step's. */
+  private async wait(ctx: PipelineStepContext): Promise<PipelineStepResult> {
+    const name = helperName(ctx.run.id);
+    for (;;) {
+      const c = await this.inspect(name);
+      if (!c) throw new Error(`no update helper ${name}: the update step did not start one`);
+      if (c.State?.Status === 'exited' || c.State?.Status === 'dead') {
+        const code = c.State.ExitCode ?? 2;
+        const tail = await this.opts.docker.logs(name, { tail: LOG_TAIL }).catch(() => '');
+        if (tail) ctx.log(tail.endsWith('\n') ? tail : `${tail}\n`);
+        ctx.log(
+          code === 0
+            ? 'updated\n'
+            : code === 1
+              ? 'the update failed and was rolled back\n'
+              : 'the update failed and could not be rolled back\n',
+        );
+        await this.opts.docker.json('DELETE', `/containers/${encodeURIComponent(name)}?force=true`).catch(() => {});
+        return {
+          exit_code: code,
+          output: `result=${code === 0 ? 'updated' : code === 1 ? 'rolled_back' : 'failed'}\n`,
+        };
+      }
+      if (ctx.signal.aborted) throw new Error(`stopped waiting for ${name} (${String(ctx.signal.reason ?? 'abort')})`);
+      await sleep(this.opts.pollMs ?? POLL_MS, ctx.signal);
+    }
+  }
+}
