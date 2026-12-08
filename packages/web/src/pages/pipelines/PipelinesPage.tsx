@@ -15,6 +15,7 @@ import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
+import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js';
@@ -119,14 +120,22 @@ function PipelineList({ project, base }: { project: Project | null; base: string
                 : null
               : `${pipelinesBase(null)}/${p.name}`;
             return (
-              <li key={p.id} className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3">
+              // The whole row opens the pipeline (task 534 pattern); on phones its links are 44 px tall (VM-1253).
+              <li
+                key={p.id}
+                {...(href ? rowProps() : {})}
+                className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3 ${href ? ROW : ''}`}
+              >
                 <Workflow size={15} className="shrink-0 text-tx3" aria-hidden="true" />
                 <div className="flex min-w-0 flex-1 flex-col">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     {href ? (
-                      <Link to={href} className="font-mono text-[13px] font-semibold text-blue hover:underline">
+                      <RowLink
+                        to={href}
+                        className="font-mono text-[13px] font-semibold break-all text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+                      >
                         {p.name}
-                      </Link>
+                      </RowLink>
                     ) : (
                       <span className="font-mono text-[13px] font-semibold">{p.name}</span>
                     )}
@@ -172,7 +181,11 @@ function LastRun({ pipeline, href }: { pipeline: Pipeline; href: string | null }
     </span>
   );
   return href ? (
-    <Link to={`${href}/runs/${run.id}`} aria-label={`Last run of ${pipeline.name}: ${run.status}`}>
+    <Link
+      to={`${href}/runs/${run.id}`}
+      aria-label={`Last run of ${pipeline.name}: ${run.status}`}
+      className="inline-flex items-center max-md:min-h-11"
+    >
       {body}
     </Link>
   ) : (

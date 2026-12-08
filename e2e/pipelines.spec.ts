@@ -188,3 +188,38 @@ test('pipelines: the agent check is the exception, with its form and expected to
   await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/e2e-agent-${info.project.name}$`));
   expect(problems).toEqual([]);
 });
+
+test('pipelines: a list row opens its pipeline from anywhere; phone links are 44 px tall (VM-1253)', async ({
+  page,
+}, info) => {
+  test.setTimeout(loadMs(90_000));
+  const phone = info.project.name === 'phone';
+  const name = `e2e-row-${info.project.name}`;
+  const health = `${base()}/api/v1/health`;
+  const made = await page.request.post(`${base()}/api/v1/pipelines`, {
+    data: { project: 'shop', name, steps: [{ name: 'health', target: { http: { method: 'GET', url: health } } }] },
+  });
+  expect(made.ok(), `POST /pipelines: ${made.status()} ${await made.text()}`).toBe(true);
+  const { id } = (await made.json()) as { id: string };
+  const ran = await page.request.post(`${base()}/api/v1/pipelines/${id}/run`, { data: {} });
+  expect(ran.ok()).toBe(true);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    for (const path of ['/pipelines', '/projects/shop/pipelines']) {
+      await page.goto(`${base()}${path}`);
+      const row = page.getByRole('list', { name: 'Pipeline list' }).getByRole('listitem').filter({ hasText: name });
+      await expect(row.getByRole('link', { name: /^Last run of / })).toBeVisible({ timeout: loadMs(30_000) });
+      for (const link of await row.getByRole('link').all()) {
+        const box = (await link.boundingBox())!;
+        if (phone) expect(box.height, `${path}: link height on a phone`).toBeGreaterThanOrEqual(44);
+      }
+      await shot(page, info, `vm1253-${path === '/pipelines' ? 'global' : 'project'}-${theme}`);
+    }
+    // A click on the row's empty space opens the pipeline.
+    const row = page.getByRole('list', { name: 'Pipeline list' }).getByRole('listitem').filter({ hasText: name });
+    const box = (await row.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height - 4);
+    await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}$`));
+  }
+});
