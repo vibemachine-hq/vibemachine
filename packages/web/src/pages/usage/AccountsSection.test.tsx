@@ -4,7 +4,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AccountUsage, AccountUsageReport, AccountUsageWindow } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { accountUsageKey, AccountsSection, forecastText, linePaths, minutesLabel } from './AccountsSection.js';
+import {
+  accountUsageKey,
+  AccountsSection,
+  forecastText,
+  limitBands,
+  linePaths,
+  minutesLabel,
+} from './AccountsSection.js';
 
 const NOW = Date.now();
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -119,5 +126,37 @@ describe('Usage page accounts (VM-1008)', () => {
     expect(minutesLabel(45)).toBe('45 min');
     expect(minutesLabel(130)).toBe('2 h 10 min');
     expect(minutesLabel(60 * 72)).toBe('3 days');
+  });
+});
+
+describe('at-limit bands stay inside the plot (VM-1262)', () => {
+  const l = (...m: number[]) => m.map((limited_min) => ({ limited_min }));
+  it('clips the first and last slots to half bands', () => {
+    // Two slots, the last limited: it covers the right half only, not W/2…1.5W.
+    expect(limitBands(l(0, 25), 600)).toEqual([[300, 600]]);
+    expect(limitBands(l(10, 0), 600)).toEqual([[0, 300]]);
+    expect(limitBands(l(0, 5, 0, 0, 5), 600)).toEqual([
+      [75, 225],
+      [525, 600],
+    ]);
+  });
+  it('merges contiguous limited slots into one band (no darker overlap) and fills the plot when all are limited', () => {
+    expect(limitBands(l(5, 5), 600)).toEqual([[0, 600]]);
+    expect(limitBands(l(5, 5, 0, 5, 5, 5), 600)).toEqual([
+      [0, 180],
+      [300, 600],
+    ]);
+    expect(limitBands(l(7), 600)).toEqual([[0, 600]]);
+    expect(limitBands([], 600)).toEqual([]);
+  });
+  it('every band is inside [0, W] for any history', () => {
+    for (let n = 1; n < 30; n++) {
+      const h = l(...Array.from({ length: n }, (_, i) => (i * 7) % 3));
+      for (const [a, b] of limitBands(h, 600)) {
+        expect(a).toBeGreaterThanOrEqual(0);
+        expect(b).toBeLessThanOrEqual(600);
+        expect(b).toBeGreaterThan(a);
+      }
+    }
   });
 });

@@ -123,6 +123,28 @@ const W = 600;
 const H = 120;
 
 /** Line points of one series; a gap (unknown bucket) breaks the line. */
+/**
+ * The at-limit bands of a history (VM-1262): each limited slot covers the half-way points to its neighbours; contiguous
+ * limited slots merge into one band (no darker overlaps) and every band is clipped to the plot, [0, w] — the first and
+ * last slots get half bands, nothing reaches past the chart.
+ */
+export function limitBands(history: readonly Pick<AccountUsageSample, 'limited_min'>[], w: number): [number, number][] {
+  const slots = history.length;
+  if (!slots) return [];
+  const half = slots <= 1 ? w / 2 : w / (slots - 1) / 2;
+  const at = (i: number) => (slots <= 1 ? w / 2 : (i / (slots - 1)) * w);
+  const bands: [number, number][] = [];
+  history.forEach((s, i) => {
+    if (!s.limited_min) return;
+    const from = Math.max(0, at(i) - half);
+    const to = Math.min(w, at(i) + half);
+    const last = bands.at(-1);
+    if (last && from <= last[1] + 1e-9) last[1] = Math.max(last[1], to);
+    else bands.push([from, to]);
+  });
+  return bands;
+}
+
 export function linePaths(
   history: readonly AccountUsageSample[],
   key: 'five_hour' | 'weekly',
@@ -153,7 +175,6 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
   const shown = hover === null ? null : h[hover];
   const slots = h.length;
   const x = (i: number) => (slots <= 1 ? W / 2 : (i / (slots - 1)) * W);
-  const band = slots <= 1 ? W : W / (slots - 1);
   const latest = h.at(-1)!;
   return (
     <div className="min-w-0">
@@ -195,19 +216,17 @@ function HistoryChart({ a, stepS }: { a: AccountUsage; stepS: number }) {
           strokeWidth={1}
           vectorEffect="non-scaling-stroke"
         />
-        {h.map((s, i) =>
-          s.limited_min ? (
-            <rect
-              key={s.at}
-              data-limited=""
-              x={Math.max(0, x(i) - band / 2)}
-              width={band}
-              y={0}
-              height={H}
-              fill="color-mix(in srgb, var(--red) 16%, transparent)"
-            />
-          ) : null,
-        )}
+        {limitBands(h, W).map(([from, to]) => (
+          <rect
+            key={from}
+            data-limited=""
+            x={from}
+            width={to - from}
+            y={0}
+            height={H}
+            fill="color-mix(in srgb, var(--red) 16%, transparent)"
+          />
+        ))}
         {(['five_hour', 'weekly'] as const).map((k) =>
           linePaths(h, k, slots).map((d, j) => (
             <path
