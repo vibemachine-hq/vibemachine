@@ -7,6 +7,7 @@
  */
 export { API_PREFIX, OOM_CHILD_NOTE, PLACEMENT_REFUSED_PREFIX, PROTOCOL_VERSION, VERSION } from './constants.js';
 export { REDACTED, Redactor } from './redact.js';
+export { DEFAULT_GIT_IDENTITY, gitIdentityEnv } from './git-identity.js';
 export { GENERATED_RULES_FILES, RULES_MAX_BYTES, RULES_SOURCE, generatedRules, isGeneratedRules } from './rules.js';
 export {
   EGRESS_MASTER_PORT,
