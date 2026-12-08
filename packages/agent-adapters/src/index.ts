@@ -29,6 +29,12 @@ export function harnessOf(provider: string): Harness | undefined {
 export { ClaudeCodeAdapter, CLAUDE_EFFORT_LEVELS, type ClaudeAdapterOptions } from './claude.js';
 export { CodexAdapter, CODEX_EFFORT_LEVELS, type CodexAdapterOptions } from './codex.js';
 export { OpencodeAdapter, OPENCODE_ENV, openrouterOptions, type OpencodeAdapterOptions } from './opencode.js';
+export {
+  openrouterClaudeModel,
+  openrouterClaudeSpec,
+  OPENROUTER_ANTHROPIC_URL,
+  OPENROUTER_CLAUDE_ENV,
+} from './openrouter-claude.js';
 export { isAuthFailure, limitFromText, resetFromText, type TextLimit } from './limits.js';
 export {
   renderMcpConfig,

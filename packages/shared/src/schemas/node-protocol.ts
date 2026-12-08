@@ -1458,6 +1458,11 @@ export const NodeRunStartMessage = z.object({
      * into opencode's `provider.openrouter.options`. Absent on an openrouter run = `data_collection: deny` only.
      */
     openrouter: OpenrouterRouting.optional(),
+    /**
+     * The harness of a run whose provider has another default (protocol 45, task VM-1316): `claude` = an openrouter run
+     * of an `anthropic/*` model through Claude Code at OpenRouter's Anthropic API. Absent = the provider's harness.
+     */
+    harness: z.literal('claude').optional(),
     repos: z.array(RunStartRepo).max(50),
     /** Tool versions pinned by the project (task 280): installed when missing, on the session PATH instead of current. */
     tools: z.record(z.string().max(64), z.string().max(100)).optional(),

@@ -6111,8 +6111,14 @@ unknown key, a list with a preset or a bad slug is a 400 (`vibem integration set
 provider_order='["anthropic"]' --setting data_collection=deny`; `--setting` replaces the settings, the account's
 `account_kind` stays). The master sends them as `run.start.openrouter` and the node writes them into opencode's
 `provider.openrouter.options` (`{provider: {order?, data_collection}, preset?}`), which opencode sends as the request's
-`provider` object and `preset`; without settings the run still gets `data_collection: deny`. Claude Code as the harness
-for `anthropic/*` models is VM-1316.
+`provider` object and `preset`; without settings the run still gets `data_collection: deny`. Harness (VM-1316):
+`settings.harness` `opencode` (default) or `claude` = Claude Code for the integration's `anthropic/*` models (other
+models stay on opencode). The master sends `run.start.harness: claude` for such a run; the node runs Claude Code with
+`ANTHROPIC_BASE_URL=https://openrouter.ai/api`, the key as `ANTHROPIC_AUTH_TOKEN` (a session secret copied from
+`OPENROUTER_API_KEY`), `ANTHROPIC_API_KEY` empty, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `--model` without
+`openrouter/anthropic/` (`claude-sonnet-5.5`). Claude Code cannot send OpenRouter's routing, so `harness: claude` with
+`provider_order`/`preset` is a 400, and it needs `data_collection: allow` said explicitly (privacy then follows the
+OpenRouter account's own settings); MCP config, skills and tools follow the CLI (Claude's).
 Not planned: storage/backup, network (Tailscale and the like), mobile stores, Gotify/Pushover; later: SSO (after
 proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 

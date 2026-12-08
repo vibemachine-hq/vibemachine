@@ -4181,3 +4181,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   would ignore the field and send prompts without `data_collection: deny`, which must not happen silently. A node with
   no routing on an openrouter run writes `deny`. `allow_fallbacks`, `sort`, `only`/`ignore` and the other routing keys
   are not offered yet (strict schema; a later task can add them).
+- **OpenRouter through Claude Code: per-integration `harness: claude`, anthropic/* models only (agent, VM-1316,
+  2026-12-08).** (1) The harness is a run property (`run.start.harness`, protocol 45 together with VM-1314): the
+  master sets `claude` when the account's integration says `harness: claude` and the model is `anthropic/*`; any other
+  model of that integration stays on opencode instead of failing, so one OpenRouter key serves both. (2) The node runs
+  `ClaudeCodeAdapter` per OpenRouter's Claude Code guide: base URL `https://openrouter.ai/api`, the key as
+  `ANTHROPIC_AUTH_TOKEN` (copied on the node from the session secret, never in the stored env), `ANTHROPIC_API_KEY`
+  empty, nonessential traffic off (the run's egress allows openrouter.ai only); `--model` is the id without
+  `openrouter/anthropic/`, which OpenRouter maps to its Anthropic model — not checked against the live API here (no
+  key; live check with the VM-1216 smoke accounts). (3) Claude Code sends no OpenRouter `provider` object, so
+  `data_collection: deny` cannot be enforced per request: `harness: claude` is refused with `provider_order`/`preset`
+  and without an explicit `data_collection: allow`, instead of silently dropping the default deny.

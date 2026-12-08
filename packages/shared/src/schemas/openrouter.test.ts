@@ -1,6 +1,12 @@
 // OpenRouter routing settings and the run's routing (task VM-1314).
 import { describe, expect, it } from 'vitest';
-import { OpenrouterRouting, OpenrouterSettings, openrouterRouting } from './openrouter.js';
+import {
+  isOpenrouterAnthropicModel,
+  openrouterHarness,
+  OpenrouterRouting,
+  OpenrouterSettings,
+  openrouterRouting,
+} from './openrouter.js';
 
 describe('OpenRouter routing (VM-1314)', () => {
   it('settings: a provider order or a preset, data collection; strict', () => {
@@ -34,5 +40,25 @@ describe('OpenRouter routing (VM-1314)', () => {
     });
     expect(OpenrouterRouting.safeParse({ order: ['a'], preset: 'b', data_collection: 'deny' }).success).toBe(false);
     expect(OpenrouterRouting.safeParse({ order: ['a'] }).success).toBe(false);
+  });
+
+  it('harness claude (VM-1316): anthropic/* models only, no routing, data collection allowed explicitly', () => {
+    const ok = (v: unknown) => OpenrouterSettings.safeParse(v).success;
+    expect(ok({ harness: 'claude', data_collection: 'allow' })).toBe(true);
+    expect(ok({ harness: 'opencode', provider_order: ['anthropic'] })).toBe(true);
+    expect(ok({ harness: 'claude' })).toBe(false);
+    expect(ok({ harness: 'claude', data_collection: 'deny' })).toBe(false);
+    expect(ok({ harness: 'claude', data_collection: 'allow', provider_order: ['anthropic'] })).toBe(false);
+    expect(ok({ harness: 'claude', data_collection: 'allow', preset: 'x' })).toBe(false);
+    expect(ok({ harness: 'codex', data_collection: 'allow' })).toBe(false);
+    expect(isOpenrouterAnthropicModel('openrouter/anthropic/claude-sonnet-5.5')).toBe(true);
+    expect(isOpenrouterAnthropicModel('anthropic/claude-opus-5.5')).toBe(true);
+    expect(isOpenrouterAnthropicModel('openrouter/moonshotai/kimi-k3')).toBe(false);
+    expect(isOpenrouterAnthropicModel('claude-sonnet-5.5')).toBe(false);
+    const cc = { harness: 'claude', data_collection: 'allow' };
+    expect(openrouterHarness(cc, 'openrouter/anthropic/claude-sonnet-5.5')).toBe('claude');
+    expect(openrouterHarness(cc, 'openrouter/openai/gpt-6-luna')).toBeUndefined();
+    expect(openrouterHarness({}, 'openrouter/anthropic/claude-sonnet-5.5')).toBeUndefined();
+    expect(openrouterHarness({ harness: 'claude' }, 'openrouter/anthropic/claude-sonnet-5.5')).toBeUndefined();
   });
 });

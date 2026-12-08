@@ -12,6 +12,7 @@ import type { SheddableRun } from './shedding.js';
 import { readRepoSetup, REPO_SETUP_FILE, type HostSetupKind, type HostSetups } from './host/setup.js';
 import {
   harnessOf,
+  openrouterClaudeSpec,
   openrouterOptions,
   renderMcpConfig,
   type McpFormat,
@@ -135,12 +136,12 @@ export function plainMasterUrl(masterUrl: string, ca: string | undefined): strin
  * servers.
  */
 export function runMcpConfig(
-  run: Pick<RunStart, 'provider' | 'mcp_servers'>,
+  run: Pick<RunStart, 'provider' | 'mcp_servers' | 'harness'>,
   runEnv: Readonly<Record<string, string | undefined>>,
 ): RenderedMcpConfig | null {
   if (!run.mcp_servers?.length) return null;
   return renderMcpConfig(
-    runCli(run.provider) as McpFormat,
+    runCli(run) as McpFormat,
     run.mcp_servers.map((s) => ({ ...s, url: masterRelativeUrl(s.url, runEnv), providers: [run.provider] })),
     runEnv,
   );
@@ -148,10 +149,20 @@ export function runMcpConfig(
 
 /**
  * The CLI that runs a provider's models (its harness, VM-1153/VM-1154): `claude`, `codex` or `opencode` (Gemini,
- * OpenRouter). Tools, skills, MCP config and the version stamp follow the CLI, accounts the provider.
+ * OpenRouter), or the run's own (`run.start.harness`: Claude Code for OpenRouter's anthropic/* models, VM-1316). Tools,
+ * skills, MCP config and the version stamp follow the CLI, accounts the provider.
  */
-export function runCli(provider: string): string {
-  return harnessOf(provider) ?? provider;
+export function runCli(run: Pick<RunStart, 'provider' | 'harness'> | string): string {
+  if (typeof run === 'string') return harnessOf(run) ?? run;
+  return run.harness ?? harnessOf(run.provider) ?? run.provider;
+}
+
+/** The adapter of a run: its harness's for a run with one of its own (VM-1316), else its provider's. */
+function runAdapter(
+  adapters: Readonly<Record<string, ProviderAdapter | undefined>>,
+  run: Pick<RunStart, 'provider' | 'harness'>,
+): ProviderAdapter | undefined {
+  return run.harness ? adapters[run.harness] : adapters[run.provider];
 }
 
 /** Prefix of a server URL the master serves itself ("MCP for agents" proxy, VM-821): the run's `VIBEM_API` goes there. */
@@ -2141,8 +2152,12 @@ export class RunExecutor {
   start(run: RunStart): Promise<void> {
     if (!this.channel) return Promise.reject(new Error('the node channel is not ready'));
     if (this.active.has(run.id)) return Promise.reject(new Error(`run ${run.id} is already active on this node`));
-    if (!this.opts.adapters[run.provider]) {
-      return Promise.reject(new Error(`no ${run.provider} adapter on this node`));
+    if (!runAdapter(this.opts.adapters, run)) {
+      return Promise.reject(
+        new Error(
+          `no ${run.harness ? `${run.harness} adapter for ${run.provider}` : `${run.provider} adapter`} on this node`,
+        ),
+      );
     }
     if (run.runtime === 'host' && !this.opts.hostRuntime) {
       return Promise.reject(new Error('this node has no host runtime (systemd as root, VIBEM_HOST_RUNTIME)'));
@@ -2794,8 +2809,10 @@ export class RunExecutor {
   }
 
   private async execute(run: RunStart, entry: ActiveRun, channel: RunChannel): Promise<void> {
-    const adapter = this.opts.adapters[run.provider]!;
-    const cli = runCli(run.provider);
+    const adapter = runAdapter(this.opts.adapters, run)!;
+    const cli = runCli(run);
+    /** An openrouter run of an anthropic/* model through Claude Code (VM-1316). */
+    const onOpenrouterClaude = run.provider === 'openrouter' && cli === 'claude';
     let lease: AccountLease | undefined;
     /** Host path of the session's CODEX_HOME (task 540), when the node knows it. */
     let codexHome: string | undefined;
@@ -3142,11 +3159,12 @@ export class RunExecutor {
         session.mounts.push({ source: dir, target: dir, readonly: false });
         session.env.XDG_DATA_HOME = dir;
       } else if (run.interactive && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
-        const dir = join(dirname(ws.metaDir), `${run.provider}-config`);
+        // By the CLI: an openrouter run through Claude Code (VM-1316) keeps a Claude config dir.
+        const dir = join(dirname(ws.metaDir), `${cli}-config`);
         await mkdir(dir, { recursive: true, mode: 0o700 });
         session.mounts.push({ source: dir, target: dir, readonly: false });
-        session.env[run.provider === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
-        if (run.provider === 'codex') codexHome = dir;
+        session.env[cli === 'claude' ? 'CLAUDE_CONFIG_DIR' : 'CODEX_HOME'] = dir;
+        if (cli === 'codex') codexHome = dir;
       }
       // The project's open browser session (task 358): the run's Playwright MCP attaches to it over CDP.
       browser = await this.opts.browsers?.attach(run.project_id).catch((err: Error) => {
@@ -3166,6 +3184,10 @@ export class RunExecutor {
       });
       const visibleSecrets = {
         ...containerSecrets(secrets),
+        // Claude Code on OpenRouter (VM-1316) sends the OpenRouter key as its ANTHROPIC_AUTH_TOKEN (a Bearer token).
+        ...(onOpenrouterClaude && secrets.OPENROUTER_API_KEY
+          ? { ANTHROPIC_AUTH_TOKEN: secrets.OPENROUTER_API_KEY }
+          : {}),
         ...(browser ? { [BROWSER_CDP_HEADER_ENV]: browser.header } : {}),
       };
       const mcp = runMcpConfig(browser ? attachBrowserMcp(run) : run, {
@@ -3202,11 +3224,15 @@ export class RunExecutor {
         ...(withMcp?.allowed_tools.length ? { allowedTools: withMcp.allowed_tools } : {}),
         ...(withMcp?.overrides.length ? { configOverrides: withMcp.overrides } : {}),
         ...(withMcp?.opencode ? { opencodeConfig: { ...withMcp.opencode } } : {}),
-        // OpenRouter routing (VM-1314): the account's provider order or preset and data collection (deny by default).
-        ...(run.provider === 'openrouter' ? { providerOptions: openrouterOptions(run.openrouter) } : {}),
+        // OpenRouter routing (VM-1314): the account's provider order or preset and data collection (deny by default);
+        // opencode's only: Claude Code takes none (VM-1316, refused with harness claude by the integration's settings).
+        ...(run.provider === 'openrouter' && !onOpenrouterClaude
+          ? { providerOptions: openrouterOptions(run.openrouter) }
+          : {}),
         ...(skills.pluginDirs.length ? { pluginDirs: skills.pluginDirs } : {}),
       };
-      const command = adapter.command(commandSpec);
+      // Claude Code on OpenRouter (VM-1316): the model as Claude Code names it, OpenRouter's Anthropic API as its base.
+      const command = adapter.command(onOpenrouterClaude ? openrouterClaudeSpec(commandSpec) : commandSpec);
       const files = {
         ...skills.files,
         ...command.files,

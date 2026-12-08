@@ -38,8 +38,24 @@ export const OpenrouterRouting = named(
 export type OpenrouterRouting = z.infer<typeof OpenrouterRouting>;
 
 /**
+ * Harnesses an openrouter integration may run (VM-823 §5.1, VM-1316): opencode (default, any model) or Claude Code for
+ * `anthropic/*` models (OpenRouter's Anthropic-compatible API at {@link OPENROUTER_ANTHROPIC_BASE_URL}).
+ */
+export const OPENROUTER_HARNESSES = ['opencode', 'claude'] as const;
+/** OpenRouter's Anthropic-compatible API (`/v1/messages`) as Claude Code's `ANTHROPIC_BASE_URL` (VM-1316). */
+export const OPENROUTER_ANTHROPIC_BASE_URL = 'https://openrouter.ai/api';
+
+/** An OpenRouter model id of an Anthropic model: `openrouter/anthropic/<model>` or `anthropic/<model>` (VM-1316). */
+export function isOpenrouterAnthropicModel(model: string): boolean {
+  return /^(openrouter\/)?anthropic\/[^/]+$/.test(model);
+}
+
+/**
  * Settings of an `openrouter` integration (VM-1314): the routing above plus `account_kind` (the account mirror's,
- * VM-819). Unknown keys and a `provider_order` together with a `preset` are refused (400).
+ * VM-819) and `harness` (VM-1316). Unknown keys and a `provider_order` together with a `preset` are refused (400).
+ * `harness: claude` (Claude Code for `anthropic/*` models; other models stay on opencode) cannot send OpenRouter's
+ * per-request routing, so it takes no `provider_order`/`preset` and needs `data_collection: allow` said explicitly
+ * (the routing and privacy then come from the OpenRouter account's own settings).
  */
 export const OpenrouterSettings = z
   .strictObject({
@@ -58,6 +74,10 @@ export const OpenrouterSettings = z
       .enum(OPENROUTER_DATA_COLLECTION)
       .optional()
       .describe('deny (default) = only providers that do not store or train on prompts; allow = any'),
+    harness: z
+      .enum(OPENROUTER_HARNESSES)
+      .optional()
+      .describe('opencode (default) or claude = Claude Code for anthropic/* models; needs data_collection allow'),
   })
   .superRefine((s, ctx) => {
     if (s.provider_order && s.preset) {
@@ -66,6 +86,24 @@ export const OpenrouterSettings = z
         path: ['preset'],
         message: 'provider_order and preset exclude each other: set one of them',
       });
+    }
+    if (s.harness === 'claude') {
+      if (s.provider_order || s.preset) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['harness'],
+          message:
+            'harness claude cannot send provider_order or preset (Claude Code takes no OpenRouter routing): remove them or use opencode',
+        });
+      }
+      if (s.data_collection !== 'allow') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['data_collection'],
+          message:
+            "harness claude cannot enforce data_collection deny per request: set data_collection allow (and restrict data use in the OpenRouter account's privacy settings) or use opencode",
+        });
+      }
     }
   });
 export type OpenrouterSettings = z.infer<typeof OpenrouterSettings>;
@@ -80,4 +118,16 @@ export function openrouterRouting(settings: Readonly<Record<string, unknown>> | 
     ...(s.preset ? { preset: s.preset } : {}),
     data_collection: s.data_collection ?? 'deny',
   };
+}
+
+/**
+ * The harness of an openrouter run (VM-1316): `claude` when the integration says so and the model is an Anthropic one,
+ * else undefined (opencode).
+ */
+export function openrouterHarness(
+  settings: Readonly<Record<string, unknown>> | undefined,
+  model: string,
+): 'claude' | undefined {
+  const parsed = OpenrouterSettings.safeParse(settings ?? {});
+  return parsed.success && parsed.data.harness === 'claude' && isOpenrouterAnthropicModel(model) ? 'claude' : undefined;
 }
