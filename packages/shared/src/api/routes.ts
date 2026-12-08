@@ -412,6 +412,8 @@ import {
   ProvisionApprove,
   ProvisionExec,
   ProvisionExecResult,
+  ProvisionJoin,
+  ProvisionJoinResult,
   ProvisionFinish,
   ProvisionPlanPropose,
   ProvisionReject,
@@ -4963,6 +4965,17 @@ const nodeRoutes = defineRoutes({
     body: ProvisionJoinTokenRequest,
     response: ProvisionJoinToken,
     status: 201,
+  },
+  joinProvision: {
+    method: 'POST',
+    path: '/provisions/:id/join',
+    summary:
+      'The master mints the node join token and runs the node-service script inside an approved step; the step is done once the node connected (VM-867: the token never reaches the agent)',
+    tags: ['nodes'],
+    scopes: [O, R],
+    params: IdParams,
+    body: ProvisionJoin,
+    response: ProvisionJoinResult,
   },
   cancelProvision: {
     method: 'POST',

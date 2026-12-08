@@ -130,6 +130,7 @@ export const ALLOW_ALL_NEVER_OPS: ReadonlySet<string> = new Set([
   'finishProvision',
   'startProvisionAgent',
   'createProvisionJoinToken',
+  'joinProvision',
   'cancelProvision',
   'getInboxSecret',
   // The owner's conversation with sessions: a controller must not speak as the owner.

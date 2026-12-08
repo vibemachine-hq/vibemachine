@@ -38,6 +38,7 @@ export const OWNER_ACTION_REFUSED: ReadonlySet<string> = new Set([
   'createNodeJoinToken',
   'createProvisionToken',
   'createProvisionJoinToken',
+  'joinProvision',
   'createRepoPushToken',
   'putSecret',
   'patchSecret',

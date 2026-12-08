@@ -1,6 +1,12 @@
 // Provisioning sessions (SPEC §17.36, task 509; API.md "Nodes"): the owner starts, approves, rejects and cancels; the
 // session's agent run inspects, proposes the plan, runs root commands through the probe and reports progress.
-import type { ProbeExecResult, ProvisionPlanPropose, ProvisionSession, ProvisionStep } from '@vibem/shared';
+import type {
+  ProvisionExecResult,
+  ProvisionJoinResult,
+  ProvisionPlanPropose,
+  ProvisionSession,
+  ProvisionStep,
+} from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { detail, line } from '../output.js';
 
@@ -225,6 +231,16 @@ export const provisionCommands: Command[] = [
         description:
           'read the script from a file instead (e.g. `provision join-token --out`: keeps the token off the command line)',
       },
+      report: {
+        type: 'boolean',
+        description:
+          'with --step: also mark the step done (exit 0) or failed after the command, the output tail as its note (VM-867: one call per step)',
+      },
+      note: {
+        type: 'string',
+        value: '<text>',
+        description: "with --report: the step's note instead of the output tail",
+      },
     },
     async run(ctx) {
       const words = (ctx.args.script as string[] | undefined) ?? [];
@@ -234,13 +250,19 @@ export const provisionCommands: Command[] = [
       if (file === undefined && words.length === 0)
         throw new UsageError('missing <script> (or --file <file>)', ctx.command);
       const script = file !== undefined ? await ctx.io.readFile(file) : words.join(' ');
+      const report = ctx.flag('report');
+      const note = ctx.str('note');
+      if (report && !ctx.str('step')) throw new UsageError('--report needs --step', ctx.command);
+      if (note !== undefined && !report) throw new UsageError('--note needs --report', ctx.command);
       const timeout = ctx.int('timeout', { min: 1, max: 3600 });
-      const r: ProbeExecResult = await ctx.call('execProvision', {
+      const r: ProvisionExecResult = await ctx.call('execProvision', {
         params: { id: ctx.arg('id')! },
         body: {
           command: { script },
           ...(ctx.str('step') ? { step: ctx.str('step') } : {}),
           ...(timeout !== undefined ? { timeout_s: timeout } : {}),
+          ...(report ? { report: true } : {}),
+          ...(note !== undefined ? { note } : {}),
         },
       });
       if (ctx.flag('json')) {
@@ -251,8 +273,58 @@ export const provisionCommands: Command[] = [
         if (r.error) ctx.io.err(`error: ${r.error}`);
         if (r.timed_out) ctx.io.err('timed out');
         if (r.truncated) ctx.io.err('(output truncated)');
+        if (r.step_status)
+          ctx.io.err(`step ${ctx.str('step')!}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`);
       }
       return r.ok ? 0 : (r.exit_code ?? 1) || 1;
+    },
+  },
+  {
+    path: ['provision', 'join'],
+    summary:
+      'agent: start the node service in an approved step — the master mints the join token and runs the script itself (it never reaches you); the step is done once the node connected',
+    args: [{ name: 'id', required: true }],
+    options: {
+      step: { type: 'string', value: '<step-id>', description: 'the approved node-service step' },
+      name: { type: 'string', value: '<node-name>', description: "node name (default: the probe's name)" },
+      timeout: {
+        type: 'string',
+        value: '<seconds>',
+        description: 'time limit of the script (default 3600: it may pull the node image)',
+      },
+      wait: {
+        type: 'string',
+        value: '<seconds>',
+        description: 'how long to wait for the node to connect afterwards (default 180, 0 = do not wait)',
+      },
+    },
+    async run(ctx) {
+      const step = ctx.str('step');
+      if (!step) throw new UsageError('missing --step <step-id>', ctx.command);
+      const timeout = ctx.int('timeout', { min: 1, max: 3600 });
+      const wait = ctx.int('wait', { min: 0, max: 900 });
+      const r: ProvisionJoinResult = await ctx.call('joinProvision', {
+        params: { id: ctx.arg('id')! },
+        body: {
+          step,
+          ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
+          ...(timeout !== undefined ? { timeout_s: timeout } : {}),
+          ...(wait !== undefined ? { wait_s: wait } : {}),
+        },
+      });
+      if (ctx.flag('json')) {
+        ctx.print(r, () => []);
+      } else {
+        if (r.result.stdout) ctx.out(r.result.stdout.replace(/\n$/, ''));
+        if (r.result.stderr) ctx.io.err(r.result.stderr.replace(/\n$/, ''));
+        if (r.result.error) ctx.io.err(`error: ${r.result.error}`);
+        if (r.result.timed_out) ctx.io.err('timed out');
+        ctx.out(
+          `node ${r.node_name}: ${r.connected ? 'connected' : r.node_id ? 'joined, not connected' : 'not joined'}; ` +
+            `step ${step}: ${r.step_status}${r.step_note ? ` — ${r.step_note}` : ''}`,
+        );
+      }
+      return r.step_status === 'done' ? 0 : 1;
     },
   },
   {

@@ -427,6 +427,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   finishProvision: { operationId: 'finishProvision', method: 'POST', path: '/provisions/:id/finish', body: true },
   startProvisionAgent: { operationId: 'startProvisionAgent', method: 'POST', path: '/provisions/:id/agent', body: true },
   createProvisionJoinToken: { operationId: 'createProvisionJoinToken', method: 'POST', path: '/provisions/:id/join-token', body: true },
+  joinProvision: { operationId: 'joinProvision', method: 'POST', path: '/provisions/:id/join', body: true },
   cancelProvision: { operationId: 'cancelProvision', method: 'POST', path: '/provisions/:id/cancel', body: false },
   getNodeCa: { operationId: 'getNodeCa', method: 'GET', path: '/nodes/ca', body: false },
   joinNode: { operationId: 'joinNode', method: 'POST', path: '/nodes/join', body: true },

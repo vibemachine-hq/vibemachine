@@ -90,6 +90,7 @@ describe('route capabilities (VM-898)', () => {
       'execProvision',
       'finishProvision',
       'createProvisionJoinToken',
+      'joinProvision',
       'proposeProvisionPlan',
       'updateProvisionStep',
       'retryProvisionStep',

@@ -5406,7 +5406,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   Every answer — plan approved (with the dangerous steps still waiting), a dangerous step approved later, plan rejected
   with its note — is also sent into the agent's session as a message (resuming it when idle; task VM-180), and an agent
   that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
-  A failure to reach it is the session's `error`. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
+  A failure to reach it is the session's `error`. One call per step (VM-867): `exec … report` marks the step done on exit 0 or failed with the output tail, and `POST /provisions/:id/join` runs the node-service step on the master's side — it mints the join token and runs the script below inside the step, so neither passes through the agent, and marks the step done once the node connected. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
   pulls `vibemachine:<version>-<short sha>-<arch>` — the master's own commit, never a moving alias (VM-533) — from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
   else loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon
