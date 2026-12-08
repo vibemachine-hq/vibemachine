@@ -3,13 +3,22 @@
  * catalog entry (`NodeVersions`: node tools for `tool`/`mcp` entries, the shared Nix profile for `nix` entries), its
  * one-line summary, the catalog filters with their counts and the sub-tab URLs.
  */
-import type { HeldToolUpdates, NodeTools, PackagesOverview, ToolCatalog } from '@vibem/shared';
+import type {
+  HeldToolUpdates,
+  NodeNixProfile,
+  NodeNixProfiles,
+  NodeTools,
+  PackagesOverview,
+  ToolCatalog,
+} from '@vibem/shared';
 import type { Tone } from '../../ui/kit.js';
 
 export type CatalogTool = ToolCatalog['tools'][number];
 
 export const TOOL_CATALOG_KEY = ['tools', 'catalog'] as const;
 export const nodeToolsKey = (id: string) => ['tools', 'node', id] as const;
+/** `GET /nodes/:id/packages` (VM-1267); under `packages` so the tools refresh invalidates it. */
+export const nodeProfilesKey = (id: string) => ['packages', 'node', id] as const;
 export const toolListKey = (projectId: string | null) => ['tools', 'list', projectId ?? 'global'] as const;
 
 /** The sub-tabs of Settings › Tools (`?view=`). */
@@ -54,6 +63,26 @@ export function byCategory<T extends { category: string }>(tools: readonly T[]):
     .map(([c, items]) => [categoryLabel(c), items]);
 }
 
+/** Rows a catalog group shows before 'Show n more in <category>' (design VM-877 01, VM-1268). */
+export const GROUP_ROWS = 3;
+
+/**
+ * A catalog group collapsed (VM-1268): rows that matter (`keep`: on every node, failed, pinned, open, staged…) always
+ * show, the others in order until {@link GROUP_ROWS} rows show; the rest is hidden. Fewer than 2 hidden rows are not
+ * worth a 'Show more' line: then everything shows.
+ */
+export function collapseGroup<T>(
+  items: readonly T[],
+  keep: (t: T) => boolean,
+  rows = GROUP_ROWS,
+): { visible: T[]; hidden: number } {
+  const kept = items.filter(keep).length;
+  let room = Math.max(0, rows - kept);
+  const visible = items.filter((t) => keep(t) || (room > 0 && room-- > 0));
+  const hidden = items.length - visible.length;
+  return hidden < 2 ? { visible: [...items], hidden: 0 } : { visible, hidden };
+}
+
 /** `1.3 GB` / `420 MB`. */
 export function sizeLabel(mb: number): string {
   if (mb <= 0) return '–';
@@ -70,6 +99,8 @@ export interface NodeCell {
   /** Older versions kept for rollback (tool entries). */
   versions: string[];
   error: string | null;
+  /** The last lines of the failure's output (a failed Nix entry with a node profile, VM-1267). */
+  log?: string | null;
 }
 
 export interface NodeRef {
@@ -223,3 +254,52 @@ export function catalogEntryOf(entry: string, tools: readonly CatalogTool[]): Ca
 
 /** Old links: `/settings?section=packages` opens Tools › Advanced (Nix) (design VM-877). */
 export const LEGACY_PACKAGES_VIEW: ToolsView = 'nix';
+
+/**
+ * The cell of a Nix attribute in one profile of a node (VM-1267, `GET /nodes/:id/packages`): its version when the
+ * profile holds it, failed with the last converge's error and log, installing while the list wants it, else not there.
+ */
+export function profileCell(
+  attr: string,
+  profile: NodeNixProfile | undefined,
+  node: NodeRef,
+  wanted: boolean,
+): NodeCell {
+  const base = { node_id: node.id, node: node.name, version: null, versions: [], error: null };
+  const hit = profile?.installed.find((i) => i.attr === attr);
+  if (hit) return { ...base, state: 'installed', version: hit.version };
+  const failed = profile?.failed.find((f) => f.attr === attr);
+  if (failed) return { ...base, state: 'failed', error: failed.error, log: failed.log };
+  if (profile?.missing.includes(attr) || wanted) return { ...base, state: 'installing' };
+  return { ...base, state: 'missing' };
+}
+
+/** A node's profile of a scope: the shared one (`null`) or a project's. */
+export function profileOf(data: NodeNixProfiles | undefined, projectId: string | null): NodeNixProfile | undefined {
+  return data?.profiles.find((p) => (projectId ? p.project_id === projectId : p.scope === 'shared'));
+}
+
+/** `in sync` · `syncing 2/3` · `pending 2/3` · `1 failed` · `stale` and its tone (Node › Tools, VM-1267). */
+export function profileState(p: NodeNixProfile, syncing: boolean): { text: string; tone: Tone } {
+  const have = p.wanted.length - p.missing.length;
+  if (p.state === 'failed') {
+    const n = p.failed.filter((f) => p.missing.includes(f.attr)).length;
+    return { text: `${n} failed`, tone: 'red' };
+  }
+  if (p.state === 'pending')
+    return { text: `${syncing ? 'syncing' : 'pending'} ${have}/${p.wanted.length}`, tone: 'blue' };
+  if (p.state === 'stale') return { text: 'not wanted any more', tone: 'yellow' };
+  return { text: 'in sync', tone: 'green' };
+}
+
+/**
+ * Tools in the node's tool dir that no list names (VM-1267): installed (a current version) and not one of `listed`
+ * (catalog names; an MCP entry also matches `mcp-<name>` and its package).
+ */
+export function unlistedTools(
+  tools: NodeTools | null | undefined,
+  listed: readonly Pick<CatalogTool, 'name' | 'source' | 'package'>[],
+): NodeTools['tools'] {
+  const names = new Set(listed.flatMap((t) => (t.source === 'mcp' ? [t.name, `mcp-${t.name}`, t.package] : [t.name])));
+  return (tools?.tools ?? []).filter((t) => t.current !== null && !names.has(t.name));
+}

@@ -150,3 +150,16 @@ export function dependencyGraph(
     critical,
   };
 }
+
+/** A node's outline (VM-1185): orange = critical path, dashed = blocked chain (red unless also critical). */
+export function nodeBorder(n: { critical: boolean; blocked: boolean }): string {
+  if (!n.critical && !n.blocked) return 'border border-bd bg-s2';
+  return [
+    'border-2',
+    n.blocked ? 'border-dashed' : '',
+    n.critical ? 'border-ac' : 'border-red',
+    n.blocked ? 'bg-red/10' : 'bg-ac/10',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}

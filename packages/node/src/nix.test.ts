@@ -36,7 +36,7 @@ async function writeProfile(profile: string, pkgs: Record<string, string>, rev =
         active: true,
         attrPath: `legacyPackages.aarch64-linux.${attr}`,
         originalUrl: `github:NixOS/nixpkgs/${rev}`,
-        storePaths: [`/nix/store/${'p'.repeat(31)}${gen}-${attr.split('.').pop()}-${v}`],
+        storePaths: [`/nix/store/${String(gen).padStart(32, 'p')}-${attr.split('.').pop()}-${v}`],
       },
     ]),
   );
@@ -137,6 +137,57 @@ describe('NixManager (task 297)', () => {
     expect((await nix.list()).map((p) => [p.scope, p.packages.map((x) => x.attr)])).toEqual([
       ['project', ['ffmpeg']],
       ['shared', ['jq', 'ripgrep']], // the fake did not write a new generation
+    ]);
+  });
+
+  it('lists each profile with its generation and what its last converge failed, with the log lines (VM-1267)', async () => {
+    const fake = new FakeNix();
+    const nix = new NixManager({
+      storeDir: store,
+      runner: fake,
+      arch: 'aarch64',
+      now: () => new Date('2026-12-08T04:00:00Z'),
+    });
+    await nix.ensureBootstrapped();
+    await writeProfile('shared', { ripgrep: '15.1.0' });
+    const sharedGen = gen;
+    fake.next.push(async (script) => {
+      expect(script).toContain(`tail -n 12 | tr '\\n' '\\037'`);
+      await writeProfile('project-01PROJ', { jq: '1.8.1' });
+      return `VIBEM_ADD project-01PROJ jq\nVIBEM_FAIL project-01PROJ bun error: hash mismatch\x1f  specified: sha256-a\x1f  got: sha256-b\x1f`;
+    });
+    await nix.converge({ revision: REV, profiles: [{ scope: 'project', project_id: '01PROJ', attrs: ['jq', 'bun'] }] });
+    const listed = await nix.list();
+    expect(listed).toEqual([
+      expect.objectContaining({
+        scope: 'project',
+        project_id: '01PROJ',
+        generation: gen,
+        failed: [
+          {
+            attr: 'bun',
+            error: 'error: hash mismatch specified: sha256-a got: sha256-b',
+            log: 'error: hash mismatch\n  specified: sha256-a\n  got: sha256-b',
+            at: '2026-12-08T04:00:00.000Z',
+          },
+        ],
+      }),
+      expect.objectContaining({ scope: 'shared', generation: sharedGen, failed: [] }),
+    ]);
+    // A clean converge of the profile clears its failures; other profiles' records stay.
+    fake.next.push(async () => 'VIBEM_FAIL shared fd error: boom');
+    await nix.converge({ revision: REV, profiles: [{ scope: 'shared', attrs: ['ripgrep', 'fd'] }] });
+    fake.next.push(async () => 'VIBEM_RM project-01PROJ bun');
+    await nix.converge({ revision: REV, profiles: [{ scope: 'project', project_id: '01PROJ', attrs: ['jq'] }] });
+    const after = await nix.list();
+    expect(after.map((p) => [p.scope, p.failed?.map((f) => f.attr)])).toEqual([
+      ['project', []],
+      ['shared', ['fd']],
+    ]);
+    // A profile that does not exist yet has no generation; an unreadable record file reads as no failures.
+    await writeFile(join(store, 'var', 'vibem', 'failures.json'), '{not json');
+    expect(await nix.list([{ scope: 'project', project_id: '02NEW' }])).toEqual([
+      { scope: 'project', project_id: '02NEW', packages: [], generation: null, failed: [] },
     ]);
   });
 

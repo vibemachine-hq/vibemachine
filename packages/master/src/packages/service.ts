@@ -19,6 +19,8 @@ import {
   type EventEnvelope,
   type JsonObject,
   type Node,
+  type NodeNixProfile,
+  type NodeNixProfiles,
   type NodePackageProfileSpec,
   type PackageNodeState,
   type PackagesOverview,
@@ -179,6 +181,9 @@ interface NodeProfile {
   scope: 'shared' | 'project';
   project_id?: string;
   packages: { attr: string; version: string | null; revision: string | null }[];
+  /** Since VM-1267; older nodes send neither. */
+  generation?: number | null;
+  failed?: { attr: string; error: string; log?: string; at?: string }[];
 }
 
 export interface PackageJobDeps {
@@ -413,7 +418,7 @@ export interface PackageRequestState {
 }
 
 export interface PackageServiceOptions {
-  repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'inbox' | 'runs'>>;
+  repos: Pick<Repositories, 'config' | 'projects'> & Partial<Pick<Repositories, 'inbox' | 'runs' | 'jobs'>>;
   events?: EventBus;
   config: Pick<ConfigService, 'patchGlobal' | 'patchProject'>;
   nodes: Pick<NodeService, 'list' | 'connectedNodes' | 'protocolOf' | 'packages' | 'load'>;
@@ -495,6 +500,96 @@ export class PackageService {
       wanted,
       nodes,
     };
+  }
+
+  /**
+   * `GET /nodes/:id/packages` (VM-1267): every Nix profile of one node — the shared profile and the profile of each
+   * project that wants packages or still has some there — with its generation, versions, missing packages and what the
+   * node's last converge failed on, plus the node's newest `package_sync` job.
+   */
+  async nodeProfiles(ref: string): Promise<NodeNixProfiles> {
+    const node = this.opts.nodes.load(ref);
+    const g = globalPackages(this.opts.repos);
+    const last = this.opts.repos.jobs?.list({ kind: PACKAGE_SYNC_JOB, node_id: node.id, limit: 1 })[0];
+    const base = {
+      node_id: node.id,
+      node_name: node.name,
+      nixpkgs: g.nixpkgs,
+      sync: last
+        ? { job_id: last.id, status: last.status, created_at: last.created_at, ended_at: last.ended_at ?? null }
+        : null,
+    };
+    // What the lists want: the shared profile (this node's exclusions apply) and every live project with packages.
+    const wanted = new Map<string, { project: Project | null; attrs: string[] }>([
+      ['', { project: null, attrs: sharedWanted(this.opts.repos, node) }],
+    ]);
+    for (const project of this.opts.repos.projects.list()) {
+      if (project.status === 'archived') continue;
+      const attrs = projectWanted(this.opts.repos, project);
+      if (attrs.length) wanted.set(project.id, { project, attrs });
+    }
+    const offline = (state: NodeNixProfiles['state'], error: string | null): NodeNixProfiles => ({
+      ...base,
+      state,
+      bootstrapped: null,
+      error,
+      profiles: [],
+    });
+    if (!this.opts.nodes.connectedNodes().some((n) => n.id === node.id)) return offline('offline', null);
+    if ((this.opts.nodes.protocolOf(node.id) ?? 0) < PACKAGES_PROTOCOL) {
+      return offline('outdated', `the node speaks protocol < ${PACKAGES_PROTOCOL}: update it`);
+    }
+    let listed: { bootstrapped?: boolean; profiles?: NodeProfile[] };
+    try {
+      listed = (await this.opts.nodes.packages(node.id, { type: 'packages.list' })) as typeof listed;
+    } catch (err) {
+      return offline('error', (err as Error).message.slice(0, 500));
+    }
+    const onNode = new Map((listed.profiles ?? []).map((p) => [p.scope === 'shared' ? '' : (p.project_id ?? ''), p]));
+    const profiles: NodeNixProfile[] = [];
+    for (const key of new Set([...wanted.keys(), ...onNode.keys()])) {
+      const want = wanted.get(key);
+      const have = onNode.get(key);
+      // A project profile nothing wants and that holds nothing (emptied earlier) is not worth a line.
+      if (!want && !have?.packages.length) continue;
+      const project = want?.project ?? (key ? (this.opts.repos.projects.get(key) ?? null) : null);
+      const attrs = want?.attrs ?? [];
+      const installed = (have?.packages ?? []).map((p) => ({ attr: p.attr, version: p.version, revision: p.revision }));
+      const present = new Set(installed.map((p) => p.attr));
+      const missing = attrs.filter((a) => !present.has(a));
+      const failed = (have?.failed ?? []).map((f) => ({
+        attr: f.attr,
+        error: f.error,
+        log: f.log ?? f.error,
+        at: f.at ?? '',
+      }));
+      const extra = installed.some((p) => !attrs.includes(p.attr));
+      const state: NodeNixProfile['state'] = failed.some((f) => missing.includes(f.attr))
+        ? 'failed'
+        : missing.length
+          ? 'pending'
+          : extra
+            ? 'stale'
+            : 'ok';
+      profiles.push({
+        scope: key ? 'project' : 'shared',
+        project_id: key || null,
+        project_name: project?.name ?? null,
+        project_slug: project?.slug ?? null,
+        generation: have?.generation ?? null,
+        state,
+        wanted: attrs,
+        installed,
+        missing,
+        failed,
+      });
+    }
+    profiles.sort(
+      (a, b) =>
+        Number(a.scope === 'project') - Number(b.scope === 'project') ||
+        (a.project_name ?? a.project_id ?? '').localeCompare(b.project_name ?? b.project_id ?? ''),
+    );
+    return { ...base, state: 'ok', bootstrapped: listed.bootstrapped ?? null, error: null, profiles };
   }
 
   /**

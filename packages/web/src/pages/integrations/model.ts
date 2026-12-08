@@ -162,6 +162,30 @@ export function settingFieldsOf(i: Pick<IntegrationProviderInfo, 'provider' | 's
 }
 
 /**
+ * The settings fields as the chosen sign-in reads them (VM-1232): with GitHub App sign-in the App id and the owner are
+ * required for every git call and the App's key is the credential above, so their token-mode hints ("only for MCP
+ * servers", "empty = the token's own user") would mislead.
+ */
+export function fieldsForMethod(fields: readonly SettingField[], method: string): SettingField[] {
+  if (method !== 'app') return [...fields];
+  return fields.map((f) =>
+    f.key === 'app_id'
+      ? {
+          ...f,
+          required: true,
+          help: 'The App whose private key is above: every git call uses a short-lived installation token minted from it.',
+        }
+      : f.key === 'owner'
+        ? {
+            ...f,
+            required: true,
+            help: "Organization or user the App is installed on; it holds the projects' repositories.",
+          }
+        : f,
+  );
+}
+
+/**
  * Why the "Command in run containers" form cannot be saved for this integration (VM-1210), as the API would answer
  * (`run_tokens_unsupported`): the provider mints no per-run tokens, or the row lacks their setup (a GitHub App). Null =
  * it can, or an older master that does not say (the API still checks on save).

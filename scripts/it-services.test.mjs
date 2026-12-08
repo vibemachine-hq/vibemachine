@@ -11,6 +11,7 @@ import {
   budgetRefusal,
   containerName,
   down,
+  gitlabRegistryUrl,
   memoryMb,
   pidsProblem,
   refusal,
@@ -223,5 +224,22 @@ describe('down removes the run network (VM-1085)', () => {
     const d = fakeDocker(containers, networks);
     expect(down(['ntfy'], opts(d.exec))).toEqual(['vibem-test-ntfy-abcd1234']);
     expect(networks.has('vibem-test-svc-abcd1234')).toBe(true);
+  });
+});
+
+describe('GitLab CE container registry (VM-1220)', () => {
+  it("external_url is the tests' address, the registry is plain http next to it on its own port", () => {
+    const url = IN_RUN ? 'http://vibem-test-gitlab-abcd1234:80' : 'http://127.0.0.1:3104';
+    const omnibus = SERVICES.gitlab.env(url).GITLAB_OMNIBUS_CONFIG;
+    expect(omnibus).toContain(`external_url '${url}'`);
+    expect(omnibus).toContain("nginx['listen_port'] = 80");
+    expect(omnibus).toContain(`registry_external_url '${gitlabRegistryUrl(url)}'`);
+    expect(omnibus).toContain("registry_nginx['listen_port'] = 5050");
+    expect(omnibus).toContain("gitlab_rails['registry_enabled'] = true");
+    expect(gitlabRegistryUrl('http://vibem-test-gitlab-x:80')).toMatch(/^http:\/\/vibem-test-gitlab-x:(5050|3103)$/);
+    // Its host test port is free of every service's own.
+    const ports = Object.values(SERVICES).flatMap((d) => (d.testPort ? [d.testPort] : []));
+    expect(ports).not.toContain(3103);
+    expect(SERVICES.gitlab.exports).toMatch(/REGISTRY_URL.*REGISTRY_TOKEN.*REGISTRY_PROJECT/);
   });
 });

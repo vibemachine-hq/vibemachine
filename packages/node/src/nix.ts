@@ -9,6 +9,7 @@
  * <data>/nix/var/vibem/profiles/<name>    one profile per scope: `shared`, `project-<project id>`
  * <data>/nix/var/nix/gcroots/vibem/<name> GC roots of those profiles
  * <data>/nix/var/vibem/etc/nix.conf       VibeMachine's Nix config; var/vibem/cache = fetcher cache (nixpkgs tarballs)
+ * <data>/nix/var/vibem/failures.json      what the last converge of each profile failed to install (VM-1267)
  * ```
  *
  * The node process never runs Nix itself (the in-process node of a master container has none): every write — the
@@ -71,15 +72,34 @@ export interface NixPackage {
   store_paths: string[];
 }
 
+/** A package the last converge of a profile failed to add or remove (VM-1267: Node › Tools shows it with its log). */
+export interface NixFailure {
+  attr: string;
+  /** Last lines of Nix's output on one line (at most 1000 characters). */
+  error: string;
+  /** The same lines with their line breaks (at most 4000 characters). */
+  log: string;
+  /** When the converge ran (ISO). */
+  at: string;
+}
+
 export interface NixProfileState {
   scope: 'shared' | 'project';
   project_id?: string;
   packages: NixPackage[];
+  /** The profile's current generation (`<name>-<n>-link`); null when it has none yet (VM-1267). */
+  generation?: number | null;
+  /** What the last converge of this profile failed to install or remove (VM-1267; `[]` after a clean one). */
+  failed?: NixFailure[];
 }
 
 export interface NixConvergeResult {
   revision: string;
-  profiles: (NixProfileState & { installed: string[]; removed: string[]; failed: { attr: string; error: string }[] })[];
+  profiles: (Omit<NixProfileState, 'failed'> & {
+    installed: string[];
+    removed: string[];
+    failed: { attr: string; error: string }[];
+  })[];
 }
 
 export class NixError extends Error {
@@ -116,6 +136,11 @@ export function nixArch(arch: string = process.arch): string {
   if (arch === 'x64') return 'x86_64';
   throw new NixError(`no Nix release for ${arch}`, 'invalid');
 }
+
+/** Separates the lines of a failure's output on its one `VIBEM_FAIL` line (ASCII unit separator). */
+const LINE_SEP = '\x1f';
+/** The last 12 lines of `$out`, joined by {@link LINE_SEP}. */
+const FAIL_TAIL = `printf %s "$out" | tail -n 12 | tr '\\n' '\\037'`;
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -194,6 +219,8 @@ export interface NixManagerOptions {
   /** Nix architecture (default: this process's). */
   arch?: string;
   log?: (msg: string) => void;
+  /** Clock of the failure records (tests). */
+  now?: () => Date;
 }
 
 /** The node's Nix store: bootstrap, converge profiles to package lists, list, GC — one writer at a time. */
@@ -220,11 +247,17 @@ export class NixManager {
       : (await readdir(dir).catch(() => [] as string[]))
           .filter((n) => n === 'shared' || (n.startsWith('project-') && !/-\d+-link$/.test(n)))
           .sort();
+    const failures = await this.failures();
     const out: NixProfileState[] = [];
     for (const name of names) {
       const scope: NixScope =
         name === 'shared' ? { scope: 'shared' } : { scope: 'project', project_id: name.slice('project-'.length) };
-      out.push({ ...scope, packages: packagesOf(await this.manifest(name)) });
+      out.push({
+        ...scope,
+        packages: packagesOf(await this.manifest(name)),
+        generation: await this.generation(name),
+        failed: failures[name] ?? [],
+      });
     }
     return out;
   }
@@ -280,13 +313,13 @@ export class NixManager {
         for (const r of p.remove) {
           lines.push(
             `if out=$(${NIX_BIN}/nix profile remove --profile ${shq(prof)} ${shq(r.name)} 2>&1); then echo ${shq(`VIBEM_RM ${p.name} ${r.attr}`)}; ` +
-              `else echo ${shq(`VIBEM_FAIL ${p.name} ${r.attr}`)} "$(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"; fi`,
+              `else echo ${shq(`VIBEM_FAIL ${p.name} ${r.attr}`)} "$(${FAIL_TAIL})"; fi`,
           );
         }
         for (const { attr: a, revision } of p.add) {
           lines.push(
             `if out=$(${NIX_BIN}/nix profile add --profile ${shq(prof)} ${shq(`${ref(revision)}#${a}`)} 2>&1); then echo ${shq(`VIBEM_ADD ${p.name} ${a}`)}; ` +
-              `else echo ${shq(`VIBEM_FAIL ${p.name} ${a}`)} "$(printf %s "$out" | tail -n 3 | tr '\\n' ' ')"; fi`,
+              `else echo ${shq(`VIBEM_FAIL ${p.name} ${a}`)} "$(${FAIL_TAIL})"; fi`,
           );
         }
       }
@@ -294,16 +327,31 @@ export class NixManager {
         ? await this.opts.runner.run(lines.join('\n'), { memoryMb: 2048, timeoutMs: 60 * 60_000 })
         : '';
       const result: NixConvergeResult = { revision: input.revision, profiles: [] };
+      const failures = await this.failures();
       for (const p of plans) {
         const mine = (tag: string) =>
           output
             .split('\n')
             .filter((l) => l.startsWith(`${tag} ${p.name} `))
             .map((l) => l.slice(tag.length + p.name.length + 2));
-        const failed = mine('VIBEM_FAIL').map((l) => {
+        const at = (this.opts.now?.() ?? new Date()).toISOString();
+        const records = mine('VIBEM_FAIL').map((l): NixFailure => {
           const [attr = '', ...rest] = l.split(' ');
-          return { attr, error: rest.join(' ').trim().slice(0, 1000) || 'failed' };
+          const lines = rest
+            .join(' ')
+            .split(LINE_SEP)
+            .map((x) => x.trimEnd())
+            .filter((x) => x.trim());
+          const error = lines.map((x) => x.trim()).join(' ');
+          return {
+            attr,
+            error: error.slice(-1000) || 'failed',
+            log: lines.join('\n').slice(-4000) || 'failed',
+            at,
+          };
         });
+        failures[p.name] = records;
+        const failed = records.map((f) => ({ attr: f.attr, error: f.error }));
         const scope = scopeOf(p.spec);
         result.profiles.push({
           ...scope,
@@ -314,6 +362,7 @@ export class NixManager {
         });
         for (const f of failed) this.opts.log?.(`nix: ${p.name} ${f.attr} failed: ${f.error}`);
       }
+      await this.writeFailures(failures);
       return result;
     });
   }
@@ -358,6 +407,56 @@ export class NixManager {
       );
     }
     if (!(await this.bootstrapped())) throw new NixError('Nix bootstrap left no default profile', 'bootstrap_failed');
+  }
+
+  /** The current generation number of a profile (`<name>-<n>-link`), null when it has none. */
+  private async generation(name: string): Promise<number | null> {
+    const target = await readlink(join(this.opts.storeDir, 'var', 'vibem', 'profiles', name)).catch(() => null);
+    const m = target ? /-(\d+)-link$/.exec(target) : null;
+    return m ? Number(m[1]) : null;
+  }
+
+  private get failuresFile(): string {
+    return join(this.opts.storeDir, 'var', 'vibem', 'failures.json');
+  }
+
+  /** The last converge's failures per profile name (`{}` when none were recorded or the file is unreadable). */
+  private async failures(): Promise<Record<string, NixFailure[]>> {
+    try {
+      const parsed = JSON.parse(await readFile(this.failuresFile, 'utf8')) as unknown;
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out: Record<string, NixFailure[]> = {};
+      for (const [name, list] of Object.entries(parsed as Record<string, unknown>)) {
+        if (!Array.isArray(list)) continue;
+        out[name] = list
+          .filter(
+            (f): f is NixFailure =>
+              !!f &&
+              typeof f === 'object' &&
+              typeof (f as NixFailure).attr === 'string' &&
+              typeof (f as NixFailure).error === 'string',
+          )
+          .map((f) => ({
+            attr: f.attr,
+            error: f.error,
+            log: typeof f.log === 'string' ? f.log : f.error,
+            at: String(f.at ?? ''),
+          }));
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  private async writeFailures(failures: Record<string, NixFailure[]>): Promise<void> {
+    const kept = Object.fromEntries(Object.entries(failures).filter(([, l]) => l.length));
+    try {
+      await mkdir(join(this.opts.storeDir, 'var', 'vibem'), { recursive: true });
+      await writeFile(this.failuresFile, `${JSON.stringify(kept)}\n`);
+    } catch (err) {
+      this.opts.log?.(`nix: could not record failures: ${(err as Error).message}`);
+    }
   }
 
   /** Elements of a profile's current generation (`{}` when it has none), read from the data dir. */

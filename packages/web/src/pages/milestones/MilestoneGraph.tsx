@@ -1,8 +1,9 @@
 /**
  * Milestones · Graph (task VM-1023, `?view=graph`): the project's tasks that depend on others or have dependents, in
  * columns by dependency depth (left = nothing to wait for), arrows from a dependency to what waits on it. Blocked
- * chains — a blocked or waiting task and everything after it — are red; the critical path (the longest chain of
- * unfinished tasks) has an orange border and thick arrows. Each node links to the Board's task drawer. A milestone
+ * chains — a blocked or waiting task and everything after it — have a dashed red border and dashed arrows; the critical
+ * path (the longest chain of unfinished tasks) has a solid orange border and thick arrows (VM-1185: dashes, not only
+ * the colour, tell them apart; a node on both is dashed orange). Each node links to the Board's task drawer. A milestone
  * select narrows it, "Show done" adds finished tasks. Wider than the page: scrolls sideways (phones).
  */
 import type { MilestoneView, Project, Task } from '@vibem/shared';
@@ -10,7 +11,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { EmptyState, Note, statusTone, toneVar } from '../../ui/kit.js';
 import { Toggle } from '../controls.js';
-import { dependencyGraph } from './graph.js';
+import { dependencyGraph, nodeBorder } from './graph.js';
 
 const W = 176;
 const H = 56;
@@ -60,10 +61,11 @@ export function MilestoneGraph({
         </label>
         <ul className="flex flex-wrap items-center gap-x-3 gap-y-1" aria-label="Graph legend">
           <li className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-4 rounded-sm border-2 border-ac" aria-hidden="true" /> Critical path
+            <span className="h-3 w-4 rounded-sm border-2 border-ac bg-ac/10" aria-hidden="true" /> Critical path
           </li>
           <li className="inline-flex items-center gap-1.5">
-            <span className="h-3 w-4 rounded-sm border-2 border-red" aria-hidden="true" /> Blocked chain
+            <span className="h-3 w-4 rounded-sm border-2 border-dashed border-red bg-red/10" aria-hidden="true" />{' '}
+            Blocked chain
           </li>
         </ul>
       </div>
@@ -114,6 +116,7 @@ export function MilestoneGraph({
                       fill="none"
                       stroke={`var(--${c})`}
                       strokeWidth={e.critical ? 2.5 : 1.25}
+                      strokeDasharray={e.blocked ? '5 3' : undefined}
                       markerEnd={`url(#vm-arrow-${c})`}
                     />
                   );
@@ -131,9 +134,9 @@ export function MilestoneGraph({
                     data-critical={n.critical || undefined}
                     data-blocked={n.blocked || undefined}
                     title={n.task.title}
-                    className={`absolute flex flex-col justify-center gap-0.5 rounded-md bg-s2 px-2 text-[12px] hover:bg-s3 ${
-                      n.critical ? 'border-2 border-ac' : n.blocked ? 'border-2 border-red' : 'border border-bd'
-                    } ${n.task.status === 'done' ? 'opacity-60' : ''}`}
+                    className={`absolute flex flex-col justify-center gap-0.5 rounded-md px-2 text-[12px] hover:bg-s3 ${nodeBorder(
+                      n,
+                    )} ${n.task.status === 'done' ? 'opacity-60' : ''}`}
                     style={{ left: p.x, top: p.y, width: W, height: H }}
                   >
                     <span className="flex min-w-0 items-center gap-1.5">

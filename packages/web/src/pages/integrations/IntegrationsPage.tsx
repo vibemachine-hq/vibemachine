@@ -63,6 +63,7 @@ import {
   providerLabel,
   sameSettings,
   secretSources,
+  fieldsForMethod,
   settingFieldsOf,
   settingProblem,
   settingValues,
@@ -545,7 +546,8 @@ function IntegrationDialog({
   const [pollSeconds, setPollSeconds] = useState(
     typeof entry?.settings.poll_seconds === 'number' ? String(entry.settings.poll_seconds) : '',
   );
-  const fields = choice?.settings ?? [];
+  // GitHub App sign-in reads the App id and owner as required, with its own hints (VM-1232).
+  const fields = fieldsForMethod(choice?.settings ?? [], method);
   // With GitHub App sign-in the secret is the App's key: no separate key field (VM-1159).
   const extraFields =
     method === 'none'

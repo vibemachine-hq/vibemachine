@@ -395,6 +395,8 @@ import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
 import { registerPackageRoutes } from './api/packages.js';
+import { registerToolLatestRoutes } from './api/tool-latest.js';
+import { ToolLatestService } from './tools/latest.js';
 import { NixpkgsIndex, nixosSource, type NixpkgsSource } from './packages/nixpkgs.js';
 import {
   NIXPKGS_INDEX_JOB,
@@ -5223,6 +5225,15 @@ export async function buildApp({
           index: nixpkgsIndex,
         });
         registerPackageRoutes(api, { repos: db.repos }, packageService, packageConfig);
+        // The tool drawer's newest version and Check now (task VM-1268).
+        registerToolLatestRoutes(
+          api,
+          { repos: db.repos },
+          new ToolLatestService({
+            repos: db.repos,
+            registry: toolRegistry ?? npmRegistry(process.env.VIBEM_NPM_REGISTRY?.trim() || undefined),
+          }),
+        );
         // Approved package requests of agents become list entries (task 305).
         if (bus) {
           const off = bus.subscribe((event) => packageService.onEvent(event));

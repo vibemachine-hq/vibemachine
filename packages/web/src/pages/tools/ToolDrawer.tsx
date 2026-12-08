@@ -3,14 +3,16 @@
  * the node checklist of `tools.exclude`), Versions on nodes (Roll back for tools, Sync for Nix), Updates
  * (`tools.policy`, tools and MCP servers only), Pin (`tools.pins` version / `packages.pins` nixpkgs commit), Used by
  * (project lists) and Remove from catalog (custom entries). Config edits are staged in the page's Save bar; rollback,
- * sync, Nix pins and removing a custom entry act at once.
+ * sync, Nix pins and removing a custom entry act at once. VM-1268: a `tool` entry's Versions end with the registry's
+ * newest version, when it was checked and Check now (`GET|POST /tools/catalog/:name/latest`).
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { PackagesOverview, ToolCatalog } from '@vibem/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { PackagesOverview, ToolCatalog, ToolLatest } from '@vibem/shared';
 import { Pin, RefreshCw, Trash2, X } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
+import { ago } from '../../ui/format.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Pill } from '../../ui/kit.js';
@@ -252,6 +254,7 @@ export function ToolDrawer({
             </ul>
           )}
           {newest ? <p className="text-[12px] text-tx3">{`Newest on a node: ${newest}`}</p> : null}
+          {t.source === 'tool' ? <NewestVersion name={t.name} installed={newest} /> : null}
         </Section>
         {updatable ? (
           <Section title="Updates" keyName={`tools.policy.${t.name}`}>
@@ -407,6 +410,57 @@ export function ToolDrawer({
         </Dialog>
       ) : null}
     </aside>
+  );
+}
+
+/** "Newest version 2.1.330 · checked 2 h ago · Check now" (VM-1268): the registry's answer, not what nodes have. */
+function NewestVersion({ name, installed }: { name: string; installed: string | undefined }) {
+  const qc = useQueryClient();
+  const key = ['tools', 'latest', name] as const;
+  const latest = useQuery({
+    queryKey: key,
+    queryFn: () => api.ops.getToolLatest({ params: { name } }) as Promise<ToolLatest>,
+    retry: false,
+  });
+  const check = useMutation({
+    mutationFn: () => api.ops.checkToolLatest({ params: { name } }) as Promise<ToolLatest>,
+    onSuccess: (r) => qc.setQueryData(key, r),
+  });
+  const l = latest.data;
+  const behind = !!(l?.latest && installed && cmpVersion(installed, l.latest) < 0);
+  return (
+    <div className="flex flex-col gap-1" data-testid="tool-newest">
+      <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-tx3">
+        {latest.isPending ? (
+          <span>Newest version: checking…</span>
+        ) : l?.latest ? (
+          <>
+            <span>
+              Newest version <span className="font-mono text-tx">{l.latest}</span>
+            </span>
+            {behind ? <Pill tone="yellow">update</Pill> : null}
+            <span aria-hidden="true">·</span>
+            <span title={l.checked_at ?? undefined}>{`checked ${ago(l.checked_at)}`}</span>
+          </>
+        ) : (
+          <span>Newest version: not checked yet</span>
+        )}
+        <span aria-hidden="true">·</span>
+        <button
+          type="button"
+          className="text-blue hover:underline disabled:cursor-wait disabled:opacity-60 max-md:py-2"
+          disabled={check.isPending}
+          onClick={() => check.mutate()}
+        >
+          {check.isPending ? 'Checking…' : 'Check now'}
+        </button>
+      </p>
+      {(check.error ?? latest.error) ? (
+        <p className="text-[12px] [overflow-wrap:anywhere] text-red">{errorMessage(check.error ?? latest.error)}</p>
+      ) : l?.error ? (
+        <p className="text-[12px] [overflow-wrap:anywhere] text-red">{`The last check failed: ${l.error}`}</p>
+      ) : null}
+    </div>
   );
 }
 

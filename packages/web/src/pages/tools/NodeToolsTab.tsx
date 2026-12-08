@@ -3,9 +3,12 @@
  * line, `NodeToolTable` grouped Every node / Project lists / Skipped on this node (version, state, where it comes
  * from, Roll back / Update), and Nix on this node (store, the every-node profile, Sync now, Collect garbage). An
  * unreachable node keeps the last-known values greyed with the actions disabled (the page's banner says why).
+ * VM-1267: every Nix profile of the node (`GET /nodes/:id/packages`: generation, in sync / syncing / failed) gives the
+ * versions of project nix entries, tools in the node's tool dir that no list names get their own group, and a failed
+ * row has Retry (a sync for Nix, an update for a tool) and Logs (the last lines of the failure's output).
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import type { Node, NodeTools } from '@vibem/shared';
+import type { Node, NodeNixProfiles, NodeTools } from '@vibem/shared';
 import { RefreshCw } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -15,7 +18,19 @@ import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Tag } from '../controls.js';
 import { useGlobalConfigExplain } from '../settings/GlobalSettings.js';
 import { rowsOf } from '../../ui/config.js';
-import { CELL_LABEL, catalogEntryOf, nodeCells, nodeToolsKey, type CatalogTool, type NodeCell } from './model.js';
+import {
+  CELL_LABEL,
+  catalogEntryOf,
+  nodeCells,
+  nodeProfilesKey,
+  nodeToolsKey,
+  profileCell,
+  profileOf,
+  profileState,
+  unlistedTools,
+  type CatalogTool,
+  type NodeCell,
+} from './model.js';
 import { NODE_STATE_TONE, nodeStateLabel } from './packages-model.js';
 import { useProjectLists } from './ProjectsOverview.js';
 import { NodeStatusDots, useCatalog, usePackages, useToolsRefresh } from './parts.js';
@@ -30,11 +45,14 @@ const STATE_TONE: Record<NodeCell['state'], Tone> = {
 };
 
 interface Row {
+  key: string;
   tool: CatalogTool;
   cell: NodeCell;
   from: string;
   href?: string;
 }
+
+const projectHref = (slug: string) => `/projects/${encodeURIComponent(slug)}/settings?section=tools`;
 
 export function NodeToolsTab({ node: n }: { node: Node }) {
   const refresh = useToolsRefresh();
@@ -48,6 +66,14 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
     queryFn: () => api.ops.getNodeTools({ params: { id: n.id } }) as Promise<NodeTools>,
     retry: false,
     enabled: reachable,
+  });
+  const profiles = useQuery({
+    queryKey: nodeProfilesKey(n.id),
+    queryFn: () => api.ops.getNodePackages({ params: { id: n.id } }) as Promise<NodeNixProfiles>,
+    retry: false,
+    enabled: reachable,
+    // While a sync is queued or running its progress shows up quickly; otherwise like the packages overview.
+    refetchInterval: (q) => (syncActive(q.state.data) ? 3_000 : 20_000),
   });
   const [note, setNote] = useState<string | null>(null);
   const update = useMutation({
@@ -66,7 +92,10 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
   });
   const sync = useMutation({
     mutationFn: () => api.ops.syncPackages({ body: { node: n.id } }),
-    onSuccess: () => setNote('Sync queued.'),
+    onSuccess: () => {
+      setNote('Sync queued.');
+      refresh();
+    },
   });
   const gc = useMutation({
     mutationFn: () => api.ops.gcPackages({ body: { node: n.id } }),
@@ -79,6 +108,8 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
   const policy = get<Record<string, string>>('tools.policy', {});
   const pins = get<Record<string, string>>('tools.pins', {});
   const all = catalog.data?.tools ?? [];
+  // The node's own profiles once it answered; else the shared overview (every-node entries) and 'unknown'.
+  const nix = profiles.data?.state === 'ok' ? profiles.data : undefined;
   const nodeTools = new Map<string, NodeTools | null>();
   if (tools.data) nodeTools.set(n.id, tools.data);
   else if (tools.error) nodeTools.set(n.id, null);
@@ -89,8 +120,9 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
     .filter((name) => !(exclude[n.name] ?? []).includes(name))
     .flatMap((name) => all.filter((t) => t.name === name && t.source !== 'image'))
     .map((t) => ({
+      key: t.name,
       tool: t,
-      cell: cell(t, true),
+      cell: t.source === 'nix' && nix ? profileCell(t.package, profileOf(nix, null), n, true) : cell(t, true),
       from:
         t.source === 'nix'
           ? 'every node · nixpkgs'
@@ -110,19 +142,41 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
           category: e.category ?? 'custom',
           description: e.description ?? '',
         } as CatalogTool);
-      const seen = projectRows.find((r) => r.tool.name === tool.name);
-      if (seen) seen.from += `, ${l.project.name}`;
-      else
-        projectRows.push({
-          tool,
-          // Project Nix profiles are not in the shared overview: a nix entry of a project reads its state only there.
-          cell: tool.source === 'nix' ? { ...cell(tool, false), state: 'unknown' } : cell(tool, false),
-          from: `project · ${l.project.name}`,
-          href: `/projects/${encodeURIComponent(l.project.slug)}/settings?section=tools`,
-        });
+      // One row per project: each project's Nix entries live in its own profile on the node.
+      projectRows.push({
+        key: `${tool.name}@${l.project.id}`,
+        tool,
+        cell:
+          tool.source !== 'nix'
+            ? cell(tool, false)
+            : nix
+              ? profileCell(tool.package, profileOf(nix, l.project.id), n, true)
+              : { ...cell(tool, false), state: 'unknown' },
+        from: `project · ${l.project.name}`,
+        href: projectHref(l.project.slug),
+      });
     }
   }
+  // Every catalog entry a list names (image entries too: they have no row here) is not "on no list".
+  const listed = [...all.filter((t) => preinstall.includes(t.name)), ...projectRows.map((r) => r.tool)];
+  const unlisted: Row[] = unlistedTools(tools.data, [...listed, ...skipped]).map((x) => {
+    const t = all.find((c) => c.name === x.name);
+    return {
+      key: x.name,
+      tool: t ?? { name: x.name, source: 'tool', package: x.package ?? x.name, category: 'custom', description: '' },
+      cell: { node_id: n.id, node: n.name, state: 'installed', version: x.current, versions: x.versions, error: null },
+      from: 'tool dir · on no list',
+    } as Row;
+  });
   const failed = [...every, ...projectRows].filter((r) => r.cell.state === 'failed');
+  const syncing = syncActive(profiles.data);
+  const syncJob = profiles.data?.sync?.job_id;
+  const retry = (r: Row) =>
+    r.tool.source === 'nix'
+      ? () => sync.mutate()
+      : r.tool.source === 'tool'
+        ? () => update.mutate(r.tool.name)
+        : undefined;
   const pk = packages.data?.nodes.find((x) => x.node_id === n.id);
   const store = n.last_heartbeat?.disk_usage?.nix_mb;
   const error = update.error ?? rollback.error ?? sync.error ?? gc.error;
@@ -132,6 +186,7 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
         {`${plural(every.length + projectRows.length, 'tool')} from the lists`}
         {failed.length ? <span className="text-red">{` · ${failed.length} failed`}</span> : null}
         {skipped.length ? ` · ${skipped.length} skipped on this node` : ''}
+        {unlisted.length ? ` · ${unlisted.length} on no list` : ''}
         {' · '}
         <Link className="text-blue hover:underline" to="/settings/tools">
           Settings › Tools
@@ -148,9 +203,11 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
             <Group label="Every node" rows={every} />
             {every.map((r) => (
               <ToolLine
-                key={r.tool.name}
+                key={r.key}
                 row={r}
                 disabled={!reachable}
+                onRetry={retry(r)}
+                syncJob={syncJob}
                 onUpdate={r.tool.source === 'tool' ? () => update.mutate(r.tool.name) : undefined}
                 onRollback={
                   r.tool.source === 'tool' && r.cell.versions.length > 1
@@ -161,7 +218,11 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
             ))}
             <Group label="Project lists" rows={projectRows} />
             {projectRows.map((r) => (
-              <ToolLine key={r.tool.name} row={r} disabled={!reachable} />
+              <ToolLine key={r.key} row={r} disabled={!reachable} onRetry={retry(r)} syncJob={syncJob} />
+            ))}
+            {unlisted.length ? <Group label="On no list" rows={unlisted} /> : null}
+            {unlisted.map((r) => (
+              <ToolLine key={`unlisted:${r.key}`} row={r} disabled={!reachable} />
             ))}
             {skipped.length ? <Group label="Skipped on this node" rows={skipped} /> : null}
             {skipped.map((t) => (
@@ -198,33 +259,84 @@ export function NodeToolsTab({ node: n }: { node: Node }) {
         <dl className="grid grid-cols-[150px_minmax(0,1fr)] gap-x-3 gap-y-1.5 px-4 py-3 text-[13px] max-md:grid-cols-[110px_minmax(0,1fr)]">
           <dt className="text-tx3">Store</dt>
           <dd className="font-mono">{store === undefined ? '—' : `${(store / 1024).toFixed(1)} GB`}</dd>
-          <dt className="text-tx3">Every-node profile</dt>
-          <dd className="flex flex-wrap items-center gap-2">
-            {pk ? (
-              <>
-                <Pill tone={NODE_STATE_TONE[pk.state] ?? 'gray'}>
-                  {pk.state === 'ok' ? 'in sync' : nodeStateLabel(pk.state)}
-                </Pill>
-                <span className="text-[12px] text-tx3">
-                  {`${pk.installed.length} installed`}
-                  {pk.missing.length ? ` · missing ${pk.missing.join(', ')}` : ''}
-                </span>
-              </>
-            ) : (
-              <span className="text-tx3">—</span>
-            )}
-          </dd>
+          {nix ? null : (
+            <>
+              <dt className="text-tx3">Every-node profile</dt>
+              <dd className="flex flex-wrap items-center gap-2">
+                {pk ? (
+                  <>
+                    <Pill tone={NODE_STATE_TONE[pk.state] ?? 'gray'}>
+                      {pk.state === 'ok' ? 'in sync' : nodeStateLabel(pk.state)}
+                    </Pill>
+                    <span className="text-[12px] text-tx3">
+                      {`${pk.installed.length} installed`}
+                      {pk.missing.length ? ` · missing ${pk.missing.join(', ')}` : ''}
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-tx3">—</span>
+                )}
+              </dd>
+            </>
+          )}
           <dt className="text-tx3">Nix</dt>
           <dd className="text-tx2">
-            {!pk || pk.bootstrapped === null ? 'unknown' : pk.bootstrapped ? 'installed' : 'not installed yet'}
+            {(nix?.bootstrapped ?? pk?.bootstrapped ?? null) === null
+              ? 'unknown'
+              : (nix?.bootstrapped ?? pk?.bootstrapped)
+                ? 'installed'
+                : 'not installed yet'}
           </dd>
-          {pk?.error ? (
+          {(profiles.data?.error ?? pk?.error) ? (
             <>
               <dt className="text-tx3">Error</dt>
-              <dd className="[overflow-wrap:anywhere] text-red">{pk.error}</dd>
+              <dd className="[overflow-wrap:anywhere] text-red">{profiles.data?.error ?? pk?.error}</dd>
+            </>
+          ) : null}
+          {profiles.data?.sync ? (
+            <>
+              <dt className="text-tx3">Last sync</dt>
+              <dd className="flex flex-wrap items-center gap-2 text-tx2">
+                <span>{syncing ? 'running now' : profiles.data.sync.status}</span>
+                <Link
+                  className="text-[12px] text-blue hover:underline"
+                  to={`/activity/jobs?job=${encodeURIComponent(profiles.data.sync.job_id)}`}
+                >
+                  Job log
+                </Link>
+              </dd>
             </>
           ) : null}
         </dl>
+        {nix ? (
+          <ul className="divide-y divide-bd border-t border-bd" aria-label="Nix profiles">
+            {nix.profiles.map((p) => {
+              const st = profileState(p, syncing);
+              const label = p.scope === 'shared' ? 'every-node profile' : `project · ${p.project_name ?? p.project_id}`;
+              return (
+                <li
+                  key={p.project_id ?? 'shared'}
+                  className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]"
+                >
+                  <span className="min-w-0 flex-1 truncate max-md:basis-full" title={label}>
+                    {p.project_slug ? (
+                      <Link className="hover:underline" to={projectHref(p.project_slug)}>
+                        {label}
+                      </Link>
+                    ) : (
+                      label
+                    )}
+                  </span>
+                  <span className="text-[12px] text-tx3">{plural(p.installed.length, 'package')}</span>
+                  <Pill tone={st.tone}>{st.text}</Pill>
+                  <span className="w-28 text-right font-mono text-[12px] text-tx3 max-md:w-auto">
+                    {p.generation === null ? 'no generation' : `generation ${p.generation}`}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : null}
       </Card>
     </div>
   );
@@ -244,13 +356,21 @@ function ToolLine({
   disabled,
   onUpdate,
   onRollback,
+  onRetry,
+  syncJob,
 }: {
   row: Row;
   disabled: boolean;
   onUpdate?: (() => void) | undefined;
   onRollback?: (() => void) | undefined;
+  /** A failed row's Retry: a sync (Nix) or an update (tool). */
+  onRetry?: (() => void) | undefined;
+  /** The node's newest package_sync job: Logs of a Nix row links to it. */
+  syncJob?: string | undefined;
 }) {
   const failed = c.state === 'failed';
+  const [logs, setLogs] = useState(false);
+  const log = c.log ?? c.error;
   return (
     <li className="relative flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px]">
       {failed ? <span className="absolute inset-y-0 left-0 w-[3px] bg-red" aria-hidden="true" /> : null}
@@ -271,6 +391,16 @@ function ToolLine({
         )}
       </span>
       <span className="flex shrink-0 gap-1.5">
+        {failed && onRetry ? (
+          <Button disabled={disabled} onClick={onRetry} label={`Retry ${t.name}`}>
+            Retry
+          </Button>
+        ) : null}
+        {failed && log ? (
+          <Button onClick={() => setLogs((v) => !v)} label={`${logs ? 'Hide' : 'Show'} the log of ${t.name}`}>
+            {logs ? 'Hide log' : 'Logs'}
+          </Button>
+        ) : null}
         {onRollback ? (
           <Button disabled={disabled} onClick={onRollback}>
             Roll back
@@ -282,7 +412,32 @@ function ToolLine({
           </Button>
         ) : null}
       </span>
-      {c.error ? <span className="basis-full text-[12px] [overflow-wrap:anywhere] text-red">{c.error}</span> : null}
+      {c.error && !logs ? (
+        <span className="basis-full text-[12px] [overflow-wrap:anywhere] text-red">{c.error}</span>
+      ) : null}
+      {failed && logs && log ? (
+        <span className="flex basis-full flex-col gap-1">
+          <pre
+            aria-label={`Log of ${t.name}`}
+            className="max-h-60 overflow-auto rounded-md border border-bd bg-s2 px-3 py-2 font-mono text-[11px] whitespace-pre-wrap text-tx2 [overflow-wrap:anywhere]"
+          >
+            {log}
+          </pre>
+          {t.source === 'nix' && syncJob ? (
+            <Link
+              className="self-start text-[12px] text-blue hover:underline"
+              to={`/activity/jobs?job=${encodeURIComponent(syncJob)}`}
+            >
+              Whole sync job log
+            </Link>
+          ) : null}
+        </span>
+      ) : null}
     </li>
   );
+}
+
+/** A package_sync job of the node is queued or running. */
+function syncActive(data: NodeNixProfiles | undefined): boolean {
+  return data?.sync?.status === 'queued' || data?.sync?.status === 'running';
 }

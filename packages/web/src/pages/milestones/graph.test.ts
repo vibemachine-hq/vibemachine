@@ -1,7 +1,7 @@
 // Dependency graph (task VM-1023): layers, blocked chains and the critical path on fixtures.
 import type { Task, TaskStatus } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { dependencyGraph } from './graph.js';
+import { dependencyGraph, nodeBorder } from './graph.js';
 
 function task(n: number, status: TaskStatus, depends: number[] = [], milestone_id: string | null = 'M1'): Task {
   return {
@@ -74,5 +74,14 @@ describe('dependency graph (VM-1023)', () => {
     const g = dependencyGraph([task(1, 'ready', [2]), task(2, 'ready', [1])], MS);
     expect(g.nodes).toHaveLength(2);
     expect(dependencyGraph([], MS)).toEqual({ nodes: [], edges: [], layers: 0, rows: 0, critical: [] });
+  });
+});
+
+describe('node outlines (VM-1185)', () => {
+  it('critical path solid orange, blocked chain dashed red, both dashed orange', () => {
+    expect(nodeBorder({ critical: false, blocked: false })).toBe('border border-bd bg-s2');
+    expect(nodeBorder({ critical: true, blocked: false })).toBe('border-2 border-ac bg-ac/10');
+    expect(nodeBorder({ critical: false, blocked: true })).toBe('border-2 border-dashed border-red bg-red/10');
+    expect(nodeBorder({ critical: true, blocked: true })).toBe('border-2 border-dashed border-ac bg-red/10');
   });
 });

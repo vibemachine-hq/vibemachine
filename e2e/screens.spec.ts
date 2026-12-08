@@ -300,6 +300,14 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await expect(catalog.getByText('failed on pi5-master').filter({ visible: true }).first()).toBeVisible();
   await check(page, w, info, 'vm875-tools');
 
+  // Long groups collapse to their every-node rows plus a few (VM-1268); 'Show n more' opens one group.
+  await expect(catalog.getByRole('button', { name: /^Show \d+ more in / }).first()).toBeVisible();
+  const moreQuality = catalog.getByRole('button', { name: /^Show \d+ more in Code quality$/ });
+  if (await moreQuality.count()) {
+    await moreQuality.click();
+    await expect(moreQuality).toHaveCount(0);
+  }
+
   // A switch stages the every-node list into the Save bar.
   const hadolint = catalog.getByRole('switch', { name: 'Preinstall hadolint' });
   await hadolint.click();
@@ -316,6 +324,27 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await expect(drawer.getByRole('button', { name: 'Roll back to 2.1.318' })).toBeVisible();
   await expect(drawer.getByRole('radiogroup', { name: 'Update policy of claude' })).toBeVisible();
   await expect(drawer.getByRole('button', { name: /Pin current \(2\.1\.325\)/ })).toBeVisible();
+  // The registry's newest version (VM-1268): none checked on this seed; Check now is played back (no registry call).
+  const newestLine = drawer.getByTestId('tool-newest');
+  await expect(newestLine).toContainText('Newest version: not checked yet');
+  await page.route('**/api/v1/tools/catalog/claude/latest', (r) =>
+    r.request().method() === 'POST'
+      ? r.fulfill({
+          json: {
+            name: 'claude',
+            package: '@anthropic-ai/claude-code',
+            latest: '2.1.330',
+            checked_at: new Date().toISOString(),
+            source: 'now',
+            error: null,
+          },
+        })
+      : r.fallback(),
+  );
+  await newestLine.getByRole('button', { name: 'Check now' }).click();
+  await expect(newestLine).toContainText('Newest version 2.1.330');
+  await expect(newestLine).toContainText('checked just now');
+  await expect(newestLine.getByText('update', { exact: true })).toBeVisible();
   await check(page, w, info, 'vm875-drawer-tool');
   await drawer.getByRole('button', { name: 'Close' }).first().click();
   await expect(drawer).toHaveCount(0);
@@ -366,11 +395,104 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await check(page, w, info, 'vm875-project-tools');
   await page.getByRole('button', { name: 'Discard' }).click();
 
-  // The node's Tools tab.
+  // The node's Tools tab. VM-1267: the node's own Nix profiles (Shop's protobuf failed, with its log), Shop's nix
+  // entries and a tool in the node's tool dir that no list names are played back.
+  await page.route(/\/api\/v1\/tools\/list\?project=/, async (r) => {
+    const res = await r.fetch();
+    const body = (await res.json()) as { entries: Record<string, unknown>[] };
+    if (new URL(r.request().url()).searchParams.get('project') !== shop.id) return r.fulfill({ response: res });
+    const nixEntry = (attr: string) => ({
+      entry: `nix:${attr}`,
+      source: 'nix',
+      attr,
+      catalog: false,
+      custom: false,
+      category: 'custom',
+      description: '',
+    });
+    await r.fulfill({
+      response: res,
+      json: { ...body, entries: [...body.entries, nixEntry('vm1267-gdb'), nixEntry('vm1267-protobuf')] },
+    });
+  });
+  await page.route(`**/api/v1/nodes/${id}/tools`, (r) =>
+    r.fulfill({
+      json: {
+        node_id: id,
+        node_name: 'pi5-master',
+        tools: [
+          { name: 'claude', package: '@anthropic-ai/claude-code', current: '2.1.325', versions: ['2.1.325'] },
+          { name: 'vm1267-aider', package: null, current: '0.86.1', versions: ['0.86.1'] },
+        ],
+      },
+    }),
+  );
+  await page.route(`**/api/v1/nodes/${id}/packages`, (r) =>
+    r.fulfill({
+      json: {
+        node_id: id,
+        node_name: 'pi5-master',
+        state: 'ok',
+        bootstrapped: true,
+        error: null,
+        nixpkgs: 'c'.repeat(40),
+        sync: {
+          job_id: '01JJ0B00000000000000000777',
+          status: 'failed',
+          created_at: '2026-12-08T03:00:00Z',
+          ended_at: null,
+        },
+        profiles: [
+          {
+            scope: 'shared',
+            project_id: null,
+            project_name: null,
+            project_slug: null,
+            generation: 47,
+            state: 'ok',
+            wanted: ['ripgrep'],
+            installed: [{ attr: 'ripgrep', version: '14.1.1', revision: null }],
+            missing: [],
+            failed: [],
+          },
+          {
+            scope: 'project',
+            project_id: shop.id,
+            project_name: 'Shop',
+            project_slug: 'shop',
+            generation: 12,
+            state: 'failed',
+            wanted: ['vm1267-gdb', 'vm1267-protobuf'],
+            installed: [{ attr: 'vm1267-gdb', version: '16.3.1', revision: null }],
+            missing: ['vm1267-protobuf'],
+            failed: [
+              {
+                attr: 'vm1267-protobuf',
+                error: 'error: hash mismatch in fixed-output derivation',
+                log: 'error: hash mismatch in fixed-output derivation\n  specified: sha256-a\n  got:       sha256-b',
+                at: '2026-12-08T03:01:00Z',
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
   await page.goto(`${base()}/nodes/${id}/tools`);
   await settle(page);
-  await expect(page.getByRole('list', { name: 'Tools on this node' })).toBeVisible();
+  const onNode = page.getByRole('list', { name: 'Tools on this node' });
+  await expect(onNode).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Nix on this node' })).toBeVisible();
+  await expect(onNode).toContainText('16.3.1');
+  await expect(onNode).toContainText('On no list');
+  await expect(onNode).toContainText('vm1267-aider');
+  const profilesList = page.getByRole('list', { name: 'Nix profiles' });
+  await expect(profilesList).toContainText('generation 47');
+  await expect(profilesList).toContainText('project · Shop');
+  await expect(profilesList).toContainText('1 failed');
+  await expect(onNode.getByRole('button', { name: 'Retry nix:vm1267-protobuf' })).toBeVisible();
+  await onNode.getByRole('button', { name: 'Show the log of nix:vm1267-protobuf' }).click();
+  await expect(page.getByLabel('Log of nix:vm1267-protobuf')).toContainText('got:       sha256-b');
   await check(page, w, info, 'vm875-node-tools');
   expect(w.problems).toEqual([]);
 });

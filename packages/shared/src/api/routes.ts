@@ -97,6 +97,7 @@ import {
   PackagePinRequest,
   PackagePins,
   PackagesOverview,
+  NodeNixProfiles,
   PackagesQuery,
   PackageSearchQuery,
   PackageSearchResult,
@@ -248,6 +249,7 @@ import {
   ToolCatalog,
   ToolCatalogCustom,
   ToolCatalogNameParams,
+  ToolLatest,
 } from '../schemas/node.js';
 import { Device, DevicePatch } from '../schemas/device.js';
 import { NodeJoined, NodeJoinRequest, NodeJoinTokenCreate, NodeRemoveResult } from '../schemas/node-protocol.js';
@@ -4212,6 +4214,17 @@ const nodeRoutes = defineRoutes({
     params: NodeParams,
     response: NodeTools,
   },
+  getNodePackages: {
+    method: 'GET',
+    path: '/nodes/:id/packages',
+    summary:
+      'Every Nix profile on one node (VM-1267): the shared profile and each project profile with its generation, ' +
+      'installed versions, missing packages and what the last sync failed on (with log lines), and the newest sync job',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: NodeParams,
+    response: NodeNixProfiles,
+  },
   getPreviewSettings: {
     method: 'GET',
     path: '/settings/preview',
@@ -4260,6 +4273,28 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     params: ToolCatalogNameParams,
     response: ToolCatalog,
+  },
+  getToolLatest: {
+    method: 'GET',
+    path: '/tools/catalog/:name/latest',
+    summary:
+      "The registry's newest version of a catalog tool (source tool) and when it was checked: the newer of the last " +
+      'tool_update check of any node and the last Check now (task VM-1268)',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: ToolCatalogNameParams,
+    response: ToolLatest,
+  },
+  checkToolLatest: {
+    method: 'POST',
+    path: '/tools/catalog/:name/latest',
+    summary:
+      "Check now (task VM-1268): asks the npm registry for the tool's newest version at once; a failed check keeps the " +
+      'older answer and says why in error. Nothing is installed',
+    tags: ['nodes'],
+    scopes: [O, CG],
+    params: ToolCatalogNameParams,
+    response: ToolLatest,
   },
   getToolList: {
     method: 'GET',

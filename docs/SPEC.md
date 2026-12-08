@@ -4664,6 +4664,14 @@ System-level packages (what one would `apt install`) are installed **without roo
   why (task/run), which nodes have it (status per node), install / remove / upgrade / pin, pending approvals, nixpkgs
   revision + "update" with diff preview, store disk usage + "collect garbage" (job). CLI `vibem pkg
   search|ls|install|rm|upgrade|pin|approve|gc`, same tools in vibem-mcp.
+  The node page's Tools tab (VM-1267, `GET /nodes/:id/packages`) shows every Nix profile of that node — the shared one
+  and each project's — with its generation, state (in sync / syncing n/m / failed / stale) and the versions of the
+  project entries, the tools of the node's tool dir that no list names, and Retry (a sync, or an update for a tool) and
+  Logs (the last lines of Nix's output; the node keeps what its last converge of each profile failed on in
+  `<data>/nix/var/vibem/failures.json`) on a failed row.
+  The catalog collapses long groups to the rows that matter (on every node, failed, pinned, open, unsaved) plus a few
+  ("Show n more in <category>", only in the unfiltered list), and a tool's drawer shows the registry's newest version,
+  when it was checked and Check now (`GET|POST /tools/catalog/:name/latest`, VM-1268).
 - **Relation to tools**: agent CLIs (claude, codex) and Playwright browsers keep their official installers (§17.30,
   decision 45); other catalog utilities (ripgrep, jq, ffmpeg, …) may use nixpkgs as their source. Language package
   managers (npm/uv/cargo/go) into `tools/` stay available for language-level tools. Project-specific needs that require
@@ -6128,7 +6136,10 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   suites against a fake GitLab over the real built-in registry (`packages/master/test/fake-gitlab-registry.ts`:
   images project, group and user namespaces) in the gate; live with `VIBEM_IT_GITLAB_REGISTRY_TOKEN/PROJECT`
   [`VIBEM_IT_GITLAB_URL`, `VIBEM_IT_GITLAB_REGISTRY_URL`] (`packages/master/test/gitlab-registry.contract.test.ts`):
-  gitlab.com test account or a GitLab CE with its registry on, never the gate.
+  gitlab.com test account or a GitLab CE with its registry on, never the gate. The kit's `gitlab` service (VM-1220)
+  turns GitLab CE's registry on (plain http next to it, external_url = the tests' address so the token realm is
+  reachable), creates `vibem-it/vibemachine-images` and exports these variables: `node scripts/it-services.mjs run
+  gitlab --heavy -- pnpm vitest run packages/master/test/gitlab-registry.contract.test.ts` (nightly, VM-1149).
 - **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
   (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider

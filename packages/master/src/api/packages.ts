@@ -76,6 +76,7 @@ export function registerPackageRoutes(
     removeCustomEntry(config, deps.repos, params.name, actorOf(principal)),
   );
   registerRoute(api, routes.getPackages, deps, ({ query }) => packages.overview(query.project));
+  registerRoute(api, routes.getNodePackages, deps, ({ params }) => packages.nodeProfiles(params.id));
   registerRoute(api, routes.requestPackages, deps, ({ body, principal }) =>
     packages.request(requester(principal), body.attrs, body.project, body.reason),
   );

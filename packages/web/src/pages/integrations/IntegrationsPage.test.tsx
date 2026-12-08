@@ -41,6 +41,7 @@ import {
   runTokensProblem,
   sameSettings,
   secretSources,
+  fieldsForMethod,
   settingFieldsOf,
   settingProblem,
   settingValues,
@@ -700,6 +701,22 @@ describe('GitHub App sign-in (VM-1159)', () => {
       },
     ];
     expect(providerChoices('git', infos).find((c) => c.id === 'github')?.auth).toEqual(['token', 'app']);
+  });
+});
+
+describe('GitHub App sign-in hints (VM-1232)', () => {
+  it('App id and owner read as required with App wording; token mode keeps its hints', () => {
+    const gh = settingFieldsOf({ provider: 'github' });
+    const app = fieldsForMethod(gh, 'app');
+    const byKey = (fs: typeof gh, k: string) => fs.find((f) => f.key === k)!;
+    expect(byKey(app, 'app_id')).toMatchObject({ required: true });
+    expect(byKey(app, 'app_id').help).toContain('private key is above');
+    expect(byKey(app, 'app_id').help).not.toContain('Only for MCP');
+    expect(byKey(app, 'owner')).toMatchObject({ required: true });
+    expect(byKey(app, 'owner').help).not.toContain("the token's own user");
+    expect(byKey(app, 'app_installation_id')).toEqual(byKey(gh, 'app_installation_id'));
+    expect(fieldsForMethod(gh, 'token')).toEqual(gh);
+    expect(byKey(gh, 'owner').required).toBe(false);
   });
 });
 

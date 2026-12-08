@@ -1,12 +1,17 @@
-import type { NodeTools, PackagesOverview } from '@vibem/shared';
+import type { NodeNixProfile, NodeNixProfiles, NodeTools, PackagesOverview } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   catalogEntryOf,
+  collapseGroup,
   filterCounts,
   heldFrom,
   installLabel,
   nodeCells,
+  profileCell,
+  profileOf,
+  profileState,
   toolsView,
+  unlistedTools,
   versionSummary,
   type CatalogTool,
 } from './model.js';
@@ -138,5 +143,82 @@ describe('tools model (VM-875)', () => {
     expect(heldFrom({ nodes: [node('a', '0.141.0'), node('b', '0.99.0')] })).toBe('0.99.0, 0.141.0');
     expect(installLabel({ nodes: [node('pi', '1.0.0')] })).toBe('Install on pi');
     expect(installLabel({ nodes: [node('pi', '1.0.0'), node('deck', '1.0.0')] })).toBe('Install on 2 nodes');
+  });
+});
+
+describe('node profiles (VM-1267)', () => {
+  const node = { id: 'N1', name: 'pi' };
+  const profile = (over: Partial<NodeNixProfile> = {}): NodeNixProfile => ({
+    scope: 'project',
+    project_id: 'P1',
+    project_name: 'Shop',
+    project_slug: 'shop',
+    generation: 12,
+    state: 'failed',
+    wanted: ['gdb', 'protobuf', 'crane'],
+    installed: [{ attr: 'gdb', version: '16.3', revision: null }],
+    missing: ['protobuf', 'crane'],
+    failed: [{ attr: 'protobuf', error: 'hash mismatch', log: 'hash mismatch\n  got: x', at: 'now' }],
+    ...over,
+  });
+
+  it('a project entry reads its version, failure (with log) or install state from its profile', () => {
+    const p = profile();
+    expect(profileCell('gdb', p, node, false)).toMatchObject({ state: 'installed', version: '16.3' });
+    expect(profileCell('protobuf', p, node, false)).toMatchObject({
+      state: 'failed',
+      error: 'hash mismatch',
+      log: 'hash mismatch\n  got: x',
+    });
+    expect(profileCell('crane', p, node, false)).toMatchObject({ state: 'installing' });
+    expect(profileCell('jq', p, node, false)).toMatchObject({ state: 'missing' });
+    expect(profileCell('jq', undefined, node, true)).toMatchObject({ state: 'installing' });
+  });
+
+  it('finds a scope and labels its state', () => {
+    const shared = profile({ scope: 'shared', project_id: null, state: 'ok', missing: [], failed: [] });
+    const data = { profiles: [shared, profile()] } as NodeNixProfiles;
+    expect(profileOf(data, null)).toBe(shared);
+    expect(profileOf(data, 'P1')?.project_name).toBe('Shop');
+    expect(profileOf(data, 'P2')).toBeUndefined();
+    expect(profileState(profile(), false)).toEqual({ text: '1 failed', tone: 'red' });
+    const pending = profile({ state: 'pending', failed: [] });
+    expect(profileState(pending, true).text).toBe('syncing 1/3');
+    expect(profileState(pending, false).text).toBe('pending 1/3');
+    expect(profileState(shared, false)).toEqual({ text: 'in sync', tone: 'green' });
+    expect(profileState(profile({ state: 'stale' }), false).tone).toBe('yellow');
+  });
+
+  it('unlisted tools: installed in the tool dir and named by no list', () => {
+    const tools = {
+      node_id: 'N1',
+      node_name: 'pi',
+      tools: [
+        { name: 'claude', package: '@anthropic-ai/claude-code', current: '2.1.3', versions: ['2.1.3'] },
+        { name: 'mcp-context7', package: null, current: '1.0.0', versions: ['1.0.0'] },
+        { name: 'aider', package: null, current: '0.9', versions: ['0.9'] },
+        { name: 'codex', package: '@openai/codex', current: null, versions: [] },
+      ],
+    } as NodeTools;
+    const listed = [
+      { name: 'claude', source: 'tool' as const, package: '@anthropic-ai/claude-code' },
+      { name: 'context7', source: 'mcp' as const, package: '@upstash/context7-mcp' },
+    ];
+    expect(unlistedTools(tools, listed).map((t) => t.name)).toEqual(['aider']);
+    expect(unlistedTools(null, listed)).toEqual([]);
+  });
+});
+
+describe('catalog group collapse (VM-1268)', () => {
+  const items = ['a', 'b', 'c', 'd', 'e', 'f'];
+  it('keeps the rows that matter, fills up to 3 in order and hides the rest', () => {
+    expect(collapseGroup(items, () => false)).toEqual({ visible: ['a', 'b', 'c'], hidden: 3 });
+    expect(collapseGroup(items, (t) => t === 'e')).toEqual({ visible: ['a', 'b', 'e'], hidden: 3 });
+    expect(collapseGroup(items, (t) => 'bdef'.includes(t))).toEqual({ visible: ['b', 'd', 'e', 'f'], hidden: 2 });
+  });
+  it('shows everything when fewer than 2 rows would hide', () => {
+    expect(collapseGroup(items.slice(0, 4), () => false)).toEqual({ visible: ['a', 'b', 'c', 'd'], hidden: 0 });
+    expect(collapseGroup(items, (t) => t !== 'a')).toEqual({ visible: items, hidden: 0 });
+    expect(collapseGroup([], () => false)).toEqual({ visible: [], hidden: 0 });
   });
 });

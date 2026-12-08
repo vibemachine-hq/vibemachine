@@ -99,6 +99,27 @@ test('integrations: tabs, add/test/edit/remove a fake integration (VM-1037)', as
   expect(problems).toEqual([]);
 });
 
+test('GitHub App sign-in: App id and owner read as required with App wording (VM-1232)', async ({ page }, info) => {
+  await page.goto(`${base()}/integrations/git`);
+  await page.getByRole('button', { name: 'Add' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Provider').selectOption('github');
+  await dialog.getByRole('radio', { name: 'GitHub App' }).click();
+  const appId = dialog.locator('label', { hasText: 'GitHub App id' });
+  await expect(appId).toContainText('(required)');
+  await expect(appId).toContainText('private key is above');
+  await expect(appId).not.toContainText('Only for MCP servers');
+  const owner = dialog.locator('label', { hasText: /^Owner/ });
+  await expect(owner).toContainText('(required)');
+  await expect(owner).not.toContainText("the token's own user");
+  await shot(page, info, 'integrations-github-app');
+  // Token sign-in keeps the token-mode hints.
+  await dialog.getByRole('radio', { name: 'Token' }).click();
+  await expect(dialog.locator('label', { hasText: 'GitHub App id' })).toContainText('Only for MCP servers');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+});
+
 test('old URLs land on the Integrations tabs; Settings keeps notification routing (VM-1038)', async ({
   page,
 }, info) => {
