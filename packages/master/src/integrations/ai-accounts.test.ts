@@ -236,4 +236,21 @@ describe('account integrations in the service (VM-824)', () => {
     mdb.repos.accounts.update(acc.id, { state: 'ok', state_reason: null });
     expect(await service.checkHealth(acc.id)).toMatchObject({ state: 'ok' });
   });
+
+  it('a failed Test is a failed health check, a passing one recovers it (VM-1341)', async () => {
+    // No node login: the Test fails the way a refused API key does, with the account state still ok.
+    const acc = mdb.repos.accounts.create({ provider: 'claude', name: 'max-b', kind: 'subscription', nodes: [] });
+    syncLegacyIntegrations(mdb);
+    expect(service.get(acc.id).health.state).toBe('unknown');
+    const failed = await service.test(acc.id, 'owner');
+    expect(failed.ok).toBe(false);
+    expect(service.get(acc.id).health).toMatchObject({ state: 'degraded', error: failed.error, failures: 1 });
+    await service.test(acc.id, 'owner');
+    expect(service.get(acc.id).health).toMatchObject({ state: 'failing', failures: 2 });
+    // The account raises its own items: none for the integration that mirrors it.
+    expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
+    mdb.repos.accounts.update(acc.id, { nodes: ['n1'] });
+    expect((await service.test(acc.id, 'owner')).ok).toBe(true);
+    expect(service.get(acc.id).health).toMatchObject({ state: 'ok', error: null, failures: 0 });
+  });
 });

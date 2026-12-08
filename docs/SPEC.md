@@ -6430,7 +6430,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 - **Test connection** (`POST /integrations/:id/test`, owner; also before create with `dry_run`): reachability, version,
   the identity the credential belongs to, detected capabilities and **missing token scopes** per capability (e.g. "PR
   mode needs `pull_requests: write`"). The result is stored as `capabilities` and `last_test`, published as
-  `integration.tested`; it never returns a credential.
+  `integration.tested`; it never returns a credential. A passing Test counts as a successful health check; a failing
+  one (other than only missing scopes) as a failed one (VM-1341).
 - **Health**: a periodic check every `integrations.health_minutes` (default 15; 0 = off) of each enabled integration
   that a role or an allowed project uses — the adapter's cheapest authenticated call. One failure → `degraded`, two in
   a row → `failing`, which raises one `health` inbox item per integration (key `integration:<id>`, the error, the Test

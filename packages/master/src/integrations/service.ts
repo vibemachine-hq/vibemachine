@@ -1395,8 +1395,15 @@ export class IntegrationService {
         { ok: result.ok, missing_scopes: result.missing_scopes, error: result.error },
       );
     });
-    // A passing test is a successful check: health recovers (rotation resolves a failing item at once).
-    if (result.ok && current.enabled) this.applyHealth(current, { ok: true });
+    // A passing test is a successful check: health recovers (rotation resolves a failing item at once). A failing one
+    // is a failed check (VM-1341: a refused API key left the pill at 'not checked'), unless only token scopes are
+    // missing: the integration answers, it just cannot do everything.
+    if (current.enabled) {
+      if (result.ok) this.applyHealth(current, { ok: true });
+      else if (result.missing_scopes.length === 0) {
+        this.applyHealth(this.repo.get(row.id) ?? current, { ok: false, error: result.error ?? 'test failed' });
+      }
+    }
     return result;
   }
 
