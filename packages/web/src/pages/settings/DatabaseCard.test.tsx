@@ -183,6 +183,24 @@ describe('DatabaseCard (VM-1137)', () => {
     expect(html).toContain('>Reset<');
   });
 
+  it('table names wrap (never cut); on phones Growth sits under the name, from md in its column (VM-1254)', () => {
+    const html = render(STATS);
+    const table = html.slice(
+      html.indexOf('data-testid="db-tables"'),
+      html.indexOf('</table>', html.indexOf('data-testid="db-tables"')),
+    );
+    expect(table).toMatch(/^data-testid="db-tables"/);
+    // No fixed minimum width on phones, only from md.
+    expect(html).toMatch(/class="w-full border-collapse text-\[13px\] md:min-w-\[420px\]" data-testid="db-tables"/);
+    // The name cell wraps, never cut.
+    expect(table).toMatch(/<td class="[^"]*\[overflow-wrap:anywhere\]" title="events">events/);
+    expect(table).not.toContain('truncate');
+    // Growth: its own column from md, a line under the name on phones.
+    expect(table).toMatch(/<th class="[^"]*max-md:hidden[^"]*">Growth<\/th>/);
+    expect(table).toContain('<span class="block font-sans text-[11px] text-tx3 md:hidden">growth +900 KB/day</span>');
+    expect(table).toContain('growth –');
+  });
+
   it('timing off: no slow statements, no Reset; loading state', () => {
     const html = render({ ...STATS, timing: null, queries: null });
     expect(html).toContain('Query timing is off (VIBEM_DB_TIMING=0).');

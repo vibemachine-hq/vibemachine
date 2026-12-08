@@ -6702,6 +6702,34 @@ test("Settings › Secrets: the master's generated keys are system secrets with 
   expect(w.problems).toEqual([]);
 });
 
+test('Settings › About › Database: biggest tables show whole names, no hidden Growth column on phones (VM-1254)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  await page.goto(`${base()}/settings/about`);
+  await settle(page);
+  const table = page.getByTestId('db-tables');
+  await table.scrollIntoViewIfNeeded();
+  const m = await table.evaluate((el) => ({
+    overflow: el.parentElement!.scrollWidth - el.parentElement!.clientWidth,
+    cut: [...el.querySelectorAll<HTMLElement>('tbody td:first-child')]
+      .filter((td) => td.scrollWidth > td.clientWidth + 1)
+      .map((td) => td.title),
+    rows: el.querySelectorAll('tbody tr').length,
+  }));
+  expect(m.rows).toBeGreaterThan(0);
+  expect(m.cut, 'table names cut').toEqual([]);
+  expect(m.overflow, 'the table scrolls sideways').toBeLessThanOrEqual(1);
+  if (info.project.name === 'phone') {
+    await expect(table.getByRole('columnheader', { name: 'Growth' })).toBeHidden();
+    await expect(table.locator('tbody tr').first()).toContainText('growth ');
+  } else {
+    await expect(table.getByRole('columnheader', { name: 'Growth' })).toBeVisible();
+  }
+  await check(page, w, info, 'vm1254-db-tables');
+  expect(w.problems).toEqual([]);
+});
+
 test('transcript: owner chat messages are right-aligned bubbles; a steer note keeps the steer look (VM-368)', async ({
   page,
 }, info) => {

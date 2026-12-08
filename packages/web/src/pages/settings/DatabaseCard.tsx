@@ -221,27 +221,35 @@ function Tile({ label, value, sub, testId }: { label: string; value: string; sub
 
 const NUM = 'text-right font-mono tabular-nums';
 
+/**
+ * Biggest tables (VM-1254): the name is the key column and wraps instead of being cut; on phones Growth moves under
+ * it instead of sitting off-screen beside Rows and Size.
+ */
 function TableRows({ rows }: { rows: readonly DbTableStats[] }) {
+  const growth = (t: DbTableStats) => perDayText(t.bytes_per_day, 'bytes') ?? perDayText(t.rows_per_day, 'rows') ?? '–';
   return (
     <div className="overflow-x-auto px-4 pb-3">
-      <table className="w-full min-w-[420px] border-collapse text-[13px]">
+      <table className="w-full border-collapse text-[13px] md:min-w-[420px]" data-testid="db-tables">
         <thead>
           <tr className="text-left text-[12px] text-tx3">
             <th className="py-1 font-normal">Table</th>
-            <th className={`py-1 font-normal ${NUM}`}>Rows</th>
-            <th className={`py-1 font-normal ${NUM}`}>Size</th>
-            <th className={`py-1 font-normal ${NUM}`}>Growth</th>
+            <th className={`py-1 pl-3 font-normal ${NUM}`}>Rows</th>
+            <th className={`py-1 pl-3 font-normal ${NUM}`}>Size</th>
+            <th className={`py-1 pl-3 font-normal max-md:hidden ${NUM}`}>Growth</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((t) => (
             <tr key={t.name} className="border-t border-bd">
-              <td className="max-w-0 truncate py-1 font-mono text-[12px]">{t.name}</td>
-              <td className={`py-1 ${NUM}`}>{t.rows.toLocaleString('en-US')}</td>
-              <td className={`py-1 ${NUM}`}>{t.bytes !== null ? dbBytes(t.bytes) : '–'}</td>
-              <td className={`py-1 ${NUM} text-tx2`}>
-                {perDayText(t.bytes_per_day, 'bytes') ?? perDayText(t.rows_per_day, 'rows') ?? '–'}
+              <td className="py-1 align-top font-mono text-[12px] [overflow-wrap:anywhere]" title={t.name}>
+                {t.name}
+                <span className="block font-sans text-[11px] text-tx3 md:hidden">{`growth ${growth(t)}`}</span>
               </td>
+              <td className={`py-1 pl-3 align-top ${NUM}`}>{t.rows.toLocaleString('en-US')}</td>
+              <td className={`py-1 pl-3 align-top whitespace-nowrap ${NUM}`}>
+                {t.bytes !== null ? dbBytes(t.bytes) : '–'}
+              </td>
+              <td className={`py-1 pl-3 align-top text-tx2 max-md:hidden ${NUM}`}>{growth(t)}</td>
             </tr>
           ))}
         </tbody>
