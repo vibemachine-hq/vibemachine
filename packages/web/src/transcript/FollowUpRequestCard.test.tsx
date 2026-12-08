@@ -6,7 +6,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
 import { chatRequestsKey, isChatRequestsKey } from './chatRequestParts.js';
-import { followUpWhenLabel, FollowUpStrip } from './FollowUpRequestCard.js';
+import { followUpWhenLabel } from './FollowUpRequestCard.js';
 import { fullTime } from '../ui/format.js';
 
 const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
@@ -88,23 +88,6 @@ describe('follow-up card (VM-1002)', () => {
   it('cancelled or expired: one line', () => {
     const t = text(render(<ChatRequestCard request={req({ state: 'expired', summary: 'expired unanswered' })} />));
     expect(t).toContain('Follow-up: VM-806 merged — expired: expired unanswered');
-  });
-
-  it("the strip lists the chat's waiting follow-ups with Cancel, including an earlier session's", () => {
-    expect(render(<FollowUpStrip requests={[req({ state: 'answered' })]} />)).toBe('');
-    const earlier = req({
-      id: '01M97Z0000000000000000000B',
-      run_id: '01M97Z0000000000000000000S',
-      spec: { when: { on: 'time', at: '2026-12-07T09:00:00.000Z' }, instruction: 'Look at the queue.' },
-    });
-    const html = render(<FollowUpStrip requests={[req(), earlier, req({ kind: 'text', spec: { title: 'x' } })]} />);
-    const t = text(html);
-    expect(t).toContain('2 follow-ups waiting');
-    expect(t).toContain('VM-806 merged — Verify the **push** on main and tell the owner.');
-    // The page's date format in the viewer's zone (VM-1261), not `2026-12-07 09:00 UTC`.
-    expect(t).toContain(`at ${fullTime('2026-12-07T09:00:00.000Z')} — Look at the queue.`);
-    expect(t).not.toContain('UTC');
-    expect(t.match(/Cancel/g)).toHaveLength(2);
   });
 
   it("cancelling an earlier session's follow-up refreshes the viewed chat's list too (VM-1116)", async () => {

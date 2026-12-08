@@ -2409,7 +2409,7 @@ test('progress card (VM-1001): a job and a run live in the chat with status, log
   expect(calls).toEqual(['cancel job', 'retry PG2']);
 });
 
-test('follow-up card (VM-1002): waiting with its condition and Cancel, fired with its result, the strip of waiting ones', async ({
+test('follow-up card (VM-1002): waiting with its condition and Cancel, fired with its result, the header requests panel (VM-1363)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -2456,7 +2456,7 @@ test('follow-up card (VM-1002): waiting with its condition and Cancel, fired wit
       delivered_to: chat.id,
       resolved_at: fired,
     }),
-    // Of an earlier session: only in the strip.
+    // Of an earlier session: only in the header's requests panel (VM-1363).
     request('FU3', 2, {
       run_id: '01M97Z0000000000000000RVN9',
       spec: { when: { on: 'run_ended', run: '01M97Z0000000000000000RVN8' }, instruction: 'Read its handoff.' },
@@ -2487,27 +2487,36 @@ test('follow-up card (VM-1002): waiting with its condition and Cancel, fired wit
   await expect(done).toContainText('it is 09:00 UTC');
   await expect(done).toContainText('3 tasks in review, SHOP-9 waits for the owner');
   await expect(done.getByRole('button', { name: /Cancel/ })).toHaveCount(0);
-  const strip = page.getByTestId('follow-up-strip');
-  await expect(strip).toContainText('2 follow-ups waiting');
-  await strip.locator('summary').click();
-  await expect(strip).toContainText('run 01M97Z0000000000000000RVN8 ended — Read its handoff.');
-  // The click scrolled #main up to the strip; the transcript is windowed, so the cards at its end may be unmounted
-  // now, depending on whether it re-pinned to the end (VM-1126). Back to the end, where they are mounted again.
-  await page.locator('#main').evaluate((m) => (m.scrollTop = m.scrollHeight));
-  await expect(cards).toHaveCount(2);
   await waiting.scrollIntoViewIfNeeded();
   await check(page, w, info, 'vm1002-follow-ups', { keepLayout: true });
 
-  // Cancel from the card and from the strip (an earlier session's follow-up).
+  // The header's requests button (VM-1363): the waiting follow-ups (an earlier session's too) and the recent one.
+  const button = page.getByTestId('chat-requests-button');
+  await expect(page.getByTestId('chat-requests-count')).toHaveText('2');
+  await button.click();
+  const panel = page.getByTestId('chat-requests-panel');
+  await expect(panel.getByTestId('chat-requests-follow-up')).toHaveCount(2);
+  await expect(panel).toContainText('SHOP-12 merged');
+  await expect(panel).toContainText('run 01M97Z0000000000000000RVN8 ended');
+  await expect(panel).toContainText('Read its handoff.');
+  await panel.getByTestId('chat-requests-recent').locator('summary').click();
+  await expect(panel.getByTestId('chat-requests-recent-item')).toContainText('3 tasks in review, SHOP-9 waits');
+  await check(page, w, info, 'vm1363-requests-panel', { keepLayout: true });
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+
+  // Cancel from the card and from the panel (an earlier session's follow-up).
   await waiting.getByRole('button', { name: 'Cancel follow-up' }).click();
   // Now one line (no card): the follow-up and why it no longer waits.
   await expect(page.locator('[data-testid="chat-request"][data-state="cancelled"]')).toContainText(
     'Follow-up: SHOP-12 merged — cancelled: dismissed by the owner',
   );
   await expect(cards).toHaveCount(1);
-  await expect(strip).toContainText('1 follow-up waiting');
-  await strip.getByRole('button', { name: 'Cancel' }).click();
-  await expect(strip).toHaveCount(0);
+  await expect(page.getByTestId('chat-requests-count')).toHaveText('1');
+  await button.click();
+  await panel.getByTestId('chat-requests-follow-up').getByRole('button', { name: 'Cancel' }).click();
+  // Nothing armed any more: no badge; the button stays for the recent ones.
+  await expect(page.getByTestId('chat-requests-count')).toHaveCount(0);
   expect(cancelled).toEqual(['FU1', 'FU3']);
 });
 
