@@ -120,6 +120,42 @@ test('GitHub App sign-in: App id and owner read as required with App wording (VM
   await expect(dialog).toHaveCount(0);
 });
 
+test('a token-signed GitHub row switched to App sign-in asks for a new key, never the stored token (VM-1304)', async ({
+  page,
+}, info) => {
+  const name = `gh-token-${info.project.name}`;
+  const created = await page.request.post(`${base()}/api/v1/integrations`, {
+    data: {
+      name,
+      provider: 'github',
+      url: 'https://github.com',
+      auth: { method: 'token', secret: { value: `ghp_e2e${info.project.name.replace(/\W/g, '')}0123456789abcdef` } },
+      settings: { owner: 'acme' },
+    },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  await page.goto(`${base()}/integrations/git`);
+  const card = page.getByRole('list', { name: 'Git integrations' }).getByRole('listitem').filter({ hasText: name });
+  await card.getByRole('button', { name: `Edit ${name}` }).click();
+  const dialog = page.getByRole('dialog');
+  // Token sign-in: the stored token is shown and kept.
+  await expect(dialog).toContainText('Stored in vault as');
+  await dialog.getByRole('radio', { name: 'GitHub App' }).click();
+  await expect(dialog).not.toContainText('Stored in vault as');
+  await expect(dialog).not.toContainText('Leave empty to keep the stored value');
+  await expect(dialog).toContainText('Required: the stored token');
+  await expect(dialog).toContainText('App private key');
+  await dialog.getByLabel('GitHub App id').fill('12345');
+  await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await shot(page, info, 'integrations-github-token-to-app');
+  // Back to Token: the stored token is offered again.
+  await dialog.getByRole('radio', { name: 'Token' }).click();
+  await expect(dialog).toContainText('Stored in vault as');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  const removed = await page.request.delete(`${base()}/api/v1/integrations/${name}`);
+  expect(removed.ok(), await removed.text()).toBe(true);
+});
+
 test('old URLs land on the Integrations tabs; Settings keeps notification routing (VM-1038)', async ({
   page,
 }, info) => {

@@ -64,6 +64,7 @@ import {
   sameSettings,
   secretSources,
   fieldsForMethod,
+  secretKindChanges,
   settingFieldsOf,
   settingProblem,
   settingValues,
@@ -637,11 +638,10 @@ function IntegrationDialog({
   const needsUrl = choice?.needsUrl ?? false;
   const nameErr = nameProblem(name, taken, entry?.name);
   const urlErr = urlProblem(url.trim(), needsUrl);
-  // Switching to or from GitHub App sign-in changes what the secret is (a key vs a token): a new one is needed.
-  const needsSecret =
-    method !== 'none' &&
-    secret === null &&
-    (!entry || (method !== entry.auth.method && (method === 'app' || entry.auth.method === 'app')));
+  // Switching to or from GitHub App sign-in changes what the secret is (a key vs a token): a new one is needed, and the
+  // stored one is not offered as the new kind (VM-1304).
+  const kindChanges = secretKindChanges(entry?.auth.method, method);
+  const needsSecret = method !== 'none' && secret === null && (!entry || kindChanges);
   const fieldErrs = Object.fromEntries(
     fields.map((f) => [
       f.key,
@@ -763,18 +763,25 @@ function IntegrationDialog({
                       ? 'App private key'
                       : 'Token'
               }
-              // Remounted when the provider changes whether external refs are offered (its modes change).
-              key={extAllowed ? 'ext' : 'local'}
-              current={entry?.auth.secret}
+              // Remounted when the provider changes whether external refs are offered (its modes change) and when the
+              // secret changes kind (VM-1304), so a value typed for the other kind does not carry over.
+              key={`${extAllowed ? 'ext' : 'local'}:${kindChanges ? 'new' : 'kept'}`}
+              current={kindChanges ? null : entry?.auth.secret}
               value={secret}
               onChange={setSecret}
               {...(method === 'app'
                 ? {
                     multiline: true,
                     upload: true,
-                    hint: "The GitHub App's private key (PEM). Every git call uses a short-lived installation token minted from it; set the App id and the owner it is installed on below.",
+                    hint:
+                      "The GitHub App's private key (PEM). Every git call uses a short-lived installation token minted from it; set the App id and the owner it is installed on below." +
+                      (kindChanges && entry?.auth.secret
+                        ? ` Required: the stored token ${entry.auth.secret} is not an App key and is not used with App sign-in.`
+                        : ''),
                   }
-                : {})}
+                : kindChanges && entry?.auth.secret
+                  ? { hint: `Required: the stored App key ${entry.auth.secret} is not a token.` }
+                  : {})}
               {...(extAllowed ? { external: sources, onProblem: setSecretProblem } : {})}
             />
           ) : null}

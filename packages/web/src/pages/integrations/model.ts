@@ -162,6 +162,14 @@ export function settingFieldsOf(i: Pick<IntegrationProviderInfo, 'provider' | 's
 }
 
 /**
+ * Whether the chosen sign-in needs a different kind of secret than the stored one (VM-1304): switching to or from
+ * GitHub App sign-in turns a token into an App private key or back, so the stored secret is neither offered nor kept.
+ */
+export function secretKindChanges(stored: string | null | undefined, method: string): boolean {
+  return !!stored && method !== stored && (method === 'app' || stored === 'app');
+}
+
+/**
  * The settings fields as the chosen sign-in reads them (VM-1232): with GitHub App sign-in the App id and the owner are
  * required for every git call and the App's key is the credential above, so their token-mode hints ("only for MCP
  * servers", "empty = the token's own user") would mislead.

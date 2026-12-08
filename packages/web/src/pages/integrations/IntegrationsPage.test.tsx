@@ -42,6 +42,7 @@ import {
   sameSettings,
   secretSources,
   fieldsForMethod,
+  secretKindChanges,
   settingFieldsOf,
   settingProblem,
   settingValues,
@@ -703,6 +704,16 @@ describe('GitHub App sign-in (VM-1159)', () => {
       },
     ];
     expect(providerChoices('git', infos).find((c) => c.id === 'github')?.auth).toEqual(['token', 'app']);
+  });
+});
+
+describe('secret kind on a sign-in switch (VM-1304)', () => {
+  it('token ↔ App needs a new secret; other switches and new rows keep the rule they had', () => {
+    expect(secretKindChanges('token', 'app')).toBe(true);
+    expect(secretKindChanges('app', 'token')).toBe(true);
+    expect(secretKindChanges('app', 'app')).toBe(false);
+    expect(secretKindChanges('token', 'basic')).toBe(false);
+    expect(secretKindChanges(undefined, 'app')).toBe(false);
   });
 });
 
