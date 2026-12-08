@@ -235,9 +235,8 @@ steps:
 
     const refused = await call('POST', '/pipelines', { project: 'shop', yaml: yaml('far', ', via_node: pi') });
     expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain(
-      'steps[0].target.ssh.via_node: connections from a node are not supported yet (VM-1151)',
-    );
+    // via_node (VM-1151) names a node of the cluster.
+    expect(JSON.stringify(refused.body)).toContain('steps[0].target.ssh.via_node: node pi not found');
   });
 
   it('an http step with an unexpected status fails the run', async () => {

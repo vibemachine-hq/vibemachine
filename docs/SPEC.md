@@ -6496,8 +6496,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
   (VM-1025).
 - **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
-  host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from that
-  node, for hosts only it reaches). The host key is **pinned**: the first connection (or the dry-run) records its
+  host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from a
+  container on that node, for hosts only it reaches; project pipelines, VM-1151). The host key is **pinned**: the first connection (or the dry-run) records its
   fingerprint and the key itself on the pipeline (an owner-visible change in its history); a different key later
   fails the step with "host key of <host> changed (pinned SHA256:…, …)" before any login. The command runs with `sh -c`; variables go in an `export` preamble with shell-quoted values,
   inside the encrypted channel, never logged.
@@ -6510,8 +6510,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   apply manifests from the checkout or a Helm chart (`release`, `values`), wait for the rollout (`rollout status`,
   timeout = the step's), roll back with `helm rollback` / `kubectl rollout undo`.
 - **`http`** (VM-848): `{method, url, headers (values may be `{secret: NAME}`), body, expect_status ([200]),
-  timeout_seconds (30), via_node?}`, sent by the master; redirects are not followed; the status and the first 4 KiB of
-  the (redacted) answer go into the step log.
+  timeout_seconds (30), via_node?}`, sent by the master (`via_node`: from a container on that node, VM-1151);
+  redirects are not followed; the status and the first 4 KiB of the (redacted) answer go into the step log.
 - **`agent`** (VM-993, the exception): `{mode research|test|chat, instruction, inputs (names of vars/outputs),
   timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
@@ -6554,8 +6554,20 @@ login (`kex_exchange_identification`, `Connection closed by … port …`) — k
 and 32 s (the default penalty is 15 s), logged with the likely cause (PerSourcePenalties or MaxStartups); nothing ran
 on the host then. `ssh` then trusts only that key. Keys (PKCS#8 Ed25519 converted to OpenSSH's format) and passwords (an askpass helper reading a
 file) sit in a private temp dir for the attempt. The remote runs `sh -c 'eval "$(cat)"'` and the script (export
-preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` and `via_node` are
-refused at save until VM-1151. **docker** (VM-849, `targets/docker.ts`): runs like a node step (a container on a
+preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` is refused at save.
+*`via_node` (VM-1151, `targets/via-node.ts`):* ssh and http steps with `via_node` connect from a run-image container
+on that node (`script.run` without a checkout: `repos: []`, a scratch workspace of its own, 256 MB, no shared
+workspace), so only project pipelines take it (a global pipeline is refused at save, like a master without a node
+transport). ssh: the key scans run there too (one `ssh-keyscan` of one key type per container) through the same pin
+logic (`HostKeys` with a per-step key scan from the node; pins on the pipeline, first-use pinning, "changed" and
+"could not check" as above), then the login trusts only the pinned key; sshd closing before login is retried after
+16 s and 32 s in the container. The key or password, the known_hosts line and the remote script (with the step's env
+in its export preamble, so the step's env is not in the container's env) come as session env, go to a private dir
+and are unset before `ssh` starts; the remote outputs come back after the remote marker into the container's
+`$VIBEM_OUTPUT`. The dry-run starts no container: it names the node and the pin. http: the master fills the request
+(placeholders, secret headers) and the container sends it with Node's `fetch` (request JSON as session env), with the
+same rules (no redirects, 4 KiB of the answer, `status=<code>`, expected statuses); a failed request exits 2 with
+why. A via-node step's log comes when its container ends. **docker** (VM-849, `targets/docker.ts`): runs like a node step (a container on a
 node with a fresh checkout, so a compose file of the repo is at hand) with the project's tools mounted
 (`script.run.tools`, node protocol 40: the docker CLI and compose from the `docker-client` tool) and `DOCKER_HOST` at
 the remote engine; the node's own Docker is never reachable. `tcp://` needs TLS (`ca_secret`, `cert_secret`,

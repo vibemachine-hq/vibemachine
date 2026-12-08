@@ -211,16 +211,14 @@ describe('SshTarget', () => {
     );
   });
 
-  it('abort kills ssh; validate refuses via_node and integrations; the dry-run pins or compares', async () => {
+  it('abort kills ssh; validate refuses via_node without a node transport and integrations; the dry-run pins or compares', async () => {
     const ctx = stepContext(step({}, 'sleep 30'), { secrets: { DEPLOY_KEY: 'k' } });
     const running = target(pins()).run(ctx);
     setTimeout(() => ctx.abort('timeout'), 200);
     await expect(running).rejects.toThrow('aborted');
 
     const t = target(pins());
-    expect(t.validate(step({ via_node: 'pi' }))).toEqual([
-      'via_node: connections from a node are not supported yet (VM-1151); leave it out',
-    ]);
+    expect(t.validate(step({ via_node: 'pi' }))).toEqual(['via_node: this master has no node transport']);
     expect(t.validate(step({ integration: 'box' }))[0]).toContain('integration');
 
     const p = pins();

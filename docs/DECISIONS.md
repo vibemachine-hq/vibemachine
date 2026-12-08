@@ -4088,3 +4088,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cold, 68 → 56 ms warm; `next` −10 ms, `task show` and `node ls` −4 to −5 ms. Top-level `vibem --help`, `vibem help`
   and unknown commands load every chunk and are ~30 ms slower (~120 ms cold). Nodes copy `chunks/` with the bundle
   into the session CLI dir, and the chunks are part of its hash.
+- **2026-12-08 — Pipeline ssh/http `via_node` run in a run-image container on the node, not a new node protocol
+  message (task VM-1151).** The node target's `script.run` already delivers secrets as session env (never in a
+  message), enforces timeouts and stops on cancel, and the run image has OpenSSH and Node 22; a scratch workspace
+  (`repos: []`) skips the checkout. So no node protocol change and nodes of any protocol ≥ 17 work. Consequences:
+  (1) only project pipelines (`script.run` belongs to a project); (2) key scans for a via-node step run from that
+  node too (a scan from the master may reach another host or none), one container per key type, with the same pins
+  and checks (`HostKeys` with a per-step key scan), so a scan is not shared with the master's or another step's;
+  (3) the log comes when the container ends (no live lines); (4) the dry-run starts no container, so it does not
+  check a via-node host key.

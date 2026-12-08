@@ -4176,15 +4176,22 @@ export async function buildApp({
           : {};
         stepTargets = {
           ...agentTarget,
-          ...(pipelineTargets ?? {
-            ssh: new SshTarget({
-              ...pipelineSsh,
-              pins: hostKeyPins,
-              hostKeys,
-            }),
-            http: new HttpTarget(),
-            ...(nodeScripts ? nodeTargets(nodeScripts) : {}),
-          }),
+          ...(pipelineTargets ??
+            (() => {
+              const onNodes = nodeScripts ? nodeTargets(nodeScripts) : {};
+              // ssh and http steps `via_node` (VM-1151) connect from a container on that node.
+              const node = onNodes.node as NodeTarget | undefined;
+              return {
+                ssh: new SshTarget({
+                  ...pipelineSsh,
+                  pins: hostKeyPins,
+                  hostKeys,
+                  ...(node ? { node } : {}),
+                }),
+                http: new HttpTarget(node ? { node } : {}),
+                ...onNodes,
+              };
+            })()),
         };
         const pipelineRuns = pipelineJobs
           ? new PipelineRunService({

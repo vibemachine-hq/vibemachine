@@ -4,10 +4,17 @@
  * as they are in headers (a CR or LF fails the step), JSON-escaped in the body. Header values may be vault secrets
  * (`{secret: NAME}`). Redirects are not followed (a 3xx is the answer). The status and the first 4 KiB of the answer
  * go into the step log (the executor redacts it); the step succeeds when the status is one of `expect_status`
- * (default 200) and outputs `status=<code>`. Abort (timeout, cancel, shutdown) aborts the request.
+ * (default 200) and outputs `status=<code>`. Abort (timeout, cancel, shutdown) aborts the request. `via_node`
+ * (VM-1151, `via-node.ts`): the same request, prepared here, is sent from a container on that node.
  */
 import type { PipelineStep } from '@vibem/shared';
-import type { PipelineStepContext, PipelineStepResult, PipelineTargetRunner } from '../targets.js';
+import type {
+  PipelineStepContext,
+  PipelineStepResult,
+  PipelineTargetPipeline,
+  PipelineTargetRunner,
+} from '../targets.js';
+import { httpViaNode, viaNodeProblem, type NodeTransport } from './via-node.js';
 
 /** Bytes of the answer that reach the log. */
 export const HTTP_LOG_BYTES = 4096;
@@ -17,6 +24,8 @@ const PLACEHOLDER = /\{\{\s*([^}]*?)\s*\}\}/g;
 export interface HttpTargetOptions {
   /** fetch (tests may pass their own). */
   fetch?: typeof fetch;
+  /** Requests `via_node` (VM-1151): the node target's `script.run`; without it such steps are refused. */
+  node?: NodeTransport;
 }
 
 type HttpSettings = NonNullable<PipelineStep['target']['http']>;
@@ -84,14 +93,15 @@ function fillJson(value: unknown, ctx: Pick<PipelineStepContext, 'env' | 'output
 export class HttpTarget implements PipelineTargetRunner {
   constructor(private readonly opts: HttpTargetOptions = {}) {}
 
-  validate(step: PipelineStep): string[] {
+  validate(step: PipelineStep, pipeline?: PipelineTargetPipeline): string[] {
     const t = settings(step);
-    return t.via_node ? ['via_node: requests from a node are not supported yet (VM-1151); leave it out'] : [];
+    const via = viaNodeProblem(t.via_node, pipeline ? pipeline.project_id : '', this.opts.node);
+    return via ? [via] : [];
   }
 
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
     const t = settings(ctx.step);
-    const problems = this.validate(ctx.step);
+    const problems = this.validate(ctx.step, { id: ctx.run.pipeline_id, project_id: ctx.run.project_id, name: '' });
     if (problems.length) throw new Error(`http: ${problems.join('; ')}`);
     const method = t.method ?? 'GET';
     const url = fill(t.url, ctx, encodeURIComponent);
@@ -118,8 +128,28 @@ export class HttpTarget implements PipelineTargetRunner {
     if (body !== undefined && (method === 'GET' || method === 'HEAD'))
       throw new Error(`a ${method} request takes no body`);
     const timeoutS = t.timeout_seconds ?? DEFAULT_TIMEOUT_S;
+    const expected = t.expect_status ?? [200];
+    const shown = `${method} ${parsed.origin}${parsed.pathname}${parsed.search ? '?…' : ''}`;
+    if (t.via_node && this.opts.node) {
+      ctx.log(`vibem: ${shown} from node ${t.via_node}\n`);
+      return httpViaNode(
+        this.opts.node,
+        ctx,
+        t.via_node,
+        {
+          method,
+          url: parsed.href,
+          headers: [...headers],
+          body: body ?? null,
+          timeoutS,
+          expected,
+          max: HTTP_LOG_BYTES,
+        },
+        shown,
+      );
+    }
+    ctx.log(`vibem: ${shown}\n`);
     const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(timeoutS * 1000)]);
-    ctx.log(`vibem: ${method} ${parsed.origin}${parsed.pathname}${parsed.search ? '?…' : ''}\n`);
     let res: Response;
     try {
       res = await (this.opts.fetch ?? fetch)(parsed, {
@@ -136,7 +166,6 @@ export class HttpTarget implements PipelineTargetRunner {
       throw new Error(`the request failed: ${e.cause?.code ?? e.cause?.message ?? e.message}`, { cause: err });
     }
     const head = await readHead(res, HTTP_LOG_BYTES).catch(() => ({ text: '', more: false }));
-    const expected = t.expect_status ?? [200];
     const ok = expected.includes(res.status);
     const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
     ctx.log(
