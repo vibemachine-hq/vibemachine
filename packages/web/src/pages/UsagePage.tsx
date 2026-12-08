@@ -668,9 +668,9 @@ function UsageChart({
             ))}
           </div>
           <div className="flex justify-between font-mono text-[11px] text-tx3">
-            <span>{bucketLabel(buckets[0]!.at, by)}</span>
-            <span>{bucketLabel(buckets[Math.floor(buckets.length / 2)]!.at, by)}</span>
-            <span>{bucketLabel(buckets.at(-1)!.at, by)}</span>
+            {axisBuckets(buckets).map((b) => (
+              <span key={b.at}>{bucketLabel(b.at, by)}</span>
+            ))}
           </div>
           {split ? (
             <div className="pt-1 text-[12px] text-tx2">
@@ -898,6 +898,13 @@ function runDuration(r: Pick<Run, 'started_at' | 'ended_at'>): number | null {
   return Date.parse(r.ended_at) - Date.parse(r.started_at);
 }
 
+/** The buckets the chart's axis labels: start, middle and end (DESIGN §5), each once — two or one bucket early in a
+ * day would repeat the end (VM-1242). */
+export function axisBuckets<T>(buckets: readonly T[]): T[] {
+  if (buckets.length <= 2) return [...buckets];
+  return [buckets[0]!, buckets[Math.floor(buckets.length / 2)]!, buckets.at(-1)!];
+}
+
 /** The most expensive runs of the range (of its newest 200). */
 function TopRuns({ win, slug, project }: { win: UsageWindow; slug: string; project: string | null }) {
   const runs = useRecentRuns(win, project);
@@ -941,6 +948,13 @@ function TopRuns({ win, slug, project }: { win: UsageWindow; slug: string; proje
           </>
         }
       />
+      {/* Says how it differs from Where the money goes › Top runs by cost in the range (SPEC §usage, VM-1242). */}
+      <p className="border-b border-bd px-4 py-2 text-[12px] text-tx3">
+        <span className="block max-w-[72ch]">
+          Runs of the range by their whole cost, also what they spent outside it. Where the money goes counts only the
+          cost inside the range.
+        </span>
+      </p>
       {runs.error ? (
         <Note tone="red">{errorMessage(runs.error)}</Note>
       ) : !runs.data ? (

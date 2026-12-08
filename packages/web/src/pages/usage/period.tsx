@@ -146,7 +146,7 @@ export function previousOf(p: Pick<UsagePeriod, 'since' | 'ms'>): { since: strin
   return { since: new Date(start - p.ms).toISOString(), until: p.since };
 }
 
-/** "the previous 7 days", "yesterday until now", "the previous 20 days". */
+/** "the previous 7 days", "the same hours yesterday", "the previous 20 days", "the previous hour". */
 export function previousLabel(p: Pick<UsagePeriod, 'key' | 'ms'>): string {
   if (p.key === 'today') return 'the same hours yesterday';
   if (p.ms >= DAY && p.ms % DAY === 0) {
@@ -154,7 +154,9 @@ export function previousLabel(p: Pick<UsagePeriod, 'key' | 'ms'>): string {
     return d === 1 ? 'the previous 24 hours' : `the previous ${d} days`;
   }
   const h = Math.round(p.ms / HOUR);
-  return h >= 48 ? `the previous ${Math.round(p.ms / DAY)} days` : `the previous ${Math.max(1, h)} hours`;
+  if (h >= 48) return `the previous ${Math.round(p.ms / DAY)} days`;
+  // Early in a custom day the period is an hour or two long: singular for one (VM-1242).
+  return h <= 1 ? 'the previous hour' : `the previous ${h} hours`;
 }
 
 /** Relative change from `prev` to `cur`: null when both are 0, Infinity when only the previous one is. */

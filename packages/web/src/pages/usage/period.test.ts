@@ -48,6 +48,10 @@ describe('Usage periods (VM-1012)', () => {
     expect(prev.until).toBe(c.since);
     const one = p('range=custom&from=2026-12-01&to=2026-12-01');
     expect(one).toMatchObject({ by: 'hour', label: '1 Dec' });
+    // Early in a custom day the period is an hour or two: singular for one (VM-1242).
+    expect(previousLabel({ key: 'custom', ms: 3_600_000 })).toBe('the previous hour');
+    expect(previousLabel({ key: 'custom', ms: 20 * 60_000 })).toBe('the previous hour');
+    expect(previousLabel({ key: 'custom', ms: 2 * 3_600_000 })).toBe('the previous 2 hours');
     // Today as the last day ends now.
     expect(Date.parse(p('range=custom&from=2026-12-06&to=2026-12-07').until!)).toBe(local(2026, 12, 7, 14, 30));
     expect(p('range=custom&from=2025-12-01&to=2025-12-03').label).toBe('1 Dec 2025 – 3 Dec 2025');

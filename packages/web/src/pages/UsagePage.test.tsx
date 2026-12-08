@@ -8,6 +8,7 @@ import { PROJECTS_KEY } from '../ui/projects.js';
 import { periodOf, previousOf } from './usage/period.js';
 import {
   chartCsv,
+  axisBuckets,
   chartStart,
   shortDuration,
   rangeStart,
@@ -162,6 +163,13 @@ describe('usage CSV and chart windows (VM-1012)', () => {
     ]);
   });
 
+  it('the axis labels start, middle and end once each: no repeat with one or two buckets (VM-1242)', () => {
+    expect(axisBuckets(['00:00'])).toEqual(['00:00']);
+    expect(axisBuckets(['00:00', '01:00'])).toEqual(['00:00', '01:00']);
+    expect(axisBuckets(['00:00', '01:00', '02:00'])).toEqual(['00:00', '01:00', '02:00']);
+    expect(axisBuckets(['a', 'b', 'c', 'd', 'e', 'f', 'g'])).toEqual(['a', 'd', 'g']);
+  });
+
   it('presets keep whole buckets; today and custom start at their first day', () => {
     const now = Date.parse('2026-12-03T12:33:00Z');
     expect(chartStart({ key: '7d', since: 'x' }, now)).toBe('2026-11-27T00:00:00.000Z');
@@ -247,6 +255,8 @@ describe('UsagePage', () => {
     expect(html).toContain('data-csv="the breakdown by project"');
     expect(html).toContain('href="/projects/shop"');
     expect(html).toContain('$3.21');
+    // The older list says how it differs from Where the money goes › Top runs by cost in the range (VM-1242).
+    expect(html).toContain('Runs of the range by their whole cost, also what they spent outside it.');
     expect(html).toContain('href="/projects/shop/runs/01RUN000000000000000000001"');
     expect(html).not.toContain('undefined');
   });
