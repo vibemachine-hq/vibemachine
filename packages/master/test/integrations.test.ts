@@ -240,7 +240,14 @@ describe('integrations API (VM-817)', () => {
     });
     expect(settingsFields([{ key: 'kind', label: 'Kind', options: ['x', 'y'] }], schema)).toEqual([
       { key: 'kind', label: 'Kind', help: null, placeholder: null, required: false, options: ['x', 'y'] },
-      { key: 'mode', label: 'Mode', help: 'fast or safe', placeholder: null, required: false, options: ['fast', 'safe'] },
+      {
+        key: 'mode',
+        label: 'Mode',
+        help: 'fast or safe',
+        placeholder: null,
+        required: false,
+        options: ['fast', 'safe'],
+      },
       { key: 'level', label: 'Level', help: null, placeholder: null, required: true, options: ['a', 'b'] },
     ]);
   });
