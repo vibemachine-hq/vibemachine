@@ -251,6 +251,7 @@ export function PipelineEditor({
             projectId={projectId}
             vars={draft.vars}
             before={[]}
+            noRollback={draft.rollback_steps.length === 0}
           />
           <StepsSection
             title="Rollback steps"
@@ -696,6 +697,7 @@ function StepsSection({
   projectId,
   vars,
   before,
+  noRollback = false,
 }: {
   title: string;
   help?: string;
@@ -709,6 +711,8 @@ function StepsSection({
   vars: Record<string, string>;
   /** Steps that run before these (the main steps, for rollback steps): their outputs are inputs too. */
   before: readonly PipelineStep[];
+  /** Main steps of a pipeline without rollback steps: "on failure: rollback" has nothing to run (VM-1251). */
+  noRollback?: boolean;
 }) {
   // Steps open for editing by index; a new step opens itself.
   const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
@@ -825,6 +829,7 @@ function StepsSection({
                   global={global}
                   projectId={projectId}
                   inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
+                  failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
                 />
               ) : null}
             </li>,
@@ -860,6 +865,17 @@ function StepsSection({
   );
 }
 
+/**
+ * The "on failure" choices of a step (VM-1251, SPEC §17.45.1), matching what Save accepts: a rollback step stops or
+ * continues the rollback (it cannot fail over to rollback); a main step may fail over to rollback only when the
+ * pipeline has rollback steps — until then the choice shows, disabled, with the reason.
+ */
+export type OnFailureChoice = 'rollback' | 'no-rollback-steps' | 'none';
+export const NO_ROLLBACK_STEPS = 'rollback needs a rollback step below';
+export function onFailureOptions(failover: OnFailureChoice): readonly ('stop' | 'continue' | 'rollback')[] {
+  return failover === 'none' ? (['stop', 'continue'] as const) : (['stop', 'continue', 'rollback'] as const);
+}
+
 function StepForm({
   step,
   onChange,
@@ -868,6 +884,7 @@ function StepForm({
   global,
   projectId,
   inputChoices,
+  failover,
 }: {
   step: PipelineStep;
   onChange: (s: PipelineStep) => void;
@@ -876,6 +893,8 @@ function StepForm({
   global: boolean;
   projectId: string | null;
   inputChoices: string[];
+  /** What "on failure: rollback" can do here (VM-1251): offered, not offered (a rollback step), or not yet possible. */
+  failover: OnFailureChoice;
 }) {
   const kind = targetKind(step.target);
   const t = targetSettings(step.target);
@@ -986,12 +1005,16 @@ function StepForm({
         </div>
       </Row>
       <Row label="On failure">
-        <Segmented
-          label="On failure"
-          value={step.on_failure ?? 'stop'}
-          options={['stop', 'continue', 'rollback'] as const}
-          onChange={(v) => onChange({ ...step, on_failure: v })}
-        />
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Segmented
+            label="On failure"
+            value={step.on_failure ?? 'stop'}
+            options={onFailureOptions(failover)}
+            unavailable={failover === 'no-rollback-steps' ? { rollback: NO_ROLLBACK_STEPS } : undefined}
+            onChange={(v) => onChange({ ...step, on_failure: v })}
+          />
+          {failover === 'no-rollback-steps' ? <span className="text-[12px] text-tx3">{NO_ROLLBACK_STEPS}</span> : null}
+        </span>
       </Row>
     </div>
   );

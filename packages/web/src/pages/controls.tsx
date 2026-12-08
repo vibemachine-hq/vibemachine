@@ -55,12 +55,15 @@ export function Segmented<T extends string>({
   labels,
   nowrap = false,
   fill = false,
+  unavailable,
 }: {
   value: T | undefined;
   options: readonly T[];
   onChange: (v: T) => void;
   label: string;
   disabled?: boolean;
+  /** Options shown but not choosable right now, with the reason (their title; VM-1251). */
+  unavailable?: Partial<Record<T, string>>;
   labels?: Partial<Record<T, ReactNode>>;
   /** Labels on one line (inside a horizontally scrolling strip). */
   nowrap?: boolean;
@@ -79,7 +82,8 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={o === value}
-          disabled={disabled}
+          disabled={disabled || unavailable?.[o] !== undefined}
+          title={unavailable?.[o]}
           onClick={() => o !== value && onChange(o)}
           className={`min-h-[26px] min-w-16 rounded px-3 py-0.5 text-[12px] leading-4 font-medium ${nowrap ? 'whitespace-nowrap' : ''} disabled:opacity-60 max-md:min-h-11 ${
             fill ? 'max-md:min-w-0 max-md:flex-1 max-md:px-1' : ''
