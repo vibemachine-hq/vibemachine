@@ -6,7 +6,7 @@
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Account, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
-import { Fragment, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
@@ -37,6 +37,8 @@ import {
   dayKey,
   historyQuery,
   periodOf,
+  type ParamsWrite,
+  writeParams,
   periodSlug,
   previousLabel,
   previousOf,
@@ -297,13 +299,12 @@ export function UsagePage() {
   const metric: Metric = params.get('metric') === 'tokens' ? 'tokens' : 'cost';
   const project = params.get('project');
   const split = params.get('split') === 'account';
+  // Changes stack on the last write until the page renders it: From then To typed fast keeps both (VM-1307).
+  const lastWrite = useRef<ParamsWrite | null>(null);
   const set = (k: string, v: string | null, more: Record<string, string | null> = {}) => {
-    const next = new URLSearchParams(params);
-    for (const [key, val] of Object.entries({ [k]: v, ...more })) {
-      if (val === null) next.delete(key);
-      else next.set(key, val);
-    }
-    setParams(next, { replace: true });
+    const w = writeParams(params, lastWrite.current, { [k]: v, ...more });
+    lastWrite.current = w;
+    setParams(w.next, { replace: true });
   };
   const projects = useProjects().data ?? [];
   const totals = useStats('project', period, project);

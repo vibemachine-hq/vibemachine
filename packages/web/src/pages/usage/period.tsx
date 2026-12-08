@@ -240,3 +240,28 @@ export function historyQuery(
 export function periodSlug(p: Pick<UsagePeriod, 'from' | 'to'>): string {
   return p.from === p.to ? p.from : `${p.from}-${p.to}`;
 }
+
+/** The URL params a write left behind, and the rendered params it was based on. */
+export interface ParamsWrite {
+  rendered: URLSearchParams;
+  next: URLSearchParams;
+}
+
+/**
+ * The params after a change (VM-1307). A router navigation re-renders later, inside a transition, so a second change
+ * right after the first (From then To, typed fast) still sees the first render's params. While the page has not
+ * rendered new params since the last write, the change builds on that write's params; once it has, on the rendered
+ * ones (a back navigation or a link counts).
+ */
+export function writeParams(
+  rendered: URLSearchParams,
+  last: ParamsWrite | null,
+  changes: Record<string, string | null>,
+): ParamsWrite {
+  const next = new URLSearchParams(last && last.rendered === rendered ? last.next : rendered);
+  for (const [key, val] of Object.entries(changes)) {
+    if (val === null) next.delete(key);
+    else next.set(key, val);
+  }
+  return { rendered, next };
+}
