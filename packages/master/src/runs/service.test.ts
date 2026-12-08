@@ -1095,6 +1095,19 @@ describe('automatic retry after an OOM kill (task VM-322)', () => {
     });
   });
 
+  it('an OOM-killed research run is retried in research mode (VM-1275)', async () => {
+    const { pi, task } = setup();
+    const run = await svc.start(project, { mode: 'research', task: task.id }, 'owner');
+    mdb.repos.tasks.update(task.id, { status: 'in_progress' });
+    svc.end(run, 'failed', OOM, 'node');
+    await settle();
+    const retry = mdb.repos.runs.list({ project_id: project.id }).find((r) => r.id !== run.id);
+    expect(retry).toMatchObject({ status: 'queued', mode: 'research', node_id: pi.id, task_ids: [task.id] });
+    expect(retry?.resources).toMatchObject({ limit_source: 'oom_retry', oom_retry_of: run.id });
+    const ended = mdb.repos.events.list({ type: 'run.ended' }).find((e) => e.run_id === run.id);
+    expect(ended?.data).toMatchObject({ oom_retry: { retry: true, node: 'pi', old_limit_mb: 4096 } });
+  });
+
   it('resources.oom_retry off: no retry, the attempt counts; other failures never retry', async () => {
     const { task } = setup();
     project = mdb.repos.projects.update(project.id, {
