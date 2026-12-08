@@ -97,7 +97,7 @@ check vibem vibem --version
 # A uid the image does not know (compose's VIBEM_UID, task VM-1325): the entrypoint gives it a passwd entry, so
 # OpenSSH's ssh starts ("No user exists for uid …" otherwise); no setuid/setgid binary is left in the image.
 uidcheck=$(docker run --rm --memory 128m --user 4242:4243 -e VIBEM_SETUP_TOOLS=none "$image" \
-  sh -c 'getent passwd "$(id -u)" && ssh -G example.com >/dev/null && echo ssh-ok') ||
+  sh -c 'getent passwd "$(id -u)" && ssh -T -G example.com >/dev/null 2>&1 && echo ssh-ok') ||
   fail "an arbitrary uid gets no passwd entry or ssh refuses it: ${uidcheck}"
 [[ $uidcheck == *ssh-ok* ]] || fail "ssh does not start as uid 4242: ${uidcheck}"
 printf '%-12s %s\n' uid-4242 "${uidcheck%%$'\n'*}"
