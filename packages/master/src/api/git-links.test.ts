@@ -79,6 +79,25 @@ describe('repo integration and issue sync (task VM-21)', () => {
     expect((await call('PATCH', '/projects/shop/repos/code', { integration: 'sideways' })).status).toBe(400);
   });
 
+  it('issue_sync needs a provider that lists issues, like Bitbucket does not (VM-1230)', async () => {
+    git.capabilities.pullRequests = true;
+    expect((await call('PATCH', '/projects/shop/repos/code', { issue_sync: true })).status).toBe(200);
+    // A provider with pull requests but no issue listing (Bitbucket): turning issue sync on is refused …
+    (git as { listIssues?: unknown }).listIssues = undefined;
+    expect((await call('PATCH', '/projects/shop/repos/code', { issue_sync: false })).status).toBe(200);
+    const refused = await call<{ error: { message: string; details?: { field?: string } } }>(
+      'PATCH',
+      '/projects/shop/repos/code',
+      { issue_sync: true },
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('issue_sync needs a git provider whose issues VibeMachine reads');
+    const created = await call('POST', '/projects/shop/repos', { name: 'more', issue_sync: true });
+    expect(created.status).toBe(400);
+    // … pull request integration stays possible.
+    expect((await call('PATCH', '/projects/shop/repos/code', { integration: 'pull_request' })).status).toBe(200);
+  });
+
   it('refuses them on ssh remotes', async () => {
     git.capabilities.pullRequests = true;
     const res = await call('POST', '/projects/shop/repos', {
