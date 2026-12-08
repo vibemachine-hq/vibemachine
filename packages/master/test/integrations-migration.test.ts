@@ -25,6 +25,9 @@ import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { GitProviderService } from '../src/git/providers.js';
+import { ProviderSync } from '../src/git/provider-sync.js';
+import { EventBus } from '../src/events/bus.js';
+import { TaskService } from '../src/tasks/service.js';
 import { AccountIntegrationAdapter } from '../src/integrations/ai-accounts.js';
 import { syncLegacyIntegrations } from '../src/integrations/legacy.js';
 import { PushService } from '../src/push/service.js';
@@ -161,6 +164,70 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
       'inbox_blocking:webpush': true,
       'inbox_blocking:telegram': false,
     });
+  });
+});
+
+describe('synced issues after the integrations migration (VM-845)', () => {
+  let db: MasterDatabase;
+  beforeEach(() => {
+    db = memoryDb();
+  });
+  afterEach(() => db.close());
+
+  it('an issue linked to a task before keeps its task; the sync makes no second one and new issues go through intake', async () => {
+    const { shop } = seedLegacy(db);
+    const remote = new FakeGitProvider();
+    remote.capabilities.pullRequests = true;
+    await remote.createRepo({ name: 'shop-app' });
+    const registry = new ExtensionRegistry();
+    registry.registerBuiltin('git', new NoGitProvider());
+    registry.registerBuiltin('git', new NamedFake('builtin') as GitProvider);
+    const git = new GitProviderService({
+      repos: db.repos,
+      registry,
+      env: { gitProvider: 'builtin', giteaUrl: undefined, giteaOwner: undefined, giteaTokenSecret: 'X' },
+      createGitea: () => remote,
+    });
+    const repo = db.repos.repos.create({
+      provider_access: true,
+      project_id: shop.id,
+      name: 'app',
+      role: 'code',
+      remote: 'https://lab.example.com/vibem/shop-app.git',
+      issue_sync: true,
+    } as never);
+    // Synced before the migration: issue #1 is task SHOP-1.
+    const old = remote.addIssue('shop-app', { title: 'Old crash', author: 'carol' });
+    const task = db.repos.tasks.create({ project_id: shop.id, title: 'Old crash', source: 'external:gitea' });
+    const link = db.repos.gitLinks.create({
+      project_id: shop.id,
+      repo_id: repo.id,
+      kind: 'issue',
+      number: old.number,
+      url: old.url,
+      title: old.title,
+      task_ids: [task.id],
+    } as never);
+
+    await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
+    expect(db.repos.integrations.list().some((i) => i.name === 'gitea-lab')).toBe(true);
+
+    remote.setIssueAuthor('carol', { trust: 'collaborator', merged_prs: 0 });
+    const fresh = remote.addIssue('shop-app', { title: 'New crash', author: 'carol' });
+    remote.addComment('shop-app', old.number, { body: 'Still there', author: 'carol' });
+    const events = new EventBus({ repos: db.repos, transaction: db.transaction });
+    const tasks = new TaskService({ db, events });
+    const sync = new ProviderSync({ repos: db.repos, gitFor: git, tasks, events });
+    const report = await sync.syncProject(shop.id);
+    expect(report.errors).toEqual([]);
+    // The old link keeps its task (and gets the comment); only the new issue became a task, through intake.
+    expect(db.repos.gitLinks.get(link.id)?.task_ids).toEqual([task.id]);
+    expect(db.repos.tasks.get(task.id)?.handoff).toContain('Still there');
+    expect(report.tasks_created).toBe(1);
+    const created = db.repos.gitLinks.find(repo.id, 'issue', fresh.number)!;
+    expect(created).toMatchObject({ intake: 'task', author: 'carol' });
+    expect(db.repos.tasks.get(created.task_ids[0]!)).toMatchObject({ untrusted: true, status: 'backlog' });
+    expect(db.repos.tasks.list(shop.id).filter((t) => t.title === 'Old crash')).toHaveLength(1);
   });
 });
 
