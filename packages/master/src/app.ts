@@ -4204,6 +4204,14 @@ export async function buildApp({
               jobs: pipelineJobs,
               targets: stepTargets,
               ...(secretVault ? { secrets: secretVault } : {}),
+              ...(integrationService
+                ? {
+                    integrationCredentials: (ref: string, projectId: string | null) => {
+                      const row = integrationService.forStep(ref, projectId);
+                      return row ? [...(row.secret ? [row.secret] : []), ...Object.values(row.extra)] : [];
+                    },
+                  }
+                : {}),
               redact: (text) => redactor.redactString(text),
               ...(bus ? { events: bus } : {}),
               now,

@@ -16,6 +16,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { VaultIntegrationAdapter } from '../src/integrations/secrets-vault.js';
+import { HttpTarget } from '../src/pipelines/targets/http.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
 import { FakeVault } from './fake-vault.js';
@@ -34,6 +35,7 @@ let fake: FakeVault;
 let server: Server;
 let port: number;
 let seen: string[];
+let portainerSaw: string[];
 
 beforeEach(async () => {
   db = memoryDb();
@@ -46,6 +48,7 @@ beforeEach(async () => {
   const vault = new SecretVault({ repos: db.repos, key: randomBytes(32) });
   vault.put({ name: 'LOCAL_TOKEN', value: LOCAL, project_ids: [shop.id] });
   seen = [];
+  portainerSaw = [];
   port = await freeTestPort();
   server = createServer((req, res) => {
     const got = `${req.url} ${req.headers.authorization ?? ''} ${req.headers['x-local'] ?? ''}`;
@@ -60,6 +63,16 @@ beforeEach(async () => {
     tokens,
     vault,
     extensions: new ExtensionRegistry().register('adapter', new VaultIntegrationAdapter({ fetch: fake.fetch })),
+    pipelineTargets: {
+      http: new HttpTarget(),
+      // Stands in for the portainer target: reads its integration's token the way it does (ctx.secret of the ref).
+      portainer: {
+        run: (ctx) => {
+          portainerSaw.push(ctx.secret(REF));
+          return Promise.resolve({ exit_code: 0 });
+        },
+      },
+    },
     pipelineTiming: { minuteMs: 2000, abortGraceMs: 2000, sleep: () => Promise.resolve() },
   });
   await app.ready();
@@ -181,5 +194,24 @@ describe('external secret refs in pipelines (VM-1218)', () => {
     fake.down = true;
     // The cached value serves within the TTL; with no cache the backend's 503 would answer (not a bad signature).
     expect([202, 200, 503]).toContain((await hook(sig)).statusCode);
+  });
+
+  it("reads an external ref that is a step integration's credential before the run starts", async () => {
+    const pt = await call('POST', '/integrations', {
+      name: 'pt',
+      provider: 'portainer',
+      kinds: ['deploy'],
+      url: 'https://portainer.example.com',
+      auth: { method: 'token', secret: REF },
+    });
+    expect(pt.status, JSON.stringify(pt.body)).toBe(201);
+    const created = await call('POST', '/pipelines', {
+      project: 'shop',
+      yaml: 'name: stack\nsteps:\n  - name: deploy\n    target: {portainer: {integration: pt, endpoint: local, stack: shop}}\n',
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const run = await runToEnd('stack');
+    expect(run.status, JSON.stringify(run)).toBe('succeeded');
+    expect(portainerSaw).toEqual([CI_TOKEN]);
   });
 });

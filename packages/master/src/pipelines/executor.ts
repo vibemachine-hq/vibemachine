@@ -80,6 +80,11 @@ export interface PipelineRunServiceDeps {
      */
     resolve?(name: string, opts: { projectId?: string | null }): Promise<string>;
   };
+  /**
+   * The credential refs (`auth.secret`, `auth.extra.*`) of an integration a step names, for the run to read its
+   * external ones before it starts (VM-1218); [] when it is unknown or not usable by the project.
+   */
+  integrationCredentials?: (ref: string, projectId: string | null) => string[];
   /** The master's redactor (known secrets and patterns). */
   redact?: (text: string) => string;
   events?: EventBus;
@@ -261,6 +266,16 @@ export function secretRefsOf(def: Pick<PipelineDefinition, 'secrets' | 'steps' |
       if (name) refs.add(name);
     }
     for (const v of Object.values(t.http?.headers ?? {})) if (typeof v !== 'string') refs.add(v.secret);
+  }
+  return [...refs];
+}
+
+/** The integrations a definition's steps name (ssh, docker, portainer, kubernetes targets). */
+export function integrationsOf(def: Pick<PipelineDefinition, 'steps' | 'rollback_steps'>): string[] {
+  const refs = new Set<string>();
+  for (const { target: t } of [...def.steps, ...def.rollback_steps]) {
+    for (const ref of [t.ssh?.integration, t.docker?.integration, t.portainer?.integration, t.kubernetes?.integration])
+      if (ref) refs.add(ref);
   }
   return [...refs];
 }
@@ -863,7 +878,10 @@ export class PipelineRunService {
    */
   private async readExternal(def: PipelineDefinition, redactor: RunRedactor): Promise<Map<string, string>> {
     const values = new Map<string, string>();
-    const refs = secretRefsOf(def).filter((r) => parseExternalSecretRef(r));
+    const named = secretRefsOf(def);
+    const creds = this.deps.integrationCredentials;
+    if (creds) for (const ref of integrationsOf(def)) for (const name of creds(ref, def.project_id)) named.push(name);
+    const refs = [...new Set(named)].filter((r) => parseExternalSecretRef(r));
     if (!refs.length) return values;
     const resolve = this.deps.secrets?.resolve?.bind(this.deps.secrets);
     if (!resolve) throw new Error(`secret ${refs[0]}: no secrets integrations on this master`);
