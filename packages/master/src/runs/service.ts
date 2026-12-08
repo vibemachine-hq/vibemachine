@@ -274,6 +274,13 @@ interface HeldInput {
   created_at: string;
 }
 
+/** Held messages' stored files as message attachments for a fresh session (VM-1297). */
+function heldAsMessageAttachments(held: readonly HeldInput[]): MessageAttachment[] {
+  return held.flatMap((m) =>
+    m.attachments.map((a) => ({ name: a.path.split('/').pop() || a.path, mime: a.mime, data: a.data })),
+  );
+}
+
 /** Delivered/dropped messages kept per run for `GET /runs/:id/inputs`. */
 const INPUT_HISTORY = 50;
 /** Runs whose message history is kept (VM-688): the most recently messaged ones, not every run since the start. */
@@ -1232,14 +1239,29 @@ export class RunService {
         });
       }
       this.opts.repos.runs.update(run.id, { status: 'starting', reason: null });
+      // Messages still held from a resume that failed go in first, in order (VM-1297, VM-172).
+      const held = stored ? [] : this.takeHeld(run.id);
+      const heldFiles = held.flatMap((m) => m.attachments);
+      const resumeFiles = [...heldFiles, ...prepared.node];
       try {
-        await dispatcher.resume(run, message, ...files);
+        await dispatcher.resume(
+          run,
+          [...held.map((m) => m.text), message].join('\n\n'),
+          ...(resumeFiles.length ? [resumeFiles] : []),
+        );
         this.busy.add(run.id);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
-        this.resumedWith.set(run.id, { text, actor, attachments: stored ? [] : attachments });
+        this.resumedWith.set(run.id, {
+          text: [...held.map((m) => m.text), text].join('\n\n'),
+          actor,
+          attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
+        });
         this.resumeLost.delete(run.id);
+        if (held.length) this.delivered(run, held);
       } catch (err) {
+        // Back in front of anything that came in meanwhile: the next resume takes them.
+        if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
         // The node was not reachable: the session stays resumable. A node already running it (a resume from
         // elsewhere) keeps it: the run is not idle (VM-1296).
         if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
@@ -2178,6 +2200,13 @@ export class RunService {
     return updated;
   }
 
+  /** Takes the messages held for a session out of its queue (they are delivered or put back by the caller). */
+  private takeHeld(runId: string): HeldInput[] {
+    const list = this.queuedInput.get(runId) ?? [];
+    this.queuedInput.delete(runId);
+    return list;
+  }
+
   /** Resumes an idle session with the messages queued while it ran (task 450); a failure is logged, not thrown. */
   private resumeQueued(run: Run): void {
     const list = this.queuedInput.get(run.id);
@@ -2384,6 +2413,16 @@ export class RunService {
     },
   ): Run {
     const why = cause.why;
+    // Messages held while it resumed (VM-1297) go to the fresh session after the one it was resumed with, not dropped
+    // with the old session (VM-252: nothing is lost).
+    const held = this.takeHeld(run.id);
+    if (held.length) {
+      pending = {
+        ...pending,
+        text: [pending.text, ...held.map((m) => m.text)].join('\n\n'),
+        attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
+      };
+    }
     if (run.mode === 'controller') {
       try {
         this.opts.controllerRefreshSummary?.(run, why);
@@ -2431,13 +2470,16 @@ export class RunService {
             },
           });
     void start.then(
-      (fresh) =>
+      (fresh) => {
+        if (held.length) this.delivered(run, held);
         publish(`${runLabel(run)}: ${why}; the message went to a new session ${fresh.id}`, {
           continued_in: fresh.id,
           reason: why,
-        }),
+        });
+      },
       (err: unknown) => {
         const error = err instanceof Error ? err.message : String(err);
+        if (held.length) this.dropped(run, held, `a new session could not start: ${error}`, 'system');
         this.opts.runLog?.record(run.id, {
           step: 'end',
           state: 'failed',
