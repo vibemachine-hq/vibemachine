@@ -1,0 +1,285 @@
+[
+ {
+  "id": "db-migration-fk-cascade",
+  "area": "DB / migrations",
+  "priority": 2,
+  "milestone": "M8",
+  "labels": [
+   "db"
+  ],
+  "title": "runMigrations applies migrations inside one transaction with foreign keys on: a table-rebuild migration's PRAGMA foreign_keys=OFF is ignored and DROP TABLE cascade-deletes / nulls child rows",
+  "where": "packages/master/src/db/database.ts:169 runMigrations (sqlite.transaction around every pending migration) with foreign_keys = ON set in openDatabase (:67); SQLite ignores PRAGMA foreign_keys inside a transaction, so the OFF/ON lines drizzle-kit writes around a table rebuild (e.g. drizzle/0002_versions.sql) do nothing. Same path for POST /admin/db/migrations (dbmaint/service.ts applyMigrations).",
+  "wrong": "Applying a migration that rebuilds a parent table (CREATE __new_x, copy, DROP TABLE x, rename) fires ON DELETE CASCADE / SET NULL on every child table at the DROP. Latent today: the only rebuild is 0002 (rebuilds nodes) and 0119 drops only tables its guard proves empty; the next drizzle-kit rebuild of projects/tasks/runs would wipe child rows at master start.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/db-migration-rebuild-cascade.test.ts: a DB at 0001_auth with a node, a device on it and a run placed on it, then the real 0002_versions (rebuilds nodes):\n```\nAssertionError: expected { devices: +0, runNode: null } to deeply equal { devices: 1, runNode: 'n1' }\n```",
+  "impact": "Silent data loss at an upgrade the day a migration rebuilds a referenced table (a column type, FK or NOT NULL change is enough); only the pre-migration VACUUM INTO copy brings it back.",
+  "expected": "SPEC §17.27 and VM-984/VM-455: migrations keep data; the pre-migration backup is a safety net. A migration's own PRAGMA foreign_keys=OFF must take effect.",
+  "fix_hint": "Set foreign_keys = OFF before the transaction, run PRAGMA foreign_key_check before commit (throw on violations), restore ON in finally; optionally scripts/migrations-check.mjs flags new DROP TABLE of referenced tables.",
+  "acc": [
+   "The repro test passes (moved next to packages/master/src/db tests)",
+   "A migration that rebuilds a referenced table keeps every child row; a foreign-key violation left by a migration rolls the batch back"
+  ]
+ },
+ {
+  "id": "inbox-confirmation-pending-forever",
+  "area": "Inbox / confirmations",
+  "priority": 2,
+  "milestone": "M21",
+  "labels": [
+   "inbox"
+  ],
+  "title": "Owner confirmations stay 'pending' for ever when their card is resolved/dismissed or expires unanswered; the controller's wait times out and it never learns the outcome",
+  "where": "packages/master/src/confirmations/service.ts:442 onAnswered (only inbox.answered is wired in app.ts ~3866, nothing for inbox.resolved); :554 expire() runs only lazily from required() and execute(); :639 view() never expires a row past expires_at; packages/master/src/inbox/service.ts:1172 resolve() and :1704 closeWithNote() never tell ConfirmationService.",
+  "wrong": "After a 409 confirmation_required (e.g. the global controller archives a project), resolving the card (Resolve, bulk resolve, Clear stale, project archive closing it) leaves GET /confirmations/:id 'pending'; a confirmation past expires_at with no answer also reads 'pending' and its card stays open.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/inbox-confirmation-pending-forever.test.ts:\n```\n(a) owner POST /inbox/:id/resolve → GET /confirmations/:id\n    AssertionError: expected 'pending' not to be 'pending'\n(b) expires_at in the past, nobody answers\n    expected { state: 'pending', card: 'open' } to deeply equal { state: 'expired', card: 'resolved' }\n```",
+  "impact": "Every dismissed or ignored confirmation: the controller's --approval-wait runs to its timeout and prints confirmation_pending, takeNotes never delivers the outcome, the controller may keep asking; on expiry the owner sees an open card whose Approve can only answer 'not executed (expired)'.",
+  "expected": "API.md 'Owner confirmation': executed before expires_at, otherwise not executed (expired/invalid) and the card says why; rejected/closed → 403 confirmation_rejected (a closed card is final); outcomes are delivered to the caller once.",
+  "fix_hint": "Subscribe to inbox.resolved for confirm-gate items (→ rejected 'closed without approval', wake() the waiters) and sweep pending rows past expires_at through expire() (inbox sweep or view()).",
+  "acc": [
+   "The repro test passes",
+   "A resolved card ends its confirmation as rejected and an expired one as expired; the waiting CLI call returns at once with that outcome"
+  ]
+ },
+ {
+  "id": "git-thin-delta-secret-scan",
+  "area": "Git / push checks",
+  "priority": 1,
+  "milestone": "M15",
+  "labels": [
+   "git",
+   "security"
+  ],
+  "title": "Push secret scan misses a secret added to a file the upstream already has: thin-pack deltas are scanned only by their inserted bytes, so a private key filled into an existing template is accepted",
+  "where": "packages/master/src/git/receive-pack.ts:379-388 checkPush (loop over thin deltas, findSecret(t.inserts)); parsePack ~:271.",
+  "wrong": "git push sends thin packs by default; a changed file's blob arrives as a delta against a base the pack does not contain. Only the delta's inserts are scanned, never the rebuilt blob, so a secret whose distinctive part (-----BEGIN … PRIVATE KEY-----, a JWT header eyJ…, a ghp_ prefix) is copied from the base passes.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/git-thin-delta-secret-scan.test.ts (real git): a dotenv file on main holds an OpenSSH key template (BEGIN/END lines), a run commit fills in the body. A full pack is refused with rule private-key; the thin pack git push sends is accepted:\n```\nAssertionError: expected 'accepted' to match /looks like a secret \\(rule private-key\\)/\n```",
+  "impact": "A run can push a secret to the upstream run branch (on a hosted provider: GitHub/GitLab) whenever the secret's shape is partly in the base version of the file; the merge-time gitleaks scan (VM-1133) only runs after it is already upstream.",
+  "expected": "SPEC (VM-806, push checks): a push carries no object matching a distinctive secret shape (private keys, JWTs, …); a refusal names the file and the rule.",
+  "fix_hint": "Simplest: do not advertise thin-pack so clients send full objects and scan them; otherwise rebuild the blob from the upstream base (fetch or cache) or refuse a copying delta whose inserts alone cannot be judged.",
+  "acc": [
+   "The repro test passes",
+   "A secret completed through a thin delta is refused with the file and rule named; ordinary thin pushes still work"
+  ]
+ },
+ {
+  "id": "pipe-output-partial-secret",
+  "area": "Pipelines / redaction",
+  "priority": 1,
+  "milestone": "M19",
+  "labels": [
+   "pipelines",
+   "security"
+  ],
+  "title": "Pipeline step log stores the first part of a secret: an ignored $VIBEM_OUTPUT line is cut to 80 characters before redaction, so the cut value is no longer recognised",
+  "where": "packages/master/src/pipelines/executor.ts:135 parseOutputs (line.slice(0, 80)), logged via log.note ~:1037; same pattern at the 64 KiB force-split in StepLog.write (executor.ts:195) and the 4 KiB response head in targets/http.ts:202 (cut before the executor redacts). The redactor matches whole known values only.",
+  "wrong": "A step writes `curl -s https://api.example.com/v1/build --header \"X-Api-Key: $KEY\"` (a vault secret in env) to $VIBEM_OUTPUT; the 'output line ignored (expected key=value)' note keeps 18 of the 40 secret characters in the stored log.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/pipe-output-problem-partial-secret.test.ts (buildApp, vault secret as step env, shell fake target), GET /pipeline-runs/:id:\n```\nAssertionError: expected '── build: attempt 1/1 on node\\n── out…' not to contain 'q7Lm2Xv9Rt4W'\n+ ── output line ignored (expected key=value): curl -s https://api.example.com/v1/build --header \"X-Api-Key: q7Lm2Xv9Rt4Wz8Kp3N\n```",
+  "impact": "A secret prefix lands in the stored step log shown by the API, the UI and vibem pipeline logs whenever a non key=value line with a secret crossing a cut point is written; the 64 KiB and 4 KiB cuts leak the same way at their boundaries.",
+  "expected": "SPEC §17.45.5: secret values and everything the redactor knows are replaced before anything is stored or streamed; logs never hold credentials.",
+  "fix_hint": "Redact first, then truncate — in parseOutputs, the StepLog line split and the http answer head.",
+  "acc": [
+   "The repro test passes",
+   "No cut point (80 chars, 64 KiB line split, 4 KiB http head) can store part of a known secret; a unit test per cut point"
+  ]
+ },
+ {
+  "id": "git-webhook-redelivery",
+  "area": "Git webhooks / pipeline triggers",
+  "priority": 2,
+  "milestone": "M15",
+  "labels": [
+   "git",
+   "pipelines"
+  ],
+  "title": "A redelivered git webhook (same delivery id) publishes repo.tagged / repo.pushed again, so tag- and merge-triggered pipelines deploy twice",
+  "where": "packages/master/src/webhooks/git.ts:375-392 reads the delivery id into DeliveryMeta.delivery but receive() (from :401, pushesOf :458) never uses it; pipeline triggers dedupe on event:<seq> (pipelines/triggers.ts) and every redelivery gets a new seq.",
+  "wrong": "Sending the same signed Gitea tag push twice with the same X-Gitea-Delivery publishes two repo.tagged events.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/git-webhook-redelivery-duplicate-events.test.ts:\n```\n× a redelivered tag push (same delivery id) publishes repo.tagged once\nAssertionError: expected [ Array(2) ] to have a length of 1 but got 2\n```",
+  "impact": "A provider retry, the 'Redeliver' button or a replayed signed body (the HMAC has no timestamp) starts a second deploy of the same tag or merge.",
+  "expected": "DECISIONS 2026-12-07 (VM-989): a pipeline fires once per event 'so a redelivered event starts nothing'; SPEC §17.45.3: each trigger fires once per event (dedupe key: event seq or delivery id).",
+  "fix_hint": "Remember recent delivery ids per project (TTL table) and answer a repeat with 202 duplicate without publishing; optionally also dedupe repo.tagged on (repo, tag, sha).",
+  "acc": [
+   "The repro test passes",
+   "A repeated delivery id answers 202 duplicate and starts no pipeline"
+  ]
+ },
+ {
+  "id": "runs-oom-retry-self-reservation",
+  "area": "Runs / OOM retry",
+  "priority": 2,
+  "milestone": "M7",
+  "labels": [
+   "runs",
+   "nodes"
+  ],
+  "title": "OOM retry counts the killed run's own memory request as taken, so the retry is refused on a node that has room ('pi has 4096 MB free for 6144 MB')",
+  "where": "packages/master/src/runs/service.ts:2192 end → oomRetryPlan (~:2436) plans before endRecord marks the run ended; packages/master/src/runs/oom-retry.ts:64 planOomRetry subtracts active(node), which still includes the killed run.",
+  "wrong": "One node with 6144 MB allocatable, a 4096 MB run (2048 MB request) killed for memory, nothing else running: the plan says no node can give more than 4096 MB.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/runs-oom-retry-self-reservation.test.ts:\n```\n- \"new_limit_mb\": 6144, \"node\": \"pi\", \"retry\": true,\n+ \"reason\": \"no node can give it more than 4096 MB (pi has 4096 MB free for 6144 MB)\", \"retry\": false,\n```",
+  "impact": "On the 8 GB reference board (any single node) a run whose raised limit nearly fills the node is never retried; it fails and its task's attempt counts.",
+  "expected": "VM-322 acceptance / SPEC §4.7.1: free memory = allocatable minus the requests of active runs; the run being ended is not active.",
+  "fix_hint": "Leave the ending run out of active() in oomRetryPlan (filter r.id !== run.id).",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "runs-oom-retry-research",
+  "area": "Runs / OOM retry",
+  "priority": 3,
+  "milestone": "M7",
+  "labels": [
+   "runs"
+  ],
+  "title": "OOM-killed research runs are never retried: planOomRetry accepts only dev/test/merge",
+  "where": "packages/master/src/runs/oom-retry.ts:34 (planOomRetry returns null unless the mode is in WORK_MODES = dev/test/merge).",
+  "wrong": "A research run that ends failed with reason oom… gets no retry and run.ended carries no oom_retry reason, so the OOM inbox item cannot say why.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/runs-oom-retry-research.test.ts:\n```\nAssertionError: expected null to deeply equal { retry: true, … }\n```",
+  "impact": "Research runs (audits, bug hunts) killed for memory end failed instead of restarting once with more memory.",
+  "expected": "SPEC §4.7.1 (docs/SPEC.md:1155): 'a dev/test/merge/research run that ends failed with reason oom… starts again once'.",
+  "fix_hint": "Accept research in planOomRetry.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "runs-stop-during-dispatch",
+  "area": "Runs / stop",
+  "priority": 2,
+  "milestone": "M11",
+  "labels": [
+   "runs"
+  ],
+  "title": "A run stopped while its dispatch is in flight comes back to life: NodeRunDispatcher.start writes 'starting' without checking the status and sends the run to the node",
+  "where": "packages/master/src/runs/dispatch.ts:252 NodeRunDispatcher.start sets status 'starting' unconditionally after awaiting loadTaskFiles; packages/master/src/runs/service.ts:911 stop() ends a queued run at once; RunService.start also awaits prepareAttachments before dispatching (a second window).",
+  "wrong": "Stop lands while task files load: the run is 'stopped' and its task released to ready, then the dispatcher overwrites the status with 'starting' and sends it to the node.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/runs-stop-during-dispatch.test.ts:\n```\nAssertionError: expected { status: 'starting', sentToNode: 1 } to deeply equal { status: 'stopped', sentToNode: +0 }\n```",
+  "impact": "An owner stop, budget stop or archive in that window does not stop the run; it runs with ended_at set while its task is free for another run (two runs on one task); its later exit ends it again (second run.ended, second release).",
+  "expected": "API.md POST /runs/:id/stop: a queued run ends stopped at once.",
+  "fix_hint": "Compare-and-set the 'starting' update (only from queued) and abort the dispatch otherwise; re-check the status in start() after each await.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "runs-queued-after-restart",
+  "area": "Runs / restart, scheduler",
+  "priority": 2,
+  "milestone": "M8",
+  "labels": [
+   "runs",
+   "scheduler"
+  ],
+  "title": "A run left 'queued' by a master restart is never recovered: it holds a max_parallel_runs slot, its project shows running and its task stays in progress for ever",
+  "where": "No startup path handles queued runs: packages/master/src/app.ts startup runs only reconcileOrphanTasks (treats queued as holding); NodeRunDispatcher.onNodeSessions (packages/master/src/runs/dispatch.ts:800) looks at starting/running only; scheduler/service.ts ACTIVE_STATUSES counts queued.",
+  "wrong": "A DB with a 3-hour-old queued dev run; buildApp on it: GET /scheduler still shows the project running and the run queued.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/runs-queued-after-restart.test.ts:\n```\nexpected { status: 'queued', …(1) } to not deeply equal { status: 'queued', scheduler: 'running' }\n```",
+  "impact": "A restart (self-update, crash) between run creation and dispatch blocks the project's slot, node capacity and the task until someone stops the run by hand.",
+  "expected": "SPEC §17.27: master upgrades do not kill runs — and a run the master never sent cannot be running anywhere, so it must be re-dispatched or ended.",
+  "fix_hint": "At startup end (lost: 'master restarted before dispatch', releasing the task) or re-dispatch queued runs created before this process started.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "nodes-cordoned-never-lost",
+  "area": "Nodes / node-lost handling",
+  "priority": 2,
+  "milestone": "M7",
+  "labels": [
+   "nodes",
+   "runs"
+  ],
+  "title": "A cordoned node that goes away is never marked unreachable, so its runs are never lost and stay 'running' for ever",
+  "where": "packages/master/src/nodes/service.ts:2967 sweep marks only ready/draining nodes unreachable; :2998 sweepLost reports only unreachable nodes; cordon (:741) sets status cordoned while its active runs keep running.",
+  "wrong": "A cordoned node with no heartbeat for an hour stays 'cordoned' and its run is not reported lost (the same node not cordoned is: control test passes).",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/runs-cordoned-node-lost.test.ts:\n```\n- \"lostReported\": true, \"status\": \"unreachable\",\n+ \"lostReported\": false, \"status\": \"cordoned\",\n```",
+  "impact": "Cordon before maintenance, then power off — a normal flow — leaves its runs running for ever, their tasks in progress and their slots taken; no 'node offline' signal.",
+  "expected": "VM-4 / SPEC §3.3: runs of a node unreachable past the grace are lost and continue elsewhere. VM-557 already keeps the cordon reason across offline periods (backStatus).",
+  "fix_hint": "Include cordoned in the staleness sweep, keep cordon_reason so backStatus restores the cordon when the node returns.",
+  "acc": [
+   "The repro test passes, including the cordon restored when the node comes back"
+  ]
+ },
+ {
+  "id": "chatreq-answer-races",
+  "area": "Chat requests",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "controller",
+   "chat-requests"
+  ],
+  "title": "Chat requests: overlapping answers, answer + dismiss, or dismiss during an owner_action apply all go through — the session gets two messages for one request and an applied action ends 'cancelled'",
+  "where": "packages/master/src/runs/chat-requests.ts answer() (:267-358: pending check :274, session told :339, marked answered only :348); cancel() (:898-920: tells the session :905, marks cancelled :910); applyOwnerAction() guards only against a second apply (:442) — cancel() and the reject path of answer() (:297-346) never check the applying set.",
+  "wrong": "(1) Two overlapping answers both reach the session (the second caller gets 409 after its message was delivered). (2) An answer and an overlapping dismiss both reach it. (3) Dismissing an owner_action while it is applied returns cancelled, the apply then fails 409 and the request is stored cancelled although the owner's call ran.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/chatreq-answer-races.test.ts:\n```\ntwo overlapping answers…: expected [ …(2) ] to have a length of 1 but got 2\nan answer and an overlapping dismiss…: expected [ …(2) ] to have a length of 1 but got 2\nan owner_action being applied cannot be dismissed: expected 'cancelled' to be 409; expected 409 to be 'answered'; expected 'cancelled' to be 'answered'\n```",
+  "impact": "Double-click, two tabs or phone + desktop: the session acts on whichever of two contradicting messages it reads; an owner_action that ran with the owner's credentials is recorded as cancelled, its audit event 'owner via controller proposal …' is never published and the session is told 'dismissed'.",
+  "expected": "API.md POST /chat-requests/:id/answer: the answer goes to the session first, a failed delivery leaves it pending — one request, one answer; '409 not_pending also while it is being applied'.",
+  "fix_hint": "Reserve the request id in memory (like the existing applying set) for the whole of answer() and cancel(); a concurrent call answers 409 not_pending.",
+  "acc": [
+   "The three repro tests pass",
+   "Exactly one of two concurrent answer/dismiss calls is delivered; the other gets 409 not_pending"
+  ]
+ },
+ {
+  "id": "chatreq-secret-double-submit",
+  "area": "Chat requests / secrets",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "controller",
+   "chat-requests",
+   "secrets"
+  ],
+  "title": "Two overlapping answers to a secret request leave the losing value in the vault: the request records answer one, the vault holds answer two (a generated key pair no longer matches the public key the session got)",
+  "where": "packages/master/src/runs/chat-requests.ts answer(): store?.() runs at :347 before the request is marked answered at :348; packages/master/src/runs/chat-secrets.ts prepare() (:67-113) checks 'already exists' only at prepare time and vault.put overwrites.",
+  "wrong": "Two concurrent submits of a secret widget: the first wins the request (second gets 409) but the vault ends with the second value; both are delivered and secret.put fires twice.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/chatreq-secret-double-submit.test.ts:\n```\nexpected 'token-two' to be 'token-one'\nexpected [ …(2) ] to have a length of 1 but got 2\n```",
+  "impact": "With source: generate the session installs public key A as a deploy key while the vault keeps private key B, so git auth fails later with no visible cause; for typed tokens the stored secret differs from the one the owner saw accepted.",
+  "expected": "API.md (chat secrets, VM-994): the value is stored only after the delivery, for the answer of record.",
+  "fix_hint": "Same reservation as the answer race (filed beside this one); additionally make store() create-only or store after resolve() succeeds.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "chatreq-progress-retry-race",
+  "area": "Chat requests / progress cards",
+  "priority": 2,
+  "milestone": "M5",
+  "labels": [
+   "controller",
+   "chat-requests"
+  ],
+  "title": "Two overlapping Retry clicks on a failed progress card start two runs for the same task; the card follows only one",
+  "where": "packages/master/src/runs/chat-requests.ts retry() (:855-892): checks answered and retryability, awaits the owner's call (:870), reopens the card only at :886; no in-progress guard (unlike applyOwnerAction/startLogin).",
+  "wrong": "Two concurrent POST /chat-requests/:id/retry create two runs; the second reopen returns 409 after its run already started.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/chatreq-progress-retry-race.test.ts:\n```\nexpected [ '01M86FZ90GXCREC0A4KFS3D4P0', …(1) ] to have a length of 1 but got 2\n```",
+  "impact": "A double tap queues a second dev/test run for the same task and lane: double spend and two runs competing on one task, one of them untracked by the card.",
+  "expected": "API.md POST /chat-requests/:id/retry: 'the card follows it' — one retry, one followed run.",
+  "fix_hint": "Use the applying guard in retry() and answer a concurrent call 409 before making the owner's call.",
+  "acc": [
+   "The repro test passes"
+  ]
+ },
+ {
+  "id": "acct-usage-stale-window-cost",
+  "area": "Accounts / usage",
+  "priority": 3,
+  "milestone": "M22",
+  "labels": [
+   "usage",
+   "accounts"
+  ],
+  "title": "GET /usage/accounts reports an elapsed 5-hour window's cost as used_usd ('0 % · $42 via VibeMachine'), unlike the Accounts page and Dashboard which show 0",
+  "where": "packages/master/src/accounts/history.ts:156 accountUsage(): used_usd = a.usage_windows[key]?.cost_usd ?? 0 (the stored counter restarts only at the next usage); web AccountsPage.tsx:90 windowUsage and DashboardPage.tsx:654 liveWindow already treat an elapsed window as 0; cli/commands/accounts.ts:167 prints the raw counter too.",
+  "wrong": "Window reset at 15:00, now 18:00, no usage since: utilization 0 but used_usd 42.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/acct-usage-report-stale-window-cost.test.ts:\n```\nexpected 42 to be +0\n```",
+  "impact": "After every window reset on a quiet account the Usage › Accounts section (and vibem account show) shows the old window's cost as current, contradicting the Accounts page.",
+  "expected": "SPEC §17.8, Usage page Accounts section (VM-1008): VibeMachine's cost in each current window.",
+  "fix_hint": "Report 0 once the window has elapsed (now - window_start >= span) or the provider's reset passed; one shared helper for master, web and CLI.",
+  "acc": [
+   "The repro test passes; vibem account show agrees"
+  ]
+ }
+]
