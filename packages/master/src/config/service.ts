@@ -224,6 +224,8 @@ const STRICT_OWNER_PATHS = [
   'git.proxy_max_queued',
   'git.proxy_queue_wait_s',
   'git.proxy_op_timeout_min',
+  // Commit identity (task VM-1337): the author of platform merges on protected branches; no agent rewrites it.
+  'git.identity',
   // Integrations (task VM-817, SPEC §17.44.5): health checks and project roles route credentials and approvals.
   'integrations',
 ] as const;

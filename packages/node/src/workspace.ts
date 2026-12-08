@@ -39,7 +39,8 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, lchown, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { MergeBranchResult, RepoFetch, RuntimeMount } from '@vibem/shared';
+import { DEFAULT_GIT_IDENTITY, gitIdentityEnv } from '@vibem/shared';
+import type { GitIdentity, MergeBranchResult, RepoFetch, RuntimeMount } from '@vibem/shared';
 import {
   ATTACHMENTS_DIR,
   GENERATED_RULES_FILES,
@@ -196,6 +197,11 @@ export interface PrepareInput {
   /** The run's container runs as root (config `run_as: root`, task 139): the session stays node-owned. */
   asRoot?: boolean;
   /**
+   * Author and committer of the session's commits (task VM-1337: the project's `git.identity`), the `[user]` of the
+   * session git config; default {@link NODE_DEFAULT_GIT_IDENTITY}.
+   */
+  identity?: GitIdentity;
+  /**
    * Start the session repos elsewhere than the merge branch heads (a deployment's source, VM-255): a branch or tag
    * (repos that have it; the others start at their merge branch with a warning; none has it → GitError) or commits
    * per repo name (each must exist: fetched by id once if the clone lacks it, else GitError). Fresh sessions only.
@@ -317,13 +323,10 @@ export const DEAD_PUSH_URL_PREFIX = 'vibem-push-denied://';
 
 /** Branch names the node merges (task 333): git-safe, no option-like or path-escaping names. */
 const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
-/** Author and committer of node-side merge commits. */
-const MERGE_IDENTITY = {
-  GIT_AUTHOR_NAME: 'VibeMachine',
-  GIT_AUTHOR_EMAIL: 'vibemachine@localhost',
-  GIT_COMMITTER_NAME: 'VibeMachine',
-  GIT_COMMITTER_EMAIL: 'vibemachine@localhost',
-};
+export type { GitIdentity };
+
+/** The node's commit identity without the project's `git.identity` (an older master; VM-1337). */
+export const NODE_DEFAULT_GIT_IDENTITY: Readonly<GitIdentity> = DEFAULT_GIT_IDENTITY;
 
 const shq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
 
@@ -707,7 +710,10 @@ export class WorkspaceManager {
             ...(input.readProxyResolve ? { resolve: input.readProxyResolve } : {}),
           }
         : undefined;
-    await writeFile(gitconfig, sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied, proxyCa));
+    await writeFile(
+      gitconfig,
+      sessionGitConfig(helper, deniedRemotes, allowedRemotes, proxied, proxyCa, input.identity),
+    );
     // Where `vibem repo clone/fetch` reaches the proxy from inside the run (VM-804); the token stays in the env.
     const proxyEnv: Record<string, string> = proxyBase ? { VIBEM_GIT_PROXY_URL: proxyBase.replace(/\/+$/, '') } : {};
     return { GIT_CONFIG_GLOBAL: gitconfig, GIT_TERMINAL_PROMPT: '0', ...proxyEnv };
@@ -974,7 +980,7 @@ export class WorkspaceManager {
     await writeFile(helper, credentialHelperScript([], undefined));
     await chmod(helper, 0o755);
     const gitconfig = join(metaDir, 'gitconfig');
-    await writeFile(gitconfig, sessionGitConfig(helper, [], []));
+    await writeFile(gitconfig, sessionGitConfig(helper, [], [], [], undefined, input.identity));
     if (!state) {
       const next: SessionState = { branch: input.branch, repos: [] };
       await writeFile(statePath, `${JSON.stringify(next, null, 2)}\n`);
@@ -1416,6 +1422,8 @@ export class WorkspaceManager {
       title: string;
       deleteHead?: boolean;
       credentials?: GitCredentials;
+      /** Author and committer of a merge commit (VM-1337); default {@link NODE_DEFAULT_GIT_IDENTITY}. */
+      identity?: GitIdentity;
     },
   ): Promise<MergeBranchResult> {
     const id = `merge-${process.pid}-${Date.now()}-${randomBytes(3).toString('hex')}`;
@@ -1435,7 +1443,14 @@ export class WorkspaceManager {
   private async mergeIn(
     dir: string,
     repo: WorkspaceRepo,
-    input: { head: string; base: string; title: string; deleteHead?: boolean; credentials?: GitCredentials },
+    input: {
+      head: string;
+      base: string;
+      title: string;
+      deleteHead?: boolean;
+      credentials?: GitCredentials;
+      identity?: GitIdentity;
+    },
     ssh: Record<string, string>,
   ): Promise<MergeBranchResult> {
     for (const b of [input.head, input.base]) {
@@ -1511,7 +1526,7 @@ export class WorkspaceManager {
       }
       sha = (
         await this.run(['-C', dir, 'commit-tree', tree, '-p', base, '-p', head, '-m', input.title], {
-          env: MERGE_IDENTITY,
+          env: gitIdentityEnv(input.identity),
         })
       ).trim();
       status = 'merged';
@@ -1878,6 +1893,7 @@ export function sessionGitConfig(
   allowed: readonly string[],
   proxied: readonly { remote: string; proxy: string }[] = [],
   proxyCa?: { url: string; caFile: string; resolve?: string },
+  identity: GitIdentity = NODE_DEFAULT_GIT_IDENTITY,
 ): string {
   const q = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
   // Pushes to a denied remote are rewritten to the dead URL here, where the run cannot remove the rule (the repo's
@@ -1894,8 +1910,8 @@ export function sessionGitConfig(
     '[push]',
     '\tdefault = current',
     '[user]',
-    '\tname = VibeMachine agent',
-    '\temail = agent@vibemachine.invalid',
+    `\tname = ${q(identity.name)}`,
+    `\temail = ${q(identity.email)}`,
     '[safe]',
     '\tdirectory = *',
     ...rewrites,

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { SCHEDULED_MODES, TASK_TYPES, type RUN_MODES } from '../schemas/common.js';
-import { PROVIDERS } from '../schemas/common.js';
+import { GIT_IDENTITY_EMAIL, GIT_IDENTITY_NAME, PROVIDERS } from '../schemas/common.js';
 import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
@@ -1097,6 +1097,20 @@ function build() {
       proxy_max_queued: z.number().int().min(0).max(10_000),
       proxy_queue_wait_s: z.number().int().min(1).max(86_400),
       proxy_op_timeout_min: z.number().int().min(1).max(1440),
+      /**
+       * Author and committer of everything VibeMachine commits for a project (task VM-1337): run sessions, the workshop
+       * autocommit, platform merges (built-in, SSH, node), config sync, memory export, seeding and folder import.
+       * Project layers override it; the next run or merge picks a change up. Owner-only.
+       */
+      identity: obj({
+        name: z
+          .string()
+          .trim()
+          .min(1, 'the name must not be empty')
+          .max(100)
+          .regex(GIT_IDENTITY_NAME, 'no line breaks, quotes, backslashes or < >'),
+        email: z.string().trim().max(254).regex(GIT_IDENTITY_EMAIL, 'an e-mail address such as agent@example.com'),
+      }),
     }),
     /** Integrations (SPEC §17.44, task VM-817). */
     integrations: obj({
@@ -1812,6 +1826,7 @@ export const DEFAULT_CONFIG: Config = {
     proxy_max_queued: 50,
     proxy_queue_wait_s: 600,
     proxy_op_timeout_min: 30,
+    identity: { name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' },
   },
   integrations: {
     health_minutes: 15,

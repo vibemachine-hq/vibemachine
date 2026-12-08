@@ -1061,7 +1061,7 @@ describe.skipIf(!enabled)('manual chats and takeover in real Docker with the moc
         }
       }, 30_000);
       expect(git(tmp, '--git-dir', t.bare, 'log', '-1', '--format=%s|%an|%b', `vibem/chat-${id}`)).toBe(
-        'Workshop chat turn 1|VibeMachine|tv/notes.md',
+        'Workshop chat turn 1|VibeMachine agent|tv/notes.md',
       );
     },
   );

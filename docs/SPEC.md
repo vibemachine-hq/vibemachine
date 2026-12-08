@@ -5082,6 +5082,17 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   path-checked (their blobs are size- and gitleaks-checked).
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,
   "test connection", deploy-key display/copy, known_hosts fingerprints.
+- **Commit identity** (task VM-1337, owner request 2026-12-08): config `git.identity.name`/`.email` (default
+  `VibeMachine agent <agent@vibemachine.invalid>`, a project layer overrides it; owner-only like the other strict keys,
+  so no agent rewrites the author of platform merges) is author and committer of everything VibeMachine commits for a
+  project: the session git config's `[user]` and the workshop/WIP auto-commits (run start `git_identity`, written by
+  the node; older nodes ignore it and keep the default), platform merge commits (built-in provider, SSH merges on the
+  master, node-side merges via `git.merge`'s `git_identity`), config sync, memory export, workspace seeding and folder
+  import (the push token carries the project's `identity`). Provider API merges (Gitea, GitHub, …) stay the provider
+  account's. The name may not contain control characters, quotes, backslashes or `< >`; the e-mail must be
+  `local@dotted.domain`. Read at dispatch and per merge, so a change applies from the next run or merge; running
+  sessions keep theirs. The run's system log records `commits as <name> <email>`. UI: the `git.*` rows on
+  Integrations › Git (global) and Project › Settings › Git (the project's value with its source).
 
 #### 17.33.1 Dependency vulnerability scan (task VM-1134)
 `security.vuln_scan` (global/project, owner-only like every `security.*` key): `off` (default), `weekly` or `daily`.

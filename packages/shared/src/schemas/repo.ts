@@ -603,6 +603,11 @@ export const RepoPushToken = named(
     branch: z.string(),
     /** A fresh branch for this push (`vibem/import-<time>`). */
     push_branch: z.string(),
+    /**
+     * Author and committer for the pushed commit (task VM-1337: the project's `git.identity`); older masters send
+     * none (the CLI then uses the default).
+     */
+    identity: z.object({ name: z.string(), email: z.string() }).optional(),
   }),
 );
 export type RepoPushToken = z.infer<typeof RepoPushToken>;

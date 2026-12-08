@@ -14,6 +14,7 @@
  * leaves them unmerged and sends the run's review tasks back with the owner's note.
  */
 import type {
+  GitIdentity,
   GitProvider,
   InboxItem,
   JsonObject,
@@ -151,6 +152,11 @@ export interface MergeServiceOptions {
    * mirror of the run's node and pushes `base` with the remote credential. Without it those repos are not merged.
    */
   nodeMerge?: (run: Run, repo: Repo, input: Omit<MergeBranchInput, 'repo'>) => Promise<MergeBranchResult>;
+  /**
+   * The project's commit identity (task VM-1337, config `git.identity`): author and committer of the merge commits
+   * the master, the built-in provider or a node writes. Read per merge, so a change applies to the next one.
+   */
+  identity?: (projectId: string) => GitIdentity;
   /**
    * Secret scan before each merge (task VM-1133, `security.secret_scan`): `merge: false` keeps the branch unmerged
    * (status `blocked`). `allow` = findings the owner allowed for this merge. Not for pull requests.
@@ -331,7 +337,8 @@ export class MergeService {
         });
       }
       try {
-        const input = { head: branch, base: repo.merge_to, title, deleteHead: true };
+        const identity = this.opts.identity?.(run.project_id);
+        const input = { head: branch, base: repo.merge_to, title, deleteHead: true, ...(identity ? { identity } : {}) };
         result = generic ? await nodeMerge!(fresh, repo, input) : await mergeBranch!({ repo: remote!, ...input });
       } catch (err) {
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };

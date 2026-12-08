@@ -234,6 +234,15 @@ export class NodeRunDispatcher implements RunDispatcher {
   async start(run: Run, opts: { message?: string; attachments?: NodeAttachment[] } = {}): Promise<void> {
     if (!run.node_id) throw new Error('the run has no node');
     const { payload, context, task } = this.payload(run);
+    // Who the session commits as (task VM-1337): in the run's system log, so a commit's author can be traced.
+    if (payload.git_identity) {
+      const who = payload.git_identity;
+      this.opts.runLog?.record(run.id, {
+        step: 'dispatch',
+        state: 'info',
+        detail: `commits as ${who.name} <${who.email}>`,
+      });
+    }
     // The task's files (task VM-150): into the workspace, named before an interactive first message.
     const files = task && this.opts.taskFiles ? await this.loadTaskFiles(run, task) : null;
     if (task && files && (files.files.length || files.skipped)) {
@@ -1376,6 +1385,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       ...(isInteractive(run) ? { interactive: { idle_minutes: sleepAfterMinutes(run, config) } } : {}),
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
       ...(run.mode === 'chat' && project.kind === 'workshop' ? { autocommit: true } : {}),
+      // The project's commit identity (task VM-1337): the session's git [user] and its auto-commits.
+      git_identity: { ...config.git.identity },
       branch,
       // Controller and chat sessions never time out (owner decision, task VM-87): they go idle and resume instead.
       max_run_minutes: INTERACTIVE_MODES.has(run.mode) ? null : config.modes[mode].max_run_minutes,

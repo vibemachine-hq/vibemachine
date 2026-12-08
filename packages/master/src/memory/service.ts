@@ -14,7 +14,7 @@ import type {
   Project,
   ProjectState,
 } from '@vibem/shared';
-import { STATE_MAX_CHARS } from '@vibem/shared';
+import { STATE_MAX_CHARS, type GitIdentity } from '@vibem/shared';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { ftsQuery } from '../db/repositories/memory.js';
 import { HttpError } from '../errors.js';
@@ -30,6 +30,8 @@ export interface MemoryServiceOptions {
   git?: GitProvider;
   /** Providers per project (task 411); preferred over `git`. */
   gitFor?: ProjectGit;
+  /** The project's commit identity (task VM-1337, config `git.identity`); without it the provider's default. */
+  identity?: (projectId: string) => GitIdentity;
 }
 
 /** A listed entry with its search rank (lower = better; only with `q`). */
@@ -214,6 +216,7 @@ export class MemoryService {
       branch: workspace.default_branch,
       files,
       message: `docs(vibemachine): export project memory (${entries.length} entries)`,
+      ...(this.opts.identity ? { author: this.opts.identity(project.id) } : {}),
     });
     this.atomic(() =>
       this.opts.events?.publish({

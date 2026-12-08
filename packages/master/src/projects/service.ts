@@ -1,4 +1,12 @@
-import type { Project, ProjectAction, ProjectCreate, ProjectPatch, ProjectStatus, RepoCreate } from '@vibem/shared';
+import type {
+  GitIdentity,
+  Project,
+  ProjectAction,
+  ProjectCreate,
+  ProjectPatch,
+  ProjectStatus,
+  RepoCreate,
+} from '@vibem/shared';
 import type { ResolvedRepoInput } from './repo-secrets.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -53,6 +61,8 @@ export interface ProjectServiceOptions {
   secrets?: SecretLookup;
   /** Project templates (SPEC §17.14, task VM-777); without it only the generic workspace files exist. */
   templates?: TemplateService;
+  /** The project's commit identity (task VM-1337, config `git.identity`); without it the provider's default. */
+  identity?: (projectId: string) => GitIdentity;
 }
 
 /** Enough of the vault to check that a repo's credential secret exists. */
@@ -266,6 +276,7 @@ export class ProjectService {
             await git.seedFiles({
               repo: remoteName,
               branch: r.default_branch ?? 'main',
+              ...(this.opts.identity ? { author: this.opts.identity(project.id) } : {}),
               message: `Seed workspace from the ${template} template`,
               files: ((ctx) =>
                 chosen && templates ? templates.seedFiles(chosen, ctx) : templateFiles('default', ctx))({
@@ -341,6 +352,7 @@ export class ProjectService {
       await git.seedFiles({
         repo: created.name,
         branch,
+        ...(this.opts.identity ? { author: this.opts.identity(project.id) } : {}),
         message: 'Seed workspace from the default template',
         files: templateFiles('default', {
           name: project.name,

@@ -162,3 +162,10 @@ export function modelProvider(model: string): Provider | null {
   if (/^openrouter\//.test(m)) return 'openrouter';
   return null;
 }
+
+/** A git author name (VM-1337): printable, nothing that breaks a gitconfig value or an ident line. */
+// eslint-disable-next-line no-control-regex
+export const GIT_IDENTITY_NAME = /^[^\x00-\x1f\x7f<>"\\]+$/;
+/** A git author e-mail (VM-1337): one `@`, a dotted domain, no spaces, quotes, backslashes or < >. */
+export const GIT_IDENTITY_EMAIL =
+  /^[^\s@<>"\\]{1,64}@[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$/;

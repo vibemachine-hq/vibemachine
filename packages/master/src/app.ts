@@ -2389,7 +2389,13 @@ export async function buildApp({
         repos: db.repos,
         // A runbook's run gets `runbook`, `runbook:<name>` on its summary (task 456; the service exists further down).
         extraTags: (run) => runbooksRef?.tagsFor(run) ?? [],
-        memory: new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
+        memory: new MemoryService({
+          db,
+          git: gitProvider,
+          gitFor: projectGit,
+          identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+          ...(bus ? { events: bus } : {}),
+        }),
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
         ...(bus ? { events: bus } : {}),
@@ -2801,7 +2807,9 @@ export async function buildApp({
                     title: input.title,
                     delete_head: input.deleteHead === true,
                     credentials: mergeCredentials(repo, run.node_id ?? ''),
+                    ...(input.identity ? { git_identity: input.identity } : {}),
                   }),
+            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           })),
         })
       : undefined;
@@ -3418,6 +3426,7 @@ export async function buildApp({
         db,
         git: gitProvider,
         gitFor: projectGit,
+        identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
         ...(bus ? { events: bus } : {}),
         ...(secretVault ? { secrets: secretVault } : {}),
         ...(templateService ? { templates: templateService } : {}),
@@ -3654,6 +3663,7 @@ export async function buildApp({
           db,
           git: gitProvider,
           gitFor: projectGit,
+          identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
@@ -4013,7 +4023,13 @@ export async function buildApp({
         registerMemoryRoutes(
           api,
           { repos: db.repos },
-          new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
+          new MemoryService({
+            db,
+            git: gitProvider,
+            gitFor: projectGit,
+            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            ...(bus ? { events: bus } : {}),
+          }),
           taskService,
         );
         // Owner checks from a running run push its branch and say how to get the build (task VM-276).

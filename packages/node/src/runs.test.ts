@@ -1277,7 +1277,7 @@ describe('RunExecutor', () => {
     // The workspace repo's commit excludes the nested repos; the subject names the terminal.
     const first = runtime.execs[0]!.argv;
     expect(first[5]).toBe(`WIP from terminal ${TERM.slice(-8).toLowerCase()}`);
-    expect(first.slice(7)).toEqual([':(exclude)libs/lib', ':(exclude)docs']);
+    expect(first.slice(9)).toEqual([':(exclude)libs/lib', ':(exclude)docs']);
     expect(end).toEqual({ pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: [] });
   });
 
@@ -2282,7 +2282,7 @@ describe('workshop auto-commit script (task 439)', () => {
       const sha = /^VIBEM_AUTOCOMMIT ([0-9a-f]{40})$/m.exec(out)?.[1];
       expect(sha, out).toBeDefined();
       expect(sh(['git', 'log', '-1', '--format=%s%n%n%b%an'], dir)).toBe(
-        'Workshop chat turn 1\n\nnotes.md\nVibeMachine\n',
+        'Workshop chat turn 1\n\nnotes.md\nVibeMachine agent\n',
       );
       expect(sh(['git', 'ls-files'], dir)).toBe('notes.md\n');
       expect(existsSync(join(dir, 'hook-ran'))).toBe(false);
@@ -2306,6 +2306,14 @@ describe('workshop auto-commit script (task 439)', () => {
       sh(autoCommitArgv(dir, 'Workshop chat turn', 7, [':(exclude)src/lib']), '/');
       expect(sh(['git', 'log', '-1', '--format=%s'], dir)).toBe('Workshop chat turn 7\n');
       expect(sh(autoCommitArgv(join(dir, 'missing'), 'x', 1, []), '/')).toMatch(/^VIBEM_AUTOCOMMIT error no workspace/);
+      // The run's identity (VM-1337) as author and committer, passed as arguments (never parsed by the shell).
+      writeFileSync(join(dir, 'own.md'), 'x\n');
+      const who = { name: 'Shop "$(touch pwned)" Bot', email: 'bot@shop.example' };
+      sh(autoCommitArgv(dir, 'Workshop chat turn', 8, [], who), '/');
+      expect(sh(['git', 'log', '-1', '--format=%an <%ae>|%cn'], dir)).toBe(
+        'Shop "$(touch pwned)" Bot <bot@shop.example>|Shop "$(touch pwned)" Bot\n',
+      );
+      expect(existsSync(join(dir, 'pwned'))).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -2503,6 +2511,8 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       claude({
         interactive: { idle_minutes: 5 },
         autocommit: true,
+        // The project's commit identity (VM-1337) reaches the autocommit.
+        git_identity: { name: 'Shop Bot', email: 'bot@shop.example' },
         repos: [repo('workspace', 'workspace', '.'), repo('lib', 'code', 'src/lib')],
       }),
     );
@@ -2515,6 +2525,8 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       '/w',
       'Workshop chat turn',
       '2',
+      'Shop Bot',
+      'bot@shop.example',
       ':(exclude)src/lib',
     ]);
     await until(() => exitReport() !== undefined, 2000);
@@ -2559,8 +2571,17 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       await until(() => exitReport() !== undefined, 2000);
       expect(exitReport()).toMatchObject({ outcome: 'idle' });
       expect(committed()).toEqual([
-        ['vibem-autocommit', '/w', wip, '1', ':(exclude)src/lib', ':(exclude)ref'],
-        ['vibem-autocommit', '/w/src/lib', wip, '1'],
+        [
+          'vibem-autocommit',
+          '/w',
+          wip,
+          '1',
+          'VibeMachine agent',
+          'agent@vibemachine.invalid',
+          ':(exclude)src/lib',
+          ':(exclude)ref',
+        ],
+        ['vibem-autocommit', '/w/src/lib', wip, '1', 'VibeMachine agent', 'agent@vibemachine.invalid'],
       ]);
     });
 
@@ -2647,7 +2668,15 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       expect(helper).toMatchObject({ argv: ['sleep', 'infinity'], network: 'none', cwd: '/w', user: '1000:1000' });
       expect(helper.labels?.['vibem.kind']).toBe('job');
       expect(runtime.execs.map((e) => e.argv.slice(3))).toEqual([
-        ['vibem-autocommit', '/w', `WIP from chat ${RUN.slice(-8).toLowerCase()}`, '1', ':(exclude)ref'],
+        [
+          'vibem-autocommit',
+          '/w',
+          `WIP from chat ${RUN.slice(-8).toLowerCase()}`,
+          '1',
+          'VibeMachine agent',
+          'agent@vibemachine.invalid',
+          ':(exclude)ref',
+        ],
       ]);
     });
 

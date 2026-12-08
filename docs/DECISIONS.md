@@ -4232,3 +4232,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   when nodes restart); instead a node behind the master's version shows the `behind_master` problem saying why it is
   not updated and how (Update node, or the channel). "Published" is a registry-qualified image name; a master on a
   local `vibemachine:<tag>` (source builds, the owner's own deploys) keeps the registry path unchanged.
+- **One configurable commit identity per project; owner-only; API merges stay the provider's** (owner request,
+  VM-1337, 2026-12-08): the three hard-coded identities (`VibeMachine agent`, `VibeMachine <vibemachine@localhost>`,
+  `VibeMachine import`) become `git.identity`, default the one most commits already carried (`VibeMachine agent
+  <agent@vibemachine.invalid>`). It is a strict owner key: an agent that could change it could make its own merges look
+  like someone else's. The node gets it as an optional run-start/merge field without a protocol bump (older nodes keep
+  the default, nothing breaks). Merges a git provider performs through its API keep the provider account as author:
+  those APIs either ignore an author or need extra per-provider calls, out of scope here. The optional
+  `mode_suffix` was left out.

@@ -38,6 +38,7 @@ import { Secrets } from './GlobalSettings.js';
 import { SkillsPanel } from '../skills/SkillsPanel.js';
 import { ProjectTools } from '../tools/ProjectTools.js';
 import { RegistrySettings } from './RegistrySettings.js';
+import { COMMIT_IDENTITY_KEYS, CommitIdentityCard } from './CommitIdentityCard.js';
 import { ProjectIntegrationRoles } from '../integrations/ProjectRoles.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
@@ -55,6 +56,7 @@ type SectionKey =
   | 'prompts'
   | 'tools'
   | 'registry'
+  | 'git'
   | 'secrets'
   | 'permissions'
   | 'danger';
@@ -73,6 +75,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'prompts', label: 'Prompts' },
   { key: 'tools', label: 'Tools' },
   { key: 'registry', label: 'Registry' },
+  { key: 'git', label: 'Git' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'permissions', label: 'Permissions' },
   { key: 'danger', label: 'Danger zone' },
@@ -143,6 +146,10 @@ export function ProjectSettings({ project }: { project: Project }) {
     rows.filter((r) => r.source === 'project' && (r.path === 'tools.project' || r.path === 'tools.agent_policy'))
       .length,
   );
+  counts.set(
+    'git',
+    rows.filter((r) => r.source === 'project' && (COMMIT_IDENTITY_KEYS as readonly string[]).includes(r.path)).length,
+  );
   counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
 
   return (
@@ -208,6 +215,18 @@ export function ProjectSettings({ project }: { project: Project }) {
                 layer="project"
                 project={project.id}
                 inheritHref={(path) => `/integrations/registry?setting=${encodeURIComponent(path)}`}
+              />
+            )
+          ) : section === 'git' ? (
+            doc.error ? (
+              <Note tone="red">{errorMessage(doc.error)}</Note>
+            ) : !doc.data ? (
+              <Note>Loading…</Note>
+            ) : (
+              <CommitIdentityCard
+                rows={rows}
+                editing={editing}
+                inheritHref={(path) => `/integrations/git?setting=${encodeURIComponent(path)}`}
               />
             )
           ) : section === 'secrets' ? (

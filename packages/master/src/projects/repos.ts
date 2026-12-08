@@ -3,7 +3,15 @@
  * creation — exactly one workspace repo at ".", unique names, non-overlapping paths, reference repos need a remote.
  * A code repo added without a remote is created in the git provider; removing a repo never deletes the remote.
  */
-import type { Project, Repo, RepoCreate, RepoPatch, RepoPushToken, RepoPushTokenDelete } from '@vibem/shared';
+import type {
+  GitIdentity,
+  Project,
+  Repo,
+  RepoCreate,
+  RepoPatch,
+  RepoPushToken,
+  RepoPushTokenDelete,
+} from '@vibem/shared';
 import type { ResolvedRepoInput } from './repo-secrets.js';
 
 /** Token label of the owner's push token (task 330); distinct from the run tokens of the same machine account. */
@@ -37,6 +45,8 @@ export interface RepoServiceOptions {
   log?: (msg: string) => void;
   /** Vault lookup for `credential` (task 332); without it the name is not checked. */
   secrets?: SecretLookup;
+  /** The project's commit identity (task VM-1337, config `git.identity`): folder imports commit and merge as it. */
+  identity?: (projectId: string) => GitIdentity;
   /**
    * What a remote has (task VM-69: default branch from its HEAD, warnings for an empty remote or a missing branch);
    * null when it cannot be read (ssh, no access, unreachable). `credential` is the repo's vault secret name;
@@ -322,6 +332,7 @@ export class RepoService {
         username: t.username,
         token: t.token,
         branch: repo.merge_to,
+        ...(this.opts.identity ? { identity: this.opts.identity(project.id) } : {}),
         push_branch: `vibem/import-${new Date().toISOString().replace(/[-:]/g, '').replace(/\..*$/, '')}`,
       };
     } catch (err) {
@@ -348,6 +359,7 @@ export class RepoService {
           base: repo.merge_to,
           title: `Merge ${merge}`,
           deleteHead: true,
+          ...(this.opts.identity ? { identity: this.opts.identity(project.id) } : {}),
         });
       }
       await git.revokeScopedTokens(project.slug, [PUSH_TOKEN_NAME]);

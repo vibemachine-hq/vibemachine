@@ -482,3 +482,30 @@ describe('refreshThreshold (task VM-78)', () => {
     });
   });
 });
+
+describe('git.identity (VM-1337)', () => {
+  it('defaults to the agent identity; a project layer overrides it', () => {
+    expect(DEFAULT_CONFIG.git.identity).toEqual({ name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' });
+    const project = { git: { identity: { email: 'bot@shop.example' } } } as unknown as ConfigOverrides;
+    const { config } = resolveConfig({ global: {}, project });
+    expect(config.git.identity).toEqual({ name: 'VibeMachine agent', email: 'bot@shop.example' });
+  });
+
+  it('refuses invalid e-mails and names that would break a git config or an ident line', () => {
+    const ok = (identity: Record<string, string>) => validateConfigOverrides({ git: { identity } }).ok;
+    expect(ok({ name: 'Shop Bot', email: 'bot@shop.example' })).toBe(true);
+    expect(ok({ name: "O'Neil; #1", email: 'a.b+c@mail.example.org' })).toBe(true);
+    for (const email of [
+      'bot',
+      'bot@',
+      '@shop.example',
+      'bot@shop',
+      'a b@shop.example',
+      'a@b@c.example',
+      '<a@b.example>',
+    ])
+      expect(ok({ email }), email).toBe(false);
+    for (const name of ['', '   ', 'a\nb', 'Bot <x>', 'a"b', 'a\\b'])
+      expect(ok({ name }), JSON.stringify(name)).toBe(false);
+  });
+});

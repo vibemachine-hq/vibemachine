@@ -96,9 +96,17 @@ describe('SshMerger (VM-963)', () => {
     git(seed, 'checkout', '-q', 'main');
     commit('c.txt', 'c\n', 'main moves');
     git(seed, 'push', '-q', 'origin', 'main');
-    const merged = await merger().merge(up(), { head: 'feature', base: 'main', title: 'Merge feature (VM-1)' });
+    const merged = await merger().merge(up(), {
+      head: 'feature',
+      base: 'main',
+      title: 'Merge feature (VM-1)',
+      identity: { name: 'Shop Bot', email: 'bot@shop.example' },
+    });
     expect(merged.status).toBe('merged');
-    expect(git(bare, 'log', '-1', '--format=%s %an', 'main')).toBe('Merge feature (VM-1) VibeMachine');
+    // The project's identity (VM-1337) as author and committer.
+    expect(git(bare, 'log', '-1', '--format=%s|%an <%ae>|%cn <%ce>', 'main')).toBe(
+      'Merge feature (VM-1)|Shop Bot <bot@shop.example>|Shop Bot <bot@shop.example>',
+    );
     expect(git(bare, 'ls-tree', '--name-only', 'main').split('\n').sort()).toEqual(['a.txt', 'b.txt', 'c.txt']);
     // Up to date: head is already in base.
     expect(await merger().merge(up(), { head: 'feature', base: 'main', title: 'x' })).toEqual({ status: 'up_to_date' });

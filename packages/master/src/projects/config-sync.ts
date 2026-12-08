@@ -47,7 +47,6 @@ export const SYNC_KEEP_DB = 'db';
 export const SYNC_APPLY_GIT = 'git';
 export const SYNC_WAIT = 'wait';
 
-const AUTHOR = { name: 'VibeMachine', email: 'vibemachine@vibemachine.invalid' };
 const COMMIT_MESSAGE = 'chore(config): sync .vibemachine/project.yaml from VibeMachine';
 const HEADER =
   '# VibeMachine project config (config as code, SPEC §17.25) — synced both ways while config_sync.enabled is on.\n' +
@@ -591,7 +590,11 @@ export class ConfigSync {
       branch: target.branch,
       files: [{ path: CONFIG_SYNC_PATH, content: text }],
       message: COMMIT_MESSAGE,
-      author: AUTHOR,
+      // The project's commit identity (task VM-1337).
+      author: resolveConfig({
+        global: (this.repos.config.get()?.data ?? {}) as ConfigOverrides,
+        project: project.config_overrides as ConfigOverrides,
+      }).config.git.identity,
     });
     this.save(project.id, { git_sha: blobSha(text) });
     if (res.commit) {

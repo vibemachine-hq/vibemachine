@@ -314,6 +314,17 @@ describe('NodeRunDispatcher', () => {
     expect(prompt).toContain('## Additional instructions (project)\nUse pnpm.');
   });
 
+  it("the run commits as the project's git.identity, the default without an override (VM-1337)", async () => {
+    await dispatcher.start(mkRun());
+    expect(sent[0]!.run.git_identity).toEqual({ name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { git: { identity: { name: 'Shop Bot', email: 'bot@shop.example' } } },
+    } as never);
+    const next = mkRun();
+    await dispatcher.start(next);
+    expect(sent.at(-1)!.run.git_identity).toEqual({ name: 'Shop Bot', email: 'bot@shop.example' });
+  });
+
   it('forbidding the network narrows full egress to the allowlist (task 309)', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { dev: { forbid: ['network'] } } },

@@ -241,6 +241,8 @@ describe('push token (task 330)', () => {
       branch: 'main',
       push_branch: expect.stringMatching(/^vibem\/import-\d{8}T\d{6}$/),
       username: expect.any(String),
+      // The project's commit identity for the import commit (VM-1337).
+      identity: { name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' },
     });
     expect(t.body.token).toBeTruthy();
     const account = git.principals.get(t.body.username) ?? [...git.principals.values()][0];

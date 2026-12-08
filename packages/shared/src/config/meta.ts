@@ -2574,6 +2574,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       risk: 'careful',
     },
+    'git.identity.name': {
+      label: 'Commit author name',
+      description:
+        'Name VibeMachine commits with, as author and committer: run commits, workshop auto-commits, platform merges, ' +
+        'config sync, memory export and folder import. A project setting overrides it. Runs and merges started ' +
+        'before a change keep the old name.',
+      control: text,
+      example: 'VibeMachine agent',
+      related: ['git.identity.email'],
+    },
+    'git.identity.email': {
+      label: 'Commit author e-mail',
+      description:
+        'E-mail address VibeMachine commits with, next to the author name. Use an address your git host links to an ' +
+        'account to show the commits under it; the .invalid default links to none.',
+      control: text,
+      example: 'agent@example.com',
+      related: ['git.identity.name'],
+    },
     'mirrors.max_blob_mb': {
       label: 'Mirror push blob limit',
       description:

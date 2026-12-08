@@ -54,7 +54,17 @@ describe('BuiltinGitProvider (task 322)', () => {
     expect(two.changed).toEqual(['docs/a.md']);
     const dir = p.repoDir('shop-workspace');
     expect(git(dir, 'show', 'main:docs/a.md')).toBe('a');
-    expect(git(dir, 'log', '--format=%s|%an', 'main')).toBe('docs|VibeMachine\nseed|VibeMachine');
+    expect(git(dir, 'log', '--format=%s|%an', 'main')).toBe('docs|VibeMachine agent\nseed|VibeMachine agent');
+    // The project's identity (VM-1337) is author and committer.
+    await p.commitFiles({
+      repo: 'shop-workspace',
+      files: [{ path: 'docs/b.md', content: 'b\n' }],
+      message: 'own',
+      author: { name: 'Shop Bot', email: 'bot@shop.example' },
+    });
+    expect(git(dir, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', 'main')).toBe(
+      'Shop Bot <bot@shop.example>|Shop Bot <bot@shop.example>',
+    );
     await expect(
       p.commitFiles({ repo: 'shop-workspace', files: [{ path: '../x', content: '' }], message: 'x' }),
     ).rejects.toMatchObject({ code: 'invalid' });
