@@ -19,6 +19,8 @@ export interface GitLinkInput {
   author?: string | null;
   intake?: GitLinkIntake | null;
   intake_reason?: string | null;
+  /** Issues: the task status already reported (a tracker's agreed status from the start, VM-846). */
+  reported?: string | null;
 }
 
 export type GitLinkUpdate = Partial<
@@ -49,7 +51,7 @@ export function gitLinkRepository({ db, newId, now }: RepoContext) {
           author: input.author ?? null,
           intake: input.intake ?? null,
           intake_reason: input.intake_reason ?? null,
-          reported: null,
+          reported: input.reported ?? null,
           created_at: at,
           updated_at: at,
         })

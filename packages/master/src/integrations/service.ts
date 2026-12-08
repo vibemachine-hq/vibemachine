@@ -31,6 +31,7 @@ import {
   type IntegrationAuthInput,
   type IntegrationCapability,
   type IntegrationConfig,
+  type TrackerSource,
   type IntegrationCreate,
   type IntegrationEvents,
   type IntegrationHealth,
@@ -1148,6 +1149,22 @@ export class IntegrationService {
       return { role, kind, multiple, value, source, effective, warnings };
     });
     return { project_id: project.id, roles };
+  }
+
+  /**
+   * The project's issue tracker (task VM-846): the first enabled integration with a tracker facet its `issue_sources`
+   * role names, with its credentials resolved (external refs read first); null = none (issues come from the repo host).
+   */
+  async trackerFor(projectId: string): Promise<TrackerSource | null> {
+    const role = this.roles(projectId).roles.find((r) => r.role === 'issue_sources');
+    for (const e of role?.effective ?? []) {
+      const row = this.repo.get(e.id);
+      const facet = row?.enabled ? this.adapter(row.provider)?.facets?.tracker : undefined;
+      if (!row || !facet) continue;
+      await this.prepare(row);
+      return facet(this.config(row));
+    }
+    return null;
   }
 
   /** Config layers whose roles name this integration (any of its names resolves to it). */

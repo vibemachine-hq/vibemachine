@@ -28,7 +28,9 @@ import {
   type ProviderIssue,
   type Repo,
   type Task,
+  type TaskStatus,
   type TaskType,
+  type TrackerSource,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -64,6 +66,17 @@ const DAY_MS = 24 * 60 * 60_000;
 const INTAKE_ACTOR = 'issue-intake';
 
 type IntakeAuthor = ReturnType<typeof issueAuthorLookup>;
+/**
+ * Where a synced repo's issues come from: the repo host's issues, or the project's tracker (role `issue_sources`, task
+ * VM-846), which also syncs statuses both ways (`setTaskStatus`, `ProviderIssue.taskStatus`).
+ */
+type IssueSource = Pick<
+  GitProvider,
+  'name' | 'listIssues' | 'getIssue' | 'listComments' | 'issueAuthor' | 'commentIssue'
+> &
+  Partial<Pick<TrackerSource, 'setTaskStatus'>>;
+/** Task statuses a tracker issue's status is applied to the task as (the rest belong to runs and reviews). */
+const FROM_TRACKER = new Set<TaskStatus>(['backlog', 'ready', 'done', 'cancelled']);
 type IntakeSettings = Config['integrations']['issue_intake'];
 
 export interface ProviderSyncOptions {
@@ -75,6 +88,11 @@ export interface ProviderSyncOptions {
    * it a `confirm` issue is recorded as pending and raised on a later pass.
    */
   inbox?: () => Pick<InboxService, 'raiseInternalApproval'> | undefined;
+  /**
+   * The project's issue tracker (task VM-846: the first tracker integration its `issue_sources` role names); null = its
+   * repos' issues come from the repo host. Throws when the role names one that cannot be used now (the issues wait).
+   */
+  trackerFor?: (projectId: string) => TrackerSource | null | Promise<TrackerSource | null>;
   events?: EventBus;
   now?: () => number;
   /** How long a webhook-requested pass waits for more deliveries (default 2 s). */
@@ -98,6 +116,7 @@ export interface ProviderSyncReport {
   issues_closed: number;
   issues_ignored: number;
   issues_pending: number;
+  statuses_synced: number;
   errors: string[];
 }
 
@@ -114,6 +133,7 @@ const emptyReport = (): ProviderSyncReport => ({
   issues_closed: 0,
   issues_ignored: 0,
   issues_pending: 0,
+  statuses_synced: 0,
   errors: [],
 });
 
@@ -145,7 +165,14 @@ export class ProviderSync {
     const now = this.now();
     if (!minutes || this.running || now - this.last < minutes * 60_000) return this.running ?? Promise.resolve();
     this.last = now;
-    const projects = new Set(this.candidates().map((r) => r.project_id));
+    const projects = new Set([
+      ...this.candidates().map((r) => r.project_id),
+      // Issues of any synced repo may come from a tracker (VM-846); the pass finds out.
+      ...this.opts.repos.repos
+        .listAll()
+        .filter((r) => r.issue_sync)
+        .map((r) => r.project_id),
+    ]);
     const running = (async () => {
       for (const id of projects) await this.syncProject(id);
     })().finally(() => (this.running = undefined));
@@ -189,30 +216,64 @@ export class ProviderSync {
     return next;
   }
 
-  /** Repos the sync looks at: provider repos with an open pull request link or issue sync on. */
-  private candidates(projectId?: string): Repo[] {
+  /** Repos the sync looks at: provider repos with an open pull request link or issue sync on (any repo with a tracker). */
+  private candidates(projectId?: string, tracker = false): Repo[] {
     const { repos } = this.opts;
     const open = new Set(
       repos.gitLinks.list({ ...(projectId ? { project_id: projectId } : {}), state: ['open'] }).map((l) => l.repo_id),
     );
     const all = projectId ? repos.repos.list(projectId) : repos.repos.listAll();
-    return all.filter((r) => r.provider_access && remoteName(r) && (r.issue_sync || open.has(r.id)));
+    return all.filter(
+      (r) => (tracker && r.issue_sync) || (r.provider_access && remoteName(r) && (r.issue_sync || open.has(r.id))),
+    );
+  }
+
+  /** The project's tracker (VM-846); `error` = its role names one that cannot be used now. */
+  private async trackerOf(projectId: string): Promise<{ tracker: TrackerSource | null; error?: string }> {
+    try {
+      return { tracker: (await this.opts.trackerFor?.(projectId)) ?? null };
+    } catch (err) {
+      return { tracker: null, error: err instanceof Error ? err.message : String(err) };
+    }
+  }
+
+  /** Where a repo's issues come from and their scope there (the repo name on the host, the tracker's project). */
+  private async issueSource(repo: Repo): Promise<{ src: IssueSource; scope: string } | null> {
+    const { tracker, error } = await this.trackerOf(repo.project_id);
+    if (error) throw new Error(`the issue tracker: ${error}`);
+    if (tracker) {
+      const scope = tracker.scope({ name: repo.name, remote: repo.remote });
+      return scope ? { src: tracker, scope } : null;
+    }
+    const remote = remoteName(repo);
+    return remote ? { src: this.opts.gitFor.forProject(repo.project_id), scope: remote } : null;
   }
 
   private async pass(projectId: string): Promise<ProviderSyncReport> {
     const report = emptyReport();
     const git = this.opts.gitFor.forProject(projectId);
-    if (!git.capabilities.pullRequests) return report;
-    const author = issueAuthorLookup(git);
-    for (const repo of this.candidates(projectId)) {
-      const remote = remoteName(repo)!;
-      for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
-        report.pull_requests++;
-        await this.guard(report, repo, `pull request #${link.number}`, () =>
-          this.syncPull(git, repo, remote, link, report),
-        );
+    const { tracker, error } = await this.trackerOf(projectId);
+    if (error) report.errors.push(`issues: the project's issue tracker cannot be used: ${error}`);
+    const pulls = git.capabilities.pullRequests;
+    if (!pulls && !tracker) return report;
+    const author = issueAuthorLookup(tracker ?? git);
+    for (const repo of this.candidates(projectId, !!tracker)) {
+      const remote = remoteName(repo);
+      if (pulls && remote) {
+        for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
+          report.pull_requests++;
+          await this.guard(report, repo, `pull request #${link.number}`, () =>
+            this.syncPull(git, repo, remote, link, report),
+          );
+        }
       }
-      if (repo.issue_sync && git.listIssues) {
+      if (!repo.issue_sync || error) continue;
+      if (tracker) {
+        // A tracker replaces the repo host's issues (VM-846); a repo it holds no project for has none.
+        const scope = tracker.scope({ name: repo.name, remote: repo.remote });
+        if (scope)
+          await this.guard(report, repo, 'issues', () => this.syncIssues(tracker, repo, scope, report, author));
+      } else if (pulls && remote && git.listIssues) {
         await this.guard(report, repo, 'issues', () => this.syncIssues(git, repo, remote, report, author));
       }
     }
@@ -302,7 +363,7 @@ export class ProviderSync {
   }
 
   private async syncIssues(
-    git: GitProvider,
+    git: IssueSource,
     repo: Repo,
     remote: string,
     report: ProviderSyncReport,
@@ -320,11 +381,19 @@ export class ProviderSync {
         }
         continue;
       }
+      // A tracker link of another issue under the same number (the repo's issues came from elsewhere before).
+      if (git.setTaskStatus && link.url !== issue.url) continue;
       const task = link.task_ids[0] ? this.opts.repos.tasks.get(link.task_ids[0]) : undefined;
       if (issue.state === 'closed' && link.state === 'open') {
         gitLinks.update(link.id, { state: 'closed' });
         if (link.intake === 'pending') this.closeCard(link, `issue #${issue.number} was closed on the git provider`);
-        if (task && CANCEL_ON_CLOSE.has(task.status)) {
+        // Done in the tracker (VM-846): a task waiting for review is done with it; one nobody started is cancelled.
+        if (task && issue.taskStatus === 'done' && (task.status === 'review' || task.status === 'verified')) {
+          if (this.act(task, 'done', `Issue ${issue.url} was done in ${git.name}.`)) {
+            report.tasks_done++;
+            report.statuses_synced++;
+          }
+        } else if (task && CANCEL_ON_CLOSE.has(task.status)) {
           if (this.act(task, 'cancel', `Issue #${issue.number} was closed on the git provider (${issue.url}).`)) {
             report.tasks_cancelled++;
           }
@@ -376,7 +445,7 @@ export class ProviderSync {
           remote,
           issue.number,
           `${VIBEM_MARK}${task.key} is ${task.status} in VibeMachine${task.handoff?.trim() ? `:\n\n${task.handoff.trim().slice(0, 4000)}` : '.'}`,
-          { close },
+          { close, status: task.status },
         );
         const updated =
           gitLinks.update(link.id, { reported: task.status, ...(close ? { state: 'closed' as const } : {}) }) ?? link;
@@ -390,10 +459,74 @@ export class ProviderSync {
         );
         if (close) continue;
       }
+      const current = git.setTaskStatus ? await this.syncStatus(git, remote, link, issue, task, report) : link;
       if (git.listComments) {
-        const fresh = this.newComments(link, await git.listComments(remote, issue.number));
-        this.notes(repo, link, fresh, report);
+        const fresh = this.newComments(current, await git.listComments(remote, issue.number));
+        this.notes(repo, current, fresh, report);
       }
+    }
+  }
+
+  /**
+   * Status both ways between a task and its tracker issue (task VM-846). `link.reported` is the status both sides last
+   * agreed on: a task that moved since is pushed to the tracker (VibeMachine wins when both moved); an issue that moved
+   * to a status mapped to backlog, ready, done or cancelled moves the task (the trust gate and the task's transitions
+   * still apply: refused moves leave a note). Statuses runs own (in progress, review) are not taken from the tracker.
+   */
+  private async syncStatus(
+    src: IssueSource,
+    scope: string,
+    link: GitLink,
+    issue: ProviderIssue,
+    task: Task,
+    report: ProviderSyncReport,
+  ): Promise<GitLink> {
+    const { gitLinks } = this.opts.repos;
+    const agreed = link.reported;
+    if (task.status !== agreed) {
+      // Done and cancelled are reported (and closed) above.
+      if (!OPEN_TASK.has(task.status)) return link;
+      if (issue.taskStatus !== task.status && (await src.setTaskStatus!(scope, issue.number, task.status))) {
+        report.statuses_synced++;
+      }
+      return gitLinks.update(link.id, { reported: task.status }) ?? link;
+    }
+    const remote = issue.taskStatus;
+    if (!remote || remote === agreed || remote === task.status || !FROM_TRACKER.has(remote)) return link;
+    const why = `Issue ${issue.url} moved to ${remote.replace('_', ' ')} in ${src.name}.`;
+    let moved: boolean;
+    if (remote === 'cancelled') moved = this.act(task, 'cancel', why);
+    else if (remote === 'done')
+      moved = task.status === 'review' || task.status === 'verified' ? this.act(task, 'done', why) : false;
+    else if (task.status === 'cancelled' || task.status === 'done') {
+      moved =
+        remote === 'backlog' || (task.untrusted && !task.trust_approved_by)
+          ? this.toBacklog(task, why)
+          : this.act(task, 'reopen', why);
+    } else if (remote === 'backlog') moved = this.toBacklog(task, why);
+    else moved = this.toStatus(task, remote, why);
+    if (moved) report.statuses_synced++;
+    else {
+      // Noted once: the agreed status becomes the issue's, so the next pass moves the issue back to the task's.
+      this.note(
+        task,
+        `${why} The task stays ${task.status.replace('_', ' ')} (that move is not possible from there); the issue is moved back.`,
+      );
+    }
+    return gitLinks.update(link.id, { reported: remote }) ?? link;
+  }
+
+  /** A status change from the tracker (ready; the untrusted gate applies, VM-844); false when refused. */
+  private toStatus(task: Task, status: TaskStatus, reason: string): boolean {
+    try {
+      this.opts.tasks.update(task, { status, reason }, SYSTEM);
+      return true;
+    } catch (err) {
+      this.opts.log?.('issue sync could not move a task', {
+        task: task.key,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
     }
   }
 
@@ -402,7 +535,7 @@ export class ProviderSync {
    * (or over the author's daily limit) = recorded only. Every new issue gets a link, so it is decided once.
    */
   private async intake(
-    git: GitProvider,
+    git: IssueSource,
     repo: Repo,
     remote: string,
     issue: ProviderIssue,
@@ -444,7 +577,13 @@ export class ProviderSync {
             'or a controller moves it to ready (which approves it).',
         );
       }
-      const link = this.opts.repos.gitLinks.create({ ...base, task_ids: [task.id], intake: 'task' });
+      // A tracker's issue and its task agree on the task's status from here (VM-846: status sync both ways).
+      const link = this.opts.repos.gitLinks.create({
+        ...base,
+        task_ids: [task.id],
+        intake: 'task',
+        ...(git.setTaskStatus ? { reported: task.status } : {}),
+      });
       report.tasks_created++;
       this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) became ${task.key}`, {
         action: 'task_created',
@@ -477,7 +616,7 @@ export class ProviderSync {
 
   /** A new task from an issue (label mapping in {@link mapIssueLabels}; a `ready` label or rule makes it ready). */
   private issueTask(
-    git: GitProvider,
+    git: IssueSource,
     repo: Repo,
     issue: ProviderIssue,
     status: 'backlog' | 'ready',
@@ -513,7 +652,7 @@ export class ProviderSync {
 
   /** The task key on the issue (`comment_task_key`); a provider failure is reported, the task stays. */
   private async commentKey(
-    git: GitProvider,
+    git: IssueSource,
     remote: string,
     link: GitLink,
     task: Task,
@@ -683,9 +822,19 @@ export class ProviderSync {
     const link = gitLinks.get(card.dedup_key!.slice(ISSUE_INTAKE_KEY.length));
     if (!link || link.intake !== 'pending' || !card.answer) return;
     const repo = this.opts.repos.repos.get(link.repo_id);
-    const remote = repo ? remoteName(repo) : null;
-    if (!repo || !remote) return;
-    const git = this.opts.gitFor.forProject(link.project_id);
+    if (!repo) return;
+    let source: { src: IssueSource; scope: string } | null;
+    try {
+      source = await this.issueSource(repo);
+    } catch (err) {
+      this.opts.log?.('issue intake answer failed', {
+        link_id: link.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return;
+    }
+    if (!source) return;
+    const { src: git, scope: remote } = source;
     const settings = this.intakeConfig(link.project_id);
     const option = card.answer.option ?? '';
     const text = card.answer.text?.trim() ?? '';
@@ -714,6 +863,7 @@ export class ProviderSync {
             task_ids: [task.id],
             intake: 'task',
             intake_reason: `created by ${by}`,
+            ...(git.setTaskStatus ? { reported: task.status } : {}),
           }) ?? link;
         if (text) this.note(task, `Owner's note on intake: ${text}`);
         this.publishLink('git.issue_synced', created, repo, `issue #${link.number} (${repo.name}) became ${task.key}`, {
@@ -753,6 +903,7 @@ export class ProviderSync {
           task_ids: [target.id],
           intake: 'merged',
           intake_reason: `merged into ${target.key} by ${by}`,
+          ...(git.setTaskStatus ? { reported: target.status } : {}),
         }) ?? link;
       this.note(
         target,

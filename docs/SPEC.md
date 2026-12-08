@@ -3997,6 +3997,40 @@ reopened issue puts an unapproved task back into the backlog. `tasks/next` never
 whatever its status. Runs may file a task `untrusted` (it lands in the backlog) but never clear the mark; the owner or
 a controller may set or clear it (`PATCH {untrusted}`), which drops the approval. The board card shows an `untrusted`
 flag (red until approved), the task drawer a Trust row with the source link and the approval.
+**Issue intake contract** (task VM-845): `packages/master/test/issue-intake-contract.ts` runs the intake through a real
+provider class — GitHub and GitLab on synthetic fixtures (`hosted-issues.contract.test.ts`), Gitea and Forgejo on
+fixtures recorded against real servers (`gitea-issues.contract.test.ts`, re-recorded live through
+`scripts/it-services.mjs run gitea|forgejo`): a collaborator's issue becomes an untrusted backlog task, a stranger's
+waits on a card, nothing is decided twice. Issues synced before the integrations migration keep their tasks.
+**Trackers** (task VM-846): an integration with a `tracker` facet (`TrackerSource`: the git provider's issue methods
+keyed by a scope, plus `scope(repo)` and `setTaskStatus`) named first in the project's `issue_sources` role replaces the
+repo host as the issue source of its `issue_sync` repos — any repo, not only provider repos; a repo the tracker holds
+no scope for has no issues; a role naming a tracker that cannot be used now (disabled secret, backend down) reports an
+error and syncs no issues rather than falling back to the repo host. Intake, cards, untrusted marking, comments and
+the done/cancelled report work as for git issues (links are `git_links` of the repo, numbered within the scope).
+Tracker issues also carry `taskStatus` (the integration's status mapping) and statuses sync both ways: the link's
+`reported` is the status both sides last agreed on (set when the task is created or merged); a task that moved since
+moves the issue (VibeMachine wins when both moved); an issue moved to a status mapped to backlog, ready, done or
+cancelled moves the task through the task service as the `system` (so an unapproved untrusted task does not become
+ready; done only from review/verified, a done-category issue otherwise cancels a task nobody started as before); a move
+the task cannot make leaves a task note and the issue is moved back on the next pass. Statuses runs own (in progress,
+review, verified) are never taken from the tracker. `GitSyncReport.statuses_synced` counts the moves.
+**Jira Cloud** (`jira` adapter, task VM-846; REST API v3): auth `basic` (account email as `auth.username`, API token as
+the secret) or `token` (bearer: OAuth access token or a Data Center PAT); URL = the site. Settings: `project` (key),
+`projects` (`{repo name: key}`), `jql` (an extra filter ANDed with the project), `status_map` (`{Jira status: task
+status}`; unmapped statuses go by category: To Do → backlog, In Progress → in_progress, Done → done; a task status
+nothing maps to exactly moves the issue to a status of its category that no entry maps elsewhere), `issue_types`
+(`{Jira type: task type}`, default Bug → bug, Spike → research, else feature; given as the `type:` label, the priority
+as `priority:`). `SHOP-12` is number 12 of scope `SHOP`; an issue moved to another project leaves the scope.
+Descriptions and comments (Atlassian Document Format) are read as plain text; comments VibeMachine writes carry the
+comment property `vibemachine` instead of the HTML mark. Author trust: the integration's own account = owner, an
+account with `EDIT_ISSUES` on the project = collaborator, everyone else (service desk customers, apps) = anyone.
+Statuses move by the issue's workflow transitions (none leading there = no move). Test/health: `serverInfo`, `myself`
+(401/403 = revoked), `mypermissions` on the project (browse, comment, transition). Ops `issue.list|get|comments|comment`
+(target `none`, optional `repo` picks its project) back `vibem issue` through the `issue_sources` role. Polled with the
+provider sync (`git.poll_minutes`); no webhooks yet. Contract: `packages/master/test/tracker-contract.ts`, Jira on
+synthetic fixtures from the scripted site `test/fake-jira.ts` (`jira.contract.test.ts`); the live check against a
+test Jira Cloud site is the owner's.
 **Webhooks** (tasks VM-14, VM-781, VM-784): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
 or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
 `github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project
@@ -6254,8 +6288,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `vibem integration show`; under 10 % left it raises one `health` item `integration-budget:<id>` and polls nothing
   until the reset, leaving the rest for merges and pull requests. A 429 (or a 403 with nothing left) waits for
   `Retry-After` or the reset; other failures double the interval (at most 1 h) until a pass succeeds. Poll state and
-  the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, M18) join
-  this when their adapters land.
+  the budget live in memory (a restart begins with a baseline pass). Tracker-only providers (Jira Cloud, VM-846)
+  are read by the provider sync's own pass (`git.poll_minutes`), not by this poller.
 
 #### 17.44.4 Credentials
 - Credentials are **secret refs**, never values in the integration row, its API answers, events, logs, audit or the

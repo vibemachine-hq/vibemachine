@@ -1153,6 +1153,8 @@ export async function buildApp({
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         // Issue intake confirm cards (task VM-1227); the inbox service is created further down.
         inbox: () => inboxService,
+        // A tracker in the project's issue_sources role replaces the repo host's issues (task VM-846).
+        ...(integrationService ? { trackerFor: (projectId: string) => integrationService.trackerFor(projectId) } : {}),
         ...(bus ? { events: bus } : {}),
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),

@@ -1,0 +1,255 @@
+import type { IntegrationConfig, Project, Repo, TrackerSource } from '@vibem/shared';
+import { NoGitProvider } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { FakeJira, JIRA_CUSTOMER, JIRA_DEV, JIRA_ME } from '../../test/fake-jira.js';
+import { memoryDb } from '../../test/db.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { ProviderSync } from '../git/provider-sync.js';
+import { InboxService } from '../inbox/service.js';
+import { TaskService, type TaskActor } from '../tasks/service.js';
+import { adfText, JiraIntegrationAdapter, textAdf } from './tracker-jira.js';
+
+const OWNER: TaskActor = { kind: 'owner', actor: 'owner' };
+const SITE = 'https://example.atlassian.net';
+
+const config = (settings: Record<string, unknown> = {}): IntegrationConfig => ({
+  id: 'int-jira',
+  name: 'jira',
+  provider: 'jira',
+  kinds: ['tracker'],
+  url: SITE,
+  settings: {
+    project: 'SHOP',
+    status_map: { 'Selected for Development': 'ready', 'In Review': 'review', "Won't Do": 'cancelled' },
+    ...settings,
+  },
+  auth: { method: 'basic', username: 'bot@example.com', secret: 'not-a-real-token', extra: {} }, // secret-scan: allow (fake)
+});
+
+describe('Atlassian Document Format (VM-846)', () => {
+  it('reads paragraphs, breaks, lists, code, mentions and links as plain text', () => {
+    const doc = {
+      type: 'doc',
+      version: 1,
+      content: [
+        { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: 'Steps' }] },
+        {
+          type: 'paragraph',
+          content: [
+            { type: 'text', text: 'Ask ' },
+            { type: 'mention', attrs: { id: 'x', text: '@Alice Dev' } },
+            { type: 'hardBreak' },
+            { type: 'inlineCard', attrs: { url: 'https://example.com/a' } },
+          ],
+        },
+        {
+          type: 'bulletList',
+          content: [
+            { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'one' }] }] },
+            { type: 'listItem', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'two' }] }] },
+          ],
+        },
+        { type: 'codeBlock', content: [{ type: 'text', text: 'pnpm test' }] },
+      ],
+    };
+    expect(adfText(doc)).toBe(
+      'Steps\n\nAsk @Alice Dev\nhttps://example.com/a\n\n- one\n\n- two\n\n```\npnpm test\n```',
+    );
+    expect(adfText('plain (Data Center)')).toBe('plain (Data Center)');
+    expect(adfText(null)).toBe('');
+  });
+
+  it('writes plain text as paragraphs with line breaks, and reads it back the same', () => {
+    const text = 'First line\nsecond line\n\nNext paragraph';
+    const doc = textAdf(text);
+    expect(doc).toMatchObject({ type: 'doc', version: 1 });
+    expect((doc.content as unknown[]).length).toBe(2);
+    expect(adfText(doc)).toBe(text);
+  });
+});
+
+describe('jira adapter (VM-846)', () => {
+  it('tests the site and the credential, and reports a refused one as revoked', async () => {
+    const jira = new FakeJira(SITE);
+    const adapter = new JiraIntegrationAdapter({ fetch: jira.fetch });
+    const ok = await adapter.test(config());
+    expect(ok).toMatchObject({ ok: true, identity: JIRA_ME.displayName, version: '1001.0.0-SNAPSHOT' });
+    expect(ok.capabilities.find((c) => c.name === 'issues.write')).toMatchObject({ ok: true });
+    const none = await adapter.test({ ...config(), auth: { ...config().auth, secret: null } });
+    expect(none).toMatchObject({ ok: false, reachable: true });
+    const refused = new JiraIntegrationAdapter({
+      fetch: (url, init) =>
+        url.endsWith('/myself') ? Promise.resolve(new Response('{}', { status: 401 })) : jira.fetch(url, init),
+    });
+    expect(await refused.health(config())).toMatchObject({ ok: false, revoked: true });
+    expect((await adapter.test(config({ project: undefined }))).capabilities[0]).toMatchObject({
+      name: 'issues.read',
+      ok: false,
+    });
+  });
+
+  it('maps issue types and per-repo projects, filters with extra JQL and refuses a bad key', async () => {
+    const jira = new FakeJira(SITE);
+    jira.add(1, { summary: 'Spike: payments', type: 'Spike', priority: 'Lowest' });
+    const seen: string[] = [];
+    const t = new JiraIntegrationAdapter({
+      fetch: (url, init) => {
+        seen.push(decodeURIComponent(url).replace(/\+/g, ' '));
+        return jira.fetch(url, init);
+      },
+    }).facets.tracker(config({ projects: { app: 'APP' }, jql: 'issuetype != Epic' }));
+    expect(t.scope({ name: 'app', remote: '' })).toBe('APP');
+    expect(t.scope({ name: 'shop', remote: '' })).toBe('SHOP');
+    const [issue] = await t.listIssues('SHOP', { since: '2026-12-08T06:00:00Z' });
+    expect(issue!.labels).toEqual(['type:research', 'priority:low']);
+    expect(seen[0]).toContain('project = "SHOP" AND (issuetype != Epic) AND updated >= "2026/12/07 06:00"');
+    await expect(t.getIssue('shop"; DROP', 1)).rejects.toThrow(/not a Jira project key/);
+  });
+});
+
+describe('Jira issues in the provider sync: intake and status both ways (VM-846)', () => {
+  let mdb: MasterDatabase;
+  let project: Project;
+  let repo: Repo;
+  let jira: FakeJira;
+  let tasks: TaskService;
+  let inbox: InboxService;
+  let tracker: TrackerSource | null;
+  let sync: ProviderSync;
+
+  beforeEach(() => {
+    mdb = memoryDb();
+    project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    // A repo the git provider knows nothing about: its issues come from Jira only.
+    repo = mdb.repos.repos.create({
+      project_id: project.id,
+      name: 'shop',
+      role: 'code',
+      remote: 'https://git.example.com/acme/shop.git',
+      issue_sync: true,
+    } as never);
+    jira = new FakeJira(SITE);
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    tasks = new TaskService({ db: mdb, events });
+    inbox = new InboxService({ db: mdb, tasks, events });
+    tracker = new JiraIntegrationAdapter({ fetch: jira.fetch }).facets.tracker(config());
+    sync = new ProviderSync({
+      repos: mdb.repos,
+      gitFor: { forProject: () => new NoGitProvider() },
+      trackerFor: () => tracker,
+      tasks,
+      events,
+      inbox: () => inbox,
+    });
+  });
+  afterEach(() => mdb.close());
+
+  const link = (n: number) => mdb.repos.gitLinks.find(repo.id, 'issue', n)!;
+  const taskOf = (n: number) => mdb.repos.tasks.get(link(n).task_ids[0]!)!;
+  const pass = async () => {
+    const report = await sync.syncProject(project.id);
+    expect(report.errors).toEqual([]);
+    return report;
+  };
+
+  it('takes new issues in through the intake rules: a project editor’s becomes a task, a customer’s waits', async () => {
+    jira.add(1, { summary: 'Checkout crashes', type: 'Bug', priority: 'High', reporter: JIRA_DEV });
+    jira.add(2, { summary: 'Dark mode please', reporter: JIRA_CUSTOMER });
+    jira.add(3, { summary: 'Already done', status: 'Done' });
+    const report = await pass();
+    expect(report).toMatchObject({ tasks_created: 1, issues_pending: 1 });
+    expect(taskOf(1)).toMatchObject({
+      status: 'backlog',
+      type: 'bug',
+      priority: 1,
+      untrusted: true,
+      external_url: `${SITE}/browse/SHOP-1`,
+      source: 'external:jira',
+    });
+    expect(link(2)).toMatchObject({ intake: 'pending', author: JIRA_CUSTOMER.displayName });
+    expect(mdb.repos.gitLinks.find(repo.id, 'issue', 3)).toBeUndefined();
+    // The task key on the issue, marked as VibeMachine's own (never read back as a note).
+    expect(jira.issues.get('SHOP-1')!.comments).toMatchObject([{ ours: true }]);
+    expect(jira.issues.get('SHOP-1')!.comments[0]!.text).toContain(taskOf(1).key);
+    // An issue by the integration's own account is the owner's: trusted.
+    jira.add(4, { summary: 'Own idea', reporter: JIRA_ME });
+    await pass();
+    expect(taskOf(4)).toMatchObject({ untrusted: false });
+  });
+
+  it('moves the issue with the task and the task with the issue, within the trust gate', async () => {
+    jira.add(1, { summary: 'Checkout crashes', reporter: JIRA_DEV });
+    await pass();
+    await pass(); // agrees on backlog: nothing to move
+    expect(jira.writes.filter((w) => w.path.endsWith('/transitions'))).toEqual([]);
+
+    // The issue moved to ready in Jira: the untrusted task cannot follow without the owner's approval.
+    jira.move('SHOP-1', 'Selected for Development');
+    let r = await pass();
+    expect(r.statuses_synced).toBe(0);
+    expect(taskOf(1).status).toBe('backlog');
+    expect(taskOf(1).handoff ?? '').toBe('');
+    const notes = mdb.repos.events.list({ task_id: taskOf(1).id }).filter((e) => e.type === 'task.note');
+    expect(JSON.stringify(notes.at(-1)?.data)).toMatch(/moved back/);
+    // …so the issue is moved back to the task's status on the next pass.
+    r = await pass();
+    expect(jira.issues.get('SHOP-1')!.status).toBe('To Do');
+    expect(r.statuses_synced).toBe(1);
+
+    // The owner approves (ready): the issue follows.
+    tasks.update(taskOf(1), { status: 'ready', reason: 'approved by the owner' }, OWNER);
+    await pass();
+    expect(jira.issues.get('SHOP-1')!.status).toBe('Selected for Development');
+    // A run starts it: In Progress.
+    tasks.act(taskOf(1), 'start', OWNER);
+    await pass();
+    expect(jira.issues.get('SHOP-1')!.status).toBe('In Progress');
+    // In review in VibeMachine, done in Jira: done.
+    mdb.repos.tasks.update(taskOf(1).id, { status: 'review' });
+    await pass();
+    expect(jira.issues.get('SHOP-1')!.status).toBe('In Review');
+    jira.move('SHOP-1', 'Done');
+    r = await pass();
+    expect(taskOf(1).status).toBe('done');
+    expect(r.tasks_done).toBe(1);
+    expect(link(1).state).toBe('closed');
+  });
+
+  it('a trusted task follows ready from Jira; Won’t Do cancels it; a finished task closes its issue', async () => {
+    jira.add(1, { summary: 'Own idea', reporter: JIRA_ME });
+    jira.add(2, { summary: 'Another', reporter: JIRA_ME });
+    await pass();
+    jira.move('SHOP-1', 'Selected for Development');
+    let r = await pass();
+    expect(taskOf(1).status).toBe('ready');
+    expect(r.statuses_synced).toBe(1);
+    // Cancelled in Jira (a done-category status): an open task nobody started is cancelled.
+    jira.move('SHOP-1', "Won't Do");
+    await pass();
+    expect(taskOf(1).status).toBe('cancelled');
+
+    // Done in VibeMachine: reported on the issue, which moves to Done.
+    tasks.update(taskOf(2), { status: 'ready', reason: 'approved by the owner' }, OWNER);
+    tasks.act(taskOf(2), 'start', OWNER);
+    mdb.repos.tasks.update(taskOf(2).id, { status: 'review' });
+    tasks.act(taskOf(2), 'done', OWNER);
+    r = await pass();
+    expect(jira.issues.get('SHOP-2')!.status).toBe('Done');
+    expect(jira.issues.get('SHOP-2')!.comments.at(-1)!.text).toContain('is done in VibeMachine');
+    expect(r.issues_closed).toBe(1);
+  });
+
+  it('a tracker that cannot be used holds the issues back instead of reading the repo host', async () => {
+    sync = new ProviderSync({
+      repos: mdb.repos,
+      gitFor: { forProject: () => new NoGitProvider() },
+      trackerFor: () => {
+        throw new Error('the secret JIRA_TOKEN is missing');
+      },
+      tasks,
+    });
+    const report = await sync.syncProject(project.id);
+    expect(report.errors).toEqual([expect.stringContaining('JIRA_TOKEN is missing')]);
+  });
+});

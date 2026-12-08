@@ -3,6 +3,7 @@
  * hands runs repo-scoped credentials. Built-ins (master): Gitea (bundled or the owner's existing one) and `none` (no
  * provider configured); `FakeGitProvider` (`@vibem/shared/testing`) for unit tests.
  */
+import type { TaskStatus } from '../schemas/task.js';
 import type { Extension } from './registry.js';
 
 /** Registry name of the implementation (`gitea`, `none`, `fake`, or a plugin's name). */
@@ -133,6 +134,11 @@ export interface ProviderIssue {
    * so (GitHub's `author_association`); absent = not reported, ask `issueAuthor`. null = no relation to the repo.
    */
   authorTrust?: IssueAuthorTrust | null;
+  /**
+   * Trackers only (task VM-846): the task status the issue's tracker status maps to (the integration's status mapping);
+   * absent/null = no mapping. Git providers leave it out (their issues are open or closed).
+   */
+  taskStatus?: TaskStatus | null;
 }
 
 /** An issue author's relation to the repo (task VM-1226): `contributor` = has merged pull requests there. */
@@ -381,7 +387,15 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    */
   issueAuthor?(repo: string, login: string): Promise<IssueAuthorInfo>;
   /** Comments on an issue or pull request, then closes it when `close` is set. */
-  commentIssue?(repo: string, number: number, body: string, opts?: { close?: boolean }): Promise<void>;
+  commentIssue?(
+    repo: string,
+    number: number,
+    body: string,
+    opts?: {
+      close?: boolean;
+      /** Trackers: the task status the closing reports (picks the tracker status). */ status?: TaskStatus;
+    },
+  ): Promise<void>;
   /**
    * Creates the repo's webhook to `url`, or updates the one already pointing there (secret and events); returns which
    * events the server accepted (older servers lack some, e.g. `workflow_job`).

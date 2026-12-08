@@ -4115,3 +4115,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controller moving the task to ready (or starting it, or answering the intake card with "Create task (ready)") is the
   approval; the `system` actor and inbox auto-answers never approve. Pull-request review comments stay unquoted in the
   handoff (the reviewers of VibeMachine's own pull requests); only issue comments are quoted as untrusted data.
+- **Trackers are issue sources of the provider sync, not a sync of their own** (agent, VM-846, 2026-12-08): a
+  `tracker` facet exposes the git provider's issue methods keyed by a scope (a Jira project key), and a tracker named
+  in `issue_sources` replaces the repo host for the project's `issue_sync` repos. Intake rules, cards, untrusted
+  marking, comments and the done report are shared code, and the links stay `git_links` of the repo. Status sync both
+  ways keeps one agreed status per link (`reported`); VibeMachine wins when both sides moved, the tracker never sets
+  statuses runs own, and a move the task cannot make (e.g. ready for an unapproved untrusted task) is reverted on the
+  issue. Jira fixtures are synthetic (scripted site) until a test Jira Cloud site exists.

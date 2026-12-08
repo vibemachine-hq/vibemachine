@@ -13,6 +13,7 @@ import type {
   IntegrationOpArg,
   IntegrationSettingFieldDef,
 } from '../schemas/integration.js';
+import type { TaskStatus } from '../schemas/task.js';
 import type { GitProvider } from './git.js';
 import type { NotificationChannel } from './notification.js';
 import type { ProviderAdapter } from './provider-adapter.js';
@@ -130,13 +131,35 @@ export interface SecretBackend {
   read(ref: { mount: string; path: string; key: string }): Promise<string>;
 }
 
-/** One facet per kind, reusing the existing interfaces (tracker and deploy facets come with M18–M19). */
+/**
+ * The `tracker` facet (SPEC §17.13, task VM-846): an issue tracker as the issue source of a project's synced repos
+ * (role `issue_sources`). The issue methods are the git provider's (the provider sync reads both alike), keyed by a
+ * `scope` instead of a repo: where the tracker keeps the repo's issues (a Jira project key). Issue numbers are unique
+ * per scope. Issues carry `taskStatus` (the integration's status mapping); `setTaskStatus` moves an issue the other way.
+ */
+export interface TrackerSource
+  extends
+    Required<Pick<GitProvider, 'listIssues' | 'getIssue' | 'listComments' | 'commentIssue'>>,
+    Pick<GitProvider, 'issueAuthor'> {
+  /** Shown in task sources (`external:<name>`). */
+  readonly name: string;
+  /** The scope of a synced repo's issues; null = this tracker holds none for it. */
+  scope(repo: { name: string; remote: string }): string | null;
+  /**
+   * Moves the issue to the tracker status mapped from a task status; false when no mapping or no transition leads
+   * there (nothing changed). True when it moved or already was there.
+   */
+  setTaskStatus(scope: string, number: number, status: TaskStatus): Promise<boolean>;
+}
+
+/** One facet per kind, reusing the existing interfaces (the deploy facet comes with M19). */
 export interface IntegrationFacets {
   git?: (cfg: IntegrationConfig) => GitProvider;
   notify?: (cfg: IntegrationConfig) => NotificationChannel;
   ai?: (cfg: IntegrationConfig) => ProviderAdapter;
   registry?: (cfg: IntegrationConfig) => RegistryFacet;
   secrets?: (cfg: IntegrationConfig) => SecretBackend;
+  tracker?: (cfg: IntegrationConfig) => TrackerSource;
 }
 
 /** Where an op acts: the master resolves it from the caller's project, never from a raw provider path. */

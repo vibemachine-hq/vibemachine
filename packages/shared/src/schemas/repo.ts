@@ -291,6 +291,8 @@ export const GitSyncReport = named(
     issues_ignored: z.int(),
     /** New issues waiting for the owner on an inbox card (intake `confirm`). */
     issues_pending: z.int(),
+    /** Statuses synced between tasks and their tracker issues, either way (task VM-846; trackers only). */
+    statuses_synced: z.int().optional(),
     errors: z.array(z.string()),
   }),
 );
