@@ -37,6 +37,8 @@ export interface DoctorDeps {
   /** Internal TLS certificates with their expiry. */
   certs?: () => { name: string; not_after: string }[];
   accounts?: () => Account[];
+  /** Whether a vault secret exists (an account's credential, VM-1247); absent = not checked. */
+  secretExists?: (name: string) => boolean;
   /** Connection test of each configured git provider. */
   gitProviders?: () => Promise<{ name: string; ok: boolean; error?: string | undefined }[]>;
   /** Events each durable outbox consumer is behind. */
@@ -361,7 +363,7 @@ const tls: DoctorCheckDef = {
 const accounts: DoctorCheckDef = {
   id: 'account',
   title: 'Provider accounts',
-  run: ({ accounts }) => {
+  run: ({ accounts, secretExists }) => {
     if (!accounts) return [];
     return accounts().map((a) => {
       const id = `account.${a.id}`;
@@ -374,6 +376,21 @@ const accounts: DoctorCheckDef = {
           `${a.name} is invalid (its login no longer works)`,
           `Log in again: Settings → Accounts → ${a.name} → Log in (or \`vibem account login ${a.name}\`).`,
         );
+      }
+      // A vault credential that is gone (VM-1247): runs that use it fail at the session env. Node logins still work.
+      if (a.secret && secretExists && !secretExists(a.secret)) {
+        const fix =
+          `Store the credential again: Settings → Accounts → ${a.name} → Re-login, or \`vibem secret set ${a.secret}\`` +
+          ` (or point the account at another secret: \`vibem account set ${a.name} --secret <NAME>\`).`;
+        return a.nodes.length
+          ? bad(
+              'warn',
+              id,
+              title,
+              `vault secret ${a.secret} not found: ${a.name} works only on the ${a.nodes.length} node(s) it is logged in on`,
+              fix,
+            )
+          : bad('fail', id, title, `vault secret ${a.secret} not found: runs on ${a.name} fail`, fix);
       }
       // A vault credential (setup token, API key; task 41) works on every node; only node-local logins need one (VM-211).
       if (!a.secret && !a.nodes.length) {

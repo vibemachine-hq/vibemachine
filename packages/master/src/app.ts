@@ -3038,6 +3038,7 @@ export async function buildApp({
           clockSkew: (n) => n.last_heartbeat?.clock_skew_ms ?? null,
           ...(tlsMaterial ? { certs: () => tlsCerts(nodeTls?.ensure() ?? tlsMaterial) } : {}),
           accounts: () => db.repos.accounts.list(),
+          ...(secretVault ? { secretExists: (name: string) => secretVault.get(name) !== undefined } : {}),
           outboxLag: () => app.outbox?.lag() ?? {},
           automationFailures: () =>
             automationFailures(db.repos.automations.list(), (id) => db.repos.automations.executions(id, 20)),

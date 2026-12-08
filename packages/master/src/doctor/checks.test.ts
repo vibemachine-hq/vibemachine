@@ -185,6 +185,29 @@ describe('runChecks', () => {
     });
   });
 
+  it('an account whose vault secret is gone (VM-1247): fail, or warn while node logins still work', async () => {
+    const m = await runChecks(
+      deps({
+        accounts: () => [
+          account({ id: 'A1', name: 'gone', nodes: [], secret: 'CLAUDE_SETUP_TOKEN' }),
+          account({ id: 'A2', name: 'half', nodes: ['n1'], secret: 'CODEX_KEY' }),
+          account({ id: 'A3', name: 'fine', nodes: [], secret: 'PRESENT' }),
+        ],
+        secretExists: (name) => name === 'PRESENT',
+      }),
+    );
+    expect(m.find((c) => c.id === 'account.A1')).toMatchObject({
+      status: 'fail',
+      detail: 'vault secret CLAUDE_SETUP_TOKEN not found: runs on gone fail',
+      fix: expect.stringContaining('vibem secret set CLAUDE_SETUP_TOKEN'),
+    });
+    expect(m.find((c) => c.id === 'account.A2')).toMatchObject({
+      status: 'warn',
+      detail: 'vault secret CODEX_KEY not found: half works only on the 1 node(s) it is logged in on',
+    });
+    expect(m.find((c) => c.id === 'account.A3')).toMatchObject({ status: 'ok' });
+  });
+
   it('dates in details read as a day, not a raw ISO timestamp (VM-735)', async () => {
     expect(day('2036-11-29T02:38:59.000Z')).toBe('29 Nov 2036');
     expect(day('not a date')).toBe('not a date');
