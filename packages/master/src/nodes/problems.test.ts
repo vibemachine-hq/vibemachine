@@ -124,3 +124,33 @@ describe('docker_unavailable since (VM-606)', () => {
     expect(p?.since).toBe(T0);
   });
 });
+
+describe('behind_master (VM-1333)', () => {
+  const problems = (n: Node, masterVersion: string | null = '0.5.0') =>
+    nodeProblems(n, { now: NOW, masterVersion }).filter((p) => p.code === 'behind_master');
+
+  it('a node on another version than the master says why it is not updated and how', () => {
+    const [p] = problems(
+      node({
+        auto_update: { channel: 'off', reason: 'auto-update is off (maintenance.auto_update)' },
+      } as Partial<Node>),
+    );
+    expect(p).toMatchObject({ severity: 'warning', title: 'Behind the master — 0.4.0' });
+    expect(p!.message).toBe(
+      'deck runs VibeMachine 0.4.0, the master 0.5.0, and does not update by itself: auto-update is off ' +
+        '(maintenance.auto_update). Update it on its page (Update node, or vibem node update deck), or set its ' +
+        'auto-update channel (maintenance.auto_update) to stable or latest.',
+    );
+  });
+
+  it('not for the same version, the master’s own node, a protocol cordon or an update on its way', () => {
+    expect(problems(node(), '0.4.0')).toEqual([]);
+    expect(problems(node(), null)).toEqual([]);
+    expect(problems(node({ role: 'master+node' } as Partial<Node>))).toEqual([]);
+    expect(problems(node({ status: 'cordoned', cordon_reason: 'protocol_mismatch' }))).toEqual([]);
+    expect(problems(node({ auto_update: { update_available: true, reason: 'x' } } as Partial<Node>))).toEqual([]);
+    expect(
+      problems(node({ auto_update: { update_available: false, in_progress: { version: '0.5.0' } } } as Partial<Node>)),
+    ).toEqual([]);
+  });
+});

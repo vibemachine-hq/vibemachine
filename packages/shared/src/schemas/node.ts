@@ -99,6 +99,7 @@ export const NODE_PROBLEM_CODES = [
   'agent_memory_high',
   'agent_heap_mismatch',
   'node_image_outdated',
+  'behind_master',
 ] as const;
 
 /**

@@ -1029,7 +1029,7 @@ export class AccountService {
 
   /**
    * Our usage windows summed again from the usage buckets (VM-1163): the counters are a running sum that a lost or
-   * misapplied update leaves wrong for the rest of the window (claude-trofa's weekly counter lost $520 and made its
+   * misapplied update leaves wrong for the rest of the window (claude-team's weekly counter lost $520 and made its
    * capacity estimate look like $5). Every account at the master's start (`resyncWindows()`), and one account at most
    * every {@link WINDOW_RESYNC_MS} when the provider reports its limits. Returns the accounts whose counters changed.
    */

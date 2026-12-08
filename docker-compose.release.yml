@@ -1,0 +1,39 @@
+# Release overlay (task VM-1331): run the published images from GHCR instead of building them. Used on top of
+# docker-compose.yml, which keeps every setting, profile and volume; this file only swaps the images:
+#
+#   VIBEM_TAG=v0.5.0 docker compose -f docker-compose.yml -f docker-compose.release.yml --profile master up -d
+#
+# VIBEM_TAG is a published tag of .github/workflows/images.yml: vX.Y.Z (a release), latest (the newest stable
+# release), main (the default branch) or sha-<short>. VIBEM_REGISTRY points at a mirror of the images
+# (<registry>/vibemachine and <registry>/vibemachine-run). Nothing is built: `up` pulls what is missing,
+# `docker compose … pull` updates a moving tag. Building from source stays `docker compose --profile master up -d
+# --build` without this file (docs/INSTALL.md).
+name: vibem
+
+services:
+  master:
+    image: ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}
+    build: !reset null
+    pull_policy: missing
+    environment:
+      VIBEM_IMAGE: ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG}
+      # Runs start on the run image of the same release (pulled by the run-image service below).
+      VIBEM_RUN_IMAGE: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG}}
+
+  node:
+    image: ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}
+    build: !reset null
+    pull_policy: missing
+    environment:
+      VIBEM_RUN_IMAGE: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG}}
+
+  run-image:
+    # Pulls the run image with the master/node image and exits at once: the node starts run containers from local
+    # images only. The stopped container also keeps the image referenced, so an image prune does not drop it.
+    image: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}}
+    profiles: [master, node]
+    pull_policy: missing
+    entrypoint: ['true']
+    network_mode: none
+    mem_limit: 32m
+    restart: 'no'

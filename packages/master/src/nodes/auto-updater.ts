@@ -11,7 +11,7 @@
  * the node is down) — leaves the old version running, uncordons it, records `node.auto_update.failed` and raises the
  * health item `node-auto-update:<node id>`.
  */
-import { isTestNode, inWorkWindows, nodeSetting, type Node } from '@vibem/shared';
+import { isTestNode, inWorkWindows, nodeSetting, publishedImage, type Node } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
@@ -153,7 +153,9 @@ export class NodeAutoUpdater {
       image: target.image,
       at: now,
     };
-    const creds = this.deps.pull(node.arch, target.version);
+    // The master's own published image (VM-1333) is pulled anonymously from where it is published.
+    const published = publishedImage(this.deps.build().image)?.ref;
+    const creds = target.image === published ? null : this.deps.pull(node.arch, target.version);
     if (creds?.password && !this.deps.allowInsecure && !this.deps.nodes.channelSecure(node.id)) {
       this.fail(
         node,

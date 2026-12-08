@@ -10,6 +10,18 @@ the concepts are the same. Commands assume the compose project `vibem` (`-p vibe
 VibeMachine is pre-1.0: the database, the API and the configuration may change between versions. Migrations ship with
 each version and apply when the new master starts, but take a backup first.
 
+With the released images (`docker-compose.release.yml`, [`INSTALL.md`](INSTALL.md) §1), set the new tag and pull:
+
+```sh
+docker exec vibem-master-1 vibem backup --wait          # a backup in /data/backups (see below)
+sed -i 's/^VIBEM_TAG=.*/VIBEM_TAG=v0.5.1/' .env         # the new release; fetch its two compose files too
+docker compose -p vibem --profile master pull
+docker compose -p vibem --profile master up -d
+docker exec vibem-master-1 vibem doctor
+```
+
+From source:
+
 ```sh
 docker exec vibem-master-1 vibem backup --wait          # a backup in /data/backups (see below)
 git pull

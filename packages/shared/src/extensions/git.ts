@@ -22,7 +22,32 @@ export interface GitProviderCapabilities {
   merge?: boolean;
 }
 
-/** `mergeBranch` (task 52): merge `head` into `base` on the server, as the provider's own identity. */
+/** Author and committer of a commit VibeMachine makes (task VM-1337, config `git.identity`). */
+export interface GitIdentity {
+  name: string;
+  email: string;
+}
+
+/** `git.identity`'s built-in default (VM-1337): the identity run sessions always committed with. */
+export const DEFAULT_GIT_IDENTITY: Readonly<GitIdentity> = {
+  name: 'VibeMachine agent',
+  email: 'agent@vibemachine.invalid',
+};
+
+/** Author and committer env of a commit VibeMachine makes (VM-1337); default {@link DEFAULT_GIT_IDENTITY}. */
+export function gitIdentityEnv(identity: GitIdentity = DEFAULT_GIT_IDENTITY): Record<string, string> {
+  return {
+    GIT_AUTHOR_NAME: identity.name,
+    GIT_AUTHOR_EMAIL: identity.email,
+    GIT_COMMITTER_NAME: identity.name,
+    GIT_COMMITTER_EMAIL: identity.email,
+  };
+}
+
+/**
+ * `mergeBranch` (task 52): merge `head` into `base` on the server. Providers that create the merge commit themselves
+ * (built-in git, SSH and node-side merges) write it as `identity`; API merges are the provider account's.
+ */
 export interface MergeBranchInput {
   /** Repo name under the provider owner. */
   repo: string;
@@ -32,6 +57,8 @@ export interface MergeBranchInput {
   title: string;
   /** Delete `head` after a successful merge. */
   deleteHead?: boolean;
+  /** Author and committer of a merge commit (VM-1337: the project's `git.identity`); default {@link DEFAULT_GIT_IDENTITY}. */
+  identity?: GitIdentity;
 }
 
 export type MergeBranchResult =
@@ -248,7 +275,8 @@ export interface CommitFilesInput {
   message: string;
   /** Branch to commit to (created in an empty repo); default `main`. */
   branch?: string;
-  author?: { name: string; email: string };
+  /** Author and committer (VM-1337: the project's `git.identity`); default {@link DEFAULT_GIT_IDENTITY}. */
+  author?: GitIdentity;
 }
 
 export interface CommitFilesResult {

@@ -89,6 +89,22 @@ describe('autoUpdateState (VM-438)', () => {
     });
   });
 
+  it('a master on a published image is the target at once, on every arch, without a build job (VM-1333)', () => {
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0';
+    const published = { ...master, release: true, image: ghcr };
+    expect(autoUpdateState({ node: node('stable'), live, master: published, jobs: [] })).toMatchObject({
+      target: { version: '0.4.0', commit: C1, image: ghcr },
+      update_available: true,
+    });
+    expect(
+      autoUpdateState({ node: node('latest', { arch: 'x64' }), live, master: published, jobs }).target?.image,
+    ).toBe(ghcr);
+    // A local image name is no published one: the registry's build is still needed.
+    expect(
+      autoUpdateState({ node: node('latest'), live, master: { ...master, image: 'vibemachine:dev' }, jobs: [] }).target,
+    ).toBeNull();
+  });
+
   it('up to date on the target build; an unknown build or an offline node', () => {
     expect(autoUpdateState({ node: node('latest'), live: { commit: C1 }, master, jobs })).toMatchObject({
       update_available: false,

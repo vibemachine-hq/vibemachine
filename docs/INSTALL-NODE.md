@@ -6,32 +6,58 @@ to open on the node). This page covers the Docker install; without Docker see [`
 
 ## One line
 
-On the master (or any machine with `vibem` pointed at it):
+On the master: **Nodes › Add node › Manual**, or with the CLI (on the master, or any machine with `vibem` pointed at
+it):
 
 ```sh
 vibem node token create --name x86
 ```
 
-It prints a single-use join token (1 hour by default) and the commands for the node, e.g.
+It creates a single-use join token (1 hour by default) and prints the line for the node. When the master runs a
+published release (installed with `install.sh` or the release compose, `ghcr.io/vibemachine-hq/vibemachine:<tag>`),
+that is one line with the master's own version:
 
-```text
-on the node: vibem-node join --master https://10.0.1.140:3100 --token <token> --ca-sha256 sha256:3f…
-or with Docker: VIBEM_MASTER_URL=https://10.0.1.140:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… docker compose -p vibem-node --profile node up -d --build
+```sh
+curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | \
+  sh -s -- --role node --version v0.5.0 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
 ```
 
-On the node, in a checkout of this repository (the image builds natively for the node's architecture — `arm64` on a
-Pi, `amd64` on a PC):
+On the node (Docker 23+ with Compose 2.24+, `amd64` or `arm64`) it installs into `/opt/vibemachine-node`: the release's
+compose files and a `.env` (master URL, join token, CA pin, the node name — `--name`, default the host name), pulls
+`ghcr.io/vibemachine-hq/vibemachine:<version>` and the run image `ghcr.io/vibemachine-hq/vibemachine-run:<version>`
+(multi-arch: the node's architecture is picked by Docker), starts the node and waits until it is connected to the
+master. The first start joins (the node token is kept in the `vibem-node-data` volume; the join token is used up),
+later starts just connect. `vibem node ls` on the master shows the node as `ready` within a few seconds, with its CPU,
+RAM, disk, temperature and installed CLIs from the first heartbeat. Manage it with
+`cd /opt/vibemachine-node && docker compose ps|logs -f node`; `install.sh --role node --uninstall [--purge]` removes it.
+
+A master built from source (no published image) prints the `vibem-node join` line and the compose command for a
+checkout of this repository instead (the image builds natively for the node's architecture — `arm64` on a Pi, `amd64`
+on a PC):
 
 ```sh
 sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node   # the node data dir (see below)
 export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)
-VIBEM_MASTER_URL=https://10.0.1.140:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… \
+VIBEM_MASTER_URL=https://192.0.2.10:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_SHA256=sha256:3f… \
   docker compose -p vibem-node --profile node up -d --build
 ```
 
-The first start joins (the node token is kept in the `vibem-node-data` volume; the join token is used up), later
-starts just connect. `vibem node ls` on the master shows the node as `ready` within a few seconds, with its CPU, RAM,
-disk, temperature and installed CLIs from the first heartbeat.
+## Images and versions
+
+A node runs the master's version. With a master on published images:
+
+- **Runs** start on the master's run image `ghcr.io/vibemachine-hq/vibemachine-run:<version>`. A node pulls it from
+  GHCR first; the master's built-in registry is the **fallback** for a node that cannot reach `ghcr.io` (the image
+  must be in it: Settings › Registry › Node images, or `vibem node image build <node> --run`). Without either the run
+  starts on the node's own run image and the run log says why.
+- **Updates**: after the master moved to a new release, *Update node* on the node's page (`vibem node update <node>`)
+  moves the node to the master's published image — nothing to build, nothing in the registry needed. With the node's
+  auto-update channel (`maintenance.auto_update`: `stable` or `latest`) the node does that by itself while idle in its
+  window. A node left on another version shows the problem **Behind the master** on the Nodes page and in
+  `vibem node show`, with why it is not updated (e.g. auto-update off) and how.
+
+A master built from source keeps the registry path: node images are built into the master's registry
+(`vibem node image build`) and updates pull them from there.
 
 ## Optional: foreign-architecture test containers (QEMU binfmt)
 
@@ -99,7 +125,7 @@ every entry of `VIBEM_PUBLIC_HOSTS` (IP literals as IP addresses, names as DNS n
 
 - Set `VIBEM_RUN_MASTER_URL=http://<host LAN IP>:<port>` (deploy scripts usually do), which puts the LAN IP in the
   certificate; also set `VIBEM_PUBLIC_HOSTS` to every name/IP nodes and browsers use
-  (e.g. `VIBEM_PUBLIC_HOSTS=10.0.1.185,vibem.lan`).
+  (e.g. `VIBEM_PUBLIC_HOSTS=192.0.2.10,vibem.lan`).
 - The certificate is re-issued on the next start when an address is missing; the CA stays, so joined nodes keep working.
 - The Add-node dialog warns when the address it shows is not in the certificate; open VibeMachine by one of the listed
   addresses or add yours as above. Check with

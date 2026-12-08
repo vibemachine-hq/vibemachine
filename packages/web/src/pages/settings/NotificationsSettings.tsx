@@ -537,7 +537,7 @@ function LinksCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Con
             editing={editing}
             path="notifications.ui_url"
             label="VibeMachine address"
-            placeholder="http://10.0.1.140:3100"
+            placeholder="http://192.0.2.10:3100"
             pattern={(v) => /^https?:\/\/[^\s]+$/.test(v)}
             error="An http(s) URL."
           />

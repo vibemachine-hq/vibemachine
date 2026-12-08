@@ -106,6 +106,12 @@ export const NodeJoinTokenCreated = named(
     master_url: z.string().optional(),
     /** Why the owner should check `master_url` (it is not the address they reached the master by), else null. */
     master_url_warning: z.string().nullable().optional(),
+    /**
+     * The published release the master runs (VM-1333: the tag of `ghcr.io/vibemachine-hq/vibemachine:<tag>`), which
+     * the one-line node install pins (`nodeInstallCommand`); null when the master runs a local build (the node
+     * then builds from a checkout). Absent on older masters.
+     */
+    release_tag: z.string().nullable().optional(),
   }),
 );
 export type NodeJoinTokenCreated = z.infer<typeof NodeJoinTokenCreated>;

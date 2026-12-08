@@ -20,6 +20,7 @@ import {
   NODE_LOG_LEVELS,
   formatNodeSetting,
   NODE_BUILTIN_MOUNTS,
+  nodeInstallCommand,
   nodeMountPresence,
   nodeScopeLabel,
   NODE_SETTING_GROUPS,
@@ -1370,8 +1371,19 @@ export const nodeCommands: Command[] = [
         created.secret,
         `on the node: vibem-node join --master ${master} --token <the token above>` +
           (created.ca_fingerprint ? ` --ca-sha256 ${created.ca_fingerprint}` : ''),
+        // A Docker node of the master's published release with one line (VM-1333, docs/INSTALL-NODE.md).
+        ...(created.release_tag
+          ? [
+              `or with Docker, one line: ${nodeInstallCommand({
+                release_tag: created.release_tag,
+                master,
+                token: '<the token above>',
+                ca_fingerprint: created.ca_fingerprint,
+              })}`,
+            ]
+          : []),
         // A Docker node from a checkout of the repo (task 90, docs/INSTALL-NODE.md).
-        `or with Docker: VIBEM_MASTER_URL=${master} VIBEM_JOIN_TOKEN=<the token above>` +
+        `or with Docker from a checkout: VIBEM_MASTER_URL=${master} VIBEM_JOIN_TOKEN=<the token above>` +
           (created.ca_fingerprint ? ` VIBEM_JOIN_CA_SHA256=${created.ca_fingerprint}` : '') +
           ' docker compose -p vibem-node --profile node up -d --build',
         ...(created.master_url_warning ? [`note: ${created.master_url_warning}`] : []),

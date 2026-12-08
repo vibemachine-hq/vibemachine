@@ -2064,7 +2064,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'notifications.ui_url': {
       label: 'VibeMachine address',
       description:
-        'Where you open VibeMachine, e.g. http://10.0.1.140:3100: used for Open links in Telegram and ntfy and ' +
+        'Where you open VibeMachine, e.g. http://192.0.2.10:3100: used for Open links in Telegram and ntfy and ' +
         'for ntfy answer buttons. Empty = no links or buttons.',
       control: text,
       effect: 'immediate',
@@ -2583,6 +2583,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       effect: 'immediate',
       risk: 'careful',
+    },
+    'git.identity.name': {
+      label: 'Commit author name',
+      description:
+        'Name VibeMachine commits with, as author and committer: run commits, workshop auto-commits, platform merges, ' +
+        'config sync, memory export and folder import. A project setting overrides it. Runs and merges started ' +
+        'before a change keep the old name.',
+      control: text,
+      example: 'VibeMachine agent',
+      related: ['git.identity.email'],
+    },
+    'git.identity.email': {
+      label: 'Commit author e-mail',
+      description:
+        'E-mail address VibeMachine commits with, next to the author name. Use an address your git host links to an ' +
+        'account to show the commits under it; the .invalid default links to none.',
+      control: text,
+      example: 'agent@example.com',
+      related: ['git.identity.name'],
     },
     'mirrors.max_blob_mb': {
       label: 'Mirror push blob limit',

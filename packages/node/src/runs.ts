@@ -57,6 +57,7 @@ import {
   runPressureLimits,
   REGISTRY_AUTH_ENV,
   registryAccessOf,
+  publishedImage,
   registryRunImageRef,
   OOM_CHILD_NOTE,
 } from '@vibem/shared/node';
@@ -81,9 +82,11 @@ import type { RunControl } from './docker/run-control.js';
 import { skillDelivery } from './skills.js';
 import { cachedCertNames, localGitVersion, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
+import { NODE_DEFAULT_GIT_IDENTITY } from './workspace.js';
 import type {
   CloneResult,
   GitCredentials,
+  GitIdentity,
   PreparedWorkspace,
   PrepareInput,
   SshCredentials,
@@ -817,6 +820,7 @@ export class RunExecutor {
         branch: run.branch,
         repos: run.repos,
         memory_mb: run.resources.mem_limit_mb,
+        ...(run.git_identity ? { git_identity: run.git_identity } : {}),
       },
       ws,
     };
@@ -952,7 +956,7 @@ export class RunExecutor {
           user: ws.user,
           network: 'none',
         });
-        await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log);
+        await this.commitWorktree(ws, handle, `${LOST_RUN_WIP_SUBJECT} ${id}`, log, run.git_identity);
       } catch (err) {
         errors.push(`WIP commit after a node restart: ${(err as Error).message}`.slice(0, 2000));
       } finally {
@@ -1961,6 +1965,8 @@ export class RunExecutor {
     handle: RuntimeHandle,
     subject: string,
     log: (msg: string) => void,
+    /** Author and committer (VM-1337: the run's `git_identity`); default the node's. */
+    identity?: GitIdentity,
   ): Promise<void> {
     if (!handle.exec) return;
     const errors: string[] = [];
@@ -1971,7 +1977,7 @@ export class RunExecutor {
       let timer: NodeJS.Timeout | undefined;
       try {
         const out = await Promise.race([
-          handle.exec(autoCommitArgv(p.dir, subject, 1, excludes)),
+          handle.exec(autoCommitArgv(p.dir, subject, 1, excludes, identity)),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
             timer.unref?.();
@@ -2004,6 +2010,7 @@ export class RunExecutor {
       handle,
       `WIP from chat ${run.id.slice(-8).toLowerCase()}`,
       (msg) => this.opts.log?.(`run ${run.id}: ${msg}`),
+      run.git_identity,
     ).catch((err: Error) => this.opts.log?.(`run ${run.id}: committing leftovers failed: ${err.message}`)));
   }
 
@@ -2037,7 +2044,7 @@ export class RunExecutor {
         network: 'none',
       });
       const subject = run.autocommit ? WORKSHOP_TURN_SUBJECT : `WIP from chat ${run.id.slice(-8).toLowerCase()}`;
-      await this.commitWorktree(ws, handle, subject, log);
+      await this.commitWorktree(ws, handle, subject, log, run.git_identity);
     } catch (err) {
       log(`committing the turn failed: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -2947,6 +2954,8 @@ export class RunExecutor {
         branch: run.branch,
         repos: run.repos,
         asRoot: run.as_root,
+        // The project's commit identity (VM-1337): the session git config's [user].
+        ...(run.git_identity ? { identity: run.git_identity } : {}),
         ...(readProxy ? { readProxy } : {}),
         // The master lets the run push its own branch through the proxy (VM-806).
         ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
@@ -3727,7 +3736,7 @@ export class RunExecutor {
       let timer: NodeJS.Timeout | undefined;
       try {
         const out = await Promise.race([
-          handle.exec!(autoCommitArgv(dir, WORKSHOP_TURN_SUBJECT, turn, excludes)),
+          handle.exec!(autoCommitArgv(dir, WORKSHOP_TURN_SUBJECT, turn, excludes, run.git_identity)),
           new Promise<never>((_, reject) => {
             timer = setTimeout(() => reject(new Error('timed out after 60 s')), AUTOCOMMIT_TIMEOUT_MS);
             timer.unref?.();
@@ -4167,7 +4176,9 @@ interface TerminalState {
 
 /** A live run's bookkeeping on the node (task VM-155): no secrets, only what a WIP commit + push of its branch needs. */
 interface RunState {
-  run: Pick<RunStart, 'id' | 'project_id' | 'project_slug' | 'branch' | 'repos'> & { memory_mb: number };
+  run: Pick<RunStart, 'id' | 'project_id' | 'project_slug' | 'branch' | 'repos' | 'git_identity'> & {
+    memory_mb: number;
+  };
   ws: PreparedWorkspace;
 }
 
@@ -4207,7 +4218,7 @@ function abortableDelay(ms: number, signal: AbortSignal): Promise<boolean> {
  * paths. Args: `$1` dir, `$2` subject, then pathspec excludes.
  */
 const AUTOCOMMIT_SCRIPT = `cd "$1" 2>/dev/null || { echo "VIBEM_AUTOCOMMIT error no workspace"; exit 0; }
-prefix="$2"; n="$3"; shift 3
+prefix="$2"; n="$3"; name="$4"; email="$5"; shift 5
 g() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c commit.gpgsign=false "$@"; }
 # The number continues the branch's own auto-commits: a resumed session's counter starts at 1 again (task 448).
 last=$(g log --format=%s -n 500 2>/dev/null | sed -n "s/^$prefix \\([0-9][0-9]*\\)$/\\1/p" | head -n 1)
@@ -4216,7 +4227,7 @@ subject="$prefix $n"
 out=$(g add -A -- . "$@" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
 if g diff --cached --quiet 2>/dev/null; then echo "VIBEM_AUTOCOMMIT none"; exit 0; fi
 files=$(g diff --cached --name-only | head -n 20)
-out=$(g -c user.name=VibeMachine -c user.email=vibemachine@localhost commit --quiet --no-verify -m "$subject" -m "$files" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
+out=$(g -c user.name="$name" -c user.email="$email" commit --quiet --no-verify -m "$subject" -m "$files" 2>&1) || { echo "VIBEM_AUTOCOMMIT error $out" | head -c 600; exit 0; }
 echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
 
 /** Subject of a workshop chat's per-turn auto-commit (task 439), numbered per branch. */
@@ -4228,8 +4239,16 @@ export function idleText(ms: number): string {
 }
 
 /** argv of the auto-commit in the container (exported for tests). */
-export function autoCommitArgv(dir: string, prefix: string, turn: number, excludes: readonly string[]): string[] {
-  return ['sh', '-c', AUTOCOMMIT_SCRIPT, 'vibem-autocommit', dir, prefix, String(turn), ...excludes];
+export function autoCommitArgv(
+  dir: string,
+  prefix: string,
+  turn: number,
+  excludes: readonly string[],
+  identity: GitIdentity = NODE_DEFAULT_GIT_IDENTITY,
+): string[] {
+  // The identity goes in as arguments (VM-1337): never through the shell's parser.
+  const who = [identity.name, identity.email];
+  return ['sh', '-c', AUTOCOMMIT_SCRIPT, 'vibem-autocommit', dir, prefix, String(turn), ...who, ...excludes];
 }
 
 function tallyEvent(t: Tally, ev: AgentEvent): void {
@@ -4696,7 +4715,7 @@ export interface RunImageSource {
 
 /**
  * The image a Docker run starts on (task VM-298): the master's run image (`run.start.master_image`) when this node has
- * it or pulls it from the registry (`<registry>/<namespace>/<name>:<tag>`, tagged locally as the master's name), else
+ * it, pulls it from where it is published (VM-1333) or from the registry (`<registry>/<namespace>/<name>:<tag>`, tagged locally as the master's name), else
  * the node's own image with a warning that names the fix. Without a master image (older masters) or a Docker image
  * source the node's own, as before.
  */
@@ -4720,12 +4739,21 @@ export async function resolveRunImage(input: {
       detail: `could not look up the master's run image ${master} (${why(err)}); running this node's ${own}`,
     };
   }
-  let reason = 'no container registry is configured';
+  const failures: string[] = [];
+  // A published run image (VM-1333: `ghcr.io/vibemachine-hq/vibemachine-run:<version>`, multi-arch): pulled from where
+  // it is published first; the platform registry is the fallback for a node that cannot reach it.
+  if (publishedImage(master)) {
+    try {
+      await images.imagePull(master);
+      return { image: master, state: 'ok', detail: `pulled the master's run image ${master}` };
+    } catch (err) {
+      failures.push(`pulling ${master} failed: ${why(err)}`);
+    }
+  }
   if (access) {
     // The multi-arch tag first, then this architecture's own (`<tag>-<arch>`: pushed before the manifest exists).
     const multi = registryRunImageRef(access, master);
     const refs = input.arch ? [multi, `${multi}-${input.arch}`] : [multi];
-    const failures: string[] = [];
     for (const ref of refs) {
       try {
         await images.imagePull(ref, registryAuthHeader(access));
@@ -4735,8 +4763,8 @@ export async function resolveRunImage(input: {
         failures.push(`pulling ${ref} failed: ${why(err).split(access.password).join('***')}`);
       }
     }
-    reason = failures.join('; ');
   }
+  const reason = failures.length ? failures.join('; ') : 'no container registry is configured';
   return {
     image: own,
     state: 'warn',

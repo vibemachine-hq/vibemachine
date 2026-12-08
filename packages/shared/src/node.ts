@@ -43,7 +43,13 @@ export {
 } from './schemas/node-protocol.js';
 export { MasterToProbeMessage, PROBE_OUTPUT_MAX, PROBE_PROTOCOL, PROBE_WS_CLOSE } from './schemas/probe.js';
 export { INVENTORY_MAX_ITEMS, VIBEM_LABELS, managedLabels } from './schemas/inventory.js';
-export { REGISTRY_AUTH_ENV, registryAccessOf, registryRunImageRef } from './schemas/container-registry.js';
+export {
+  PUBLISHED_IMAGE_REGISTRY,
+  publishedImage,
+  REGISTRY_AUTH_ENV,
+  registryAccessOf,
+  registryRunImageRef,
+} from './schemas/container-registry.js';
 export { runPressureLimits } from './schemas/node-reserve.js';
 export {
   nodeMountSourceProblem,

@@ -16,19 +16,12 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { MergeBranchResult } from '@vibem/shared';
+import { gitIdentityEnv, type GitIdentity, type MergeBranchResult } from '@vibem/shared';
 import { openSshPrivateKey } from '@vibem/node';
 import { sshArgv, sshTarget, type SshUpstream } from './ssh-bridge.js';
 import { HOST_KEY_FAILURE } from './ssh.js';
 
 const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
-/** Author and committer of master-side merge commits (the same identity node merges used). */
-const MERGE_IDENTITY = {
-  GIT_AUTHOR_NAME: 'VibeMachine',
-  GIT_AUTHOR_EMAIL: 'vibemachine@localhost',
-  GIT_COMMITTER_NAME: 'VibeMachine',
-  GIT_COMMITTER_EMAIL: 'vibemachine@localhost',
-};
 /** One git call of a merge at most (a fetch of a big repo included). */
 const GIT_TIMEOUT_MS = 15 * 60_000;
 
@@ -38,6 +31,8 @@ export interface SshMergeInput {
   /** Subject of a merge commit (fast-forwards create none). */
   title: string;
   deleteHead?: boolean;
+  /** Author and committer of a merge commit (VM-1337: the project's `git.identity`); default the built-in one. */
+  identity?: GitIdentity;
 }
 
 export interface SshMergerOptions {
@@ -89,7 +84,7 @@ export class SshMerger {
         GIT_TERMINAL_PROMPT: '0',
         GIT_SSH_VARIANT: 'ssh',
         GIT_SSH_COMMAND: [this.opts.sshProgram ?? 'ssh', ...options].map(sq).join(' '),
-        ...MERGE_IDENTITY,
+        ...gitIdentityEnv(input.identity),
       };
       return await this.mergeIn(join(work, 'repo.git'), up.remote, input, env);
     } catch (err) {

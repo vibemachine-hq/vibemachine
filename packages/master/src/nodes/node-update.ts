@@ -4,7 +4,8 @@
  *
  *   images   `<registry>/<ns>/vibemachine:<version>-<arch>` and the master's run image `…/vibemachine-run:<tag>-<arch>`
  *            must be in the registry: present → use; missing → built inline on a connected node of that arch (the
- *            node itself when it can still talk), else the job fails with "no <arch> builder" and the push hint;
+ *            node itself when it can still talk), else the job fails with "no <arch> builder" and the push hint.
+ *            A master on published images (VM-1333) hands the node its own published refs instead: nothing to build;
  *   drain    the node is cordoned and the job waits for its active runs to end (`force` does not wait);
  *   swap     a connected node gets `node.self_update` (with the run image); a node the master refuses for a protocol
  *            mismatch (4426) gets the update offer on the `error` before its next close — the protocol-independent
@@ -25,6 +26,7 @@ import {
   NODE_UPDATE_LOG_TAIL,
   NODE_UPDATE_OFFER_VERSION,
   PROTOCOL_VERSION,
+  publishedImage,
   type Device,
   type Job,
   type JsonObject,
@@ -161,6 +163,34 @@ export interface UpdateRefs {
   registry: string;
   username: string | null;
   password: string | null;
+  /**
+   * Published release images (VM-1333: the master runs `ghcr.io/vibemachine-hq/vibemachine:<tag>`): multi-arch and
+   * public, so they are neither looked up in nor built for the platform registry; the node pulls them itself.
+   */
+  published?: boolean;
+}
+
+/**
+ * The refs of a master that runs a published release image (VM-1333): the node takes the master's own image (a
+ * multi-arch manifest, so the same ref on every architecture) and the published run image, anonymously. Null when the
+ * master runs a local image (a source build): updates then go through the platform registry.
+ */
+export function publishedNodeRefs(
+  masterImage: string | null | undefined,
+  runImage: string | null | undefined,
+): UpdateRefs | null {
+  const node = publishedImage(masterImage);
+  if (!node) return null;
+  const run = publishedImage(runImage);
+  return {
+    image: node.ref,
+    run_image: run?.ref ?? null,
+    run_image_local: run?.ref ?? null,
+    registry: node.registry,
+    username: null,
+    password: null,
+    published: true,
+  };
 }
 
 export interface NodeUpdatesDeps {
@@ -365,9 +395,13 @@ export class NodeUpdates {
         `updating ${node.name} from ${buildLabel(from)} to ${buildLabel(to)}: ${refs.image}` +
           (refs.run_image ? ` and run image ${refs.run_image}` : ''),
       );
-      ctx.progress(5, 'checking the images in the registry');
-      await this.ensureImage(ctx, 'node', arch, refs.image, node, result);
-      if (refs.run_image) await this.ensureImage(ctx, 'run', arch, refs.run_image, node, result);
+      if (refs.published) {
+        ctx.log(`published images: the node pulls them from ${refs.registry}`);
+      } else {
+        ctx.progress(5, 'checking the images in the registry');
+        await this.ensureImage(ctx, 'node', arch, refs.image, node, result);
+        if (refs.run_image) await this.ensureImage(ctx, 'run', arch, refs.run_image, node, result);
+      }
       // A build-only connection (VM-531) ends now: the node restarts and takes the update offer below.
       if (nodes.buildChannel(node.id)) {
         nodes.endBuildChannel(node.id, 'the images are built');

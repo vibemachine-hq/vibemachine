@@ -219,7 +219,7 @@ describe('scopes', () => {
         .status,
     ).toBe(201);
     // Remotes that would make the node run commands or read host paths are refused (task 235).
-    for (const remote of ['ext::sh -c touch% /tmp/pwned', 'file:///home/agent/.ssh', '/srv/other-project.git', 'r']) {
+    for (const remote of ['ext::sh -c touch% /tmp/pwned', 'file:///home/user/.ssh', '/srv/other-project.git', 'r']) {
       const res = await call('POST', '/projects/sync-music/repos', { name: 'c3', remote }, ctl);
       expect(res.status, remote).toBe(400);
     }
@@ -241,6 +241,8 @@ describe('push token (task 330)', () => {
       branch: 'main',
       push_branch: expect.stringMatching(/^vibem\/import-\d{8}T\d{6}$/),
       username: expect.any(String),
+      // The project's commit identity for the import commit (VM-1337).
+      identity: { name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' },
     });
     expect(t.body.token).toBeTruthy();
     const account = git.principals.get(t.body.username) ?? [...git.principals.values()][0];

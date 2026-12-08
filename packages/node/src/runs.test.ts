@@ -1277,7 +1277,7 @@ describe('RunExecutor', () => {
     // The workspace repo's commit excludes the nested repos; the subject names the terminal.
     const first = runtime.execs[0]!.argv;
     expect(first[5]).toBe(`WIP from terminal ${TERM.slice(-8).toLowerCase()}`);
-    expect(first.slice(7)).toEqual([':(exclude)libs/lib', ':(exclude)docs']);
+    expect(first.slice(9)).toEqual([':(exclude)libs/lib', ':(exclude)docs']);
     expect(end).toEqual({ pushed: [{ repo: 'workspace', branch, commits: 1 }], errors: [] });
   });
 
@@ -2282,7 +2282,7 @@ describe('workshop auto-commit script (task 439)', () => {
       const sha = /^VIBEM_AUTOCOMMIT ([0-9a-f]{40})$/m.exec(out)?.[1];
       expect(sha, out).toBeDefined();
       expect(sh(['git', 'log', '-1', '--format=%s%n%n%b%an'], dir)).toBe(
-        'Workshop chat turn 1\n\nnotes.md\nVibeMachine\n',
+        'Workshop chat turn 1\n\nnotes.md\nVibeMachine agent\n',
       );
       expect(sh(['git', 'ls-files'], dir)).toBe('notes.md\n');
       expect(existsSync(join(dir, 'hook-ran'))).toBe(false);
@@ -2306,6 +2306,14 @@ describe('workshop auto-commit script (task 439)', () => {
       sh(autoCommitArgv(dir, 'Workshop chat turn', 7, [':(exclude)src/lib']), '/');
       expect(sh(['git', 'log', '-1', '--format=%s'], dir)).toBe('Workshop chat turn 7\n');
       expect(sh(autoCommitArgv(join(dir, 'missing'), 'x', 1, []), '/')).toMatch(/^VIBEM_AUTOCOMMIT error no workspace/);
+      // The run's identity (VM-1337) as author and committer, passed as arguments (never parsed by the shell).
+      writeFileSync(join(dir, 'own.md'), 'x\n');
+      const who = { name: 'Shop "$(touch pwned)" Bot', email: 'bot@shop.example' };
+      sh(autoCommitArgv(dir, 'Workshop chat turn', 8, [], who), '/');
+      expect(sh(['git', 'log', '-1', '--format=%an <%ae>|%cn'], dir)).toBe(
+        'Shop "$(touch pwned)" Bot <bot@shop.example>|Shop "$(touch pwned)" Bot\n',
+      );
+      expect(existsSync(join(dir, 'pwned'))).toBe(false);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
@@ -2503,6 +2511,8 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       claude({
         interactive: { idle_minutes: 5 },
         autocommit: true,
+        // The project's commit identity (VM-1337) reaches the autocommit.
+        git_identity: { name: 'Shop Bot', email: 'bot@shop.example' },
         repos: [repo('workspace', 'workspace', '.'), repo('lib', 'code', 'src/lib')],
       }),
     );
@@ -2515,6 +2525,8 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       '/w',
       'Workshop chat turn',
       '2',
+      'Shop Bot',
+      'bot@shop.example',
       ':(exclude)src/lib',
     ]);
     await until(() => exitReport() !== undefined, 2000);
@@ -2559,8 +2571,17 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       await until(() => exitReport() !== undefined, 2000);
       expect(exitReport()).toMatchObject({ outcome: 'idle' });
       expect(committed()).toEqual([
-        ['vibem-autocommit', '/w', wip, '1', ':(exclude)src/lib', ':(exclude)ref'],
-        ['vibem-autocommit', '/w/src/lib', wip, '1'],
+        [
+          'vibem-autocommit',
+          '/w',
+          wip,
+          '1',
+          'VibeMachine agent',
+          'agent@vibemachine.invalid',
+          ':(exclude)src/lib',
+          ':(exclude)ref',
+        ],
+        ['vibem-autocommit', '/w/src/lib', wip, '1', 'VibeMachine agent', 'agent@vibemachine.invalid'],
       ]);
     });
 
@@ -2647,7 +2668,15 @@ describe('RunExecutor interactive sessions (task 359)', () => {
       expect(helper).toMatchObject({ argv: ['sleep', 'infinity'], network: 'none', cwd: '/w', user: '1000:1000' });
       expect(helper.labels?.['vibem.kind']).toBe('job');
       expect(runtime.execs.map((e) => e.argv.slice(3))).toEqual([
-        ['vibem-autocommit', '/w', `WIP from chat ${RUN.slice(-8).toLowerCase()}`, '1', ':(exclude)ref'],
+        [
+          'vibem-autocommit',
+          '/w',
+          `WIP from chat ${RUN.slice(-8).toLowerCase()}`,
+          '1',
+          'VibeMachine agent',
+          'agent@vibemachine.invalid',
+          ':(exclude)ref',
+        ],
       ]);
     });
 
@@ -2902,9 +2931,9 @@ describe('RunExecutor docker-in-run (task 97)', () => {
 
   it('a session dir too deep for a unix socket uses <data dir>/sock/<run>.sock instead of skipping (VM-109)', () => {
     const runId = '01M8Q5W7YTDX8S36AZC951VYXJ';
-    const deep = `/home/agent/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/${runId}/docker.sock`;
+    const deep = `/home/vibem/.local/share/vibemachine/node-prod/workspaces/vibe-machine/sessions/${runId}/docker.sock`;
     expect(Buffer.byteLength(deep)).toBeGreaterThan(107);
-    const sockDir = '/home/agent/.local/share/vibemachine/node-prod/sock';
+    const sockDir = '/home/vibem/.local/share/vibemachine/node-prod/sock';
     expect(runDockerSocketPath(deep, sockDir, runId)).toBe(`${sockDir}/${runId}.sock`);
     // A short session dir keeps its own socket; nothing fits → undefined (logged and skipped by the executor).
     expect(runDockerSocketPath('/data/sessions/x/docker.sock', sockDir, runId)).toBe('/data/sessions/x/docker.sock');
@@ -4746,6 +4775,50 @@ describe('resolveRunImage (task VM-298)', () => {
     });
     expect(broken).toMatchObject({ image: 'a:1', state: 'warn' });
     expect(broken.detail).toMatch(/could not look up the master's run image b:2 \(docker down\)/);
+  });
+
+  it('a published run image is pulled from where it is published, without credentials (VM-1333)', async () => {
+    const pulls: string[] = [];
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.5.0';
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: ghcr,
+      access,
+      arch: 'arm64',
+      images: source({
+        imagePull: (ref, auth) => {
+          pulls.push(`${ref} ${auth ? 'auth' : 'anonymous'}`);
+          return Promise.resolve();
+        },
+      }),
+    });
+    expect(pulls).toEqual([`${ghcr} anonymous`]);
+    expect(r).toEqual({ image: ghcr, state: 'ok', detail: `pulled the master's run image ${ghcr}` });
+  });
+
+  it('a node that cannot reach the published image falls back to the platform registry (VM-1333)', async () => {
+    const pulls: string[] = [];
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.5.0';
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: ghcr,
+      access,
+      images: source({
+        imagePull: (ref) => {
+          pulls.push(ref);
+          return ref === ghcr ? Promise.reject(new Error('dial tcp: lookup ghcr.io: no such host')) : Promise.resolve();
+        },
+      }),
+    });
+    expect(pulls).toEqual([ghcr, 'registry.example.com/team/vibemachine-run:v0.5.0']);
+    expect(r).toMatchObject({ image: ghcr, state: 'ok' });
+    const none = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: ghcr,
+      images: source({ imagePull: () => Promise.reject(new Error('no such host')) }),
+    });
+    expect(none.state).toBe('warn');
+    expect(none.detail).toContain(`pulling ${ghcr} failed: no such host`);
   });
 });
 

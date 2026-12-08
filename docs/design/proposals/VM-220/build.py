@@ -357,7 +357,7 @@ def system():
                  '<tr><td class="nm mono" title="/mnt/very/long/mount/point/for/the/backup/disk/of/the/house">/mnt/very/long/mount/point/for/the/backup/disk/of/the/house</td><td class="num">2.1 TB</td><td class="num">3.6 TB</td><td class="num">btrfs</td></tr></tbody></table>'
                  '<div class="cards-m"><div class="it"><div class="l1"><span class="nm mono">/</span></div><div class="l2"><span>391 GB free of 931 GB</span><span>ext4</span></div></div><div class="it"><div class="l1"><span class="nm mono">/mnt/very/long/mount/point/for/the/backup/disk/of/the/house</span></div><div class="l2"><span>2.1 TB free of 3.6 TB</span><span>btrfs</span></div></div></div>')
     docker = card('Docker', grid([('Version', '28.5.1 · overlayfs'), ('cgroup', 'v2 · systemd'), ('Runtimes', 'runc, nvidia'), ('Inventory', '7 running · 23 containers · 41 images (168 GB) · 12 volumes')]), '<a class="link">Containers →</a>')
-    vm = card('VibeMachine', grid([('Version', '0.4.0 · protocol 31'), ('Data dir', '/var/lib/vibemachine/node'), ('Tools', 'claude 2.1.352 · codex 0.172.0 · git 2.47.3'), ('Accounts', 'claude/claude-main · codex/codex-gpu'), ('Network', '10.0.1.24 (enp5s0) · master https://10.0.1.20:3200 · skew 12 ms')]))
+    vm = card('VibeMachine', grid([('Version', '0.4.0 · protocol 31'), ('Data dir', '/var/lib/vibemachine/node'), ('Tools', 'claude 2.1.352 · codex 0.172.0 · git 2.47.3'), ('Accounts', 'claude/claude-main · codex/codex-gpu'), ('Network', '192.0.2.24 (enp5s0) · master https://192.0.2.20:3200 · skew 12 ms')]))
     image = card('Node image', '<p class="note">vibemachine:0.4.0-amd64 · pulled from the registry 2 d ago</p>', pill('amd64', 'tx2', True))
     targets = card('Deploy targets', '<p class="note">none declared (deploy-targets.yml on the node)</p>', '<span>read-only</span>')
     return '<div class="grid2"><div class="col">' + hw + os_ + disks + docker + vm + '</div><div class="col">' + image + targets + '</div></div>'
@@ -366,7 +366,7 @@ def system():
 # ---------------------------------------------------------------- states
 def state_offline():
     banner = (f'<div class="banner red">{ic("wifioff")}<div><div class="t">Unreachable since 14:02 (38 min)</div>'
-              '<div class="d">Last heartbeat 38 min ago from 10.0.1.24. Its 2 runs were marked lost after 10 min; their tasks went back to ready. Values below are the last known ones.</div></div>'
+              '<div class="d">Last heartbeat 38 min ago from 192.0.2.24. Its 2 runs were marked lost after 10 min; their tasks went back to ready. Values below are the last known ones.</div></div>'
               f'<div class="acts">{btn("Diagnose", icon="stetho")}</div></div>')
     n = dict(GPU_BOX, beat='last heartbeat 38 min ago', runs=0)
     t = tiles([('Health', '<span class="red">offline</span>', 'no heartbeat for 38 min', 'bad'), ('Load', '— <small>/ 16</small>', 'last 4.1', ''),

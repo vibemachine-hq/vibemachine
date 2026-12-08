@@ -168,7 +168,7 @@
    "ref": "audit-9",
    "task": {
     "title": "Automations execution log: the failure reason is truncated with no tooltip ('…answe' hides 'answered 502')",
-    "description": "Screen: `/projects/shop/automations`, 1280 and 390. \"health check http://10.0.1.140:8080/healthz answe…\" hides the essential \"answered 502\"; other truncated spans on the page carry a `title`, this one does not (pages/automations/AutomationsPanel.tsx:302).\nExpected: full reason reachable (title + wrap on phones / expandable row).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).\n\nScreenshots: in git under docs/research/ui-audit-2026-12/ (see pending/tasks-batch.json 'shots'); once attached, `vibem artifact ls --task <KEY>`.",
+    "description": "Screen: `/projects/shop/automations`, 1280 and 390. \"health check http://192.0.2.10:8080/healthz answe…\" hides the essential \"answered 502\"; other truncated spans on the page carry a `title`, this one does not (pages/automations/AutomationsPanel.tsx:302).\nExpected: full reason reachable (title + wrap on phones / expandable row).\n\nFound by the UI audit VM-350 (report docs/research/UI-AUDIT-2026-12.md; seeded throwaway master, scripts/seed-ui.mjs; filed from the run-01M8TDH4 batch).\n\nScreenshots: in git under docs/research/ui-audit-2026-12/ (see pending/tasks-batch.json 'shots'); once attached, `vibem artifact ls --task <KEY>`.",
     "acceptance": [
      "e2e at 1280 and 390 (light and dark): the full failure reason is visible (wrap / expand) or in a title"
     ],

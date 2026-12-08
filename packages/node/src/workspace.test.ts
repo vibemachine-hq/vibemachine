@@ -847,6 +847,23 @@ describe('fetch through the master read proxy (VM-237)', () => {
   });
 });
 
+describe('the session commit identity (VM-1337)', () => {
+  it("writes the project's identity as [user], quoted, and the default without one", async () => {
+    const file = join(tmp, 'gitconfig-identity');
+    const get = (key: string) =>
+      execFileSync('git', ['config', '--file', file, '--get', key], { encoding: 'utf8' }).trim();
+    await writeFile(file, sessionGitConfig('/h', [], []));
+    expect(get('user.name')).toBe('VibeMachine agent');
+    expect(get('user.email')).toBe('agent@vibemachine.invalid');
+    await writeFile(
+      file,
+      sessionGitConfig('/h', [], [], [], undefined, { name: "Shop Bot; O'Neil #1", email: 'bot@shop.example' }),
+    );
+    expect(get('user.name')).toBe("Shop Bot; O'Neil #1");
+    expect(get('user.email')).toBe('bot@shop.example');
+  });
+});
+
 describe('the read proxy over TLS (VM-580)', () => {
   it("git trusts the master's CA for the proxy URL only", async () => {
     const proxy = 'https://vibem-master:3100/git-proxy';
@@ -981,9 +998,25 @@ describe('node-side merges (task 333)', () => {
     expect(merged.status).toBe('merged');
     const sha = (merged as { sha: string }).sha;
     expect(head(bare, 'main')).toBe(sha);
-    expect(git(bare, 'log', '-1', '--format=%P|%s|%an', sha)).toBe(`${moved} ${side}|Merge run 2|VibeMachine`);
+    expect(git(bare, 'log', '-1', '--format=%P|%s|%an', sha)).toBe(`${moved} ${side}|Merge run 2|VibeMachine agent`);
     expect(git(bare, 'show', `${sha}:b.txt`)).toBe('b2');
     expect(branches(bare)).toContain('vibem/run-2'); // no deleteHead
+
+    // The project's identity (VM-1337) as author and committer of the merge commit.
+    const side2 = commitOn(bare, 'vibem/run-4', { 'e.txt': 'e\n' }, 'main');
+    commitOn(bare, 'main', { 'f.txt': 'f\n' });
+    const own = await wm.mergeBranch('p', r, {
+      head: 'vibem/run-4',
+      base: 'main',
+      title: 'Merge run 4',
+      deleteHead: true,
+      identity: { name: 'Shop Bot', email: 'bot@shop.example' },
+    });
+    expect(own.status).toBe('merged');
+    expect(git(bare, 'log', '-1', '--format=%an <%ae>|%cn <%ce>', (own as { sha: string }).sha)).toBe(
+      'Shop Bot <bot@shop.example>|Shop Bot <bot@shop.example>',
+    );
+    expect(side2).toBeTruthy();
 
     // Already contained.
     expect(await wm.mergeBranch('p', r, { head: 'vibem/run-2', base: 'main', title: 'x', deleteHead: true })).toEqual({

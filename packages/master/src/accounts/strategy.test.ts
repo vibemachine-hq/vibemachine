@@ -59,12 +59,12 @@ describe('rankAccounts: order', () => {
 
 describe('rankAccounts: balanced', () => {
   it('picks the lowest max(5h, 7d) utilization — the owner example of 2026-12-06', () => {
-    // claude-trofa 5h 0.60 / 7d 0.06; claude-bio 5h 0.03 / 7d 0.34 → bio (0.34) before trofa (0.60).
-    const r = rankAccounts([acct('claude-trofa', 0.6, 0.06), acct('claude-bio', 0.03, 0.34)], 'balanced', NOW, null);
-    expect(names(r.ordered)).toEqual(['claude-bio', 'claude-trofa']);
+    // claude-team 5h 0.60 / 7d 0.06; claude-solo 5h 0.03 / 7d 0.34 → solo (0.34) before team (0.60).
+    const r = rankAccounts([acct('claude-team', 0.6, 0.06), acct('claude-solo', 0.03, 0.34)], 'balanced', NOW, null);
+    expect(names(r.ordered)).toEqual(['claude-solo', 'claude-team']);
     expect(r.scores.map((s) => s.score)).toEqual([0.34, 0.6]);
     const why = explainChoice('balanced', r.scores, null);
-    expect(why).toBe('balanced: claude-bio 0.34 (5h 3%, 7d 34%) · claude-trofa 0.60 (5h 60%, 7d 6%)');
+    expect(why).toBe('balanced: claude-solo 0.34 (5h 3%, 7d 34%) · claude-team 0.60 (5h 60%, 7d 6%)');
   });
 
   it('adds the run share: one run is a bigger step on a smaller capacity', () => {
@@ -214,20 +214,20 @@ describe('rankAccounts: implausible capacity estimates (VM-1163)', () => {
     plan,
   });
 
-  it('the trofa case: $2.14 counted at 42 % weekly does not make it unpickable next to bio at 47 %/63 %', () => {
-    // trofa's counter lost its week ($2.14 left → $5.10 per week); bio's is right ($517 at 47 % → $1100 per week).
-    const trofa = planned('claude-trofa', 0.1, 0.42, 0.5, 2.14);
-    const bio = planned('claude-bio', 0.63, 0.47, 50, 517);
-    const r = rankAccounts([bio, trofa], 'balanced', NOW, 7.1);
-    expect(names(r.ordered)).toEqual(['claude-trofa', 'claude-bio']);
-    const t = r.scores.find((s) => s.name === 'claude-trofa')!;
+  it('the team case: $2.14 counted at 42 % weekly does not make it unpickable next to solo at 47 %/63 %', () => {
+    // team's counter lost its week ($2.14 left → $5.10 per week); solo's is right ($517 at 47 % → $1100 per week).
+    const team = planned('claude-team', 0.1, 0.42, 0.5, 2.14);
+    const solo = planned('claude-solo', 0.63, 0.47, 50, 517);
+    const r = rankAccounts([solo, team], 'balanced', NOW, 7.1);
+    expect(names(r.ordered)).toEqual(['claude-team', 'claude-solo']);
+    const t = r.scores.find((s) => s.name === 'claude-team')!;
     expect(t.weekly).toMatchObject({ capacity_usd: 1100, discarded_usd: 5.1, discarded_for: 'peers' });
     expect(t.score).toBeLessThan(0.5);
     const why = explainChoice('balanced', r.scores, 7.1);
-    expect(why).toContain('claude-trofa 0.43 (5h 10% +');
+    expect(why).toContain('claude-team 0.43 (5h 10% +');
     expect(why).toContain('7d 42% +1% [capacity $5.10 discarded, $1100 of peers]');
     // Pace picks it too: further below its weekly pace with a plausible run share.
-    expect(names(rankAccounts([bio, trofa], 'pace', NOW, 7.1).ordered)[0]).toBe('claude-trofa');
+    expect(names(rankAccounts([solo, team], 'pace', NOW, 7.1).ordered)[0]).toBe('claude-team');
   });
 
   it('peers of another plan count per plan unit; a plausible smaller estimate is kept', () => {
@@ -257,10 +257,10 @@ describe('rankAccounts: implausible capacity estimates (VM-1163)', () => {
   });
 
   it('accounts of another provider are no peers', () => {
-    const trofa = planned('claude-trofa', 0.1, 0.42, 0.5, 2.14, null);
+    const team = planned('claude-team', 0.1, 0.42, 0.5, 2.14, null);
     const codex = { ...planned('codex-a', 0.1, 0.5, 50, 500, null), provider: 'codex' as const };
-    const r = rankAccounts([codex, trofa], 'balanced', NOW, 1);
-    expect(r.scores.find((s) => s.name === 'claude-trofa')!.weekly.discarded_usd).toBeUndefined();
+    const r = rankAccounts([codex, team], 'balanced', NOW, 1);
+    expect(r.scores.find((s) => s.name === 'claude-team')!.weekly.discarded_usd).toBeUndefined();
   });
 });
 

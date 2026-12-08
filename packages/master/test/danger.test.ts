@@ -211,6 +211,18 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/projects/shop/config', { host_root_setup: null }, ctl)).status).toBe(403);
   });
 
+  it("git.identity is the owner's alone: no agent rewrites the author of platform merges (VM-1337)", async () => {
+    await danger({ switch: 'allow_all', on: true, password: PASSWORD, project: 'shop' });
+    const patch = { git: { identity: { name: 'Someone Else', email: 'else@shop.example' } } };
+    expect((await call('PATCH', '/projects/shop/config', patch, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', patch, runSecret)).status).toBe(403);
+    expect((await call('PATCH', '/config', patch, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', patch)).status).toBe(200);
+    // An invalid e-mail is refused for the owner too.
+    const bad = await call('PATCH', '/projects/shop/config', { git: { identity: { email: 'not-an-address' } } });
+    expect(bad.status).toBe(400);
+  });
+
   it("full_access is the owner's alone (403 for controllers, even under allow_all, and runs); audited (VM-36)", async () => {
     await danger({ switch: 'allow_all', on: true, password: PASSWORD });
     await danger({ switch: 'allow_all', on: true, password: PASSWORD, project: 'shop' });

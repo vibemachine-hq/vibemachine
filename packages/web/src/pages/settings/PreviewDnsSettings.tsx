@@ -161,7 +161,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
           </p>
         </div>
       </Card>
-      {mode === 'own' ? <Instructions domain={own || 'preview.home.lan'} ip={ip ?? '10.0.1.140'} /> : null}
+      {mode === 'own' ? <Instructions domain={own || 'preview.home.lan'} ip={ip ?? '192.0.2.10'} /> : null}
     </div>
   );
 }

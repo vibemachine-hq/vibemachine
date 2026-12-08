@@ -55,7 +55,7 @@ import {
   RUN_IMAGE_BUILD_PROTOCOL,
   runImageTag,
 } from './registry/node-image-build.js';
-import { NODE_UPDATE_JOB, NodeUpdates } from './nodes/node-update.js';
+import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
@@ -2389,7 +2389,13 @@ export async function buildApp({
         repos: db.repos,
         // A runbook's run gets `runbook`, `runbook:<name>` on its summary (task 456; the service exists further down).
         extraTags: (run) => runbooksRef?.tagsFor(run) ?? [],
-        memory: new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
+        memory: new MemoryService({
+          db,
+          git: gitProvider,
+          gitFor: projectGit,
+          identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+          ...(bus ? { events: bus } : {}),
+        }),
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
         ...(transcriptService ? { transcriptTail: (id: string, n: number) => transcriptService.tail(id, n) } : {}),
         ...(bus ? { events: bus } : {}),
@@ -2801,7 +2807,9 @@ export async function buildApp({
                     title: input.title,
                     delete_head: input.deleteHead === true,
                     credentials: mergeCredentials(repo, run.node_id ?? ''),
+                    ...(input.identity ? { git_identity: input.identity } : {}),
                   }),
+            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           })),
         })
       : undefined;
@@ -3418,6 +3426,7 @@ export async function buildApp({
         db,
         git: gitProvider,
         gitFor: projectGit,
+        identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
         ...(bus ? { events: bus } : {}),
         ...(secretVault ? { secrets: secretVault } : {}),
         ...(templateService ? { templates: templateService } : {}),
@@ -3654,6 +3663,7 @@ export async function buildApp({
           db,
           git: gitProvider,
           gitFor: projectGit,
+          identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
           log: (msg) => app.log.warn(msg),
           ...(bus ? { events: bus } : {}),
           ...(secretVault ? { secrets: secretVault } : {}),
@@ -4013,7 +4023,13 @@ export async function buildApp({
         registerMemoryRoutes(
           api,
           { repos: db.repos },
-          new MemoryService({ db, git: gitProvider, gitFor: projectGit, ...(bus ? { events: bus } : {}) }),
+          new MemoryService({
+            db,
+            git: gitProvider,
+            gitFor: projectGit,
+            identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            ...(bus ? { events: bus } : {}),
+          }),
           taskService,
         );
         // Owner checks from a running run push its branch and say how to get the build (task VM-276).
@@ -4975,6 +4991,9 @@ export async function buildApp({
           build: () => ({ ...masterBuild, version: masterBuild.version ?? VERSION }),
           ...(env.runImage ? { runImage: env.runImage } : {}),
           refs: (arch) => {
+            // A master on a published release image (VM-1333): the node moves to the same published images.
+            const published = publishedNodeRefs(masterBuildInfo.image, env.runImage);
+            if (published) return published;
             // The master's commit tag (VM-533): an update pulls exactly the master's build, never a moving alias.
             const pull = registryServiceRef?.nodeImagePull(arch, masterNodeTag, undefined, [
               'vibemachine',

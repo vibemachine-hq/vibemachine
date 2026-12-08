@@ -448,7 +448,7 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     description: 'host:ip entries added to /etc/hosts of run containers.',
     type: 'string_list',
     pattern: /^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?:(\d{1,3}(\.\d{1,3}){3}|[0-9A-Fa-f:]{2,39})$/,
-    patternHint: 'host:ip, e.g. gitea.example.com:10.0.1.5',
+    patternHint: 'host:ip, e.g. gitea.example.com:192.0.2.5',
     maxItems: 50,
     default: [],
     storage: 'settings',

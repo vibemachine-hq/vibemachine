@@ -1213,7 +1213,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `VIBEM_DEV_SCHEDULER=0|1` is given, otherwise Settings decides (an instance without a stored value starts on).
 - 2026-11-29 (agent, task 528): **Limit bars come from the provider.** Claude reports account-wide windows in every
   `rate_limit_event` (`unifiedWindows`), so the master stores them per account (`provider_limits`, migration 0055) and
-  the UI shows that share (16 % / 24 % on the owner's claude-bio account instead of full token bars). `codex exec
+  the UI shows that share (16 % / 24 % on one of the owner's Claude accounts instead of full token bars). `codex exec
   --json` prints no rate limits (only the session rollout file under the account's `CODEX_HOME` has `rate_limits`
   primary/secondary): reading it on the node after a session is task 540; the "Refresh now" minimal call (and the
   Add-account wizard's test step using it) is task 541. Until then Codex accounts show "unknown".
@@ -3951,7 +3951,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   portainer and kubernetes steps; the node side and deploy targets are unchanged. (6) The browser pane's quick links
   only listed environment URLs and left with them.
 - **2026-12-07 — Account usage windows are re-summed from the usage buckets; implausible capacities are discarded
-  (task VM-1163).** claude-trofa's weekly counter held $2.84 of a $524 week (start = the provider's, counts since a 5 h
+  (task VM-1163).** One Claude account's weekly counter held $2.84 of a $524 week (start = the provider's, counts since a 5 h
   restart), so its capacity looked like $5 and `balanced` never picked it. (1) The running counters are no longer
   trusted alone: a re-cut to the provider's window sums again from `usage_buckets` (a usage event no longer empties a
   window of ours that ran into the provider's; without the usage repository the counts are kept), and every account's
@@ -4213,3 +4213,36 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   HOME, else the data dir, else `/tmp/vibem-home`). The master container keeps Docker's default capabilities, so
   every setuid/setgid bit (su, passwd, ssh-keysign, …) is removed at build: a forged entry then gains nothing.
   nss_wrapper was not chosen: an LD_PRELOAD on the whole master process for one binary, and an extra package.
+- 2026-12-08 (task VM-1331): **release compose = an overlay with a pull-only run-image service.** The published
+  images run through `docker-compose.release.yml` on top of `docker-compose.yml` (`build: !reset null`, GHCR images of
+  `VIBEM_TAG`), not a second full compose file: every setting, profile and volume stays in one place and cannot drift
+  between the source and the release install (compose 2.24+ for `!reset`, already needed by the IT overrides).
+  `VIBEM_TAG` is required (`${VIBEM_TAG:?}`) so a release install is always pinned and the update check can compare
+  versions. The node never pulls a run image it lacks (only the master's from the platform registry, VM-298), so the
+  overlay adds a `run-image` service whose only job is that `up`/`pull` fetches the run image of the same tag; its
+  stopped container keeps the image referenced.
+- 2026-12-08 (task VM-1332): **one-line installer: compose files + .env in /opt/vibemachine, no generated secrets.**
+  `install.sh` installs the release compose (VM-1331) rather than a bundle: the same files the docs describe, managed
+  with plain `docker compose` in the install dir (`COMPOSE_FILE`/`COMPOSE_PROFILES`/`COMPOSE_PROJECT_NAME` in `.env`).
+  It writes no secrets: the master generates its vault key in its data volume on first start and the owner password
+  is set through the printed setup code, so nothing secret sits in `.env` (still 0600). `.env` is rewritten on every
+  run from the options and what is installed (re-run = repair/move to `--version`), keeping the user's lines below a
+  marker. Health is read from the image's HEALTHCHECK and setup state from `/api/v1/auth/me` inside the container, so
+  a firewalled port does not fail the install. Docker is never installed by the script (owner plan: print the
+  distro's line instead).
+- 2026-12-08 (task VM-1333): **nodes of a published master pull GHCR directly; the registry is the fallback; no forced
+  auto-update.** A master on `ghcr.io/vibemachine-hq/vibemachine:<tag>` gives nodes exactly that ref (one multi-arch
+  manifest, public): no per-arch builds into the platform registry, no credentials. Runs try the published run image
+  first and the platform registry second, so a node without internet still works when the registry has the image
+  (filled by `vibem node image build --run`). The node auto-update channel stays `off` by default (the owner decides
+  when nodes restart); instead a node behind the master's version shows the `behind_master` problem saying why it is
+  not updated and how (Update node, or the channel). "Published" is a registry-qualified image name; a master on a
+  local `vibemachine:<tag>` (source builds, the owner's own deploys) keeps the registry path unchanged.
+- **One configurable commit identity per project; owner-only; API merges stay the provider's** (owner request,
+  VM-1337, 2026-12-08): the three hard-coded identities (`VibeMachine agent`, `VibeMachine <vibemachine@localhost>`,
+  `VibeMachine import`) become `git.identity`, default the one most commits already carried (`VibeMachine agent
+  <agent@vibemachine.invalid>`). It is a strict owner key: an agent that could change it could make its own merges look
+  like someone else's. The node gets it as an optional run-start/merge field without a protocol bump (older nodes keep
+  the default, nothing breaks). Merges a git provider performs through its API keep the provider account as author:
+  those APIs either ignore an author or need extra per-provider calls, out of scope here. The optional
+  `mode_suffix` was left out.

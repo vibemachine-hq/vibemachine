@@ -44,13 +44,13 @@ a{color:var(--blue)}a:hover{color:var(--tx)}
       <nav style="flex: 0 0 130px; display: flex; flex-direction: column; gap: 1px" aria-label="Settings sections"><sc-for list="{{subs}}" as="s" hint-placeholder-count="14"><a class="{{s.cls}}" href="{{s.href}}">{{s.label}}</a></sc-for></nav>
       <div style="flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 12px; max-width: 860px">
         <p style="margin: 0; color: var(--tx2)">App previews of runs open at their own origin <span class="mono">&lt;run&gt;-&lt;port&gt;.&lt;suffix&gt;</span>, proxied through the master. The suffix must resolve to the master's address from your devices.</p>
-        <label class="opt"><input type="radio" name="dns" style="margin-top: 3px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px"><b style="font-weight: 600">Public wildcard IP DNS (default, zero setup)</b><span class="mono" style="color: var(--tx2)">713-8080.10-0-1-185.sslip.io</span><span style="color: var(--tx3); font-size: 12px">Works in LAN and VPN without any DNS change. nip.io as an alternative. Needs outbound DNS to the public resolver.</span></span><select class="in" style="width: 120px"><option>sslip.io</option><option>nip.io</option></select></label>
+        <label class="opt"><input type="radio" name="dns" style="margin-top: 3px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 4px"><b style="font-weight: 600">Public wildcard IP DNS (default, zero setup)</b><span class="mono" style="color: var(--tx2)">713-8080.192-0-2-10.sslip.io</span><span style="color: var(--tx3); font-size: 12px">Works in LAN and VPN without any DNS change. nip.io as an alternative. Needs outbound DNS to the public resolver.</span></span><select class="in" style="width: 120px"><option>sslip.io</option><option>nip.io</option></select></label>
         <label class="opt on"><input type="radio" name="dns" checked style="margin-top: 3px"><span style="flex-grow: 1; display: flex; flex-direction: column; gap: 6px"><b style="font-weight: 600">Own wildcard domain</b>
           <span style="display: flex; gap: 8px; align-items: center"><input class="in mono" value="preview.home.lan" aria-label="Wildcard domain suffix" style="max-width: 300px"><button class="btn btn-pri" type="button">Check DNS</button></span>
           <span class="mono" style="color: var(--tx2)">example: 713-8080.preview.home.lan</span></span></label>
         <section class="card" style="padding: 12px 14px; display: flex; flex-direction: column; gap: 4px">
           <div style="display: flex; align-items: center; gap: 8px"><span class="lbl" style="flex-grow: 1">Check result · preview.home.lan</span><span class="pill p-ac">partly working</span><span class="mono" style="color: var(--tx3)">14:52</span></div>
-          <div class="ck"><span style="color: var(--green)">✓</span><span style="flex-grow: 1">Master resolves <span class="mono">check-x7q.preview.home.lan</span> → 10.0.1.185</span><span class="mono" style="color: var(--tx3)">via 10.0.1.1</span></div>
+          <div class="ck"><span style="color: var(--green)">✓</span><span style="flex-grow: 1">Master resolves <span class="mono">check-x7q.preview.home.lan</span> → 192.0.2.10</span><span class="mono" style="color: var(--tx3)">via 192.0.2.1</span></div>
           <div class="ck"><span style="color: var(--green)">✓</span><span style="flex-grow: 1">Your browser reached the master through the wildcard name</span><span class="mono" style="color: var(--tx3)">LAN</span></div>
           <div class="ck"><span style="color: var(--red)">✕</span><span style="flex-grow: 1">From the VPN (10.8.0.0/24) the name does not resolve — the VPN uses another DNS server</span><a href="#vpn">fix</a></div>
           <div class="ck" style="border-bottom: 0"><span style="color: var(--tx3)">–</span><span style="flex-grow: 1; color: var(--tx3)">TLS: previews are plain HTTP until public HTTPS is set up (M9)</span></div>
@@ -59,7 +59,7 @@ a{color:var(--blue)}a:hover{color:var(--tx)}
           <span class="lbl">How to add a wildcard record</span>
           <div style="display: flex; flex-wrap: wrap; gap: 6px"><a class="btn" href="#">Router / dnsmasq</a><a class="btn" href="#">Pi-hole</a><a class="btn" href="#">AdGuard Home</a><a class="btn" href="#">Umbrel</a><a class="btn" id="vpn" href="#">WireGuard VPN DNS</a></div>
           <div class="mono" style="background: #0B0D10; color: #D7DBE0; border: 1px solid #2A303A; border-radius: 6px; padding: 8px 10px; white-space: pre"><span style="color: #8B94A1"># dnsmasq (e.g. /etc/dnsmasq.d/vibem.conf)</span>
-address=/preview.home.lan/10.0.1.185</div>
+address=/preview.home.lan/192.0.2.10</div>
           <a href="#">Full step-by-step guide in the docs →</a>
         </section>
       </div>

@@ -52,6 +52,15 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `vibem-test-vibemachine:<run id>` instead of the node's shared `vibemachine:dev`; give that tag to the ITs
   (`VIBEM_IT_CLUSTER_IMAGE`, `VIBEM_IT_BACKUP_IMAGE`, `VIBEM_IT_PROXY_IMAGE`, `VIBEM_IT_BUNDLE_IMAGE`,
   `native-bundle.sh --image`).
+- Release compose (task VM-1331): `scripts/release-compose-it.sh` starts `docker-compose.yml` +
+  `docker-compose.release.yml` as `vibem-test-release[-<run>]` (no socket, master role) from the GHCR images of
+  `v<package version>` (`VIBEM_IT_RELEASE_TAG`) or, before they are published, a local master image
+  (`VIBEM_IT_RELEASE_IMAGE`, tagged as a fake registry) and a stand-in run image (`VIBEM_IT_RELEASE_RUN_IMAGE`); checks
+  no build, a healthy master on the release image and the release run image pulled. Runs inside runs too.
+- Installer (task VM-1332): `scripts/install-it.sh` runs `./install.sh` against this tree's compose files (file://)
+  as `vibem-test-install[-<run>]` in a temp dir: the error checks, install (URL + setup code), re-run, owner setup,
+  `--uninstall` (data kept), `--purge`, `--from-source --no-start`, a `--role node` install that joins it (VM-1333); `VIBEM_IT_INSTALL_IMAGE` / `_RUN_IMAGE` as in
+  `release-compose-it.sh` until the GHCR images exist. Runs inside runs too (~2 min).
 - Git proxy load (task VM-857): `node scripts/git-proxy-load.mjs [--clones 1,4,8] [--limits 0,4] [--json f]` (after
   `pnpm typecheck` or a build: it imports `packages/master/dist`) clones this repo N times in parallel through the
   proxy and prints the proxy's RSS/CPU, the upstream's and the durations.
@@ -211,8 +220,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
    an entry to `docs/DECISIONS.md`. Owner decisions in `DECISIONS.md` are not reversed.
 9. Everything in English: docs, code comments, agent prompts and the UI (English-only, no locales).
 10. **Public tree.** This repo is published. No personal names or emails (the only contact is
-    `vibemachinehq@gmail.com`), no real LAN addresses or host names (use `gitea.example.com`, `10.0.1.x`,
-    `192.0.2.x`), no installation-specific deploy scripts — those belong in a private companion repo. The gate's
+    `vibemachinehq@gmail.com`), no real LAN addresses or host names (use `gitea.example.com`; `192.0.2.x` in
+    docs, examples and UI text, `10.0.1.x` only where a test needs a private address), no installation-specific deploy scripts — those belong in a private companion repo. The gate's
     public-tree check (`scripts/public-tree-check.mjs`) fails on known private values.
 11. No long-lived processes via nohup; a dev instance you leave running must be a compose project `vibem-dev`
     with a memory limit.

@@ -349,7 +349,8 @@ describe('MergeService node-side merges of generic remotes (task 333)', () => {
       remote: 'https://github.com/o/gen.git',
       credential: 'GH',
     });
-    const calls: { run: string; repo: string; head: string; base: string; deleteHead?: boolean }[] = [];
+    const calls: { run: string; repo: string; head: string; base: string; deleteHead?: boolean; identity?: unknown }[] =
+      [];
     let outcome: MergeBranchResult = { status: 'merged', sha: 'm1' };
     const withNode = new MergeService({
       repos: mdb.repos,
@@ -357,6 +358,8 @@ describe('MergeService node-side merges of generic remotes (task 333)', () => {
       tasks: new TaskService({ db: mdb, events }),
       prompts,
       events,
+      // The project's commit identity (VM-1337) goes with every merge.
+      identity: (id) => ({ name: `Bot of ${id === projectId ? 'p' : id}`, email: 'bot@shop.example' }),
       nodeMerge: (run: Run, repo: Repo, input) => {
         calls.push({ run: run.id, repo: repo.name, ...input });
         return Promise.resolve(outcome);
@@ -370,6 +373,7 @@ describe('MergeService node-side merges of generic remotes (task 333)', () => {
     ]);
     // The provider never sees the generic repo; the node gets it with the run branch.
     expect(git.merges.map((m) => m.repo)).toEqual(['p-workspace']);
+    expect(git.merges[0]!.identity).toEqual({ name: 'Bot of p', email: 'bot@shop.example' });
     expect(calls).toEqual([
       {
         run: run.id,
@@ -378,6 +382,7 @@ describe('MergeService node-side merges of generic remotes (task 333)', () => {
         base: gen.merge_to,
         title: expect.any(String),
         deleteHead: true,
+        identity: { name: 'Bot of p', email: 'bot@shop.example' },
       },
     ]);
 

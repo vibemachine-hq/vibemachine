@@ -18,7 +18,16 @@
  * `run.monitor {request_id, run_id}` (task 183) answered by `command.result` with a `RunMonitorSnapshot`.
  */
 import { z } from 'zod';
-import { LINE_CONTROL_CHARS, PROVIDERS, RUN_MODES, TEXT_LIMITS, Timestamp, Ulid } from './common.js';
+import {
+  GIT_IDENTITY_EMAIL,
+  GIT_IDENTITY_NAME,
+  LINE_CONTROL_CHARS,
+  PROVIDERS,
+  RUN_MODES,
+  TEXT_LIMITS,
+  Timestamp,
+  Ulid,
+} from './common.js';
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
@@ -1111,6 +1120,13 @@ export type NodeBrowserListMessage = z.infer<typeof NodeBrowserListMessage>;
 // ── Runs (protocol 7, task 268) ───────────────────────────────────────────────
 
 /** A repo of the run's workspace as the node clones it (no credentials: those come with the session secrets). */
+/** Author and committer of commits a node makes (task VM-1337), checked like config `git.identity`. */
+export const NodeGitIdentity = z.object({
+  name: z.string().min(1).max(100).regex(GIT_IDENTITY_NAME),
+  email: z.string().max(254).regex(GIT_IDENTITY_EMAIL),
+});
+export type NodeGitIdentity = z.infer<typeof NodeGitIdentity>;
+
 export const RunStartRepo = z.object({
   name: z.string().min(1).max(200),
   role: z.enum(['workspace', 'code', 'reference']),
@@ -1329,6 +1345,12 @@ export const NodeRunStartMessage = z.object({
      * repo, inside the run's container (`git add -A`, other repos excluded). Older nodes ignore it.
      */
     autocommit: z.boolean().optional(),
+    /**
+     * Author and committer of the session's commits and its autocommit (task VM-1337, the project's `git.identity`).
+     * Older masters send none and older nodes ignore it: the node's default `VibeMachine agent
+     * <agent@vibemachine.invalid>`.
+     */
+    git_identity: NodeGitIdentity.optional(),
     /**
      * Attachments of the message that starts or resumes the session (protocol 22, task 537): saved into the workspace
      * at their `path` before the CLI starts; images also go to the CLI as image input. Older nodes ignore them (the
@@ -1701,6 +1723,8 @@ export const NodeGitMergeMessage = z.object({
   title: z.string().max(500),
   delete_head: z.boolean(),
   credentials: z.object({ username: z.string().max(255), password: z.string().max(65536) }).nullable(),
+  /** Author and committer of the merge commit (task VM-1337); older nodes ignore it and use their default. */
+  git_identity: NodeGitIdentity.optional(),
   // No `ssh` any more (task VM-963): SSH remotes merge on the master, the deploy key never reaches a node. An older
   // master's `ssh` field is stripped by the schema.
 });

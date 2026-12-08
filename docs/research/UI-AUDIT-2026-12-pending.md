@@ -152,7 +152,7 @@ Acceptance: e2e at 390 asserts every mode column header is within the viewport o
 
 ## D2 — Automations execution log: failure reason truncated with no tooltip · bug P3 · M5 · ui,automations
 
-Screen: `/projects/shop/automations`, 1280 and 390. "health check http://10.0.1.140:8080/healthz answe…" hides the essential "answered 502"; other truncated spans on the page carry a `title`, this one does not (pages/automations/AutomationsPanel.tsx:302).
+Screen: `/projects/shop/automations`, 1280 and 390. "health check http://192.0.2.10:8080/healthz answe…" hides the essential "answered 502"; other truncated spans on the page carry a `title`, this one does not (pages/automations/AutomationsPanel.tsx:302).
 Expected: full reason reachable (title + wrap on phones / expandable row).
 Acceptance: e2e checks the reason is fully visible or in a title at 1280 and 390.
 

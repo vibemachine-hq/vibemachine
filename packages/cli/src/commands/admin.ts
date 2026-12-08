@@ -582,6 +582,7 @@ export const adminCommands: Command[] = [
               token: token.token,
               base: token.branch,
               branch: token.push_branch,
+              ...(token.identity ? { identity: token.identity } : {}),
             },
             `Import ${basename(folder)} (${plan.included.length} files)`,
           );

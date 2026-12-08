@@ -112,6 +112,34 @@ one project.
   containers can reach (the in-process node's own URL is loopback inside the master container); `VIBEM_RUN_IMAGE`
   picks the run image. A deploy script sets all of it (`scripts/lib/compose-host.sh`: node data dir e.g.
   `~/.local/share/vibemachine/node` of the host user) and hands the data volume to that user; `scripts/compose-smoke.sh` proves a mock run end to end.
+- **Release compose (task VM-1331):** `docker-compose.release.yml` is an overlay on `docker-compose.yml` that runs the
+  published images without a build: `-f docker-compose.yml -f docker-compose.release.yml` (or `COMPOSE_FILE` in `.env`)
+  with `VIBEM_TAG` (required: `vX.Y.Z`, `latest`, `main`, `sha-<short>`) and `VIBEM_REGISTRY` (default
+  `ghcr.io/vibemachine-hq`). It resets `build` of the master and node services, sets `VIBEM_IMAGE` and
+  `VIBEM_RUN_IMAGE` (default `<registry>/vibemachine-run:<tag>`) and adds a one-shot `run-image` service (profiles
+  master and node) that pulls the run image and exits, because the node starts run containers from local images only.
+  Compose project `vibem`. Building from source stays the base file with `--build`. `scripts/release-compose-it.sh`
+  checks it (no build section, `up --no-build`, `/version` image, the master's `VIBEM_RUN_IMAGE`, the run image pulled).
+- **One-line installer (task VM-1332):** `install.sh` at the repo root, run as `curl -fsSL
+  https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh` (POSIX sh, shellcheck clean): checks
+  Linux, amd64/arm64, Docker 23+ and Compose 2.24+ (missing: prints how to install, never installs), the port, ≥ 5 GB
+  free; writes the release's two compose files (from its tag; `--version`, default the latest GitHub release) and a
+  `.env` (0600: `COMPOSE_PROJECT_NAME=vibem`, `COMPOSE_FILE`, `COMPOSE_PROFILES=master`, uid/gid, docker gid, node data
+  dir `<dir>/node`, `VIBEM_PUBLIC_HOSTS`/`VIBEM_RUN_MASTER_URL` from the LAN address, `VIBEM_INSTALL_METHOD`
+  (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
+  user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
+  the image health check and prints the URL and the setup code (or that setup was done). The master receives
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `--no-start`, `--uninstall [--purge]`. `scripts/install-it.sh` checks it in a throwaway project.
+- **Nodes on published images (task VM-1333):** a master that runs a published image (`publishedImage`: a
+  registry-qualified ref such as `ghcr.io/vibemachine-hq/vibemachine:<tag>`) reports its tag as `release_tag` with a
+  new join token; the Add node dialog, `vibem node token create` and the owner's inbox item then give the one line
+  `install.sh --role node --version <tag> --master <url> --token <t> [--ca-sha256 <fp>]`, which installs the node from
+  the same published images. A node update (manual or auto-update) of such a master hands the node the master's own
+  image and published run image (multi-arch, anonymous pull, no registry lookup or build); auto-update targets it at
+  once. Runs pull a published master run image from where it is published first; the platform registry is the
+  fallback for nodes that cannot reach it. A node on another version than the master's that auto-update does not
+  move has the problem `behind_master` (why, and how to update). A master built from source keeps the registry path.
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,
@@ -5059,6 +5087,17 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   path-checked (their blobs are size- and gitleaks-checked).
 - **Settings → Git**: list of providers/credentials (builtin, generic remotes, Gitea, …), capability badges per provider,
   "test connection", deploy-key display/copy, known_hosts fingerprints.
+- **Commit identity** (task VM-1337, owner request 2026-12-08): config `git.identity.name`/`.email` (default
+  `VibeMachine agent <agent@vibemachine.invalid>`, a project layer overrides it; owner-only like the other strict keys,
+  so no agent rewrites the author of platform merges) is author and committer of everything VibeMachine commits for a
+  project: the session git config's `[user]` and the workshop/WIP auto-commits (run start `git_identity`, written by
+  the node; older nodes ignore it and keep the default), platform merge commits (built-in provider, SSH merges on the
+  master, node-side merges via `git.merge`'s `git_identity`), config sync, memory export, workspace seeding and folder
+  import (the push token carries the project's `identity`). Provider API merges (Gitea, GitHub, …) stay the provider
+  account's. The name may not contain control characters, quotes, backslashes or `< >`; the e-mail must be
+  `local@dotted.domain`. Read at dispatch and per merge, so a change applies from the next run or merge; running
+  sessions keep theirs. The run's system log records `commits as <name> <email>`. UI: the `git.*` rows on
+  Integrations › Git (global) and Project › Settings › Git (the project's value with its source).
 
 #### 17.33.1 Dependency vulnerability scan (task VM-1134)
 `security.vuln_scan` (global/project, owner-only like every `security.*` key): `off` (default), `weekly` or `daily`.

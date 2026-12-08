@@ -67,3 +67,4 @@ export {
   attachmentMimeOf,
 } from './schemas/attachment-limits.js';
 export * from './schemas/follow-up-when.js';
+export { INSTALL_SCRIPT_URL, nodeInstallCommand } from './format/node-install.js';

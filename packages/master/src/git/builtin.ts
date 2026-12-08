@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   GitProviderError,
+  gitIdentityEnv,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -46,12 +47,6 @@ import {
 export const BUILTIN_OWNER = 'vibemachine';
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
-const IDENTITY = {
-  GIT_AUTHOR_NAME: 'VibeMachine',
-  GIT_AUTHOR_EMAIL: 'vibemachine@localhost',
-  GIT_COMMITTER_NAME: 'VibeMachine',
-  GIT_COMMITTER_EMAIL: 'vibemachine@localhost',
-};
 
 /** The pre-receive hook of every built-in repo (protected branches, see the module comment). */
 export const PRE_RECEIVE_HOOK = `#!/bin/sh
@@ -231,8 +226,7 @@ export class BuiltinGitProvider implements GitProvider {
       const index = join(this.opts.root, `index-${process.pid}-${randomBytes(4).toString('hex')}`);
       const env = {
         GIT_INDEX_FILE: index,
-        ...IDENTITY,
-        ...(input.author ? { GIT_AUTHOR_NAME: input.author.name, GIT_AUTHOR_EMAIL: input.author.email } : {}),
+        ...gitIdentityEnv(input.author),
       };
       try {
         const parent = (
@@ -401,7 +395,9 @@ export class BuiltinGitProvider implements GitProvider {
           return { status: 'conflict', files };
         }
         sha = (
-          await git(['-C', dir, 'commit-tree', tree, '-p', base, '-p', head, '-m', input.title], { env: IDENTITY })
+          await git(['-C', dir, 'commit-tree', tree, '-p', base, '-p', head, '-m', input.title], {
+            env: gitIdentityEnv(input.identity),
+          })
         ).trim();
         status = 'merged';
       }

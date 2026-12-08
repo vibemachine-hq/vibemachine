@@ -1,5 +1,19 @@
 # Contributing to VibeMachine
 
+## Issues and pull requests
+- **Bugs and feature requests**: open an issue on GitHub with the bug or feature template. Search first, include the
+  version and install method, and redact tokens, private addresses and host names from logs.
+- **Security vulnerabilities**: never in a public issue. Email **vibemachinehq@gmail.com**, see
+  [`docs/SECURITY.md`](docs/SECURITY.md#reporting-a-vulnerability).
+- **Pull requests**: small and focused, one topic each, against `main`. Discuss larger changes in an issue first.
+  Write conventional commit messages (`fix(master): …`, `feat(web): …`), add tests next to the code, update
+  `docs/SPEC.md` / `docs/API.md` when behaviour changes (with an entry in `docs/DECISIONS.md`), and keep
+  `scripts/gate.sh` green (CI runs it on every pull request). The pull request template lists the checks.
+- **Public tree**: this repo is public. Examples and tests use placeholders: `example.com` / `gitea.example.com`
+  names, `192.0.2.x` addresses in docs, `10.0.1.x` where a test needs a private address. No personal names, e-mails
+  or real host names.
+- Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Licence rules
 - VibeMachine is MIT-licensed (`LICENSE`, © VibeMachine contributors); contributions are accepted under the same
   licence. **All dependencies must be permissive** (MIT / Apache-2.0 / BSD / ISC / 0BSD). The gate runs

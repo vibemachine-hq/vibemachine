@@ -3,10 +3,17 @@
  * (`maintenance.auto_update`): `off`; `latest` = the master's own build (version + commit); `stable` = the same, but
  * only when that build is a tagged release (`v<version>`, `build-info.json` `release`). A target exists once a node
  * image of that build for the node's arch was pushed to the registry by a node image build job (VM-277; the job
- * result records the commit). Pure: the caller passes the master's build, the node's hello and the jobs. Applying an
+ * result records the commit), or at once when the master runs a published release image (VM-1333). Pure: the caller passes the master's build, the node's hello and the jobs. Applying an
  * update is part B (VM-439) and the trigger part C (VM-440).
  */
-import { nodeSetting, type Job, type Node, type NodeAutoUpdate, type NodeImageBuildResult } from '@vibem/shared';
+import {
+  nodeSetting,
+  publishedImage,
+  type Job,
+  type Node,
+  type NodeAutoUpdate,
+  type NodeImageBuildResult,
+} from '@vibem/shared';
 import { normalArch } from './node-image.js';
 import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 
@@ -15,6 +22,8 @@ export interface MasterBuild {
   commit: string | null;
   dirty: boolean | null;
   release?: boolean | null;
+  /** The image the master runs (`VIBEM_IMAGE`); a published one (VM-1333) is every node's target as it is. */
+  image?: string | null;
 }
 
 const short = (commit: string) => commit.slice(0, 8);
@@ -63,7 +72,8 @@ export function autoUpdateState({ node, live, master, jobs }: AutoUpdateInput): 
     return none(`no stable release yet: the master's build ${short(master.commit)} is not tagged v${master.version}`);
   }
   const arch = normalArch(node.arch);
-  const image = nodeImageOfBuild(jobs, arch, master.commit);
+  // A published master image (VM-1333) is multi-arch and public: no node image build needed.
+  const image = publishedImage(master.image)?.ref ?? nodeImageOfBuild(jobs, arch, master.commit);
   if (!image) {
     return none(
       `no node image of the master's build ${short(master.commit)} for ${arch} in the registry yet ` +

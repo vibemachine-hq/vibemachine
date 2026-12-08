@@ -86,6 +86,29 @@ describe('NodeAutoUpdater (VM-440)', () => {
     });
   });
 
+  it('a master on a published image: the node pulls it anonymously, even over plain ws:// (VM-1333)', async () => {
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0';
+    secure = false;
+    const published = new NodeAutoUpdater({
+      repos: mdb.repos,
+      nodes: {
+        liveBuild: (id) => live.get(id) ?? null,
+        connected: (id) => live.has(id),
+        channelSecure: () => secure,
+        selfUpdate: (nodeId, input) => {
+          calls.push({ nodeId, input: input as unknown as Record<string, unknown> });
+          return answer() as never;
+        },
+      },
+      build: () => ({ version: '0.4.0', commit: C_NEW, dirty: false, release: true, image: ghcr }),
+      pull: () => ({ registry: 'reg.example', username: 'pull', password: 'pw' }),
+      now: () => now,
+    });
+    const n = node('pi', { 'maintenance.auto_update': 'stable' });
+    await published.tick(TZ);
+    expect(calls).toEqual([{ nodeId: n.id, input: { image: ghcr, registry: null, username: null, password: null } }]);
+  });
+
   it('leaves alone: channel off, up to date, busy, outside its window, not ready, not connected', async () => {
     const off = node('off', {});
     const done = node('done');

@@ -121,7 +121,12 @@ export interface PushTarget {
   base: string;
   /** Where to push. */
   branch: string;
+  /** Author and committer (VM-1337: the project's `git.identity` from the push token); default {@link IMPORT_DEFAULT_IDENTITY}. */
+  identity?: { name: string; email: string };
 }
+
+/** `git.identity`'s default, for a master that sends no identity with the push token (VM-1337). */
+export const IMPORT_DEFAULT_IDENTITY = { name: 'VibeMachine agent', email: 'agent@vibemachine.invalid' } as const;
 
 /**
  * Commits the planned files on top of the remote's `base` (its seeded files stay unless the folder replaces them) and
@@ -129,14 +134,16 @@ export interface PushTarget {
  */
 export async function commitAndPush(plan: ImportPlan, target: PushTarget, message: string): Promise<string> {
   const auth = Buffer.from(`${target.username}:${target.token}`).toString('base64');
+  const who = target.identity ?? IMPORT_DEFAULT_IDENTITY;
   const env = {
     GIT_CONFIG_COUNT: '1',
     GIT_CONFIG_KEY_0: 'http.extraHeader',
     GIT_CONFIG_VALUE_0: `Authorization: Basic ${auth}`,
-    GIT_AUTHOR_NAME: 'VibeMachine import',
-    GIT_AUTHOR_EMAIL: 'import@vibemachine.local',
-    GIT_COMMITTER_NAME: 'VibeMachine import',
-    GIT_COMMITTER_EMAIL: 'import@vibemachine.local',
+    // The project's commit identity from the push token (VM-1337); an older master sends none.
+    GIT_AUTHOR_NAME: who.name,
+    GIT_AUTHOR_EMAIL: who.email,
+    GIT_COMMITTER_NAME: who.name,
+    GIT_COMMITTER_EMAIL: who.email,
   };
   const base = ['--git-dir', plan.gitDir, '--work-tree', plan.source];
   const g = (args: string[], input?: string) =>
