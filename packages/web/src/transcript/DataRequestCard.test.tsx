@@ -4,7 +4,17 @@ import { renderToString } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { ChatRequestCard } from './ChatRequestCard.js';
-import { dataKey, formatValue, linePath, seriesColor, sortRows, xPositions, yRange } from './DataRequestCard.js';
+import {
+  axisLabels,
+  dataKey,
+  formatValue,
+  linePath,
+  seriesColor,
+  sortRows,
+  timeLabel,
+  xPositions,
+  yRange,
+} from './DataRequestCard.js';
 
 const req = (over: Partial<ChatRequest>): ChatRequest => ({
   id: '01M96Z0000000000000000000A',
@@ -133,5 +143,47 @@ describe('tables and charts in chats (VM-1003)', () => {
     expect(linePath([1, null, 2, 3], [0, 0.25, 0.5, 1], (v) => 10 - v)).toBe('M-1.5 9 L1.5 9 M300 8 L600 7');
     expect(seriesColor(usage.columns[1], 0)).not.toBe('var(--blue)');
     expect(seriesColor(usage.columns[2], 1)).toBe('var(--teal)');
+  });
+});
+
+describe('chat widgets round 3 (VM-1261)', () => {
+  it('text cells keep at least 12ch and break only long words; numbers stay on one line', () => {
+    const html = render(req({}));
+    expect(html).toMatch(/<td class="px-2 py-1 align-top max-w-\[40ch\] min-w-\[12ch\] break-words">dev<\/td>/);
+    expect(html).not.toContain('overflow-wrap:anywhere]">dev');
+    expect(html).toMatch(/<td class="[^"]*text-right font-mono whitespace-nowrap[^"]*">\$1.50<\/td>/);
+  });
+
+  it('an axis of times that is not all today carries the date on every label', () => {
+    const now = Date.parse('2026-12-08T12:00:00');
+    const at = (s: string) => new Date(s).toISOString();
+    expect(axisLabels([at('2026-12-07T02:03'), at('2026-12-07T13:45'), at('2026-12-08T01:47')], 'time', now)).toEqual([
+      '7 Dec 02:03',
+      '7 Dec 13:45',
+      '8 Dec 01:47',
+    ]);
+    // All today: clock times only.
+    expect(axisLabels([at('2026-12-08T01:00'), at('2026-12-08T09:30')], 'time', now)).toEqual(['01:00', '09:30']);
+    expect(axisLabels([1, 2], 'number', now)).toEqual(['1', '2']);
+  });
+
+  it('a date-only text value reads as a day, like every other date', () => {
+    expect(formatValue('2026-12-01', 'text')).toBe('1 Dec');
+    expect(timeLabel('2026-12-07')).toBe('7 Dec');
+    expect(formatValue('dev', 'text')).toBe('dev');
+    expect(formatValue('2026-12-01 note', 'text')).toBe('2026-12-01 note');
+  });
+
+  it('the Chart/Table toggle sits at the right, with or without a note', () => {
+    const r = req({
+      kind: 'chart',
+      spec: { title: 'Usage', dataset: { name: 'account_usage', range: '7d', metric: 'cost' } },
+    });
+    for (const note of ['Cost per day, last 7d', undefined]) {
+      const html = render(r, { ...usage, ...(note ? { note } : { note: undefined }) } as ChatData);
+      expect(html).toMatch(
+        /data-testid="data-note">[^<]*<\/p><div class="ml-auto shrink-0" data-testid="data-view-toggle">/,
+      );
+    }
   });
 });

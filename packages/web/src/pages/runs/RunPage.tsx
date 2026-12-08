@@ -349,6 +349,8 @@ function SteerBox({ run, down }: { run: Run; down: Node | null }) {
           ? `Node ${down.name} is offline: write the note now, Send works once the node reports again`
           : "Delivered at the agent's next turn as an owner note — no takeover"
       }
+      // The run page fits 1280×800 (VM-1235): the hint keeps one line beside the side column.
+      oneLineHint
       error={steer.error ? errorMessage(steer.error) : null}
     />
   );
@@ -365,7 +367,11 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
   ];
   if (image || run.image_digest) {
     const digest = run.image_digest ? `@${run.image_digest.slice(0, 19)}…` : '';
-    items.push({ k: 'image', v: `${image ?? ''}${digest}`, title: run.image_digest ?? undefined });
+    items.push({
+      k: 'image',
+      v: `${image ?? ''}${digest}`,
+      title: [image, run.image_digest].filter(Boolean).join('\n') || undefined,
+    });
   }
   const gpus = runGpusText(run);
   if (gpus) items.push({ k: 'gpu', v: gpus, title: (run.stamps?.gpus ?? []).map((g) => g.path).join(', ') });
@@ -394,7 +400,9 @@ function RunMeta({ run, names }: { run: Run; names: ReturnType<typeof useRunName
   return (
     <dl className="flex flex-wrap gap-x-5 gap-y-1 pl-10 text-[12px] max-md:gap-x-4 max-md:pl-0" aria-label="Run facts">
       {items.map(({ k, v, title }) => (
-        <div key={k} className="flex min-w-0 items-baseline gap-1.5">
+        // The image reference fills the rest of the first row from lg and is cut there (the full one in its title):
+        // its own row cost the transcript its room at 1280×800 (VM-1235).
+        <div key={k} className={`flex min-w-0 items-baseline gap-1.5 ${k === 'image' ? 'lg:flex-[1_1_12rem]' : ''}`}>
           <dt className="text-tx3">{k}</dt>
           <dd className="min-w-0 truncate font-mono text-tx2" title={title}>
             {v}
@@ -763,6 +771,7 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   const branches = Object.entries(run.branches ?? {});
   const s = run.stamps;
+  const none = noUsage(run);
   return (
     <div className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
       <Card>
@@ -812,14 +821,17 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
         <CardHeader title="Usage" />
         <dl className="py-2">
           {/* Token counts and cost in mono, like the run meta (DESIGN §6, VM-393). */}
+          {/* A run that ended before it started used nothing: "–" as in the runs list, not 0 / 0 (VM-393, VM-1238). */}
           <Row label="Input">
-            <span className={mono}>{tokens(run.usage.input)}</span>
+            <span className={mono}>{none ? '–' : tokens(run.usage.input)}</span>
           </Row>
           <Row label="Output">
-            <span className={mono}>{tokens(run.usage.output)}</span>
+            <span className={mono}>{none ? '–' : tokens(run.usage.output)}</span>
           </Row>
           <Row label="Cache read / write">
-            <span className={mono}>{`${tokens(run.usage.cache_read)} / ${tokens(run.usage.cache_write)}`}</span>
+            <span className={mono}>
+              {none ? '–' : `${tokens(run.usage.cache_read)} / ${tokens(run.usage.cache_write)}`}
+            </span>
           </Row>
           {run.usage.reasoning ? (
             <Row label="Reasoning">

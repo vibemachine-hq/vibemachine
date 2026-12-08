@@ -47,6 +47,11 @@ export interface ComposerProps {
   right?: ReactNode;
   /** A line about what the message does, shown before the key hint. */
   note?: ReactNode;
+  /**
+   * From `lg` the hint line stays on one line (VM-1235): the key hint is cut (the full text in its title), the note
+   * keeps its words. A full-height tool (the run page) gives that row to its transcript.
+   */
+  oneLineHint?: boolean;
   /** A failed send, in red under the box. */
   error?: ReactNode;
   className?: string;
@@ -132,6 +137,7 @@ export function Composer({
   left,
   right,
   note,
+  oneLineHint = false,
   error,
   className = '',
   commands,
@@ -247,7 +253,22 @@ export function Composer({
         </div>
       </div>
       {error ? <p className="px-1 text-[12px] text-red">{error}</p> : null}
-      {closed ? null : (
+      {closed ? null : oneLineHint ? (
+        <p
+          data-testid="composer-hint"
+          title={`${typeof note === 'string' ? `${note} · ` : ''}${composerHint(keys.hint, Boolean(pickers))}`}
+          className="px-1 text-center text-[11px] text-tx3 lg:flex lg:min-w-0 lg:justify-center lg:whitespace-nowrap"
+        >
+          {note ? (
+            <span className="lg:max-w-full lg:shrink-0 lg:whitespace-normal">
+              {note}
+              {/* No-break spaces: a flex item drops its trailing space. */}
+              {'\u00a0·\u00a0'}
+            </span>
+          ) : null}
+          <span className="lg:min-w-0 lg:truncate">{composerHint(keys.hint, Boolean(pickers))}</span>
+        </p>
+      ) : (
         <p className="px-1 text-center text-[11px] text-tx3">
           {note ? (
             <>

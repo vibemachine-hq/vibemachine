@@ -184,9 +184,10 @@ export class PushService {
 
   /** The VAPID keys: from the vault, else generated and stored there once. */
   vapid(): VapidKeys {
-    if (this.keys) return this.keys;
     const vault = this.deps.vault;
     if (!vault) throw new HttpError(503, 'unavailable', 'web push needs the secrets vault (master key)');
+    // Deleting the secret rotates the keys (Settings › Secrets › Rotate, VM-1248): the cache holds only while it exists.
+    if (this.keys && vault.get(VAPID_SECRET)) return this.keys;
     if (vault.get(VAPID_SECRET)) {
       try {
         const parsed = JSON.parse(vault.reveal(VAPID_SECRET)) as VapidKeys;

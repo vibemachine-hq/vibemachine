@@ -191,3 +191,22 @@ describe('Composer marks a pending edit (VM-343)', () => {
     );
   });
 });
+
+describe('one-line hint (VM-1235)', () => {
+  const props = { value: '', onChange: () => {}, onSend: () => {}, note: 'Delivered at the next turn' };
+
+  it('from lg the key hint is cut on one line, the note keeps its words, the title has the full line', () => {
+    const out = html(<Composer {...props} oneLineHint />);
+    const hint = out.slice(out.indexOf('data-testid="composer-hint"'));
+    expect(hint).toMatch(/^data-testid="composer-hint" title="Delivered at the next turn · Enter sends · Shift\+Enter/);
+    expect(hint).toMatch(/<span class="lg:max-w-full lg:shrink-0 lg:whitespace-normal">Delivered at the next turn/);
+    expect(hint).toMatch(/<span class="lg:min-w-0 lg:truncate">/);
+  });
+
+  it('without it the hint wraps as before', () => {
+    const out = html(<Composer {...props} />);
+    expect(out).not.toContain('composer-hint');
+    expect(out).not.toContain('lg:truncate');
+    expect(out).toContain('Delivered at the next turn<!-- --> · <!-- -->Enter sends');
+  });
+});
