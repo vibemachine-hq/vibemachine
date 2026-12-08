@@ -483,7 +483,7 @@ const PUBLIC = 'public';
  * document and the typed client are derived from it. Not yet listed (added with their tasks): chats/controllers, run takeover/input, node admin, devices,
  * global config, MCP writes/check, schedules, import, push.
  */
-export const routes = defineRoutes({
+const coreRoutes = defineRoutes({
   // ── System ────────────────────────────────────────────────────────────────
   getHealth: {
     method: 'GET',
@@ -3944,7 +3944,11 @@ export const routes = defineRoutes({
       return b?.read_only === false && b.dry_run !== true;
     },
   },
+});
 
+// The registry is split in two `defineRoutes` calls: as one object literal its inferred type grew past what the
+// compiler serializes into declarations (TS7056). Keep new sections in either half.
+const nodeRoutes = defineRoutes({
   // ── Nodes and accounts (read) ─────────────────────────────────────────────
   listNodes: {
     method: 'GET',
@@ -5262,6 +5266,12 @@ export const routes = defineRoutes({
     response: AnswerByLinkResult,
   },
 });
+
+for (const id of Object.keys(nodeRoutes)) {
+  if (Object.hasOwn(coreRoutes, id)) throw new Error(`duplicate route operation id: ${id}`);
+}
+
+export const routes: typeof coreRoutes & typeof nodeRoutes = { ...coreRoutes, ...nodeRoutes };
 
 export type Routes = typeof routes;
 export type OperationId = keyof Routes;
