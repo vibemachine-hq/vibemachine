@@ -6039,7 +6039,8 @@ test('settings about: database size, WAL, latency charts, tables, unbounded tabl
     path: join(SHOTS, info.project.name, 'db-write-p95.png'),
   });
   // Tables, the unbounded ones with their setting link, and the slow statements of this master.
-  await expect(card.getByRole('cell', { name: 'events', exact: true })).toBeVisible();
+  // On phones the name cell also carries 'growth …' under the name (VM-1254).
+  await expect(card.getByRole('cell', { name: /^events( growth\b.*)?$/ })).toBeVisible();
   const unbounded = card.getByTestId('db-unbounded');
   await expect(unbounded).toContainText('activity log');
   await expect(unbounded.getByRole('link', { name: 'history.retention_days' })).toHaveAttribute(
