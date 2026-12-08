@@ -714,7 +714,10 @@ export class RunExecutor {
     };
     const runtime = this.opts.runtime as Reaping;
     const host = this.opts.hostRuntime as Reaping | undefined;
-    const active = new Set([...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
+    // Live, not a snapshot (VM-1299): the reaping takes a while (containers removed one by one, states read) and the
+    // node is already connected, so a run the master dispatches meanwhile is active — still cloning, no container yet
+    // — and its session dir must stay.
+    const active = new LiveIds(() => [...this.active.keys(), ...this.scripts, ...this.sharedScripts.keys()]);
     // Workspace terminals the previous node process left open (task 498): their checkouts stay until their work is
     // committed and pushed; their old containers go with the other orphans.
     const leftovers = (await this.loadTerminalStates()).filter(
@@ -752,7 +755,7 @@ export class RunExecutor {
     const sessions = running
       ? await this.opts.workspace
           .reapSessions?.(
-            new Set([
+            new LiveIds(() => [
               ...active,
               ...running,
               ...leftovers.map((t) => t.spec.id),
@@ -4707,4 +4710,36 @@ export async function resolveRunImage(input: {
       `this node has no ${master} (the master's run image) and ${reason}; running this node's ${own} instead — ` +
       'push the run image for this architecture to the registry or build it on this node',
   };
+}
+
+/**
+ * A set of ids read fresh on every lookup (VM-1299): what a long reaping pass keeps must include what became active
+ * after it began. Iteration and `size` read the ids at that moment too.
+ */
+class LiveIds implements ReadonlySet<string> {
+  constructor(private readonly ids: () => Iterable<string>) {}
+  private now(): Set<string> {
+    return new Set(this.ids());
+  }
+  has(id: string): boolean {
+    return this.now().has(id);
+  }
+  get size(): number {
+    return this.now().size;
+  }
+  forEach(fn: (value: string, key: string, set: ReadonlySet<string>) => void, thisArg?: unknown): void {
+    for (const id of this.now()) fn.call(thisArg, id, id, this);
+  }
+  entries(): SetIterator<[string, string]> {
+    return this.now().entries();
+  }
+  keys(): SetIterator<string> {
+    return this.now().keys();
+  }
+  values(): SetIterator<string> {
+    return this.now().values();
+  }
+  [Symbol.iterator](): SetIterator<string> {
+    return this.now()[Symbol.iterator]();
+  }
 }
