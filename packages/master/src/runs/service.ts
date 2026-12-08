@@ -2588,10 +2588,11 @@ export class RunService {
     try {
       const project = this.projectOf(run);
       const setting = this.config(project).resources.oom_retry;
+      // Planned before the run is recorded as ended: its own request is no longer held (VM-1274).
       const active = (nodeId: string) =>
-        (['queued', 'starting', 'running'] as const).flatMap((s) =>
-          this.opts.repos.runs.list({ node_id: nodeId, status: s }),
-        );
+        (['queued', 'starting', 'running'] as const)
+          .flatMap((s) => this.opts.repos.runs.list({ node_id: nodeId, status: s }))
+          .filter((r) => r.id !== run.id);
       return planOomRetry(run, setting, this.opts.repos.nodes.list(), active);
     } catch (err) {
       this.opts.log?.('OOM retry not planned', {

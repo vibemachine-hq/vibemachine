@@ -1,14 +1,14 @@
-// VM-1223 repro: the OOM retry plan (VM-322) counts the killed run's own memory request against its node, so on a
+// VM-1274 (bug hunt VM-1223): the OOM retry plan (VM-322) counts the killed run's own memory request against its node, so on a
 // node whose allocatable memory would fit the raised limit once the killed run is gone, the retry is refused.
 import { randomBytes } from 'node:crypto';
 import type { Node, Project } from '@vibem/shared';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { memoryDb } from '../../../../packages/master/test/db.js';
-import { AccountService } from '../../../../packages/master/src/accounts/index.js';
-import type { MasterDatabase } from '../../../../packages/master/src/db/index.js';
-import { EventBus } from '../../../../packages/master/src/events/bus.js';
-import { SecretVault } from '../../../../packages/master/src/secrets/vault.js';
-import { RunService } from '../../../../packages/master/src/runs/service.js';
+import { memoryDb } from '../../test/db.js';
+import { AccountService } from '../accounts/index.js';
+import type { MasterDatabase } from '../db/index.js';
+import { EventBus } from '../events/bus.js';
+import { SecretVault } from '../secrets/vault.js';
+import { RunService } from './service.js';
 
 let mdb: MasterDatabase;
 let svc: RunService;
@@ -56,5 +56,10 @@ it('retries on the only node when its allocatable memory fits the raised limit a
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
   const ended = mdb.repos.events.list({ type: 'run.ended' }).find((e) => e.run_id === run.id);
   // Fails today: { retry: false, reason: "no node can give it more than 4096 MB (pi has <6144 - own request> MB free for 6144 MB)" }
-  expect((ended?.data as { oom_retry?: unknown }).oom_retry).toEqual({ retry: true, node: "pi", old_limit_mb: 4096, new_limit_mb: 6144 });
+  expect((ended?.data as { oom_retry?: unknown }).oom_retry).toEqual({
+    retry: true,
+    node: 'pi',
+    old_limit_mb: 4096,
+    new_limit_mb: 6144,
+  });
 });
