@@ -89,7 +89,12 @@ describe('HttpTarget', () => {
     expect(JSON.parse(seen[0]!.body)).toEqual({ v: 'a"b\nc' });
 
     const down = stepContext(step({ url: `${base}/missing` }));
-    expect(await new HttpTarget().run(down)).toEqual({ exit_code: 1, output: 'status=503\n' });
+    // The error names the status (VM-1252).
+    expect(await new HttpTarget().run(down)).toEqual({
+      exit_code: 1,
+      output: 'status=503\n',
+      error: 'HTTP 503, expected 200',
+    });
     expect(down.logged()).toContain('HTTP 503 Service Unavailable — expected 200');
     expect(down.logged()).toContain('down for maintenance');
 

@@ -108,3 +108,13 @@ describe('on failure choices match what Save accepts (VM-1251)', () => {
     expect(text(html)).not.toContain('rollback needs a rollback step below');
   });
 });
+
+describe('pipeline editor wording (VM-1252)', () => {
+  it('a schedule trigger reads in words beside its cron; the approval help says your own Run counts as approval', () => {
+    const d = blankDraft(false);
+    const html = text(render({ ...d, approval: true, triggers: [{ type: 'schedule', cron: '0 9 * * 1' }] }));
+    expect(html).toContain('every Monday at 09:00');
+    expect(html).toContain('your own Run counts as approval');
+    expect(html).not.toContain('Each run waits for your approval');
+  });
+});

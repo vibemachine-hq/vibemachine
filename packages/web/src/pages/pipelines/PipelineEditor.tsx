@@ -11,6 +11,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Tras
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
+import { describeCron } from '../../ui/SettingField.js';
 import { Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
@@ -27,6 +28,7 @@ import {
   draftFromDoc,
   headersText,
   kvText,
+  yamlErrorParts,
   moveItem,
   newStep,
   newTrigger,
@@ -134,7 +136,8 @@ export function PipelineEditor({
       onInvalid?.(false);
       return true;
     } catch (e) {
-      setYamlError(errorMessage(e));
+      // The parser's own message: its code frame ends in a caret line (errorMessage would add a period to it).
+      setYamlError(e instanceof Error ? e.message : errorMessage(e));
       onInvalid?.(true);
       return false;
     }
@@ -171,11 +174,7 @@ export function PipelineEditor({
             rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
             className={MONO_AREA}
           />
-          {yamlError ? (
-            <p role="alert" className="text-[12px] break-words text-red">
-              {yamlError}
-            </p>
-          ) : null}
+          {yamlError ? <YamlError message={yamlError} /> : null}
         </section>
       ) : (
         <>
@@ -209,7 +208,7 @@ export function PipelineEditor({
               label="Approval"
               on={draft.approval}
               onChange={(v) => set('approval', v)}
-              help="Each run waits for your approval in the inbox first. Only the owner can turn it off."
+              help="Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval. Only the owner can turn it off."
             />
             {global ? null : (
               <Switch
@@ -569,8 +568,18 @@ function TriggerFields({
           {field('pattern', 'pattern, e.g. v*')}
         </>
       );
-    case 'schedule':
-      return field('cron', '0 3 * * *', { width: 'md:w-56' });
+    case 'schedule': {
+      // The expression in words beside it, as Automations › Schedules shows it (VM-1252).
+      const words = describeCron(t.cron);
+      return (
+        <>
+          {field('cron', '0 3 * * *', { width: 'md:w-56' })}
+          <span className="pt-2 text-[12px] text-tx3" data-testid="cron-words">
+            {t.cron.trim() ? (words ?? 'custom cron expression (minute hour day month weekday)') : ''}
+          </span>
+        </>
+      );
+    }
     case 'webhook':
       return field('secret', 'signing secret', { list: secretsList, width: 'md:w-56' });
   }
@@ -862,6 +871,23 @@ function StepsSection({
         </div>
       ) : null}
     </Section>
+  );
+}
+
+/** A YAML parse error (VM-1252): where it is, the parser's sentence, and its code frame preformatted. */
+function YamlError({ message }: { message: string }) {
+  const p = yamlErrorParts(message);
+  return (
+    <div role="alert" className="flex min-w-0 flex-col gap-1 text-[12px] text-red">
+      <p className="break-words">
+        <span className="font-semibold">{p.where ? `YAML error at ${p.where}` : 'YAML error'}</span>: {p.message}
+      </p>
+      {p.frame ? (
+        <pre className="overflow-x-auto rounded-md border border-bd bg-s2 px-2 py-1 font-mono text-[12px] text-tx2">
+          {p.frame}
+        </pre>
+      ) : null}
+    </div>
   );
 }
 

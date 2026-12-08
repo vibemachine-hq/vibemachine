@@ -188,7 +188,12 @@ export class HttpTarget implements PipelineTargetRunner {
         `${ok ? '' : ` — expected ${expected.join(' or ')}`}\n`,
     );
     if (head.text) ctx.log(answerHead(ctx, head.text, head.more));
-    return { exit_code: ok ? 0 : 1, output: `status=${res.status}\n` };
+    return {
+      exit_code: ok ? 0 : 1,
+      output: `status=${res.status}\n`,
+      // The step's error names the status, not a made-up exit code (VM-1252).
+      ...(ok ? {} : { error: `HTTP ${res.status}, expected ${expected.join(' or ')}` }),
+    };
   }
 }
 

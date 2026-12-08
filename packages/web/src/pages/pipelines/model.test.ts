@@ -32,6 +32,7 @@ import {
   viewOf,
   withTargetKind,
   yamlDoc,
+  yamlErrorParts,
 } from './model.js';
 
 const pipeline: Pipeline = {
@@ -171,7 +172,9 @@ describe('pipelines page model (VM-990)', () => {
     expect(triggerText({ type: 'merge', repo: 'web' })).toBe('merge into web');
     expect(triggerText({ type: 'task', to: 'verified', labels: ['deploy'] })).toBe('task verified [deploy]');
     expect(triggerText({ type: 'tag', pattern: 'v*' })).toBe('tag v*');
-    expect(triggerText({ type: 'schedule', cron: '0 3 * * *' })).toBe('schedule 0 3 * * *');
+    // In words like Automations › Schedules; an uncommon expression stays raw (VM-1252).
+    expect(triggerText({ type: 'schedule', cron: '0 3 * * *' })).toBe('every day at 03:00');
+    expect(triggerText({ type: 'schedule', cron: '7 3 1-7 * 1' })).toBe('schedule 7 3 1-7 * 1');
     expect(stepSummary(pipeline.steps[0]!)).toBe('any node: scripts/build.sh');
     expect(stepSummary(pipeline.steps[1]!)).toBe('GET https://app.example.com/health');
     expect(
@@ -269,5 +272,22 @@ describe('self steps (VM-1345)', () => {
     expect(targetKind(s.target)).toBe('self');
     expect(stepSummary(s)).toBe('this master · update');
     expect(defaultTarget('self')).toEqual({ self: { action: 'backup' } });
+  });
+});
+
+describe('YAML errors in parts (VM-1252)', () => {
+  it('splits the position and keeps the code frame with its line breaks', () => {
+    const msg =
+      'Flow sequence in block collection must be sufficiently indented and end with a ] at line 2, column 9:\n\nsteps: [\n        ^\n';
+    expect(yamlErrorParts(msg)).toEqual({
+      where: 'line 2, column 9',
+      message: 'Flow sequence in block collection must be sufficiently indented and end with a ]',
+      frame: 'steps: [\n        ^',
+    });
+    expect(yamlErrorParts('the document must be a mapping')).toEqual({
+      where: null,
+      message: 'the document must be a mapping',
+      frame: null,
+    });
   });
 });

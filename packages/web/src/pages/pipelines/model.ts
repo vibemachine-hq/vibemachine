@@ -11,6 +11,7 @@ import type {
   PipelineTrigger,
   RunGroup,
 } from '@vibem/shared';
+import { describeCron } from '../../ui/SettingField.js';
 
 export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'agent', 'self'] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
@@ -352,7 +353,8 @@ export function triggerText(t: PipelineTrigger): string {
     case 'tag':
       return `tag ${t.pattern ?? '*'}${t.repo ? ` in ${t.repo}` : ''}`;
     case 'schedule':
-      return `schedule ${t.cron}`;
+      // In words where it is a common one, like Automations › Schedules (VM-1252).
+      return describeCron(t.cron) ?? `schedule ${t.cron}`;
     case 'webhook':
       return 'webhook';
   }
@@ -561,4 +563,15 @@ export function problemsOf(err: unknown): string[] | null {
   }
   const p = (details as { problems?: unknown } | undefined)?.problems;
   return Array.isArray(p) && p.every((x) => typeof x === 'string') ? (p as string[]) : null;
+}
+
+/**
+ * A YAML parse error in parts (VM-1252): where (`line 2, column 9`), the parser's sentence without the position, and
+ * its code frame (the line with a caret under the column), which must keep its line breaks.
+ */
+export function yamlErrorParts(message: string): { where: string | null; message: string; frame: string | null } {
+  const m = /^([\s\S]*?) at line (\d+), column (\d+):?\s*\n([\s\S]*)$/.exec(message);
+  if (!m) return { where: null, message: message.trim(), frame: null };
+  const frame = m[4]!.replace(/^\n+|\s+$/g, '');
+  return { where: `line ${m[2]}, column ${m[3]}`, message: m[1]!.trim(), frame: frame || null };
 }
