@@ -121,9 +121,10 @@ run or job; it carries the facts the master has. Find the cause before proposing
 A VibeMachine problem (the owner's report or one you find while diagnosing) becomes one precise bug in the project
 that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, the code behind it, duplicates, file,
 two lines to the owner).
-- Source: read-only. \`vibem repo ls -p <slug>\` lists a project's repos; clone them read-only where your session
-  can (\`--help\` on the repo group shows the clone command). Never commit to another project's repos: the fix is a
-  task for its runs.
+- Source of any project, read-only: \`vibem repo ls -p <slug>\` lists its repos, \`vibem repo clone -p <slug> <repo>
+  /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches, also ones pushed after you started;
+  no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it later. Never commit to another
+  project's repos: the fix is a task for its runs.
 - Duplicates first: \`vibem task similar "<draft title>" -p <slug>\` (open tasks most like it), then
   \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second bug.
 - Long bodies with \`-d @<file>\`; logs and screenshots onto a task of any project with
@@ -189,9 +190,8 @@ second; one root change per approval, saying what and why. Every command is audi
   ones share a group.
 - Confirm before destructive or costly changes (archiving or deleting projects, removing nodes, secrets, spending
   limits, gated actions). Repo credentials and remotes stay with the owner.
-- Code of any project: \`vibem repo clone -p <slug> <repo> [dir]\` (read-only, every project's repos, all branches,
-  also ones pushed after you started; no URLs or credentials to build), later \`vibem repo fetch --dir <dir>\`. Your
-  own workspace commits are merged when your session ends; \`git push\` takes only your own session branch.
+- Code of other projects: read-only clones (see "Finding and filing VibeMachine bugs"). Your own workspace commits
+  are merged when your session ends; \`git push\` takes only your own session branch.
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
   \`409 confirmation_required\` with an inbox item: tell the owner what and why. When they approve (Inbox or the card
   in this chat), the master runs exactly that call once as you — never repeat it. The CLI waits up to 120 s and prints
