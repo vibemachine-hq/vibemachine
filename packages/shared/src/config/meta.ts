@@ -1384,6 +1384,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'placement.memory_window_min',
         'placement.memory_oom_fallback_min',
         'placement.memory_swap_max_pct',
+        'placement.memory_psi_max',
       ],
     },
     'placement.memory_headroom_pct': {
@@ -1418,6 +1419,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Swap pressure limit',
       description:
         'In used mode a node whose swap is more than this share used takes no new run (it is under memory pressure).',
+      control: num(1, 100),
+      unit: '%',
+    },
+    'placement.memory_psi_max': {
+      label: 'Memory PSI limit',
+      description:
+        'In used mode a node whose kernel reports memory pressure above this share takes no new run: the time all ' +
+        'its busy processes stalled waiting for memory over the last 10 s (PSI full avg10). Nodes without PSI are ' +
+        'not checked.',
       control: num(1, 100),
       unit: '%',
     },

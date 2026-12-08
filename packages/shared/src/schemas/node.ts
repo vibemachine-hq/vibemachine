@@ -268,6 +268,15 @@ export const NodeMountPresence = z.object({
 });
 export type NodeMountPresence = z.infer<typeof NodeMountPresence>;
 
+/** Memory PSI of the node in the heartbeat (`memory_pressure`, VM-1317): % of time stalled. */
+export const NodeMemoryPressure = z.object({
+  some_avg10: z.number().min(0).max(100),
+  some_avg60: z.number().min(0).max(100),
+  full_avg10: z.number().min(0).max(100).nullable(),
+  full_avg60: z.number().min(0).max(100).nullable(),
+});
+export type NodeMemoryPressure = z.infer<typeof NodeMemoryPressure>;
+
 /** One GPU's live use in the heartbeat (`gpu_usage`, task VM-191). */
 export const NodeGpuUsage = z.object({
   /** PCI address (`0000:01:00.0`), as the GPU device's `match.path`. */
@@ -303,6 +312,13 @@ export const NodeHeartbeat = named(
     /** CPU cores of the node (task 131). */
     cpus: z.number().optional(),
     ram: z.object({ total_mb: z.number(), free_mb: z.number() }).optional(),
+    /**
+     * Memory pressure stall information of the node's kernel (VM-1317, `/proc/pressure/memory`): the share of time in
+     * % over the last 10 s / 60 s that some tasks (`some_*`) or all non-idle tasks (`full_*`, null when the kernel has
+     * no `full` line) were stalled waiting for memory. Read with every heartbeat, also the quick one of an overloaded
+     * host. Absent on kernels without PSI (`psi=0`, before 4.20) and from older nodes.
+     */
+    memory_pressure: NodeMemoryPressure.optional(),
     /**
      * The node agent's own memory (task VM-551): its process RSS and its cgroup (the node container, or the master's
      * for the in-process node) — `used_mb` = what the kernel cannot reclaim: anon + shmem + unreclaimable kernel

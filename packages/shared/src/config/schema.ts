@@ -435,7 +435,8 @@ function build() {
      * requests) or `used` (their peak live use over the last `memory_window_min` minutes × (1 + `memory_headroom_pct`
      * %), at least `memory_floor_mb`; unmeasured runs count their request). A node with an OOM kill in the last
      * `memory_oom_fallback_min` minutes counts reserved; in `used` mode a node whose swap is more than
-     * `memory_swap_max_pct` % used takes no new run. The node setting `placement.memory_mode` overrides the mode.
+     * `memory_swap_max_pct` % used, or whose memory PSI (`full` avg10, VM-1317) is above `memory_psi_max` %, takes no
+     * new run. The node setting `placement.memory_mode` overrides the mode.
      */
     placement: byMode(obj({ require: labels, prefer: labels })).extend({
       memory_mode: z.enum(['reserved', 'used']),
@@ -444,6 +445,7 @@ function build() {
       memory_window_min: z.number().int().min(1).max(120),
       memory_oom_fallback_min: z.number().int().min(0).max(1440),
       memory_swap_max_pct: z.number().int().min(1).max(100),
+      memory_psi_max: z.number().min(1).max(100),
     }),
     /**
      * Per-run resources (SPEC §4.7.1, task 212): `limits` are enforced by Docker, `requests` are what placement
@@ -1573,6 +1575,7 @@ export const DEFAULT_CONFIG: Config = {
     memory_window_min: 10,
     memory_oom_fallback_min: 30,
     memory_swap_max_pct: 50,
+    memory_psi_max: 10,
   },
   resources: {
     // Pids (VM-758): threads count too; a full gate with 8 test workers peaked at 940, so the limit leaves 4× headroom

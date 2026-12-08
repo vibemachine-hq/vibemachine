@@ -388,7 +388,8 @@ export class RunService {
 
   /**
    * How placement counts the memory of `node`'s active runs (VM-1311): the node setting `placement.memory_mode`, else
-   * the config's; `used` falls back to reserved after a recent OOM kill on the node and reports swap pressure.
+   * the config's; `used` falls back to reserved after a recent OOM kill on the node and reports swap or PSI pressure
+   * (VM-1317).
    */
   memoryCounting(node: Node, config: Pick<Config, 'placement'>): MemoryCounting {
     const p = config.placement;
@@ -400,6 +401,14 @@ export class RunService {
     const fresh = Number.isFinite(at) && this.now() - at <= LIVE_STATS_MAX_AGE_MS;
     const swap = fresh ? hb?.system?.swap : null;
     const swapPct = swap && swap.total_mb > 0 ? ((swap.total_mb - swap.free_mb) / swap.total_mb) * 100 : null;
+    // Memory PSI (VM-1317): `full` avg10 of a fresh heartbeat; nodes without PSI (or older nodes) are not checked.
+    const psi = fresh ? (hb?.memory_pressure?.full_avg10 ?? null) : null;
+    const pressure =
+      swapPct !== null && swapPct > p.memory_swap_max_pct
+        ? `swap ${Math.round(swapPct)} % used > placement.memory_swap_max_pct ${p.memory_swap_max_pct} %`
+        : psi !== null && psi > p.memory_psi_max
+          ? `memory PSI full avg10 ${psi} % > placement.memory_psi_max ${p.memory_psi_max} %`
+          : null;
     return {
       mode,
       headroomPct: p.memory_headroom_pct,
@@ -407,10 +416,7 @@ export class RunService {
       windowMin: p.memory_window_min,
       peakMb: (runId) => this.memoryWindow.peakMb(runId, windowMs),
       fallback: mode === 'used' ? this.recentOomKill(node, p.memory_oom_fallback_min) : null,
-      pressure:
-        swapPct !== null && swapPct > p.memory_swap_max_pct
-          ? `swap ${Math.round(swapPct)} % used > placement.memory_swap_max_pct ${p.memory_swap_max_pct} %`
-          : null,
+      pressure,
     };
   }
 

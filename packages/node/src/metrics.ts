@@ -5,12 +5,13 @@
  * hwmon). Expensive facts (CLI versions, accounts) are cached for `slowEveryMs`, the rest is read every heartbeat.
  */
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { readdir, readFile, statfs } from 'node:fs/promises';
 import { request } from 'node:http';
 import { cpus, freemem, homedir, loadavg, totalmem } from 'node:os';
 import { join } from 'node:path';
 import { getHeapStatistics } from 'node:v8';
-import type { DiscoveredDevice, NodeHeartbeat, NodeSystemInfo } from '@vibem/shared';
+import type { DiscoveredDevice, NodeHeartbeat, NodeMemoryPressure, NodeSystemInfo } from '@vibem/shared';
 import type { DiskReport } from './disk.js';
 import type { GpuUsageReport } from './gpu-usage.js';
 import { heapLiveBytes } from './heap-live.js';
@@ -39,6 +40,11 @@ export interface MetricsProbe {
   exec(cmd: string, args: string[], timeoutMs: number): Promise<string>;
   /** Docker Engine `/_ping` answered OK. */
   dockerPing(): Promise<boolean>;
+  /**
+   * `/proc/pressure/memory` (VM-1317), read synchronously (procfs, no I/O wait) so the quick heartbeat of an overloaded
+   * host carries it too; undefined when unreadable (a kernel without PSI). Absent = not reported.
+   */
+  memoryPressure?(): string | undefined;
   /** The agent process's resident memory in bytes (default `process.memoryUsage().rss`). */
   rss?(): number;
   /** The agent's V8 heap in bytes (default `v8.getHeapStatistics()`; task VM-592). */
@@ -172,6 +178,13 @@ export const realProbe: MetricsProbe = {
   },
   readFile: (path) => readFile(path, 'utf8'),
   readdir: (path) => readdir(path),
+  memoryPressure() {
+    try {
+      return readFileSync('/proc/pressure/memory', 'utf8');
+    } catch {
+      return undefined; // no PSI (kernel without it or booted with psi=0)
+    }
+  },
   exec: (cmd, args, timeoutMs) =>
     new Promise((resolve, reject) => {
       execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 64 * 1024 }, (err, stdout) =>
@@ -190,6 +203,32 @@ export const realProbe: MetricsProbe = {
       req.end();
     }),
 };
+
+/**
+ * Parses `/proc/pressure/memory` (VM-1317): `some avg10=1.50 avg60=0.80 avg300=0.20 total=123` and the same for
+ * `full` (absent on some kernels → null). Undefined without a valid `some` line.
+ */
+export function parseMemoryPressure(text: string | undefined): NodeMemoryPressure | undefined {
+  if (!text) return undefined;
+  const line = (kind: 'some' | 'full') => {
+    const m = new RegExp(`^${kind}\\s+avg10=([\\d.]+)\\s+avg60=([\\d.]+)`, 'm').exec(text);
+    if (!m) return null;
+    const avg10 = Number(m[1]);
+    const avg60 = Number(m[2]);
+    if (!Number.isFinite(avg10) || !Number.isFinite(avg60)) return null;
+    const clamp = (n: number) => Math.min(100, Math.max(0, n));
+    return { avg10: clamp(avg10), avg60: clamp(avg60) };
+  };
+  const some = line('some');
+  if (!some) return undefined;
+  const full = line('full');
+  return {
+    some_avg10: some.avg10,
+    some_avg60: some.avg60,
+    full_avg10: full?.avg10 ?? null,
+    full_avg60: full?.avg60 ?? null,
+  };
+}
 
 export class MetricsCollector {
   private readonly probe: MetricsProbe;
@@ -226,16 +265,27 @@ export class MetricsCollector {
    * The cheap part of a heartbeat (VM-1043): load, CPU, RAM and the running runs — `/proc` reads only, no Docker, disk
    * or CLI calls, so it answers on an overloaded host while {@link collect} stalls.
    */
-  quick(): Pick<NodeHeartbeat, 'cpu' | 'cpus' | 'load' | 'ram' | 'running_runs'> {
+  quick(): Pick<NodeHeartbeat, 'cpu' | 'cpus' | 'load' | 'ram' | 'running_runs' | 'memory_pressure'> {
     const mem = this.probe.memory();
     const load = this.probe.loadavg().map((l) => Math.round(l * 100) / 100);
+    const pressure = this.memoryPressure();
     return {
       cpu: this.cpuPercent(load),
       cpus: this.probe.cpuTimes().length,
       load,
       ram: { total_mb: Math.round(mem.total / MB), free_mb: Math.round(mem.free / MB) },
+      ...(pressure ? { memory_pressure: pressure } : {}),
       running_runs: this.opts.runningRuns?.() ?? [],
     };
+  }
+
+  /** The node's memory PSI (VM-1317), undefined without PSI or a probe for it. */
+  private memoryPressure(): NodeMemoryPressure | undefined {
+    try {
+      return parseMemoryPressure(this.probe.memoryPressure?.());
+    } catch {
+      return undefined;
+    }
   }
 
   async collect(): Promise<NodeHeartbeat> {
@@ -267,6 +317,8 @@ export class MetricsCollector {
       accounts: slow.accounts,
       ...(Object.keys(slow.plans).length ? { account_plans: slow.plans } : {}),
     };
+    const pressure = this.memoryPressure();
+    if (pressure) hb.memory_pressure = pressure;
     if (disk) hb.disk = { total_mb: Math.round(disk.total / MB), free_mb: Math.round(disk.free / MB) };
     this.refreshDiskUsage(now);
     if (this.diskReport) {

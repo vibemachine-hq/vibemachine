@@ -1205,7 +1205,9 @@ describe('placement with live memory (VM-973, VM-947)', () => {
 describe('placement memory mode used (VM-1311)', () => {
   const NOW = Date.parse('2026-12-08T10:00:00.000Z');
   let clock = NOW;
-  const setup = (opts: { mode?: 'reserved' | 'used'; nodeMode?: string; swapFreeMb?: number } = {}) => {
+  const setup = (
+    opts: { mode?: 'reserved' | 'used'; nodeMode?: string; swapFreeMb?: number; psiFull?: number | null } = {},
+  ) => {
     clock = NOW;
     const deck = node('steamdeck');
     connected.add(deck.id);
@@ -1236,6 +1238,9 @@ describe('placement memory mode used (VM-1311)', () => {
       load: [0, 0, 0],
       ram: { total_mb: 16000, free_mb: 12000 },
       system: { swap: opts.swapFreeMb === undefined ? null : { total_mb: 1000, free_mb: opts.swapFreeMb } },
+      ...(opts.psiFull === undefined
+        ? {}
+        : { memory_pressure: { some_avg10: 40, some_avg60: 20, full_avg10: opts.psiFull, full_avg60: 5 } }),
       run_stats: Object.fromEntries(Object.entries(mb).map(([k, m]) => [id[k]!, { cpu_pct: 0, memory_mb: m }])),
     });
     mdb.repos.nodes.update(deck.id, {
@@ -1347,6 +1352,33 @@ describe('placement memory mode used (VM-1311)', () => {
     await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
       'steamdeck: memory pressure (used mode): swap 80 % used > placement.memory_swap_max_pct 50 %',
     );
+  });
+
+  it('memory PSI above placement.memory_psi_max keeps new runs off the node in used mode (VM-1317)', async () => {
+    setup({ mode: 'used', psiFull: 23.5 });
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(
+      'steamdeck: memory pressure (used mode): memory PSI full avg10 23.5 % > placement.memory_psi_max 10 %',
+    );
+  });
+
+  it('memory PSI at the limit does not refuse (VM-1317)', async () => {
+    const { deck } = setup({ mode: 'used', psiFull: 10 });
+    expect((await svc.start(project, { mode: 'dev' }, 'owner')).node_id).toBe(deck.id);
+  });
+
+  it('a kernel without a full PSI line is not checked (VM-1317)', async () => {
+    const { deck } = setup({ mode: 'used', psiFull: null });
+    expect((await svc.start(project, { mode: 'dev' }, 'owner')).node_id).toBe(deck.id);
+  });
+
+  it('memory PSI does not refuse in reserved mode or on a stale heartbeat (VM-1317)', async () => {
+    const { deck } = setup({ psiFull: 80 });
+    // Reserved mode refuses by the requests, never for pressure.
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toThrow(/steamdeck: not enough allocatable/);
+    const used = { placement: { ...DEFAULT_CONFIG.placement, memory_mode: 'used' as const } };
+    expect(svc.memoryCounting(mdb.repos.nodes.get(deck.id)!, used).pressure).toMatch(/memory PSI full avg10 80 %/);
+    clock = NOW + 5 * 60_000; // the heartbeat is no longer fresh
+    expect(svc.memoryCounting(mdb.repos.nodes.get(deck.id)!, used).pressure).toBeNull();
   });
 });
 

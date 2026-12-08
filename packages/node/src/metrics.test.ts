@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MetricsCollector,
+  parseMemoryPressure,
   planOfLogin,
   fileCacheBytes,
   unreclaimableBytes,
@@ -343,6 +344,43 @@ describe('MetricsCollector (task 31)', () => {
     t += 61_000;
     await c.collect();
     expect(calls).toBe(2);
+  });
+});
+
+describe('memory PSI (VM-1317)', () => {
+  const PSI =
+    'some avg10=12.50 avg60=4.20 avg300=1.00 total=123456\nfull avg10=3.10 avg60=0.90 avg300=0.20 total=6543\n';
+
+  it('parses some and full avg10/avg60; a kernel without a full line gives null; junk gives nothing', () => {
+    expect(parseMemoryPressure(PSI)).toEqual({ some_avg10: 12.5, some_avg60: 4.2, full_avg10: 3.1, full_avg60: 0.9 });
+    expect(parseMemoryPressure('some avg10=0.00 avg60=0.00 avg300=0.00 total=0\n')).toEqual({
+      some_avg10: 0,
+      some_avg60: 0,
+      full_avg10: null,
+      full_avg60: null,
+    });
+    expect(parseMemoryPressure(undefined)).toBeUndefined();
+    expect(parseMemoryPressure('')).toBeUndefined();
+    expect(parseMemoryPressure('full avg10=1.00 avg60=1.00 avg300=1.00 total=1')).toBeUndefined();
+  });
+
+  it('the full and the quick heartbeat carry it; absent without PSI', async () => {
+    const withPsi = new MetricsCollector({ probe: { ...fakeProbe({}), memoryPressure: () => PSI } });
+    const hb = await withPsi.collect();
+    expect(hb.memory_pressure).toEqual({ some_avg10: 12.5, some_avg60: 4.2, full_avg10: 3.1, full_avg60: 0.9 });
+    expect(withPsi.quick().memory_pressure?.full_avg10).toBe(3.1);
+    const noPsi = new MetricsCollector({ probe: { ...fakeProbe({}), memoryPressure: () => undefined } });
+    expect((await noPsi.collect()).memory_pressure).toBeUndefined();
+    expect('memory_pressure' in noPsi.quick()).toBe(false);
+    const throwing = new MetricsCollector({
+      probe: {
+        ...fakeProbe({}),
+        memoryPressure: () => {
+          throw new Error('EOPNOTSUPP');
+        },
+      },
+    });
+    expect((await throwing.collect()).memory_pressure).toBeUndefined();
   });
 });
 

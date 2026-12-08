@@ -93,7 +93,7 @@ export interface MemoryCounting {
   peakMb(runId: string): number | null;
   /** Why `used` counts as `reserved` now (a recent OOM kill on the node), or null. */
   fallback: string | null;
-  /** In `used` mode: why the node is under memory pressure and takes no new run (swap use), or null. */
+  /** In `used` mode: why the node is under memory pressure and takes no new run (swap use, memory PSI), or null. */
   pressure: string | null;
 }
 

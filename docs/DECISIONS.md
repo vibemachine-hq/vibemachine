@@ -4157,9 +4157,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   only makes runs count their request until they are measured again, the safe direction. Guards instead of a new node
   report: an OOM kill on the node (a run failed `oom…` or one that lost a process to it, found among the node's 50
   newest runs) switches that node back to reserved for `placement.memory_oom_fallback_min`, and swap use above
-  `placement.memory_swap_max_pct` stops new runs in used mode. PSI is not reported by nodes yet, so it is not a guard
-  (follow-up VM-1317). The node layer is a node setting (`inherit|reserved|used`); the node page and `vibem node show`
+  `placement.memory_swap_max_pct` stops new runs in used mode. PSI was not reported by nodes yet, so it was not a guard
+  (added by VM-1317). The node layer is a node setting (`inherit|reserved|used`); the node page and `vibem node show`
   show the global config's view, a project with its own mode counts its own runs its way.
+- **Memory PSI as a used-mode guard: `full` avg10 above `placement.memory_psi_max` (agent, VM-1317, 2026-12-08).**
+  Nodes report `/proc/pressure/memory` (`some`/`full` avg10 and avg60) in every heartbeat, the quick one of an
+  overloaded host too (a synchronous procfs read). The guard uses `full` avg10 (all non-idle tasks stalled on memory,
+  the thrashing signal, as systemd-oomd uses `full`), not `some`, which a busy build with page-cache churn raises
+  without harm; default 10 %. avg10 reacts within a heartbeat or two and recovers as fast, so a short spike holds
+  placement only briefly. A node without PSI (or a stale heartbeat) is not checked: swap and OOM guards remain.
 - **OpenRouter provider: an API-key account on opencode, credits from the key, the run's model declared (agent,
   VM-1313, 2026-12-08).** (1) `openrouter` joins `PROVIDERS` like gemini (api_key only, `OPENROUTER_API_KEY`; node
   protocol 44 for `run.start.provider` `openrouter`). (2) Credits: Test reads `GET /api/v1/key`; a key with a credit

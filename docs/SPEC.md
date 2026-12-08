@@ -326,7 +326,10 @@ one project.
   connections are exempt. A live node simply reconnects.
   Overload (VM-1043): the node collects a heartbeat at most once at a time and waits for it 5 s
   (`HEARTBEAT_DEADLINE_MS`); a late collection (slow `df`/Docker/GPU probes on a saturated host) sends the last full
-  heartbeat with fresh cheap numbers (CPU, load, RAM, running runs) and `slow_collect_s` instead of nothing. A node
+  heartbeat with fresh cheap numbers (CPU, load, RAM, memory PSI, running runs) and `slow_collect_s` instead of nothing.
+  Memory PSI (VM-1317): every heartbeat carries `memory_pressure {some_avg10, some_avg60, full_avg10, full_avg60}` from
+  `/proc/pressure/memory` (% of time some / all non-idle tasks stalled waiting for memory; `full_*` null when the kernel
+  has no `full` line); absent on kernels without PSI. A node
   whose last heartbeat shows a load above cores × `max_load_per_core` (or `slow_collect_s`) gets the `overloaded`
   warning problem ("Overloaded — load 98/8"; it takes no new runs, its runs go on) instead of `unreachable`, and the
   master keeps its channel and state for up to 5 × the unreachable limit (5 min, `OVERLOAD_SILENCE_MS`) before closing
@@ -2295,7 +2298,9 @@ free-RAM check above still applies. Guards: a node with an OOM kill in the last 
 minutes (default 30; a run failed `oom…` or a process killed for memory, `OOM_CHILD_NOTE`) counts reserved until then and
 says why (`reserved mode: OOM kill of run … at 09:50 UTC (placement.memory_oom_fallback_min 30: until 10:20 UTC)`); a
 node whose swap is more than `placement.memory_swap_max_pct` % used (default 50, from the heartbeat's `system.swap`)
-takes no new run (`memory pressure (used mode): swap 80 % used > …`). Per-run limits, the OOM score and
+takes no new run (`memory pressure (used mode): swap 80 % used > …`), and so does a node whose memory PSI `full`
+avg10 (heartbeat `memory_pressure`, VM-1317) is above `placement.memory_psi_max` % (default 10; `memory pressure (used
+mode): memory PSI full avg10 23.5 % > placement.memory_psi_max 10 %`; a node without PSI is not checked). Per-run limits, the OOM score and
 `resources.oom_retry` are unchanged. Refusals count the same way (`memory, used mode: held 13.2 GB by 4 active runs
 (peak 10400 MB + 30 %, reserved 12 GB) + 3 GB > 13.7 GB`); a placed run's `resources.notes` (run log) carry the used-mode
 line with `≤`, or why a node configured for used counted reserved. `GET /nodes` `runs_resources.memory` and `vibem node
