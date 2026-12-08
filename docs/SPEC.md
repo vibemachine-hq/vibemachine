@@ -120,6 +120,17 @@ one project.
   master and node) that pulls the run image and exits, because the node starts run containers from local images only.
   Compose project `vibem`. Building from source stays the base file with `--build`. `scripts/release-compose-it.sh`
   checks it (no build section, `up --no-build`, `/version` image, the master's `VIBEM_RUN_IMAGE`, the run image pulled).
+- **One-line installer (task VM-1332):** `install.sh` at the repo root, run as `curl -fsSL
+  https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh` (POSIX sh, shellcheck clean): checks
+  Linux, amd64/arm64, Docker 23+ and Compose 2.24+ (missing: prints how to install, never installs), the port, ≥ 5 GB
+  free; writes the release's two compose files (from its tag; `--version`, default the latest GitHub release) and a
+  `.env` (0600: `COMPOSE_PROJECT_NAME=vibem`, `COMPOSE_FILE`, `COMPOSE_PROFILES=master`, uid/gid, docker gid, node data
+  dir `<dir>/node`, `VIBEM_PUBLIC_HOSTS`/`VIBEM_RUN_MASTER_URL` from the LAN address, `VIBEM_INSTALL_METHOD`
+  (`install.sh` / `install.sh-source`), `VIBEM_INSTALL_DIR`, `VIBEM_INSTALL_VERSION`; lines below a marker are the
+  user's and kept) into `--dir` (default `/opt/vibemachine`), pulls, hands the data volume to the uid, starts, waits for
+  the image health check and prints the URL and the setup code (or that setup was done). The master receives
+  `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
+  `--no-start`, `--uninstall [--purge]`. `scripts/install-it.sh` checks it in a throwaway project.
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,

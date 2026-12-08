@@ -1,5 +1,22 @@
 # Installing the master
 
+```sh
+curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+```
+
+The one line installs the latest release on a Linux machine with Docker (amd64 or arm64): it checks the machine
+(Docker 23+ with Compose 2.24+, the port, free disk), puts the release's compose files and a `.env` into
+`/opt/vibemachine`, pulls the images from GHCR, starts the master and prints its URL and the one-time setup code. It
+never installs Docker itself; without it, it prints how. [`install.sh`](../install.sh) is short and commented: read it
+first if you like. Options (after `sh -s --`): `--version vX.Y.Z` (or `main`), `--dir`, `--port`, `--host` (the
+address browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start`
+(write the files only), `--uninstall` (data stays) and `--uninstall --purge`. Re-running it is safe: `.env` (lines
+below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
+Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
+[5. First-run setup](#5-first-run-setup).
+
+The rest of this page does the same by hand, with every setting explained.
+
 This page installs a VibeMachine master with Docker Compose on one Linux machine. The master runs in the
 `master+node` role: it is also the first node, so agent runs start on the same machine. More machines join later as
 nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bundle

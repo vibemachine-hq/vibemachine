@@ -1,0 +1,301 @@
+#!/bin/sh
+# VibeMachine installer (task VM-1332): installs a master with Docker Compose from the published images.
+#
+#   curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+#   curl -fsSL …/install.sh | sh -s -- --version v0.5.0 --port 3100
+#
+# Options:
+#   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), or main / sha-<short>
+#   --dir <path>      install directory (default /opt/vibemachine): compose files, .env, the node's data dir
+#   --port <port>     the master's port (default 3100)
+#   --host <address>  the address browsers and run containers use to reach the master (default: this machine's
+#                     first LAN address)
+#   --from-source     clone the release with git and build the images on this machine instead of pulling them
+#   --no-start        only write the files (edit .env, then run install.sh again or docker compose up -d)
+#   --uninstall       stop and remove the containers; data stays (--purge: also the data volumes and --dir)
+#
+# What it does: checks the machine (Linux, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
+# docker-compose.yml + docker-compose.release.yml of the release and a .env into --dir, pulls the images, starts the
+# master (it is also the first node) and prints its URL and the one-time setup code. It never installs Docker or other
+# packages itself. Re-running it is safe: .env and data are kept; --version moves the install to another release.
+# Afterwards: cd <dir> && docker compose ps|logs|pull|up -d. Documentation: docs/INSTALL.md in the repo.
+set -eu
+
+REPO=vibemachine-hq/vibemachine
+# Test hooks: where the compose files and the release list come from (file:// works), an extra compose file and the
+# compose project name (a test must never touch a real `vibem` project on the same Docker).
+RAW_URL="${VIBEM_INSTALL_RAW_URL:-https://raw.githubusercontent.com/$REPO}"
+API_URL="${VIBEM_INSTALL_API_URL:-https://api.github.com/repos/$REPO}"
+GIT_URL="${VIBEM_INSTALL_GIT_URL:-https://github.com/$REPO.git}"
+PROJECT="${VIBEM_INSTALL_PROJECT:-vibem}"
+MIN_DOCKER=23
+MIN_COMPOSE=2.24
+MIN_DISK_GB="${VIBEM_INSTALL_MIN_DISK_GB:-5}"
+
+version=""
+dir=/opt/vibemachine
+port=3100
+host=""
+from_source=0
+no_start=0
+uninstall=0
+purge=0
+
+say() { printf '%s\n' "$*"; }
+step() { printf '\n==> %s\n' "$*"; }
+die() {
+  printf 'install.sh: %s\n' "$*" >&2
+  exit 1
+}
+need_value() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --version) need_value "$@"; version="$2"; shift 2 ;;
+    --dir) need_value "$@"; dir="$2"; shift 2 ;;
+    --port) need_value "$@"; port="$2"; shift 2 ;;
+    --host) need_value "$@"; host="$2"; shift 2 ;;
+    --from-source) from_source=1; shift ;;
+    --no-start) no_start=1; shift ;;
+    --uninstall) uninstall=1; shift ;;
+    --purge) purge=1; shift ;;
+    -h | --help) sed -n '/^set -eu/q;2,$p' "$0" 2>/dev/null || say "see https://github.com/$REPO/blob/main/install.sh"; exit 0 ;;
+    *) die "unknown option $1 (--help lists them)" ;;
+  esac
+done
+case "$port" in '' | *[!0-9]*) die "--port must be a number" ;; esac
+[ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
+
+# Root for what needs it (the install directory under /opt), sudo otherwise.
+SUDO=""
+[ "$(id -u)" = 0 ] || SUDO=sudo
+as_root() {
+  if [ -z "$SUDO" ]; then "$@"; else
+    command -v sudo >/dev/null 2>&1 || die "need root for: $* (run as root or install sudo)"
+    sudo "$@"
+  fi
+}
+
+fetch() { # fetch <url> <file>
+  if command -v curl >/dev/null 2>&1; then curl -fsSL "$1" -o "$2"
+  elif command -v wget >/dev/null 2>&1; then wget -qO "$2" "$1"
+  else die "need curl or wget"; fi
+}
+
+# version_ge <a> <b>: a >= b for dotted numbers (23.0.1, 2.24).
+version_ge() {
+  [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" = "$2" ]
+}
+
+# ── Docker ───────────────────────────────────────────────────────────────────
+docker_hint() {
+  id=""
+  [ -r /etc/os-release ] && id="$(sed -n 's/^ID=//p' /etc/os-release | tr -d '"')"
+  say "Install Docker Engine with the Compose plugin first, e.g.:" >&2
+  say "  curl -fsSL https://get.docker.com | sh        # Docker's convenience script" >&2
+  [ -n "$id" ] && say "  or follow https://docs.docker.com/engine/install/$id/" >&2
+  say "then add your user to the docker group (sudo usermod -aG docker \$USER, log in again) and re-run." >&2
+}
+DOCKER=docker
+command -v docker >/dev/null 2>&1 || { docker_hint; die "Docker is not installed"; }
+if ! docker info >/dev/null 2>&1; then
+  # Not in the docker group: use sudo (asks for the password once) rather than failing.
+  if [ -n "$SUDO" ] && command -v sudo >/dev/null 2>&1 && sudo docker info >/dev/null 2>&1; then
+    DOCKER="sudo docker"
+    say "Using sudo for docker (add your user to the docker group to avoid it)."
+  else
+    die "cannot talk to the Docker daemon (is it running? is your user in the docker group?)"
+  fi
+fi
+compose() { (cd "$dir" && $DOCKER compose "$@"); }
+
+# ── Uninstall ────────────────────────────────────────────────────────────────
+if [ "$uninstall" = 1 ]; then
+  [ -f "$dir/.env" ] || die "no VibeMachine install in $dir (--dir points at another one)"
+  step "Stopping VibeMachine in $dir"
+  if [ "$purge" = 1 ]; then compose down -v --remove-orphans; else compose down --remove-orphans; fi
+  if [ "$purge" = 1 ]; then
+    rm -rf "$dir" 2>/dev/null || as_root rm -rf "$dir"
+    say "Removed $dir and the data volumes."
+  else
+    say "Containers removed; data kept (volume ${PROJECT}_vibem-data and $dir). --uninstall --purge removes them."
+  fi
+  say "Run containers a node left behind: docker ps -a --filter label=vibem.managed=true"
+  exit 0
+fi
+
+# ── Checks ───────────────────────────────────────────────────────────────────
+step "Checking this machine"
+[ "$(uname -s)" = Linux ] || die "VibeMachine runs on Linux (this is $(uname -s))"
+case "$(uname -m)" in
+  x86_64 | amd64) arch=amd64 ;;
+  aarch64 | arm64) arch=arm64 ;;
+  *) die "unsupported architecture $(uname -m): the images are built for amd64 and arm64" ;;
+esac
+dv="$($DOCKER version --format '{{.Server.Version}}' 2>/dev/null || true)"
+[ -n "$dv" ] || die "cannot read the Docker version"
+version_ge "${dv%%[-+]*}" "$MIN_DOCKER" || die "Docker $dv is too old: $MIN_DOCKER or newer is needed"
+cv="$($DOCKER compose version --short 2>/dev/null || true)"
+[ -n "$cv" ] || { docker_hint; die "the Docker Compose plugin (docker compose) is missing"; }
+version_ge "${cv#v}" "$MIN_COMPOSE" || die "Docker Compose $cv is too old: $MIN_COMPOSE or newer is needed"
+say "linux/$arch, Docker $dv, Compose ${cv#v}"
+
+port_busy() {
+  if command -v ss >/dev/null 2>&1; then
+    ss -ltnH 2>/dev/null | awk '{print $4}' | grep -Eq "[:.]$1\$"
+  else
+    hex="$(printf '%04X' "$1")"
+    cat /proc/net/tcp /proc/net/tcp6 2>/dev/null | awk -v p=":$hex" '$4 == "0A" && substr($2, length($2) - 4) == p { f = 1 } END { exit !f }'
+  fi
+}
+installed=0
+[ -f "$dir/.env" ] && installed=1
+running=""
+[ "$installed" = 1 ] && running="$(compose ps -q master 2>/dev/null || true)"
+if [ -z "$running" ] && port_busy "$port"; then
+  die "port $port is in use: free it or pick another with --port"
+fi
+
+parent="$dir"
+while [ ! -d "$parent" ]; do parent="$(dirname "$parent")"; done
+free_gb() { df -Pk "$1" 2>/dev/null | awk 'NR == 2 { printf "%d", $4 / 1048576 }'; }
+root_dir="$($DOCKER info --format '{{.DockerRootDir}}' 2>/dev/null || true)"
+for d in "$parent" ${root_dir:+"$root_dir"}; do
+  [ -d "$d" ] || continue
+  gb="$(free_gb "$d")"
+  [ -z "$gb" ] && continue
+  [ "$gb" -ge "$MIN_DISK_GB" ] || die "only ${gb} GB free on $d: at least $MIN_DISK_GB GB are needed for the images"
+  [ "$gb" -ge 15 ] || say "warning: ${gb} GB free on $d; runs and their images need more over time (15 GB+)"
+done
+
+# ── Version ──────────────────────────────────────────────────────────────────
+if [ -z "$version" ] && [ "$installed" = 1 ]; then
+  version="$(sed -n 's/^VIBEM_INSTALL_VERSION=//p' "$dir/.env")"
+fi
+if [ -z "$version" ]; then
+  tmp="$(mktemp)"
+  fetch "$API_URL/releases/latest" "$tmp" 2>/dev/null || true
+  version="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$tmp" | head -n1)"
+  rm -f "$tmp"
+  [ -n "$version" ] || die "could not find the latest release on GitHub; pass --version vX.Y.Z (or main)"
+fi
+say "VibeMachine $version"
+
+# ── Files ────────────────────────────────────────────────────────────────────
+step "Preparing $dir"
+uid="${SUDO_UID:-$(id -u)}"
+gid="${SUDO_GID:-$(id -g)}"
+# Never run the master as root: as root without sudo, use the image's own user.
+[ "$uid" != 0 ] || { uid=1000; gid=1000; }
+mkdir -p "$dir" 2>/dev/null || as_root mkdir -p "$dir"
+[ -w "$dir" ] || as_root chown "$(id -u):$(id -g)" "$dir"
+node_data="$dir/node"
+mkdir -p "$node_data"
+chmod 700 "$node_data"
+[ "$(id -u)" != 0 ] || chown "$uid:$gid" "$node_data"
+
+if [ "$from_source" = 1 ]; then
+  command -v git >/dev/null 2>&1 || die "--from-source needs git"
+  if [ -d "$dir/src/.git" ]; then
+    git -C "$dir/src" fetch --depth 1 origin "$version"
+    git -C "$dir/src" checkout -q FETCH_HEAD
+  else
+    git clone -q --depth 1 --branch "$version" "$GIT_URL" "$dir/src"
+  fi
+  compose_file="src/docker-compose.yml"
+  run_image="vibemachine-run:$version"
+else
+  for f in docker-compose.yml docker-compose.release.yml; do
+    fetch "$RAW_URL/$version/$f" "$dir/$f.tmp" || die "could not download $f of $version"
+    mv "$dir/$f.tmp" "$dir/$f"
+  done
+  compose_file="docker-compose.yml:docker-compose.release.yml"
+  run_image=""
+fi
+[ -z "${VIBEM_INSTALL_EXTRA_COMPOSE:-}" ] || compose_file="$compose_file:$VIBEM_INSTALL_EXTRA_COMPOSE"
+
+if [ -z "$host" ] && [ -f "$dir/.env" ]; then host="$(sed -n 's/^VIBEM_PUBLIC_HOSTS=//p' "$dir/.env")"; fi
+if [ -z "$host" ]; then
+  host="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$host" ] || host="$(ip route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')"
+  [ -n "$host" ] || die "could not find this machine's LAN address: pass --host <address>"
+fi
+
+# .env: everything compose needs, rewritten on every run from the values above (settings of the running master live
+# in its database, not here). Lines below the marker are yours and are kept.
+keep=""
+[ -f "$dir/.env" ] && keep="$(sed -n '/^# --- your settings below/,$p' "$dir/.env" | sed 1d)"
+{
+  say "# VibeMachine install (written by install.sh; edit below the marker, re-run install.sh to apply)."
+  say "COMPOSE_PROJECT_NAME=$PROJECT"
+  say "COMPOSE_FILE=$compose_file"
+  say "COMPOSE_PROFILES=master"
+  say "VIBEM_INSTALL_METHOD=$([ "$from_source" = 1 ] && echo install.sh-source || echo install.sh)"
+  say "VIBEM_INSTALL_DIR=$dir"
+  say "VIBEM_INSTALL_VERSION=$version"
+  say "VIBEM_TAG=$version"
+  [ -z "${VIBEM_REGISTRY:-}" ] || say "VIBEM_REGISTRY=$VIBEM_REGISTRY"
+  [ -z "$run_image" ] || say "VIBEM_RUN_IMAGE=$run_image"
+  say "VIBEM_PORT=$port"
+  say "VIBEM_UID=$uid"
+  say "VIBEM_GID=$gid"
+  say "VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || echo 0)"
+  say "VIBEM_NODE_DATA_DIR=$node_data"
+  say "VIBEM_PUBLIC_HOSTS=$host"
+  say "VIBEM_RUN_MASTER_URL=http://$host:$port"
+  say "# --- your settings below (kept by install.sh) ---"
+  [ -z "$keep" ] || say "$keep"
+} >"$dir/.env.tmp"
+mv "$dir/.env.tmp" "$dir/.env"
+chmod 600 "$dir/.env"
+
+if [ "$no_start" = 1 ]; then
+  say "Files written to $dir (--no-start): edit $dir/.env below the marker, then run install.sh again."
+  exit 0
+fi
+
+# ── Images and start ─────────────────────────────────────────────────────────
+if [ "$from_source" = 1 ]; then
+  step "Building the images (this takes a while)"
+  $DOCKER build -t "$run_image" -t vibemachine-run:latest -f "$dir/src/images/vibemachine-run/Dockerfile" "$dir/src"
+  compose build master
+else
+  step "Pulling the images of $version"
+  compose pull
+fi
+# The master's data volume belongs to the master's user (the image's default user is 1000).
+if [ "$uid" != 1000 ]; then
+  # shellcheck disable=SC2016 # the inner script expands $1 in the container
+  cid="$(compose run -d --no-deps -T --user 0:0 --entrypoint sh master -c \
+    '[ "$(stat -c %u:%g /data)" = "$1" ] || chown -R "$1" /data; [ -e /data/.owner ] || { echo "$1" >/data/.owner && chown "$1" /data/.owner; }' \
+    sh "$uid:$gid")"
+  [ "$($DOCKER wait "$cid")" = 0 ] || die "could not hand the data volume to $uid:$gid"
+  $DOCKER rm "$cid" >/dev/null 2>&1 || true
+fi
+
+step "Starting VibeMachine"
+compose up -d --no-build --remove-orphans
+master="$(compose ps -q master)"
+[ -n "$master" ] || die "the master container did not start (cd $dir && docker compose logs master)"
+i=0
+while :; do
+  state="$($DOCKER inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$master" 2>/dev/null || echo gone)"
+  [ "$state" = healthy ] && break
+  case "$state" in exited | dead | gone | unhealthy) die "the master is $state (cd $dir && docker compose logs master)" ;; esac
+  i=$((i + 1))
+  [ "$i" -lt 90 ] || die "the master did not become healthy in 3 minutes (cd $dir && docker compose logs master)"
+  sleep 2
+done
+
+# Setup still pending? Asked inside the container (the port may be firewalled from here); the master logs a fresh
+# setup code on every start until the owner password is set.
+pending="$($DOCKER exec "$master" node -e "fetch('http://127.0.0.1:3100/api/v1/auth/me').then((r) => r.json()).then((b) => console.log(b.setup_required))" 2>/dev/null || echo unknown)"
+code=""
+[ "$pending" = false ] || code="$(compose logs master 2>/dev/null | sed -n 's/.*setup code \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+say ""
+say "VibeMachine $version is running: http://$host:$port"
+if [ -n "$code" ]; then
+  say "Open it, enter the setup code $code and choose the owner password."
+else
+  say "Sign in with the owner password (setup was done before)."
+fi
+say "Manage it with: cd $dir && docker compose ps | logs -f master | pull && docker compose up -d"

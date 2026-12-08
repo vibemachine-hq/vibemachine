@@ -4215,3 +4215,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   versions. The node never pulls a run image it lacks (only the master's from the platform registry, VM-298), so the
   overlay adds a `run-image` service whose only job is that `up`/`pull` fetches the run image of the same tag; its
   stopped container keeps the image referenced.
+- 2026-12-08 (task VM-1332): **one-line installer: compose files + .env in /opt/vibemachine, no generated secrets.**
+  `install.sh` installs the release compose (VM-1331) rather than a bundle: the same files the docs describe, managed
+  with plain `docker compose` in the install dir (`COMPOSE_FILE`/`COMPOSE_PROFILES`/`COMPOSE_PROJECT_NAME` in `.env`).
+  It writes no secrets: the master generates its vault key in its data volume on first start and the owner password
+  is set through the printed setup code, so nothing secret sits in `.env` (still 0600). `.env` is rewritten on every
+  run from the options and what is installed (re-run = repair/move to `--version`), keeping the user's lines below a
+  marker. Health is read from the image's HEALTHCHECK and setup state from `/api/v1/auth/me` inside the container, so
+  a firewalled port does not fail the install. Docker is never installed by the script (owner plan: print the
+  distro's line instead).

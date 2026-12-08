@@ -46,6 +46,8 @@ compose() {
 }
 cleanup() {
   compose --profile master down -v --remove-orphans >/dev/null 2>&1 || true
+  # In a run the run container is attached to the project's network, so `down` cannot remove it.
+  docker network rm "${project}_default" >/dev/null 2>&1 || true
   for t in "${tagged[@]}"; do docker rmi "$t" >/dev/null 2>&1 || true; done
   rm -rf "$work"
 }
