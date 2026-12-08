@@ -125,10 +125,10 @@ export class ExternalSecrets {
    */
   problem(ref: string): string | null {
     const parts = parseExternalSecretRef(ref);
-    if (!parts) return `${ref}: expected <integration>:<mount>/<path>#<key>`;
+    if (!parts) return `secret ${ref}: expected <integration>:<mount>/<path>#<key>`;
     const row = this.deps.integration(parts.integration);
-    if (!row) return `${ref}: no integration named ${parts.integration}`;
-    if (!row.kinds.includes('secrets')) return `${ref}: ${row.name} is not a secrets integration`;
+    if (!row) return `secret ${ref}: no integration named ${parts.integration}`;
+    if (!row.kinds.includes('secrets')) return `secret ${ref}: ${row.name} is not a secrets integration`;
     return null;
   }
 
