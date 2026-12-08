@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
-import { chatDayLabel, fullTime, messageFullTime, messageTime, plural, readableSummary, sameDay } from './format.js';
+import {
+  chatDayLabel,
+  fullTime,
+  messageFullTime,
+  messageTime,
+  plural,
+  readableSummary,
+  sameDay,
+  shortId,
+  splitIds,
+} from './format.js';
 
 describe('readableSummary (task 342)', () => {
   it('turns ISO timestamps into a local day and clock time', () => {
@@ -77,5 +87,36 @@ describe('chat message times and day separators (task VM-72)', () => {
   it('sameDay compares local calendar days', () => {
     expect(sameDay(at(2026, 11, 29, 0, 0, 0), at(2026, 11, 29, 23, 59, 59))).toBe(true);
     expect(sameDay(at(2026, 11, 29, 23, 59, 59), at(2026, 11, 30, 0, 0, 0))).toBe(false);
+  });
+});
+
+describe('ids and raw API failures in activity summaries (VM-1243)', () => {
+  const id = '01M99NC3DDKRNXR716W4TCQVAC';
+  it('reads a raw API failure as its message with the HTTP status', () => {
+    expect(
+      readableSummary(
+        `owner via controller proposal ${id}: failed: PATCH /projects/shop/config → 400 validation_failed: invalid project config`,
+      ),
+    ).toBe(`owner via controller proposal ${id}: failed: HTTP 400: invalid project config`);
+  });
+
+  it('turns kind:<id> into words before the id', () => {
+    expect(readableSummary(`secret INTEGRATION_PLANE_TRACKER_TOKEN created for integration:${id}`)).toBe(
+      `secret INTEGRATION_PLANE_TRACKER_TOKEN created for integration ${id}`,
+    );
+    // Not an id: left alone.
+    expect(readableSummary('policy merge:auto set')).toBe('policy merge:auto set');
+  });
+
+  it('splits text around ULIDs; the short id is the last 8 characters in lower case', () => {
+    expect(splitIds(`chat request ${id} cancelled: dismissed`)).toEqual([
+      'chat request ',
+      { id },
+      ' cancelled: dismissed',
+    ]);
+    expect(splitIds('no ids here')).toEqual(['no ids here']);
+    expect(splitIds(id)).toEqual([{ id }]);
+    expect(splitIds('SHO-12 done')).toEqual(['SHO-12 done']);
+    expect(shortId(id)).toBe('w4tcqvac');
   });
 });

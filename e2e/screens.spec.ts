@@ -6487,6 +6487,61 @@ test('phone touch targets are at least 44 px: run pages and their tabs, the Stop
   expect(w.problems).toEqual([]);
 });
 
+test('activity summaries: short mono ids, kind words, readable API failures, on /activity and the Dashboard (VM-1243)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const REQ = '01M99NC3DDKRNXR716W4TCQVAC';
+  const INTEG = '01M99NC4HZ5BYGQ9JX2V7KXF1M';
+  const PROPOSAL = '01M99JAQ6N6187K37W72CDA69C';
+  const ts = new Date().toISOString();
+  const ev = (id: string, type: string, summary: string) => ({
+    id,
+    seq: 1,
+    ts,
+    type,
+    actor: 'owner',
+    project_id: null,
+    summary,
+    data: {},
+    run_id: null,
+    task_id: null,
+    node_id: null,
+    schema_version: 1,
+    request_id: null,
+    trace_id: null,
+  });
+  const items = [
+    ev('01JVM1243EV000000000000003', 'chat_request.cancelled', `chat request ${REQ} cancelled: dismissed by the owner`),
+    ev('01JVM1243EV000000000000002', 'secret.created', `secret PLANE_TRACKER_TOKEN created for integration:${INTEG}`),
+    ev(
+      '01JVM1243EV000000000000001',
+      'confirmation.failed',
+      `owner via controller proposal ${PROPOSAL}: failed: PATCH /projects/shop/config → 400 validation_failed: invalid project config`,
+    ),
+  ];
+  await page.route('**/api/v1/activity?**', (r) => r.fulfill({ json: { items, next_cursor: null } }));
+  for (const path of ['/activity', '/']) {
+    await page.goto(`${base()}${path}`);
+    await settle(page);
+    const row = (text: string) => page.locator('li').filter({ hasText: text }).filter({ visible: true }).first();
+    const req = row('cancelled: dismissed by the owner');
+    await expect(req).toContainText('chat request w4tcqvac cancelled');
+    await expect(req.locator(`span[title="${REQ}"]`)).toHaveCSS('font-family', /mono/i);
+    await expect(row('PLANE_TRACKER_TOKEN')).toContainText('created for integration 2v7kxf1m');
+    const failed = row('invalid project config');
+    await expect(failed).toContainText(
+      `proposal ${PROPOSAL.slice(-8).toLowerCase()}: failed: HTTP 400: invalid project config`,
+    );
+    await expect(failed).not.toContainText('validation_failed');
+    await expect(failed).not.toContainText('PATCH /projects');
+    // No 26-character id as visible text anywhere in the rows.
+    for (const id of [REQ, INTEG, PROPOSAL]) await expect(page.getByText(id)).toHaveCount(0);
+    await check(page, w, info, `vm1243-activity-${path === '/' ? 'dashboard' : 'page'}`);
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('transcript: owner chat messages are right-aligned bubbles; a steer note keeps the steer look (VM-368)', async ({
   page,
 }, info) => {
