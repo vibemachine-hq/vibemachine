@@ -6393,6 +6393,9 @@ like `notifications.*`: a controller that could re-point a role could route code
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
   hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
   `git.poll_minutes`, model policy and limits behaviour.
+- Until routing by integration name (VM-1322), notifications reach only the built-in web push row and the rows mirrored
+  from the channel settings (`notifications.<channel>`); a notify integration added on Integrations › Notifications is
+  marked "not used yet" on its card and in the Add dialog, and the `notify` role warns about it (VM-1249).
 - API: `GET /projects/:id/integrations` → per role `{value, effective, source}`; set through config
   (`vibem config set integrations.roles.registry harbor --project p`) or `vibem integration use <name> --role
   registry [--project p]`.

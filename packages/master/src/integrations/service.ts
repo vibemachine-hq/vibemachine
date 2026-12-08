@@ -49,6 +49,8 @@ import {
   parseExternalSecretRef,
   type SecretRefInput,
   type UnusedSecrets,
+  notifyRouted,
+  NOTIFY_NOT_ROUTED,
 } from '@vibem/shared';
 import { z, type ZodType } from 'zod';
 import type { Repositories } from '../db/index.js';
@@ -1144,6 +1146,8 @@ export class IntegrationService {
         const row = this.find(name)!;
         if (!effective.some((e) => e.id === row.id))
           effective.push({ id: row.id, name: row.name, provider: row.provider });
+        // An added notify integration is picked but receives nothing yet (VM-1249; routing by name is VM-1322).
+        if (role === 'notify' && !notifyRouted(row)) warnings.push(`${row.name}: ${NOTIFY_NOT_ROUTED}`);
       }
       const value = multiple ? names : (names[0] ?? null);
       return { role, kind, multiple, value, source, effective, warnings };

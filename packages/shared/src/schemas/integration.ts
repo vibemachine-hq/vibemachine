@@ -251,6 +251,22 @@ export type IntegrationSource = (typeof INTEGRATION_SOURCES)[number];
 export const INTEGRATION_HEALTH_STATES = ['ok', 'degraded', 'failing', 'unknown'] as const;
 export type IntegrationHealthState = (typeof INTEGRATION_HEALTH_STATES)[number];
 
+/**
+ * Whether notifications can reach a notify integration (VM-1249). Delivery and routing still run on the legacy
+ * channels (`notifications.channels`/`.routes`/`.<channel>`), which the built-in web push row and the rows mirrored
+ * from those settings stand for; a notify integration added on Integrations is not routed yet (routing by integration
+ * name, SPEC §17.44.5, is VM-1322). Rows of other kinds answer true.
+ */
+export function notifyRouted(i: { kinds: readonly string[]; source: IntegrationSource }): boolean {
+  return !i.kinds.includes('notify') || i.source === 'builtin' || i.source === 'migrated';
+}
+
+/** Why an added notify integration receives nothing yet, and what to do instead (card, Add dialog, role warnings). */
+export const NOTIFY_NOT_ROUTED =
+  'Not used for notifications yet: they still go out only through the channel cards of Integrations › Notifications ' +
+  '(Web push, Telegram, ntfy, …), routed per event in Settings › Notifications. To get notifications through this ' +
+  'service, set it up in its channel card.';
+
 /** Key of an integration's `health` inbox item (§17.44.3). */
 export const integrationHealthKey = (id: string): string => `integration:${id}`;
 
