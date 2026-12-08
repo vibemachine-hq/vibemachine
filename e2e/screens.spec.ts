@@ -6677,6 +6677,31 @@ test('activity summaries: short mono ids, kind words, readable API failures, on 
   expect(w.problems).toEqual([]);
 });
 
+test("Settings › Secrets: the master's generated keys are system secrets with Rotate as the only action (VM-1248)", async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // The key exists once Web Push was used (generated on first use).
+  expect((await page.request.get(`${base()}/api/v1/push/key`)).ok()).toBe(true);
+  await page.goto(`${base()}/settings/secrets`);
+  await settle(page);
+  const row = page.locator('tr', { hasText: 'VIBEM_VAPID_KEYS' }).filter({ visible: true });
+  await expect(row).toContainText('system · Web Push keys');
+  await expect(row).toContainText('Web Push notifications');
+  await expect(row.getByRole('button')).toHaveCount(1);
+  await expect(row.getByRole('button', { name: 'Rotate VIBEM_VAPID_KEYS' })).toBeVisible();
+  await check(page, w, info, 'vm1248-secrets');
+  // The dialog says what rotating does; cancelled here (the worker's master keeps its keys for the other tests).
+  await row.getByRole('button', { name: 'Rotate VIBEM_VAPID_KEYS' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText('Rotate VIBEM_VAPID_KEYS?');
+  await expect(dialog).toContainText('Every device then has to enable notifications again');
+  await check(page, w, info, 'vm1248-rotate-dialog');
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(w.problems).toEqual([]);
+});
+
 test('transcript: owner chat messages are right-aligned bubbles; a steer note keeps the steer look (VM-368)', async ({
   page,
 }, info) => {
