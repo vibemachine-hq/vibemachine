@@ -74,6 +74,41 @@ const ref = (over: Partial<FilesRequest>): FilesRequest => ({
 });
 const live = (over: Partial<FilesRequest>): FilesRequest => ref({ source: { session: SESSION }, ...over });
 
+describe('an inherited GIT_DIR / GIT_WORK_TREE (VM-1103)', () => {
+  it('the browse copy and the live worktree are read, not the repository the node env points at', async () => {
+    const decoy = join(root, 'decoy');
+    mkdirSync(decoy, { recursive: true });
+    git(decoy, 'init', '-q', '-b', 'main');
+    writeFileSync(join(decoy, 'DECOY.md'), 'wrong repo\n');
+    git(decoy, 'add', '-A');
+    git(decoy, 'commit', '-q', '-m', 'decoy');
+    const saved = { dir: process.env.GIT_DIR, tree: process.env.GIT_WORK_TREE, index: process.env.GIT_INDEX_FILE };
+    process.env.GIT_DIR = join(decoy, '.git');
+    process.env.GIT_WORK_TREE = decoy;
+    process.env.GIT_INDEX_FILE = join(decoy, '.git', 'index');
+    try {
+      const atRef = (await browser().handle(ref({}))) as FilesTree;
+      expect(atRef.commit).toBe(mainSha);
+      expect(atRef.entries.map((e) => e.path)).not.toContain('DECOY.md');
+      const inWorktree = (await browser().handle(live({ op: 'read', path: 'README.md' }))) as FilesRead;
+      expect(inWorktree.content).toContain('UNCOMMITTED line');
+      const found = (await browser().handle(live({ op: 'search', query: 'tax' }))) as FilesSearch;
+      expect(found.matches.map((m) => m.path)).toContain('notes.txt');
+      const diff = (await browser().handle(live({ op: 'diff' }))) as FilesDiff;
+      expect(JSON.stringify(diff)).toContain('README.md');
+    } finally {
+      for (const [k, v] of [
+        ['GIT_DIR', saved.dir],
+        ['GIT_WORK_TREE', saved.tree],
+        ['GIT_INDEX_FILE', saved.index],
+      ] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+  });
+});
+
 describe('FileBrowser at a ref (browse copy)', () => {
   it('tree lists files and dirs with sizes; a path narrows it', async () => {
     const t = (await browser().handle(ref({}))) as FilesTree;

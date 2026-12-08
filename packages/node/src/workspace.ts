@@ -51,6 +51,7 @@ import {
   RULES_MAX_BYTES,
   RULES_SOURCE,
 } from '@vibem/shared/node';
+import { gitEnv } from './git-env.js';
 import { CLONE_PLAN_FILE, writeClonePlan, type ClonedRepo, type ClonePlan, type ClonePlanRepo } from './clone-plan.js';
 
 /** Runs git; rejects with stderr on a non-zero exit. */
@@ -98,7 +99,8 @@ export const hostGit = (timeoutMs = 10 * 60_000): GitRunner => ({
         [...args],
         {
           cwd: opts.cwd,
-          env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts.env },
+          // Never an inherited GIT_DIR/GIT_WORK_TREE: git works on the repo in `cwd` (VM-1103).
+          env: gitEnv({ GIT_TERMINAL_PROMPT: '0', ...opts.env }),
           timeout: opts.timeoutMs ?? timeoutMs,
           maxBuffer: 16 * 1024 * 1024,
         },
