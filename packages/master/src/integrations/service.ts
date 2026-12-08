@@ -1145,8 +1145,19 @@ export class IntegrationService {
         if (!effective.some((e) => e.id === row.id))
           effective.push({ id: row.id, name: row.name, provider: row.provider });
       }
+      // An empty ai role means every allowed account (SPEC §17.44.5, VM-1255): list them, so the role never reads
+      // "none" while runs use them. Names that all stopped qualifying fall back the same way.
+      const all = role === 'ai' && effective.length === 0;
+      if (all) {
+        for (const row of this.repo.list()) {
+          const allowed = row.allowed_projects.length === 0 || row.allowed_projects.includes(project.id);
+          if (!row.kinds.includes(kind) || !row.enabled || !allowed) continue;
+          effective.push({ id: row.id, name: row.name, provider: row.provider });
+        }
+        effective.sort((a, b) => a.name.localeCompare(b.name));
+      }
       const value = multiple ? names : (names[0] ?? null);
-      return { role, kind, multiple, value, source, effective, warnings };
+      return { role, kind, multiple, value, source, effective, warnings, ...(all ? { all: true } : {}) };
     });
     return { project_id: project.id, roles };
   }

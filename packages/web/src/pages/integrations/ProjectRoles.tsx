@@ -23,6 +23,15 @@ export const SOURCE_LABEL: Record<ProjectIntegrationRole['source'], string> = {
   default: 'platform default',
 };
 
+/**
+ * The words for a role that means every allowed integration (an empty ai role, VM-1255): runs use every allowed
+ * account, so it never reads "none".
+ */
+export function allLabel(r: Pick<ProjectIntegrationRole, 'effective'>): string {
+  const n = r.effective.length;
+  return n ? `every allowed account (${n}):` : 'every allowed account (none allowed yet)';
+}
+
 /** The tab an integration of this role's kind is listed on. */
 export function tabPathOf(kind: string): string {
   return INTEGRATION_TABS.find((t) => t.kind === kind)?.path ?? 'git';
@@ -142,6 +151,7 @@ export function RoleRow({
       <div className="min-w-0 md:w-64 md:shrink-0">
         <div className="text-[13px] font-[650] capitalize">{label}</div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx2">
+          {r.all ? <span>{allLabel(r)}</span> : null}
           {r.effective.length ? (
             r.effective.map((e) => (
               <Link
@@ -153,7 +163,7 @@ export function RoleRow({
                 {e.name}
               </Link>
             ))
-          ) : (
+          ) : r.all ? null : (
             <span className="text-tx3">none</span>
           )}
           <Pill tone={r.source === 'project' ? 'ac' : 'tx3'}>{SOURCE_LABEL[r.source]}</Pill>
