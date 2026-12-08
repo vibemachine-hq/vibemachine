@@ -213,5 +213,13 @@ test('inbox: issue intake cards create, merge and decline issues; repos lists th
   await expect(rows.filter({ hasText: 'Купіть підписників' }).getByTestId('issue-intake')).toContainText('declined');
   await expect(rows.filter({ hasText: 'Export the report to CSV' })).toContainText(created.key);
   await shot(page, info, 'vm1227-intake-repos');
+
+  // The stranger's task is marked untrusted in the drawer, with its source and no approval yet (VM-844).
+  await page.goto(`${base}/projects/${project.slug}/board?task=${created.key}`);
+  const trust = page.getByTestId('task-untrusted');
+  await expect(trust).toContainText('untrusted');
+  await expect(trust).toContainText('needs approval');
+  await expect(trust.getByRole('link')).toContainText(`/issues/${csv.number}`);
+  await shot(page, info, 'vm844-untrusted-drawer');
   expect(problems).toEqual([]);
 });
