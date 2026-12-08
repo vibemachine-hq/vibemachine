@@ -260,6 +260,16 @@ describe('GitHub App as the auth method (VM-1159)', () => {
     const adapter = new GitHubIntegrationAdapter({ fetch: g.fetch });
     const git = adapter.facets.git(appCfg()) as GitHubProvider;
     expect(await git.gitCredential()).toEqual({ username: 'x-access-token', password: 'ghs_minted' });
+    // An installation token lives an hour: nodes push through the master's proxy (VM-1355); a PAT does not expire.
+    expect(git.gitCredentialExpires()).toBe(true);
+    expect(
+      (
+        adapter.facets.git({
+          ...appCfg(),
+          auth: { method: 'token', username: null, secret: 'pat', extra: {} },
+        } as IntegrationConfig) as GitHubProvider
+      ).gitCredentialExpires(),
+    ).toBe(false);
     expect((await git.check()).ok).toBe(true);
     expect((await git.createRepo({ name: 'shop' })).fullName).toBe('acme/shop');
     expect(g.calls.find((c) => c.url.endsWith('/orgs/acme/repos'))?.auth).toBe('Bearer ghs_minted');

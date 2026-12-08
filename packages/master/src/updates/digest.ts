@@ -117,6 +117,11 @@ function offerGroups(offers: readonly ToolOffer[]): { label: string; nodes: stri
   return [...groups].map(([label, nodes]) => ({ label, nodes: [...new Set(nodes)].sort() }));
 }
 
+/** How a master release reads (VM-1360): `v0.6.0`, `v0.6.0-rc.1`, `nightly 0.6.1-nightly.20261209`. */
+export function releaseLabel(r: Pick<MasterRelease, 'kind' | 'tag' | 'version'>): string {
+  return r.kind === 'nightly' ? `nightly ${r.version}` : r.tag;
+}
+
 /** The digest's title and body from its lines (pure), null when nothing is due. */
 export function renderDigest(
   offers: readonly ToolOffer[],
@@ -128,10 +133,11 @@ export function renderDigest(
   const lines: string[] = [];
   if (master) {
     const r = master.release;
-    head.push(`VibeMachine ${r.channel === 'stable' ? r.tag : r.version}`);
+    head.push(`VibeMachine ${releaseLabel(r)}`);
     lines.push(
-      `VibeMachine ${r.channel === 'stable' ? `v${master.current} → ${r.tag}` : `${master.current} → ${r.version}`} ` +
-        `(channel ${r.channel}${r.published_at ? `, published ${r.published_at.slice(0, 10)}` : ''}).`,
+      `VibeMachine ${/^\d/.test(master.current) ? `v${master.current}` : master.current} → ${releaseLabel(r)} ` +
+        `(channel ${r.channel}` +
+        `${r.nightly ? `, nightly of ${r.nightly}` : r.published_at ? `, published ${r.published_at.slice(0, 10)}` : ''}).`,
       'Settings › Updates & backups shows the release notes; **Update now** there (or `vibem system update apply`) ' +
         'runs the self-update pipeline: backup, update, health check, automatic rollback. Nothing installs by itself ' +
         '(`updates.auto_apply`).',

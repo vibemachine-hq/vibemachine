@@ -302,7 +302,9 @@ import { builtinRemote, publishRefUpdates } from './git/ref-events.js';
 import {
   GitReadProxy,
   NODE_PROXY_ENV,
+  NODE_PROXY_REPOS_ENV,
   NODE_PROXY_TOKEN_ENV,
+  nodeProxyRepos,
   projectReadProxyUpstream,
   READ_PROXY_PREFIX,
   registerGitReadProxy,
@@ -2257,11 +2259,21 @@ export async function buildApp({
                   // the master (`masterSshMerge`).
                   const sshSource = (run: { id: string; project_id: string }): Record<string, string> => {
                     const project = db.repos.projects.get(run.project_id);
-                    if (!project || !gitReadProxy || !deployKeys) return {};
-                    const sshRepos = db.repos.repos.list(project.id).filter((r) => sshRemote(r.remote));
-                    if (sshRepos.length === 0) return {};
+                    if (!project || !gitReadProxy) return {};
+                    const sshRepos = deployKeys
+                      ? db.repos.repos.list(project.id).filter((r) => sshRemote(r.remote))
+                      : [];
+                    // The provider's credential expires within a session (a GitHub App, VM-1355): its https repos go
+                    // through the proxy too, which reads the credential per request.
+                    let viaProxy: string[];
+                    try {
+                      viaProxy = nodeProxyRepos(db.repos.repos.list(project.id), projectGit.forProject(project.id));
+                    } catch {
+                      viaProxy = [];
+                    }
+                    if (sshRepos.length === 0 && viaProxy.length === 0) return {};
                     // Repos with their own vault key (VM-833) need no deploy key.
-                    if (sshRepos.some((r) => !r.credential)) deployKeys.ensure(project);
+                    if (deployKeys && sshRepos.some((r) => !r.credential)) deployKeys.ensure(project);
                     const own = db.repos.runs.get(run.id);
                     // The branch the node may push: the run's own, a workspace terminal's (task 481); scripts read only.
                     const branch = own
@@ -2277,7 +2289,11 @@ export async function buildApp({
                       project.id,
                       branch && /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/.test(branch) ? { branch } : undefined,
                     );
-                    return { [NODE_PROXY_TOKEN_ENV]: token, [NODE_PROXY_ENV]: READ_PROXY_PREFIX };
+                    return {
+                      [NODE_PROXY_TOKEN_ENV]: token,
+                      [NODE_PROXY_ENV]: READ_PROXY_PREFIX,
+                      ...(viaProxy.length ? { [NODE_PROXY_REPOS_ENV]: viaProxy.join(',') } : {}),
+                    };
                   };
                   // Credentials of generic remotes (node-only, task 332).
                   const remoteSource = (run: { id: string; project_id: string }): Record<string, string> =>

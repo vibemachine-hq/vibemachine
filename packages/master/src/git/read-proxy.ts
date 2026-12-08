@@ -96,6 +96,29 @@ export const READ_PROXY_PREFIX = '/git-proxy';
  */
 export const NODE_PROXY_TOKEN_ENV = 'VIBEM_GIT_NODE_PROXY_TOKEN';
 export const NODE_PROXY_ENV = 'VIBEM_GIT_NODE_PROXY';
+/**
+ * Session env (node-only, VM-1355): the http(s) repos, comma-separated, the node reaches through the proxy with its
+ * token like SSH repos, because the provider's credential expires within a session (a GitHub App installation token):
+ * a copy handed to the node at the start would be stale by the post-run push. The proxy reads it per request.
+ */
+export const NODE_PROXY_REPOS_ENV = 'VIBEM_GIT_NODE_PROXY_REPOS';
+
+/**
+ * The repos of {@link NODE_PROXY_REPOS_ENV} for a project on `git`: none unless its credential expires within a
+ * session (`gitCredentialExpires`, a GitHub App); then the http(s) repos it serves (provider access, no own credential),
+ * by name. Names the proxy path cannot carry are left out (the node keeps its own copy for them).
+ */
+export function nodeProxyRepos(
+  repos: readonly { name: string; remote: string; credential: string | null; provider_access: boolean }[],
+  git: { gitCredentialExpires?(): boolean } | undefined,
+): string[] {
+  if (!git?.gitCredentialExpires?.()) return [];
+  const name = new RegExp(`^${NAME}$`);
+  return repos
+    .filter((r) => /^https?:\/\//i.test(r.remote) && !r.credential && r.provider_access)
+    .map((r) => r.name)
+    .filter((n) => name.test(n));
+}
 
 const NAME = '[A-Za-z0-9][A-Za-z0-9._-]{0,99}';
 const PATH = new RegExp(`^/git-proxy/(?:(${NAME})/)?(${NAME})\\.git(/info/refs|/git-upload-pack|/git-receive-pack)$`);

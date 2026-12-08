@@ -377,6 +377,12 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    */
   gitCredential?(): Promise<{ username: string; password: string } | null>;
   /**
+   * True when {@link gitCredential} expires within a session (a GitHub App installation token lives an hour, VM-1355):
+   * nodes then reach the provider's repos through the master's git proxy, which reads the credential per request,
+   * instead of holding a copy that is stale by the post-run push. Absent = it does not expire.
+   */
+  gitCredentialExpires?(): boolean;
+  /**
    * Protects branches (task 287): no force push or deletion, and only the provider's own identity (the admin account
    * the master acts as — merges, seeding) may push; machine accounts of runs cannot, whatever their token. Idempotent.
    */

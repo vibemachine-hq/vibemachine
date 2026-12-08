@@ -8,8 +8,10 @@ import {
   isNewer,
   MasterReleaseCheck,
   memoryStateStore,
+  newestPrerelease,
   newestStable,
   parseBearerChallenge,
+  prereleaseTag,
   type ReleaseSource,
   type SourceCommit,
   type UpdatesConfig,
@@ -35,7 +37,7 @@ function fakeSource(over: Partial<ReleaseSource> = {}): ReleaseSource & { calls:
         commit: null,
       }
     ),
-    commits: async () => (calls.push('commits'), []),
+    commit: async (ref) => (calls.push(`commit ${ref}`), null),
     compare: async () => null,
     ...over,
   };
@@ -78,11 +80,13 @@ describe('newestStable / isNewer', () => {
     expect(newestStable(['main', 'latest'])).toBeNull();
   });
 
-  it('compares stable by version and main by commit', () => {
+  it('compares by version; build metadata is ignored', () => {
     const stable = {
       version: '0.5.0',
       tag: 'v0.5.0',
       channel: 'stable' as const,
+      kind: 'release' as const,
+      nightly: null,
       commit: null,
       published_at: null,
       notes: null,
@@ -90,16 +94,110 @@ describe('newestStable / isNewer', () => {
     };
     expect(isNewer(stable, null, { version: '0.4.0', commit: null })).toBe(true);
     expect(isNewer(stable, null, { version: '0.5.0', commit: null })).toBe(false);
-    const main = {
+    const nightly = {
       ...stable,
-      version: 'main@bbbbbbbb',
-      tag: 'sha-bbbbbbbb',
-      channel: 'main' as const,
-      commit: SHA('b'),
+      version: '0.5.1-nightly.20261209',
+      tag: '0.5.1-nightly.20261209',
+      channel: 'prerelease' as const,
+      kind: 'nightly' as const,
+      nightly: '2026-12-09',
     };
-    expect(isNewer(main, true, { version: '0.5.0', commit: SHA('a') })).toBe(true);
-    expect(isNewer(main, false, { version: '0.5.0', commit: SHA('a') })).toBe(false);
-    expect(isNewer(main, null, { version: '0.5.0', commit: SHA('b') })).toBe(false);
+    // A nightly is newer than the release it follows and older than the next one.
+    expect(isNewer(nightly, null, { version: '0.5.0', commit: SHA('a') })).toBe(true);
+    expect(isNewer(nightly, null, { version: '0.5.1-nightly.20261208+aaaaaaaa', commit: SHA('a') })).toBe(true);
+    expect(isNewer(nightly, null, { version: '0.5.1-nightly.20261209+bbbbbbbb', commit: SHA('b') })).toBe(false);
+    expect(isNewer(nightly, null, { version: '0.5.1', commit: null })).toBe(false);
+  });
+});
+
+describe('the prerelease channel (VM-1360)', () => {
+  it('knows releases, release candidates and nightlies; other tags are not releases', () => {
+    expect(prereleaseTag('v0.6.0')).toEqual({ tag: 'v0.6.0', version: '0.6.0', kind: 'release', nightly: null });
+    expect(prereleaseTag('v0.6.0-rc.2')).toMatchObject({ version: '0.6.0-rc.2', kind: 'rc' });
+    expect(prereleaseTag('0.6.1-nightly.20261209')).toEqual({
+      tag: '0.6.1-nightly.20261209',
+      version: '0.6.1-nightly.20261209',
+      kind: 'nightly',
+      nightly: '2026-12-09',
+    });
+    for (const t of ['nightly', 'latest', 'main', 'sha-1234abcd', 'v0.6.0-beta.1', '0.6.0', 'v0.6.0-nightly.20261209'])
+      expect(prereleaseTag(t), t).toBeNull();
+  });
+
+  it('the newest by semver: never older than the newest release, rc above its own nightlies', () => {
+    const v = (tags: string[]) => newestPrerelease(tags)?.tag;
+    expect(v(['v0.5.0', '0.5.1-nightly.20261209', '0.5.1-nightly.20261210', 'nightly', 'sha-1234abcd'])).toBe(
+      '0.5.1-nightly.20261210',
+    );
+    // The release that follows the nightlies wins over them.
+    expect(v(['v0.5.0', '0.5.1-nightly.20261210', 'v0.5.1'])).toBe('v0.5.1');
+    // A release candidate is newer than the nightlies of its version (semver: nightly < rc), older than the release.
+    expect(v(['v0.5.0', '0.6.0-nightly.20261211', 'v0.6.0-rc.1'])).toBe('v0.6.0-rc.1');
+    expect(v(['v0.6.0-rc.1', 'v0.6.0-rc.10', 'v0.6.0-rc.2'])).toBe('v0.6.0-rc.10');
+    expect(v(['v0.6.0-rc.2', 'v0.6.0'])).toBe('v0.6.0');
+    // Dates compare as numbers, across months and years.
+    expect(v(['0.5.1-nightly.20261231', '0.5.1-nightly.20270101'])).toBe('0.5.1-nightly.20270101');
+    expect(v(['main', 'latest'])).toBeUndefined();
+  });
+
+  it('a nightly: its commit from the nightly git tag, notes from the compare, the date', async () => {
+    const compare = vi.fn(async () => ({
+      status: 'ahead' as const,
+      commits: [
+        { sha: SHA('d'), message: 'feat: older', date: null, url: null },
+        { sha: SHA('b'), message: 'fix(web): a fix (VM-1)', date: null, url: null },
+      ],
+      url: 'https://github.com/x/y/compare/a...b',
+    }));
+    const commit = vi.fn(async (): Promise<SourceCommit> => ({
+      sha: SHA('b'),
+      message: 'fix(web): a fix (VM-1)\n\nbody',
+      date: '2026-12-09T01:10:00Z',
+      url: 'https://github.com/x/y/commit/b',
+    }));
+    const { c } = checker({
+      config: { channel: 'prerelease' },
+      source: fakeSource({
+        tags: async () => ['v0.5.0', '0.5.1-nightly.20261208', '0.5.1-nightly.20261209', 'nightly', 'sha-bbbbbbbb'],
+        commit,
+        compare,
+      }),
+      build: { version: '0.5.0+aaaaaaaa', commit: SHA('a') },
+    });
+    const s = await c.check();
+    expect(commit).toHaveBeenCalledWith('nightly');
+    expect(compare).toHaveBeenCalledWith(SHA('a'), SHA('b'));
+    expect(s.latest).toMatchObject({
+      version: '0.5.1-nightly.20261209',
+      tag: '0.5.1-nightly.20261209',
+      channel: 'prerelease',
+      kind: 'nightly',
+      nightly: '2026-12-09',
+      commit: SHA('b'),
+      url: 'https://github.com/x/y/compare/a...b',
+    });
+    expect(s.latest?.notes).toBe('- fix(web): a fix (VM-1) (bbbbbbbb)\n- feat: older (dddddddd)');
+    expect(c.available()?.tag).toBe('0.5.1-nightly.20261209');
+  });
+
+  it('a release candidate on prerelease has its GitHub release; stable never offers it', async () => {
+    const tags = async () => ['v0.5.0', 'v0.6.0-rc.1', '0.5.1-nightly.20261209'];
+    const pre = checker({ config: { channel: 'prerelease' }, source: fakeSource({ tags }) });
+    expect((await pre.c.check()).latest).toMatchObject({
+      tag: 'v0.6.0-rc.1',
+      kind: 'rc',
+      channel: 'prerelease',
+      notes: '## v0.6.0-rc.1\n- fixes',
+    });
+    const stable = checker({ source: fakeSource({ tags }) });
+    expect((await stable.c.check()).latest).toMatchObject({ tag: 'v0.5.0', kind: 'release', channel: 'stable' });
+  });
+
+  it('the old channel name main is read as prerelease', async () => {
+    const { c } = checker({ config: { channel: 'main' }, source: fakeSource({ tags: async () => ['v0.5.0'] }) });
+    expect((await c.check()).channel).toBe('prerelease');
+    expect(c.available()?.tag).toBe('v0.5.0');
+    expect(c.due()).toBe(false);
   });
 });
 
@@ -158,44 +256,9 @@ describe('MasterReleaseCheck', () => {
   it('a changed channel hides the old find and is due again', async () => {
     const { c, config } = checker({});
     await c.check();
-    config.channel = 'main';
+    config.channel = 'prerelease';
     expect(c.available()).toBeNull();
     expect(c.due()).toBe(true);
-  });
-
-  it('main: the newest commit with a published sha image, notes from the compare', async () => {
-    const commits: SourceCommit[] = [
-      { sha: SHA('c'), message: 'feat: not built yet', date: '2026-12-08T11:00:00Z', url: null },
-      {
-        sha: SHA('b'),
-        message: 'fix(web): a fix (VM-1)\n\nbody',
-        date: '2026-12-08T10:00:00Z',
-        url: 'https://github.com/x/y/commit/b',
-      },
-    ];
-    const compare = vi.fn(async () => ({
-      status: 'ahead' as const,
-      commits: [
-        { sha: SHA('d'), message: 'feat: older', date: null, url: null },
-        { sha: SHA('b'), message: 'fix(web): a fix (VM-1)', date: null, url: null },
-      ],
-      url: 'https://github.com/x/y/compare/a...b',
-    }));
-    const { c } = checker({
-      config: { channel: 'main' },
-      source: fakeSource({ commits: async () => commits, compare }),
-    });
-    const s = await c.check();
-    expect(compare).toHaveBeenCalledWith(SHA('a'), SHA('b'));
-    expect(s.latest).toMatchObject({
-      version: 'main@bbbbbbbb',
-      tag: 'sha-bbbbbbbb',
-      channel: 'main',
-      commit: SHA('b'),
-      url: 'https://github.com/x/y/compare/a...b',
-    });
-    expect(s.latest?.notes).toBe('- fix(web): a fix (VM-1) (bbbbbbbb)\n- feat: older (dddddddd)');
-    expect(c.available()?.tag).toBe('sha-bbbbbbbb');
   });
 
   it('auto_apply hands a new release over once per tag; off by default', async () => {
@@ -306,6 +369,17 @@ describe('githubReleaseSource', () => {
 
   it('a GitHub error is an error, not "no release"', async () => {
     const fetch = vi.fn(async () => new Response('rate limited', { status: 403 }));
-    await expect(githubReleaseSource({ fetch }).commits()).rejects.toThrow('answered 403');
+    await expect(githubReleaseSource({ fetch }).commit('nightly')).rejects.toThrow('answered 403');
+  });
+
+  it('a ref that does not exist is null (no nightly yet)', async () => {
+    const fetch = vi.fn(async (url: string) =>
+      url.endsWith('/commits/nightly')
+        ? new Response('{}', { status: 422 })
+        : Response.json({ sha: SHA('b'), html_url: 'u', commit: { message: 'm', committer: { date: 'd' } } }),
+    );
+    const source = githubReleaseSource({ fetch });
+    expect(await source.commit('nightly')).toBeNull();
+    expect(await source.commit('develop')).toEqual({ sha: SHA('b'), message: 'm', date: 'd', url: 'u' });
   });
 });

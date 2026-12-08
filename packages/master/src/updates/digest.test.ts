@@ -182,6 +182,8 @@ describe('UpdateDigest: the master release (VM-1334)', () => {
     version: '0.5.0',
     tag: 'v0.5.0',
     channel: 'stable' as const,
+    kind: 'release' as const,
+    nightly: null,
     commit: null,
     published_at: '2026-12-08T10:00:00Z',
     notes: '- notes',
@@ -199,6 +201,23 @@ describe('UpdateDigest: the master release (VM-1334)', () => {
     expect(d.context).toContain('Update now');
     expect(d.context).toContain('Release: https://github.com/vibemachine-hq/vibemachine/releases/tag/v0.5.0');
     expect(d.context).toContain('\n\nTools (policy');
+  });
+
+  it('a nightly says its channel and date (VM-1360)', () => {
+    const nightly = {
+      ...release,
+      version: '0.5.1-nightly.20261209',
+      tag: '0.5.1-nightly.20261209',
+      channel: 'prerelease' as const,
+      kind: 'nightly' as const,
+      nightly: '2026-12-09',
+      url: null,
+    };
+    const d = renderDigest([], [], { current: '0.5.0', release: nightly })!;
+    expect(d.title).toBe('Updates available: VibeMachine nightly 0.5.1-nightly.20261209');
+    expect(d.context.split('\n')[0]).toBe(
+      'VibeMachine v0.5.0 → nightly 0.5.1-nightly.20261209 (channel prerelease, nightly of 2026-12-09).',
+    );
   });
 
   it('opens one calm item for the release alone and resolves it when it is gone', () => {

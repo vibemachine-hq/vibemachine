@@ -2268,9 +2268,13 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'updates.channel': {
       label: 'Update channel',
       description:
-        'stable: the newest release vX.Y.Z. main: the newest commit of the default branch that has a published ' +
-        'image (sha-<short>), for testers.',
-      control: sel(['stable', 'main'], { stable: 'Stable releases', main: 'main (every commit)' }),
+        'stable: only releases (vX.Y.Z). prerelease: also release candidates (vX.Y.Z-rc.N) and the nightly build of ' +
+        'develop (published at 02:00 UTC on days it changed and passed CI); never older than the newest release. ' +
+        'main is the old name of prerelease.',
+      control: sel(['stable', 'prerelease'], {
+        stable: 'Stable: releases only',
+        prerelease: 'Pre-release: nightlies and release candidates too',
+      }),
       effect: 'immediate',
       risk: 'careful',
     },
@@ -2488,7 +2492,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.repo_host': {
       label: 'Repo host',
       description:
-        'The git integration that hosts new repos of the project (kind git). Repos may name their own (repo.host). Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'The git integration that hosts new repos of the project (kind git). An existing project moves with vibem project move-git once its repos are on the new host. Only enabled integrations of that kind allowed for the project. Only you can change it.',
       control: text,
       effect: 'immediate',
       nullLabel: 'not set',

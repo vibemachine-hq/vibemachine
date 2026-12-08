@@ -9,6 +9,7 @@
  */
 import {
   MasterImageTag,
+  masterUpdateChannel,
   PIPELINE_RUN_TERMINAL,
   type MasterRelease,
   type MasterUpdateApplyInfo,
@@ -118,12 +119,13 @@ export function masterUpdateStatus(input: {
   apply: MasterUpdateApplyInfo;
 }): MasterUpdateStatus {
   const s = input.check.state();
-  const latest: MasterRelease | null = s.channel === input.config.channel ? s.latest : null;
+  const channel = masterUpdateChannel(input.config.channel);
+  const latest: MasterRelease | null = s.channel === channel ? s.latest : null;
   const image = input.build.image;
   const at = image ? image.lastIndexOf(':') : -1;
   return {
     check: input.config.check,
-    channel: input.config.channel,
+    channel,
     interval_hours: input.config.interval_hours,
     auto_apply: input.config.auto_apply,
     current: {

@@ -209,6 +209,81 @@ describe('GitProviderService (task 411)', () => {
     expect(() => providers.delete('g2', 'owner')).toThrow(/1 project use g2/);
   });
 
+  it('moves a project to another provider once its repos live there; tasks and repos stay, old links go (VM-1355)', async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    const p = await projects.create(
+      {
+        name: 'Mover',
+        repos: [
+          { name: 'workspace', role: 'workspace' },
+          { name: 'internal', role: 'code', path: 'internal' },
+          { name: 'ext', role: 'reference', remote: 'https://elsewhere.example.com/x/ext.git' },
+        ],
+      },
+      'owner',
+    );
+    expect(p.git_provider).toBe('builtin');
+    const task = db.repos.tasks.create({ project_id: p.id, title: 'kept', key: 'MOV-1' } as never);
+    const ws = db.repos.repos.list(p.id).find((r) => r.name === 'workspace')!;
+    db.repos.gitLinks.create({
+      project_id: p.id,
+      repo_id: ws.id,
+      kind: 'issue',
+      number: 5,
+      url: 'http://git.fake/vibem/mover-workspace/issues/5',
+      title: 'old issue',
+      task_ids: [task.id],
+    });
+    providers.create({ name: 'gh', kind: 'gitea', url: 'https://gh.example.com', token_secret: 'T' }, 'owner');
+    const gh = providers.get('gh') as NamedFake;
+    const events: unknown[] = [];
+    bus = new EventBus({ repos: db.repos });
+    bus.subscribe((e) => events.push(e));
+    const mover = new ProjectService({ db, git: builtin, gitFor: providers, events: bus });
+
+    // Nothing moved yet: both provider repos block; the external one (bound by the owner, so with the provider's
+    // access) does not: the old provider does not host it either, it only loses that access.
+    const dry = await mover.moveGitProvider(p, 'gh', { dryRun: true });
+    expect(dry).toMatchObject({ dry_run: true, from: 'builtin', to: 'gh', blocking: ['workspace', 'internal'] });
+    expect(dry.links_removed).toBe(1);
+    await expect(mover.moveGitProvider(p, 'gh')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { reason: 'not_hosted' },
+    });
+    expect(db.repos.projects.get(p.id)?.git_provider).toBe('builtin');
+
+    // The owner pushed both repos to the new provider and pointed the remotes there (by hand, decision 59).
+    for (const r of db.repos.repos.list(p.id).filter((x) => x.name !== 'ext')) {
+      const created = await gh.createRepo({ name: r.name === 'workspace' ? 'mover' : 'mover-internal' });
+      db.repos.repos.update(r.id, { remote: created.cloneUrl });
+    }
+    const moved = await mover.moveGitProvider(db.repos.projects.get(p.id)!, 'gh', { actor: 'owner' });
+    expect(moved).toMatchObject({ dry_run: false, to: 'gh', blocking: [], links_removed: 1 });
+    expect(moved.project.git_provider).toBe('gh');
+    expect(providers.forProject(p.id)).toBe(gh);
+    expect(
+      db.repos.repos
+        .list(p.id)
+        .map((r) => [r.name, r.provider_access])
+        .sort(),
+    ).toEqual([
+      ['ext', false],
+      ['internal', true],
+      ['workspace', true],
+    ]);
+    // Tasks stay; the old provider's issue link is gone (issue 5 on the new provider is another object).
+    expect(db.repos.tasks.get(task.id)?.title).toBe('kept');
+    expect(db.repos.gitLinks.list({ project_id: p.id })).toEqual([]);
+    const moveEvent = JSON.stringify(events);
+    expect(moveEvent).toContain('"type":"project.updated"');
+    expect(moveEvent).toContain('"from":"builtin","to":"gh"');
+    expect(moveEvent).toContain('"links_removed":1');
+    // Again: it is there already; the internal project never moves this way.
+    await expect(mover.moveGitProvider(moved.project, 'gh')).rejects.toMatchObject({ statusCode: 409 });
+    await expect(mover.moveGitProvider(p, 'missing')).rejects.toThrow(/unknown git provider/);
+  });
+
   it('provider refs resolve against the project provider: gitea:… and <name>:… on an added Gitea (task VM-48)', async () => {
     setup();
     providers.create({ name: 'home-gitea', kind: 'gitea', url: 'http://gitea.lan:3000', token_secret: 'T' }, 'owner');
@@ -383,6 +458,13 @@ describe('git providers API (task 411)', () => {
     const project = (await api('POST', '/projects', 'owner', { name: 'Keep' })).json() as { id: string };
     const patched = await api('PATCH', `/projects/${project.id}`, 'owner', { git_provider: 'ok' });
     expect(patched.statusCode).toBe(400);
-    expect(patched.body).toContain('keeps the git provider');
+    expect(patched.body).toContain('POST /projects/:id/git-provider');
+    // The move is the owner's (VM-1355): a controller is refused, a dry run reports.
+    expect((await api('POST', `/projects/${project.id}/git-provider`, 'ctl', { provider: 'ok' })).statusCode).toBe(403);
+    // The new provider is asked which repos it hosts: one that cannot answer stops even a dry run.
+    const dry = await api('POST', `/projects/${project.id}/git-provider`, 'owner', { provider: 'ok', dry_run: true });
+    expect(dry.statusCode, dry.body).toBe(502);
+    expect(dry.json().error.code).toBe('unavailable');
+    expect(db.repos.projects.get(project.id)?.git_provider).toBe('builtin');
   });
 });

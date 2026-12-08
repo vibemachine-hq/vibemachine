@@ -51,7 +51,7 @@ ones (and pulls the run image runs start on):
 
 ```sh
 mkdir -p vibemachine && cd vibemachine
-VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, main or sha-<short>
+VIBEM_TAG=v0.5.0   # a release (see the GitHub releases); also latest, nightly, X.Y.Z-nightly.YYYYMMDD or sha-<short>
 for f in docker-compose.yml docker-compose.release.yml; do
   curl -fsSLO "https://raw.githubusercontent.com/vibemachine-hq/vibemachine/$VIBEM_TAG/$f"
 done
