@@ -492,7 +492,7 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await expect(profilesList).toContainText('1 failed');
   await expect(onNode.getByRole('button', { name: 'Retry nix:vm1267-protobuf' })).toBeVisible();
   await onNode.getByRole('button', { name: 'Show the log of nix:vm1267-protobuf' }).click();
-  await expect(page.getByLabel('Log of nix:vm1267-protobuf')).toContainText('got:       sha256-b');
+  await expect(page.getByLabel('Log of nix:vm1267-protobuf', { exact: true })).toContainText('got:       sha256-b');
   await check(page, w, info, 'vm875-node-tools');
   expect(w.problems).toEqual([]);
 });
