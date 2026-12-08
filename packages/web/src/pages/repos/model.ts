@@ -178,6 +178,8 @@ export function syncReportText(r: {
   tasks_reopened: number;
   tasks_cancelled: number;
   issues_closed: number;
+  issues_ignored?: number;
+  issues_pending?: number;
 }): string {
   const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
   const parts = [
@@ -190,6 +192,8 @@ export function syncReportText(r: {
     r.tasks_reopened ? `${plural(r.tasks_reopened, 'task')} back to ready` : '',
     r.tasks_cancelled ? `${plural(r.tasks_cancelled, 'task')} cancelled` : '',
     r.issues_closed ? `${plural(r.issues_closed, 'issue')} closed` : '',
+    r.issues_pending ? `${plural(r.issues_pending, 'issue')} waiting for you in the Inbox` : '',
+    r.issues_ignored ? `${plural(r.issues_ignored, 'issue')} ignored` : '',
   ].filter(Boolean);
   return `Synced: ${parts.join(', ')}.`;
 }

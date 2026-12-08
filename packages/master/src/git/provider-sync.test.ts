@@ -1,10 +1,11 @@
 // Integration strategy `pull_request` and issue sync (SPEC §17.13, task VM-21): the post-run merge opens a pull
 // request, the sync turns comments into task notes, a merged pull request completes the tasks, issues become tasks.
-import type { Repo, Run } from '@vibem/shared';
+import type { InboxItem, Repo, Run } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { InboxService } from '../inbox/service.js';
 import { MergeService } from '../runs/merge.js';
 import { TaskService } from '../tasks/service.js';
 import { FakeGitProvider } from './fake.js';
@@ -207,6 +208,8 @@ describe('integration pull_request (task VM-21)', () => {
 describe('issue sync (task VM-21)', () => {
   beforeEach(() => {
     lib = mdb.repos.repos.update(lib.id, { issue_sync: true })!;
+    // A collaborator: the default intake rule makes a backlog task at once (VM-1227).
+    git.setIssueAuthor('alice', { trust: 'collaborator', merged_prs: 0 });
   });
 
   it('a new issue becomes a task with mapped labels; comments are notes; done closes the issue', async () => {
@@ -286,5 +289,231 @@ describe('mapIssueLabels', () => {
       labels: [],
     });
     expect(mapIssueLabels(['1', 'question'])).toMatchObject({ priority: 2, type: 'research', labels: ['1'] });
+  });
+});
+
+describe('issue intake (task VM-1227)', () => {
+  let inbox: InboxService;
+  const owner = { kind: 'owner' as const, actor: 'owner' };
+
+  beforeEach(() => {
+    lib = mdb.repos.repos.update(lib.id, { issue_sync: true })!;
+    inbox = new InboxService({ db: mdb, tasks, events });
+    sync = new ProviderSync({
+      repos: mdb.repos,
+      gitFor: { forProject: () => git },
+      tasks,
+      events,
+      inbox: () => inbox,
+      // The daily limit compares link times with the database's (fake) clock.
+      now: () => mdb.clock!(),
+    });
+    git.setIssueAuthor('carol', { trust: 'collaborator', merged_prs: 0 });
+  });
+
+  function intake(settings: Record<string, unknown>): void {
+    mdb.repos.projects.update(projectId, {
+      config_overrides: { integrations: { issue_intake: settings } },
+    } as never);
+  }
+  const issueLink = (number: number) => mdb.repos.gitLinks.find(lib.id, 'issue', number)!;
+  const cards = () => mdb.repos.inbox.list({ project_id: projectId, type: 'approval' });
+  async function answer(card: InboxItem, option: string, text?: string): Promise<void> {
+    const answered = inbox.answer(card, { option, ...(text ? { text } : {}) }, owner);
+    await sync.intakeAnswered(answered);
+  }
+
+  it('a collaborator gets a backlog task at once and the task key on the issue', async () => {
+    const issue = git.addIssue('p-lib', { title: 'Crash', author: 'carol' });
+    const report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ tasks_created: 1, issues_pending: 0, issues_ignored: 0, errors: [] });
+    const link = issueLink(issue.number);
+    const task = mdb.repos.tasks.get(link.task_ids[0]!)!;
+    expect(task.status).toBe('backlog');
+    expect(link).toMatchObject({ intake: 'task', author: 'carol' });
+    expect(link.intake_reason).toContain('rule 1');
+    expect(git.posted).toEqual([
+      expect.objectContaining({ number: issue.number, close: false, body: expect.stringContaining(`as ${task.key}.`) }),
+    ]);
+    expect(cards()).toEqual([]);
+  });
+
+  it('comment_task_key off posts nothing; a rule with status ready makes a ready task', async () => {
+    intake({ comment_task_key: false, rules: [{ trust: 'collaborator', mode: 'auto', status: 'ready' }] });
+    const issue = git.addIssue('p-lib', { title: 'Crash', author: 'carol' });
+    await sync.syncProject(projectId);
+    expect(mdb.repos.tasks.get(issueLink(issue.number).task_ids[0]!)?.status).toBe('ready');
+    expect(git.posted).toEqual([]);
+  });
+
+  it('ignored issues are recorded, never become tasks and are not read again', async () => {
+    intake({ rules: [{ trust: 'collaborator', mode: 'auto' }] });
+    const issue = git.addIssue('p-lib', { title: 'Spam', author: 'mallory' });
+    let report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ tasks_created: 0, issues_ignored: 1, issues_pending: 0 });
+    expect(issueLink(issue.number)).toMatchObject({
+      intake: 'ignored',
+      task_ids: [],
+      intake_reason: 'no intake rule matches',
+    });
+    git.addComment('p-lib', issue.number, { body: 'bump', author: 'mallory' });
+    report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ tasks_created: 0, issues_ignored: 0, comments: 0 });
+    expect(mdb.repos.tasks.list(projectId)).toEqual([]);
+    expect(cards()).toEqual([]);
+    expect(git.posted).toEqual([]);
+  });
+
+  it('over the daily limit: auto asks first, confirm ignores; recorded and never a task', async () => {
+    intake({ rate_limit_per_day: 1 });
+    git.addIssue('p-lib', { title: 'First bug', author: 'carol' });
+    git.addIssue('p-lib', { title: 'Second thing', author: 'carol' });
+    git.addIssue('p-lib', { title: 'Third report', author: 'mallory' });
+    git.addIssue('p-lib', { title: 'Fourth report', author: 'mallory' });
+    const report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ tasks_created: 1, issues_pending: 2, issues_ignored: 1 });
+    const links = mdb.repos.gitLinks.list({ kind: 'issue' });
+    const by = (title: string) => links.find((l) => l.title === title)!;
+    expect(by('Second thing')).toMatchObject({ intake: 'pending', task_ids: [] });
+    expect(by('Second thing').intake_reason).toContain('limit 1');
+    expect(by('Fourth report')).toMatchObject({ intake: 'ignored', task_ids: [] });
+    expect(by('Fourth report').intake_reason).toContain('limit 1): ignore');
+    expect(mdb.repos.tasks.list(projectId)).toHaveLength(1);
+    expect(
+      cards()
+        .map((c) => c.title)
+        .sort(),
+    ).toEqual([expect.stringContaining('Second thing'), expect.stringContaining('Third report')]);
+  });
+
+  it('confirm: one card with create / merge / decline; Create makes the task and comments its key', async () => {
+    const issue = git.addIssue('p-lib', {
+      title: 'Add dark mode',
+      body: 'Please\n<b>now</b>',
+      author: 'dave',
+      labels: ['ui'],
+    });
+    let report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ tasks_created: 0, issues_pending: 1 });
+    const [card] = cards();
+    expect(card).toMatchObject({ gate: 'issue_intake', status: 'open', created_by: 'issue-intake' });
+    expect(card!.title).toBe(`Issue #${issue.number} in lib: Add dark mode`);
+    expect(card!.options.map((o) => o.key)).toEqual(['create', 'merge', 'decline']);
+    expect(card!.context).toContain('> Please\n> <b>now</b>');
+    expect(card!.context).toContain('Labels: ui');
+    // A later pass raises no second card.
+    report = await sync.syncProject(projectId);
+    expect(report.issues_pending).toBe(1);
+    expect(cards()).toHaveLength(1);
+
+    await answer(card!, 'create', 'Worth doing');
+    const link = issueLink(issue.number);
+    expect(link.intake).toBe('task');
+    const task = mdb.repos.tasks.get(link.task_ids[0]!)!;
+    expect(task).toMatchObject({ title: 'Add dark mode', status: 'backlog' });
+    expect(task.labels).toEqual(['ui', 'issue']);
+    expect(mdb.repos.taskNotes!.list(task.id).map((n) => n.text)).toEqual(["Owner's note on intake: Worth doing"]);
+    expect(git.posted.at(-1)?.body).toContain(`Tracked in VibeMachine as ${task.key}.`);
+    // Answered once: a second delivery does nothing.
+    await sync.intakeAnswered(mdb.repos.inbox.get(card!.id)!);
+    expect(mdb.repos.tasks.list(projectId)).toHaveLength(1);
+  });
+
+  it('a likely duplicate offers Merge into it; merging links the issue and notes the task', async () => {
+    const original = tasks.create(projectId, { title: 'Add dark mode' }, owner);
+    const issue = git.addIssue('p-lib', { title: 'Add dark mode', author: 'carol' });
+    await sync.syncProject(projectId);
+    const [card] = cards();
+    expect(card!.options.map((o) => o.key)).toEqual(['create', `merge:${original.key}`, 'merge', 'decline']);
+    expect(card!.context).toContain(`looks like ${original.key}`);
+    await answer(card!, `merge:${original.key}`);
+    expect(issueLink(issue.number)).toMatchObject({ intake: 'merged', task_ids: [original.id] });
+    expect(mdb.repos.taskNotes!.list(original.id)[0]?.text).toContain(`Issue #${issue.number} in \`lib\` by carol`);
+    expect(git.posted.at(-1)?.body).toContain(`as ${original.key}.`);
+    expect(mdb.repos.tasks.list(projectId)).toHaveLength(1);
+    // The issue's comments are the merged task's notes now.
+    git.addComment('p-lib', issue.number, { body: 'Also the settings page', author: 'carol' });
+    await sync.syncProject(projectId);
+    expect(mdb.repos.tasks.get(original.id)?.handoff).toContain('Also the settings page');
+  });
+
+  it('Merge into a typed key: an unknown key raises a fresh card, a known one merges', async () => {
+    const target = tasks.create(projectId, { title: 'Theme work' }, owner);
+    const issue = git.addIssue('p-lib', { title: 'Dark please', author: 'dave' });
+    await sync.syncProject(projectId);
+    const [first] = cards();
+    await answer(first!, 'merge', 'into P-999');
+    expect(issueLink(issue.number).intake).toBe('pending');
+    const again = cards().find((c) => c.status === 'open')!;
+    expect(again.id).not.toBe(first!.id);
+    expect(again.context).toContain('P-999 is not a task of this project');
+    await answer(again, 'merge', `belongs to ${target.key}`);
+    expect(issueLink(issue.number)).toMatchObject({ intake: 'merged', task_ids: [target.id] });
+  });
+
+  it('Decline records the issue without a task and posts the note on it', async () => {
+    const issue = git.addIssue('p-lib', { title: 'Rewrite in Rust', author: 'dave' });
+    await sync.syncProject(projectId);
+    await answer(cards()[0]!, 'decline', 'Out of scope for now, thanks!');
+    expect(issueLink(issue.number)).toMatchObject({ intake: 'declined', task_ids: [] });
+    expect(git.posted).toEqual([
+      expect.objectContaining({
+        number: issue.number,
+        body: '<!-- vibemachine -->\nOut of scope for now, thanks!',
+        close: false,
+      }),
+    ]);
+    const report = await sync.syncProject(projectId);
+    expect(report).toMatchObject({ issues_pending: 0, tasks_created: 0 });
+    expect(mdb.repos.tasks.list(projectId)).toEqual([]);
+    expect(issue.state).toBe('open');
+  });
+
+  it('an answer missed while the master was away is applied on the next pass', async () => {
+    const issue = git.addIssue('p-lib', { title: 'Missed', author: 'dave' });
+    await sync.syncProject(projectId);
+    inbox.answer(cards()[0]!, { option: 'create' }, owner);
+    await sync.syncProject(projectId);
+    expect(issueLink(issue.number).intake).toBe('task');
+    expect(mdb.repos.tasks.list(projectId)).toHaveLength(1);
+  });
+
+  it('closing a waiting issue resolves its card', async () => {
+    const issue = git.addIssue('p-lib', { title: 'Gone', author: 'dave' });
+    await sync.syncProject(projectId);
+    issue.state = 'closed';
+    await sync.syncProject(projectId);
+    expect(cards()[0]).toMatchObject({ status: 'resolved' });
+    expect(cards()[0]!.context).toContain('No longer needed');
+  });
+
+  it('close_on_done off: the done task is reported once and the issue stays open', async () => {
+    intake({ close_on_done: false });
+    const issue = git.addIssue('p-lib', { title: 'Small fix', author: 'carol' });
+    await sync.syncProject(projectId);
+    const link = issueLink(issue.number);
+    mdb.repos.tasks.update(link.task_ids[0]!, { status: 'done', handoff: 'Fixed.' });
+    let report = await sync.syncProject(projectId);
+    expect(report.issues_closed).toBe(0);
+    expect(git.posted.at(-1)).toMatchObject({ number: issue.number, close: false });
+    expect(git.posted.at(-1)?.body).toContain('is done in VibeMachine:\n\nFixed.');
+    expect(issue.state).toBe('open');
+    expect(issueLink(issue.number)).toMatchObject({ state: 'open', reported: 'done' });
+    const posted = git.posted.length;
+    report = await sync.syncProject(projectId);
+    expect(report.errors).toEqual([]);
+    expect(git.posted).toHaveLength(posted);
+  });
+
+  it('close_on_done on (default): done closes the issue once, a reopened issue is not closed again', async () => {
+    const issue = git.addIssue('p-lib', { title: 'Small fix', author: 'carol' });
+    await sync.syncProject(projectId);
+    mdb.repos.tasks.update(issueLink(issue.number).task_ids[0]!, { status: 'done' });
+    expect((await sync.syncProject(projectId)).issues_closed).toBe(1);
+    expect(issue.state).toBe('closed');
+    issue.state = 'open';
+    await sync.syncProject(projectId);
+    expect((await sync.syncProject(projectId)).issues_closed).toBe(0);
+    expect(issue.state).toBe('open');
   });
 });

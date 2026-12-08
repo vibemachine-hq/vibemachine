@@ -3928,15 +3928,18 @@ next run reads) and published as `git.comment` per task (the task's activity); c
 start with `<!-- vibemachine -->` and are skipped. A `REQUEST_CHANGES` review sends tasks waiting on the pull
 request back to `ready` (a dev run reworks them; its pull request supersedes the old one); merged → the tasks are
 `done` (`git.pr_merged`, merge sha); closed unmerged → back to `ready` (`git.pr_closed`). No inbox item: the owner
-wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue becomes a task (`source`
+wrote the comments; the review view in the UI is VM-775. **Issue sync**: a new open issue goes through the intake
+rules below; when it becomes a task (`source`
 `external:<provider>`, label `issue`, description = body + link); labels map to fields — `p0`…`p3` or
 `priority/<0-3|urgent|critical|high|medium|normal|low>` → priority (default 2), `bug` → bug, `enhancement`/`feature`
 → feature, `question`/`research` → research, `chore` → chore (also as `type/…`), `ready`/`status/ready` → status
 `ready` (default `backlog`), the rest are task labels. Issue comments become notes like review comments; closing the
 issue cancels a task still in backlog/ready/blocked (started work is kept); reopening it reopens a cancelled task; a
-synced task that is done or cancelled closes its issue with a comment carrying the handoff (`git.issue_synced`
-`{action: task_created | issue_closed | issue_reopened | task_closed}`). Issues closed before the sync saw them are
-not imported.
+synced task that is done or cancelled is reported once on its issue with a comment carrying the handoff, which closes
+the issue unless `close_on_done` is off (`git.issue_synced` `{action: task_created | issue_ignored | issue_pending |
+issue_declined | issue_merged | issue_closed | issue_reopened | task_closed | task_reported}`; the link's `reported`
+remembers the status reported, so an issue the owner reopens is not closed again). Issues closed before the sync saw
+them are not imported.
 **Issue intake rules** (task VM-843; config and decision engine VM-1225, provider trust VM-1226, applied by the sync
 VM-1227): `integrations.issue_intake` (owner-only) decides what a new issue becomes. `rules` are tried in order, the
 first match decides, no match = ignored: `{trust: owner | collaborator | contributor | anyone, min_merged_prs?,
@@ -3949,6 +3952,22 @@ of `confirm`. A likely duplicate of an open task turns `auto` into `confirm` wit
 `comment_task_key` (default on) comments the task key on the issue; `close_on_done` (default on) closes the issue
 when its task is done or cancelled (off = the comment only). Defaults: `[{trust: collaborator, mode: auto, status:
 backlog}, {trust: anyone, mode: confirm}]` — the owner and collaborators get a backlog task, everyone else a card.
+Applied by the sync (VM-1227): every new issue gets a `GitLink` at once with `author`, `intake` (`task` | `pending` |
+`ignored` | `declined` | `merged`) and `intake_reason` (the rule, the limit, the duplicate, the answer), so it is decided
+once; the daily limit counts the author's issue links of the project created in the last 24 h. Rules name a repo by
+its provider path (`acme/shop`), its provider name or its VibeMachine name. Ignored and declined issues are only
+recorded: never a task, their comments are not read. `confirm` raises an owner `approval` (gate `issue_intake`,
+internal: only the master raises it; actor `issue-intake`, dedup key `issue-intake:<link id>`) with the issue's author,
+link, labels, the reason and the body quoted; options `create` (or `create:ready` when the rule says ready), `merge:<KEY>`
+when a likely duplicate was found, `merge` (the task key goes in the answer's note) and `decline`. Answering acts
+(`inbox.answered`, queued behind the project's sync pass): create → the task (the note becomes a task note); merge →
+the issue is linked to that task (a task note names the issue; its comments become the task's notes and it is reported
+when the task is done); a merge naming no task of the project raises a fresh card saying so; decline → recorded, a
+note with it is posted on the issue as a comment (the issue stays open). With `comment_task_key` the task key is
+commented on the issue after create, auto and merge. A later pass raises a missing card (no inbox yet), applies an
+answer that was not acted on (restart) and treats a card closed without an answer as declined; closing the issue
+resolves its open card. `GitSyncReport` counts `issues_ignored` (new issues left out) and `issues_pending` (issues
+waiting on a card); the Repos page's review list shows the intake state of issues that are not their own task.
 **Webhooks** (tasks VM-14, VM-781, VM-784): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
 or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
 `github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project

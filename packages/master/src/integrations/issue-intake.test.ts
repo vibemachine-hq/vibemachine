@@ -50,6 +50,10 @@ describe('issue intake filters (VM-1225)', () => {
     expect(ruleMatches(rule, issue({ repo: 'acme/blog', labels: ['bug'] }))).toBe(false);
     expect(ruleMatches(rule, issue({ repo: 'shop', labels: ['bug'] }))).toBe(true);
     expect(ruleMatches({ ...rule, repos: ['acme/shop'] }, issue({ labels: ['bug'] }))).toBe(true);
+    // The sync also offers the VibeMachine repo name and the provider's short name (VM-1227).
+    const aliased = issue({ repo: 'acme/p-shop', repo_names: ['shop', 'p-shop'], labels: ['bug'] });
+    expect(ruleMatches(rule, aliased)).toBe(true);
+    expect(ruleMatches({ ...rule, repos: ['blog'] }, aliased)).toBe(false);
     expect(ruleMatches({ trust: 'anyone', labels: [], repos: [], mode: 'auto' }, issue())).toBe(true); // empty = any
   });
 });

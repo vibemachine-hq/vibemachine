@@ -223,6 +223,15 @@ export type GitLinkKind = z.infer<typeof GitLinkKind>;
 export const GIT_LINK_STATES = ['open', 'merged', 'closed'] as const;
 export const GitLinkState = named('GitLinkState', z.enum(GIT_LINK_STATES));
 export type GitLinkState = z.infer<typeof GitLinkState>;
+/**
+ * What the issue intake (task VM-1227) did with an issue: `task` = it became a task (auto, or a confirm card answered
+ * with create), `pending` = an inbox card waits for the owner, `ignored` = no rule or the daily limit (never a task),
+ * `declined` = the owner declined the card, `merged` = linked to an existing task. Null for pull requests and issues
+ * synced before the intake rules.
+ */
+export const GIT_LINK_INTAKES = ['task', 'pending', 'ignored', 'declined', 'merged'] as const;
+export const GitLinkIntake = named('GitLinkIntake', z.enum(GIT_LINK_INTAKES));
+export type GitLinkIntake = z.infer<typeof GitLinkIntake>;
 
 /**
  * A pull request VibeMachine opened for a run (integration `pull_request`) or an issue it synced into a task (SPEC
@@ -250,6 +259,14 @@ export const GitLink = named(
     base: z.string().nullable(),
     /** Highest comment / review id already turned into task notes. */
     seen: z.object({ comment: z.int(), review: z.int() }),
+    /** Issues: the author's login on the provider (the intake's daily limit counts by it). */
+    author: z.string().nullable(),
+    /** Issues: what the intake did with it (task VM-1227); null for pull requests and older issue links. */
+    intake: GitLinkIntake.nullable(),
+    /** Issues: why, in one line (the matching rule, the limit, a duplicate, the owner's answer). */
+    intake_reason: z.string().nullable(),
+    /** Issues: the task status already reported on the issue (done/cancelled), so it is reported once. */
+    reported: z.string().nullable(),
     created_at: z.string(),
     updated_at: z.string(),
   }),
@@ -270,6 +287,10 @@ export const GitSyncReport = named(
     tasks_reopened: z.int(),
     tasks_cancelled: z.int(),
     issues_closed: z.int(),
+    /** New issues the intake rules left out (no rule, `ignore`, over the daily limit; task VM-1227). */
+    issues_ignored: z.int(),
+    /** New issues waiting for the owner on an inbox card (intake `confirm`). */
+    issues_pending: z.int(),
     errors: z.array(z.string()),
   }),
 );

@@ -1147,6 +1147,8 @@ export async function buildApp({
         repos: db.repos,
         gitFor: projectGit,
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+        // Issue intake confirm cards (task VM-1227); the inbox service is created further down.
+        inbox: () => inboxService,
         ...(bus ? { events: bus } : {}),
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -1155,6 +1157,15 @@ export async function buildApp({
   if (providerSync) {
     app.addHook('onReady', async () => providerSync.start());
     app.addHook('onClose', async () => providerSync.stop());
+    if (bus) {
+      const offIntake = bus.subscribe((event) => {
+        if (event.type !== 'inbox.answered') return;
+        void providerSync
+          .intakeAnswered(event.data as Partial<InboxItem>)
+          .catch((err: unknown) => app.log.warn({ err }, 'issue intake answer failed'));
+      });
+      app.addHook('onClose', async () => void offIntake());
+    }
   }
   // Cloud git integrations without inbound webhooks (task VM-859): conditional polls within the API rate limit.
   const integrationPoller =

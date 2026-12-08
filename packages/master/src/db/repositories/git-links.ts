@@ -1,4 +1,4 @@
-import type { GitLink, GitLinkKind, GitLinkState } from '@vibem/shared';
+import type { GitLink, GitLinkIntake, GitLinkKind, GitLinkState } from '@vibem/shared';
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
 import { gitLinks } from '../schema.js';
 import { bump, defined, type RepoContext } from './context.js';
@@ -16,9 +16,14 @@ export interface GitLinkInput {
   head?: string | null;
   base?: string | null;
   seen?: { comment: number; review: number };
+  author?: string | null;
+  intake?: GitLinkIntake | null;
+  intake_reason?: string | null;
 }
 
-export type GitLinkUpdate = Partial<Pick<GitLink, 'url' | 'title' | 'state' | 'task_ids' | 'run_id' | 'seen'>>;
+export type GitLinkUpdate = Partial<
+  Pick<GitLink, 'url' | 'title' | 'state' | 'task_ids' | 'run_id' | 'seen' | 'intake' | 'intake_reason' | 'reported'>
+>;
 
 /** Pull requests and synced issues (SPEC §17.13, task VM-21). */
 export function gitLinkRepository({ db, newId, now }: RepoContext) {
@@ -41,6 +46,10 @@ export function gitLinkRepository({ db, newId, now }: RepoContext) {
           head: input.head ?? null,
           base: input.base ?? null,
           seen: input.seen ?? { comment: 0, review: 0 },
+          author: input.author ?? null,
+          intake: input.intake ?? null,
+          intake_reason: input.intake_reason ?? null,
+          reported: null,
           created_at: at,
           updated_at: at,
         })

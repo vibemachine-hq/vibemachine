@@ -25,6 +25,8 @@ export interface IssueIntakeSettings {
 export interface IssueIntakeIssue {
   /** Repo name (`shop`) or full path (`acme/shop`); rules name either. */
   repo: string;
+  /** Other names of the repo a rule may use (the VibeMachine repo name, the provider's short name). */
+  repo_names?: readonly string[];
   labels: readonly string[];
   /** The author's trust as the provider reports it; null/undefined = unknown (counts as anyone). */
   trust?: IssueTrustLevel | null;
@@ -50,6 +52,9 @@ export interface IssueIntakeDecision {
   /** The open task offered for merging (confirm only). */
   duplicate_of?: string;
 }
+
+/** Gate of the issue intake's confirm card (task VM-1227): raised by the master only (the issue sync). */
+export const ISSUE_INTAKE_GATE = 'issue_intake';
 
 const RANK: Record<IssueTrustLevel, number> = { owner: 0, collaborator: 1, contributor: 2, anyone: 3 };
 
@@ -79,8 +84,8 @@ export function ruleMatches(rule: IssueIntakeRule, issue: IssueIntakeIssue): boo
     if (!rule.labels.some((l) => labels.has(lower(l)))) return false;
   }
   if (rule.repos?.length) {
-    const repo = lower(issue.repo);
-    if (!rule.repos.some((r) => repo === lower(r) || repo.endsWith(`/${lower(r)}`))) return false;
+    const names = [issue.repo, ...(issue.repo_names ?? [])].map(lower);
+    if (!rule.repos.some((r) => names.some((repo) => repo === lower(r) || repo.endsWith(`/${lower(r)}`)))) return false;
   }
   return true;
 }

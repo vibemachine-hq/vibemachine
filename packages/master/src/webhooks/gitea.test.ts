@@ -26,6 +26,8 @@ beforeEach(async () => {
   const tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
   git = new FakeGitProvider();
+  // Issues by a collaborator: the intake defaults make them tasks at once (VM-1227).
+  git.setIssueAuthor('alice', { trust: 'collaborator', merged_prs: 0 });
   git.capabilities.pullRequests = true;
   app = await buildApp({
     env: loadEnv({

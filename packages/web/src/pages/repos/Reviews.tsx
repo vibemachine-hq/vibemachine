@@ -41,6 +41,14 @@ export function useGitLinks(projectId: string, taskId?: string, enabled = true) 
 
 const STATE_TONE: Record<GitLink['state'], Tone> = { open: 'blue', merged: 'green', closed: 'tx3' };
 
+/** What the issue intake did with an issue that is not (only) its own task (task VM-1227). */
+const INTAKE_PILL: Record<Exclude<NonNullable<GitLink['intake']>, 'task'>, { label: string; tone: Tone }> = {
+  pending: { label: 'waiting for you', tone: 'yellow' },
+  ignored: { label: 'ignored', tone: 'tx3' },
+  declined: { label: 'declined', tone: 'tx3' },
+  merged: { label: 'merged into a task', tone: 'blue' },
+};
+
 export function GitLinkState({ link }: { link: Pick<GitLink, 'state' | 'kind'> }) {
   return <Pill tone={STATE_TONE[link.state]}>{link.state}</Pill>;
 }
@@ -216,6 +224,15 @@ function LinkRow({
         ) : null}
         <span title={fullTime(l.updated_at)}>{`updated ${ago(l.updated_at)}`}</span>
       </div>
+      {l.kind === 'issue' && l.intake && l.intake !== 'task' ? (
+        <p
+          className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[12px] text-tx3"
+          data-testid="issue-intake"
+        >
+          <Pill tone={INTAKE_PILL[l.intake].tone}>{INTAKE_PILL[l.intake].label}</Pill>
+          {l.intake_reason ? <span className="min-w-0 [overflow-wrap:anywhere]">{l.intake_reason}</span> : null}
+        </p>
+      ) : null}
       {l.task_ids.length ? (
         <ul className="flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-[12px]" aria-label="Tasks">
           {l.task_ids.map((id) => {
