@@ -2402,6 +2402,37 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       nullLabel: 'not set',
     },
+    'integrations.issue_intake.rules': {
+      label: 'Issue intake rules',
+      description:
+        'Which new issues of synced repos become tasks, tried in order (the first match decides, no match = ignored): ' +
+        '{trust: owner|collaborator|contributor|anyone, min_merged_prs?, labels?, repos?, mode: auto|confirm|ignore, ' +
+        'status?: backlog|ready}. auto = a task at once, confirm = an inbox card to create, merge into a task or ' +
+        'decline. Default: you and collaborators get a backlog task, everyone else a card. Only you can change it.',
+      control: json,
+      effect: 'immediate',
+    },
+    'integrations.issue_intake.rate_limit_per_day': {
+      label: 'Issues per author a day',
+      description:
+        'Issues one author may file a day before intake gets stricter: an auto rule asks first, a confirm rule ' +
+        'ignores the issue. 0 = no limit. Only you can change it.',
+      control: num(0, 1000),
+      effect: 'immediate',
+    },
+    'integrations.issue_intake.comment_task_key': {
+      label: 'Comment the task key on issues',
+      description: 'When an issue becomes a task, comment its key on the issue. Only you can change it.',
+      control: sw,
+      effect: 'immediate',
+    },
+    'integrations.issue_intake.close_on_done': {
+      label: 'Close issues when their task is done',
+      description:
+        'Close a synced issue with a comment when its task is done or cancelled. Off = only the comment. Only you can change it.',
+      control: sw,
+      effect: 'immediate',
+    },
     'git.push_max_blob_mb': {
       label: 'Agent push blob limit',
       description:

@@ -3937,6 +3937,18 @@ issue cancels a task still in backlog/ready/blocked (started work is kept); reop
 synced task that is done or cancelled closes its issue with a comment carrying the handoff (`git.issue_synced`
 `{action: task_created | issue_closed | issue_reopened | task_closed}`). Issues closed before the sync saw them are
 not imported.
+**Issue intake rules** (task VM-843; config and decision engine VM-1225, provider trust VM-1226, applied by the sync
+VM-1227): `integrations.issue_intake` (owner-only) decides what a new issue becomes. `rules` are tried in order, the
+first match decides, no match = ignored: `{trust: owner | collaborator | contributor | anyone, min_merged_prs?,
+labels?, repos?, mode: auto | confirm | ignore, status?: backlog | ready}` — trust "at least" (owner > collaborator or
+org member > contributor with `min_merged_prs` merged pull requests, default 1 > anyone), any of `labels`
+(case-insensitive), any of `repos` (name or full path). `auto` = a task at once in `status` (default backlog),
+`confirm` = an inbox card with create / merge into a task / decline, `ignore` = no task. `rate_limit_per_day`
+(default 5, 0 = none): an author (not the repo owner) over it gets `confirm` instead of `auto`, and `ignore` instead
+of `confirm`. A likely duplicate of an open task turns `auto` into `confirm` with that task offered for merging.
+`comment_task_key` (default on) comments the task key on the issue; `close_on_done` (default on) closes the issue
+when its task is done or cancelled (off = the comment only). Defaults: `[{trust: collaborator, mode: auto, status:
+backlog}, {trust: anyone, mode: confirm}]` — the owner and collaborators get a backlog task, everyone else a card.
 **Webhooks** (tasks VM-14, VM-781, VM-784): `POST /projects/:id/git/webhooks` (owner; `vibem git webhooks install`) installs
 or updates one hook per provider repo of the project to `<base>/api/v1/webhooks/<kind>/<slug>` (`kind` = `gitea`,
 `github` or `gitlab` after the project's provider; `base` = `VIBEM_GIT_BASE_URL` or `base_url`) with a per-project
