@@ -2,13 +2,16 @@
  * Runaway guards and per-credential rate limits (SPEC §17.19). Checked by `registerRoute` before every handler:
  * - rate: a token bucket per credential (`per_minute` refill, `burst` capacity) → `429 rate_limited` + Retry-After;
  * - run guards: per run, counts of API calls and of creating actions (tasks, inbox items, prompt edits, memory
- *   entries) against the effective config → `429 guard_exceeded`; the first excess stops the run (reason `guard`)
- *   and files a `blocked` inbox item with the counts and the last requests.
+ *   entries) against the effective config → `429 guard_exceeded`. Over `api_calls` (a real runaway) the first excess
+ *   stops the run (reason `guard`) and files a health item with the counts and the last requests. Over a creating
+ *   guard only that call is refused and the run goes on (VM-1309): one low-urgency notice per run and guard counts the
+ *   refused calls; `guards.stop_after_refusals` refused creating calls in a row (off by default) stop it as a loop.
  * Counters are in memory: a master restart gives running runs a fresh allowance (acceptable; runs are bounded by
  * `max_run_minutes` too).
  */
 import {
   DEFAULT_CONFIG,
+  NOTICE_TTL_DAYS,
   resolveConfig,
   type Config,
   type GuardRaiseResult,
@@ -20,9 +23,15 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
+import { NOTICE_OK } from '../inbox/notice.js';
 
 export const GUARD_KINDS = ['api_calls', 'tasks_created', 'inbox_items', 'prompt_edits', 'memory_entries'] as const;
 export type GuardKind = (typeof GUARD_KINDS)[number];
+/** Guards on creating actions (VM-1309): over the limit the call is refused, the run goes on. */
+export type CreatingGuard = Exclude<GuardKind, 'api_calls'>;
+
+/** `dedup_key` of the notice that a run reached a creating guard (VM-1309), one per run and guard. */
+export const guardNoticeKey = (runId: string, guard: GuardKind) => `guard-limit:${runId}:${guard}`;
 
 /** Which operations count against which guard (besides `api_calls`, which counts every request). */
 const COUNTED: Record<string, (body: unknown) => Partial<Record<GuardKind, number>>> = {
@@ -45,6 +54,12 @@ interface RunCounters {
   counts: Record<GuardKind, number>;
   samples: string[];
   tripped: boolean;
+  /** Calls refused per creating guard (VM-1309: the notice's count). */
+  refused: Partial<Record<CreatingGuard, number>>;
+  /** The notice item per creating guard, once filed. */
+  notices: Partial<Record<CreatingGuard, string>>;
+  /** Refused creating calls in a row (`guards.stop_after_refusals`). */
+  streak: number;
 }
 
 interface Bucket {
@@ -170,6 +185,9 @@ export class GuardService {
         counts: { api_calls: 0, tasks_created: 0, inbox_items: 0, prompt_edits: 0, memory_entries: 0 },
         samples: [],
         tripped: false,
+        refused: {},
+        notices: {},
+        streak: 0,
       };
       this.runs.set(runId, c);
     }
@@ -180,18 +198,131 @@ export class GuardService {
     c.samples.push(`${new Date(this.now()).toISOString()} ${sample}`);
     if (c.samples.length > SAMPLES) c.samples.shift();
     const over = GUARD_KINDS.find((k) => c.counts[k] + (add[k] ?? 0) > limits[k]);
-    if (over) {
+    if (over === 'api_calls') {
+      // A real runaway: the first excess stops the run.
       if (!c.tripped) {
         c.tripped = true;
         this.trip(runId, projectId, over, limits[over], c);
       }
-      throw new HttpError(429, 'guard_exceeded', `run guard ${over} exceeded (limit ${limits[over]})`, {
-        guard: over,
-        limit: limits[over],
-        count: c.counts[over],
-      });
+      throw new HttpError(
+        429,
+        'guard_exceeded',
+        `run guard ${over} exceeded (limit ${limits[over]}); the run is stopped`,
+        {
+          guard: over,
+          limit: limits[over],
+          count: c.counts[over],
+          stopped: true,
+        },
+      );
+    }
+    if (over) {
+      // A creating guard (VM-1309): only this call is refused. It still was an API call.
+      c.counts.api_calls += 1;
+      const refused = (c.refused[over] ?? 0) + 1;
+      c.refused[over] = refused;
+      c.streak += 1;
+      const stopAfter = guards.stop_after_refusals;
+      const loop = stopAfter !== null && c.streak >= stopAfter;
+      if (loop && !c.tripped) {
+        c.tripped = true;
+        this.trip(runId, projectId, over, limits[over], c, c.streak);
+      } else if (!loop) {
+        this.notice(run, over, limits[over], refused, c);
+      }
+      throw new HttpError(
+        429,
+        'guard_exceeded',
+        loop
+          ? `run guard ${over} exceeded (limit ${limits[over]}); ${c.streak} refused calls in a row stopped the run`
+          : `run guard ${over} reached (limit ${limits[over]}): this call was refused, the run goes on`,
+        {
+          guard: over,
+          limit: limits[over],
+          count: c.counts[over],
+          refused,
+          stopped: loop,
+          hint: this.hint(run, over, guards),
+        },
+      );
     }
     for (const k of GUARD_KINDS) c.counts[k] += add[k] ?? 0;
+    if (GUARD_KINDS.some((k) => k !== 'api_calls' && (add[k] ?? 0) > 0)) c.streak = 0;
+  }
+
+  /** What a run should do after a refused creating call (VM-1309). */
+  private hint(run: Run, guard: CreatingGuard, guards: Config['guards']): string {
+    const rest = 'put the rest in your report or handoff and go on with your work';
+    if (guard !== 'tasks_created' || run.mode === 'controller' || run.mode === 'chat') return `Stop filing: ${rest}.`;
+    const max = guards.run[run.mode].self_raise_max;
+    if (max === null || run.stamps?.guard_raise) return `Stop filing: ${rest}.`;
+    return (
+      `Raise the limit once with raise_run_guard (\`vibem guard raise tasks_created <n> -m "<why>"\`, at most ${max}) ` +
+      `if you have that many findings; else ${rest}.`
+    );
+  }
+
+  /**
+   * The owner's low-urgency notice that a run reached a creating guard (VM-1309): one per run and guard, updated in
+   * place with the number of refused calls.
+   */
+  private notice(run: Run, guard: CreatingGuard, limit: number, refused: number, c: RunCounters): void {
+    const mode = `${run.mode[0]!.toUpperCase()}${run.mode.slice(1)}`;
+    const calls = `${refused} further call${refused === 1 ? '' : 's'} refused`;
+    const title = `${mode} run ${run.id} reached its ${guard} limit ${limit}; ${calls}`.slice(0, 200);
+    const path = run.mode === 'controller' || run.mode === 'chat' ? 'guards.controller' : `guards.run.${run.mode}`;
+    const at = new Date(this.now()).toISOString();
+    const context =
+      `Run ${run.id} (${run.mode}) reached its ${guard} guard (limit ${limit}, \`${path}.${guard}\`). ` +
+      `${calls[0]!.toUpperCase()}${calls.slice(1)} (last at ${at}); the run was not stopped.\n\n` +
+      `Counts: ${GUARD_KINDS.map((k) => `${k}: ${c.counts[k]}`).join(', ')}`;
+    const work = () => {
+      const known = c.notices[guard] ? this.opts.repos.inbox.get(c.notices[guard]) : undefined;
+      const key = guardNoticeKey(run.id, guard);
+      const existing =
+        known ??
+        this.opts.repos.inbox.list({ project_id: run.project_id, type: 'notice' }).find((i) => i.dedup_key === key);
+      if (existing) {
+        const item = this.opts.repos.inbox.update(existing.id, { title, context }) ?? existing;
+        c.notices[guard] = item.id;
+        this.opts.events?.publish({
+          type: 'inbox.updated',
+          project_id: run.project_id,
+          actor: 'system',
+          summary: item.title,
+          run_id: run.id,
+          data: item as unknown as JsonObject,
+        });
+        return;
+      }
+      const item = this.opts.repos.inbox.create({
+        project_id: run.project_id,
+        type: 'notice',
+        urgency: 'low',
+        blocking: false,
+        title,
+        context,
+        options: [{ key: NOTICE_OK, label: 'OK' }],
+        default_option: NOTICE_OK,
+        run_id: run.id,
+        dedup_key: key,
+        auto_resolve_at: new Date(this.now() + NOTICE_TTL_DAYS * 86_400_000).toISOString(),
+        created_by: 'system',
+      });
+      c.notices[guard] = item.id;
+      this.opts.events?.publish({
+        type: 'inbox.created',
+        project_id: run.project_id,
+        actor: 'system',
+        summary: item.title,
+        run_id: run.id,
+        data: item as unknown as JsonObject,
+      });
+    };
+    const tx = this.opts.transaction;
+    const atomic = () => (tx ? tx(work) : work());
+    if (this.opts.events) this.opts.events.atomic(atomic);
+    else atomic();
   }
 
   /** A run's limits: its mode's, with its own raise applied (VM-445: afterwards exactly `to`). */
@@ -268,8 +399,22 @@ export class GuardService {
     return { run_id: run.id, key, from, to };
   }
 
-  /** Stops the run (reason `guard`) and explains it in the inbox, atomically with the events. */
-  private trip(runId: string, projectId: string, guard: GuardKind, limit: number, c: RunCounters): void {
+  /**
+   * Stops the run (reason `guard`) and explains it in the inbox, atomically with the events. `streak`: stopped as a
+   * loop of that many refused creating calls in a row (VM-1309), not by the first excess.
+   */
+  private trip(
+    runId: string,
+    projectId: string,
+    guard: GuardKind,
+    limit: number,
+    c: RunCounters,
+    streak?: number,
+  ): void {
+    const why =
+      streak === undefined
+        ? `${guard} guard exceeded (limit ${limit})`
+        : `${streak} refused calls in a row past the ${guard} guard (limit ${limit}, guards.stop_after_refusals)`;
     const work = () => {
       const run = this.opts.repos.runs.update(runId, {
         status: 'stopped',
@@ -281,17 +426,27 @@ export class GuardService {
         type: 'run.ended',
         project_id: projectId,
         actor: 'system',
-        summary: `run stopped: ${guard} guard exceeded (limit ${limit})`,
+        summary: `run stopped: ${why}`,
         run_id: runId,
-        data: { run: run ?? null, reason: 'guard', guard, limit, counts: { ...c.counts } } as unknown as JsonObject,
+        data: {
+          run: run ?? null,
+          reason: 'guard',
+          guard,
+          limit,
+          counts: { ...c.counts },
+          ...(streak === undefined ? {} : { refused_in_a_row: streak }),
+        } as unknown as JsonObject,
       });
       // A health item (task VM-166): raised by code, one per stopped run.
       new HealthItems({ repos: this.opts.repos, events: this.opts.events, now: () => this.now() }).raise({
         key: `guard:${runId}`,
         project_id: projectId,
         run_id: runId,
-        title: `Run stopped by the ${guard} guard (limit ${limit})`,
-        context: `The run exceeded its ${guard} guard and was stopped.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
+        title:
+          streak === undefined
+            ? `Run stopped by the ${guard} guard (limit ${limit})`
+            : `Run stopped after ${streak} refused ${guard} calls in a row (limit ${limit})`,
+        context: `The run was stopped: ${why}.\n\nCounts: ${counts}\n\nLast requests:\n${c.samples.join('\n')}`,
         // Nothing ever "recovers" a stopped run (task VM-447): it expires after a week unless acknowledged sooner.
         oneShot: true,
       });

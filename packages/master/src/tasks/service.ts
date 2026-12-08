@@ -1565,6 +1565,8 @@ export class TaskService {
     }
     // Moved under a parent in review: the parent leaves review (task VM-247).
     if (updated.parent_id && updated.parent_id !== task.parent_id) this.reopenParent(updated.parent_id, updated);
+    // Detached or moved away (VM-1312): the old parent completes when that was its last open subtask.
+    if (task.parent_id && updated.parent_id !== task.parent_id) this.settleParent(task.parent_id, updated, 'left');
     // A design filed for a task later (or a task turned into a design for one) makes the asking task wait, as on
     // create (VM-544).
     if (
@@ -1940,9 +1942,9 @@ export class TaskService {
    * Completes a parent whose subtasks are all settled (task VM-108), inside the subtask's transaction: `done`, or
    * `review` when the parent has acceptance criteria of its own or parents complete on `review` (a test run then
    * verifies it). A parent without live subtasks (all cancelled) or already closed is left alone. Grandparents follow
-   * through the same path.
+   * through the same path. `left`: `child` was detached or moved under another parent (VM-1312), not settled.
    */
-  private settleParent(parentId: string, child: Task): void {
+  private settleParent(parentId: string, child: Task, left?: 'left'): void {
     const parent = this.repos.tasks.get(parentId);
     if (parent && (parent.status === 'review' || parent.status === 'verified')) {
       this.reopenParent(parent.id, child);
@@ -1952,7 +1954,10 @@ export class TaskService {
     const live = this.repos.tasks.children(parent.id).filter((c) => c.status !== 'cancelled');
     if (!live.length || this.openSubtasks(parent).length) return;
     const ownWork = parent.acceptance.length > 0 || this.completeParentOn(parent.project_id) === 'review';
-    const note = `All subtasks are ${ownWork ? 'settled' : 'done'} (last: ${child.key}).`;
+    const last = left
+      ? `the last open one, ${child.key}, ${child.parent_id ? `moved under ${this.repos.tasks.get(child.parent_id)?.key ?? 'another task'}` : 'was detached'}`
+      : `last: ${child.key}`;
+    const note = `All subtasks are ${ownWork ? 'settled' : 'done'} (${last}).`;
     this.doAct(parent, ownWork ? 'review' : 'done', SYSTEM, note, { force: true });
   }
 

@@ -8,7 +8,7 @@
 import { z } from 'zod';
 import { Timestamp, Ulid } from './common.js';
 import { named } from './registry.js';
-import { NODE_LOG_KEEP_LINES, NODE_LOG_LEVELS, NODE_LOG_LINE_MAX } from './node-log-rules.js';
+import { MASTER_LOG_KEEP_LINES, NODE_LOG_KEEP_LINES, NODE_LOG_LEVELS, NODE_LOG_LINE_MAX } from './node-log-rules.js';
 
 export * from './node-log-rules.js';
 
@@ -72,3 +72,28 @@ export const NodeLogs = named(
   }),
 );
 export type NodeLogs = z.infer<typeof NodeLogs>;
+
+/** `GET /system/logs` (VM-892). */
+export const MasterLogsQuery = named(
+  'MasterLogsQuery',
+  z.object({
+    /** Last lines only (default 200, at most 1000). */
+    tail: z.coerce.number().int().min(1).max(MASTER_LOG_KEEP_LINES).optional(),
+    /** Only lines of this level or worse (`warn` = warnings and errors). */
+    level: NodeLogLevel.optional(),
+    /** `true`: stream NDJSON `NodeLogLine`s (the last `tail` lines, then new ones) until the client disconnects. */
+    follow: z.enum(['true', 'false']).optional(),
+  }),
+);
+export type MasterLogsQuery = z.input<typeof MasterLogsQuery>;
+
+/** Response of `GET /system/logs`: the master's recent log lines, oldest first, secrets redacted. */
+export const MasterLogs = named(
+  'MasterLogs',
+  z.object({
+    lines: z.array(NodeLogLine),
+    /** Lines the master keeps in memory (since its start). */
+    keep: z.int(),
+  }),
+);
+export type MasterLogs = z.infer<typeof MasterLogs>;

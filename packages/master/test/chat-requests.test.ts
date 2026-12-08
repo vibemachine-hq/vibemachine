@@ -2,7 +2,7 @@
 // answer reaches the session as a message. Routes and access here (run tokens: their own run, controllers: their
 // project's controller sessions); the service with a fake delivery for answers, dismissals, expiry and ended chats.
 // The real delivery (a running and a sleeping session) is in scenarios-chat-requests.e2e.test.ts.
-import type { ChatRequest, Project, Run } from '@vibem/shared';
+import { parseChatRequestMessage, type ChatRequest, type Project, type Run } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -216,5 +216,37 @@ describe('chat requests: answers and their delivery (task VM-994)', () => {
     const kept = svc.create(ctl.id, TEXT, undefined, 'owner');
     mdb.repos.runs.update(ctl.id, { status: 'stopped' } as never);
     expect(svc.get(kept.id, undefined).state).toBe('pending');
+  });
+
+  it("a lost controller session's pending requests wait in the project's next session and carry what was asked (VM-1265)", async () => {
+    const lost = session('controller');
+    const asked = svc.create(lost.id, TEXT, undefined, 'owner');
+    const other = svc.create(lost.id, { kind: 'text', spec: { title: 'Which name?' } }, undefined, 'owner');
+    mdb.repos.runs.update(lost.id, { status: 'lost' } as never);
+    // Still pending: answerable into the current session.
+    expect(svc.get(asked.id, undefined).state).toBe('pending');
+    const next = session('controller');
+    const listed = svc.list(next.id, undefined).items;
+    expect(listed.map((r) => r.id)).toEqual([asked.id, other.id]);
+    expect(listed.map((r) => r.run_id)).toEqual([lost.id, lost.id]);
+    // Another project's controller gets none of them.
+    const elsewhere = (await call<Project>('POST', '/projects', { name: 'Other', slug: 'other' }, owner)).body;
+    expect(svc.list(session('controller', 'running', elsewhere.id).id, undefined).items).toEqual([]);
+    // A live (not ended) other controller session keeps its own requests.
+    const live = session('controller', 'idle');
+    const own = svc.create(live.id, TEXT, undefined, 'owner');
+    expect(svc.list(next.id, undefined).items.map((r) => r.id)).not.toContain(own.id);
+    // The answer tells the session that receives it what the earlier one asked.
+    await svc.answer(asked.id, { text: 'eu-west' }, 'owner');
+    const msg = delivered.at(-1)!.text;
+    expect(msg.split('\n')[0]).toBe(`[chat request ${asked.id} answered] Which region? → eu-west`);
+    expect(msg).toContain(`An earlier controller session (${lost.id}) asked this before it ended`);
+    expect(msg).toContain('"options": [\n    "eu-west",');
+    // The answer row still reads the answer, not the carried request (VM-1150).
+    expect(parseChatRequestMessage(msg)?.answer).toEqual({ text: 'eu-west' });
+    // A live session's own answer has no such note.
+    await svc.answer(own.id, { text: 'eu-west' }, 'owner');
+    expect(delivered.at(-1)!.text).not.toContain('earlier controller session');
+    expect(svc.list(next.id, undefined).items.map((r) => r.id)).toEqual([other.id]);
   });
 });

@@ -13,6 +13,7 @@ import type { MasterEnv } from './env.js';
 import { ensurePrivateDir } from './fs-private.js';
 import { MasterLock } from './lock.js';
 import { createLogger } from './logger.js';
+import { MasterLogRing } from './observability/master-log.js';
 import { Redactor } from './redact.js';
 import { importGiteaToken } from './git/bundled-gitea.js';
 import { loadMasterKey, SecretVault } from './secrets/index.js';
@@ -38,7 +39,9 @@ export async function startMaster(
   redactor = new Redactor(),
   processEnv: Readonly<Record<string, string | undefined>> = process.env,
 ): Promise<RunningMaster> {
-  const logger = createLogger({ level: env.logLevel, redactor });
+  // The recent lines also stay in memory for `GET /system/logs` (VM-892), redacted again when read.
+  const logRing = new MasterLogRing({ redact: (text) => redactor.redactString(text) });
+  const logger = createLogger({ level: env.logLevel, redactor, ring: logRing });
   const dataDir = ensurePrivateDir(env.dataDir);
   if (dataDir.fixed) logger.warn({ dataDir: env.dataDir }, 'data directory was group/world-accessible; set it to 0700');
   if (dataDir.warning) logger.warn({ dataDir: env.dataDir }, dataDir.warning);
@@ -127,6 +130,7 @@ export async function startMaster(
       ...(nodeTls ? { nodeTls } : {}),
       scheduler: true,
       sampleMaster: true,
+      logRing,
       webRoot: findWebRoot(),
       ...(transcripts ? { transcripts } : {}),
     });

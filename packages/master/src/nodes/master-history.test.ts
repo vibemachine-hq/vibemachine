@@ -77,6 +77,12 @@ describe('MasterResourceHistory', () => {
       // As last sampled: the limit was lifted.
       limit_mb: null,
       with_node: false,
+      // No event-loop probe here (VM-892).
+      loop_p50_ms: null,
+      loop_p99_ms: null,
+      loop_p99_max_ms: null,
+      handles: null,
+      handles_max: null,
     });
     // No live heap before the first major GC: null, not 0.
     expect(minute.samples[1]!.heap_live_mb).toBeNull();
@@ -152,6 +158,35 @@ describe('MasterResourceHistory', () => {
     expect(out).toMatchObject({ master_history_purged: { '1m': 1, '15m': 0 } });
     expect(history.list({ since: new Date(T0).toISOString(), by: '1m' }).samples).toHaveLength(1);
     expect(history.list({ since: new Date(T0).toISOString(), by: '15m' }).samples).toHaveLength(2);
+  });
+
+  it('folds the event-loop delay and handles of each sample in (VM-892)', async () => {
+    const loops = [
+      { loop_p50_ms: 2, loop_p99_ms: 10, handles: 20 },
+      { handles: 30 }, // the probe had not measured a window yet: no delay values
+      { loop_p50_ms: 4, loop_p99_ms: 30, handles: 40 },
+    ];
+    let i = 0;
+    const withLoop = new MasterResourceHistory({
+      repo: mdb.repos.masterSamples,
+      sample: async () => next,
+      withNode: false,
+      loop: () => loops[i++]!,
+      now: () => clock,
+    });
+    for (let n = 0; n < 3; n++) {
+      clock = T0 + n * 15_000;
+      await withLoop.tick();
+    }
+    const [bucket] = withLoop.list({ since: new Date(T0).toISOString(), by: '1m' }).samples;
+    expect(bucket).toMatchObject({
+      samples: 3,
+      loop_p50_ms: 3,
+      loop_p99_ms: 20,
+      loop_p99_max_ms: 30,
+      handles: 30,
+      handles_max: 40,
+    });
   });
 
   it('masterSampleOf maps nulls to absent values', () => {

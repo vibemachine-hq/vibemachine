@@ -722,7 +722,9 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   `open_subtasks` `{action, subtasks[{id, key, status}]}` for every caller; a `reject` of it returns it to `ready`
   without counting an attempt. When its last live subtask settles, the master moves it (actor `system`, same
   transaction) to `done`, or to `review` when it has acceptance criteria of its own or parents complete on `review` —
-  a test run then verifies it; grandparents follow. A parent whose subtasks are all cancelled stays as it is.
+  a test run then verifies it; grandparents follow. The same holds when its last open subtask leaves it — detached
+  (`parent_id: null`) or moved under another parent (VM-1312; the note names it). A parent whose subtasks are all
+  cancelled stays as it is.
   A parent in `review` or `verified` that gets an open subtask — one created or moved under it, or one reopened
   (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
   `reopen_parent`, no attempt; its approval item is resolved; task VM-247), and returns through the rule above.
@@ -2524,7 +2526,13 @@ event's `data.placement`.
   view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
   older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
   title and one line per question, form field or plan item (labelled from the request where the view has it, else by
-  id); the text the agent got, JSON included, opens from the row. A refreshed controller's request is answered into the project's current controller session; a chat that ended cancels
+  id); the text the agent got, JSON included, opens from the row. A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
+  stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
+  project's other controller sessions, and the controller page shows them in a box above the current session ("N
+  requests from earlier sessions wait"; without a current session above the composer) and counts them on the collapsed
+  "Show earlier session (n more · N requests waiting)" row instead of hiding them in that session's transcript
+  (VM-1265). The message an answer or dismissal of such a request becomes repeats the request's spec after the answer,
+  because the session receiving it never saw it. A chat that ended cancels
   its requests (`the chat ended`); unanswered requests expire after 7 days (`expires_in_s`, at most 30). The owner's
   Dismiss cancels it and tells the session; the session can withdraw its own (`vibem chat cancel <id>`). `vibem chat
   request --wait [--timeout s]` waits and prints the answer (exit 1: cancelled, expired or still open), else the
@@ -3652,6 +3660,13 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   pruned by the `gc` job), also when no node runs in-process (native install, nodes joined separately); `with_node`
   says the in-process node shares that process. `GET /system/history` serves them; Settings › About charts "Master
   heap" and "Master memory" ("Master + node agent …" with the in-process node) for 1 h / 24 h / 7 d / 30 d.
+  **Master observability for controllers** (task VM-892): each sample also has the event-loop delay of its 15 s
+  window (`monitorEventLoopDelay`, p50 and p99; per bucket the averages and the highest p99) and the active handles and
+  requests of the process (average, highest); `vibem system history [--since] [--by 1m|15m]` and the MCP tool
+  `get_master_history` print them. The master's own log: the logger writes every line to stdout and to an in-memory
+  ring of the last 1000 lines (lost on restart), redacted again when read; `GET /system/logs` (owner and global
+  controller; `?tail&level&follow=true` like node logs; MCP `get_system_logs` never follows) and `vibem system logs
+  [-n] [--level] [-f]`. Open follows end when the master shuts down.
 - **About** (tasks 371, VM-26): Settings › About shows `GET /version`, the data dir with its size and free space from
   the owner-only `GET /system/storage` (a capped walk — 500 000 entries or 20 s, then `truncated` and a lower bound —
   cached 10 minutes; symlinks not followed; the path is never on the public `/version`), and per node its version,
@@ -4161,14 +4176,22 @@ and a revert never turns a danger switch on — not even the owner's (403: switc
 
 ### 17.19 Runaway guards and rate limits
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
-memory entries; per token: requests/minute with burst. Exceeding a guard → `429 guard_exceeded`, the run is stopped
-with reason `guard`, an inbox item explains what happened (counts + sample). Controllers have higher limits; the
+memory entries; per token: requests/minute with burst. Exceeding a guard → `429 guard_exceeded` (`details {guard,
+limit, count, stopped, refused?, hint?}`). **`api_calls`** (a real runaway): the first excess stops the run with reason
+`guard` and a health item explains what happened (counts + sample). **Creating guards** (`tasks_created`,
+`inbox_items`, `prompt_edits`, `memory_entries`; owner request 2026-12-08, VM-1309): only that call is refused and the run
+goes on; the `hint` says to raise once with `raise_run_guard` where the mode allows it, else to put the rest in the
+report/handoff. The owner gets one low-urgency `notice` per run and guard (`dedup_key guard-limit:<run>:<guard>`,
+"Research run X reached its tasks_created limit 36; N further calls refused"), updated in place with every refusal; no
+health item. `guards.stop_after_refusals` (default null = never) stops a run whose creating calls were refused that many
+times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`. The run harness says: on
+`guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
-`raise_run_guard`; only the run's own token). Afterwards its limit is exactly `n` (task `n+1` stops it as usual). The
+`raise_run_guard`; only the run's own token). Afterwards its limit is exactly `n` (task `n+1` is refused as usual). The
 raise is stamped on the run (`stamps.guard_raise {key, from, to, reason, at}`, so a master restart keeps it), published
 as `run.guard_raised`, filed as a low-urgency, non-blocking info item, and the run page shows "Task limit raised
 10 → n". A second raise, `n` out of range or a mode without it → 409. The research harness says: count the findings

@@ -12,10 +12,12 @@ import { inputsKey } from './owner.js';
 /** Under `runs` so every live run event refreshes it (lib/events.tsx domainsOf). */
 export const chatRequestsKey = (runId: string) => ['runs', runId, 'chat-requests'] as const;
 
-export function useChatRequests(runId: string) {
+/** A session's requests (a controller's also lists those still waiting from its earlier sessions); null = none. */
+export function useChatRequests(runId: string | null) {
   return useQuery({
-    queryKey: chatRequestsKey(runId),
-    queryFn: async () => (await api.ops.getRunChatRequests({ params: { id: runId } })).items as ChatRequest[],
+    queryKey: chatRequestsKey(runId ?? ''),
+    queryFn: async () => (await api.ops.getRunChatRequests({ params: { id: runId! } })).items as ChatRequest[],
+    enabled: runId !== null,
   });
 }
 

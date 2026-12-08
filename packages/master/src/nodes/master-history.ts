@@ -3,6 +3,7 @@
  * master only when it hosts the in-process node. This samples the master process itself — RSS, V8 heap, live heap,
  * cgroup working set and file cache, limits ({@link processMemory}) — every `everyMs` (15 s) into the same `1m` /
  * `15m` buckets and retention as the node history; `GET /system/history` reads them, the `gc` job prunes them.
+ * Task VM-892: with them the event-loop delay (p50/p99 of the window) and the active handle count.
  */
 import {
   NODE_HISTORY_KEEP_MS,
@@ -14,12 +15,13 @@ import {
 } from '@vibem/shared';
 import type { ProcessMemory } from '@vibem/node';
 import type { MasterSampleInput, MasterSampleRepository } from '../db/repositories/master-samples.js';
+import type { LoopSample } from './event-loop.js';
 import { bucketStart } from './resource-history.js';
 
 export const MASTER_SAMPLE_EVERY_MS = 15_000;
 
 /** The history values of one process sample. */
-export function masterSampleOf(m: ProcessMemory, withNode: boolean): MasterSampleInput {
+export function masterSampleOf(m: ProcessMemory, withNode: boolean, loop: LoopSample = {}): MasterSampleInput {
   const v = (n: number | null | undefined) => (typeof n === 'number' ? n : undefined);
   return {
     rss_mb: m.rss_mb,
@@ -30,6 +32,9 @@ export function masterSampleOf(m: ProcessMemory, withNode: boolean): MasterSampl
     file_mb: v(m.file_mb),
     limit_mb: v(m.limit_mb),
     with_node: withNode,
+    loop_p50_ms: loop.loop_p50_ms,
+    loop_p99_ms: loop.loop_p99_ms,
+    handles: loop.handles,
   };
 }
 
@@ -39,6 +44,8 @@ export interface MasterResourceHistoryOptions {
   sample: () => Promise<ProcessMemory>;
   /** The master hosts the in-process node (`VIBEM_ROLE=master+node`): its memory is the node's too. */
   withNode: boolean;
+  /** Event-loop delay and handles since the last sample (VM-892; `EventLoopProbe.read`). */
+  loop?: () => LoopSample;
   everyMs?: number;
   now?: () => number;
   onError?: (err: unknown) => void;
@@ -74,7 +81,7 @@ export class MasterResourceHistory {
       try {
         const m = await this.opts.sample();
         const ms = this.now();
-        const sample = masterSampleOf(m, this.opts.withNode);
+        const sample = masterSampleOf(m, this.opts.withNode, this.opts.loop?.());
         for (const by of NODE_HISTORY_RESOLUTIONS) this.opts.repo.add(by, bucketStart(ms, by), sample);
       } catch (err) {
         this.opts.onError?.(err);

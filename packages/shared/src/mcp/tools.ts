@@ -209,6 +209,9 @@ export function parseToolFilter(raw: string | undefined): McpToolFilter {
   return { groups: items.filter((i) => known.has(i)), tools: items.filter((i) => !known.has(i)) };
 }
 
+/** Query fields a tool call never sends (VM-892): a log follow streams until the client hangs up. */
+const MCP_DROPPED_QUERY: readonly string[] = ['follow'];
+
 /** Tool arguments → the client call input (`{params, query, body}`). */
 export function toCallInput(
   tool: McpTool,
@@ -225,9 +228,14 @@ export function toCallInput(
   }
   return {
     ...(def.params ? { params } : {}),
-    ...(args.query !== undefined ? { query: args.query } : {}),
+    ...(args.query !== undefined ? { query: withoutDropped(args.query) } : {}),
     ...(args.body !== undefined ? { body: args.body } : {}),
   };
+}
+
+function withoutDropped(query: unknown): unknown {
+  if (!query || typeof query !== 'object' || Array.isArray(query)) return query;
+  return Object.fromEntries(Object.entries(query).filter(([k]) => !MCP_DROPPED_QUERY.includes(k)));
 }
 
 /** Rough context cost of a tool list in tokens (JSON size / 4), reported by the MCP check (§13). */

@@ -261,7 +261,7 @@ import {
   NodeInventoryView,
   ProjectContainers,
 } from '../schemas/inventory.js';
-import { NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
+import { MasterLogs, MasterLogsQuery, NodeLogs, NodeLogsQuery } from '../schemas/node-log.js';
 import { MasterHistory, NodeHistory, NodeHistoryQuery } from '../schemas/node-resource-history.js';
 import {
   DeletionPlan,
@@ -2749,7 +2749,8 @@ const coreRoutes = defineRoutes({
     path: '/runs/:id/chat-requests',
     summary:
       "List a session's chat requests, oldest first (run tokens: their own run); a controller session's list also " +
-      "has the waiting follow-ups of its project's earlier controller sessions (they fire into it)",
+      "has the waiting follow-ups of its project's other controller sessions (they fire into it) and the pending " +
+      'requests of its ended ones (VM-1265: their answers go into the current session)',
     tags: ['runs'],
     scopes: [O, C, R],
     params: IdParams,
@@ -3849,6 +3850,17 @@ const coreRoutes = defineRoutes({
     scopes: [O, CG],
     query: NodeHistoryQuery,
     response: MasterHistory,
+  },
+  getSystemLogs: {
+    method: 'GET',
+    path: '/system/logs',
+    summary:
+      "The master's own recent log lines, oldest first, secrets redacted (task VM-892; kept in memory since its start, " +
+      'at most 1000); `follow=true` streams NDJSON lines live (not over MCP)',
+    tags: ['system'],
+    scopes: [O, CG],
+    query: MasterLogsQuery,
+    response: MasterLogs,
   },
 
   runBackup: {

@@ -53,7 +53,7 @@ const addTask = (bearer: string, i: number) =>
   call('POST', '/projects/audit/tasks', { title: `Finding ${i}`, type: 'research' }, bearer);
 
 describe('a research run raises its own task limit once (VM-445)', () => {
-  it('raises 10 → 12, then creates exactly 12 tasks; task 13 stops the run', async () => {
+  it('raises 10 → 12, then creates exactly 12 tasks; task 13 is refused, the run goes on', async () => {
     const r = run('research');
     const res = await raise(r.id, 12, r.token);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
@@ -63,13 +63,31 @@ describe('a research run raises its own task limit once (VM-445)', () => {
     for (let i = 1; i <= 12; i++) expect((await addTask(r.token, i)).status, `task ${i}`).toBe(201);
     const over = await addTask(r.token, 13);
     expect(over.status).toBe(429);
-    expect(mdb.repos.runs.get(r.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+    // Raised once already: the hint no longer offers a raise (VM-1309).
+    expect(JSON.stringify(over.body)).not.toContain('raise_run_guard');
+    expect(mdb.repos.runs.get(r.id)).toMatchObject({ status: 'running' });
     // Visible: an event and a low-urgency info item.
     const ev = mdb.repos.events.list({ type: 'run.guard_raised' });
     expect(ev.map((e) => e.summary)).toEqual(['research run raised its task limit 10 → 12: 36 findings in the audit']);
-    const item = mdb.repos.inbox.list({ project_id: project.id }).find((i) => i.run_id === r.id && i.urgency === 'low');
+    const item = mdb.repos.inbox
+      .list({ project_id: project.id, type: 'proposal' })
+      .find((i) => i.run_id === r.id && i.urgency === 'low');
     expect(item?.title).toBe('Research run raised its task limit to 12');
     expect(item?.blocking).toBe(false);
+  });
+
+  it('a research run over its task limit without a raise is told it may raise once (VM-1309)', async () => {
+    const r = run('research');
+    for (let i = 1; i <= 10; i++) expect((await addTask(r.token, i)).status, `task ${i}`).toBe(201);
+    const over = await addTask(r.token, 11);
+    expect(over.status).toBe(429);
+    const hint = (over.body.error as { details?: { hint?: string } }).details?.hint;
+    expect(hint).toContain('raise_run_guard');
+    expect(hint).toContain('at most 50');
+    expect(mdb.repos.runs.get(r.id)?.status).not.toBe('stopped');
+    // The raise still works after the refusal, and the run files on.
+    expect((await raise(r.id, 11, r.token)).status).toBe(200);
+    expect((await addTask(r.token, 11)).status).toBe(201);
   });
 
   it('refuses a second raise, n > 50, n ≤ the current limit and other modes (409); other tokens (403)', async () => {

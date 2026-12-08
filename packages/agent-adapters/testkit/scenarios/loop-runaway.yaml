@@ -1,5 +1,6 @@
 # Loop (task 218): a runaway dev run that keeps filing follow-up tasks; the run guard (guards.run.dev.tasks_created)
-# refuses the excess with 429 guard_exceeded and the master stops the run.
+# refuses the excess with 429 guard_exceeded; with guards.stop_after_refusals set, a streak of refusals stops the run
+# (VM-1309: without it the run goes on).
 name: loop-runaway
 turns:
   - steps:

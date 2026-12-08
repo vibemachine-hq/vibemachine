@@ -18,6 +18,10 @@ export interface MasterSampleInput {
   file_mb?: number | undefined;
   limit_mb?: number | undefined;
   with_node?: boolean | undefined;
+  /** Event-loop delay of the window, ms, and active handles (VM-892). */
+  loop_p50_ms?: number | undefined;
+  loop_p99_ms?: number | undefined;
+  handles?: number | undefined;
 }
 
 export function masterSampleRepository({ db }: RepoContext) {
@@ -35,6 +39,10 @@ export function masterSampleRepository({ db }: RepoContext) {
       const heapLive = num(input.heap_live_mb);
       const used = num(input.used_mb);
       const file = num(input.file_mb);
+      const p50 = num(input.loop_p50_ms);
+      const p99 = num(input.loop_p99_ms);
+      const loop = p50 !== undefined && p99 !== undefined;
+      const handles = num(input.handles);
       db.insert(t)
         .values({
           by,
@@ -56,6 +64,13 @@ export function masterSampleRepository({ db }: RepoContext) {
           file_n: file === undefined ? 0 : 1,
           limit_mb: num(input.limit_mb) ?? null,
           with_node: input.with_node === true,
+          loop_p50_sum: loop ? p50 : 0,
+          loop_p99_sum: loop ? p99 : 0,
+          loop_n: loop ? 1 : 0,
+          loop_p99_max: loop ? p99 : null,
+          handles_sum: handles ?? 0,
+          handles_n: handles === undefined ? 0 : 1,
+          handles_max: handles === undefined ? null : Math.round(handles),
         })
         .onConflictDoUpdate({
           target: [t.by, t.at],
@@ -78,6 +93,13 @@ export function masterSampleRepository({ db }: RepoContext) {
             // As last sampled: no limit there = unlimited now.
             limit_mb: sql`excluded.limit_mb`,
             with_node: sql`excluded.with_node`,
+            loop_p50_sum: sql`${t.loop_p50_sum} + excluded.loop_p50_sum`,
+            loop_p99_sum: sql`${t.loop_p99_sum} + excluded.loop_p99_sum`,
+            loop_n: sql`${t.loop_n} + excluded.loop_n`,
+            loop_p99_max: max(t.loop_p99_max, 'loop_p99_max'),
+            handles_sum: sql`${t.handles_sum} + excluded.handles_sum`,
+            handles_n: sql`${t.handles_n} + excluded.handles_n`,
+            handles_max: max(t.handles_max, 'handles_max'),
           },
         })
         .run();
@@ -105,6 +127,11 @@ export function masterSampleRepository({ db }: RepoContext) {
           file_mb: avg(r.file_sum, r.file_n),
           limit_mb: r.limit_mb,
           with_node: r.with_node,
+          loop_p50_ms: avg(r.loop_p50_sum, r.loop_n),
+          loop_p99_ms: avg(r.loop_p99_sum, r.loop_n),
+          loop_p99_max_ms: r.loop_p99_max,
+          handles: avg(r.handles_sum, r.handles_n),
+          handles_max: r.handles_max,
         }));
     },
 

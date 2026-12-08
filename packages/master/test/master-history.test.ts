@@ -49,6 +49,19 @@ describe('GET /system/history', () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ by: '1m', step_s: 60 });
     expect(res.body.samples.map((s) => s.rss_mb)).toEqual([300, 500]);
+    // Event-loop delay and handles (VM-892): averaged per bucket, the highest p99 and handle count kept.
+    db.repos.masterSamples.add('1m', bucketStart(now, '1m'), { loop_p50_ms: 4, loop_p99_ms: 30, handles: 40 });
+    db.repos.masterSamples.add('1m', bucketStart(now, '1m'), { loop_p50_ms: 6, loop_p99_ms: 90, handles: 60 });
+    const loop = (await get('/api/v1/system/history')).body.samples;
+    expect(loop[0]).toMatchObject({ loop_p50_ms: null, loop_p99_ms: null, handles: null, handles_max: null });
+    expect(loop[1]).toMatchObject({
+      rss_mb: 500,
+      loop_p50_ms: 5,
+      loop_p99_ms: 60,
+      loop_p99_max_ms: 90,
+      handles: 50,
+      handles_max: 60,
+    });
     expect((await get('/api/v1/system/history?by=5m')).status).toBe(400);
     expect((await get('/api/v1/system/history?since=yesterday')).status).toBe(400);
     const anon = await app.inject({ method: 'GET', url: '/api/v1/system/history' });
@@ -67,5 +80,7 @@ describe('GET /system/history', () => {
     expect(samples[0]!.rss_mb).toBeGreaterThan(0);
     expect(samples[0]!.heap_limit_mb).toBeGreaterThan(0);
     expect(samples[0]!.with_node).toBe(false);
+    // The handle count is sampled from the first tick (VM-892); the delay once the probe measured a window.
+    expect(samples[0]!.handles).toBeGreaterThan(0);
   });
 });

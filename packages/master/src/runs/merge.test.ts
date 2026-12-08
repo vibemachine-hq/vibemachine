@@ -21,7 +21,9 @@ let merges: MergeService;
 let projectId: string;
 
 beforeEach(async () => {
-  mdb = memoryDb();
+  // Branch cleanup looks at merge tasks updated in the last 14 days of real time (VM-1318: a fixed fake clock made the
+  // cleanup tests fail once that date was 14 days old).
+  mdb = memoryDb(Date.now());
   events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
   git = new FakeGitProvider();
   await git.createRepo({ name: 'p-workspace' });

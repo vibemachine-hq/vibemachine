@@ -9,6 +9,7 @@
  * controller session.
  */
 import {
+  CHAT_REQUEST_KINDS,
   CHAT_REQUEST_EXPIRY_MAX_S,
   CHAT_REQUEST_EXPIRY_S,
   CHAT_REQUEST_KIND_RULES,
@@ -123,6 +124,9 @@ export interface ChatRequestDeps {
   now?: () => number;
 }
 
+/** How much of a carried request's spec its answer message repeats (VM-1265). */
+const CARRIED_SPEC_MAX = 6000;
+
 const OPEN: ReadonlySet<string> = new Set(['running', 'idle', 'starting', 'queued']);
 
 export class ChatRequests {
@@ -227,31 +231,55 @@ export class ChatRequests {
 
   /**
    * `GET /runs/:id/chat-requests`, oldest first. A controller session also gets the waiting follow-ups of the
-   * project's earlier controller sessions (VM-1002): they fire into it, so its chat lists them with Cancel.
+   * project's other controller sessions (VM-1002): they fire into it, so its chat lists them with Cancel; and the
+   * pending requests of its ended ones (VM-1265): their answers go into the current session, so the chat shows them as
+   * waiting instead of hiding them in an earlier session's transcript.
    */
   list(runId: string, grant: Grant | undefined, states?: string): { items: ChatRequest[] } {
     const run = this.run(runId);
     this.checkAccess(run, grant);
     const wanted = states ? parseStates(states) : undefined;
     const own = this.deps.repos.chatRequests.listByRun(run.id).map((r) => this.settle(r, run));
-    const items = [...own, ...this.inheritedFollowUps(run)].sort(
+    const items = [...own, ...this.inherited(run)].sort(
       (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
     );
     return { items: wanted ? items.filter((r) => wanted.includes(r.state)) : items };
   }
 
-  /** Waiting follow-ups of the other controller sessions of a controller's project. */
-  private inheritedFollowUps(run: Run): ChatRequest[] {
+  /**
+   * Waiting follow-ups of the other controller sessions of a controller's project, and the other pending requests of
+   * its ended controller sessions (VM-1265; tables and charts are answered at once and never wait).
+   */
+  private inherited(run: Run): ChatRequest[] {
     if (run.mode !== 'controller') return [];
     const out: ChatRequest[] = [];
-    for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
-      if (req.project_id !== run.project_id || req.run_id === run.id) continue;
-      const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
-      if (from?.mode !== 'controller') continue;
-      const settled = this.settle(req, from);
-      if (settled.state === 'pending') out.push(settled);
+    for (const kind of CHAT_REQUEST_KINDS) {
+      if (kind === 'table' || kind === 'chart') continue;
+      for (const req of this.deps.repos.chatRequests.listPending(kind)) {
+        if (req.project_id !== run.project_id || req.run_id === run.id) continue;
+        const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+        if (from?.mode !== 'controller') continue;
+        if (kind !== 'follow_up' && !TERMINAL_RUN_STATUSES.has(from.status)) continue;
+        const settled = this.settle(req, from);
+        if (settled.state === 'pending') out.push(settled);
+      }
     }
     return out;
+  }
+
+  /**
+   * A message about a request of an ended controller session (VM-1265) goes into the project's current session, which
+   * never saw the request: it gets what was asked after the answer.
+   */
+  private carried(text: string, req: ChatRequest, run: Run): string {
+    // A follow-up's message already carries its instruction.
+    if (req.kind === 'follow_up' || run.mode !== 'controller' || !TERMINAL_RUN_STATUSES.has(run.status)) return text;
+    const spec = JSON.stringify(req.spec, null, 2);
+    const shown = spec.length > CARRIED_SPEC_MAX ? `${spec.slice(0, CARRIED_SPEC_MAX)}\n… (cut)` : spec;
+    return (
+      `${text}\n\nAn earlier controller session (${run.id}) asked this before it ended; you get the answer. ` +
+      `The request (${req.kind}) was:\n\`\`\`json\n${shown}\n\`\`\``
+    );
   }
 
   /** `GET /chat-requests/:id`. */
@@ -339,7 +367,7 @@ export class ChatRequests {
     const to = await this.deps.deliver(
       run,
       this.project(run),
-      chatRequestMessage(req, value),
+      this.carried(chatRequestMessage(req, value), req, run),
       actor,
       attachments,
       linkOf(req),
@@ -477,7 +505,7 @@ export class ChatRequests {
         const to = await this.deps.deliver(
           run,
           this.project(run),
-          chatRequestMessage(req, value),
+          this.carried(chatRequestMessage(req, value), req, run),
           actor,
           undefined,
           linkOf(req),
@@ -585,7 +613,7 @@ export class ChatRequests {
       const to = await this.deps.deliver(
         run,
         this.project(run),
-        chatRequestMessage(req, value),
+        this.carried(chatRequestMessage(req, value), req, run),
         actor,
         undefined,
         linkOf(req),
@@ -737,7 +765,7 @@ export class ChatRequests {
       const to = await this.deps.deliver(
         run,
         this.project(run),
-        chatRequestMessage(req, value),
+        this.carried(chatRequestMessage(req, value), req, run),
         'system',
         undefined,
         linkOf(req),
@@ -832,7 +860,7 @@ export class ChatRequests {
       const to = await this.deps.deliver(
         run,
         this.project(run),
-        chatRequestMessage(req, value),
+        this.carried(chatRequestMessage(req, value), req, run),
         'system',
         undefined,
         linkOf(req),
@@ -903,7 +931,14 @@ export class ChatRequests {
     let deliveredTo: string | null = null;
     if (byOwner) {
       const to = await this.deps
-        .deliver(run, this.project(run), chatRequestDismissedMessage(req, reason), actor, undefined, linkOf(req))
+        .deliver(
+          run,
+          this.project(run),
+          this.carried(chatRequestDismissedMessage(req, reason), req, run),
+          actor,
+          undefined,
+          linkOf(req),
+        )
         .catch(() => null);
       deliveredTo = to?.id ?? null;
     }

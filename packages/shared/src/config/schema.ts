@@ -1343,6 +1343,11 @@ function build() {
       controller: guardLimits,
       /** Requests per minute (token bucket) per credential class; the owner only against floods. */
       rate: obj({ run: rate, controller: rate, owner: rate }),
+      /**
+       * VM-1309: a run whose creating calls are refused by its guards this many times in a row is stopped as a runaway
+       * loop; null (default) = never (a refused creating call is only refused). `api_calls` always stops the run.
+       */
+      stop_after_refusals: z.number().int().min(1).max(1000).nullable(),
     }),
     /** Entity history retention (SPEC §17.18): days to keep versions per entity type; null = keep all. */
     history: obj({
@@ -1904,6 +1909,7 @@ export const DEFAULT_CONFIG: Config = {
       controller: { per_minute: 1200, burst: 200 },
       owner: { per_minute: 6000, burst: 1000 },
     },
+    stop_after_refusals: null,
   },
   history: { retention_days: { task: 90, project: null, milestone: null, config: null } },
 };

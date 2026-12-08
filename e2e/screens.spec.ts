@@ -3840,6 +3840,73 @@ test('screen global controller history: earlier sessions without a current one (
   await check(page, w, info, 'controller-global-history');
 });
 
+test('screen global controller history: requests a lost session left pending wait above, counted (VM-1265)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  // As VM-613: the seeded global session was lost; it left a question and a plan pending.
+  const global = await api<Item & { project_id: string }>(page, '/controller');
+  await page.route('**/api/v1/controller', (r) =>
+    r.request().method() === 'GET'
+      ? r.fulfill({
+          status: 404,
+          json: { error: { code: 'not_found', message: 'the global controller has no session' } },
+        })
+      : r.fallback(),
+  );
+  await page.route(`**/api/v1/runs?project=${global.project_id}&mode=controller**`, (r) =>
+    r.fulfill({
+      json: {
+        items: [{ ...global, status: 'lost', reason: 'node went away', ended_at: new Date().toISOString() }],
+        next_cursor: null,
+      },
+    }),
+  );
+  const now = new Date().toISOString();
+  const request = (id: string, kind: string, spec: object) => ({
+    id,
+    project_id: global.project_id,
+    run_id: global.id,
+    kind,
+    spec,
+    state: 'pending',
+    answer: null,
+    summary: null,
+    resolved_by: null,
+    delivered_to: null,
+    created_by: `run:${global.id}`,
+    created_at: now,
+    resolved_at: null,
+    expires_at: new Date(Date.now() + 86_400_000).toISOString(),
+  });
+  await page.route(`**/api/v1/runs/${global.id}/chat-requests**`, (r) =>
+    r.fulfill({
+      json: {
+        items: [
+          request('01M9AJ0000000000000000000A', 'text', {
+            title: 'Which region should the new node use? Пожалуйста, выберите регион',
+            options: ['eu-west', 'us-east'],
+          }),
+          request('01M9AJ0000000000000000000B', 'text', { title: 'Name of the staging pipeline?' }),
+        ],
+      },
+    }),
+  );
+  await page.goto(`${base()}/controller`);
+  await settle(page);
+  const waiting = page.getByTestId('earlier-requests');
+  await expect(waiting).toBeVisible();
+  await expect(waiting.getByText('2 requests from earlier sessions wait')).toBeVisible();
+  await expect(waiting.getByText(/Which region should the new node use/)).toBeVisible();
+  const more = page.getByRole('button', { name: /^Show earlier session/ });
+  await expect(more).toHaveText('Show earlier session (1 more · 2 requests waiting)');
+  await check(page, w, info, 'controller-global-waiting-requests');
+  // Expanded, the session shows them in its transcript; the box above the current session goes.
+  await more.click();
+  await expect(page.getByRole('separator', { name: 'Session ended: Lost: node went away' })).toBeVisible();
+  await expect(waiting).toHaveCount(0);
+});
+
 test('screen run log: failed run opens on it, running and finished timelines, runs list expander (VM-55)', async ({
   page,
 }, info) => {

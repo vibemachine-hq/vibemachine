@@ -82,6 +82,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
   { words: ['browser'], load: async () => (await import('./browsers.js')).browserCommands },
   { words: ['terminal'], load: async () => (await import('./terminals.js')).terminalCommands },
   { words: ['usage'], load: async () => (await import('./usage.js')).usageCommands },
+  { words: ['system'], load: async () => (await import('./system.js')).systemCommands },
   { words: ['doctor', 'diagnose', 'diag'], load: async () => (await import('./doctor.js')).doctorCommands },
   {
     words: ['run', 'node', 'provision', 'job', 'artifact'],

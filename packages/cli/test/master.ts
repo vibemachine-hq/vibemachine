@@ -9,6 +9,7 @@ import { TokenService } from '../../master/src/auth/tokens.js';
 import type { MasterDatabase } from '../../master/src/db/index.js';
 import { loadEnv } from '../../master/src/env.js';
 import { createLogger } from '../../master/src/logger.js';
+import type { MasterLogRing } from '../../master/src/observability/master-log.js';
 import { Redactor } from '../../master/src/redact.js';
 import type { PipelineTargets } from '../../master/src/pipelines/targets.js';
 import { FakeGitProvider } from '../../master/src/git/index.js';
@@ -37,6 +38,8 @@ export async function startTestMaster(
     adapters?: IntegrationAdapter[];
     /** Pipeline step targets (fakes, task VM-988). */
     pipelineTargets?: PipelineTargets;
+    /** The master log's ring (VM-892); the test pushes lines into it. */
+    logRing?: MasterLogRing;
   } = {},
 ): Promise<TestMaster> {
   const db = memoryDb();
@@ -57,6 +60,7 @@ export async function startTestMaster(
     // Database maintenance copies (task VM-461) into the throwaway data dir.
     dbMaintenanceDir: join(dataDir, 'backups'),
     ...(opts.pipelineTargets ? { pipelineTargets: opts.pipelineTargets } : {}),
+    ...(opts.logRing ? { logRing: opts.logRing } : {}),
     ...(opts.providers
       ? {
           extensions: withAdapters(

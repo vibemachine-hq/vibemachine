@@ -108,6 +108,16 @@ export const MasterHistorySample = named(
     limit_mb: z.number().nullable(),
     /** The master hosts the in-process node (`VIBEM_ROLE=master+node`), as last sampled: its memory is included. */
     with_node: z.boolean(),
+    /**
+     * Event-loop delay, ms (VM-892): the average of each sample's p50 and p99 over its 15 s window, and the highest p99.
+     * Null for buckets before VM-892.
+     */
+    loop_p50_ms: z.number().nullable(),
+    loop_p99_ms: z.number().nullable(),
+    loop_p99_max_ms: z.number().nullable(),
+    /** Active handles and requests of the master process (sockets, timers, files): average and highest. */
+    handles: z.number().nullable(),
+    handles_max: z.int().nullable(),
   }),
 );
 export type MasterHistorySample = z.infer<typeof MasterHistorySample>;

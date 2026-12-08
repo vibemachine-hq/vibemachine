@@ -1,7 +1,7 @@
 // Earlier controller sessions (task VM-96): divider labels and which runs count as earlier sessions.
-import type { Run } from '@vibem/shared';
+import type { ChatRequest, Run } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { earlierSessions, sessionEndLabel } from './EarlierSessions.js';
+import { earlierLabel, earlierSessions, sessionEndLabel, waitingEarlier } from './EarlierSessions.js';
 
 const run = (id: string, extra: Partial<Run>) =>
   ({ id, mode: 'controller', status: 'stopped', reason: null, started_at: '2026-11-29T10:00:00Z', ...extra }) as Run;
@@ -43,5 +43,27 @@ describe('earlier controller sessions (task VM-96)', () => {
       run('X', { started_at: '2026-11-29T11:00:00Z', status: 'running', reason: null }),
     ];
     expect(earlierSessions(runs, null).map((r) => r.id)).toEqual(['R', 'A']);
+  });
+
+  it('lists the requests ended sessions left pending, and the collapsed row counts them (VM-1265)', () => {
+    const req = (id: string, run_id: string, extra: Partial<ChatRequest> = {}) =>
+      ({ id, run_id, kind: 'questions', state: 'pending', ...extra }) as ChatRequest;
+    const items = [
+      req('q', 'OLD'),
+      req('p', 'OLD', { kind: 'plan' }),
+      req('done', 'OLD', { state: 'answered' }),
+      req('f', 'OLD', { kind: 'follow_up' }),
+      req('mine', 'CUR'),
+      req('x', 'OLDER'),
+    ];
+    // With a current session: its own and the follow-ups (in its strip) are not listed.
+    expect(waitingEarlier(items, 'CUR').map((r) => r.id)).toEqual(['q', 'p', 'x']);
+    // An expanded earlier session shows its own in its transcript.
+    expect(waitingEarlier(items, 'CUR', new Set(['OLD'])).map((r) => r.id)).toEqual(['x']);
+    // Without a current session nothing else shows the follow-ups.
+    expect(waitingEarlier(items, null).map((r) => r.id)).toEqual(['q', 'p', 'f', 'mine', 'x']);
+    expect(earlierLabel(1, 0)).toBe('Show earlier session (1 more)');
+    expect(earlierLabel(1, 1)).toBe('Show earlier session (1 more · 1 request waiting)');
+    expect(earlierLabel(2, 4)).toBe('Show earlier session (2 more · 4 requests waiting)');
   });
 });
