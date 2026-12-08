@@ -290,9 +290,9 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
     adapters: {
       claude: new ClaudeCodeAdapter(),
       codex: new CodexAdapter(),
-      // Providers whose harness is opencode (VM-1154): gemini (VM-1155); openrouter is not a provider yet.
+      // Providers whose harness is opencode (VM-1154): gemini (VM-1155), openrouter (VM-1313; ids are vendor/model).
       gemini: new OpencodeAdapter({ modelProvider: 'google' }),
-      openrouter: new OpencodeAdapter({ modelProvider: 'openrouter' }),
+      openrouter: new OpencodeAdapter({ modelProvider: 'openrouter', nestedModelIds: true }),
     },
     image: runImageState.own,
     // The master's run image when this node has it or can pull it (task VM-298); real Docker only.

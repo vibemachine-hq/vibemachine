@@ -1884,12 +1884,16 @@ export async function buildApp({
       }
     });
   }
-  // Claude, Codex and Gemini accounts as AI integrations (VM-824, VM-1155): Test and health report on the account.
+  // Claude, Codex, Gemini and OpenRouter accounts as AI integrations (VM-824, VM-1155, VM-1313): Test and health
+  // report on the account; OpenRouter's Test also hands the key's credits to the account.
   if (db) {
-    for (const provider of ['claude', 'codex', 'gemini'] as const) {
+    for (const provider of ['claude', 'codex', 'gemini', 'openrouter'] as const) {
       registry.registerBuiltin(
         'adapter',
-        new AccountIntegrationAdapter(provider, { account: (id) => db.repos.accounts.get(id) }),
+        new AccountIntegrationAdapter(provider, {
+          account: (id) => db.repos.accounts.get(id),
+          ...(accountService ? { credits: (id, c) => accountService.recordCredits(id, c) } : {}),
+        }),
       );
     }
   }

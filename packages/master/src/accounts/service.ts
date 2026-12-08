@@ -44,7 +44,23 @@ export const ACCOUNT_AUTH_ENV: Record<Provider, Record<Account['kind'], readonly
   codex: { subscription: [], api_key: ['CODEX_API_KEY', 'OPENAI_API_KEY'] },
   // opencode's google provider (VM-1155; 2.4.5 sends either as `x-goog-api-key`). No subscription form.
   gemini: { subscription: [], api_key: ['GEMINI_API_KEY', 'GOOGLE_GENERATIVE_AI_API_KEY'] },
+  // opencode's openrouter provider reads OPENROUTER_API_KEY and sends it as a Bearer token (2.4.5, VM-1313).
+  openrouter: { subscription: [], api_key: ['OPENROUTER_API_KEY'] },
 };
+
+/** Providers whose accounts are API keys only (no subscription, no node login): opencode's (VM-1155, VM-1313). */
+export const API_KEY_PROVIDERS: ReadonlySet<Provider> = new Set(['gemini', 'openrouter']);
+
+/**
+ * OpenRouter's answer to `GET /api/v1/key` (VM-1313), in USD: `limit` null = the key has no credit limit;
+ * `remaining` = `limit_remaining`; `resetsAt` = when a key limit with `limit_reset` (daily/weekly/monthly) starts again.
+ */
+export interface ProviderCredits {
+  limit: number | null;
+  remaining: number | null;
+  usage: number;
+  resetsAt: string | null;
+}
 
 /** Providers with node logins (a CLI login dir on the node): Claude and Codex; gemini is an API key only (VM-1155). */
 export function nodeLoginProvider(provider: Provider): 'claude' | 'codex' {
@@ -210,7 +226,12 @@ export class AccountService {
   }
 
   /** `limited` → `ok` with `limited_until` cleared and an `account.state` event (task VM-452). */
-  private clearLimit(account: Account, why: string, run?: Pick<Run, 'id' | 'project_id'>): void {
+  private clearLimit(
+    account: Account,
+    why: string,
+    run?: Pick<Run, 'id' | 'project_id'>,
+    previous: 'limited' | 'exhausted' = 'limited',
+  ): void {
     this.atomic(() => {
       const updated = this.opts.repos.accounts.update(account.id, {
         state: 'ok',
@@ -221,10 +242,10 @@ export class AccountService {
         type: 'account.state',
         actor: 'system',
         ...(run ? { project_id: run.project_id, run_id: run.id } : {}),
-        summary: `account ${account.name}: limited → ok (${why})`,
+        summary: `account ${account.name}: ${previous} → ok (${why})`,
         data: {
           account: updated,
-          previous: 'limited',
+          previous,
           reason: why,
           ...(run ? { run_id: run.id } : {}),
         } as unknown as JsonObject,
@@ -1149,6 +1170,42 @@ export class AccountService {
   }
 
   /**
+   * A key's credits as the provider reports them (OpenRouter `GET /api/v1/key`, VM-1313): a key with a credit limit
+   * gets a `credits` provider window (used share of the limit, reset of a periodic limit) for the limit bars; used-up
+   * credits (remaining <= 0) make the account `exhausted` (reason credits, like a 402 in a run), and credits back
+   * (topped up, raised limit, a new period) make an exhausted account `ok` again. A key without a limit changes nothing.
+   */
+  recordCredits(accountId: string, credits: ProviderCredits): void {
+    const account = this.opts.repos.accounts.get(accountId);
+    if (!account || credits.limit === null || credits.limit <= 0) return;
+    const limit = credits.limit;
+    const remaining = credits.remaining ?? Math.max(0, limit - credits.usage);
+    const used = Math.min(1, Math.max(0, (limit - remaining) / limit));
+    this.recordProviderLimits(accountId, [
+      {
+        name: 'credits',
+        utilization: used,
+        ...(credits.resetsAt ? { resetsAt: credits.resetsAt } : {}),
+        status: remaining <= 0 ? 'rejected' : 'allowed',
+      },
+    ]);
+    const usd = (n: number) => '$' + n.toFixed(2);
+    if (remaining <= 0) {
+      if (account.state !== 'invalid') {
+        this.setState(
+          { account_id: accountId },
+          'exhausted',
+          null,
+          `credits used up: ${usd(remaining)} left of the key's ${usd(limit)} limit` +
+            (credits.resetsAt ? ` (resets ${credits.resetsAt})` : ''),
+        );
+      }
+    } else if (account.state === 'exhausted') {
+      this.clearLimit(account, `credits back: ${usd(remaining)} left of ${usd(limit)}`, undefined, 'exhausted');
+    }
+  }
+
+  /**
    * Our usage windows re-cut to the provider's (VM-969) when a report shows a window that starts elsewhere than ours
    * (more than a minute apart): the counters are summed again from the usage buckets since the provider's start, and
    * the runs counted from the account's runs that ended since. Never empty while the provider's window overlaps ours
@@ -1337,8 +1394,10 @@ export class AccountService {
     if (kind === 'api_key' && !secret) {
       throw HttpError.badRequest('an api_key account needs `secret` (the vault secret holding the key)');
     }
-    if (provider === 'gemini' && kind !== 'api_key') {
-      throw HttpError.badRequest('a gemini account is an API key (kind api_key with the key in the vault, VM-1155)');
+    if (API_KEY_PROVIDERS.has(provider) && kind !== 'api_key') {
+      throw HttpError.badRequest(
+        `a ${provider} account is an API key (kind api_key with the key in the vault, VM-1155/VM-1313)`,
+      );
     }
     if (provider === 'codex' && kind === 'subscription' && secret) {
       throw HttpError.badRequest(

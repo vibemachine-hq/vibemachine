@@ -178,6 +178,42 @@ describe('AccountService selection (SPEC §9)', () => {
     expect(svc.select({ provider: 'claude', projectId: project.id, nodeId: n.id })?.name).toBe('claude-v');
   });
 
+  it('openrouter (VM-1313): an API key only, delivered as OPENROUTER_API_KEY, selected for openrouter', () => {
+    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
+    expect(() => svc.create({ provider: 'openrouter', name: 'or-sub', kind: 'subscription' }, 'owner')).toThrow(
+      /API key/,
+    );
+    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
+    expect(svc.sessionEnv(runOf(o.id))).toEqual({ OPENROUTER_API_KEY: 'sk-or-v1-fake-0123456789' });
+    const n = node('pi');
+    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: n.id })?.name).toBe('or-key');
+    expect(svc.select({ provider: 'gemini', projectId: project.id, nodeId: n.id })).toBeUndefined();
+  });
+
+  it('credits (VM-1313): a credits window, exhausted when used up, ok again when credits are back', () => {
+    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
+    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
+    const reset = '2026-12-01T00:00:00.000Z';
+    svc.recordCredits(o.id, { limit: 10, remaining: 2.5, usage: 7.5, resetsAt: reset });
+    let a = mdb.repos.accounts.get(o.id)!;
+    expect(a.state).toBe('ok');
+    expect(a.provider_limits?.windows).toEqual([
+      { name: 'credits', utilization: 0.75, resets_at: reset, status: 'allowed', window_minutes: null },
+    ]);
+    svc.recordCredits(o.id, { limit: 10, remaining: 0, usage: 10, resetsAt: reset });
+    a = mdb.repos.accounts.get(o.id)!;
+    expect(a).toMatchObject({ state: 'exhausted', limited_until: null });
+    expect(a.state_reason).toContain("credits used up: $0.00 left of the key's $10.00 limit");
+    expect(a.provider_limits?.windows[0]).toMatchObject({ utilization: 1, status: 'rejected' });
+    const n = node('pi');
+    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: n.id })).toBeUndefined();
+    svc.recordCredits(o.id, { limit: 20, remaining: 10, usage: 10, resetsAt: null });
+    expect(mdb.repos.accounts.get(o.id)).toMatchObject({ state: 'ok', state_reason: null });
+    // A key without a credit limit changes nothing.
+    svc.recordCredits(o.id, { limit: null, remaining: null, usage: 99, resetsAt: null });
+    expect(mdb.repos.accounts.get(o.id)!.provider_limits?.windows[0]).toMatchObject({ utilization: 0.5 });
+  });
+
   it('picks the first usable account in priority order: state, project, node availability', () => {
     vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
     const n1 = node('pi');

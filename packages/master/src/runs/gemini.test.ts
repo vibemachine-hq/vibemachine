@@ -1,7 +1,7 @@
 // Gemini runs (VM-1155): only nodes that speak protocol 41 take them; gemini model names belong to gemini.
 import { mcpServesProvider, modelProvider, PROTOCOL_VERSION } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { harnessRefusal, OPENCODE_RUN_PROTOCOL } from './service.js';
+import { harnessRefusal, OPENCODE_RUN_PROTOCOL, OPENROUTER_RUN_PROTOCOL } from './service.js';
 
 describe('gemini runs (VM-1155)', () => {
   it('an older node is refused for gemini runs, never for claude/codex ones; an unknown protocol is not checked', () => {
@@ -24,5 +24,16 @@ describe('gemini runs (VM-1155)', () => {
     expect(mcpServesProvider(['claude', 'codex'], 'claude')).toBe(true);
     expect(mcpServesProvider(['codex'], 'gemini')).toBe(true);
     expect(mcpServesProvider([], 'gemini')).toBe(true);
+  });
+
+  it('openrouter (VM-1313): protocol 44 nodes only; openrouter/ ids belong to openrouter', () => {
+    expect(OPENROUTER_RUN_PROTOCOL).toBeLessThanOrEqual(PROTOCOL_VERSION);
+    expect(harnessRefusal('openrouter', 43)).toBe('node protocol 43 cannot run openrouter (needs 44: update the node)');
+    expect(harnessRefusal('openrouter', 44)).toBeNull();
+    expect(harnessRefusal('gemini', 43)).toBeNull();
+    expect(modelProvider('openrouter/anthropic/claude-sonnet-5.5')).toBe('openrouter');
+    expect(modelProvider('openrouter/openai/gpt-6-luna')).toBe('openrouter');
+    // A bare vendor/model id is not claimed by any provider (taken as it is).
+    expect(modelProvider('anthropic/claude-sonnet-5.5')).toBeNull();
   });
 });

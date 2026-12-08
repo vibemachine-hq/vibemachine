@@ -19,3 +19,10 @@ Also checked on 2026-12-07: the prompt is read from stdin when no message argume
 the provider), and `--session <id>` of an unknown id creates that session instead of failing (no "resume not found").
 `--title <t>` on a new session saves opencode's own title-generation call (2 model requests instead of 3 for the
 tool-call run above).
+- `recorded-openrouter.jsonl` — **recorded** 2026-12-08 (VM-1313) with opencode 2.4.5's own `openrouter` provider
+  (`provider.openrouter.options.baseURL` pointed at a fake OpenRouter on a test port, `OPENROUTER_API_KEY=sk-or-fake-1`,
+  `--model openrouter/acme/unknown-model-1` declared under `provider.openrouter.models`): a `shell` tool call, then
+  text; the fake's `usage.cost` (0.0123, OpenRouter's billed cost) comes back as each `step_finish`'s `cost`.
+  Checked on the same day: opencode sends the key as `Authorization: Bearer`, asks `GET /api/v1/models/user` first
+  (`OPENCODE_DISABLE_MODELS_FETCH` does not stop it), and when that list answers it allows only the models on it
+  plus the ones declared in the config (an undeclared model it does not list → `provider.no-route`).

@@ -7,7 +7,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
-import { AccountIntegrationAdapter, type FetchLike } from './ai-accounts.js';
+import {
+  AccountIntegrationAdapter,
+  creditsText,
+  nextLimitReset,
+  openrouterKey,
+  type FetchLike,
+} from './ai-accounts.js';
 import { syncLegacyIntegrations } from './legacy.js';
 import { IntegrationService } from './service.js';
 
@@ -55,14 +61,16 @@ function account(over: Partial<Account> = {}): Account {
 describe('claude/codex integration adapters (VM-824)', () => {
   const calls: { url: string; headers: Record<string, string> }[] = [];
   let status = 200;
+  let body: unknown = {};
   const fetch: FetchLike = async (url, init) => {
     calls.push({ url, headers: init.headers });
     if (status === 0) throw new Error('getaddrinfo ENOTFOUND');
-    return { status, ok: status >= 200 && status < 300 };
+    return { status, ok: status >= 200 && status < 300, json: async () => body };
   };
   beforeEach(() => {
     calls.length = 0;
     status = 200;
+    body = {};
   });
 
   it('a subscription: account state and node logins, no provider call', async () => {
@@ -126,6 +134,65 @@ describe('claude/codex integration adapters (VM-824)', () => {
     });
     status = 400; // the Gemini API answers a bad key with 400 API_KEY_INVALID
     expect((await gemini.test(cfg({ id: '0', secret: KEY }))).error).toContain('refused the API key (HTTP 400)');
+  });
+
+  it('openrouter (VM-1313): Test = GET /api/v1/key with the key; label and credits; used-up credits fail', async () => {
+    const reported: unknown[] = [];
+    const or = new AccountIntegrationAdapter('openrouter', {
+      account: () => account({ provider: 'openrouter', kind: 'api_key', secret: 'OR_KEY', nodes: [], plan: null }),
+      fetch,
+      credits: (id, c) => reported.push([id, c]),
+    });
+    body = { data: { label: 'vibem-dev', limit: 10, limit_remaining: 4.2, usage: 5.8, limit_reset: null } };
+    const ok = await or.test(cfg({ secret: KEY, kind: 'api_key' }));
+    expect(ok).toMatchObject({ ok: true, identity: 'api key · vibem-dev' });
+    expect(ok.capabilities.find((c) => c.name === 'limits')).toMatchObject({
+      ok: true,
+      detail: '$4.20 left of $10.00',
+    });
+    expect(calls.at(-1)).toEqual({
+      url: 'https://openrouter.ai/api/v1/key',
+      headers: { authorization: `Bearer ${KEY}` },
+    });
+    expect(reported).toEqual([['acc-1', { limit: 10, remaining: 4.2, usage: 5.8, resetsAt: null }]]);
+    body = { data: { label: 'vibem-dev', limit: 10, limit_remaining: 0, usage: 10 } };
+    const out = await or.test(cfg({ secret: KEY, kind: 'api_key' }));
+    expect(out.ok).toBe(false);
+    expect(out.error).toContain('credits used up: $0.00 left of $10.00');
+    // No credit limit: fine, usage only.
+    body = { data: { label: null, limit: null, limit_remaining: null, usage: 1.234 } };
+    const free = await or.test(cfg({ secret: KEY, kind: 'api_key' }));
+    expect(free).toMatchObject({ ok: true, identity: 'api key' });
+    expect(free.capabilities.find((c) => c.name === 'limits')?.detail).toBe('no credit limit · $1.23 used');
+    status = 401;
+    expect((await or.test(cfg({ secret: KEY, kind: 'api_key' }))).error).toContain('refused the API key (HTTP 401)');
+    // A draft (no account yet) reports no credits.
+    status = 200;
+    reported.length = 0;
+    const draft = new AccountIntegrationAdapter('openrouter', {
+      account: () => undefined,
+      fetch,
+      credits: (...a) => reported.push(a),
+    });
+    expect((await draft.test(cfg({ id: '0', secret: KEY }))).ok).toBe(true);
+    expect(reported).toEqual([]);
+  });
+
+  it('openrouter key parsing: periodic limit resets, unparsable bodies', () => {
+    const now = new Date('2026-12-08T10:30:00Z'); // a Tuesday
+    expect(nextLimitReset('daily', now)).toBe('2026-12-09T00:00:00.000Z');
+    expect(nextLimitReset('weekly', now)).toBe('2026-12-14T00:00:00.000Z');
+    expect(nextLimitReset('weekly', new Date('2026-12-14T01:00:00Z'))).toBe('2026-12-21T00:00:00.000Z');
+    expect(nextLimitReset('monthly', now)).toBe('2027-01-01T00:00:00.000Z');
+    expect(nextLimitReset(null, now)).toBeNull();
+    expect(openrouterKey({ data: { limit: 5, limit_remaining: 1, usage: 4, limit_reset: 'monthly' } }, now)).toEqual({
+      label: null,
+      credits: { limit: 5, remaining: 1, usage: 4, resetsAt: '2027-01-01T00:00:00.000Z' },
+    });
+    expect(openrouterKey({ error: 'x' }, now)).toBeNull();
+    expect(creditsText({ limit: 5, remaining: null, usage: 4, resetsAt: '2027-01-01T00:00:00.000Z' })).toBe(
+      '$1.00 left of $5.00 (next reset 2027-01-01)',
+    );
   });
 
   it('health: the account state only, never the network', async () => {

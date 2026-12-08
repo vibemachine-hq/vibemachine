@@ -4130,3 +4130,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   refines the VM-844 entry (review comments unquoted). On a public repo anyone can review VibeMachine's pull requests,
   so comments by authors below collaborator are quoted as untrusted data in the handoff and their "request changes"
   reopens nothing. A provider without an author lookup (Bitbucket) therefore quotes every review comment.
+- **OpenRouter provider: an API-key account on opencode, credits from the key, the run's model declared (agent,
+  VM-1313, 2026-12-08).** (1) `openrouter` joins `PROVIDERS` like gemini (api_key only, `OPENROUTER_API_KEY`; node
+  protocol 44 for `run.start.provider` `openrouter`). (2) Credits: Test reads `GET /api/v1/key`; a key with a credit
+  limit becomes a `credits` provider window (never a blocking window) and remaining ≤ 0 = `exhausted`, credits back =
+  `ok`. Only the Test reads them: health never calls providers (VM-824), so a run's 402 is what marks a key exhausted
+  between Tests. (3) Measured with opencode 2.4.5 against a fake OpenRouter: it asks `/api/v1/models/user` first and
+  allows only that list plus models declared in its config, so the node declares the run's model rather than limit
+  runs to a catalog; ids are kept as `openrouter/<vendor>/<model>` so a bare `anthropic/...` never gets mistaken
+  for another provider. (4) Cost = OpenRouter's billed `usage.cost` as opencode reports it; no price table entries.

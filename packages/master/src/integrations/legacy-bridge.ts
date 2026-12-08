@@ -50,7 +50,7 @@ export interface LegacyBridgeDeps {
   now?: () => number;
 }
 
-const ACCOUNT_PROVIDERS = new Set(['claude', 'codex', 'gemini']);
+const ACCOUNT_PROVIDERS = new Set(['claude', 'codex', 'gemini', 'openrouter']);
 const GIT_PROVIDERS = new Set(['gitea', 'github', 'gitlab']);
 /** Providers whose integrations may be created as legacy records (accounts, git providers; VM-819). */
 export const LEGACY_CREATE_PROVIDERS: ReadonlySet<string> = new Set([...ACCOUNT_PROVIDERS, ...GIT_PROVIDERS]);

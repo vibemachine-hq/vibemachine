@@ -453,6 +453,7 @@ describe('enum-keyed records in a layer (task VM-100)', () => {
       claude: { model: 'claude-sonnet-5-5', effort: 'medium' },
       codex: { model: 'gpt-5.5', effort: 'medium' },
       gemini: { model: 'gemini-4-hydrogen', effort: 'medium' },
+      openrouter: { model: 'openrouter/anthropic/claude-sonnet-5.5', effort: 'medium' },
     });
     expect(validateConfigOverrides({ model_policy: { providers: { mistral: { model: 'x' } } } }).ok).toBe(false);
     expect(validateConfigOverrides({ model_policy: { providers: { codex: { model: 'x', extra: 1 } } } }).ok).toBe(
