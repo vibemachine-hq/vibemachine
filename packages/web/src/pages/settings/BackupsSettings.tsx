@@ -20,8 +20,9 @@ import { Button } from '../controls.js';
 
 export const BACKUPS_KEY = ['backups'] as const;
 
-/** The `backups.*` keys shown inline, in this order. */
+/** The `backups.*` keys (and the update smoke check, VM-1132) shown inline, in this order. */
 export const BACKUP_KEYS = [
+  'whats_new.smoke_check',
   'backups.interval_hours',
   'backups.keep',
   'backups.path',
@@ -138,7 +139,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
       </Card>
       {!forbidden && shownRows.length ? (
         <Card>
-          <CardHeader title="Backup settings" />
+          <CardHeader title="Update and backup settings" />
           <ConfigTable
             rows={shownRows}
             allRows={rows}

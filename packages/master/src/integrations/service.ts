@@ -442,7 +442,14 @@ export class IntegrationService {
     ref: string,
     projectId: string | null,
   ):
-    | { provider: string; url: string | null; secret: string | null; extra: Record<string, string>; enabled: boolean }
+    | {
+        provider: string;
+        url: string | null;
+        secret: string | null;
+        extra: Record<string, string>;
+        settings: Record<string, unknown>;
+        enabled: boolean;
+      }
     | undefined {
     const row = this.find(ref);
     if (!row || (projectId === null ? row.allowed_projects.length > 0 : !this.visible(row, { projectId })))
@@ -452,6 +459,7 @@ export class IntegrationService {
       url: row.url,
       secret: row.auth.secret ?? null,
       extra: { ...row.auth.extra },
+      settings: { ...row.settings },
       enabled: row.enabled,
     };
   }

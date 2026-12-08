@@ -128,7 +128,7 @@ describe('integration health (VM-817)', () => {
     expect(openItems()).toHaveLength(0);
   });
 
-  it('forStep gives pipeline targets provider, url, token name and enabled, honouring allowed_projects (VM-850)', () => {
+  it('forStep gives pipeline targets provider, url, token name, settings and enabled, honouring allowed_projects (VM-850)', () => {
     const shop = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
     const other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
     const open = add('hub');
@@ -139,6 +139,7 @@ describe('integration health (VM-817)', () => {
       url: 'https://hub.example.com',
       secret,
       extra: {},
+      settings: expect.any(Object),
       enabled: true,
     });
     expect(service.forStep(open.id, null)).toMatchObject({ provider: 'fakehub' });

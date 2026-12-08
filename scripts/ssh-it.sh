@@ -4,7 +4,8 @@
 # packages/node/test/ssh.it.test.ts against it (deploy key, host key pinning, push, merge, changed host key), then
 # packages/master/test/ssh-bridge.it.test.ts (the master's git proxy over SSH, VM-960) and
 # packages/master/test/pipeline-ssh.it.test.ts (pipeline ssh steps, VM-848; in runs also against a second sshd with
-# PerSourcePenalties, VM-1203), and removes the container. The image
+# PerSourcePenalties, VM-1203) and, in runs, packages/master/test/pipeline-via-node.it.test.ts (ssh/http steps
+# via_node in a vibemachine-run container, VM-1151), and removes the container. The image
 # stays for the next run (`docker rmi vibem-test-sshgit:dev` removes it). Inside a run with Docker-in-run sshd listens on the test port on a network of its own and is reached by container name
 # (scripts/it-docker.sh, task VM-109; the image builds with the classic builder there, DOCKER_BUILDKIT=0).
 set -euo pipefail
@@ -61,3 +62,13 @@ fi
 # Pipeline ssh steps (VM-848): last, it turns on password logins and replaces the host keys once more.
 VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
   VIBEM_IT_SSH_PENALTY_PORT="$penalty_port" pnpm vitest run packages/master/test/pipeline-ssh.it.test.ts
+# Pipeline ssh/http steps via_node (VM-1151): the step containers in a vibemachine-run image on the sshd's network,
+# so only inside a run (on the host the sshd has no network of its own). VIBEM_IT_RUN_IMAGE overrides the image.
+run_image="${VIBEM_IT_RUN_IMAGE:-$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -E '^vibemachine-run:' | head -n 1 || true)}"
+if [ -n "$it_net" ] && [ -n "$run_image" ]; then
+  VIBEM_IT_SSH_HOST="$it_host" VIBEM_IT_SSH_PORT="$it_port" VIBEM_IT_SSH_CONTAINER="$it_name" \
+    VIBEM_IT_SSH_NETWORK="$it_net" VIBEM_IT_RUN_IMAGE="$run_image" \
+    pnpm vitest run packages/master/test/pipeline-via-node.it.test.ts
+else
+  echo "pipeline-via-node.it: skipped (needs a run with Docker and a local vibemachine-run image)" >&2
+fi

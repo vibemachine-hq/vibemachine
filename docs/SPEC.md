@@ -4100,8 +4100,13 @@ started (`time`). If the new commit is no platform merge (an install that does n
 whose merge conflicted into its merge task; merge tasks themselves are left out. Order: bugs first, then by priority,
 then features and the rest. Each update gets one resolved inbox item of type `update` (key `whats-new:<id>`,
 grouped by milestone, links to the tasks) and the event `master.updated`. The first recorded start is only the
-baseline. `GET /system/updates` lists them (UI: Settings › Updates). A smoke check of key pages after an update is a
-follow-up task.
+baseline. `GET /system/updates` lists them (UI: Settings › Updates). *Smoke check (task VM-1132, config
+`whats_new.smoke_check`, global only, default off):* once the master is ready on an update it GETs, in process
+(`app.inject`: no socket, TLS or proxy), the pages `/`, `/inbox`, `/projects` and `/settings` (HTML that loads a
+script), the scripts and styles the entry names, `/api/v1/health` (status ok and the UI's build id) and
+`/api/v1/version` (must report the new build); 15 s per request. The result `{ok, checks[{name, path, ok, status, ms,
+error}], web_build, at}` goes on the entry (`smoke`, null = not run), is appended to the update's inbox item and shows
+on the What's new card; a failure also opens an urgent one-shot `health` item `whats-new-smoke:<update id>`.
 
 *Waits (task VM-809):* nothing waits in a shell loop. `vibem run wait <id> [--until ended|running|<status>]`, `vibem
 node wait <node> [--status online|<status>]`, `vibem provision wait <id> [--state <s>|--step <n>]`, `vibem job wait <id>`
@@ -6226,6 +6231,16 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   legacy-backed provider): pick the integration, type `mount/path#key` (checked as typed; Add/Save stay off while it is
   malformed). An edit of a ref opens on it ("Read from vault-main at kv/vibem/github#token"); a card shows a ref as a
   **Credential** row (`kv/vibem/github#token from vault-main`), and Remove never offers deleting it from the vault.
+- **External refs in pipelines** (task VM-1218): every secret name of a pipeline (`secrets[].secret`, http header
+  `{secret}`, ssh `key_secret`/`password_secret`, docker `ca_secret`/`cert_secret`/`key_secret`, a webhook trigger's
+  `secret`) may be an external ref. Save checks the integration exists, is of kind `secrets` and allows the project
+  (a global pipeline only an integration limited to no project); the 400's `details.reason` is `unknown_reference`
+  or `wrong_kind` for the first two. A run reads every ref of its pinned version once, before its first step, with
+  the pipeline's project; a failed read fails the run before anything ran, its error naming the ref and the status
+  (`503 unavailable` while Vault is down). Values are registered with the run's redactor like vault secrets. A
+  webhook trigger reads its ref on each delivery (TTL cache); a ref that cannot be read answers 503 unless another
+  trigger verified the request. External refs among the credentials (`auth.secret`, `auth.extra`) of the
+  integrations its steps name (docker, portainer, kubernetes) are read in the same pass.
 - Resolved values are registered with the redactor for as long as they live (§12).
 - **Who holds them**: the master (all provider API calls, principle 1). A node receives a credential only for
   an operation the node itself must perform and only over a secure channel, in the session env stripped before the
@@ -6545,8 +6560,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
   (VM-1025).
 - **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
-  host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from that
-  node, for hosts only it reaches). The host key is **pinned**: the first connection (or the dry-run) records its
+  host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from a
+  container on that node, for hosts only it reaches; project pipelines, VM-1151). The host key is **pinned**: the first connection (or the dry-run) records its
   fingerprint and the key itself on the pipeline (an owner-visible change in its history); a different key later
   fails the step with "host key of <host> changed (pinned SHA256:…, …)" before any login. The command runs with `sh -c`; variables go in an `export` preamble with shell-quoted values,
   inside the encrypted channel, never logged.
@@ -6559,8 +6574,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   apply manifests from the checkout or a Helm chart (`release`, `values`), wait for the rollout (`rollout status`,
   timeout = the step's), roll back with `helm rollback` / `kubectl rollout undo`.
 - **`http`** (VM-848): `{method, url, headers (values may be `{secret: NAME}`), body, expect_status ([200]),
-  timeout_seconds (30), via_node?}`, sent by the master; redirects are not followed; the status and the first 4 KiB of
-  the (redacted) answer go into the step log.
+  timeout_seconds (30), via_node?}`, sent by the master (`via_node`: from a container on that node, VM-1151);
+  redirects are not followed; the status and the first 4 KiB of the (redacted) answer go into the step log.
 - **`agent`** (VM-993, the exception): `{mode research|test|chat, instruction, inputs (names of vars/outputs),
   timeout_minutes, token_cap, account?}` starts a run of the project with the instruction and the inputs; the step
   passes when the run ends with a pass verdict, else fails; the run's summary goes into the step log. The editor shows
@@ -6603,8 +6618,20 @@ login (`kex_exchange_identification`, `Connection closed by … port …`) — k
 and 32 s (the default penalty is 15 s), logged with the likely cause (PerSourcePenalties or MaxStartups); nothing ran
 on the host then. `ssh` then trusts only that key. Keys (PKCS#8 Ed25519 converted to OpenSSH's format) and passwords (an askpass helper reading a
 file) sit in a private temp dir for the attempt. The remote runs `sh -c 'eval "$(cat)"'` and the script (export
-preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` and `via_node` are
-refused at save until VM-1151. **docker** (VM-849, `targets/docker.ts`): runs like a node step (a container on a
+preamble, wrapper, `sh -c '<command>'` with stdin at its end) comes on stdin. `integration` is refused at save.
+*`via_node` (VM-1151, `targets/via-node.ts`):* ssh and http steps with `via_node` connect from a run-image container
+on that node (`script.run` without a checkout: `repos: []`, a scratch workspace of its own, 256 MB, no shared
+workspace), so only project pipelines take it (a global pipeline is refused at save, like a master without a node
+transport). ssh: the key scans run there too (one `ssh-keyscan` of one key type per container) through the same pin
+logic (`HostKeys` with a per-step key scan from the node; pins on the pipeline, first-use pinning, "changed" and
+"could not check" as above), then the login trusts only the pinned key; sshd closing before login is retried after
+16 s and 32 s in the container. The key or password, the known_hosts line and the remote script (with the step's env
+in its export preamble, so the step's env is not in the container's env) come as session env, go to a private dir
+and are unset before `ssh` starts; the remote outputs come back after the remote marker into the container's
+`$VIBEM_OUTPUT`. The dry-run starts no container: it names the node and the pin. http: the master fills the request
+(placeholders, secret headers) and the container sends it with Node's `fetch` (request JSON as session env), with the
+same rules (no redirects, 4 KiB of the answer, `status=<code>`, expected statuses); a failed request exits 2 with
+why. A via-node step's log comes when its container ends. **docker** (VM-849, `targets/docker.ts`): runs like a node step (a container on a
 node with a fresh checkout, so a compose file of the repo is at hand) with the project's tools mounted
 (`script.run.tools`, node protocol 40: the docker CLI and compose from the `docker-client` tool) and `DOCKER_HOST` at
 the remote engine; the node's own Docker is never reachable. `tcp://` needs TLS (`ca_secret`, `cert_secret`,
@@ -6615,8 +6642,13 @@ dir is the first of HOME, the workspace and TMPDIR where a file may execute (/tm
 the engine's running containers before and after the command: changed or removed ones are output as
 `replaced_images` and `previous_image_<name>`, and the target keeps the first image each container had in the run,
 so every later docker step of the run, rollback steps after a failed deploy included (whose outputs the executor
-drops), gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES` to redeploy it. Docker-host integrations
-come with VM-1157. **portainer** (VM-850, `targets/portainer.ts`): runs like a node step (fresh checkout; `file`,
+drops), gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES` to redeploy it. *Docker-host integrations
+(VM-1157):* `integration` names a `docker` integration (kind `deploy`) instead of `url` and secrets (both together are
+refused at save): the engine is its `settings.docker_host` (`tcp://host:2376` or `ssh://user@host[:port]`; an
+integration's `url` is http(s) only), the SSH key or the TLS client key its `auth.secret`, the TLS CA and client
+certificate `auth.extra.ca` and `auth.extra.cert`. It must exist, be enabled and allowed for the project. The rest is
+the same transport; host key pins of an ssh:// engine stay on the step (the first use writes them there, as for an
+inline url). **portainer** (VM-850, `targets/portainer.ts`): runs like a node step (fresh checkout; `file`,
 default `docker-compose.yml`) and calls Portainer's API there with `curl` and `jq` (run image), the integration's
 `url` and API token (`auth.secret`, sent as `X-API-Key` from a header file of a private dir, never argv). The
 integration must exist, be enabled, allowed for the project and of provider `portainer` with a url and a token.

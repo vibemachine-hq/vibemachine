@@ -121,14 +121,30 @@ export class NodeTarget implements PipelineTargetRunner {
       what?: string;
       /** The command instead of the step's `run` (targets without one, e.g. portainer), and how the log shows it. */
       command?: { script: string; display: string };
+      /**
+       * No checkout (VM-1151: ssh/http steps `via_node`, key scans): an empty scratch workspace of its own, no shared
+       * workspace, no commits recorded.
+       */
+      scratch?: boolean;
     } = {},
   ): Promise<PipelineStepResult> {
     const projectId = ctx.run.project_id;
-    if (!projectId) throw new Error(`a ${extra.what ?? 'node'} step needs a project to check out`);
+    if (!projectId) {
+      throw new Error(
+        extra.scratch
+          ? `a ${extra.what ?? 'node'} step runs in a container of the pipeline's project: global pipelines have none`
+          : `a ${extra.what ?? 'node'} step needs a project to check out`,
+      );
+    }
     // A step's own ref wins; else the commits earlier node steps of the run got (for the repos it checks out).
-    const earlier = Object.entries(this.commits.get(ctx.run.id) ?? {}).filter(([r]) => !t.repos || t.repos.includes(r));
-    const checkout: ScriptCheckout | null =
-      !t.ref && earlier.length ? { commits: Object.fromEntries(earlier) } : stepCheckout(t, ctx.run.trigger, t.repos);
+    const earlier = extra.scratch
+      ? []
+      : Object.entries(this.commits.get(ctx.run.id) ?? {}).filter(([r]) => !t.repos || t.repos.includes(r));
+    const checkout: ScriptCheckout | null = extra.scratch
+      ? null
+      : !t.ref && earlier.length
+        ? { commits: Object.fromEntries(earlier) }
+        : stepCheckout(t, ctx.run.trigger, t.repos);
     const minutes = ctx.step.timeout_minutes ?? DEFAULT_TIMEOUT_MIN;
     const timeoutS = Math.min(minutes * 60, MAX_TIMEOUT_S);
     if (minutes * 60 > MAX_TIMEOUT_S) ctx.log(`vibem: the node stops a step after ${MAX_TIMEOUT_S / 3600} h\n`);
@@ -145,7 +161,7 @@ export class NodeTarget implements PipelineTargetRunner {
     );
     const noted = (line: string) => ctx.log(`vibem: ${line}\n`);
     // A step with its own ref gets its own checkout; the others share one per repo set and node.
-    const key = t.ref ? undefined : sharedWorkspaceKey(ctx.run.id, t.repos);
+    const key = t.ref || extra.scratch ? undefined : sharedWorkspaceKey(ctx.run.id, t.repos);
     const { res, node, shared } = await this.opts.scripts.dispatch(
       { log: noted, progress: () => undefined, signal: ctx.signal },
       {
@@ -157,7 +173,7 @@ export class NodeTarget implements PipelineTargetRunner {
         memory_mb: t.memory_mb ?? DEFAULT_MEMORY_MB,
         ...(t.docker_target ? { deploy_target: t.docker_target } : {}),
         ...(checkout ? { checkout } : {}),
-        ...(t.repos ? { repos: t.repos } : {}),
+        ...(extra.scratch ? { repos: [] } : t.repos ? { repos: t.repos } : {}),
         ...(t.node ? { node: t.node } : {}),
         ...(extra.tools ? { tools: true } : {}),
         ...(key ? { workspace_key: key } : {}),

@@ -63,7 +63,9 @@ esac
   return bin;
 }
 
-function harness(offered: string[] = [hostKey()]) {
+type Row = NonNullable<ReturnType<NonNullable<ConstructorParameters<typeof DockerTarget>[0]['integration']>>>;
+
+function harness(offered: string[] = [hostKey()], integrations: Record<string, Row> = {}) {
   const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   db.repos.repos.create({
     provider_access: true,
@@ -112,6 +114,7 @@ function harness(offered: string[] = [hostKey()]) {
   const target = new DockerTarget({
     node,
     pins,
+    integration: (ref) => integrations[ref],
     keyscan: () => {
       keys.scans++;
       return Promise.resolve(keys.offered);
@@ -202,7 +205,8 @@ describe('DockerTarget', () => {
       'url: ssh:// needs a user (ssh://deploy@host)',
     ]);
     expect(h.target.validate(step(TLS, 'x'), { ...p, project_id: null })[0]).toContain('needs a project');
-    expect(h.target.validate(step({ integration: 'box' }, 'x'), p)[0]).toContain('VM-1157');
+    // A missing integration is the pipeline service's message at save (it names the field).
+    expect(h.target.validate(step({ integration: 'box' }, 'x'), p)).toEqual([]);
     expect(dockerEndpoint('ssh://deploy@[2001:db8::1]:2200')).toMatchObject({
       kind: 'ssh',
       host: '2001:db8::1',
@@ -210,5 +214,93 @@ describe('DockerTarget', () => {
       dockerHost: 'ssh://deploy@[2001:db8::1]:2200',
     });
     expect(dockerEndpoint('tcp://docker.example.com')).toMatchObject({ kind: 'tls', port: 2376 });
+  });
+
+  it('a Docker-host integration (VM-1157): TLS from its docker_host, key and extra ca/cert; SSH with its key, pinned on the step', async () => {
+    const tlsRow: Row = {
+      provider: 'docker',
+      url: null,
+      settings: { docker_host: 'tcp://192.0.2.21:2376' },
+      secret: 'I_KEY',
+      extra: { ca: 'I_CA', cert: 'I_CERT' },
+      enabled: true,
+    };
+    const key = hostKey();
+    const sshRow: Row = {
+      provider: 'docker',
+      url: null,
+      settings: { docker_host: 'ssh://deploy@192.0.2.31' },
+      secret: 'I_SSH',
+      extra: {},
+      enabled: true,
+    };
+    const h = harness([key], { dock: tlsRow, box: sshRow });
+    const run = { project_id: h.project.id };
+    const tls = stepContext(step({ integration: 'dock' }, 'docker ps'), {
+      secrets: { I_CA: 'int-ca', I_CERT: 'int-cert', I_KEY: 'int-key' },
+      run,
+    });
+    expect((await h.target.run(tls)).exit_code).toBe(0);
+    let log = readFileSync(seen, 'utf8');
+    expect(log).toContain('DOCKER_HOST=tcp://192.0.2.21:2376 DOCKER_TLS_VERIFY=1');
+    expect(log).toContain('int-ca\nint-cert\nint-key');
+    expect(tls.logged()).toContain('docker engine tcp://192.0.2.21:2376 (integration dock)');
+    expect(tls.asked.sort()).toEqual(['I_CA', 'I_CERT', 'I_KEY']);
+    expect(JSON.stringify(h.sent)).not.toContain('int-key');
+
+    const ssh = stepContext(step({ integration: 'box' }, 'docker ps'), {
+      secrets: { I_SSH: 'fake key material' },
+      run,
+    });
+    expect((await h.target.run(ssh)).exit_code).toBe(0);
+    log = readFileSync(seen, 'utf8');
+    expect(log).toContain('DOCKER_HOST=ssh://deploy@192.0.2.31');
+    expect(h.saved['192.0.2.31:22']).toEqual({ fingerprint: keyFingerprint(key.split(' ')[1]!), key });
+    // The dry-run compares the pin from the integration's url.
+    const plan = await h.target.dryRun(step({ integration: 'box' }, 'x'), {
+      id: 'P1',
+      project_id: h.project.id,
+      name: 'x',
+    });
+    expect(plan[0]).toMatchObject({ check: 'host key', status: 'ok' });
+  });
+
+  it('a Docker-host integration that cannot serve the step is refused with why', async () => {
+    const base: Row = {
+      provider: 'docker',
+      url: null,
+      settings: { docker_host: 'tcp://192.0.2.21:2376' },
+      secret: 'K',
+      extra: {},
+      enabled: true,
+    };
+    const h = harness([hostKey()], {
+      notls: base,
+      other: { ...base, provider: 'portainer' },
+      off: { ...base, extra: { ca: 'C', cert: 'D' }, enabled: false },
+      empty: { ...base, settings: {}, secret: null },
+      sshbad: { ...base, settings: { docker_host: 'ssh://192.0.2.9' } },
+    });
+    const p = { id: null, project_id: h.project.id, name: 'x' };
+    const v = (ref: string, extra: Record<string, unknown> = {}) =>
+      h.target.validate(step({ integration: ref, ...extra }, 'x'), p);
+    expect(v('notls')).toEqual([
+      'integration notls: tcp:// needs TLS: the CA and client certificate as auth.extra.ca and auth.extra.cert, ' +
+        'the client key as auth.secret; plain tcp is refused',
+    ]);
+    expect(v('other')).toEqual(['integration: other is a portainer integration, not docker']);
+    expect(v('off')).toEqual(['integration: off is disabled']);
+    expect(v('empty')).toEqual([
+      'integration: empty has no settings.docker_host (tcp://host:2376 or ssh://user@host)',
+      'integration: empty has no key (auth.secret)',
+    ]);
+    expect(v('sshbad')).toEqual(['url: ssh:// needs a user (ssh://deploy@host) (integration sshbad)']);
+    expect(v('notls', { url: 'tcp://h:2376' })[0]).toBe(
+      'integration: give either an integration or url and secrets, not both',
+    );
+    // At run time a missing (or not allowed) integration fails the step with that.
+    await expect(
+      h.target.run(stepContext(step({ integration: 'gone' }, 'x'), { run: { project_id: h.project.id } })),
+    ).rejects.toThrow('docker: integration gone not found (or not allowed here)');
   });
 });

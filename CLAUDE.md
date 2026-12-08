@@ -79,7 +79,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   nightly runbook VM-1149); `VIBEM_FIXTURES_RECORD=1` re-records.
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts`, `packages/master/test/ssh-bridge.it.test.ts` and the pipeline ssh steps
-  (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it.
+  (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it; in runs also the ssh/http steps
+  `via_node` in a local `vibemachine-run` image on the sshd's network (`pipeline-via-node.it.test.ts`, VM-1151;
+  `VIBEM_IT_RUN_IMAGE` overrides the image).
 - Pipeline docker steps (task VM-849): `VIBEM_IT_NODE=<node> scripts/docker-target-it.sh` (or
   `VIBEM_IT_TEST_MACHINE=<id>`) needs a test machine (below): `docker:dind` (1 GiB) in it with TLS on 2376 and sshd on
   2222, then `packages/master/test/pipeline-docker.it.test.ts` (deploy, failed deploy, rollback to the recorded image,

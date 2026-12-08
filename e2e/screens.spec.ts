@@ -18284,7 +18284,7 @@ test('global schedule runs the live smoke tests; project schedules do not offer 
   expect(w.problems).toEqual([]);
 });
 
-test("settings what's new: master updates with their tasks by milestone, the baseline, empty (VM-1024)", async ({
+test("settings what's new: master updates with their tasks by milestone, the baseline, empty, smoke check (VM-1024, VM-1132)", async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -18301,6 +18301,7 @@ test("settings what's new: master updates with their tasks by milestone, the bas
     merges: 0,
     tasks: [],
     inbox_id: null,
+    smoke: null,
   };
   const t = (n: number, type: string, title: string, milestone: unknown = null) => ({
     id: ID(n),
@@ -18333,6 +18334,7 @@ test("settings what's new: master updates with their tasks by milestone, the bas
       t(41, 'chore', 'Bump dependencies'),
     ],
     inbox_id: null,
+    smoke: null,
   };
   let items: unknown[] = [update, baseline];
   await page.route('**/api/v1/system/updates', (r) => r.fulfill({ json: { items } }));
@@ -18362,6 +18364,63 @@ test("settings what's new: master updates with their tasks by milestone, the bas
   await settle(page);
   await expect(page.getByText('No update since this master first started on 0.4.0 (a1a1a1a1)')).toBeVisible();
   await check(page, w, info, 'vm1024-whats-new-empty');
+
+  // The smoke check after the update (VM-1132): passed, then failed with why.
+  const sc = (name: string, ok = true, error: string | null = null, status: number | null = 200) => ({
+    name,
+    path: name.split(' ')[1] ?? '/',
+    ok,
+    status,
+    ms: 4,
+    error,
+  });
+  const names = ['page /', 'page /inbox', 'page /projects', 'page /settings', 'asset /assets/index-x.js'];
+  items = [
+    {
+      ...update,
+      smoke: {
+        ok: true,
+        checks: [...names.map((n) => sc(n)), sc('api health'), sc('web build'), sc('api version')],
+        web_build: 'f3c9a1e-mx9',
+        at,
+      },
+    },
+    baseline,
+  ];
+  await page.reload();
+  await settle(page);
+  await expect(card.getByTestId('whats-new-smoke-pill')).toHaveText('smoke passed');
+  await expect(card.getByTestId('whats-new-smoke')).toContainText('8 of 8 checks passed');
+  await expect(card.getByTestId('whats-new-smoke')).toContainText('web build f3c9a1e-mx9');
+  await check(page, w, info, 'vm1132-whats-new-smoke-passed');
+
+  items = [
+    {
+      ...update,
+      smoke: {
+        ok: false,
+        checks: [
+          sc('page /'),
+          sc('page /inbox', false, 'HTTP 500', 500),
+          sc('page /projects'),
+          sc('page /settings', false, 'no answer within 15 s', null),
+          sc('asset /assets/index-x.js'),
+          sc('api health'),
+          sc('web build', false, 'the UI has no build id (no build-id.json)'),
+          sc('api version', false, 'reports 0.4.0 (a1a1a1a1), expected 0.4.1 (b2b2b2b2)'),
+        ],
+        web_build: null,
+        at,
+      },
+    },
+    baseline,
+  ];
+  await page.reload();
+  await settle(page);
+  await expect(card.getByTestId('whats-new-smoke-pill')).toHaveText('smoke failed');
+  await expect(card.getByTestId('whats-new-smoke')).toContainText('4 of 8 checks failed');
+  await expect(card.getByTestId('whats-new-smoke')).toContainText('no answer within 15 s');
+  await check(page, w, info, 'vm1132-whats-new-smoke-failed');
 });
 
 test('usage period switcher: every section follows the period, deltas vs the previous one, CSV of each section (VM-1012)', async ({

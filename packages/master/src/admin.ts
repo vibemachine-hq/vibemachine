@@ -224,6 +224,8 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
       if (sub === 'rollback' && id) {
         const env = loadEnv(io.env);
         if (env.dbPath === ':memory:') throw new Error('VIBEM_DB_PATH is :memory:; there is nothing to roll back');
+        // Before the locks (they create the data dir) and before anything opens the file (VM-984).
+        if (!existsSync(env.dbPath)) throw noDatabase(env.dbPath);
         return await whileStopped(env, io.env, async () => {
           const from = await rollbackDataMigration(id, {
             dataDir: env.dataDir,
@@ -313,12 +315,13 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
   }
 }
 
+const noDatabase = (path: string) => new Error(`no master database at ${path} (check VIBEM_DATA_DIR / VIBEM_DB_PATH)`);
+
 /** Opens the configured master database without migrations; refuses a schema this binary does not match. */
 export function openAdminDb(processEnv: NodeJS.ProcessEnv): MasterDatabase {
   const env = loadEnv(processEnv);
   if (env.dbPath === ':memory:') throw new Error('VIBEM_DB_PATH is :memory:; there is no database to administer');
-  if (!existsSync(env.dbPath))
-    throw new Error(`no master database at ${env.dbPath} (check VIBEM_DATA_DIR / VIBEM_DB_PATH)`);
+  if (!existsSync(env.dbPath)) throw noDatabase(env.dbPath);
   const db = createMasterDatabase({ path: env.dbPath, migrate: false });
   const { applied, known, pending, unknown } = migrationState(db.sqlite);
   if (pending.length > 0 || unknown > 0) {

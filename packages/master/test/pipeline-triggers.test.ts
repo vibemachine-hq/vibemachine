@@ -276,23 +276,25 @@ ${STEP}`);
 });
 
 describe('webhook triggers (VM-989)', () => {
-  it('starts on a signed body, refuses a bad signature, dedupes by delivery id', () => {
+  it('starts on a signed body, refuses a bad signature, dedupes by delivery id', async () => {
     const p = add(`
 name: hook
 triggers: [{type: webhook, secret: HOOK_KEY}]
 ${STEP}`);
     const body = JSON.stringify({ version: '1.2.3' });
     const sig = webhookSignature(body, 'hook-key-for-tests-0001');
-    expect(() => triggers.webhook(p.id, body, { signature: 'sha256=00' })).toThrow(/Signature/);
-    expect(() => triggers.webhook(p.id, body, {})).toThrow(/Signature/);
-    const ok = triggers.webhook(p.id, body, { signature: sig, delivery: 'd-1' });
+    await expect(triggers.webhook(p.id, body, { signature: 'sha256=00' })).rejects.toThrow(/Signature/);
+    await expect(triggers.webhook(p.id, body, {})).rejects.toThrow(/Signature/);
+    const ok = await triggers.webhook(p.id, body, { signature: sig, delivery: 'd-1' });
     expect(ok.status).toBe(202);
-    expect(triggers.webhook(p.id, body, { signature: sig, delivery: 'd-1' }).body).toEqual({ outcome: 'duplicate' });
+    expect((await triggers.webhook(p.id, body, { signature: sig, delivery: 'd-1' })).body).toEqual({
+      outcome: 'duplicate',
+    });
     expect(runsOf(p)).toHaveLength(1);
     expect(runsOf(p)[0]!.trigger).toMatchObject({ type: 'webhook', data: { version: '1.2.3' } });
-    expect(() => triggers.webhook(p.id, 'x'.repeat(70_000), { signature: sig })).toThrow(/larger/);
+    await expect(triggers.webhook(p.id, 'x'.repeat(70_000), { signature: sig })).rejects.toThrow(/larger/);
     const other = add(`name: plain\n${STEP}`);
-    expect(() => triggers.webhook(other.id, body, { signature: sig })).toThrow(/not found/);
+    await expect(triggers.webhook(other.id, body, { signature: sig })).rejects.toThrow(/not found/);
     expect(verifyWebhookSignature(body, 'hook-key-for-tests-0001', sig.slice('sha256='.length))).toBe(true);
   });
 });

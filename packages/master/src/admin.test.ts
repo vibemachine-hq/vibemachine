@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -121,5 +121,30 @@ describe('vibem-master invocation (task 275)', () => {
     expect(masterInvocation('--help')).toBe('admin');
     expect(masterInvocation('reset-pasword')).toBe('unknown');
     expect(unknownCommandMessage('reset-pasword')).toMatch(/^vibem-master: unknown command "reset-pasword"\nusage/);
+  });
+});
+
+describe('migrate rollback/retry without a database (VM-984)', () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'vibem-admin-'));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it.each([['rollback'], ['retry']])('%s names the missing database and creates nothing', async (sub) => {
+    const err: string[] = [];
+    const data = join(dir, 'data');
+    const io: AdminIo = {
+      readStdin: () => Promise.resolve(''),
+      out: () => {},
+      err: (l) => err.push(l),
+      env: { VIBEM_DATA_DIR: data },
+    };
+    expect(await runAdmin(['migrate', sub, 'x'], io)).toBe(1);
+    expect(err.join('\n')).toBe(
+      `error: no master database at ${join(data, 'vibemachine.db')} (check VIBEM_DATA_DIR / VIBEM_DB_PATH)`,
+    );
+    expect(existsSync(data)).toBe(false);
+    expect(readdirSync(dir)).toEqual([]);
   });
 });

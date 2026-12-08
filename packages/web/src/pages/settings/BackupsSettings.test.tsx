@@ -16,6 +16,7 @@ const doc = {
   updated_at: now,
   effective: {},
   explain: [
+    { path: 'whats_new.smoke_check', value: false, source: 'default', overridden: [] },
     { path: 'backups.interval_hours', value: 24, source: 'default', overridden: [] },
     { path: 'backups.keep', value: 7, source: 'default', overridden: [] },
     { path: 'backups.path', value: null, source: 'default', overridden: [] },
@@ -81,8 +82,9 @@ describe('Settings › Updates & backups (VM-579)', () => {
     // The restore commands name the newest backup.
     expect(html).toContain('vibem-master restore /data/backups/vibem-backup-20261203T130000Z --force');
     expect(html).toContain('systemctl stop vibemachine-master');
-    // Every backups.* key is an inline row.
+    // Every backups.* key and the update smoke check (VM-1132) is an inline row.
     for (const k of BACKUP_KEYS) expect(html).toContain(k);
+    expect(html).toContain('Smoke check after an update');
   });
 
   it('empty list, and a master without a data dir (no Back up now, no restore)', () => {

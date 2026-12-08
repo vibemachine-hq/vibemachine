@@ -7,7 +7,7 @@
 import { z } from 'zod';
 import { Timestamp, Ulid, Version } from './common.js';
 import { DeployTargetName } from './deploy-target.js';
-import { SecretName } from './misc.js';
+import { SecretRefName } from './misc.js';
 import { named } from './registry.js';
 
 /** Pipeline and step names: lower-case slugs (`deploy-web`, `build`). */
@@ -75,8 +75,8 @@ export const PipelineSshTarget = z
       .string()
       .regex(/^[a-z_][a-z0-9_.-]{0,31}$/i, 'expected a user name')
       .optional(),
-    key_secret: SecretName.optional(),
-    password_secret: SecretName.optional(),
+    key_secret: SecretRefName.optional(),
+    password_secret: SecretRefName.optional(),
     /** Pinned host key (`SHA256:…`); absent/null = pinned on the first connection or dry-run. */
     host_key: z
       .string()
@@ -105,9 +105,9 @@ export const PipelineDockerTarget = z.strictObject({
     .regex(/^(tcp|ssh):\/\/[^\s]+$/, 'expected tcp://… or ssh://…')
     .max(500)
     .optional(),
-  ca_secret: SecretName.optional(),
-  cert_secret: SecretName.optional(),
-  key_secret: SecretName.optional(),
+  ca_secret: SecretRefName.optional(),
+  cert_secret: SecretRefName.optional(),
+  key_secret: SecretRefName.optional(),
   host_key: z
     .string()
     .regex(/^SHA256:[A-Za-z0-9+/]{43}=?$/)
@@ -140,7 +140,7 @@ export const PipelineKubernetesTarget = z.strictObject({
 });
 
 /** A header value: plain text or a vault secret reference. */
-export const PipelineHeaderValue = z.union([z.string().max(4000), z.strictObject({ secret: SecretName })]);
+export const PipelineHeaderValue = z.union([z.string().max(4000), z.strictObject({ secret: SecretRefName })]);
 
 export const PIPELINE_HTTP_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
@@ -258,7 +258,7 @@ export const PipelineTrigger = named(
     }),
     z.strictObject({ type: z.literal('schedule'), cron: z.string().trim().min(1).max(200) }),
     /** `POST /pipelines/:id/hooks` signed with HMAC-SHA256 of the body; the key is this vault secret. */
-    z.strictObject({ type: z.literal('webhook'), secret: SecretName }),
+    z.strictObject({ type: z.literal('webhook'), secret: SecretRefName }),
   ]),
 );
 export type PipelineTrigger = z.infer<typeof PipelineTrigger>;
@@ -297,7 +297,7 @@ export const PipelineRules = named(
 );
 export type PipelineRules = z.infer<typeof PipelineRules>;
 
-export const PipelineSecretRef = z.strictObject({ env: PipelineVarName, secret: SecretName });
+export const PipelineSecretRef = z.strictObject({ env: PipelineVarName, secret: SecretRefName });
 
 /** The definition: what YAML files and the editor hold. */
 const DefinitionFields = {

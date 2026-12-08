@@ -10,6 +10,7 @@ import {
   parseEnvFile,
   budgetRefusal,
   containerName,
+  down,
   memoryMb,
   pidsProblem,
   refusal,
@@ -167,5 +168,60 @@ describe('harbor (VM-1177)', () => {
 
   it('env files: KEY=value lines, values with = kept, blanks and comments skipped', () => {
     expect(parseEnvFile('A=1\n\n# c\nB=x=y\nlower=no\nC=')).toEqual({ A: '1', B: 'x=y', C: '' });
+  });
+});
+
+describe('down removes the run network (VM-1085)', () => {
+  /** A Docker behind the run proxy: `ps --filter network=` is an invalid filter; containers by label only. */
+  function fakeDocker(containers, networks) {
+    const calls = [];
+    const exec = (args) => {
+      calls.push(args.join(' '));
+      if (args[0] === 'ps') {
+        if (args.some((a) => a.startsWith('network='))) throw new Error('Error response from daemon: invalid filter');
+        return [...containers].join('\n') + '\n';
+      }
+      if (args[0] === 'rm') {
+        containers.delete(args.at(-1));
+        return '';
+      }
+      if (args[0] === 'network' && args[1] === 'inspect') {
+        if (!networks.has(args[2])) throw new Error(`network ${args[2]} not found`);
+        return '[]';
+      }
+      if (args[0] === 'network' && args[1] === 'rm') {
+        networks.delete(args[2]);
+        return '';
+      }
+      throw new Error(`unexpected docker ${args.join(' ')}`);
+    };
+    return { exec, calls };
+  }
+  const opts = (exec) => ({ exec, network: 'vibem-test-svc-abcd1234', suffix: 'abcd1234', services: {} });
+
+  it('after a failed up (no container left) the network goes too', () => {
+    const networks = new Set(['vibem-test-svc-abcd1234']);
+    const d = fakeDocker(new Set(), networks);
+    expect(down(['gitlab'], opts(d.exec))).toEqual(['vibem-test-gitlab-abcd1234', 'network vibem-test-svc-abcd1234']);
+    expect(networks.size).toBe(0);
+  });
+
+  it("down --all removes this run's services and then the network; another run's container stays", () => {
+    const containers = new Set(['vibem-test-gitea-abcd1234', 'vibem-test-gitea-ffff0000']);
+    const networks = new Set(['vibem-test-svc-abcd1234']);
+    const d = fakeDocker(containers, networks);
+    expect(down([], opts(d.exec))).toEqual(['vibem-test-gitea-abcd1234', 'network vibem-test-svc-abcd1234']);
+    expect([...containers]).toEqual(['vibem-test-gitea-ffff0000']);
+    expect(networks.size).toBe(0);
+    // Nothing left: nothing to do, no error.
+    expect(down([], opts(d.exec))).toEqual([]);
+  });
+
+  it('keeps the network while another service of this run is still there', () => {
+    const containers = new Set(['vibem-test-gitea-abcd1234', 'vibem-test-ntfy-abcd1234']);
+    const networks = new Set(['vibem-test-svc-abcd1234']);
+    const d = fakeDocker(containers, networks);
+    expect(down(['ntfy'], opts(d.exec))).toEqual(['vibem-test-ntfy-abcd1234']);
+    expect(networks.has('vibem-test-svc-abcd1234')).toBe(true);
   });
 });

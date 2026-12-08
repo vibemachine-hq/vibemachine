@@ -2,9 +2,17 @@
  * Settings › Updates & backups › What's new (task VM-1024): every master update from `GET /system/updates`, newest
  * first — from which build to which, and the tasks that went in, grouped by milestone with notable fixes first, each a
  * link to its task. The newest update is open, older ones fold. The first recorded start is the baseline line.
+ * With `whats_new.smoke_check` on (task VM-1132) each update shows its smoke check: a passed/failed pill in the head
+ * and, in the body, the checks (the failed ones with why).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { MasterBuildRef, MasterUpdate, MasterUpdateList, MasterUpdateTask } from '@vibem/shared';
+import type {
+  MasterBuildRef,
+  MasterUpdate,
+  MasterUpdateList,
+  MasterUpdateSmoke,
+  MasterUpdateTask,
+} from '@vibem/shared';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
@@ -68,10 +76,61 @@ function TaskRow({ task, slug }: { task: MasterUpdateTask; slug: string | null }
   );
 }
 
+/** `9 of 9 checks passed` / `2 of 9 checks failed`. */
+export function smokeLabel(s: MasterUpdateSmoke): string {
+  const failed = s.checks.filter((c) => !c.ok).length;
+  return failed
+    ? `${failed} of ${s.checks.length} checks failed`
+    : `${s.checks.length} of ${s.checks.length} checks passed`;
+}
+
+function SmokePill({ smoke }: { smoke: MasterUpdateSmoke }) {
+  return (
+    <span data-testid="whats-new-smoke-pill" title={smokeLabel(smoke)}>
+      <Pill tone={smoke.ok ? 'green' : 'red'}>{smoke.ok ? 'smoke passed' : 'smoke failed'}</Pill>
+    </span>
+  );
+}
+
+function SmokeSection({ smoke }: { smoke: MasterUpdateSmoke }) {
+  const failed = smoke.checks.filter((c) => !c.ok);
+  return (
+    <section className="pt-1 pb-1" data-testid="whats-new-smoke">
+      <h4 className="flex flex-wrap items-baseline gap-x-2 text-[12px] font-semibold text-tx2">
+        <span className={smoke.ok ? 'text-green' : 'text-red'}>
+          {smoke.ok ? 'Smoke check passed' : 'Smoke check failed'}
+        </span>
+        <span className="font-normal text-tx3">{smokeLabel(smoke)}</span>
+        <span className="font-normal text-tx3" title={fullTime(smoke.at)}>
+          {ago(smoke.at)}
+        </span>
+      </h4>
+      {failed.length ? (
+        <ul>
+          {failed.map((c) => (
+            <li key={`${c.name}:${c.path}`} className="flex min-w-0 items-baseline gap-2 py-0.5 text-[13px]">
+              <span className="shrink-0 font-mono text-[12px] text-red">{c.name}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere] text-tx2">
+                {c.error ?? 'failed'}
+                {c.status !== null && !c.error?.startsWith('HTTP') ? ` · HTTP ${c.status}` : ''}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="text-[12px] text-tx3 [overflow-wrap:anywhere]">
+        {`Checked: ${smoke.checks.map((c) => c.name).join(', ')}`}
+        {smoke.web_build ? ` · web build ${smoke.web_build}` : ''}
+      </p>
+    </section>
+  );
+}
+
 function UpdateBody({ u }: { u: MasterUpdate }) {
   const slug = u.project?.slug ?? null;
   return (
     <div className="px-4 pb-3">
+      {u.smoke ? <SmokeSection smoke={u.smoke} /> : null}
       {u.source !== 'none' ? (
         <p className="pb-1 text-[12px] text-tx3 [overflow-wrap:anywhere]">
           {`${plural(u.merges, 'merge')} into ${u.project?.name ?? 'a deleted project'}${u.repo ? ` · ${u.repo}` : ''}` +
@@ -102,6 +161,7 @@ function UpdateHead({ u }: { u: MasterUpdate }) {
         {u.from ? `${buildText(u.from)} → ${buildText(u.to)}` : buildText(u.to)}
       </span>
       <span className="text-[12px] text-tx3">{u.from ? updateSummary(u) : 'first recorded start'}</span>
+      {u.smoke ? <SmokePill smoke={u.smoke} /> : null}
       <span className="ml-auto text-[12px] text-tx3" title={fullTime(u.at)}>
         {ago(u.at)}
       </span>

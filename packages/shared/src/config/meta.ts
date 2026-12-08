@@ -2163,6 +2163,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sw,
       effect: 'immediate',
     },
+    'whats_new.smoke_check': {
+      label: 'Smoke check after an update',
+      description:
+        'After each master update, load the key pages (/, Inbox, Projects, Settings and their scripts) and the API ' +
+        "health and version once. The result shows under What's new and in the update's inbox item; a failure " +
+        'opens a health item. Master-wide: only the global value counts.',
+      control: sw,
+      effect: 'immediate',
+    },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',
       description: 'Days without a run or message before a workshop goes dormant and its sessions end. Empty = never.',

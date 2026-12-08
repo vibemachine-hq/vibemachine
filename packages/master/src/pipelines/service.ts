@@ -15,6 +15,7 @@ import {
   PipelineCreate as PipelineCreateSchema,
   parseCron,
   pipelineTargetKind,
+  parseExternalSecretRef,
   type JsonObject,
   type Pipeline,
   type PipelineCheck,
@@ -35,7 +36,7 @@ import { lineFingerprint } from '../git/ssh.js';
 import { looksSecret } from '../mcp/service.js';
 import { nextWindowStart } from './rules.js';
 import type { PipelineTargets } from './targets.js';
-import { dockerEndpoint } from './targets/docker.js';
+import { dockerEndpoint, dockerHostOf } from './targets/docker.js';
 
 /** Who calls: the actor for events, the project a token is confined to, and its kind. */
 export interface PipelineCaller {
@@ -217,6 +218,10 @@ export class PipelineService {
 
   // ── ssh host keys (VM-848) ─────────────────────────────────────────────────
 
+  /** The engine of a docker step's integration (VM-1157): its ssh:// host and port take pins like an inline url. */
+  private readonly integrationUrl = (ref: string): string | null =>
+    dockerHostOf((this.deps.repos.integrations.byName(ref) ?? this.deps.repos.integrations.get(ref))?.settings);
+
   /**
    * The host key the pipeline's current definition pins for host:port (its ssh and ssh:// docker steps), or null:
    * the fingerprint, and the public key recorded with it (VM-1203) when a step has one that matches.
@@ -225,7 +230,7 @@ export class PipelineService {
     const row = this.repo.get(pipelineId);
     if (!row) return null;
     const ends = [...row.steps, ...row.rollback_steps]
-      .map(sshEndpointOf)
+      .map((s) => sshEndpointOf(s, this.integrationUrl))
       .filter((e) => e !== null && e.host === host.toLowerCase() && e.port === port);
     const fingerprint = ends.find((e) => e!.host_key)?.host_key;
     if (!fingerprint) return null;
@@ -249,7 +254,7 @@ export class PipelineService {
     const pinsOther = !!existing && !sameFingerprint(existing.fingerprint, fingerprint);
     const pin = (steps: PipelineStep[]) =>
       steps.map((s) => {
-        const e = sshEndpointOf(s);
+        const e = sshEndpointOf(s, this.integrationUrl);
         if (!e || e.host !== host.toLowerCase() || e.port !== port) return s;
         if (e.host_key ? !sameFingerprint(e.host_key, fingerprint) || e.host_public_key : pinsOther) return s;
         const patch = { host_key: e.host_key ?? fingerprint, host_public_key: key };
@@ -324,17 +329,43 @@ export class PipelineService {
 
   /** Every problem of a definition, or nothing; throws one 400 with all of them. */
   validate(p: PipelineInput): void {
-    const problems = this.problems(p);
-    if (problems.length) throw HttpError.badRequest(problems.join('; '), { problems });
+    const reasons: string[] = [];
+    const problems = this.problems(p, reasons);
+    if (problems.length) {
+      throw HttpError.badRequest(problems.join('; '), { problems, ...(reasons[0] ? { reason: reasons[0] } : {}) });
+    }
   }
 
-  problems(p: PipelineInput): string[] {
+  /** `reasons` collects the machine reasons of external secret ref problems (VM-1218). */
+  problems(p: PipelineInput, reasons: string[] = []): string[] {
     const out: string[] = [];
     const { repos } = this.deps;
     const projectRepos = p.project_id ? repos.repos.list(p.project_id).map((r) => r.name) : [];
 
     // Secrets: exist, and usable here (a project's own or a global one; a global pipeline only global ones).
     const checkSecret = (name: string, where: string) => {
+      // An external ref (VM-1218): its integration exists, is a secrets integration and may serve this pipeline; the
+      // value is read when a run starts.
+      const ext = parseExternalSecretRef(name);
+      if (ext) {
+        const row = repos.integrations.byName(ext.integration);
+        if (!row) {
+          out.push(`${where}: ${name}: no integration named ${ext.integration}`);
+          reasons.push('unknown_reference');
+        } else if (!row.kinds.includes('secrets')) {
+          out.push(`${where}: ${name}: ${row.name} is not a secrets integration`);
+          reasons.push('wrong_kind');
+        } else if (
+          row.allowed_projects.length > 0 &&
+          (p.project_id === null || !row.allowed_projects.includes(p.project_id))
+        ) {
+          out.push(
+            `${where}: ${name}: integration ${row.name} is not allowed for ` +
+              (p.project_id ? 'this project' : 'global pipelines (it is limited to projects)'),
+          );
+        }
+        return;
+      }
       if (!this.deps.secrets) return;
       const s = this.deps.secrets.get(name);
       if (!s) out.push(`${where}: secret ${name} not found (vibem secret set ${name})`);
@@ -812,6 +843,7 @@ const sameFingerprint = (a: string, b: string) => a.replace(/=+$/, '') === b.rep
 /** The SSH endpoint a step connects to (an ssh step, or a docker step with an ssh:// url), host lower-cased. */
 function sshEndpointOf(
   s: PipelineStep,
+  integrationUrl?: (name: string) => string | null,
 ): { host: string; port: number; host_key: string | null; host_public_key: string | null } | null {
   if (s.target.ssh) {
     return {
@@ -821,7 +853,8 @@ function sshEndpointOf(
       host_public_key: s.target.ssh.host_public_key ?? null,
     };
   }
-  const url = s.target.docker?.url;
+  const d = s.target.docker;
+  const url = d?.integration ? (integrationUrl?.(d.integration) ?? null) : d?.url;
   if (!url?.startsWith('ssh://')) return null;
   try {
     const e = dockerEndpoint(url);

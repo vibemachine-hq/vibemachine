@@ -1224,6 +1224,14 @@ function build() {
       /** Include the built-in container registry's images (large; they can be rebuilt). */
       registry: z.boolean(),
     }),
+    /**
+     * "What's new" after a master update (task VM-1132): `smoke_check` = after each update, GET the key pages (`/`,
+     * `/inbox`, `/projects`, `/settings`, their scripts) and the API health/version and record the result on the update
+     * entry; a failure opens a `health` inbox item. Master-wide: only the global value counts.
+     */
+    whats_new: obj({
+      smoke_check: z.boolean(),
+    }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     /**
      * Database health items (task VM-1138, part 4 of VM-1065): checked on every database statistics sample (each
@@ -1806,6 +1814,7 @@ export const DEFAULT_CONFIG: Config = {
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
+  whats_new: { smoke_check: false },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },

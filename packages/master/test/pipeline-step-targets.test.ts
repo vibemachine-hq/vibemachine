@@ -235,9 +235,8 @@ steps:
 
     const refused = await call('POST', '/pipelines', { project: 'shop', yaml: yaml('far', ', via_node: pi') });
     expect(refused.status).toBe(400);
-    expect(JSON.stringify(refused.body)).toContain(
-      'steps[0].target.ssh.via_node: connections from a node are not supported yet (VM-1151)',
-    );
+    // via_node (VM-1151) names a node of the cluster.
+    expect(JSON.stringify(refused.body)).toContain('steps[0].target.ssh.via_node: node pi not found');
   });
 
   it('an http step with an unexpected status fails the run', async () => {
@@ -253,5 +252,48 @@ steps:
     expect(run.status).toBe('failed');
     expect(run.steps[0]).toMatchObject({ exit_code: 1, error: 'exit code 1', outputs: {} });
     expect(run.logs.check).toContain('HTTP 500 Internal Server Error — expected 200');
+  });
+
+  it('a docker step through a Docker-host integration: the dry-run pins its ssh:// host key on the step (VM-1157)', async () => {
+    const add = await call('POST', '/integrations', {
+      name: 'dock',
+      provider: 'docker',
+      kinds: ['deploy'],
+      settings: { docker_host: 'ssh://deploy@192.0.2.40:2200' },
+      auth: { method: 'ssh_key', secret: 'DEPLOY_KEY' },
+    });
+    expect(add.status, JSON.stringify(add.body)).toBe(201);
+    const created = await call('POST', '/pipelines', {
+      project: 'shop',
+      yaml: `
+name: engine
+steps:
+  - {name: up, target: {docker: {integration: dock}}, run: 'docker compose up -d'}
+`,
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const plan = (await call('POST', '/pipelines/engine/test?project=shop', {})).body as unknown as PipelinePlan;
+    expect(plan.steps[0]!.checks).toContainEqual({
+      check: 'host key',
+      status: 'ok',
+      detail: `pinned ${fp(offered[0]!)} of 192.0.2.40 (first use)`,
+    });
+    const p = (await call('GET', '/pipelines/engine?project=shop')).body as unknown as Pipeline;
+    expect(p.steps[0]!.target.docker).toEqual({
+      integration: 'dock',
+      host_key: fp(offered[0]!),
+      host_public_key: offered[0],
+    });
+    // Inline settings beside the integration are refused at save.
+    const both = await call('POST', '/pipelines', {
+      project: 'shop',
+      yaml: `
+name: both
+steps:
+  - {name: up, target: {docker: {integration: dock, url: "ssh://deploy@192.0.2.40"}}, run: 'true'}
+`,
+    });
+    expect(both.status).toBe(400);
+    expect(JSON.stringify(both.body)).toContain('give either an integration or url and secrets, not both');
   });
 });

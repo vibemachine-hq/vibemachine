@@ -42,6 +42,39 @@ export const MasterUpdateTask = named(
 );
 export type MasterUpdateTask = z.infer<typeof MasterUpdateTask>;
 
+/**
+ * One check of the smoke check after an update (task VM-1132): a page or API path, the HTTP status it answered (null
+ * = no answer), how long it took and, when it failed, why.
+ */
+export const MasterUpdateSmokeCheck = named(
+  'MasterUpdateSmokeCheck',
+  z.object({
+    /** `page /inbox`, `api health`, `api version`, `web build`, `asset /assets/index-x.js`. */
+    name: z.string(),
+    path: z.string(),
+    ok: z.boolean(),
+    status: z.int().nullable(),
+    ms: z.int().min(0),
+    error: z.string().nullable(),
+  }),
+);
+export type MasterUpdateSmokeCheck = z.infer<typeof MasterUpdateSmokeCheck>;
+
+/**
+ * The smoke check of key pages after a master update (task VM-1132, config `whats_new.smoke_check`, default off):
+ * `ok` = every check passed; `web_build` = the UI build id the master serves.
+ */
+export const MasterUpdateSmoke = named(
+  'MasterUpdateSmoke',
+  z.object({
+    ok: z.boolean(),
+    checks: z.array(MasterUpdateSmokeCheck),
+    web_build: z.string().nullable(),
+    at: Timestamp,
+  }),
+);
+export type MasterUpdateSmoke = z.infer<typeof MasterUpdateSmoke>;
+
 export const MasterUpdate = named(
   'MasterUpdate',
   z.object({
@@ -61,6 +94,8 @@ export const MasterUpdate = named(
     tasks: z.array(MasterUpdateTask),
     /** The inbox card of this entry; null for the first start. */
     inbox_id: Ulid.nullable(),
+    /** The smoke check after the update (task VM-1132); null = not run (off, the first start, or still running). */
+    smoke: MasterUpdateSmoke.nullable(),
   }),
 );
 export type MasterUpdate = z.infer<typeof MasterUpdate>;

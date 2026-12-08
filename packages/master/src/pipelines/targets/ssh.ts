@@ -18,6 +18,8 @@
  *   channel: an `export` preamble with the step's env (shell-quoted, never logged, never in argv), the `$VIBEM_OUTPUT`
  *   wrapper and `sh -c '<command>'`. Its stdin is then at its end.
  * - **Abort** (timeout, cancel, shutdown) kills the local `ssh`, which closes the channel.
+ * - **`via_node`** (VM-1151, `via-node.ts`): key scans and the login run in a container on that node instead, with
+ *   the same pins, checks and retries (project pipelines only).
  */
 import { spawn } from 'node:child_process';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
@@ -43,6 +45,15 @@ import {
   type SshHostKeyPins,
 } from './host-keys.js';
 import { exportPreamble, MarkerSplitter, outputMarker, shellQuote, wrapCommand } from './shell.js';
+import {
+  nodeKeyScan,
+  retryDelaysS,
+  sshViaNodeScript,
+  VIA_NODE_ENV,
+  VIA_NODE_MEMORY_MB,
+  viaNodeProblem,
+  type NodeTransport,
+} from './via-node.js';
 
 export { chooseHostKey, type HostKeyPin, type SshHostKeyPins } from './host-keys.js';
 
@@ -58,6 +69,8 @@ export interface SshTargetOptions {
   connectTimeoutS?: number;
   /** Waits before retrying a connection sshd closed before login (default 16 s, 32 s). */
   retryDelaysMs?: readonly number[];
+  /** Steps `via_node` (VM-1151): the node target's `script.run`; without it such steps are refused. */
+  node?: NodeTransport;
 }
 
 /** `HostKeyAlgorithms` for a key type (an RSA key signs with SHA-2). */
@@ -86,10 +99,11 @@ export class SshTarget implements PipelineTargetRunner {
       });
   }
 
-  validate(step: PipelineStep): string[] {
+  validate(step: PipelineStep, pipeline?: PipelineTargetPipeline): string[] {
     const t = settings(step);
     const out: string[] = [];
-    if (t.via_node) out.push('via_node: connections from a node are not supported yet (VM-1151); leave it out');
+    const via = viaNodeProblem(t.via_node, pipeline ? pipeline.project_id : '', this.opts.node);
+    if (via) out.push(via);
     if (t.integration)
       out.push('integration: SSH-host integrations are not supported yet; give host, user and a secret');
     if (t.host.startsWith('-')) out.push('host: must not start with -');
@@ -100,6 +114,20 @@ export class SshTarget implements PipelineTargetRunner {
 
   async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline, signal?: AbortSignal): Promise<PipelineCheck[]> {
     const t = settings(step);
+    if (t.via_node) {
+      // A dry-run starts no containers: the key is checked from the node when the step runs.
+      const pinned =
+        t.host_key ?? (pipeline.id ? this.opts.pins.get(pipeline.id, t.host, t.port ?? 22)?.fingerprint : null);
+      return [
+        {
+          check: 'host key',
+          status: 'ok',
+          detail: pinned
+            ? `${t.host} is checked against the pinned ${pinned} from node ${t.via_node} when the step runs`
+            : `${t.host} is reached from node ${t.via_node}: its key is pinned on first use when the step runs`,
+        },
+      ];
+    }
     try {
       const chosen = await this.hostKeys.resolve({
         pipelineId: pipeline.id || null,
@@ -122,12 +150,13 @@ export class SshTarget implements PipelineTargetRunner {
 
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
     const t = settings(ctx.step);
-    const problems = this.validate(ctx.step);
+    const problems = this.validate(ctx.step, { id: ctx.run.pipeline_id, project_id: ctx.run.project_id, name: '' });
     if (problems.length) throw new Error(`ssh: ${problems.join('; ')}`);
     if (!t.user) throw new Error(`step ${ctx.step.name}: ssh needs a user`);
     if (!t.key_secret && !t.password_secret)
       throw new Error(`step ${ctx.step.name}: ssh needs key_secret or password_secret`);
     const port = t.port ?? 22;
+    if (t.via_node) return this.runViaNode(ctx, t, t.via_node, port);
     const chosen = await this.hostKeys.resolve({
       runId: ctx.run.id,
       pipelineId: ctx.run.pipeline_id,
@@ -226,6 +255,66 @@ export class SshTarget implements PipelineTargetRunner {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  /** The step from a container on `viaNode` (VM-1151): key scans and the login there. */
+  private async runViaNode(
+    ctx: PipelineStepContext,
+    t: SshSettings,
+    viaNode: string,
+    port: number,
+  ): Promise<PipelineStepResult> {
+    const node = this.opts.node;
+    if (!node) throw new Error('via_node: this master has no node transport');
+    // Its own key scans (from the node), the same pins: a scan from the master may see another host or none.
+    const hostKeys = new HostKeys({
+      pins: this.opts.pins,
+      keyscan: nodeKeyScan(node, ctx, viaNode),
+      ...(this.opts.retryDelaysMs ? { retryDelaysMs: this.opts.retryDelaysMs } : {}),
+    });
+    const chosen = await hostKeys.resolve({
+      runId: ctx.run.id,
+      pipelineId: ctx.run.pipeline_id,
+      host: t.host,
+      port,
+      hostKey: t.host_key,
+      hostPublicKey: t.host_public_key,
+      signal: ctx.signal,
+      log: ctx.log,
+    });
+    if (ctx.signal.aborted) throw new Error('aborted');
+    if (chosen.fresh) ctx.log(`vibem: pinned the host key of ${t.host} on first use: ${chosen.fingerprint}\n`);
+    const marker = outputMarker();
+    const env: Record<string, string> = {
+      [VIA_NODE_ENV.knownHosts]: `${hostPattern({ host: t.host, port })} ${chosen.key}`,
+      [VIA_NODE_ENV.script]:
+        exportPreamble(ctx.env) + wrapCommand(`sh -c ${shellQuote(ctx.step.run ?? 'true')} </dev/null`, marker),
+    };
+    if (t.key_secret) env[VIA_NODE_ENV.sshKey] = openSshPrivateKey(ctx.secret(t.key_secret).trim());
+    else env[VIA_NODE_ENV.password] = ctx.secret(t.password_secret!);
+    const script = sshViaNodeScript({
+      host: t.host,
+      port,
+      user: t.user!,
+      knownHosts: env[VIA_NODE_ENV.knownHosts]!,
+      keyType: chosen.key.split(' ')[0]!,
+      fingerprint: chosen.fingerprint,
+      auth: t.key_secret ? 'key' : 'password',
+      connectTimeoutS: this.opts.connectTimeoutS ?? 15,
+      retryDelaysS: retryDelaysS(this.opts.retryDelaysMs),
+      marker,
+    });
+    return node.runOnNode(
+      // The step's env goes only into the remote script (inside the encrypted channel), not the container's env.
+      { ...ctx, env: {} },
+      { node: viaNode, memory_mb: VIA_NODE_MEMORY_MB },
+      {
+        what: 'ssh via_node',
+        scratch: true,
+        env,
+        command: { script, display: `${t.user}@${t.host}:${port} (from node ${viaNode}): ${ctx.step.run ?? 'true'}` },
+      },
+    );
   }
 
   private spawnSsh(

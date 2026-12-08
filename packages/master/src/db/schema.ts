@@ -23,6 +23,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   MasterBuildRef,
+  MasterUpdateSmoke,
   MasterUpdateTask,
   ControllerRequestCause,
   FollowupFor,
@@ -1848,6 +1849,8 @@ export const masterUpdates = sqliteTable(
     /** `MasterUpdateTask[]` as of the update. */
     tasks: json<MasterUpdateTask[]>('tasks').notNull(),
     inbox_id: text('inbox_id'),
+    /** `MasterUpdateSmoke` of the smoke check after the update (task VM-1132); null = not run. */
+    smoke: json<MasterUpdateSmoke>('smoke'),
   },
   (t) => [index('master_updates_at_ix').on(t.at)],
 );

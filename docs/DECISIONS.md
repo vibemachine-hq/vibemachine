@@ -4088,3 +4088,23 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cold, 68 → 56 ms warm; `next` −10 ms, `task show` and `node ls` −4 to −5 ms. Top-level `vibem --help`, `vibem help`
   and unknown commands load every chunk and are ~30 ms slower (~120 ms cold). Nodes copy `chunks/` with the bundle
   into the session CLI dir, and the chunks are part of its hash.
+- **2026-12-08 — Pipeline ssh/http `via_node` run in a run-image container on the node, not a new node protocol
+  message (task VM-1151).** The node target's `script.run` already delivers secrets as session env (never in a
+  message), enforces timeouts and stops on cancel, and the run image has OpenSSH and Node 22; a scratch workspace
+  (`repos: []`) skips the checkout. So no node protocol change and nodes of any protocol ≥ 17 work. Consequences:
+  (1) only project pipelines (`script.run` belongs to a project); (2) key scans for a via-node step run from that
+  node too (a scan from the master may reach another host or none), one container per key type, with the same pins
+  and checks (`HostKeys` with a per-step key scan), so a scan is not shared with the master's or another step's;
+  (3) the log comes when the container ends (no live lines); (4) the dry-run starts no container, so it does not
+  check a via-node host key.
+- **2026-12-08 — Docker-host integrations keep the engine in `settings.docker_host`; pins stay on the step (task
+  VM-1157).** An integration's `url` is http(s) without credentials (§17.44), so a Docker engine
+  (`tcp://host:2376`, `ssh://user@host`) goes in the provider setting `docker_host` (a dialog field), the SSH key or
+  TLS client key in `auth.secret` and the TLS CA and client certificate in `auth.extra.ca`/`cert`. Host key pins of
+  an ssh:// engine are written into the pipeline's steps that use the integration, like an inline url, not into the
+  integration: a pipeline run never changes an integration, and the pin stays owner-visible in the pipeline history.
+- **2026-12-08 — External refs in a pipeline are read once when the run starts (agent decision, task VM-1218).** A run
+  resolves every external ref of its pinned version before the first step instead of at each use: steps keep their
+  synchronous secret lookup, a Vault outage fails the run before anything was deployed (never halfway), and one run
+  sees one value even if the secret rotates while it runs. A global pipeline may name only integrations that are not
+  limited to projects, the same rule as its vault secrets.

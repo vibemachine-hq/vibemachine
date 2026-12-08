@@ -122,6 +122,8 @@ describe('HttpTarget', () => {
     await expect(new HttpTarget().run(stepContext(step({ url: `http://127.0.0.1:${closed}/` })))).rejects.toThrow(
       'the request failed: ECONNREFUSED',
     );
-    expect(new HttpTarget().validate(step({ via_node: 'pi' }))[0]).toContain('VM-1151');
+    expect(new HttpTarget().validate(step({ via_node: 'pi' }))).toEqual([
+      'via_node: this master has no node transport',
+    ]);
   });
 });
