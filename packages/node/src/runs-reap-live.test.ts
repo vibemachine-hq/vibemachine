@@ -1,4 +1,4 @@
-// VM-1223 bug hunt (node: leftover containers/dirs): RunExecutor.reapOrphans() runs in the background at node start
+// VM-1299 (found by the backend bug hunt VM-1223): RunExecutor.reapOrphans() runs in the background at node start
 // (main.ts) and snapshots `this.active` at its very beginning. Then it removes the orphan containers one by one, lists
 // containers, reads run/kept states — and only then calls workspace.reapSessions() with that old snapshot. A run the
 // master dispatches meanwhile (right after the node reconnects, e.g. after a self-update with queued work) is active
@@ -7,11 +7,11 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { CodexAdapter } from '../../../../packages/agent-adapters/src/index.js';
-import { FakeRuntime } from '../../../../packages/shared/src/testing/index.js';
+import { CodexAdapter } from '@vibem/agent-adapters';
+import { FakeRuntime } from '@vibem/shared/testing';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { AccountLocks, NodeDataDir } from '../../../../packages/node/src/data-dir.js';
-import { RunExecutor, type RunChannel, type RunStart } from '../../../../packages/node/src/runs.js';
+import { AccountLocks, NodeDataDir } from './data-dir.js';
+import { RunExecutor, type RunChannel, type RunStart } from './runs.js';
 
 const RUN = '01M8A0000000000000000000R1';
 let tmp: string;

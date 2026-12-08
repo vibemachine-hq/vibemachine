@@ -39,6 +39,7 @@ beforeEach(async () => {
     provider: 'claude',
     model: 'm',
     effort: 'low',
+    status: 'running', // a live run (VM-1277: queued runs end when the master starts)
   });
   runToken = tokens.create({ scope: `run:${run.id}` }).secret;
   const nodeTls = new NodeTls({ dir: join(dir, 'tls'), local: () => ({ dns: ['localhost'], ips: ['127.0.0.1'] }) });

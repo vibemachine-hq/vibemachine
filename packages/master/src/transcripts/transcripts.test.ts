@@ -39,6 +39,7 @@ function fixture() {
     provider: 'claude',
     model: 'm',
     effort: 'low',
+    status: 'running', // a live run (VM-1277: queued runs end when the master starts)
   });
   return { node, project, run };
 }

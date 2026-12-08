@@ -4192,3 +4192,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   key; live check with the VM-1216 smoke accounts). (3) Claude Code sends no OpenRouter `provider` object, so
   `data_collection: deny` cannot be enforced per request: `harness: claude` is refused with `provider_order`/`preset`
   and without an explicit `data_collection: allow`, instead of silently dropping the default deny.
+- **A silent cordoned node goes `unreachable` too; the master's own cordons are not swept (agent, VM-1278,
+  2026-12-08).** A cordon stops new runs but lets active ones finish, so a node cordoned by the owner (or left cordoned
+  by a drain, or without a recorded reason) and then powered off must have its runs lost after the grace like any other
+  node (VM-4). The sweep marks it `unreachable` and keeps the reason (a reason-less one becomes `owner`), so it comes back
+  `cordoned` (VM-557). `protocol_mismatch` and the update cordons (`image_update`, `auto_update`, `update_plan`) stay
+  out of the sweep: a mismatched node reconnects without heartbeats (it would flap every sweep) and the update flows
+  read `status: cordoned` while the node restarts.

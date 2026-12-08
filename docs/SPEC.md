@@ -377,7 +377,10 @@ one project.
   the master's lost runs then read "the node restarted (<detail>); the session is gone". A reconnect of the same
   process sends no `previous_exit` and lists its live sessions in `active_runs`, so they keep running — plus the runs
   whose `run.exit` is still queued from while the channel was down (VM-630), so the master ends them with their real
-  outcome when the queued report follows the `welcome` instead of as lost.
+  outcome when the queued report follows the `welcome` instead of as lost. A `run.exit` already sent counts as queued
+  until the master acknowledges a heartbeat sent after it (VM-1295: a silently dead socket swallows what is written
+  into it until the liveness check notices); unconfirmed exits up to 10 min old are queued again when the connection
+  ends (a master that already got one ignores the repeat and stops the run it still sees listed).
   **Agent memory (VM-551):** every heartbeat carries `agent_memory {rss_mb, used_mb, file_mb, peak_mb, limit_mb}` — the agent's
   RSS and its cgroup (cgroup v2: `used_mb` = what the kernel cannot reclaim — `memory.stat` anon + shmem + kernel
   memory without reclaimable slab + sock, file cache active and inactive left out (VM-600; was `memory.current` minus
@@ -970,7 +973,11 @@ cordon is held), so its "Node is offline" item stays open and no "recovered" is 
 heartbeat) it comes back `cordoned` instead of `ready`. Uncordoning one clears the held cordon and leaves it offline;
 uncordoning a cordoned node whose heartbeat is stale (older than the sweep's limit, or none, not connected and not
 joined or greeted within that limit either — a fresh node between its join and its first heartbeat is not offline,
-VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule.
+VM-715) makes it `unreachable`, not `ready`; the sweep uses the same rule. A node cordoned by the owner or a drain
+(its active runs go on) that goes silent is swept to `unreachable` like a ready one, keeping its `cordon_reason`, so
+its runs are lost after the grace (VM-4) and it comes back `cordoned` (VM-1278). The master's own cordons
+(`protocol_mismatch`, node updates) are not swept: a mismatched node reconnects without heartbeats, an updating one
+restarts.
 *Problems (task VM-469):* `GET /nodes(/:id)` carry `problems[]` — what is wrong with the node, most serious first,
 derived on read (protocol mismatch, offline/never connected, a cordon by its reason, draining, Docker unavailable,
 disk low/full, too hot, an update available), each with a short title, what it means, since when and a direct fix
@@ -4347,7 +4354,10 @@ removed with the run; `reapOrphans` removes those of inactive runs.
 ### 17.27 Upgrades without killing runs
 Master upgrades: automatic DB backup before migrations, migrations are forward-only and tested on a copy of real
 data, protocol compatibility matrix (master supports node protocol N and N-1), nodes keep running sessions while the
-master restarts (§3.3 buffering), UI shows "reconnecting". A **single-master lock** in the data dir (and DB) prevents
+master restarts (§3.3 buffering), UI shows "reconnecting". A run still `queued` when the master starts was never sent
+to a node (the previous process died between creating and dispatching it): it ends `lost` ("the master restarted
+before the run was sent to its node", its tasks released) before the scheduler or a node's hello sees it (VM-1277).
+A **single-master lock** in the data dir (and DB) prevents
 two masters on the same database.
 Implementation (task 179): `<data>/master.lock` and `<db>.lock` next to the database (always, its directory resolved
 through symlinks — another master may point `VIBEM_DB_PATH` at this database; task 249) hold

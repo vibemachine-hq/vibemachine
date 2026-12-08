@@ -428,6 +428,8 @@ export function secureMasterUrl(master: string): boolean {
 }
 
 const OPEN = 1;
+/** How long a sent but unconfirmed `run.exit` is sent again after a reconnect (VM-1295). */
+const UNCONFIRMED_EXIT_MAX_MS = 10 * 60_000;
 /** Transcript bytes of a run sent but not yet acknowledged (task VM-592); the rest waits in the spool. */
 export const RUN_EVENT_WINDOW_BYTES = 4 * 1024 * 1024;
 /** Largest answer of an MCP sidecar sent back to the master (as the master reads from remote servers). */
@@ -482,6 +484,17 @@ export class NodeAgent {
   private readonly runReports: (
     NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage
   )[] = [];
+  /**
+   * `run.exit`s sent on the current connection that the master has not confirmed yet (VM-1295). A socket can be dead
+   * without looking dead (a network drop the liveness check notices only after ≥ 30 s): what goes into it is lost.
+   * An exit counts as delivered once the master acknowledges a heartbeat sent after it (one ordered channel, one ack per
+   * heartbeat). When the connection ends first, the exit is queued again: its run stays in the next `hello`'s
+   * `active_runs` and the exit is sent again after `welcome` (the master ignores reports for runs that already ended).
+   */
+  private unconfirmedExits: { msg: NodeRunExitMessage; beats: number; at: number }[] = [];
+  /** Heartbeats sent and `heartbeat.ack`s received on the current connection (VM-1295). */
+  private beatsSent = 0;
+  private beatsAcked = 0;
   /** Protocol agreed in the last `welcome` (`run.step` needs {@link RUN_STEP_PROTOCOL}). */
   private proto = 0;
   /** The newest node log line the master got on this connection (task VM-470). */
@@ -545,11 +558,14 @@ export class NodeAgent {
       return;
     }
     this.ws = ws;
+    this.beatsSent = 0;
+    this.beatsAcked = 0;
     // Each socket ends exactly once: by `close`, by an `error` before it opened (Node 22's WebSocket fires `error`
     // but never `close` when the handshake fails — the socket stays CONNECTING), or by the handshake timeout.
     const ended = (code: number, reason: string) => {
       if (this.ws !== ws) return;
       this.ws = undefined;
+      this.requeueUnconfirmedExits();
       this.clearTimers();
       if (this._state === 'stopped') return;
       if (code === NODE_WS_CLOSE.protocolMismatch) {
@@ -633,7 +649,11 @@ export class NodeAgent {
       return;
     }
     if (msg.type === 'heartbeat.ack') {
-      if (ws === this.ws) this.acked = true;
+      if (ws === this.ws) {
+        this.acked = true;
+        this.beatsAcked++;
+        this.unconfirmedExits = this.unconfirmedExits.filter((e) => e.beats >= this.beatsAcked);
+      }
       return;
     }
     if (msg.type === 'mounts.watch') {
@@ -1125,7 +1145,7 @@ export class NodeAgent {
     this.welcomedAt = this.now();
     this.connections++;
     this.setState('connected');
-    for (const report of this.runReports.splice(0)) if (this.reportable(report)) this.send(report);
+    for (const report of this.runReports.splice(0)) if (this.reportable(report)) this.sendReport(report);
     const every = msg.heartbeat_interval_ms > 0 ? msg.heartbeat_interval_ms : NODE_HEARTBEAT_INTERVAL_MS;
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     const beat = () => void this.beat(ws);
@@ -1492,6 +1512,7 @@ export class NodeAgent {
       // The node's clock: the master derives the clock skew from it (self-test, task VM-121).
       if (this.ws === ws && ws.readyState === OPEN) {
         this.send({ type: 'heartbeat', heartbeat: { ...heartbeat, at: new Date().toISOString() }, ...this.logSince() });
+        this.beatsSent++;
       }
     } catch (err) {
       this.opts.log?.(`heartbeat failed: ${(err as Error).message}`);
@@ -1561,8 +1582,28 @@ export class NodeAgent {
    */
   reportRun(msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage): void {
     if (this.ws?.readyState === OPEN && this._state === 'connected') {
-      if (this.reportable(msg)) this.send(msg);
+      if (this.reportable(msg)) this.sendReport(msg);
     } else this.runReports.push(msg);
+  }
+
+  /** Sends a run report; a `run.exit` is kept until the master confirms it (VM-1295, {@link unconfirmedExits}). */
+  private sendReport(
+    msg: NodeRunStatusMessage | NodeRunExitMessage | NodeRunStepMessage | NodeRunSalvagedMessage,
+  ): void {
+    this.send(msg);
+    if (msg.type === 'run.exit') this.unconfirmedExits.push({ msg, beats: this.beatsSent, at: this.now() });
+  }
+
+  /**
+   * The connection ended (VM-1295): exits it never confirmed go back to the front of the queue, so the next `hello`
+   * still lists their runs and they are sent again after `welcome`. Exits older than {@link UNCONFIRMED_EXIT_MAX_MS}
+   * are dropped: a master that never acknowledges heartbeats (older ones) would otherwise get them on every reconnect.
+   */
+  private requeueUnconfirmedExits(): void {
+    const fresh = this.unconfirmedExits.filter((e) => this.now() - e.at <= UNCONFIRMED_EXIT_MAX_MS).map((e) => e.msg);
+    this.unconfirmedExits = [];
+    const queued = new Set(this.runReports.filter((r) => r.type === 'run.exit').map((r) => r.run_id));
+    this.runReports.unshift(...fresh.filter((m) => !queued.has(m.run_id)));
   }
 
   /**
