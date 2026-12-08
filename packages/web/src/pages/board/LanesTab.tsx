@@ -26,7 +26,7 @@ import {
   useProjectRuns,
 } from './Lanes.js';
 import { useBoardTasks, useMilestones } from './BoardPage.js';
-import { boardKey } from './model.js';
+import { laneSaved } from './model.js';
 
 const ACTIVE = new Set(['queued', 'starting', 'running']);
 const input =
@@ -209,8 +209,7 @@ function LaneSettings({
     onSuccess: (next) => {
       const v = next as LaneView;
       setForm({ name: v.name, paths: v.owned_paths.join('\n'), model: v.model ?? '', node: v.node ?? '' });
-      void client.invalidateQueries({ queryKey: lanesKey(project.id) });
-      void client.invalidateQueries({ queryKey: boardKey(project.id) });
+      return laneSaved(client, project.id, v);
     },
   });
   const submit = (e?: FormEvent) => {

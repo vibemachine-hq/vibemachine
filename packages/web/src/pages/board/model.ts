@@ -3,7 +3,8 @@
  * source statuses the master accepts, so a drop the board allows is a move the master accepts), card flags, filters,
  * form ↔ request bodies and the create / edit / move flows over the typed client (If-Match on every write).
  */
-import type { InboxItem, Task, TaskAction, TaskCreate, TaskPatch, TaskStatus, TaskType } from '@vibem/shared';
+import type { QueryClient } from '@tanstack/react-query';
+import type { InboxItem, LaneView, Task, TaskAction, TaskCreate, TaskPatch, TaskStatus, TaskType } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 
 export type BoardClient = Pick<typeof defaultApi, 'ops'>;
@@ -676,6 +677,27 @@ export function patchBody(before: TaskForm, after: TaskForm): TaskPatch {
 // ── Flows (what the screen calls; tests drive them against a fake master) ───────────────────────────────────────
 
 export const boardKey = (projectId: string) => ['tasks', 'board', projectId] as const;
+
+/** The open lanes of a project (`useLanes`). */
+export const lanesKey = (projectId: string) => ['lanes', projectId] as const;
+
+/** The open lanes with `saved` in place of its older copy (a lane missing from the list stays missing). */
+export function withSavedLane(lanes: readonly LaneView[] | undefined, saved: LaneView): LaneView[] | undefined {
+  return lanes?.map((l) => (l.key === saved.key ? saved : l));
+}
+
+/**
+ * After a lane PATCH (VM-1308): its answer goes into the lanes cache at once, so the next change sends the new
+ * `If-Match` version instead of the old one (a click right after another one got a conflict), and the returned promise
+ * keeps the mutation pending until the lanes and the board are fetched again.
+ */
+export function laneSaved(client: QueryClient, projectId: string, saved: LaneView): Promise<unknown> {
+  client.setQueryData<LaneView[]>(lanesKey(projectId), (old) => withSavedLane(old, saved));
+  return Promise.all([
+    client.invalidateQueries({ queryKey: lanesKey(projectId) }),
+    client.invalidateQueries({ queryKey: boardKey(projectId) }),
+  ]);
+}
 export const taskKey = (id: string) => ['tasks', 'one', id] as const;
 
 /** Every task of the project (pages of 500, up to 5000). */

@@ -1,6 +1,7 @@
 // Task board (task 63): status moves, filters, form bodies, and the create / edit / move flows end to end through
 // the real typed client against an in-memory fake master (status machine of API.md "Status actions", If-Match).
-import type { Task, TaskStatus } from '@vibem/shared';
+import { QueryClient } from '@tanstack/react-query';
+import type { LaneView, Task, TaskStatus } from '@vibem/shared';
 import { createClient, type FetchInit, type FetchLike } from '@vibem/shared/light';
 import { describe, expect, it } from 'vitest';
 import {
@@ -9,6 +10,9 @@ import {
   columnOfStatus,
   columnViews,
   DEFAULT_PREFS,
+  laneSaved,
+  lanesKey,
+  withSavedLane,
   dropFor,
   landingIndex,
   moveTargets,
@@ -664,5 +668,23 @@ describe('assumption states (VM-97)', () => {
       'Used WAL — changed by the owner: no (WAL); revisit in X-2',
     );
     expect(assumptionText('plain')).toBe('plain');
+  });
+});
+
+describe('laneSaved (VM-1308)', () => {
+  const lane = (key: string, version: number) => ({ key, version, ordered: true }) as unknown as LaneView;
+  it('puts the PATCH answer into the lanes cache at once, so the next change sends its version', async () => {
+    const client = new QueryClient();
+    client.setQueryData(lanesKey('p1'), [lane('A', 3), lane('B', 1)]);
+    const done = laneSaved(client, 'p1', lane('A', 4));
+    expect(client.getQueryData<LaneView[]>(lanesKey('p1'))?.map((l) => [l.key, l.version])).toEqual([
+      ['A', 4],
+      ['B', 1],
+    ]);
+    await expect(done).resolves.toBeDefined();
+  });
+  it('withSavedLane leaves an unknown lane and an empty cache alone', () => {
+    expect(withSavedLane(undefined, lane('A', 2))).toBeUndefined();
+    expect(withSavedLane([lane('B', 1)], lane('A', 2))?.map((l) => l.key)).toEqual(['B']);
   });
 });

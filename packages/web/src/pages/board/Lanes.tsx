@@ -18,7 +18,7 @@ import { Card, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
 import { LaneOrder } from './LaneOrder.js';
-import { boardKey, priorityTone, taskFlags, type Flag } from './model.js';
+import { boardKey, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 
 /**
  * Lane colours from the status-neutral set (DESIGN §5): blue and teal; gray stays the main stream's (VM-424). A third
@@ -33,7 +33,7 @@ const LANE_TONES = [
 ] as const;
 export const MAIN_STREAM_COLOR = 'var(--gray)';
 
-export const lanesKey = (projectId: string) => ['lanes', projectId] as const;
+export { lanesKey };
 
 function laneTone(lane: Pick<LaneView, 'key'>): (typeof LANE_TONES)[number] {
   let n = 0;
