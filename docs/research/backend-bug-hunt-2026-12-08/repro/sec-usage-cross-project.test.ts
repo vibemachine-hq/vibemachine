@@ -62,4 +62,8 @@ describe('project controller usage reads stay in its project', () => {
     const res = await get('/usage/efficiency?since=24h');
     if (res.status === 200) expect(res.text).not.toContain(shopId);
   });
+  it('GET /scheduler lists no other project', async () => {
+    const res = await get('/scheduler');
+    if (res.status === 200) expect(res.text).not.toContain(shopId);
+  });
 });

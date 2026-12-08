@@ -281,5 +281,47 @@
   "acc": [
    "The repro test passes; vibem account show agrees"
   ]
+ },
+ {
+  "id": "sec-usage-cross-project",
+  "area": "Security / authz (usage, scheduler)",
+  "priority": 1,
+  "milestone": "M22",
+  "labels": [
+   "security",
+   "usage"
+  ],
+  "title": "A project controller token reads every other project's usage, cost, task titles, failed runs and scheduler state: /usage, /usage/breakdown, /usage/efficiency and /scheduler ignore the caller's project when ?project= is left out",
+  "where": "packages/master/src/api/runs.ts:337 getUsage → usage.report(query), :345 getUsageBreakdown → insights.breakdown(query), :346 getUsageEfficiency → insights.efficiency(query); packages/master/src/app.ts:5430-5440 getSchedulerStatus → schedulerStatus(). None looks at the principal; the route guard only refuses ?project=<other>. UsageInsights.breakdown (packages/master/src/usage/insights.ts:93) adds other projects' task titles in context.",
+  "wrong": "With a controller:<blog> token and usage recorded on project shop: GET /usage totals include shop's $7, /usage/breakdown?group_by=task returns SHO-1 with its title, /usage/efficiency lists shop's failed run, /scheduler lists shop's state.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/sec-usage-cross-project.test.ts (5 tests):\n```\n× GET /usage/breakdown?group_by=task … expected '{…' not to contain 'Secret acquisition plan'\n× GET /usage/breakdown (group_by project) shows no other project\n× GET /usage totals … expected 7 to be +0\n× GET /usage/efficiency lists no wasted run of another project\n× GET /scheduler lists no other project\n```",
+  "impact": "Every project controller session — or anything holding its token, e.g. after a prompt injection — reads all other projects' spend, task keys and titles, failed runs and scheduler state on any call without ?project=.",
+  "expected": "SPEC §12 token scopes (docs/SPEC.md:2943): the route guard confines project/run tokens to their project (403 for other projects); API.md lists these routes as O C, and other list routes (/jobs, /activity, /artifacts) force projectRestriction(grant).",
+  "fix_hint": "Force projectRestriction(principal.grant) as the project in the three usage handlers (like listJobs/listActivity) and filter /scheduler projects[] to the caller's project.",
+  "acc": [
+   "The five repro tests pass",
+   "A route-level test asserts every usage/scheduler route answers a project token with its own project only"
+  ]
+ },
+ {
+  "id": "sec-events-ws-run-scope",
+  "area": "Security / authz (events WebSocket)",
+  "priority": 1,
+  "milestone": "M11",
+  "labels": [
+   "security",
+   "runs"
+  ],
+  "title": "A dev/test/merge run token streams the live transcripts and system logs of unrelated runs of its project over /events, although GET /runs/:id/transcript answers it 403 run_not_related",
+  "where": "packages/master/src/events/ws.ts:40-79 subscriptionFor confines a subscription only to the token's project (projectRestriction); the VM-883 role read rules (runs.read = related runs for dev/test/merge) are not applied, so ephemeral run.event (packages/master/src/transcripts/service.ts:254) and run.log reach every run of the project.",
+  "wrong": "A dev run holds task A, another run holds task B: GET /runs/<other>/transcript → 403, but the /events WebSocket delivers the other run's run.event entries.",
+  "repro": "docs/research/backend-bug-hunt-2026-12-08/repro/sec-events-ws-run-scope.test.ts:\n```\n× an unrelated run transcript is refused by GET and must not stream over /events either\nAssertionError: expected '{\"seq\":0,…\"type\":\"run.event\",…' not to contain 'PRIVATE-TRANSCRIPT-LINE'\n```",
+  "impact": "Any dev/test/merge run (or a prompt-injected agent in one) can watch every parallel run of its project live — tool inputs, outputs, agent text — which runs.read denies it.",
+  "expected": "SPEC §12 rights table, runs.read row (VM-883, done): related runs only, others 403 details.reason run_not_related; search already drops what a direct read would refuse.",
+  "fix_hint": "In the subscribe callback, for run grants without project-wide runs.read, drop run.event/run.log whose run_id fails the assertReadsRun check (the run itself or a related run).",
+  "acc": [
+   "The repro test passes",
+   "Related runs still stream; owner and controllers unchanged"
+  ]
  }
 ]
