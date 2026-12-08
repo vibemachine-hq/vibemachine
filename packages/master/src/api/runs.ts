@@ -18,6 +18,7 @@ import { UsageInsights, type UsageService } from '../usage/index.js';
 import { NodeUsageReporter } from '../usage/nodes.js';
 import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
+import type { Grant } from '../auth/index.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -334,7 +335,13 @@ export function registerUsageRoutes(
   accountHistory?: Pick<AccountHistory, 'report'>,
   now?: () => number,
 ): void {
-  registerRoute(api, routes.getUsage, deps, ({ query }) => usage.report(query));
+  // A project token (controller:<project>, run) reads its own project only, also without `?project=` (VM-1283);
+  // the route guard already refuses another project named in the query.
+  const confined = <Q extends { project?: string | undefined }>(query: Q, principal: { grant: Grant } | null): Q => {
+    const own = principal ? projectRestriction(principal.grant) : null;
+    return own === null ? query : { ...query, project: own };
+  };
+  registerRoute(api, routes.getUsage, deps, ({ query, principal }) => usage.report(confined(query, principal)));
   // The Usage page's account section (task VM-1008).
   if (accountHistory) registerRoute(api, routes.getAccountUsage, deps, ({ query }) => accountHistory.report(query));
   // The Usage page's node section (task VM-1011).
@@ -342,6 +349,10 @@ export function registerUsageRoutes(
   registerRoute(api, routes.getNodeUsage, deps, ({ query }) => nodeUsage.report(query));
   // Usage insights (task VM-1007).
   const insights = new UsageInsights({ repos: deps.repos, period: (q) => usage.period(q) });
-  registerRoute(api, routes.getUsageBreakdown, deps, ({ query }) => insights.breakdown(query));
-  registerRoute(api, routes.getUsageEfficiency, deps, ({ query }) => insights.efficiency(query));
+  registerRoute(api, routes.getUsageBreakdown, deps, ({ query, principal }) =>
+    insights.breakdown(confined(query, principal)),
+  );
+  registerRoute(api, routes.getUsageEfficiency, deps, ({ query, principal }) =>
+    insights.efficiency(confined(query, principal)),
+  );
 }
