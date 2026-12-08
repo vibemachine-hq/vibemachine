@@ -309,6 +309,29 @@ export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, 
   return `${namespace}${/:[^:]+$/.test(name) ? name : `${name}:latest`}`.toLowerCase();
 }
 
+/** Where VibeMachine's release images are published (task VM-61). */
+export const PUBLISHED_IMAGE_REGISTRY = 'ghcr.io/vibemachine-hq';
+
+/**
+ * A published image (task VM-1333): `<host>/<path>/<name>:<tag>` whose first segment is a registry host (a dot or a
+ * port, or `localhost`), e.g. `ghcr.io/vibemachine-hq/vibemachine:v0.5.0` — pullable by any node without the
+ * master's platform registry. Null for a local name (`vibemachine:dev`, `vibemachine-run:prod-<sha>`), an image
+ * without a tag or pinned by digest only.
+ */
+export function publishedImage(
+  image: string | null | undefined,
+): { registry: string; name: string; tag: string; ref: string } | null {
+  const ref = image?.trim();
+  if (!ref || ref.includes('@')) return null;
+  const slash = ref.indexOf('/');
+  if (slash <= 0) return null;
+  const host = ref.slice(0, slash);
+  if (!host.includes('.') && !host.includes(':') && host !== 'localhost') return null;
+  const m = /^(.*\/([^/:]+)):([^/:]+)$/.exec(ref);
+  if (!m) return null;
+  return { registry: host, name: m[2]!, tag: m[3]!, ref };
+}
+
 /** Versions of each image the registry cleanup keeps (task VM-317): current + previous. */
 export const REGISTRY_KEEP_DEFAULT = 2;
 

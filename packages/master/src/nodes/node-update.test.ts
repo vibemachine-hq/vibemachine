@@ -11,6 +11,7 @@ import {
   NodeUpdates,
   buildLabel,
   nodeRunImages,
+  publishedNodeRefs,
   updateOffer,
   type NodeUpdatesDeps,
 } from './node-update.js';
@@ -326,6 +327,52 @@ describe('NodeUpdates job', () => {
     const items = mdb.repos.inbox.list({});
     expect(items.map((i) => i.title)).toEqual([`deck updated ${PROTOCOL_VERSION} → ${PROTOCOL_VERSION}, smoke ok`]);
     expect(items[0]?.node_id).toBe(node.id);
+  });
+
+  it('a master on published images hands the node its own refs: no registry lookup, no build (VM-1333)', async () => {
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0';
+    const ghcrRun = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.4.0';
+    expect(publishedNodeRefs('vibemachine:dev', ghcrRun)).toBeNull();
+    const refs = publishedNodeRefs(ghcr, ghcrRun)!;
+    expect(refs).toEqual({
+      image: ghcr,
+      run_image: ghcrRun,
+      run_image_local: ghcrRun,
+      registry: 'ghcr.io',
+      username: null,
+      password: null,
+      published: true,
+    });
+    onSelfUpdate = () => {
+      clock += 5;
+      conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
+      inventoryImages.push({ tags: [ghcrRun], labels: {} });
+    };
+    let lookups = 0;
+    const updates = new NodeUpdates({
+      ...deps(),
+      runImage: ghcrRun,
+      refs: () => refs,
+      exists: async () => {
+        lookups++;
+        return { found: false };
+      },
+    });
+    const result = (await updates.runner()(ctx({ node_id: node.id }))) as Record<string, unknown>;
+    expect(lookups).toBe(0);
+    expect(builds).toEqual([]);
+    expect(selfUpdates).toEqual([
+      {
+        image: ghcr,
+        registry: 'ghcr.io',
+        username: null,
+        password: null,
+        run_image: ghcrRun,
+        run_image_local: ghcrRun,
+        keep_old: true,
+      },
+    ]);
+    expect(result).toMatchObject({ images: { node: ghcr, run: ghcrRun } });
   });
 
   it('builds a missing image on a node of the arch (the node itself first)', async () => {

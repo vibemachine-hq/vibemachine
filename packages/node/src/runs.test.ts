@@ -4747,6 +4747,50 @@ describe('resolveRunImage (task VM-298)', () => {
     expect(broken).toMatchObject({ image: 'a:1', state: 'warn' });
     expect(broken.detail).toMatch(/could not look up the master's run image b:2 \(docker down\)/);
   });
+
+  it('a published run image is pulled from where it is published, without credentials (VM-1333)', async () => {
+    const pulls: string[] = [];
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.5.0';
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: ghcr,
+      access,
+      arch: 'arm64',
+      images: source({
+        imagePull: (ref, auth) => {
+          pulls.push(`${ref} ${auth ? 'auth' : 'anonymous'}`);
+          return Promise.resolve();
+        },
+      }),
+    });
+    expect(pulls).toEqual([`${ghcr} anonymous`]);
+    expect(r).toEqual({ image: ghcr, state: 'ok', detail: `pulled the master's run image ${ghcr}` });
+  });
+
+  it('a node that cannot reach the published image falls back to the platform registry (VM-1333)', async () => {
+    const pulls: string[] = [];
+    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine-run:v0.5.0';
+    const r = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: ghcr,
+      access,
+      images: source({
+        imagePull: (ref) => {
+          pulls.push(ref);
+          return ref === ghcr ? Promise.reject(new Error('dial tcp: lookup ghcr.io: no such host')) : Promise.resolve();
+        },
+      }),
+    });
+    expect(pulls).toEqual([ghcr, 'registry.example.com/team/vibemachine-run:v0.5.0']);
+    expect(r).toMatchObject({ image: ghcr, state: 'ok' });
+    const none = await resolveRunImage({
+      own: 'vibemachine-run:latest',
+      master: ghcr,
+      images: source({ imagePull: () => Promise.reject(new Error('no such host')) }),
+    });
+    expect(none.state).toBe('warn');
+    expect(none.detail).toContain(`pulling ${ghcr} failed: no such host`);
+  });
 });
 
 describe('readProxyUrl (VM-237)', () => {

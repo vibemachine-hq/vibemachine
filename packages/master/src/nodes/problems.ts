@@ -43,6 +43,8 @@ export interface NodeProblemsContext {
   now: number;
   /** When the node entered its current status (its last `node.status` event), if known. */
   statusSince?: string | null;
+  /** The master's version (VM-1333): a node on another one that is not being updated says why. */
+  masterVersion?: string | null;
 }
 
 /**
@@ -354,6 +356,26 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
       title: heapMismatch.kind === 'resized' ? 'Heap limit from before a resize' : 'Heap limit above container limit',
       message: agentHeapMismatchMessage(heapMismatch, hb?.agent_memory?.with_master),
       since: hb?.at ?? null,
+    });
+  }
+  // A node left on another version after a master update (VM-1333) that auto-update does not move: say why and how.
+  const behind =
+    !!ctx.masterVersion &&
+    !!n.vibem_version &&
+    n.vibem_version !== ctx.masterVersion &&
+    n.role !== 'master+node' &&
+    n.cordon_reason !== 'protocol_mismatch' &&
+    !n.auto_update?.update_available &&
+    !n.auto_update?.in_progress;
+  if (behind) {
+    add({
+      code: 'behind_master',
+      severity: 'warning',
+      title: `Behind the master — ${n.vibem_version}`,
+      message:
+        `${n.name} runs VibeMachine ${n.vibem_version}, the master ${ctx.masterVersion}, and does not update by ` +
+        `itself: ${n.auto_update?.reason ?? 'auto-update is off'}. Update it on its page (Update node, or ` +
+        `vibem node update ${n.name}), or set its auto-update channel (maintenance.auto_update) to stable or latest.`,
     });
   }
   if (n.auto_update?.update_available) {

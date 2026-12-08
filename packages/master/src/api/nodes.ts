@@ -244,7 +244,14 @@ export function registerNodeRoutes(
         : {}),
       ...(updates ? { update: updates.state(node) } : {}),
     };
-    return { ...full, problems: nodeProblems(full, { now: Date.now(), statusSince: since.get(node.id) ?? null }) };
+    return {
+      ...full,
+      problems: nodeProblems(full, {
+        now: Date.now(),
+        statusSince: since.get(node.id) ?? null,
+        ...(build ? { masterVersion: build().version } : {}),
+      }),
+    };
   };
   registerRoute(api, routes.listNodes, deps, ({ query, principal }) =>
     pageList(

@@ -57,6 +57,7 @@ import {
   runPressureLimits,
   REGISTRY_AUTH_ENV,
   registryAccessOf,
+  publishedImage,
   registryRunImageRef,
   OOM_CHILD_NOTE,
 } from '@vibem/shared/node';
@@ -4696,7 +4697,7 @@ export interface RunImageSource {
 
 /**
  * The image a Docker run starts on (task VM-298): the master's run image (`run.start.master_image`) when this node has
- * it or pulls it from the registry (`<registry>/<namespace>/<name>:<tag>`, tagged locally as the master's name), else
+ * it, pulls it from where it is published (VM-1333) or from the registry (`<registry>/<namespace>/<name>:<tag>`, tagged locally as the master's name), else
  * the node's own image with a warning that names the fix. Without a master image (older masters) or a Docker image
  * source the node's own, as before.
  */
@@ -4720,12 +4721,21 @@ export async function resolveRunImage(input: {
       detail: `could not look up the master's run image ${master} (${why(err)}); running this node's ${own}`,
     };
   }
-  let reason = 'no container registry is configured';
+  const failures: string[] = [];
+  // A published run image (VM-1333: `ghcr.io/vibemachine-hq/vibemachine-run:<version>`, multi-arch): pulled from where
+  // it is published first; the platform registry is the fallback for a node that cannot reach it.
+  if (publishedImage(master)) {
+    try {
+      await images.imagePull(master);
+      return { image: master, state: 'ok', detail: `pulled the master's run image ${master}` };
+    } catch (err) {
+      failures.push(`pulling ${master} failed: ${why(err)}`);
+    }
+  }
   if (access) {
     // The multi-arch tag first, then this architecture's own (`<tag>-<arch>`: pushed before the manifest exists).
     const multi = registryRunImageRef(access, master);
     const refs = input.arch ? [multi, `${multi}-${input.arch}`] : [multi];
-    const failures: string[] = [];
     for (const ref of refs) {
       try {
         await images.imagePull(ref, registryAuthHeader(access));
@@ -4735,8 +4745,8 @@ export async function resolveRunImage(input: {
         failures.push(`pulling ${ref} failed: ${why(err).split(access.password).join('***')}`);
       }
     }
-    reason = failures.join('; ');
   }
+  const reason = failures.length ? failures.join('; ') : 'no container registry is configured';
   return {
     image: own,
     state: 'warn',

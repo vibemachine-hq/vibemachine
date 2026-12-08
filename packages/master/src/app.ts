@@ -55,7 +55,7 @@ import {
   RUN_IMAGE_BUILD_PROTOCOL,
   runImageTag,
 } from './registry/node-image-build.js';
-import { NODE_UPDATE_JOB, NodeUpdates } from './nodes/node-update.js';
+import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
 import { NodeImageStatus } from './registry/node-images.js';
@@ -4975,6 +4975,9 @@ export async function buildApp({
           build: () => ({ ...masterBuild, version: masterBuild.version ?? VERSION }),
           ...(env.runImage ? { runImage: env.runImage } : {}),
           refs: (arch) => {
+            // A master on a published release image (VM-1333): the node moves to the same published images.
+            const published = publishedNodeRefs(masterBuildInfo.image, env.runImage);
+            if (published) return published;
             // The master's commit tag (VM-533): an update pulls exactly the master's build, never a moving alias.
             const pull = registryServiceRef?.nodeImagePull(arch, masterNodeTag, undefined, [
               'vibemachine',
