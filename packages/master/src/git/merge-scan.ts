@@ -2,7 +2,8 @@
  * Secret scan before every platform merge (task VM-1133, SPEC §6.5): with `security.secret_scan` on, the master
  * fetches the repo's merge branch and the run branch into a master-side cache (`<data>/merge-scan-cache/<repo id>.git`)
  * and runs gitleaks over the branch's commits the merge branch lacks (`scanRange` of the mirror pre-push scan,
- * VM-869; no size or path checks here). Accepted: `security.secret_scan_allow` and a `.gitleaksignore` at the branch tip.
+ * VM-869; no size or path checks here). Accepted: `security.secret_scan_allow`, a `.gitleaksignore` at the branch tip and
+ * secrets on a line with an inline `secret-scan: allow` / `gitleaks:allow` marker (VM-1310).
  *
  * - `warn`: the merge goes ahead; findings open an owner inbox item (type `health`, one per run and repo) listing them
  *   with redacted matches.
@@ -236,7 +237,7 @@ export class MergeSecretScan {
         rows.join('\n') +
         (scan.findings.length > rows.length ? `\n\n… ${scan.findings.length - rows.length} more.` : '') +
         '\n\nA real secret must be revoked and rotated. A false positive goes into `security.secret_scan_allow` ' +
-        "(project settings) or the repo's `.gitleaksignore`. Set `security.secret_scan` to `block` to stop such " +
+        "(project settings), the repo's `.gitleaksignore` or a `secret-scan: allow` comment on its line. Set `security.secret_scan` to `block` to stop such " +
         'merges.',
     });
   }

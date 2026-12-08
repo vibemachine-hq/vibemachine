@@ -151,6 +151,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '1d33f2f9121196c80089802abb27b34d2f3412bd3ef65a6fdc2679f3178ebfc3', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
     '032cafca0f2d7d512d773c48660a52acb10d215bb99e31cb7e2f0aa86ed0a6d1', // task VM-1074 (read an item's or task's state before asking the owner)
     'a4a8f3626c46c54f244aa8562b9dc8f0649afa717692520380fa237489f73575', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
+    '523bc4ef2f4dbb353654166918d89c5f7610beb3ef0746f383be47c377d5b629', // task VM-1310 (secret-scan: allow marker on fake test values)
   ],
   test: [
     '9b596b317cfcdad4539888d91f4f7aa8b40165823ce3b2aa3d34570a0cf5b985',
@@ -181,6 +182,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '788923a90540366e8b062b7a0c3ea47055864ffe032880f3483eccf53413a74c', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
     'd4d24296b2fba7af4c7c82a3b2f28c111bd14b2834d530d6b4d8804a44f16eb5', // task VM-1074 (read an item's or task's state before asking the owner)
     '1e59c6360541582bd5aa11f64c29194ef80cc24abb0356be1b622b63b0b35de9', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
+    'f6c09a35438e77b2d557ddc16678925f793692862a8db8460bbc397e870ba082', // task VM-1310 (secret-scan: allow marker on fake test values)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',
@@ -209,6 +211,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '68ccf68e0f1fb07d45d838cb8ee5c9f86d1e4fe65b761016580d587eef44583c', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
     'cca8ba1fb71d9af07f3ba5a10d29630b5debbab42ad400dc9f9b4681f4bba480', // task VM-1074 (read an item's or task's state before asking the owner)
     'a1a8952de178eda41e8f184c37825f0e158c2da2ba3b063529a62bf4a4d90b71', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
+    '84548e944a99d9be470adae19b481e613b9149dc818594a64a768acb63221365', // task VM-1310 (secret-scan: allow marker on fake test values)
   ],
   research: [
     '847a545fdf42a5a2fa824247a6fd465153bcbc4efc4963c838fe56197f0d5f1c', // task VM-262 (seeded like the work modes)
@@ -228,6 +231,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '9399fd5bf8e2276d024387dda94a1a4b849fc951367f1e87a68407ac775b76b8', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
     '908f8958f52c98ff90f504826a7347dca5c297ba1b0b2187a630e52060b6c923', // task VM-1074 (read an item's or task's state before asking the owner)
     '2141327df0e5d472f6e739a9f3013d0f7eeda4e9df78fb0cab3b4e8d6d9fdd97', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
+    '9e79541f3287145e1763579ede7f71438dca16a491dbe6cb4fdd0e2d1233be8f', // task VM-1310 (secret-scan: allow marker on fake test values)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -249,6 +253,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'dda4010e92c6d09b17b69d2149af814c26c5c2aa2733d694f0a4ebaa57812757', // task VM-991 (deployed:<KEY>[@pipeline], no deploy gate example)
     '7387367b8a2144bab09a0b0826fb8696341abf20031bf354d82ddd58f8ee597a', // task VM-1074 (read an item's or task's state before asking the owner)
     '06dd9e42f064a61e2a8565269153328bcbb3b2de3feb7ee56e9349829d548180', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
+    '9f061c78fe181253418288ea4679cf54a8d88ed24711a49fab684024e2a15417', // task VM-1310 (secret-scan: allow marker on fake test values)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

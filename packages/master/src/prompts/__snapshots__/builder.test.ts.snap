@@ -44,7 +44,8 @@ it may be killed at any moment.
 - \`guard_exceeded\` refuses one call past your run's limit (tasks, memory…), the run goes on: stop filing, put the rest
   in your handoff.
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
-- No secrets in git, logs, tasks, memory or artifacts.
+- No secrets in git, logs, tasks, memory or artifacts; a fake test value gets a \`secret-scan: allow (fake)\` comment
+  on its line, reports quote secrets redacted.
 
 ## Processes and resources
 - One test command at a time (stop the last one first), in the foreground with a timeout. Wait for background work

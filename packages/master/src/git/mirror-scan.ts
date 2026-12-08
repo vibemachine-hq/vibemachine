@@ -9,7 +9,9 @@
  *
  * Every finding has a fingerprint `<commit>:<file>:<rule>[:<line>]` (gitleaks' own for secrets); fingerprints in
  * `mirrors.scan_allow`, the repo's `.gitleaksignore` or the job's one-off allowance are dropped, and an allow entry
- * whose commit is `*` matches that file and rule in any commit. Secrets never leave this module unredacted.
+ * whose commit is `*` matches that file and rule in any commit. A secret whose source line carries an inline allow
+ * marker ({@link SCAN_ALLOW_MARKERS}: `secret-scan: allow`, the gate's own marker, or gitleaks' `gitleaks:allow`;
+ * VM-1310) is dropped too. Secrets never leave this module unredacted.
  * Without a gitleaks binary the scan fails closed with a `gitleaks-unavailable` finding.
  */
 import { execFile } from 'node:child_process';
@@ -21,6 +23,17 @@ import type { GitExec } from './mirrors.js';
 export const RULE_BLOB_SIZE = 'max-blob-size';
 export const RULE_DENIED_PATH = 'denied-path';
 export const RULE_GITLEAKS_UNAVAILABLE = 'gitleaks-unavailable';
+
+/**
+ * Inline markers that allow a known-fake value on their line (VM-1310): the gate's `scripts/secret-scan.mjs` marker and
+ * gitleaks' own. Put in a comment on the line that holds the value.
+ */
+export const SCAN_ALLOW_MARKERS = ['secret-scan: allow', 'gitleaks:allow'] as const;
+
+/** Whether a source line carries an inline allow marker. */
+export function hasAllowMarker(line: string): boolean {
+  return SCAN_ALLOW_MARKERS.some((m) => line.includes(m));
+}
 
 export interface ScanFinding {
   kind: 'secret' | 'size' | 'path' | 'scanner';
@@ -191,6 +204,8 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
   const range = revs.join(' ');
   const commits = Number((await exec(['-C', repoDir, 'rev-list', '--count', ...revs])).trim()) || 0;
   const findings: ScanFinding[] = [];
+  /** Secrets on lines with an inline allow marker (counted as allowed). */
+  let marked = 0;
   let gitleaks = 'not run (nothing new)';
 
   if (commits > 0) {
@@ -301,7 +316,12 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
           opts.log?.('gitleaks: using the repo’s .gitleaks.toml');
         }
         const report = await opts.gitleaks.scan(repoDir, range, configPath);
-        for (const f of parseReport(report)) findings.push(f);
+        const lineOf = sourceLines(exec, repoDir);
+        for (const { finding, line } of reportRows(report)) {
+          // gitleaks reports the line (`Line`); older versions do not, so read it from the commit's blob.
+          if (hasAllowMarker(line || (await lineOf(finding)))) marked++;
+          else findings.push(finding);
+        }
       } finally {
         await rm(tmp, { recursive: true, force: true });
       }
@@ -320,13 +340,39 @@ export async function scanRange(opts: ScanOptions): Promise<MirrorScan> {
     gitleaks,
     duration_ms: Date.now() - started,
     findings: kept,
-    allowed: findings.length - kept.length,
+    allowed: findings.length - kept.length + marked,
     at: now().toISOString(),
   };
 }
 
 /** gitleaks' JSON report → findings with redacted matches. */
 export function parseReport(report: string): ScanFinding[] {
+  return reportRows(report).map((r) => r.finding);
+}
+
+/**
+ * Reads the source line of a secret finding from its commit's blob ('' when it cannot be read); blobs are read once per
+ * commit and file.
+ */
+function sourceLines(exec: GitExec, repoDir: string): (f: ScanFinding) => Promise<string> {
+  const blobs = new Map<string, Promise<string[]>>();
+  return async (f) => {
+    if (!f.line || !f.file || !HEX.test(f.commit)) return '';
+    const key = `${f.commit}:${f.file}`;
+    let lines = blobs.get(key);
+    if (!lines) {
+      lines = exec(['-C', repoDir, 'show', key]).then(
+        (t) => t.split('\n'),
+        () => [],
+      );
+      blobs.set(key, lines);
+    }
+    return (await lines)[f.line - 1] ?? '';
+  };
+}
+
+/** gitleaks' JSON report → findings with the reported source line (`Line`, null when absent); internal only. */
+function reportRows(report: string): { finding: ScanFinding; line: string | null }[] {
   const text = report.trim();
   if (!text) return [];
   let rows: unknown;
@@ -341,8 +387,8 @@ export function parseReport(report: string): ScanFinding[] {
     const file = String(r.File ?? '');
     const rule = String(r.RuleID ?? 'secret');
     const line = typeof r.StartLine === 'number' ? r.StartLine : null;
-    return {
-      kind: 'secret' as const,
+    const finding: ScanFinding = {
+      kind: 'secret',
       rule,
       commit,
       file,
@@ -351,6 +397,7 @@ export function parseReport(report: string): ScanFinding[] {
       fingerprint:
         typeof r.Fingerprint === 'string' && r.Fingerprint ? r.Fingerprint : `${commit}:${file}:${rule}:${line ?? 0}`,
     };
+    return { finding, line: typeof r.Line === 'string' ? r.Line : null };
   });
 }
 

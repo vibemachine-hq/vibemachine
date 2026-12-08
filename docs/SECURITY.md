@@ -400,7 +400,8 @@ session). Ordered by priority.
   in `scripts/secret-scan.test.mjs`) over every `fixtures/`, `__fixtures__/` and `recordings/` directory under
   `packages/` and over the files staged in git; a hit fails the gate and prints `file:line pattern masked-value`,
   never the value. Known fakes are allowed with a `secret-scan: allow` comment on the line or an entry in
-  `scripts/secret-scan-allowlist.json`. Open: already-committed history is not scanned.
+  `scripts/secret-scan-allowlist.json`. The master's gitleaks scans (merge, mirror push) honour the same marker and
+  `gitleaks:allow` (VM-1310). Open: already-committed history is not scanned.
 - **G11 `assertNotHostLogin` was path-based only — fixed (task 243).** Mount sources and login dirs are compared
   after `realpath` (symlinks into `~/.codex` are refused), against the node user's home, `/root` and every home in
   `/etc/passwd`. Tests: `data-dir.test.ts` "host login protection (task 243)".

@@ -2150,7 +2150,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `warn` (default), `block`), before the master merges a run branch into `merge_to` it fetches both into
   `<data>/merge-scan-cache/<repo id>.git` and runs gitleaks over `branch --not merge_to` (the mirror pre-push scan's
   `scanRange`, §17.33, without size or path checks). Accepted: `security.secret_scan_allow` (`<commit|*>:<file>:<rule>[:<line>]`)
-  and the branch tip's `.gitleaksignore`. `warn`: the merge goes ahead, and findings open one owner `health` item per run
+  the branch tip's `.gitleaksignore` and a secret on a line with an inline marker `secret-scan: allow` (the gate's) or
+  `gitleaks:allow` (VM-1310; also in the mirror pre-push scan). `warn`: the merge goes ahead, and findings open one owner `health` item per run
   and repo (`secret-scan:<run>:<repo>`, matches redacted). `block`: the branch stays unmerged (merge status
   `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
   <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
@@ -5088,7 +5089,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   50: blobs of the range over it) and denied path patterns (`mirrors.denied_paths`: files the range's commits add or
   change; a pattern without `/` matches the file name). Each finding has a fingerprint `<commit>:<file>:<rule>[:<line>]`
   (gitleaks' own for secrets); fingerprints in `mirrors.scan_allow` (owner-only, `*` as commit = any commit), the
-  repo's `.gitleaksignore` at the tip or the job's one-off `allow` list are dropped. Matches are redacted (first 4
+  repo's `.gitleaksignore` at the tip or the job's one-off `allow` list are dropped, and so are secrets on a line with
+  `secret-scan: allow` or `gitleaks:allow` (VM-1310). Matches are redacted (first 4
   characters of long secrets + length) everywhere. Without a gitleaks binary on the master (`$VIBEM_GITLEAKS` or
   PATH; the image ships a pinned one) the scan fails closed with a `gitleaks-unavailable` finding. Findings fail the
   job at once (no retry; result `{status: blocked, scan}`) and open one owner-only approval item per repo/mirror/branch,

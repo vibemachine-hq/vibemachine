@@ -35,7 +35,7 @@
     passwords in URLs, `*_TOKEN=…`). A hit **fails** the gate; the report shows `file:line pattern-name` and a masked
     value (first 4 characters and the length), never the value. Run it on its own as
     `node scripts/secret-scan.mjs [--staged] [paths…]`. Re-record or redact real values; for a known-fake test value
-    put `secret-scan: allow` in a comment on that line, or (for files without comments, e.g. JSONL fixtures) add
+    put `secret-scan: allow` in a comment on that line (the master's merge and mirror scans honour it too), or (for files without comments, e.g. JSONL fixtures) add
     `{ "path": "<glob>", "pattern": "<name>", "reason": "…" }` to `scripts/secret-scan-allowlist.json`. Do not write
     the fake value itself into the allowlist reason.
   - **audit** — `pnpm audit --prod` on production dependencies. Warn-only: advisories show as
