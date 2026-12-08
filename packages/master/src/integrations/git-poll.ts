@@ -700,13 +700,21 @@ export class IntegrationPoller {
     return n;
   }
 
-  /** Whether a webhook (or an earlier pass) already reported this head of the branch in the last day. */
+  /**
+   * Whether the branch's latest `repo.pushed` of the last day (a webhook's or an earlier pass's) already says it is at
+   * `after`. Only the latest counts (VM-1288): a force-push back to an earlier head or a branch deleted again after it
+   * was re-created repeats an older event's head and must be reported.
+   */
   private reported(repo: Repo, branch: string, after: string | null, now: number): boolean {
     const since = new Date(now - 24 * 3600_000).toISOString();
-    return this.opts.repos.events.list({ type: 'repo.pushed', project_id: repo.project_id, since }).some((e) => {
-      const d = e.data as { repo_id?: unknown; branch?: unknown; after?: unknown } | null;
-      return d?.repo_id === repo.id && d.branch === branch && (d.after ?? null) === after;
-    });
+    // Newest first.
+    const latest = this.opts.repos.events
+      .list({ type: 'repo.pushed', project_id: repo.project_id, since })
+      .find((e) => {
+        const d = e.data as { repo_id?: unknown; branch?: unknown } | null;
+        return d?.repo_id === repo.id && d.branch === branch;
+      });
+    return latest !== undefined && ((latest.data as { after?: unknown }).after ?? null) === after;
   }
 
   /** The card's view of an integration (null for providers that cannot be polled). */

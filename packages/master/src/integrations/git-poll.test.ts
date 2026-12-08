@@ -208,6 +208,49 @@ describe('IntegrationPoller (VM-859)', () => {
     expect(await p.pollIntegration(row())).toBe(0);
   });
 
+  it('a webhook that reported two pushes between passes (a→b→c, the poll sees a→c) is not reported again', async () => {
+    const p = poller();
+    await p.tick();
+    for (const [before, after] of [
+      ['a', 'b'],
+      ['b', 'c'],
+    ] as const)
+      events.publish({
+        type: 'repo.pushed',
+        actor: 'system',
+        project_id: projectId,
+        summary: 'webhook',
+        data: { repo_id: repoId, repo: 'app', branch: 'main', before: sha(before), after: sha(after) },
+      });
+    gh.branches = { main: sha('c') };
+    clock += 300_000;
+    expect(await p.pollIntegration(row())).toBe(0);
+  });
+
+  // The bug hunt's repro (VM-1288): only the branch's latest reported head counts, not any head of the last day.
+  it('reports main a → b → c → b (a force-push back) and a second deletion of a re-created branch', async () => {
+    const p = poller();
+    const pass = async (branches: Record<string, string>) => {
+      gh.branches = branches;
+      clock += 300_000;
+      await p.pollIntegration(row());
+    };
+    await p.pollIntegration(row()); // baseline: main = a
+    await pass({ main: sha('b'), feature: sha('f') }); // main a→b, feature created
+    await pass({ main: sha('c') }); // main b→c (a bad push), feature deleted
+    await pass({ main: sha('b'), feature: sha('f') }); // revert: force-push main back to b; feature re-created
+    await pass({ main: sha('b') }); // feature deleted again
+    expect(pushed().map((e) => `${e.branch} ${e.before?.[0] ?? '-'}→${e.after?.[0] ?? '-'}`)).toEqual([
+      'main a→b',
+      'feature -→f',
+      'main b→c',
+      'feature f→-',
+      'main c→b',
+      'feature -→f',
+      'feature f→-',
+    ]);
+  });
+
   it('the interval comes from settings.poll_seconds, else integrations.poll_seconds; 0 turns polling off', async () => {
     const p = poller();
     integrations.patch('gh', { settings: { owner: 'acme', poll_seconds: 60 } }, undefined, 'owner');
