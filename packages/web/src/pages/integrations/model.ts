@@ -7,6 +7,7 @@ import {
   INTEGRATION_SETTING_FIELDS,
   POLL_SECONDS_MAX,
   POLL_SECONDS_MIN,
+  parseExternalSecretRef,
   type IntegrationEventMode,
   type Integration,
   type IntegrationEvents,
@@ -358,6 +359,56 @@ export function managedElsewhere(i: Pick<Integration, 'source' | 'migrated_from'
       : 'Mirrors Settings › Registry: change it there for now.';
   }
   return null;
+}
+
+/**
+ * Providers whose integrations keep their credential in a legacy record (accounts, git providers): the API refuses an
+ * external secret ref there (`external_ref_not_allowed`, VM-852) until their migration. Mirrors the master's
+ * `LEGACY_CREATE_PROVIDERS`.
+ */
+const LEGACY_CREDENTIAL_PROVIDERS: ReadonlySet<string> = new Set([
+  'claude',
+  'codex',
+  'gemini',
+  'gitea',
+  'github',
+  'gitlab',
+]);
+
+/**
+ * Whether an integration's credential may be an external secret ref (VM-1194, SPEC §17.44.4): not a secrets
+ * integration's own credential (no chains), not a legacy-backed row (mirrored from a record or created through one).
+ */
+export function externalRefAllowed(
+  provider: string,
+  entry: Pick<Integration, 'kinds' | 'migrated_from'> | null,
+): boolean {
+  const kinds = entry?.kinds ?? INTEGRATION_PROVIDER_KINDS[provider] ?? [];
+  if (kinds.includes('secrets')) return false;
+  if (entry?.migrated_from) return false;
+  return !LEGACY_CREDENTIAL_PROVIDERS.has(provider);
+}
+
+/** The secrets integrations a credential may name (enabled, kind `secrets`, never `self`), sorted by name. */
+export function secretSources(
+  list: readonly Pick<Integration, 'id' | 'name' | 'kinds' | 'enabled'>[],
+  self?: string,
+): string[] {
+  return list
+    .filter((i) => i.kinds.includes('secrets') && i.enabled && i.id !== self)
+    .map((i) => i.name)
+    .sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * A stored credential ref as a card shows it (VM-1194): an external ref reads "kv/vibem/github#token from vault-main",
+ * a vault secret name stays as it is.
+ */
+export function credentialText(ref: string): { text: string; external: boolean } {
+  const p = parseExternalSecretRef(ref);
+  return p
+    ? { text: `${p.mount}/${p.path}#${p.key} from ${p.integration}`, external: true }
+    : { text: ref, external: false };
 }
 
 /** `repo host`, `issue sources`. */

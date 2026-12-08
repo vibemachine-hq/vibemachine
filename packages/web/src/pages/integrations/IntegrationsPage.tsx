@@ -45,7 +45,9 @@ import {
   budgetText,
   budgetTone,
   cardsFor,
+  credentialText,
   eventsText,
+  externalRefAllowed,
   globalRoles,
   HEALTH_TONE,
   healthText,
@@ -57,6 +59,7 @@ import {
   providerChoices,
   providerLabel,
   sameSettings,
+  secretSources,
   settingFieldsOf,
   settingProblem,
   settingValues,
@@ -178,6 +181,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
           taken={all.map((i) => i.name)}
           choices={providerChoices(tab.kind, providers.data)}
           projects={projects}
+          sources={secretSources(all, editing.entry?.id)}
           onClose={() => setEditing(null)}
         />
       ) : null}
@@ -266,6 +270,7 @@ function IntegrationCard({
   const fixed = managedElsewhere(i);
   const caps = i.capabilities.items;
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
+  const cred = i.auth.secret ? credentialText(i.auth.secret) : null;
   return (
     <Card className="flex h-full min-w-0 flex-col">
       <div className="flex min-w-0 flex-col gap-2 px-4 py-3">
@@ -317,6 +322,14 @@ function IntegrationCard({
         <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
           <dt className="text-tx3">Projects</dt>
           <dd className="min-w-0 truncate text-tx2">{allowedText(i.allowed_projects, projects)}</dd>
+          {cred?.external ? (
+            <>
+              <dt className="text-tx3">Credential</dt>
+              <dd className="min-w-0 font-mono text-tx2 [overflow-wrap:anywhere]" title={i.auth.secret ?? undefined}>
+                {cred.text}
+              </dd>
+            </>
+          ) : null}
           <dt className="text-tx3">Used by</dt>
           <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
             {global.length === 0 && users.length === 0
@@ -427,7 +440,7 @@ function RemoveDialog({
           : 'No project uses it.'}{' '}
         {`Nothing on the ${providerLabel(i.provider)} side is touched.`}
       </p>
-      {i.auth.secret ? (
+      {i.auth.secret && !credentialText(i.auth.secret).external ? (
         <label className="mt-3 flex items-start gap-2 text-[13px]">
           <input
             type="checkbox"
@@ -462,6 +475,7 @@ function IntegrationDialog({
   taken,
   choices,
   projects,
+  sources,
   onClose,
 }: {
   tab: IntegrationTab;
@@ -469,6 +483,8 @@ function IntegrationDialog({
   taken: readonly string[];
   choices: readonly ProviderChoice[];
   projects: readonly Project[];
+  /** `secrets` integrations a credential may be read from (external refs, VM-1194). */
+  sources: readonly string[];
   onClose: () => void;
 }) {
   const qc = useQueryClient();
@@ -492,6 +508,7 @@ function IntegrationDialog({
   );
   const [username, setUsername] = useState(entry?.auth.username ?? '');
   const [secret, setSecret] = useState<SecretInput | null>(null);
+  const [secretProblem, setSecretProblem] = useState(false);
   const [allowed, setAllowed] = useState<string[]>(entry?.allowed_projects ?? []);
   // Provider settings (VM-1176): Harbor project, OCI namespace, the git host's owner, … as text fields.
   const [values, setValues] = useState<Record<string, string>>(() =>
@@ -510,9 +527,16 @@ function IntegrationDialog({
   const fields = choice?.settings ?? [];
   const pollable = (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
   const pollErr = pollSecondsProblem(pollSeconds.trim());
+  // External secret refs (VM-1194): not for a secrets integration's own credential or a legacy-backed provider.
+  const extAllowed = externalRefAllowed(choice?.provider ?? entry?.provider ?? '', entry);
   const pick = (id: string) => {
     const next = choices.find((c) => c.id === id);
     if (!next) return;
+    if (externalRefAllowed(next.provider, entry) !== extAllowed) {
+      // The credential field is remounted in paste mode: drop what its old modes held.
+      setSecret(null);
+      setSecretProblem(false);
+    }
     if (!url.trim() || url.trim() === choice?.url) setUrl(next.url);
     if (!nameTouched) setName(suggestName(next, taken));
     if (!next.auth.includes(method)) setMethod(next.auth[0] ?? 'token');
@@ -580,6 +604,7 @@ function IntegrationDialog({
     nameErr === null &&
     urlErr === null &&
     !needsSecret &&
+    !secretProblem &&
     !(pollable && pollErr) &&
     Object.values(fieldErrs).every((e) => e === null);
   const submit = (e?: FormEvent) => {
@@ -678,9 +703,12 @@ function IntegrationDialog({
           {method !== 'none' ? (
             <SecretField
               label={method === 'basic' ? 'Password' : method === 'approle' ? 'Secret ID' : 'Token'}
+              // Remounted when the provider changes whether external refs are offered (its modes change).
+              key={extAllowed ? 'ext' : 'local'}
               current={entry?.auth.secret}
               value={secret}
               onChange={setSecret}
+              {...(extAllowed ? { external: sources, onProblem: setSecretProblem } : {})}
             />
           ) : null}
           {fields.map((f) => {

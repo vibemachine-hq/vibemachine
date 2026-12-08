@@ -12,6 +12,8 @@ import {
   budgetText,
   budgetTone,
   cardsFor,
+  credentialText,
+  externalRefAllowed,
   generatedFrom,
   eventsText,
   intervalText,
@@ -34,6 +36,7 @@ import {
   nameProblem,
   providerChoices,
   sameSettings,
+  secretSources,
   settingFieldsOf,
   settingProblem,
   settingValues,
@@ -594,5 +597,46 @@ describe('provider settings fields in the add/edit dialog (VM-1176)', () => {
     ).toEqual({ project: 'apps', events: 'poll', poll_seconds: 60 });
     expect(sameSettings({ a: 1, b: 'x' }, { b: 'x', a: 1 })).toBe(true);
     expect(sameSettings({ a: 1 }, { a: 2 })).toBe(false);
+  });
+});
+
+describe('external secret refs in the dialog and on cards (VM-1194)', () => {
+  it('offered for a credential that is neither a secrets backend nor legacy-backed', () => {
+    expect(externalRefAllowed('harbor', null)).toBe(true);
+    expect(externalRefAllowed('discord', list[4]!)).toBe(true);
+    // A secrets integration's own credential stays a local vault secret (no chains).
+    expect(externalRefAllowed('vault', null)).toBe(false);
+    // Accounts and git providers keep their credential in a legacy record.
+    for (const p of ['gitea', 'github', 'gitlab', 'claude', 'codex', 'gemini'])
+      expect(externalRefAllowed(p, null)).toBe(false);
+    expect(externalRefAllowed('gitea', base)).toBe(false);
+    expect(externalRefAllowed('ntfy', list[2]!)).toBe(false);
+    // A plugin provider the page does not know: the master decides.
+    expect(externalRefAllowed('custom', null)).toBe(true);
+  });
+
+  it('the sources are the enabled secrets integrations except the edited one', () => {
+    const vault = (id: string, name: string, enabled = true) =>
+      ({ id, name, kinds: ['secrets'], enabled }) as Pick<Integration, 'id' | 'name' | 'kinds' | 'enabled'>;
+    const rows = [vault('a', 'vault-prod'), vault('b', 'vault-dev'), vault('c', 'vault-old', false), ...list];
+    expect(secretSources(rows)).toEqual(['vault-dev', 'vault-prod']);
+    expect(secretSources(rows, 'b')).toEqual(['vault-prod']);
+  });
+
+  it('cards show an external ref readably and keep vault names as they are', () => {
+    expect(credentialText('vault-main:kv/vibem/github#token')).toEqual({
+      text: 'kv/vibem/github#token from vault-main',
+      external: true,
+    });
+    expect(credentialText('INTEGRATION_HARBOR_TOKEN')).toEqual({ text: 'INTEGRATION_HARBOR_TOKEN', external: false });
+    const withRef: Integration = {
+      ...list[4]!,
+      auth: { method: 'token', secret: 'vault-main:kv/vibem/discord#webhook', username: null, extra: {} },
+    };
+    const html = render('/integrations/notifications', [withRef]);
+    expect(html).toContain('>Credential<');
+    expect(html).toContain('kv/vibem/discord#webhook from vault-main');
+    // A vault name is not repeated on the card.
+    expect(render('/integrations/notifications', [list[4]!])).not.toContain('>Credential<');
   });
 });

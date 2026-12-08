@@ -6,7 +6,7 @@ import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ownedSecret } from '../pages/settings/GitSettings.js';
 import { SECRETS_KEY, usedBy } from '../pages/settings/VaultSettings.js';
-import { SecretField, usedByText } from './SecretField.js';
+import { externalRefOf, SecretField, usedByText } from './SecretField.js';
 
 const now = new Date().toISOString();
 const secrets = [
@@ -82,5 +82,63 @@ describe('SecretField (task VM-66)', () => {
         : s,
     );
     expect(ownedSecret(entry, shared)).toBeNull();
+  });
+});
+
+describe('SecretField: a ref into a secrets integration (VM-1194)', () => {
+  it('offers "Secrets integration" only with sources', () => {
+    const plain = render(<SecretField label="Token" value={null} onChange={() => {}} />);
+    expect(plain).not.toContain('Secrets integration');
+    const none = render(<SecretField label="Token" value={null} onChange={() => {}} external={[]} />);
+    expect(none).not.toContain('Secrets integration');
+    const offered = render(<SecretField label="Token" value={null} onChange={() => {}} external={['vault-main']} />);
+    expect(offered).toContain('Secrets integration');
+    // A new field still starts with "Paste value".
+    expect(offered).toContain('type="password"');
+    expect(offered).not.toContain('data-testid="secret-external"');
+  });
+
+  it('an edit of a stored ref opens on it: where it is read, the integration and mount/path#key prefilled', () => {
+    const html = render(
+      <SecretField
+        label="Token"
+        current="vault-main:kv/vibem/github#token"
+        value={null}
+        onChange={() => {}}
+        external={['vault-dev']}
+      />,
+    );
+    expect(html).toContain('Read from <span class="font-mono text-tx">vault-main</span>');
+    expect(html).not.toContain('Stored in vault as');
+    expect(html).not.toContain('missing from the vault');
+    expect(html).toContain('data-testid="secret-external"');
+    // The stored ref's integration is listed even when it is no longer a source (disabled since).
+    expect(html).toMatch(/<option value="vault-main" selected="">vault-main<\/option>/);
+    expect(html).toContain('<option value="vault-dev">vault-dev</option>');
+    expect(html).toContain('value="kv/vibem/github#token"');
+    expect(html).toContain('only the reference is kept here');
+  });
+
+  it('a stored ref without the option (a field that does not take refs) shows where it is read, in paste mode', () => {
+    const html = render(
+      <SecretField label="Token" current="vault-main:kv/a#b" value={{ value: 'x' }} onChange={() => {}} />,
+    );
+    expect(html).toContain('Read from');
+    expect(html).toContain('The new value is stored in the vault instead of reading it from vault-main.');
+  });
+
+  it('externalRefOf builds the ref and says what is wrong', () => {
+    expect(externalRefOf('vault-main', ' kv/vibem/github#token ')).toEqual({
+      ref: 'vault-main:kv/vibem/github#token',
+      problem: null,
+    });
+    expect(externalRefOf('vault-main', '')).toEqual({ ref: null, problem: null });
+    expect(externalRefOf('', 'kv/a#b').problem).toBe('Pick a secrets integration.');
+    for (const bad of ['kv/a', 'kv#key', 'kv/../x#k', 'kv/a b#k']) {
+      expect(externalRefOf('vault-main', bad)).toEqual({
+        ref: null,
+        problem: 'Expected mount/path#key, e.g. kv/vibem/github#token.',
+      });
+    }
   });
 });
