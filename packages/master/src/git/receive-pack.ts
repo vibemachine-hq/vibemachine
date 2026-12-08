@@ -258,35 +258,6 @@ function blobPaths(objects: ReadonlyMap<string, PackObject>): Map<string, string
   return out;
 }
 
-/** Tree entry modes of files (a tree entry is `<mode> <name>\0<20-byte sha>`). */
-const FILE_MODES = ['100644', '100755', '120000'];
-
-/**
- * A blob's file name from the thin deltas' inserts (VM-1029): when the pushed tree is a delta on a tree the receiver
- * has (a thin pack), the tree is not in the pack, but a new or renamed entry travels as a literal insert. Only the
- * name is known there (the directory's tree may be a delta too).
- */
-function nameInThinTrees(sha: string, thin: readonly ThinDelta[]): string | undefined {
-  const raw = Buffer.from(sha, 'hex');
-  for (const t of thin) {
-    for (const chunk of t.chunks) {
-      for (let at = chunk.indexOf(raw); at > 0; at = chunk.indexOf(raw, at + 1)) {
-        if (chunk[at - 1] !== 0) continue;
-        const head = chunk.subarray(0, at - 1).toString('latin1');
-        let best: string | undefined;
-        let bestAt = -1;
-        for (const mode of FILE_MODES) {
-          const i = head.lastIndexOf(`${mode} `);
-          const name = i >= 0 ? head.slice(i + mode.length + 1) : '';
-          if (i > bestAt && name && !name.includes('\0') && !name.includes('/')) [best, bestAt] = [name, i];
-        }
-        if (best) return Buffer.from(best, 'latin1').toString('utf8');
-      }
-    }
-  }
-  return undefined;
-}
-
 /** A size as people read it: bytes, KiB below 1 MiB, else MiB (a 4096-byte limit is not "0.0 MiB"). */
 export function sizeText(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -360,13 +331,19 @@ export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string
   const paths = blobPaths(objects);
   const mb = sizeText;
   const problems: string[] = [];
+  // A thin delta (its base is an object the upstream has) cannot be judged: its result is only known from the base,
+  // so a secret whose distinctive part is copied from the base would pass (VM-1271). The proxy advertises `no-thin`
+  // ({@link withNoThin}), so git sends full objects; a pack that still holds thin deltas is refused before any scan.
+  if (thin.length) {
+    const reason = `refused by the push checks: the pack has ${thin.length} thin ${thin.length === 1 ? 'delta' : 'deltas'} (objects sent as changes to objects of the remote), which cannot be checked for secrets; push without thin packs (git push --no-thin)`;
+    for (const c of req.commands) refused.set(c.ref, reason);
+    return refused;
+  }
   for (const [sha, obj] of objects) {
     if (obj.type !== 'blob') continue;
-    // The path from the pushed trees, else the name from a thin tree delta, else how to find it (VM-1029).
+    // The path from the pushed trees (a full pack has every new tree), else how to find it.
     const name =
-      paths.get(sha) ??
-      nameInThinTrees(sha, thin) ??
-      `blob ${sha.slice(0, 12)} (git log --all --find-object=${sha.slice(0, 12)} names its file)`;
+      paths.get(sha) ?? `blob ${sha.slice(0, 12)} (git log --all --find-object=${sha.slice(0, 12)} names its file)`;
     if (obj.data.length > rules.maxBlobBytes) {
       problems.push(
         `${name}: ${mb(obj.data.length)} is over the blob limit of ${mb(rules.maxBlobBytes)} (git.push_max_blob_mb)`,
@@ -376,21 +353,46 @@ export function checkPush(req: ReceivePackRequest, rules: PushRules): Map<string
     const secret = findSecret(obj.data);
     if (secret) problems.push(`${name}: looks like a secret (rule ${secret})`);
   }
-  for (const t of thin) {
-    if (t.size > rules.maxBlobBytes) {
-      problems.push(
-        `a changed file (delta on ${t.base.slice(0, 12)}): ${mb(t.size)} is over the blob limit of ${mb(rules.maxBlobBytes)} (git.push_max_blob_mb)`,
-      );
-      continue;
-    }
-    const secret = findSecret(t.inserts);
-    if (secret) problems.push(`a changed file (delta on ${t.base.slice(0, 12)}): looks like a secret (rule ${secret})`);
-  }
   if (problems.length) {
     const reason = `refused by the push checks: ${problems.slice(0, 5).join('; ')}${problems.length > 5 ? `; … ${problems.length - 5} more` : ''}`;
     for (const c of req.commands) refused.set(c.ref, reason);
   }
   return refused;
+}
+
+/**
+ * A `git-receive-pack` ref advertisement with `no-thin` among its capabilities (VM-1271): git then pushes full objects
+ * instead of deltas on objects the remote has, so {@link checkPush} sees every pushed file whole. The capabilities
+ * follow a NUL in the first ref line (after the `# service=` line and its flush in smart HTTP); an advertisement without
+ * one (malformed, or nothing to rewrite) comes back as it is.
+ */
+export function withNoThin(advertisement: Buffer): Buffer {
+  let pos = 0;
+  while (pos + 4 <= advertisement.length) {
+    const len = parseInt(advertisement.subarray(pos, pos + 4).toString('latin1'), 16);
+    if (Number.isNaN(len) || (len > 0 && len < 4) || pos + len > advertisement.length) return advertisement;
+    if (len === 0) {
+      pos += 4;
+      continue;
+    }
+    const line = advertisement.subarray(pos + 4, pos + len);
+    if (/^(?:# service=|version \d)/.test(line.toString('latin1'))) {
+      pos += len;
+      continue;
+    }
+    const nul = line.indexOf(0);
+    if (nul < 0) return advertisement;
+    const text = line.subarray(nul + 1).toString('latin1');
+    const nl = text.endsWith('\n') ? '\n' : '';
+    const caps = text.slice(0, text.length - nl.length).trim();
+    if (caps.split(/\s+/).includes('no-thin')) return advertisement;
+    const rewritten = Buffer.concat([
+      line.subarray(0, nul + 1),
+      Buffer.from(`${caps ? `${caps} ` : ''}no-thin${nl}`, 'latin1'),
+    ]);
+    return Buffer.concat([advertisement.subarray(0, pos), pkt(rewritten), advertisement.subarray(pos + len)]);
+  }
+  return advertisement;
 }
 
 const pkt = (s: string | Buffer) => {

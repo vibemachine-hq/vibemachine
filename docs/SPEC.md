@@ -595,8 +595,9 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   the master's credential: only the own branch (other branches, `main` included, and tags are refused: "main changes
   only through the platform merge"), no deletion, no force (the new commit must reach the old one through the pushed
   commits), no blob over `git.push_max_blob_mb` (default 50 MiB) and none matching a distinctive secret shape
-  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys); a refusal names the file and the
-  rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
+  (Anthropic/OpenAI/GitHub/VibeMachine tokens, private keys, JWTs, AWS access keys), each blob scanned whole: the
+  proxy adds `no-thin` to the receive-pack advertisement so git sends full objects, and refuses a pack that still holds
+  thin deltas (VM-1271); a refusal names the file and the rule in git's own report (`remote: vibem: …`, `! [remote rejected]`). Both limits are owner-only config keys. Every
   push is audited (`run.agent_push` event and a master log line: run, repo, ref, old→new, bytes, result). Post-run git
   is unchanged: the node still pushes the branch (a no-op when the agent pushed it) and the commits counted from the
   session base are merged as before. Mirrors and the `push_public` gate are untouched: agents never reach a mirror.

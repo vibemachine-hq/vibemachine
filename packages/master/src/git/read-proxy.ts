@@ -19,7 +19,7 @@ import { request as httpRequest, type IncomingMessage } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { gunzipSync } from 'node:zlib';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import { checkPush, parseReceivePack, refusalResponse, type ReceivePackRequest } from './receive-pack.js';
+import { checkPush, parseReceivePack, refusalResponse, withNoThin, type ReceivePackRequest } from './receive-pack.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
@@ -330,7 +330,8 @@ async function serve(
     if (busy) return busyReply(reply, busy.message);
     if (!isPush) onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
     if (found.ssh) return bridge!.serve(request, reply, found.ssh, true, undefined, { service });
-    return forward(request, reply, target!, found.authorization);
+    // A push's advertisement says `no-thin`: git then sends full objects the push checks can scan whole (VM-1271).
+    return forward(request, reply, target!, found.authorization, undefined, undefined, undefined, isPush);
   }
   let slot: GitProxySlot | undefined;
   if (limiter) {
@@ -448,7 +449,10 @@ function holdSlot(request: FastifyRequest, reply: FastifyReply, slot: GitProxySl
   });
 }
 
-/** Streams a request to the upstream and its answer back (`body`: a buffered body instead of the request's). */
+/**
+ * Streams a request to the upstream and its answer back (`body`: a buffered body instead of the request's;
+ * `noThin`: a successful receive-pack ref advertisement is buffered and gets the `no-thin` capability, VM-1271).
+ */
 function forward(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -457,6 +461,7 @@ function forward(
   body?: Buffer,
   done?: (status: number | undefined, error?: string) => void,
   slot?: GitProxySlot,
+  noThin = false,
 ): void {
   const headers: Record<string, string> = {
     'user-agent': String(request.headers['user-agent'] ?? 'git/vibem-proxy'),
@@ -475,6 +480,34 @@ function forward(
     for (const h of ['content-type', 'cache-control', 'expires', 'pragma', 'content-encoding']) {
       const v = ures.headers[h];
       if (typeof v === 'string') out[h] = v;
+    }
+    if (noThin && ures.statusCode === 200) {
+      const parts: Buffer[] = [];
+      let size = 0;
+      ures.on('data', (chunk: Buffer) => {
+        size += chunk.length;
+        if (size > 64 << 20) return void ures.destroy(new Error('the ref advertisement is over 64 MiB'));
+        parts.push(chunk);
+      });
+      ures.on('error', () => {
+        if (!res.headersSent) res.writeHead(502);
+        res.end();
+      });
+      ures.on('end', () => {
+        let adv = Buffer.concat(parts);
+        try {
+          if (out['content-encoding'] === 'gzip') adv = gunzipSync(adv);
+        } catch {
+          res.writeHead(502);
+          return void res.end();
+        }
+        delete out['content-encoding'];
+        const answer = withNoThin(adv);
+        res.writeHead(200, { ...out, 'content-length': String(answer.length) });
+        res.end(answer);
+        done?.(200);
+      });
+      return;
     }
     // The provider's challenge would make git ask for (and log) other credentials: a failure stays a plain status.
     res.writeHead(ures.statusCode === 401 ? 502 : (ures.statusCode ?? 502), out);

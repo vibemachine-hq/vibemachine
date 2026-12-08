@@ -4130,3 +4130,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   refines the VM-844 entry (review comments unquoted). On a public repo anyone can review VibeMachine's pull requests,
   so comments by authors below collaborator are quoted as untrusted data in the handoff and their "request changes"
   reopens nothing. A provider without an author lookup (Bitbucket) therefore quotes every review comment.
+- **Pushes through the git proxy are never thin** (agent, VM-1271, 2026-12-08): this replaces the VM-806 rule that a
+  thin delta is judged by its result size and literal inserts. A secret whose distinctive part is copied from the base
+  (a private key filled into a template with the BEGIN/END lines) passed that way. The master has no git binary and no
+  copy of the upstream's objects to rebuild a delta, so the proxy adds `no-thin` to the receive-pack ref advertisement
+  (HTTPS and SSH remotes): git then sends every changed object whole and the scan sees whole files; a pack that still
+  holds thin deltas (a client that ignores the capability) is refused with "git push --no-thin". Pushes grow by the
+  size of the changed files (compressed), which the push size limit already bounds.

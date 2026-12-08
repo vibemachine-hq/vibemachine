@@ -26,6 +26,7 @@ import { createGunzip } from 'node:zlib';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { openSshPrivateKey } from '@vibem/node';
 import type { GitProxySlot } from './proxy-limiter.js';
+import { withNoThin } from './receive-pack.js';
 import { HOST_KEY_FAILURE, sshRemote } from './ssh.js';
 
 /** An SSH repo as the proxy's upstream resolves it. */
@@ -261,7 +262,8 @@ export class SshBridge {
           'cache-control': 'no-cache',
         });
         if (!v2) res.write(`${pkt(`# service=${service}\n`)}0000`);
-        res.end(first.head);
+        // Pushes get full objects, never thin deltas the push checks could not judge (VM-1271).
+        res.end(service === 'git-receive-pack' ? withNoThin(first.head) : first.head);
         child.stdout?.resume();
         return;
       }

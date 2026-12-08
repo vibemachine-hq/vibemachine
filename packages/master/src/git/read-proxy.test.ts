@@ -374,6 +374,39 @@ describe('git read proxy (task VM-236)', () => {
       expect((await upstreamLog(BRANCH)).code).not.toBe(0); // nothing reached the upstream
     });
 
+    it('a key filled into a template the upstream has is refused: git sends full objects, no thin deltas (VM-1271)', async () => {
+      const { dir, commit } = await session();
+      await mkdir(join(dir, 'deploy'), { recursive: true });
+      const settings = Array.from(
+        { length: 60 },
+        (_, i) => `SETTING_${i}=value number ${i} of the deploy configuration`,
+      );
+      const file = (key: string) =>
+        [
+          ...settings.slice(0, 30),
+          'DEPLOY_KEY="-----BEGIN OPENSSH PRIVATE KEY-----',
+          key,
+          '-----END OPENSSH PRIVATE KEY-----"',
+          ...settings.slice(30),
+        ].join('\n') + '\n';
+      await commit('deploy/.env.deploy', file('PASTE THE DEPLOY KEY HERE'), 'template');
+      expect((await git(dir, 'push', '-q', 'origin', 'HEAD')).code).toBe(0);
+      // An ordinary change of a file the upstream has (git would send it as a thin delta) still goes through.
+      await commit('deploy/.env.deploy', file('PASTE THE DEPLOY KEY HERE (ed25519)'), 'hint');
+      const ordinary = await git(dir, 'push', '-q', 'origin', 'HEAD');
+      expect(ordinary, ordinary.out).toMatchObject({ code: 0 });
+      expect((await upstreamLog(BRANCH)).out).toBe('hint');
+      const body = Array.from(
+        { length: 6 },
+        (_, i) => `b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW${i}`,
+      ).join('\n');
+      await commit('deploy/.env.deploy', file(body), 'fill in the key');
+      const secret = await git(dir, 'push', 'origin', 'HEAD');
+      expect(secret.code).not.toBe(0);
+      expect(secret.out).toMatch(/deploy\/\.env\.deploy: looks like a secret \(rule private-key\)/);
+      expect((await upstreamLog(BRANCH)).out).toBe('hint'); // nothing reached the upstream
+    });
+
     it('a read-only token, a run denied git.push_own, a read-only repo and another project get no push', async () => {
       const ro = proxy.issue('01RUN0000000000000000000002');
       const { dir, commit } = await session();

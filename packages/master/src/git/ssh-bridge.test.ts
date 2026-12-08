@@ -348,6 +348,29 @@ describe('SSH remotes through the git proxy (VM-960)', () => {
       expect(pushes[1]!.reason).toMatch(/github-token/);
     });
 
+    it('a key filled into a template the remote has is refused: the advertisement says no-thin (VM-1271)', async () => {
+      const dir = await session();
+      const lines = Array.from({ length: 60 }, (_, i) => `SETTING_${i}=value number ${i} of the deploy configuration`);
+      const file = (key: string) =>
+        [...lines.slice(0, 30), 'K="-----BEGIN OPENSSH PRIVATE KEY-----', key, '-----END OPENSSH PRIVATE KEY-----"']
+          .concat(lines.slice(30))
+          .join('\n') + '\n';
+      change(dir, 'deploy.env', file('PASTE THE KEY HERE'), 'template');
+      expect((await push(dir, 'origin', 'HEAD')).code).toBe(0);
+      change(dir, 'deploy.env', file('PASTE THE ED25519 KEY HERE'), 'hint'); // an ordinary change still goes through
+      const ordinary = await push(dir, 'origin', 'HEAD');
+      expect(ordinary.code, ordinary.out).toBe(0);
+      const body = Array.from(
+        { length: 6 },
+        (_, i) => `b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW${i}`,
+      );
+      change(dir, 'deploy.env', file(body.join('\n')), 'key');
+      const secret = await push(dir, 'origin', 'HEAD');
+      expect(secret.code).not.toBe(0);
+      expect(secret.out).toMatch(/deploy\.env: looks like a secret \(rule private-key\)/);
+      expect(git(bare, 'log', '-1', '--format=%s', BRANCH)).toBe('hint');
+    });
+
     it('a remote that fails after the advertisement is audited as upstream_error; the client sees the failure', async () => {
       const dir = await session();
       change(dir, 'a.txt', 'a\n');
