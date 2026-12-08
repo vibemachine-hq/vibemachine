@@ -19325,13 +19325,15 @@ test('wide screens: prose keeps its 72ch measure — workshop summary, controlle
   // Each page with the paragraph the bug hunt measured at 1000–1200 px; every other prose block of the page counts too.
   const pages: [string, string, RegExp][] = [
     ['workshop', '/projects/tcl-tv-cleanup', /./],
-    ['controller', '/controller', /It sees every project, node and account/],
+    // The e2e seed's global controller already has a session, so its intro (shown before a first session) is not
+    // there; the transcript's prose is measured instead. The project controller below still shows its intro.
+    ['controller', '/controller', /./],
     ['project-controller', '/projects/sync-music/controller', /It plans milestones and tasks/],
     ['notifications', '/integrations/notifications', /Create a bot with @BotFather/],
     ['git', '/integrations/git', /Any other git remote works too/],
     ['permissions', '/settings/permissions', /Dangerous capabilities/],
     ['security', '/settings/security', /Turning a switch on asks for your password/],
-    ['general', '/settings/general', /./],
+    ['general', '/settings/general', /Requests from trusted networks sign in automatically/],
     ['templates', '/settings/templates', /A new project starts from a template/],
     ['updates', '/settings/updates', /A restore replaces the master/],
   ];
@@ -19391,6 +19393,7 @@ test('wide screens: prose keeps its 72ch measure — workshop summary, controlle
         await page.goto(`${base()}${path}`);
         await settle(page);
         if (name === 'workshop') await expect(page.getByRole('region', { name: 'Where we left off' })).toBeVisible();
+        else if (name === 'controller') await expect(page.getByRole('radiogroup', { name: 'Show' })).toBeVisible();
         else await expect(page.locator('main').getByText(text).first()).toBeVisible();
         expect(await overlong(), `${name} at ${width} (${theme}): prose wider than 72ch`).toEqual([]);
         if (width === 1920) await check(page, w, info, `vm1263-${name}-${theme}`);
