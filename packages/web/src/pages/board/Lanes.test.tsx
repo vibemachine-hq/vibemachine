@@ -127,6 +127,14 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('href="/projects/shop/settings?section=models"');
   });
 
+  it('lanes off with a lane still open (max_lanes lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
+    const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1 });
+    expect(html).toContain('1 open · lanes off');
+    expect(html).not.toContain('1 of 1');
+    expect(html).not.toContain('+ Lane');
+    expect(html).toContain('Change max lanes…');
+  });
+
   it('open lanes: one compact item each (badge, name, state, progress), no details until one is clicked (VM-481)', () => {
     const html = render('/projects/shop/board', {
       lanes,

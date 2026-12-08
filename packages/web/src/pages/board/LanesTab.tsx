@@ -17,8 +17,11 @@ import {
   CloseLaneDialog,
   freeTasks,
   LaneBadge,
+  LanesChip,
+  lanesChipStyle,
   laneColor,
   lanesKey,
+  maxLanesHref,
   OpenLaneDialog,
   pausedText,
   useLanes,
@@ -83,21 +86,21 @@ export function LanesTab({ project }: { project: Project }) {
   const allTasks = (tasks.data ?? []) as Task[];
   const ms = [...((milestones.data ?? []) as MilestoneView[])].sort((a, b) => a.order - b.order);
   const full = open.length >= maxLanes;
+  const chip = lanesChipStyle(maxLanes);
   const live = (lane: LaneView) => (runs.data ?? []).find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
   return (
     <div className="flex min-w-0 flex-col gap-3" aria-label="Lanes tab" role="region">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span
-          className="inline-flex items-center gap-1.5 rounded-full border border-ac px-2.5 py-0.5 font-mono text-[12px]"
-          style={{ background: 'color-mix(in srgb, var(--ac) 10%, transparent)' }}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] ${chip.className}`}
+          style={chip.style}
           data-testid="lanes-limit"
         >
-          <b className="text-ac">{`${open.length} of ${maxLanes}`}</b> parallel lanes{' '}
-          <span className="text-tx3">(owner-set)</span>
+          <LanesChip open={open.length} maxLanes={maxLanes} />
         </span>
         <span className="text-[12px] text-tx3">
           <code className="font-mono">parallel.max_lanes</code> is set by you in{' '}
-          <Link to={`/projects/${project.slug}/settings?section=models`} className="text-blue hover:underline">
+          <Link to={maxLanesHref(project)} className="text-blue hover:underline">
             Settings → Models
           </Link>
           ; merges are serialized and test sessions run exclusively.
@@ -107,13 +110,19 @@ export function LanesTab({ project }: { project: Project }) {
           <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />
           Show closed lanes
         </label>
-        <Button
-          onClick={() => setOpening(true)}
-          disabled={full}
-          title={maxLanes <= 1 ? 'Raise parallel.max_lanes in Settings first' : undefined}
-        >
-          {full ? '+ Lane (limit reached)' : '+ Lane'}
-        </Button>
+        {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
+        {maxLanes > 1 ? (
+          <Button onClick={() => setOpening(true)} disabled={full}>
+            {full ? '+ Lane (limit reached)' : '+ Lane'}
+          </Button>
+        ) : (
+          <Link
+            to={maxLanesHref(project)}
+            className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+          >
+            Allow lanes…
+          </Link>
+        )}
       </div>
       {lanes.isPending ? (
         <Note>Loading lanes…</Note>

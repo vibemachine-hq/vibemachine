@@ -105,6 +105,18 @@ describe('Lanes tab (VM-1014)', () => {
     expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
   });
 
+  it('lanes off (max_lanes 1, VM-1259): no + Lane the master would refuse, a link to the setting, no "0 of 1"', () => {
+    const off = render(<LanesTab project={project} />, [], 1);
+    expect(off).not.toContain('+ Lane');
+    expect(off).not.toContain('0 of 1');
+    expect(off).toContain('Lanes off');
+    expect(off).toMatch(/<a[^>]*href="\/projects\/shop\/settings\?section=models"[^>]*>Allow lanes…<\/a>/);
+    const on = render(<LanesTab project={project} />, [], 2);
+    expect(on).toContain('0 of 2');
+    expect(on).toMatch(/<button[^>]*>\+ Lane<\/button>/);
+    expect(on).not.toContain('Allow lanes…');
+  });
+
   it('the Board lane counter opens the Lanes tab', () => {
     const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
     expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/lanes"[^>]*>.*1 of 2/);

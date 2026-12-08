@@ -223,6 +223,37 @@ export function pausedTaskKey(lane: Pick<LaneView, 'paused'>, tasks: readonly Pi
 }
 
 /**
+ * The lane counter chip (VM-1259): `N of M parallel lanes` in the accent while lanes are allowed; with
+ * `parallel.max_lanes` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
+ * style instead of suggesting one lane is free.
+ */
+export function LanesChip({ open, maxLanes }: { open: number; maxLanes: number }) {
+  if (maxLanes <= 1) {
+    return (
+      <>
+        <b className="text-tx2">{open > 0 ? `${open} open · lanes off` : 'Lanes off'}</b>{' '}
+        <span className="text-tx3">(owner-set)</span>
+      </>
+    );
+  }
+  return (
+    <>
+      <b className="text-ac">{`${open} of ${maxLanes}`}</b> parallel lanes <span className="text-tx3">(owner-set)</span>
+    </>
+  );
+}
+
+/** The chip's frame: the accent only while lanes are allowed (VM-1259). */
+export function lanesChipStyle(maxLanes: number): { className: string; style?: { background: string } } {
+  return maxLanes <= 1
+    ? { className: 'border-bd bg-s2' }
+    : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
+}
+
+/** Where the owner raises `parallel.max_lanes`: the project's Models settings. */
+export const maxLanesHref = (project: Pick<Project, 'slug'>) => `/projects/${project.slug}/settings?section=models`;
+
+/**
  * Limit chip, one compact item per open lane (details of one lane on click), + Lane and the dialogs; nothing while
  * lanes are off and none is open. The panel collapses to its header line (VM-481).
  */
@@ -261,6 +292,7 @@ export function LanesPanel({
   }, [selectedKey]);
   if (maxLanes <= 1 && lanes.length === 0) return null;
   const full = lanes.length >= maxLanes;
+  const chip = lanesChipStyle(maxLanes);
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
   const selected = lanes.find((l) => l.key === selectedKey) ?? null;
   const pick = (key: string) => {
@@ -285,11 +317,10 @@ export function LanesPanel({
         <Link
           to={`/projects/${project.slug}/lanes`}
           title="Manage the lanes in the Lanes tab"
-          className="inline-flex items-center gap-1.5 rounded-full border border-ac px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-11"
-          style={{ background: 'color-mix(in srgb, var(--ac) 10%, transparent)' }}
+          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-11 ${chip.className}`}
+          style={chip.style}
         >
-          <b className="text-ac">{`${lanes.length} of ${maxLanes}`}</b> parallel lanes{' '}
-          <span className="text-tx3">(owner-set)</span>
+          <LanesChip open={lanes.length} maxLanes={maxLanes} />
         </Link>
         {/* Collapsed: the lanes as badges in the header line; a click opens the panel on that lane. */}
         {!open && lanes.length > 0 ? (
@@ -321,18 +352,17 @@ export function LanesPanel({
         )}
         <span className="grow" />
         <Link
-          to={`/projects/${project.slug}/settings?section=models`}
+          to={maxLanesHref(project)}
           className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
         >
           Change max lanes…
         </Link>
-        <Button
-          onClick={() => setOpening(true)}
-          disabled={full}
-          title={maxLanes <= 1 ? 'Raise parallel.max_lanes in Settings first' : undefined}
-        >
-          {full ? '+ Lane (limit reached)' : '+ Lane'}
-        </Button>
+        {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none, so no + Lane; Change max lanes… is the way. */}
+        {maxLanes > 1 ? (
+          <Button onClick={() => setOpening(true)} disabled={full}>
+            {full ? '+ Lane (limit reached)' : '+ Lane'}
+          </Button>
+        ) : null}
       </div>
       {open ? (
         <div id="lanes-panel-body" className="flex flex-col gap-2">

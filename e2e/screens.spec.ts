@@ -15890,6 +15890,31 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('Lanes tab with lanes off (parallel.max_lanes 1): no + Lane the master would refuse, a link to the setting, no "0 of 1" (VM-1259)', async ({
+  page,
+}, info) => {
+  test.setTimeout(loadMs(60_000));
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/lanes`);
+    await settle(page);
+    const tab = page.getByRole('region', { name: 'Lanes tab' });
+    await expect(tab.getByTestId('lanes-limit')).toContainText('Lanes off');
+    await expect(tab.getByTestId('lanes-limit')).not.toContainText('0 of 1');
+    await expect(tab.getByRole('button', { name: /\+ Lane/ })).toHaveCount(0);
+    await expect(tab.getByRole('link', { name: 'Allow lanes…' })).toHaveAttribute(
+      'href',
+      '/projects/kvartyrna-bukhhalteriia/settings?section=models',
+    );
+    await check(page, w, info, `vm1259-lanes-off-${theme}`);
+  }
+  await page.getByRole('region', { name: 'Lanes tab' }).getByRole('link', { name: 'Allow lanes…' }).click();
+  await expect(page).toHaveURL(/\/projects\/kvartyrna-bukhhalteriia\/settings\?section=models$/);
+  expect(w.problems).toEqual([]);
+});
+
 test('start confirm with no node to take the run: the refusal shows, the preview answers 200 and the console stays clean (VM-1256)', async ({
   page,
 }, info) => {
