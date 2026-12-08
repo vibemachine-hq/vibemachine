@@ -158,6 +158,9 @@ describe('integration and issue sync (VM-775)', () => {
     expect(syncReportText({ ...zero, pull_requests: 1, issues: 2, comments: 1, merged: 1, tasks_done: 2 })).toBe(
       'Synced: checked 1 pull request and 2 issues, 1 new comment, 1 merged, 2 tasks done.',
     );
+    expect(syncReportText({ ...zero, issues: 3, issues_pending: 1, issues_ignored: 2 })).toBe(
+      'Synced: checked 0 pull requests and 3 issues, 1 issue waiting for you in the Inbox, 2 issues ignored.',
+    );
   });
 });
 

@@ -74,6 +74,8 @@ function placementLane(text: string): string | null {
   return m ? m[1]!.toUpperCase() : null;
 }
 const TASK_KEY_RE = /\b[A-Z][A-Z0-9]{0,9}-\d+\b/g;
+/** A summary that is only a title for a placement in the details ("Lane placement", "VM-1: lane"), VM-1139. */
+const PLACEMENT_TITLE_RE = /^(?:(?:lane|placement|place|placing|in|into|the|a|for|of|tasks?|and)(?:\s+|$))+$/i;
 
 /**
  * A lane-placement request whose tasks all are in the named lane already (VM-1046): the refusal, else null. The tasks
@@ -85,9 +87,20 @@ export function alreadyPlaced(
   laneOf: NonNullable<ControllerRequestsOptions['laneOf']>,
 ): string | null {
   // The summary decides when it reads as a placement; the details only when the summary does not mention a lane.
-  const text = MENTIONS_LANE_RE.test(body.summary) ? body.summary : (body.details ?? '');
-  const wanted = placementLane(text);
+  const inSummary = MENTIONS_LANE_RE.test(body.summary);
+  const details = body.details?.trim() ?? '';
+  const wanted = placementLane(inSummary ? body.summary : details);
   if (!wanted) return null;
+  // Whatever else the request says makes it a real one (VM-1139): details beside a summary placement must repeat
+  // that placement, and a summary beside a placement in the details must be a bare title ("Lane placement").
+  if (inSummary && details && placementLane(details) !== wanted) return null;
+  if (!inSummary) {
+    const bare = body.summary
+      .replace(TASK_KEY_RE, ' ')
+      .replace(/[\s,.:;!&()/-]+/g, ' ')
+      .trim();
+    if (bare && !PLACEMENT_TITLE_RE.test(bare)) return null;
+  }
   const refs = new Set([...(body.task_ids ?? []), ...(body.summary.match(TASK_KEY_RE) ?? [])]);
   if (refs.size === 0) return null;
   const placed: string[] = [];

@@ -61,6 +61,7 @@ import {
   VARIANT_CHANGES,
   VARIANT_PICK,
 } from '../tasks/design-review.js';
+import { ISSUE_INTAKE_GATE } from '../integrations/issue-intake.js';
 import { durationText } from './health.js';
 import { NOTICE_LANE_PREFIX, NOTICE_OK } from './notice.js';
 import { staleReason, twinTitle } from './stale.js';
@@ -108,7 +109,14 @@ export const CONFIRM_GATE = 'confirm';
 export const PIPELINE_GATE = 'pipeline';
 
 /** Gates whose approvals only VibeMachine creates (task 53): approving them has side effects (package install). */
-const INTERNAL_GATES = new Set(['package_install', CONFIRM_GATE, MIRROR_SCAN_GATE, MERGE_SCAN_GATE, PIPELINE_GATE]);
+const INTERNAL_GATES = new Set([
+  'package_install',
+  CONFIRM_GATE,
+  MIRROR_SCAN_GATE,
+  MERGE_SCAN_GATE,
+  PIPELINE_GATE,
+  ISSUE_INTAKE_GATE,
+]);
 /**
  * Gates only the owner answers, whatever danger switch is on: confirmations, blocked mirror pushes (VM-869) and
  * pipeline runs (VM-989).

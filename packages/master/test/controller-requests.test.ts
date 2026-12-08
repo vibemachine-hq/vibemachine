@@ -375,5 +375,19 @@ describe('lane placement requests (VM-1046)', () => {
       alreadyPlaced(project, { summary: 'Lane placement', details, task_ids: ['VM-1'] }, laneOf);
     expect(viaDetails('Place VM-1 in lane A')).toMatch(/^already in lane A/);
     expect(viaDetails('Place VM-1 in lane A, then start it')).toBeNull();
+    // A placement in the summary with more in the details is a real request; the same placement again is not.
+    const both = (summary: string, details: string) =>
+      alreadyPlaced(project, { summary, details, task_ids: [] }, laneOf);
+    expect(both('Place VM-1 in lane A', 'and then raise its priority to 0')).toBeNull();
+    expect(both('Place VM-1 in lane A', 'It blocks the release; start it today.')).toBeNull();
+    expect(both('Place VM-1 in lane A', 'Place VM-1 in lane A.')).toMatch(/^already in lane A/);
+    expect(both('Place VM-1 in lane A', '   ')).toMatch(/^already in lane A/);
+    // A placement in the details beside a summary asking for more is a real request too.
+    const titled = (summary: string) =>
+      alreadyPlaced(project, { summary, details: 'Place VM-1 in lane A', task_ids: ['VM-1'] }, laneOf);
+    expect(titled('Start VM-1 now')).toBeNull();
+    expect(titled('Raise the priority of VM-1')).toBeNull();
+    expect(titled('VM-1: lane placement')).toMatch(/^already in lane A/);
+    expect(titled('Placement of tasks')).toMatch(/^already in lane A/);
   });
 });

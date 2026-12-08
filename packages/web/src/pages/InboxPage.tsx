@@ -307,6 +307,10 @@ export function answerDestination(
     if (item.gate === 'design') {
       return 'Approve marks the design done and lets its implementation start (its dev runs get this design to match). Request changes sends it back to a design run with your text, starting from this proposal.';
     }
+    if (item.gate === 'issue_intake') {
+      // A new issue the intake rules want the owner to look at first (VM-1227).
+      return `${who} Create makes the issue a task; Merge links it to an existing task (for "Merge into a task…" write its key in a note); Decline keeps it out (a note with it is posted on the issue).`;
+    }
     if (item.gate === 'mirror_scan') {
       // A public mirror push blocked by its pre-push scan (VM-869): owner only, whatever the danger switch.
       return 'Only you can answer this. Fix and retry files a task for a dev run; Allow this once pushes with exactly these findings accepted (recorded in Activity); Mark false positive adds them to the project setting mirrors.scan_allow and pushes again; Leave blocked does nothing.';

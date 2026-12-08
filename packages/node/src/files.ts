@@ -13,6 +13,7 @@ import { execFile } from 'node:child_process';
 import { lstat, open, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, join, sep } from 'node:path';
 import type { FilesDiff, FilesRead, FilesRequest, FilesSearch, FilesTree } from '@vibem/shared';
+import { gitEnv } from './git-env.js';
 import {
   FILES_DIFF_MAX_FILES,
   FILES_DOWNLOAD_MAX_BYTES,
@@ -38,7 +39,8 @@ export const hostGitBytes: GitBytes = (args, cwd, okCodes = [0]) =>
         encoding: 'buffer',
         maxBuffer: GIT_MAX_BUFFER,
         timeout: 60_000,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        // Never an inherited GIT_DIR/GIT_WORK_TREE: git reads the repo in `cwd` (VM-1103).
+        env: gitEnv({ GIT_TERMINAL_PROMPT: '0' }),
       },
       (err, stdout, stderr) => {
         const code = err && typeof (err as { code?: unknown }).code === 'number' ? (err as { code: number }).code : 0;

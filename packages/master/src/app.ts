@@ -369,7 +369,7 @@ import {
   registerNodeSourceRoute,
 } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
-import { UpdateDigest } from './updates/digest.js';
+import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
 import { runUpdateSmoke, smokeSummary } from './updates/smoke.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
@@ -1147,6 +1147,8 @@ export async function buildApp({
         repos: db.repos,
         gitFor: projectGit,
         tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
+        // Issue intake confirm cards (task VM-1227); the inbox service is created further down.
+        inbox: () => inboxService,
         ...(bus ? { events: bus } : {}),
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -1155,6 +1157,15 @@ export async function buildApp({
   if (providerSync) {
     app.addHook('onReady', async () => providerSync.start());
     app.addHook('onClose', async () => providerSync.stop());
+    if (bus) {
+      const offIntake = bus.subscribe((event) => {
+        if (event.type !== 'inbox.answered') return;
+        void providerSync
+          .intakeAnswered(event.data as Partial<InboxItem>)
+          .catch((err: unknown) => app.log.warn({ err }, 'issue intake answer failed'));
+      });
+      app.addHook('onClose', async () => void offIntake());
+    }
   }
   // Cloud git integrations without inbound webhooks (task VM-859): conditional polls within the API rate limit.
   const integrationPoller =
@@ -5060,6 +5071,9 @@ export async function buildApp({
           });
         }
         // "Update all" of the updates digest (task VM-486): install the offered tool versions on every node.
+        registerRoute(api, routes.getHeldToolUpdates, { repos: db.repos }, () => ({
+          items: updateDigest ? heldToolUpdates(updateDigest.offers()) : [],
+        }));
         registerRoute(api, routes.applyUpdates, { repos: db.repos }, ({ principal }) => {
           if (!jobs || !updateDigest) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
           const nodeIds = [...new Set(updateDigest.offers().map((o) => o.node_id))];

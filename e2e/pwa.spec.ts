@@ -5,7 +5,7 @@
  * service): the notification it shows carries the master's payload and deep-links to the inbox item. What stays for
  * the owner's devices: a real push service (FCM / Mozilla / Apple) delivering to a phone and the install itself.
  */
-import { expect, test, type Page } from './fixtures.js';
+import { expect, loadMs, test, type Page } from './fixtures.js';
 
 const base = () => process.env.VIBEM_E2E_BASE!;
 
@@ -13,7 +13,7 @@ async function controlled(page: Page): Promise<void> {
   await page.goto(`${base()}/`);
   await page.waitForLoadState('load');
   expect(await page.evaluate(() => window.isSecureContext && 'serviceWorker' in navigator)).toBe(true);
-  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: 15_000 });
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: loadMs(15_000) });
 }
 
 test('PWA: installable on a secure origin — manifest without errors, no installability errors (VM-32)', async ({
@@ -125,7 +125,7 @@ test('PWA: a push of an urgent inbox item shows a notification that deep-links t
     registrationId: live()!.registrationId,
     data: JSON.stringify(payload),
   });
-  await expect.poll(async () => (await messages()).length, { timeout: 10_000 }).toBe(1);
+  await expect.poll(async () => (await messages()).length, { timeout: loadMs(10_000) }).toBe(1);
   const n = (await messages())[0] as unknown as Shown;
   expect(n.title).toBe(payload.title);
   expect(n.options).toMatchObject({

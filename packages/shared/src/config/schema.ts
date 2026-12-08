@@ -579,6 +579,14 @@ function build() {
           licence: z.string().max(100).optional(),
         }),
       ),
+      /**
+       * Skipped tool versions (task VM-1266): `{codex: "0.142.1"}` hides held updates (policy `notify`) of that tool up
+       * to and including that version from the updates digest and the Tools tab; a newer version is offered again.
+       */
+      skip: z.record(
+        z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/, 'expected a tool name'),
+        z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,40})?$/, 'expected an exact version such as 0.142.1'),
+      ),
       /** Per-node exclusions from `preinstall`, by node name: `{pi: [playwright]}`. */
       exclude: z.record(
         z.string().min(1).max(64),
@@ -1572,6 +1580,7 @@ export const DEFAULT_CONFIG: Config = {
     agent_policy: null,
     conformance: 'on',
     custom: {},
+    skip: {},
     exclude: {},
   },
   packages: {

@@ -5,7 +5,7 @@
  * and nothing reaches the master. The recommended option (★) and the default badge, the auto-answer time, Approve /
  * Reject… and Done / Failed… sit on the card; "Add note" goes with the next click; keys 1–9 / a / u on desktop.
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -51,7 +51,7 @@ async function get(page: Page, id: string): Promise<Item> {
 }
 /** The answer reaches the master only after the undo window. */
 async function answeredWith(page: Page, id: string, option: string): Promise<Item> {
-  await expect.poll(async () => (await get(page, id)).answer?.option ?? null, { timeout: 20_000 }).toBe(option);
+  await expect.poll(async () => (await get(page, id)).answer?.option ?? null, { timeout: loadMs(20_000) }).toBe(option);
   return get(page, id);
 }
 
@@ -155,7 +155,7 @@ test('inbox: one-click answers with a note, keys and the Failed reason of an own
   await expect(card(secret.id).getByTestId('answered-row')).toContainText('Answered B · One shared secret');
   const answered = await answeredWith(page, secret.id, 'b');
   expect(answered.answer?.text).toBe('Rotate it every quarter');
-  await expect(card(secret.id)).toHaveCount(0, { timeout: 15_000 });
+  await expect(card(secret.id)).toHaveCount(0, { timeout: loadMs(15_000) });
 
   // Approve: one click from the list.
   await card(deploy.id).getByRole('button', { name: 'Approve' }).click();
@@ -198,7 +198,7 @@ test('inbox: one-click answers with a note, keys and the Failed reason of an own
         { key: 'failed', label: 'Failed' },
       ],
     });
-    await expect(card(second.id)).toBeVisible({ timeout: 15_000 });
+    await expect(card(second.id)).toBeVisible({ timeout: loadMs(15_000) });
     await card(second.id).locator('[data-row-link]').focus();
     await page.keyboard.press('a');
     await expect(card(second.id)).toContainText('Press a again to answer');

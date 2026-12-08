@@ -9,7 +9,7 @@
  * taps).
  */
 import type { Locator } from '@playwright/test';
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -146,7 +146,7 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
   await expect(answered).toContainText('Answered A · Vault secret per environment');
   await expect(page.getByTestId('undo-toast')).toBeVisible();
   await shot(page, info, 'vm935-phone-swiped-right');
-  await expect.poll(async () => (await get(page, question.id)).answer?.option, { timeout: 20_000 }).toBe('a');
+  await expect.poll(async () => (await get(page, question.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('a');
 
   // Swipe left = the negative option's reason sheet; nothing is sent without a reason.
   await touch(card('Cancel SH-180?'), -260);
@@ -158,7 +158,7 @@ test('inbox on the phone: swipe right answers, swipe left asks for a reason, lon
   await sheet.getByRole('button', { name: 'Send — Decline' }).click();
   await expect(sheet).toHaveCount(0);
   await expect
-    .poll(async () => (await get(page, request.id)).answer, { timeout: 20_000 })
+    .poll(async () => (await get(page, request.id)).answer, { timeout: loadMs(20_000) })
     .toMatchObject({ option: 'declined', text: 'It covers the refunds endpoint too, keep it' });
 
   // A gated approval is never approved by a swipe: a right swipe only opens it.

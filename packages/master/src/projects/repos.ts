@@ -225,6 +225,7 @@ export class RepoService {
       },
       this.git(project.id),
       values.integration !== undefined || values.issue_sync !== undefined,
+      values.issue_sync === true,
     );
     if (values.credential !== undefined || values.remote !== undefined) {
       checkRepoCredential(
@@ -408,7 +409,9 @@ function parseHttpUrl(remote: string): URL | null {
 
 /**
  * Integration `pull_request` and issue sync (SPEC §17.13, task VM-21) need a git provider that opens pull requests
- * and a repo on it (not a generic remote with its own credential). `changed`: only checked when the request sets them.
+ * and a repo on it (not a generic remote with its own credential); issue sync also one that lists issues (VM-1230:
+ * Bitbucket syncs pull requests only). `changed`: only checked when the request sets them; `issueSyncSet`: the request
+ * turns issue sync on (a repo that already has it keeps it when other fields change).
  */
 function checkIntegration(
   input: {
@@ -417,10 +420,19 @@ function checkIntegration(
     credential?: unknown;
     remote?: string | undefined;
   },
-  git: Pick<GitProvider, 'name' | 'capabilities'>,
+  git: Pick<GitProvider, 'name' | 'capabilities' | 'listIssues'>,
   changed = true,
+  issueSyncSet = input.issue_sync === true,
 ): void {
   if (!changed) return;
+  if (issueSyncSet && git.capabilities.pullRequests && !git.listIssues) {
+    throw new HttpError(
+      400,
+      'validation_failed',
+      `issue_sync needs a git provider whose issues VibeMachine reads (${git.name} has none: only its pull requests are synced)`,
+      { field: 'issue_sync' },
+    );
+  }
   const wants =
     input.integration === 'pull_request' ? 'integration pull_request' : input.issue_sync ? 'issue_sync' : null;
   if (!wants) return;

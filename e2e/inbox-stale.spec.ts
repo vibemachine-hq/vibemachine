@@ -3,7 +3,7 @@
  * with a "stale" pill and the reason, and the header shows "1 stale · Clear"; Clear resolves it with a note. The
  * project is set to `inbox.stale: mark` so nothing resolves itself during the test. At 1280 px and 390 px.
  */
-import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -65,7 +65,7 @@ test('inbox: stale items are marked and cleared with one click (VM-934)', async 
   const cancel = await page.request.post(`${base()}/api/v1/tasks/${task.key}/cancel`, { data: { note: 'dropped' } });
   expect(cancel.ok(), await cancel.text()).toBe(true);
   await expect
-    .poll(async () => (await get(page, q.id)).stale_reason, { timeout: 150_000, intervals: [5_000] })
+    .poll(async () => (await get(page, q.id)).stale_reason, { timeout: loadMs(150_000), intervals: [5_000] })
     .toBe(`${task.key} is cancelled`);
 
   await page.goto(`${base()}/inbox?project=${project.id}`);

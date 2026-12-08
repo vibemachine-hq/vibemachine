@@ -38,7 +38,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a
   test alone, stretched by the load factor `VIBEM_E2E_LOAD` (default workers × 3 / CPUs, 1–4: ×3 with 8 workers on 8
-  CPUs; task VM-560); `settle()` waits for a quiet page (`quiet()` in `e2e/fixtures.ts`: no fetch in flight, no
+  CPUs; task VM-560); an explicit `{ timeout }` is written `loadMs(ms)` (lint refuses a bare number in `e2e/`, VM-1215); `settle()` waits for a quiet page (`quiet()` in `e2e/fixtures.ts`: no fetch in flight, no
   transition running), never a fixed sleep. Suites run once and only failures rerun once (`pnpm test` reruns
   failed files, Playwright `retries: 1`): passing on the rerun = **flaky**, shown in the output and the gate summary —
   file or update a flaky-test task, never ignore it; failing again = a real failure.

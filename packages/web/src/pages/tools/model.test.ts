@@ -1,6 +1,15 @@
 import type { NodeTools, PackagesOverview } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { catalogEntryOf, filterCounts, nodeCells, toolsView, versionSummary, type CatalogTool } from './model.js';
+import {
+  catalogEntryOf,
+  filterCounts,
+  heldFrom,
+  installLabel,
+  nodeCells,
+  toolsView,
+  versionSummary,
+  type CatalogTool,
+} from './model.js';
 
 const nodes = [
   { id: 'N1', name: 'pi5' },
@@ -111,11 +120,23 @@ describe('tools model (VM-875)', () => {
       tool({ name: 'im', source: 'nix', package: 'imagemagick', custom: true }),
     ];
     const counts = filterCounts(tools, { source: 'any', text: '', preinstall: ['claude'], failed: new Set(['rg']) });
-    expect(counts).toEqual({ all: 3, every: 1, recommended: 1, problems: 1, custom: 1 });
+    expect(counts).toEqual({ all: 3, every: 1, recommended: 1, updates: 0, problems: 1, custom: 1 });
+    const updates = new Set(['claude']);
+    expect(filterCounts(tools, { source: 'any', text: '', preinstall: [], failed: new Set(), updates }).updates).toBe(
+      1,
+    );
     expect(filterCounts(tools, { source: 'nix', text: 'magick', preinstall: [], failed: new Set() }).all).toBe(1);
     expect(catalogEntryOf('nix:ripgrep', tools)?.name).toBe('rg');
     expect(catalogEntryOf('nix:gdb', tools)).toBeUndefined();
     expect(toolsView('nix')).toBe('nix');
     expect(toolsView('packages')).toBe('tools');
+  });
+
+  it('held updates: the versions they replace and the install button (VM-1266)', () => {
+    const node = (node_name: string, current: string) => ({ node_id: node_name, node_name, current });
+    expect(heldFrom({ nodes: [node('a', '0.141.0'), node('b', '0.141.0')] })).toBe('0.141.0');
+    expect(heldFrom({ nodes: [node('a', '0.141.0'), node('b', '0.99.0')] })).toBe('0.99.0, 0.141.0');
+    expect(installLabel({ nodes: [node('pi', '1.0.0')] })).toBe('Install on pi');
+    expect(installLabel({ nodes: [node('pi', '1.0.0'), node('deck', '1.0.0')] })).toBe('Install on 2 nodes');
   });
 });

@@ -200,6 +200,8 @@ for (const { n, screen, where, part, of } of TESTS) {
               (el as HTMLAnchorElement).target === '_blank' ? (el as HTMLAnchorElement).href : null,
             );
             if (href) effect = `opens ${href} in a new tab`;
+            // A probe, not a wait: an element that cannot be clicked within 3 s is reported as such (VM-1215).
+            // eslint-disable-next-line no-restricted-syntax -- deliberate upper bound of the click probe
             else await handle!.click({ timeout: 3000 });
           }
           await page.waitForTimeout(500);

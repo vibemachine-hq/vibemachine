@@ -39,6 +39,26 @@ export default tseslint.config(
     },
   },
   {
+    // VM-1215: an explicit e2e timeout is a budget for a test running alone; under load it must stretch like the
+    // defaults: `{ timeout: loadMs(20_000) }` (e2e/fixtures.ts). A deliberate upper bound keeps its number with an
+    // eslint-disable comment saying why. playwright.config.ts computes the load itself.
+    files: ['e2e/**/*.ts'],
+    ignores: ['e2e/playwright.config.ts', 'e2e/qa.config.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "Property[key.name='timeout'] > Literal.value[raw=/^[0-9]/]",
+          message: 'Stretch explicit e2e timeouts by the load: timeout: loadMs(ms) from e2e/fixtures.ts (VM-1215).',
+        },
+        {
+          selector: "Property[key.name='timeout'] > BinaryExpression.value:not(:has(Identifier[name=/^(LOAD|load)$/]))",
+          message: 'Stretch explicit e2e timeouts by the load: timeout: loadMs(ms) from e2e/fixtures.ts (VM-1215).',
+        },
+      ],
+    },
+  },
+  {
     // The PWA service worker (task 85).
     files: ['packages/web/public/sw.js'],
     languageOptions: { globals: { ...globals.serviceworker } },

@@ -110,6 +110,7 @@ describe('defaults', () => {
       agent_policy: null,
       custom: {},
       conformance: 'on',
+      skip: {},
       exclude: {},
     });
     expect(c.mcp).toEqual({

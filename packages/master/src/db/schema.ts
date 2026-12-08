@@ -101,6 +101,7 @@ import type {
   PromptScope,
   Provider,
   GitLinkKind,
+  GitLinkIntake,
   GitLinkState,
   RepoIntegration,
   RepoMirror,
@@ -235,6 +236,13 @@ export const gitLinks = sqliteTable(
     base: text('base'),
     /** Highest comment / review id already turned into task notes. */
     seen: json<{ comment: number; review: number }>('seen').notNull().default({ comment: 0, review: 0 }),
+    /** Issues: the author's login (task VM-1227: the intake's daily limit). */
+    author: text('author'),
+    /** Issues: what the intake did (task VM-1227). */
+    intake: text('intake').$type<GitLinkIntake>(),
+    intake_reason: text('intake_reason'),
+    /** Issues: the task status already reported on the issue (task VM-1227: `close_on_done` off reports once). */
+    reported: text('reported'),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
   },

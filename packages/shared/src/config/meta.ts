@@ -1547,6 +1547,14 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: json,
       effect: 'immediate',
     },
+    'tools.skip': {
+      label: 'Skipped tool versions',
+      description:
+        'Held updates you skipped, per tool: {"codex": "0.142.1"} stops offering codex up to that version; a newer ' +
+        'one is offered again. Set by Skip on the Tools tab.',
+      control: json,
+      effect: 'immediate',
+    },
     'tools.exclude': {
       label: 'Per-node tool exclusions',
       description:

@@ -5,13 +5,19 @@
  *   appended to the tasks' handoffs as notes (`git.comment`); a "request changes" review sends the waiting tasks back
  *   to `ready` for a dev run; a merged pull request completes the tasks (`git.pr_merged`), one closed without a merge
  *   sends them back to `ready` (`git.pr_closed`);
- * - the issues of repos with `issue_sync`: a new open issue becomes a task (labels mapped to priority, type, status and
- *   task labels), comments become notes, closing the issue cancels a task nobody started, reopening it reopens a
- *   cancelled task; a synced task that is done or cancelled closes its issue with a comment (`git.issue_synced`).
+ * - the issues of repos with `issue_sync`: a new open issue goes through the intake rules (task VM-1227,
+ *   `integrations.issue_intake`, {@link decideIssueIntake}): `auto` makes it a task (labels mapped to priority, type,
+ *   status and task labels), `confirm` raises an inbox card (gate {@link ISSUE_INTAKE_GATE}: create / merge into a task /
+ *   decline), `ignore` and issues over the author's daily limit are only recorded (link without a task, never a task).
+ *   The task key is commented on the issue (`comment_task_key`). Comments become notes, closing the issue cancels a
+ *   task nobody started, reopening it reopens a cancelled task; a synced task that is done or cancelled is reported on
+ *   its issue, which is closed with it unless `close_on_done` is off (`git.issue_synced`).
  * Comments VibeMachine writes itself carry {@link VIBEM_MARK} and are never read back.
  */
 import {
   resolveConfig,
+  type Config,
+  type InboxItem,
   type ConfigOverrides,
   type GitLink,
   type GitProvider,
@@ -24,7 +30,16 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import type { InboxService } from '../inbox/service.js';
+import {
+  decideIssueIntake,
+  ISSUE_INTAKE_GATE,
+  issueAuthorLookup,
+  type IssueIntakeDecision,
+} from '../integrations/issue-intake.js';
 import { VIBEM_MARK } from '../runs/merge.js';
+import { projectConfigOf } from '../runs/side-modes.js';
+import { findDuplicates } from '../tasks/duplicates.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 import type { ProjectGit } from './providers.js';
 
@@ -35,10 +50,29 @@ const CANCEL_ON_CLOSE = new Set(['backlog', 'ready', 'blocked']);
 /** Handoff notes are capped so a busy pull request cannot grow a task without bound. */
 const HANDOFF_MAX = 60_000;
 
+/** Dedup key prefix of a confirm card: `issue-intake:<git link id>`. */
+export const ISSUE_INTAKE_KEY = 'issue-intake:';
+/** Options of a confirm card; `merge:<KEY>` merges into the suggested duplicate, `merge` into the key in the note. */
+export const INTAKE_CREATE = 'create';
+export const INTAKE_MERGE = 'merge';
+export const INTAKE_DECLINE = 'decline';
+const DAY_MS = 24 * 60 * 60_000;
+
+/** Actor of the confirm cards. */
+const INTAKE_ACTOR = 'issue-intake';
+
+type IntakeAuthor = ReturnType<typeof issueAuthorLookup>;
+type IntakeSettings = Config['integrations']['issue_intake'];
+
 export interface ProviderSyncOptions {
-  repos: Pick<Repositories, 'repos' | 'gitLinks' | 'tasks' | 'config'>;
+  repos: Pick<Repositories, 'repos' | 'gitLinks' | 'tasks' | 'config' | 'projects' | 'inbox'>;
   gitFor: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'act' | 'handoff' | 'create'>;
+  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote'>;
+  /**
+   * The inbox for the intake's confirm cards (task VM-1227; resolved lazily: the inbox service starts later). Without
+   * it a `confirm` issue is recorded as pending and raised on a later pass.
+   */
+  inbox?: () => Pick<InboxService, 'raiseInternalApproval'> | undefined;
   events?: EventBus;
   now?: () => number;
   /** How long a webhook-requested pass waits for more deliveries (default 2 s). */
@@ -60,6 +94,8 @@ export interface ProviderSyncReport {
   tasks_reopened: number;
   tasks_cancelled: number;
   issues_closed: number;
+  issues_ignored: number;
+  issues_pending: number;
   errors: string[];
 }
 
@@ -74,6 +110,8 @@ const emptyReport = (): ProviderSyncReport => ({
   tasks_reopened: 0,
   tasks_cancelled: 0,
   issues_closed: 0,
+  issues_ignored: 0,
+  issues_pending: 0,
   errors: [],
 });
 
@@ -82,7 +120,7 @@ export class ProviderSync {
   private last = 0;
   private running: Promise<unknown> | undefined;
   /** One pass per project at a time (the timer and the API may overlap). */
-  private readonly projects = new Map<string, Promise<ProviderSyncReport>>();
+  private readonly projects = new Map<string, Promise<unknown>>();
   /** Passes requested by webhooks that have not started yet. */
   private readonly pending = new Map<string, Promise<ProviderSyncReport>>();
 
@@ -102,7 +140,7 @@ export class ProviderSync {
   /** Syncs every project when `git.poll_minutes` has passed since the last pass. */
   tick(): Promise<unknown> {
     const minutes = this.pollMinutes();
-    const now = (this.opts.now ?? Date.now)();
+    const now = this.now();
     if (!minutes || this.running || now - this.last < minutes * 60_000) return this.running ?? Promise.resolve();
     this.last = now;
     const projects = new Set(this.candidates().map((r) => r.project_id));
@@ -133,8 +171,13 @@ export class ProviderSync {
 
   /** One pass over a project's pull requests and synced issues (queued behind a pass already running). */
   syncProject(projectId: string): Promise<ProviderSyncReport> {
+    return this.queue(projectId, () => this.pass(projectId));
+  }
+
+  /** Runs `fn` after the project's pass or answer in flight (one at a time per project). */
+  private queue<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.projects.get(projectId);
-    const next = (prev ?? Promise.resolve()).catch(() => undefined).then(() => this.pass(projectId));
+    const next = (prev ?? Promise.resolve()).catch(() => undefined).then(fn);
     this.projects.set(projectId, next);
     void next
       .finally(() => {
@@ -158,6 +201,7 @@ export class ProviderSync {
     const report = emptyReport();
     const git = this.opts.gitFor.forProject(projectId);
     if (!git.capabilities.pullRequests) return report;
+    const author = issueAuthorLookup(git);
     for (const repo of this.candidates(projectId)) {
       const remote = remoteName(repo)!;
       for (const link of this.opts.repos.gitLinks.list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })) {
@@ -167,7 +211,7 @@ export class ProviderSync {
         );
       }
       if (repo.issue_sync && git.listIssues) {
-        await this.guard(report, repo, 'issues', () => this.syncIssues(git, repo, remote, report));
+        await this.guard(report, repo, 'issues', () => this.syncIssues(git, repo, remote, report, author));
       }
     }
     return report;
@@ -255,19 +299,29 @@ export class ProviderSync {
     return n;
   }
 
-  private async syncIssues(git: GitProvider, repo: Repo, remote: string, report: ProviderSyncReport): Promise<void> {
+  private async syncIssues(
+    git: GitProvider,
+    repo: Repo,
+    remote: string,
+    report: ProviderSyncReport,
+    author: IntakeAuthor,
+  ): Promise<void> {
     const { gitLinks } = this.opts.repos;
+    const settings = this.intakeConfig(repo.project_id);
     const issues = await git.listIssues!(remote);
     for (const issue of issues) {
       report.issues++;
       const link = gitLinks.find(repo.id, 'issue', issue.number);
       if (!link) {
-        if (issue.state === 'open' && !issue.body.startsWith(VIBEM_MARK)) this.issueTask(git, repo, issue, report);
+        if (issue.state === 'open' && !issue.body.startsWith(VIBEM_MARK)) {
+          await this.intake(git, repo, remote, issue, report, author, settings);
+        }
         continue;
       }
       const task = link.task_ids[0] ? this.opts.repos.tasks.get(link.task_ids[0]) : undefined;
       if (issue.state === 'closed' && link.state === 'open') {
         gitLinks.update(link.id, { state: 'closed' });
+        if (link.intake === 'pending') this.closeCard(link, `issue #${issue.number} was closed on the git provider`);
         if (task && CANCEL_ON_CLOSE.has(task.status)) {
           if (this.act(task, 'cancel', `Issue #${issue.number} was closed on the git provider (${issue.url}).`)) {
             report.tasks_cancelled++;
@@ -281,6 +335,13 @@ export class ProviderSync {
       }
       if (issue.state === 'open' && link.state === 'closed') {
         const reopened = gitLinks.update(link.id, { state: 'open' }) ?? link;
+        // Its card was resolved when the issue closed: the owner gets a fresh one.
+        if (link.intake === 'pending') {
+          this.raiseCard(repo, reopened, issue, {
+            status: mapIssueLabels(issue.labels).status,
+            duplicate_of: this.duplicateOf(repo.project_id, issueTitle(issue), issue.body),
+          });
+        }
         if (task?.status === 'cancelled') {
           if (this.act(task, 'reopen', `Issue #${issue.number} was reopened (${issue.url}).`)) report.tasks_reopened++;
         }
@@ -291,27 +352,37 @@ export class ProviderSync {
         continue;
       }
       if (link.state !== 'open') continue;
-      // A synced task finished in VibeMachine closes its issue.
-      if (task && (task.status === 'done' || task.status === 'cancelled') && git.commentIssue) {
+      if (link.intake === 'pending') {
+        report.issues_pending++;
+        await this.keepCard(repo, link, issue);
+        continue;
+      }
+      // Ignored and declined issues are only recorded: nothing to read, nothing to close.
+      if (!task) continue;
+      // A synced task finished in VibeMachine is reported on its issue once; the issue closes with it (`close_on_done`).
+      if (
+        (task.status === 'done' || task.status === 'cancelled') &&
+        link.reported !== task.status &&
+        git.commentIssue
+      ) {
+        const close = settings.close_on_done;
         await git.commentIssue(
           remote,
           issue.number,
           `${VIBEM_MARK}${task.key} is ${task.status} in VibeMachine${task.handoff?.trim() ? `:\n\n${task.handoff.trim().slice(0, 4000)}` : '.'}`,
-          { close: true },
+          { close },
         );
-        const closed = gitLinks.update(link.id, { state: 'closed' }) ?? link;
-        report.issues_closed++;
+        const updated =
+          gitLinks.update(link.id, { reported: task.status, ...(close ? { state: 'closed' as const } : {}) }) ?? link;
+        if (close) report.issues_closed++;
         this.publishLink(
           'git.issue_synced',
-          closed,
+          updated,
           repo,
-          `issue #${issue.number} (${repo.name}) closed by ${task.key}`,
-          {
-            action: 'task_closed',
-            task_id: task.id,
-          },
+          `issue #${issue.number} (${repo.name}) ${close ? 'closed' : 'told'}: ${task.key} is ${task.status}`,
+          { action: close ? 'task_closed' : 'task_reported', task_id: task.id },
         );
-        continue;
+        if (close) continue;
       }
       if (git.listComments) {
         const fresh = this.newComments(link, await git.listComments(remote, issue.number));
@@ -320,44 +391,378 @@ export class ProviderSync {
     }
   }
 
-  /** A new open issue becomes a task (label mapping in {@link mapIssueLabels}). */
-  private issueTask(git: GitProvider, repo: Repo, issue: ProviderIssue, report: ProviderSyncReport): void {
-    const mapped = mapIssueLabels(issue.labels);
-    const title =
-      issue.title
-        .replace(/[\p{Cc}]/gu, ' ')
-        .trim()
-        .slice(0, 200) || `Issue #${issue.number}`;
-    const description =
-      `${issue.body.replace(/\r\n/g, '\n').trim().slice(0, 50_000)}\n\n` +
-      `From issue #${issue.number} in \`${repo.name}\` by ${issue.author || 'unknown'}: ${issue.url}`.trim();
-    const task = this.opts.tasks.create(
-      repo.project_id,
-      {
-        title,
-        description: description.trim(),
-        type: mapped.type,
-        status: mapped.status,
-        priority: mapped.priority,
-        labels: [...mapped.labels, 'issue'],
-        source: `external:${git.name.replace(/[\s:]/g, '-') || 'git'}`,
-      },
-      SYSTEM,
+  /**
+   * A new open issue through the intake rules (task VM-1227): `auto` = a task now, `confirm` = an inbox card, `ignore`
+   * (or over the author's daily limit) = recorded only. Every new issue gets a link, so it is decided once.
+   */
+  private async intake(
+    git: GitProvider,
+    repo: Repo,
+    remote: string,
+    issue: ProviderIssue,
+    report: ProviderSyncReport,
+    author: IntakeAuthor,
+    settings: IntakeSettings,
+  ): Promise<void> {
+    const trust = await author(remote, issue);
+    const login = issue.author.trim().toLowerCase();
+    const since = this.now() - DAY_MS;
+    const today = login
+      ? this.opts.repos.gitLinks
+          .list({ project_id: repo.project_id, kind: 'issue' })
+          .filter((l) => l.author?.toLowerCase() === login && Date.parse(l.created_at) >= since).length
+      : 0;
+    const title = issueTitle(issue);
+    const decision = decideIssueIntake(
+      settings,
+      { repo: remotePath(repo) ?? remote, repo_names: [repo.name, remote], labels: issue.labels, ...trust },
+      { author_issues_today: today, duplicate_of: this.duplicateOf(repo.project_id, title, issue.body) },
     );
-    const link = this.opts.repos.gitLinks.create({
+    const base = {
       project_id: repo.project_id,
       repo_id: repo.id,
-      kind: 'issue',
+      kind: 'issue' as const,
       number: issue.number,
       url: issue.url,
       title: issue.title.slice(0, 500),
-      task_ids: [task.id],
+      author: issue.author || null,
+      intake_reason: decision.reason.slice(0, 2000),
+    };
+    if (decision.mode === 'auto') {
+      const task = this.issueTask(git, repo, issue, decision.status);
+      const link = this.opts.repos.gitLinks.create({ ...base, task_ids: [task.id], intake: 'task' });
+      report.tasks_created++;
+      this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) became ${task.key}`, {
+        action: 'task_created',
+        task_id: task.id,
+        reason: decision.reason,
+      });
+      await this.commentKey(git, remote, link, task, settings, report);
+      return;
+    }
+    const link = this.opts.repos.gitLinks.create({
+      ...base,
+      task_ids: [],
+      intake: decision.mode === 'confirm' ? 'pending' : 'ignored',
     });
-    report.tasks_created++;
-    this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) became ${task.key}`, {
-      action: 'task_created',
-      task_id: task.id,
+    if (decision.mode === 'ignore') {
+      report.issues_ignored++;
+      this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) ignored`, {
+        action: 'issue_ignored',
+        reason: decision.reason,
+      });
+      return;
+    }
+    report.issues_pending++;
+    this.raiseCard(repo, link, issue, decision);
+    this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) waits for the owner`, {
+      action: 'issue_pending',
+      reason: decision.reason,
     });
+  }
+
+  /** A new task from an issue (label mapping in {@link mapIssueLabels}; a `ready` label or rule makes it ready). */
+  private issueTask(git: GitProvider, repo: Repo, issue: ProviderIssue, status: 'backlog' | 'ready'): Task {
+    const mapped = mapIssueLabels(issue.labels);
+    const description =
+      `${issue.body.replace(/\r\n/g, '\n').trim().slice(0, 50_000)}\n\n` +
+      `From issue #${issue.number} in \`${repo.name}\` by ${issue.author || 'unknown'}: ${issue.url}`.trim();
+    return this.opts.tasks.create(
+      repo.project_id,
+      {
+        title: issueTitle(issue),
+        description: description.trim(),
+        type: mapped.type,
+        status: status === 'ready' ? 'ready' : mapped.status,
+        priority: mapped.priority,
+        labels: [...mapped.labels, 'issue'],
+        source: `external:${git.name.replace(/[\s:]/g, '-') || 'git'}`,
+        // The intake checked for duplicates itself: a likely one became a confirm card the owner answered.
+        allow_duplicate: true,
+      },
+      SYSTEM,
+    );
+  }
+
+  /** The task key on the issue (`comment_task_key`); a provider failure is reported, the task stays. */
+  private async commentKey(
+    git: GitProvider,
+    remote: string,
+    link: GitLink,
+    task: Task,
+    settings: IntakeSettings,
+    report?: ProviderSyncReport,
+  ): Promise<void> {
+    if (!settings.comment_task_key || !git.commentIssue) return;
+    try {
+      await git.commentIssue(remote, link.number, `${VIBEM_MARK}Tracked in VibeMachine as ${task.key}.`);
+    } catch (err) {
+      const message = `issue #${link.number}: the task key comment failed: ${err instanceof Error ? err.message : String(err)}`;
+      report?.errors.push(message);
+      this.opts.log?.('issue intake comment failed', { link_id: link.id, error: message });
+    }
+  }
+
+  /** The key of an open task the issue likely duplicates (`duplicates.*`), or null. */
+  private duplicateOf(projectId: string, title: string, body: string): string | null {
+    try {
+      const d = projectConfigOf(this.opts.repos, projectId).duplicates;
+      if (!d.enabled) return null;
+      return findDuplicates(this.opts.repos.tasks.list(projectId), title, body, d.threshold)[0]?.key ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  private intakeConfig(projectId: string): IntakeSettings {
+    try {
+      return projectConfigOf(this.opts.repos, projectId).integrations.issue_intake;
+    } catch {
+      return resolveConfig({}).config.integrations.issue_intake;
+    }
+  }
+
+  /** The confirm cards of a link, newest first. */
+  private cards(link: GitLink): InboxItem[] {
+    const key = `${ISSUE_INTAKE_KEY}${link.id}`;
+    return this.opts.repos.inbox
+      .list({ project_id: link.project_id, type: 'approval', created_by: INTAKE_ACTOR })
+      .filter((i) => i.dedup_key === key);
+  }
+
+  /** The owner's card for an issue waiting for intake: create / merge into <duplicate> / merge into a named task / decline. */
+  private raiseCard(
+    repo: Repo,
+    link: GitLink,
+    issue: ProviderIssue,
+    decision: Pick<IssueIntakeDecision, 'status'> & { duplicate_of?: string | null; reason?: string },
+    note?: string,
+  ): boolean {
+    const inbox = this.opts.inbox?.();
+    if (!inbox) return false;
+    const dup = decision.duplicate_of;
+    const options: InboxItem['options'] = [
+      decision.status === 'ready'
+        ? { key: `${INTAKE_CREATE}:ready`, label: 'Create task (ready)', description: 'A new task in ready.' }
+        : { key: INTAKE_CREATE, label: 'Create task', description: 'A new task in the backlog.' },
+      ...(dup
+        ? [{ key: `${INTAKE_MERGE}:${dup}`, label: `Merge into ${dup}`, description: `Link the issue to ${dup}.` }]
+        : []),
+      {
+        key: INTAKE_MERGE,
+        label: 'Merge into a task…',
+        description: 'Link the issue to the task whose key you write in the note.',
+      },
+      {
+        key: INTAKE_DECLINE,
+        label: 'Decline',
+        description: 'No task; a note with it is posted on the issue as a comment.',
+      },
+    ];
+    const body = issue.body.replace(/\r\n/g, '\n').trim();
+    const quoted = body
+      ? body
+          .slice(0, 1500)
+          .split('\n')
+          .map((l) => `> ${l}`)
+          .join('\n') + (body.length > 1500 ? '\n> …' : '')
+      : '> (no description)';
+    const labels = issue.labels.length ? `\nLabels: ${issue.labels.join(', ')}` : '';
+    const context = [
+      ...(note ? [`**${note}**`, ''] : []),
+      `${issue.author || 'Someone'} opened issue #${issue.number} in \`${repo.name}\`: ${issue.url}${labels}`,
+      `Why you are asked: ${decision.reason ?? link.intake_reason ?? 'intake rule confirm'}`,
+      '',
+      quoted,
+      '',
+      "Create makes it a task; Merge links it to an existing task (its comments become that task's notes and the " +
+        'issue is reported when the task is done); Decline records it without a task. ' +
+        'For "Merge into a task…" write the task key in the note; a note with Decline is posted on the issue.',
+    ].join('\n');
+    inbox.raiseInternalApproval(
+      {
+        projectId: repo.project_id,
+        title: `Issue #${issue.number} in ${repo.name}: ${issueTitle(issue)}`,
+        context,
+        actor: INTAKE_ACTOR,
+        gate: ISSUE_INTAKE_GATE,
+        options,
+      },
+      (item) => this.opts.repos.inbox.update(item.id, { dedup_key: `${ISSUE_INTAKE_KEY}${link.id}` }),
+    );
+    return true;
+  }
+
+  /**
+   * A pending issue on a later pass: raises its card when there is none yet (no inbox then), applies an answer that
+   * was not acted on (a restart between answer and action), and a card dismissed without an answer declines it.
+   */
+  private async keepCard(repo: Repo, link: GitLink, issue: ProviderIssue): Promise<void> {
+    const [card] = this.cards(link);
+    if (!card) {
+      const status = mapIssueLabels(issue.labels).status;
+      this.raiseCard(repo, link, issue, {
+        status,
+        duplicate_of: this.duplicateOf(repo.project_id, issueTitle(issue), issue.body),
+      });
+      return;
+    }
+    if (card.status === 'open') return;
+    if (card.answer) return this.applyAnswer(card);
+    this.opts.repos.gitLinks.update(link.id, {
+      intake: 'declined',
+      intake_reason: 'the card was closed without an answer',
+    });
+  }
+
+  /** Resolves a link's open card: the issue no longer needs an answer. */
+  private closeCard(link: GitLink, why: string): void {
+    for (const card of this.cards(link).filter((c) => c.status === 'open')) {
+      const closed = this.opts.repos.inbox.update(card.id, {
+        status: 'resolved',
+        context: `${card.context}\n\nNo longer needed: ${why}.`.slice(0, 65_536),
+      });
+      this.opts.events?.publish({
+        type: 'inbox.resolved',
+        actor: INTAKE_ACTOR,
+        project_id: link.project_id,
+        summary: `${card.title} (no longer needed)`,
+        data: (closed ?? card) as unknown as JsonObject,
+      });
+    }
+  }
+
+  /**
+   * The owner answered a confirm card (`inbox.answered`, task VM-1227): Create makes the task, Merge links the issue
+   * to an existing task with a note there, Decline records it (a note goes to the issue as a comment). A merge naming
+   * no task of the project raises a fresh card saying so. Queued behind the project's sync pass.
+   */
+  intakeAnswered(item: Partial<InboxItem>): Promise<void> {
+    if (
+      item.type !== 'approval' ||
+      item.gate !== ISSUE_INTAKE_GATE ||
+      !item.answer ||
+      !item.project_id ||
+      !item.dedup_key?.startsWith(ISSUE_INTAKE_KEY)
+    ) {
+      return Promise.resolve();
+    }
+    const card = item as InboxItem;
+    return this.queue(card.project_id!, () => this.applyAnswer(card)).then(() => undefined);
+  }
+
+  private async applyAnswer(card: InboxItem): Promise<void> {
+    const { gitLinks } = this.opts.repos;
+    const link = gitLinks.get(card.dedup_key!.slice(ISSUE_INTAKE_KEY.length));
+    if (!link || link.intake !== 'pending' || !card.answer) return;
+    const repo = this.opts.repos.repos.get(link.repo_id);
+    const remote = repo ? remoteName(repo) : null;
+    if (!repo || !remote) return;
+    const git = this.opts.gitFor.forProject(link.project_id);
+    const settings = this.intakeConfig(link.project_id);
+    const option = card.answer.option ?? '';
+    const text = card.answer.text?.trim() ?? '';
+    const by = card.answer.by;
+    try {
+      if (option === INTAKE_DECLINE) {
+        const declined =
+          gitLinks.update(link.id, {
+            intake: 'declined',
+            intake_reason: `declined by ${by}${text ? `: ${text}` : ''}`.slice(0, 2000),
+          }) ?? link;
+        if (text && git.commentIssue)
+          await git.commentIssue(remote, link.number, `${VIBEM_MARK}${text.slice(0, 8000)}`);
+        this.publishLink('git.issue_synced', declined, repo, `issue #${link.number} (${repo.name}) declined`, {
+          action: 'issue_declined',
+        });
+        return;
+      }
+      if (option === INTAKE_CREATE || option.startsWith(`${INTAKE_CREATE}:`)) {
+        const issue = (await git.getIssue?.(remote, link.number).catch(() => null)) ?? linkIssue(link);
+        const status = option.endsWith(':ready') ? 'ready' : 'backlog';
+        const task = this.issueTask(git, repo, issue, status);
+        const created =
+          gitLinks.update(link.id, {
+            task_ids: [task.id],
+            intake: 'task',
+            intake_reason: `created by ${by}`,
+          }) ?? link;
+        if (text) this.note(task, `Owner's note on intake: ${text}`);
+        this.publishLink('git.issue_synced', created, repo, `issue #${link.number} (${repo.name}) became ${task.key}`, {
+          action: 'task_created',
+          task_id: task.id,
+        });
+        await this.commentKey(git, remote, created, task, settings);
+        return;
+      }
+      const named = option.startsWith(`${INTAKE_MERGE}:`)
+        ? option.slice(INTAKE_MERGE.length + 1)
+        : (/\b[A-Za-z][A-Za-z0-9]*-\d+\b/.exec(text)?.[0] ?? null);
+      const target = named ? this.opts.repos.tasks.resolve(named) : undefined;
+      if (!target || target.project_id !== link.project_id) {
+        const issue = (await git.getIssue?.(remote, link.number).catch(() => null)) ?? linkIssue(link);
+        const why = named
+          ? `${named.slice(0, 64)} is not a task of this project: pick again.`
+          : option
+            ? 'Merge needs the task key in the note: pick again.'
+            : 'Answer with one of the options: pick again.';
+        const merge = card.options.find((o) => o.key.startsWith(`${INTAKE_MERGE}:`))?.key;
+        this.raiseCard(
+          repo,
+          link,
+          issue,
+          {
+            status: card.options.some((o) => o.key === `${INTAKE_CREATE}:ready`) ? 'ready' : 'backlog',
+            duplicate_of: merge ? merge.slice(INTAKE_MERGE.length + 1) : null,
+            reason: link.intake_reason ?? undefined,
+          },
+          why,
+        );
+        return;
+      }
+      const merged =
+        gitLinks.update(link.id, {
+          task_ids: [target.id],
+          intake: 'merged',
+          intake_reason: `merged into ${target.key} by ${by}`,
+        }) ?? link;
+      this.note(
+        target,
+        `Issue #${link.number} in \`${repo.name}\` by ${link.author ?? 'unknown'} was merged into this task ` +
+          `(${link.url}): ${link.title}${text && !text.includes(target.key) ? `\n\n${text}` : ''}`,
+      );
+      this.publishLink(
+        'git.issue_synced',
+        merged,
+        repo,
+        `issue #${link.number} (${repo.name}) merged into ${target.key}`,
+        {
+          action: 'issue_merged',
+          task_id: target.id,
+        },
+      );
+      await this.commentKey(git, remote, merged, target, settings);
+    } catch (err) {
+      this.opts.log?.('issue intake answer failed', {
+        link_id: link.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private note(task: Task, text: string): void {
+    try {
+      this.opts.tasks.addNote(task, text.slice(0, 8000), SYSTEM);
+    } catch (err) {
+      this.opts.log?.('issue intake note failed', {
+        task: task.key,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  private now(): number {
+    return (this.opts.now ?? Date.now)();
   }
 
   /** Comments after the link's `seen` marks, without VibeMachine's own. */
@@ -532,6 +937,40 @@ export function mapIssueLabels(labels: readonly string[]): {
     rest.push(label.replace(/[\p{Cc}]/gu, '').slice(0, 50));
   }
   return { priority, type, status, labels: [...new Set(rest)].slice(0, 20) };
+}
+
+/** An issue's task title: no control characters, at most 200 characters. */
+function issueTitle(issue: Pick<ProviderIssue, 'title' | 'number'>): string {
+  return (
+    issue.title
+      .replace(/[\p{Cc}]/gu, ' ')
+      .trim()
+      .slice(0, 200) || `Issue #${issue.number}`
+  );
+}
+
+/** What the link knows of an issue when the provider cannot read it again. */
+function linkIssue(link: GitLink): ProviderIssue {
+  return {
+    number: link.number,
+    title: link.title,
+    body: '',
+    state: 'open',
+    labels: [],
+    url: link.url,
+    author: link.author ?? '',
+    updatedAt: link.updated_at,
+  };
+}
+
+/** Full repo path on the git provider (`acme/shop`) of an http(s) remote, for intake rules naming repos. */
+export function remotePath(repo: Pick<Repo, 'remote' | 'credential'>): string | null {
+  if (!remoteName(repo)) return null;
+  try {
+    return new URL(repo.remote).pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '') || null;
+  } catch {
+    return null;
+  }
 }
 
 /** Repo name on the git provider: the last path segment of an http(s) remote. */

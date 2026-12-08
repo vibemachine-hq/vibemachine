@@ -20,6 +20,7 @@ import {
   resolveConfig,
   VERSION,
   type ConfigOverrides,
+  type HeldToolUpdates,
   type InboxItem,
   type Job,
   type JsonObject,
@@ -43,6 +44,8 @@ export interface ToolOffer {
   latest: string;
   node_id: string;
   node_name: string;
+  /** When the check that found it ended. */
+  checked_at: string;
 }
 
 export interface NodeDue {
@@ -73,6 +76,24 @@ export interface UpdateDigestDeps {
 
 interface ToolJobResult {
   tools?: Record<string, { outcome?: string; current?: string | null; latest?: string | null }>;
+}
+
+/**
+ * `GET /updates/tools` (VM-1266): the offers grouped by tool and offered version, nodes by name, newest check time;
+ * ordered by tool, then the newer version first.
+ */
+export function heldToolUpdates(offers: readonly ToolOffer[]): HeldToolUpdates['items'] {
+  const groups = new Map<string, HeldToolUpdates['items'][number]>();
+  for (const o of offers) {
+    const key = `${o.tool}@${o.latest}`;
+    const g = groups.get(key) ?? { tool: o.tool, latest: o.latest, nodes: [], checked_at: o.checked_at };
+    g.nodes.push({ node_id: o.node_id, node_name: o.node_name, current: o.current });
+    if (o.checked_at > g.checked_at) g.checked_at = o.checked_at;
+    groups.set(key, g);
+  }
+  return [...groups.values()]
+    .map((g) => ({ ...g, nodes: g.nodes.sort((a, b) => a.node_name.localeCompare(b.node_name)) }))
+    .sort((a, b) => a.tool.localeCompare(b.tool) || compareVersions(b.latest, a.latest));
 }
 
 /** `claude 2.1.334, codex 0.180.0 on pi, steamdeck` — offers grouped by tool and version. */
@@ -153,18 +174,23 @@ export class UpdateDigest {
     return (this.deps.now ?? Date.now)();
   }
 
-  private policy(): Record<string, string> {
+  /** Global `tools.policy` and `tools.skip` (VM-1266). */
+  private toolsConfig(): { policy: Record<string, string>; skip: Record<string, string> } {
     try {
       const global = this.deps.repos.config.get()?.data as ConfigOverrides | undefined;
-      return resolveConfig(global ? { global } : {}).config.tools.policy as Record<string, string>;
+      const tools = resolveConfig(global ? { global } : {}).config.tools;
+      return { policy: tools.policy as Record<string, string>, skip: tools.skip };
     } catch {
-      return {};
+      return { policy: {}, skip: {} };
     }
   }
 
-  /** Tool versions the newest check of each node offers (policy `notify` now; not what was installed since). */
+  /**
+   * Tool versions the newest check of each node offers (policy `notify` now; not what was installed since, nor a
+   * version up to the skipped one of `tools.skip`).
+   */
   offers(): ToolOffer[] {
-    const policy = this.policy();
+    const { policy, skip } = this.toolsConfig();
     const seen = new Set<string>();
     const out: ToolOffer[] = [];
     for (const job of this.deps.repos.jobs.list({ kind: TOOL_UPDATE_JOB })) {
@@ -178,7 +204,15 @@ export class UpdateDigest {
         const manual = this.installed.get(`${node.id}|${tool}`);
         const current = manual && manual.job === job.id ? manual.version : r.current;
         if (compareVersions(r.latest, current) <= 0) continue;
-        out.push({ tool, current, latest: r.latest, node_id: node.id, node_name: node.name });
+        if (skip[tool] && compareVersions(r.latest, skip[tool]) <= 0) continue;
+        out.push({
+          tool,
+          current,
+          latest: r.latest,
+          node_id: node.id,
+          node_name: node.name,
+          checked_at: job.ended_at ?? job.updated_at,
+        });
       }
     }
     return out.sort((a, b) => a.tool.localeCompare(b.tool) || a.node_name.localeCompare(b.node_name));
@@ -319,7 +353,10 @@ export class UpdateDigest {
     return folded;
   }
 
-  /** Bus events: a finished `tool_update` job or a tool changed on a node (by hand or by a job) → the digest follows. */
+  /**
+   * Bus events: a finished `tool_update` job, a tool changed on a node (by hand or by a job) or a global `tools.*`
+   * change → the digest follows.
+   */
   onEvent(raw: { type: string; data?: unknown }): void {
     // Types the live stream does not carry arrive as `activity` with the original event in `data`.
     const event =
@@ -329,6 +366,12 @@ export class UpdateDigest {
     if (event.type === 'node.tool_changed') {
       const c = event.data as { node_id?: string; name?: string; current?: string | null } | undefined;
       if (c?.node_id && c.name) this.toolChanged(c.node_id, c.name, c.current ?? null);
+      return;
+    }
+    // A skipped version (`tools.skip`, VM-1266) or another policy changes what is offered.
+    if (event.type === 'config.changed') {
+      const c = event.data as { layer?: string; paths?: string[] } | undefined;
+      if (c?.layer === 'global' && c.paths?.some((p) => p === 'tools' || p.startsWith('tools.'))) this.refresh();
       return;
     }
     if (event.type !== 'job.finished') return;

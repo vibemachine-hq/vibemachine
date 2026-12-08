@@ -91,6 +91,26 @@ export type JobAccepted = z.infer<typeof JobAccepted>;
 export const UpdatesApplied = named('UpdatesApplied', z.object({ jobs: z.array(Job) }));
 export type UpdatesApplied = z.infer<typeof UpdatesApplied>;
 
+/**
+ * `GET /updates/tools` (task VM-1266): the held tool updates (policy `notify`) the newest check of each node found,
+ * one item per tool and offered version with the nodes it would update; skipped versions (`tools.skip`) are left out.
+ */
+export const HeldToolUpdates = named(
+  'HeldToolUpdates',
+  z.object({
+    items: z.array(
+      z.object({
+        tool: z.string(),
+        latest: z.string(),
+        nodes: z.array(z.object({ node_id: z.string(), node_name: z.string(), current: z.string() })),
+        /** The newest check that offered it. */
+        checked_at: Timestamp,
+      }),
+    ),
+  }),
+);
+export type HeldToolUpdates = z.infer<typeof HeldToolUpdates>;
+
 /** `POST /nodes/:id/packages/update` and `POST /nodes/packages/update` (task VM-489): which steps run (default both). */
 export const PackagesUpdateRequest = named(
   'PackagesUpdateRequest',

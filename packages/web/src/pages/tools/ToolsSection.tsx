@@ -18,6 +18,7 @@ import { NoReadyNode } from '../NoReadyNode.js';
 import { Button, INPUT, Segmented, Tag, Toggle } from '../controls.js';
 import { configValue, stageValue } from '../settings/GeneralSettings.js';
 import { AdvancedNix } from './AdvancedNix.js';
+import { HeldUpdates, useHeldUpdates } from './HeldUpdates.js';
 import {
   byCategory,
   CATALOG_FILTERS,
@@ -150,9 +151,11 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   const tools = catalog.data?.tools ?? [];
   const live = liveProjects(projects.data);
   const openTool = tools.find((t) => t.name === open);
+  const held = useHeldUpdates();
   return (
     <>
       <ToolRequests project={null} />
+      <HeldUpdates items={held.data ?? []} policy={cfg.policy} />
       {catalog.error ? (
         <Card>
           <CardHeader title="Catalog" />
@@ -174,6 +177,7 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
           onOpen={setOpen}
           onSearchNix={setSearchFor}
           catalogPreinstall={catalog.data.preinstall}
+          updates={new Set((held.data ?? []).map((u) => u.tool))}
         />
       )}
       <NixSearch
@@ -225,6 +229,7 @@ function CatalogCard({
   onOpen,
   onSearchNix,
   catalogPreinstall,
+  updates,
 }: {
   rows: readonly ConfigRow[];
   editing: ConfigEditing;
@@ -235,6 +240,8 @@ function CatalogCard({
   onOpen: (name: string) => void;
   onSearchNix: (text: string) => void;
   catalogPreinstall: string[];
+  /** Tools with a held update (VM-1266): the Updates chip and an `update` pill on their rows. */
+  updates: ReadonlySet<string>;
 }) {
   const cfg = toolsConfig(rows, editing, catalogPreinstall);
   const [filter, setFilter] = useState<CatalogFilter>('all');
@@ -256,7 +263,7 @@ function CatalogCard({
     tools.map((t) => [t.name, cellsOf(t, states, packages, cfg.exclude, wanted(t.name))]),
   );
   const failed = new Set(tools.filter((t) => cells.get(t.name)!.some((c) => c.state === 'failed')).map((t) => t.name));
-  const input = { source, text, preinstall: cfg.preinstall, failed };
+  const input = { source, text, preinstall: cfg.preinstall, failed, updates };
   const counts = filterCounts(tools, input);
   const shown = tools.filter((t) => matchesFilter(t, filter, input));
   const every = tools.filter((t) => wanted(t.name));
@@ -324,7 +331,17 @@ function CatalogCard({
       >
         {CATALOG_FILTERS.map((f) => (
           <Chip key={f.key} active={filter === f.key} onClick={() => setFilter(f.key)} count={counts[f.key]}>
-            <span className={f.key === 'problems' && counts.problems ? 'text-red' : undefined}>{f.label}</span>
+            <span
+              className={
+                f.key === 'problems' && counts.problems
+                  ? 'text-red'
+                  : f.key === 'updates' && counts.updates
+                    ? 'text-yellow'
+                    : undefined
+              }
+            >
+              {f.label}
+            </span>
           </Chip>
         ))}
       </div>
@@ -393,6 +410,7 @@ function CatalogCard({
                   pinned={!!cfg.pins[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
                   active={open === t.name}
                   onOpen={() => onOpen(t.name)}
+                  extra={updates.has(t.name) ? <Pill tone="yellow">update</Pill> : null}
                   control={
                     t.source === 'image' ? (
                       <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>

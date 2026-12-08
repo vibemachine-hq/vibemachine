@@ -79,6 +79,25 @@ describe('repo integration and issue sync (task VM-21)', () => {
     expect((await call('PATCH', '/projects/shop/repos/code', { integration: 'sideways' })).status).toBe(400);
   });
 
+  it('issue_sync needs a provider that lists issues, like Bitbucket does not (VM-1230)', async () => {
+    git.capabilities.pullRequests = true;
+    expect((await call('PATCH', '/projects/shop/repos/code', { issue_sync: true })).status).toBe(200);
+    // A provider with pull requests but no issue listing (Bitbucket): turning issue sync on is refused …
+    (git as { listIssues?: unknown }).listIssues = undefined;
+    expect((await call('PATCH', '/projects/shop/repos/code', { issue_sync: false })).status).toBe(200);
+    const refused = await call<{ error: { message: string; details?: { field?: string } } }>(
+      'PATCH',
+      '/projects/shop/repos/code',
+      { issue_sync: true },
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.message).toContain('issue_sync needs a git provider whose issues VibeMachine reads');
+    const created = await call('POST', '/projects/shop/repos', { name: 'more', issue_sync: true });
+    expect(created.status).toBe(400);
+    // … pull request integration stays possible.
+    expect((await call('PATCH', '/projects/shop/repos/code', { integration: 'pull_request' })).status).toBe(200);
+  });
+
   it('refuses them on ssh remotes', async () => {
     git.capabilities.pullRequests = true;
     const res = await call('POST', '/projects/shop/repos', {
@@ -97,6 +116,8 @@ describe('repo integration and issue sync (task VM-21)', () => {
       .split('/')
       .pop()!
       .replace(/\.git$/, '');
+    // A collaborator's issue is a task at once (intake defaults, VM-1227).
+    git.setIssueAuthor('alice', { trust: 'collaborator', merged_prs: 0 });
     git.addIssue(remote, { title: 'Broken checkout', labels: ['bug'] });
     const report = await call<GitSyncReport>('POST', '/projects/shop/git/sync');
     expect(report.status).toBe(200);
@@ -118,5 +139,42 @@ describe('repo integration and issue sync (task VM-21)', () => {
     expect(
       (await call<{ items: GitLink[] }>('GET', '/projects/shop/git-links?filter[kind]=pull_request')).body.items,
     ).toEqual([]);
+  });
+
+  it('issue intake: an issue by a stranger raises an owner card; answering Create makes the task (VM-1227)', async () => {
+    git.capabilities.pullRequests = true;
+    expect((await call('PATCH', '/projects/shop/repos/code', { issue_sync: true })).status).toBe(200);
+    const code = mdb.repos.repos.getByName(project.id, 'code')!;
+    const remote = code.remote
+      .split('/')
+      .pop()!
+      .replace(/\.git$/, '');
+    const issue = git.addIssue(remote, { title: 'Dark mode', body: 'Please', author: 'stranger' });
+    const report = await call<GitSyncReport>('POST', '/projects/shop/git/sync');
+    expect(report.body).toMatchObject({ issues: 1, tasks_created: 0, issues_pending: 1, issues_ignored: 0 });
+    const inbox = await call<{ items: { id: string; gate: string | null; options: { key: string }[] }[] }>(
+      'GET',
+      `/inbox?project=${project.id}&type=approval`,
+    );
+    const card = inbox.body.items.find((i) => i.gate === 'issue_intake')!;
+    expect(card.options.map((o) => o.key)).toEqual(['create', 'merge', 'decline']);
+    // Only the master raises these cards.
+    const forged = await call('POST', '/inbox', {
+      project_id: project.id,
+      type: 'approval',
+      title: 'x',
+      gate: 'issue_intake',
+    });
+    expect(forged.status).toBe(400);
+    expect((await call('POST', `/inbox/${card.id}/answer`, { option: 'create' })).status).toBe(200);
+    // The answer is acted on behind the event bus.
+    await expect
+      .poll(() => mdb.repos.gitLinks.find(code.id, 'issue', issue.number)?.intake, { timeout: 5_000 })
+      .toBe('task');
+    const link = mdb.repos.gitLinks.find(code.id, 'issue', issue.number)!;
+    expect(mdb.repos.tasks.get(link.task_ids[0]!)).toMatchObject({ title: 'Dark mode', status: 'backlog' });
+    expect(git.posted.at(-1)?.body).toContain('Tracked in VibeMachine as SHO-');
+    const links = await call<{ items: GitLink[] }>('GET', '/projects/shop/git-links?filter[kind]=issue');
+    expect(links.body.items[0]).toMatchObject({ intake: 'task', author: 'stranger' });
   });
 });
