@@ -3935,6 +3935,10 @@ export async function buildApp({
               const item = event.data as unknown as InboxItem;
               // After the answering transaction: the execution is a request of its own; not after close (VM-1186).
               setImmediate(() => !closed && confirmations.onAnswered(item));
+            } else if (event.type === 'inbox.resolved') {
+              // A card closed without an answer ends its confirmation as rejected (VM-1270).
+              const item = event.data as unknown as InboxItem;
+              setImmediate(() => !closed && confirmations.onResolved(item));
             } else if (event.type === 'job.finished') {
               const job = (event.data as { job?: Job }).job;
               // Not after close: a job a shutdown ended must not reach a closed database.
@@ -3942,8 +3946,21 @@ export async function buildApp({
             }
           });
           let closed = false;
+          // Requests nobody answered expire on time, not only when asked again (VM-1270).
+          let expiry: ReturnType<typeof setInterval> | undefined;
+          app.addHook('onReady', async () => {
+            expiry = setInterval(() => {
+              try {
+                confirmations.expireDue();
+              } catch (err) {
+                app.log.warn({ err }, 'confirmation expiry sweep failed');
+              }
+            }, 60_000);
+            expiry.unref();
+          });
           app.addHook('onClose', async () => {
             closed = true;
+            if (expiry) clearInterval(expiry);
             off();
           });
         }

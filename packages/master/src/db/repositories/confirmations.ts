@@ -30,6 +30,15 @@ export function confirmationRepository({ db, now }: RepoContext) {
   return {
     get,
 
+    /** Stored requests still waiting for the owner (`pending`), for the expiry sweep (VM-1270). */
+    pendingRequests(): ConfirmationRow[] {
+      return db
+        .select()
+        .from(confirmations)
+        .where(and(eq(confirmations.state, 'pending'), isNotNull(confirmations.request)))
+        .all() as ConfirmationRow[];
+    },
+
     /** Unconsumed confirmations of this controller for this exact call (newest first). */
     findOpen(actor: string, fingerprint: string): ConfirmationRow[] {
       return (

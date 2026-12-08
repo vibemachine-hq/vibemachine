@@ -463,6 +463,38 @@ export class ConfirmationService {
   }
 
   /**
+   * A confirmation item was closed (the `inbox.resolved` event, VM-1270): closed without an answer — Resolve, bulk
+   * resolve, Clear stale, a project archive — the call can never run, so a pending confirmation ends `rejected` and its
+   * waiters return. An answered card is the answer's business (onAnswered); an executed or expired one is final already.
+   */
+  onResolved(item: InboxItem): void {
+    if (item.gate !== CONFIRM_GATE) return;
+    const current = this.opts.repos.inbox.get(item.id) ?? item;
+    if (current.answer) return;
+    const row = this.opts.repos.confirmations.get(item.id);
+    if (row?.state !== 'pending') return;
+    if (
+      this.opts.repos.confirmations.transition(item.id, 'pending', {
+        state: 'rejected',
+        reason: 'the owner closed the card without approving it; it was not executed',
+        finished_at: this.iso(),
+      })
+    ) {
+      this.wake(item.id);
+    }
+  }
+
+  /**
+   * Expires every pending stored request past its `expires_at` (VM-1270): its card closes with the note and its
+   * waiters return, instead of waiting until the same call is asked again. Returns how many expired.
+   */
+  expireDue(): number {
+    let n = 0;
+    for (const row of this.opts.repos.confirmations.pendingRequests()) if (this.expire(row)) n += 1;
+    return n;
+  }
+
+  /**
    * Executes an approved confirmation's stored request once and returns the row afterwards; a second call (another
    * approve, a repeat, the event and the answer route both) waits for the same execution or finds it done.
    */
@@ -645,11 +677,17 @@ export class ConfirmationService {
       }
       return row;
     };
-    let row = load();
+    // A request past its expiry reads as expired, not pending (VM-1270), also when it expires during the wait.
+    const fresh = () => {
+      const r = load();
+      return r.state === 'pending' && this.expire(r) ? load() : r;
+    };
+    let row = fresh();
     const deadline = Date.now() + waitS * 1000;
     while (!CONFIRMATION_FINAL.has(row.state) && Date.now() < deadline) {
-      await this.waitFor(id, deadline - Date.now());
-      row = load();
+      const expiresIn = row.request ? Date.parse(row.request.expires_at) - this.now() + 1 : Infinity;
+      await this.waitFor(id, Math.max(0, Math.min(deadline - Date.now(), expiresIn)));
+      row = fresh();
     }
     // A final outcome the caller read itself is delivered: it is not repeated with the owner's next message.
     if (subject && row.actor === subject.actor && CONFIRMATION_FINAL.has(row.state) && row.request) {

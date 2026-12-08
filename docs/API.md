@@ -145,9 +145,11 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   user or root on the host of a node), the request hash and the expiry; the 409's `details` add `actor` and
   `executes_on_approval: true`. When the owner approves, **the master executes it** in-process as the caller (same
   role and audit actor, the confirmation attached) — once, unchanged (the stored request must still match its
-  fingerprint) and before `expires_at`; otherwise it is not executed (`expired` / `invalid`) and the card says why. The
-  result goes on the card (a Result section and a thread line: HTTP status and body; a started job's exit code and
-  output tail when it ends) and into **`GET /confirmations/:id`** `?wait=<s ≤ 60>` → `Confirmation {id, actor,
+  fingerprint) and before `expires_at`; otherwise it is not executed (`expired` / `invalid`) and the card says why. A
+  request nobody answered expires on time (a sweep every minute and on read: the card closes with the note), and a card
+  closed without an answer (Resolve, bulk resolve, Clear stale, a project archive) ends it `rejected` (VM-1270); either
+  way a waiting caller returns at once and the outcome is delivered like any other. The result goes on the card (a
+  Result section and a thread line: HTTP status and body; a started job's exit code and output tail when it ends) and into **`GET /confirmations/:id`** `?wait=<s ≤ 60>` → `Confirmation {id, actor,
   operation, method, path, hash, state: pending|running|done|failed|rejected|expired|invalid, created_at, expires_at,
   finished_at, result {status, body, job_id?, job_status?, exit_code?, output_tail?}, reason}` (O; C/R: their own;
   `inbox.read_own`). Approval never wakes or messages a session: a caller still waiting on that route gets it as the
