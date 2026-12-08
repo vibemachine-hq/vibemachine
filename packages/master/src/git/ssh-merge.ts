@@ -13,13 +13,10 @@
  * {@link SshMergerOptions.onHostKeyFailure} (the master's rescan + inbox flow, task 323).
  */
 import { execFile } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { gitIdentityEnv, type GitIdentity, type MergeBranchResult } from '@vibem/shared';
-import { openSshPrivateKey } from '@vibem/node';
-import { sshArgv, sshTarget, type SshUpstream } from './ssh-bridge.js';
-import { HOST_KEY_FAILURE } from './ssh.js';
+import { sshTarget, type SshUpstream } from './ssh-bridge.js';
+import { withSshGit } from './ssh-git.js';
 
 const SAFE_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/;
 /** One git call of a merge at most (a fetch of a big repo included). */
@@ -49,9 +46,6 @@ export interface SshMergerOptions {
 
 class SshMergeError extends Error {}
 
-/** Single-quotes a word for the shell git runs `GIT_SSH_COMMAND` with. */
-const sq = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
-
 export class SshMerger {
   constructor(private readonly opts: SshMergerOptions) {}
 
@@ -62,37 +56,10 @@ export class SshMerger {
         throw new SshMergeError(`invalid branch name: ${b}`);
       }
     }
-    const target = sshTarget(up.remote);
-    if (!target) throw new SshMergeError(`not an SSH remote: ${up.remote}`);
-    const work = join(this.opts.dir, `merge-${process.pid}-${Date.now()}-${randomBytes(4).toString('hex')}`);
-    await mkdir(this.opts.dir, { recursive: true, mode: 0o700 });
-    await mkdir(work, { mode: 0o700 });
-    try {
-      const keyFile = join(work, 'id_deploy');
-      const knownFile = join(work, 'known_hosts');
-      const material = openSshPrivateKey(up.key);
-      await writeFile(keyFile, material.endsWith('\n') ? material : `${material}\n`, { mode: 0o600 });
-      await writeFile(knownFile, up.knownHosts, { mode: 0o600 });
-      // git appends `[-p port] [user@]host command` itself: only the options before `-p` go into GIT_SSH_COMMAND.
-      const argv = sshArgv(target, keyFile, knownFile, '');
-      const options = argv.slice(0, argv.indexOf('-p'));
-      const env: NodeJS.ProcessEnv = {
-        PATH: process.env.PATH ?? '/usr/bin:/bin',
-        HOME: work,
-        GIT_CONFIG_NOSYSTEM: '1',
-        GIT_CONFIG_GLOBAL: '/dev/null',
-        GIT_TERMINAL_PROMPT: '0',
-        GIT_SSH_VARIANT: 'ssh',
-        GIT_SSH_COMMAND: [this.opts.sshProgram ?? 'ssh', ...options].map(sq).join(' '),
-        ...gitIdentityEnv(input.identity),
-      };
-      return await this.mergeIn(join(work, 'repo.git'), up.remote, input, env);
-    } catch (err) {
-      if (HOST_KEY_FAILURE.test((err as Error).message)) this.opts.onHostKeyFailure?.(up.remote);
-      throw err;
-    } finally {
-      await rm(work, { recursive: true, force: true });
-    }
+    if (!sshTarget(up.remote)) throw new SshMergeError(`not an SSH remote: ${up.remote}`);
+    return withSshGit(this.opts, up, ({ work, env }) =>
+      this.mergeIn(join(work, 'repo.git'), up.remote, input, { ...env, ...gitIdentityEnv(input.identity) }),
+    );
   }
 
   private async mergeIn(

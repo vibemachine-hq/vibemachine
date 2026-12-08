@@ -5034,11 +5034,14 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
   and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
   `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
-  push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads.
+  push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads. SSH remotes are polled
+  too (VM-964): `git ls-remote` over SSH with the repo's key (its own vault key, else the project's deploy key) and the
+  pinned host keys only, from the master like the merges below. Mirror pushes (task 335) fetch an SSH source the same
+  way; mirror targets stay http(s) URLs.
 - **SSH deploy keys** (implemented, task 323): `GET /projects/:id/deploy-key` (generated on first use, ed25519, private
   part in the vault), `rotate`; host keys pinned on the first run of a project with that host (`ssh-keyscan` from the
   master); only the master connects, strictly against the pinned keys: the git proxy's SSH bridge (fetch and pushes of
-  runs and nodes, §4.2 read proxy) and the master's merges (VM-963). Nodes never get the key or the host keys (task
+  runs and nodes, §4.2 read proxy), the master's merges (VM-963), the remote poller and mirror sources (VM-964). Nodes never get the key or the host keys (task
   VM-963; before it they got both in the session env). A connection that fails with "Host key verification failed"
   makes the master rescan: a different key is stored as pending (`GET /known-hosts`), `known_host.changed` is
   published and an urgent inbox decision asks the owner; accepting (item or `POST /known-hosts/:host/accept`) pins it.

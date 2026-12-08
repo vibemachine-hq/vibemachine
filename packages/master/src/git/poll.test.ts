@@ -1,5 +1,6 @@
 // Polling of generic remotes (task 334): external pushes become repo.pushed events; own run branches and merges don't.
 import { execFileSync } from 'node:child_process';
+import { chmodSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -11,6 +12,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { gitLsRemote, gitLsTags, RemotePoller, type RemoteHeads } from './poll.js';
 import { parseRefUpdates } from './ref-events.js';
+import { generateDeployKey } from './ssh.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -182,5 +184,86 @@ describe('RemotePoller (task 334)', () => {
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('SSH remotes in the poller (VM-964)', () => {
+  let tmp: string;
+  afterEach(async () => {
+    if (tmp) await rm(tmp, { recursive: true, force: true });
+  });
+
+  it("lists an SSH remote with the repo's key and the pinned host keys; new commits become repo.pushed and repo.tagged", async () => {
+    tmp = await mkdtemp(join(tmpdir(), 'vibem-poll-ssh-'));
+    const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' };
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', env }).trim();
+    const bare = join(tmp, 'r.git');
+    const seed = join(tmp, 'seed');
+    git(tmp, 'init', '-q', '--bare', '-b', 'main', bare);
+    git(tmp, 'init', '-q', '-b', 'main', seed);
+    git(seed, 'remote', 'add', 'origin', bare);
+    const commit = (msg: string) => {
+      git(seed, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', msg);
+      git(seed, 'push', '-q', 'origin', 'main');
+    };
+    commit('init');
+    // The "ssh" git runs: records its argv, then runs the remote command (the last arg) here.
+    const log = join(tmp, 'ssh.log');
+    const fakeSsh = join(tmp, 'fake-ssh');
+    writeFileSync(
+      fakeSsh,
+      ['#!/bin/sh', `printf '%s\\n' "$*" >> '${log}'`, 'for last; do :; done', 'exec sh -c "$last"', ''].join('\n'),
+    );
+    chmodSync(fakeSsh, 0o755);
+    const remoteUrl = `ssh://git@ssh.example.invalid:2222${bare}`;
+    const repo = mdb.repos.repos.create({ project_id: projectId, name: 'ssh-repo', remote: remoteUrl });
+    const asked: string[] = [];
+    const keyDir = join(tmp, 'data', 'ssh-poll');
+    const p = new RemotePoller({
+      repos: mdb.repos,
+      vault: { reveal: () => '' },
+      events,
+      now: () => clock,
+      sshUpstream: (r) => {
+        asked.push(r.name);
+        return { remote: r.remote, key: generateDeployKey(), knownHosts: 'pinned-line\n' };
+      },
+      ssh: { dir: keyDir, sshProgram: fakeSsh },
+    });
+    expect(await p.poll()).toBe(0); // baseline
+    expect(asked).toEqual(['ssh-repo']);
+    commit('external work');
+    git(seed, 'tag', 'v1.0.0');
+    git(seed, 'push', '-q', 'origin', 'v1.0.0');
+    expect(await p.poll()).toBe(2);
+    const head = git(seed, 'rev-parse', 'HEAD');
+    expect(pushed()).toEqual([expect.objectContaining({ branch: 'main', after: head })]);
+    expect(mdb.repos.events.list({ type: 'repo.tagged' })[0]).toMatchObject({
+      data: expect.objectContaining({ repo: repo.name, tag: 'v1.0.0' }),
+    });
+    // The locked-down options, port and host from the remote; the key dir is gone afterwards.
+    const calls = readFileSync(log, 'utf8');
+    expect(calls).toContain('-F /dev/null');
+    expect(calls).toContain('StrictHostKeyChecking=yes');
+    expect(calls).toMatch(/-p 2222 git@ssh\.example\.invalid git-upload-pack/);
+    expect(readdirSync(keyDir)).toEqual([]);
+  });
+
+  it('without sshUpstream SSH repos are not polled; an unreachable one is logged and skipped', async () => {
+    mdb.repos.repos.create({ project_id: projectId, name: 's', remote: 'git@ssh.example.invalid:o/s.git' });
+    const seen: { url: string; user: string }[] = [];
+    expect(await poller(seen).poll()).toBe(0);
+    expect(seen).toEqual([]);
+    const logs: string[] = [];
+    const p = new RemotePoller({
+      repos: mdb.repos,
+      vault: { reveal: () => '' },
+      events,
+      now: () => clock,
+      sshUpstream: () => null,
+      log: (msg, data) => logs.push(`${msg} ${String(data?.error)}`),
+    });
+    expect(await p.poll()).toBe(0);
+    expect(logs).toEqual(['remote poll failed no deploy key or host key for this SSH remote on the master']);
   });
 });

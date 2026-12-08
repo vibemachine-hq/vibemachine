@@ -7,13 +7,18 @@
  * Tags too (VM-1128): new or moved tags publish `repo.tagged` (the commit a tag points to; deleted tags are not reported).
  * The first poll after a master start (or a new repo) only records the heads and tags (pushes during downtime are not
  * reported).
+ * SSH remotes (VM-964, VM-954 phase 5): with `sshUpstream` the master lists them too — `git ls-remote` over SSH with the
+ * repo's key (its own vault key, else the project's deploy key) and the pinned host keys only (`ssh-git.ts`).
  */
 import { execFile } from 'node:child_process';
-import { resolveConfig, type ConfigOverrides } from '@vibem/shared';
+import { resolveConfig, type ConfigOverrides, type Repo } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { diffRefs, publishRefUpdates } from './ref-events.js';
 import { parseCredential } from './remote-creds.js';
+import type { SshUpstream } from './ssh-bridge.js';
+import { withSshGit, type SshGitOptions } from './ssh-git.js';
+import { sshRemote } from './ssh.js';
 
 export { ownMergeShas } from './ref-events.js';
 
@@ -33,6 +38,15 @@ export interface RemotePollerOptions {
    * `lsTags` polls heads only.
    */
   lsTags?: LsRemote;
+  /**
+   * SSH repos (VM-964): the repo's remote with its key and pinned host keys (null = cannot reach it: skipped and
+   * logged). Absent = http(s) repos only.
+   */
+  sshUpstream?: (repo: Repo) => SshUpstream | null;
+  /** Lists the heads and tags of an SSH remote (default `git ls-remote` over SSH, {@link sshLsRemote}). */
+  lsRemoteSsh?: (up: SshUpstream) => Promise<{ heads: RemoteHeads; tags: RemoteHeads }>;
+  /** Key dirs, ssh program and the host key failure hook of the default {@link lsRemoteSsh}. */
+  ssh?: SshGitOptions;
   now?: () => number;
   /** How often the poller checks whether a poll is due (default 30 s). */
   tickMs?: number;
@@ -74,7 +88,10 @@ export class RemotePoller {
 
   /** One pass over every generic repo; returns the number of `repo.pushed` and `repo.tagged` events published. */
   async poll(): Promise<number> {
-    const repos = this.opts.repos.repos.listAll().filter((r) => r.credential && /^https?:\/\//i.test(r.remote));
+    const ssh = this.opts.sshUpstream;
+    const repos = this.opts.repos.repos
+      .listAll()
+      .filter((r) => (r.credential && /^https?:\/\//i.test(r.remote)) || (ssh && sshRemote(r.remote)));
     const live = new Set(repos.map((r) => r.id));
     for (const map of [this.heads, this.tags]) {
       for (const key of map.keys()) if (!live.has(key.split('\0')[0]!)) map.delete(key);
@@ -84,10 +101,18 @@ export class RemotePoller {
       let current: RemoteHeads;
       let tags: RemoteHeads | null = null;
       try {
-        const credential = parseCredential(this.opts.vault.reveal(repo.credential!));
-        current = await (this.opts.lsRemote ?? gitLsRemote)(repo.remote, credential);
-        const lsTags = this.opts.lsTags ?? (this.opts.lsRemote ? undefined : gitLsTags);
-        if (lsTags) tags = await lsTags(repo.remote, credential);
+        if (ssh && sshRemote(repo.remote)) {
+          const up = ssh(repo);
+          if (!up) throw new Error('no deploy key or host key for this SSH remote on the master');
+          const listed = await (this.opts.lsRemoteSsh ?? ((u) => sshLsRemote(this.sshOptions(), u)))(up);
+          current = listed.heads;
+          tags = listed.tags;
+        } else {
+          const credential = parseCredential(this.opts.vault.reveal(repo.credential!));
+          current = await (this.opts.lsRemote ?? gitLsRemote)(repo.remote, credential);
+          const lsTags = this.opts.lsTags ?? (this.opts.lsRemote ? undefined : gitLsTags);
+          if (lsTags) tags = await lsTags(repo.remote, credential);
+        }
       } catch (err) {
         this.opts.log?.('remote poll failed', {
           repo_id: repo.id,
@@ -117,6 +142,11 @@ export class RemotePoller {
       );
     }
     return published;
+  }
+
+  private sshOptions(): SshGitOptions {
+    if (!this.opts.ssh) throw new Error('SSH polling needs a key directory on the master');
+    return this.opts.ssh;
   }
 
   private pollMinutes(): number {
@@ -202,20 +232,58 @@ function lsRemote(
           );
           return;
         }
-        const heads: RemoteHeads = {};
-        const tags: RemoteHeads = {};
-        const peeled: RemoteHeads = {};
-        let head: string | null = null;
-        for (const line of stdout.split('\n')) {
-          const m = /^([0-9a-f]{40,64})\trefs\/heads\/(.+)$/.exec(line.trim());
-          if (m) heads[m[2]!] = m[1]!;
-          const t = /^([0-9a-f]{40,64})\trefs\/tags\/(.+?)(\^\{\})?$/.exec(line.trim());
-          if (t) (t[3] ? peeled : tags)[t[2]!] = t[1]!;
-          const sym = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line.trim());
-          if (sym) head = sym[1]!;
-        }
-        resolve({ head: head && heads[head] ? head : null, heads, tags: { ...tags, ...peeled } });
+        resolve(parseLsRemote(stdout));
       },
     );
   });
+}
+
+/** `git ls-remote` output → heads, tags (annotated tags peeled) and the branch HEAD points at. */
+export function parseLsRemote(stdout: string): RemoteInfo & { tags: RemoteHeads } {
+  const heads: RemoteHeads = {};
+  const tags: RemoteHeads = {};
+  const peeled: RemoteHeads = {};
+  let head: string | null = null;
+  for (const line of stdout.split('\n')) {
+    const m = /^([0-9a-f]{40,64})\trefs\/heads\/(.+)$/.exec(line.trim());
+    if (m) heads[m[2]!] = m[1]!;
+    const t = /^([0-9a-f]{40,64})\trefs\/tags\/(.+?)(\^\{\})?$/.exec(line.trim());
+    if (t) (t[3] ? peeled : tags)[t[2]!] = t[1]!;
+    const sym = /^ref: refs\/heads\/(\S+)\tHEAD$/.exec(line.trim());
+    if (sym) head = sym[1]!;
+  }
+  return { head: head && heads[head] ? head : null, heads, tags: { ...tags, ...peeled } };
+}
+
+/**
+ * `git ls-remote --heads --tags` of an SSH remote (VM-964) with the repo's key and the pinned host keys only, through
+ * {@link withSshGit} (no host config, agent or other identities; strict host key checking; 60 s).
+ */
+export function sshLsRemote(opts: SshGitOptions, up: SshUpstream): Promise<{ heads: RemoteHeads; tags: RemoteHeads }> {
+  return withSshGit(
+    opts,
+    up,
+    ({ env, transport }) =>
+      new Promise((resolve, reject) => {
+        execFile(
+          'git',
+          [...transport, 'ls-remote', '--heads', '--tags', up.remote],
+          { env, timeout: 60_000, maxBuffer: 8 * 1024 * 1024 },
+          (err, stdout, stderr) => {
+            if (err) {
+              reject(
+                new Error(
+                  `git ls-remote ${up.remote} failed: ${String(stderr || err.message)
+                    .trim()
+                    .slice(0, 500)}`,
+                ),
+              );
+              return;
+            }
+            const { heads, tags } = parseLsRemote(stdout);
+            resolve({ heads, tags });
+          },
+        );
+      }),
+  );
 }

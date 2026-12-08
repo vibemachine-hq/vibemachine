@@ -1,7 +1,7 @@
 // Push-only mirror remotes (task 335): the push job between two authenticated smart-HTTP remotes, auto pushes after
 // merges (gated by push_public or straight away) and approved mirror pushes.
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxItem } from '@vibem/shared';
@@ -15,6 +15,7 @@ import { HealthItems } from '../inbox/health.js';
 import { InboxService } from '../inbox/service.js';
 import { TaskService } from '../tasks/index.js';
 import type { GitleaksRunner } from './mirror-scan.js';
+import { generateDeployKey } from './ssh.js';
 import {
   MIRROR_PUSH_JOB,
   MIRROR_SCAN_GATE,
@@ -68,6 +69,78 @@ afterEach(async () => {
 const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 
 describe('mirror_push job (task 335)', () => {
+  it('an SSH source is fetched over SSH with the repo key on the master; the mirror stays http(s) (VM-964)', async () => {
+    const srcRoot = join(tmp, 'src');
+    const dstRoot = join(tmp, 'dst');
+    await mkdir(srcRoot);
+    await mkdir(dstRoot);
+    git('init', '--quiet', '--bare', '-b', 'main', join(srcRoot, 'code.git'));
+    git('init', '--quiet', '--bare', '-b', 'main', join(dstRoot, 'mirror.git'));
+    const work = join(tmp, 'w');
+    git('init', '--quiet', '-b', 'main', work);
+    git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'one');
+    git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'main');
+    const head = git('-C', work, 'rev-parse', 'HEAD');
+    // The "ssh" git runs: records its argv, then runs the remote command (the last arg) here.
+    const sshLog = join(tmp, 'ssh.log');
+    const fakeSsh = join(tmp, 'fake-ssh');
+    await writeFile(
+      fakeSsh,
+      ['#!/bin/sh', `printf '%s\\n' "$*" >> '${sshLog}'`, 'for last; do :; done', 'exec sh -c "$last"', ''].join('\n'),
+      { mode: 0o755 },
+    );
+    const servers: HttpGitServer[] = [];
+    try {
+      await listenOnTestPort(async (port) => {
+        servers.push(await startHttpGit(dstRoot, port, { username: 'dst', password: 'dst-pw' }));
+      });
+      const dst = servers[0]!;
+      const remote = `ssh://git@ssh.example.invalid:2222${join(srcRoot, 'code.git')}`;
+      const repo = mdb.repos.repos.create({
+        project_id: projectId,
+        name: 'code',
+        remote,
+        mirrors: [{ name: 'gh', url: `${dst.url}/mirror.git`, credential: 'DST' }],
+      });
+      const asked: string[] = [];
+      const run = (withSsh: boolean) =>
+        mirrorPushRunner({
+          repos: mdb.repos,
+          git: {},
+          vault: { reveal: () => 'dst:dst-pw' },
+          cacheDir: join(tmp, 'cache'),
+          events,
+          gitleaks: fakeGitleaks,
+          ...(withSsh
+            ? {
+                sshSource: (r) => {
+                  asked.push(r.name);
+                  return { remote: r.remote, key: generateDeployKey(), knownHosts: 'pinned-line\n' };
+                },
+                ssh: { dir: join(tmp, 'data', 'ssh-mirror'), sshProgram: fakeSsh },
+              }
+            : {}),
+        });
+      const ctx = {
+        job: { id: 'J1' },
+        params: { repo_id: repo.id, mirror: 'gh', branch: 'main' },
+        log: () => undefined,
+        signal: new AbortController().signal,
+      } as never;
+      // Without the master's SSH setup: a clear refusal.
+      await expect(run(false)(ctx)).rejects.toThrow(/has an SSH remote, and this master has no deploy key/);
+      expect(await run(true)(ctx)).toMatchObject({ status: 'pushed', sha: head });
+      expect(asked).toEqual(['code']);
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(head);
+      const calls = await readFile(sshLog, 'utf8');
+      expect(calls).toContain('StrictHostKeyChecking=yes');
+      expect(calls).toMatch(/-p 2222 git@ssh\.example\.invalid git-upload-pack/);
+      expect(await readdir(join(tmp, 'data', 'ssh-mirror'))).toEqual([]);
+    } finally {
+      for (const s of servers) await s.close();
+    }
+  });
+
   it('fetches the branch with the repo credential and pushes it to the mirror with the mirror credential', async () => {
     const srcRoot = join(tmp, 'src');
     const dstRoot = join(tmp, 'dst');

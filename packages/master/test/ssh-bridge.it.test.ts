@@ -12,6 +12,8 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { EventBus } from '../src/events/bus.js';
+import { RemotePoller } from '../src/git/poll.js';
 import { GitProxyLimiter } from '../src/git/proxy-limiter.js';
 import { GitReadProxy, registerGitReadProxy, type ProxyPushAudit } from '../src/git/read-proxy.js';
 import { SshBridge } from '../src/git/ssh-bridge.js';
@@ -206,6 +208,36 @@ describe.skipIf(!port)('SSH remotes through the git proxy (VM-960)', { timeout: 
     expect(pushes.every((p) => p.project === 'alpha' && p.repo === 'r' && p.run_id === `${RUN}-push`)).toBe(true);
     await new Promise((r) => setTimeout(r, 100));
     expect(readdirSync(join(tmp, 'ssh-bridge'))).toEqual([]);
+  });
+
+  it('the remote poller lists the SSH remote with the deploy key and sees a new commit (VM-964)', async () => {
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const project = mdb.repos.projects.create({ slug: 'poll-it', name: 'Poll IT' });
+    mdb.repos.repos.create({ project_id: project.id, name: 'r', remote });
+    const pollDir = join(tmp, 'ssh-poll');
+    const poller = new RemotePoller({
+      repos: mdb.repos,
+      vault: { reveal: () => '' },
+      events,
+      sshUpstream: (r) => ({ remote: r.remote, key, knownHosts: kh.lines([r.remote]) }),
+      ssh: { dir: pollDir },
+      log: (msg, data) => {
+        throw new Error(`${msg}: ${String(data?.error)}`);
+      },
+    });
+    expect(await poller.poll()).toBe(0); // baseline
+    // A commit on a new branch, made on the remote itself.
+    const sha = inContainer(
+      'cd /srv/r.git && c=$(git -c user.name=it -c user.email=it@example.invalid commit-tree "main^{tree}" -p main -m polled) && git update-ref refs/heads/poll-it "$c" && echo "$c"',
+    );
+    expect(await poller.poll()).toBe(1);
+    expect(mdb.repos.events.list({ type: 'repo.pushed' }).at(-1)?.data).toMatchObject({
+      branch: 'poll-it',
+      before: null,
+      after: sha,
+    });
+    expect(readdirSync(pollDir)).toEqual([]);
+    inContainer('git -C /srv/r.git update-ref -d refs/heads/poll-it');
   });
 
   it('a changed host key fails with a hint and becomes pending; accepting it unblocks', async () => {
