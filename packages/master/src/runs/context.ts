@@ -14,6 +14,8 @@
 import {
   formatApprovedDesigns,
   isOpenAssumption,
+  untrustedTaskBlock,
+  untrustedTitle,
   type ApprovedDesign,
   type InboxItem,
   type Memory,
@@ -144,8 +146,11 @@ function truncate(text: string, tokens: number): string {
 }
 
 function taskBlock(task: Task, designs: NonNullable<ContextInput['designs']> = []): string {
-  const lines = [`## Your task: ${task.key} — ${task.title}`, `status ${task.status} · priority ${task.priority}`];
-  if (task.description.trim()) lines.push('', task.description.trim());
+  // Untrusted external content (VM-844): the title and description only as quoted data under a notice.
+  const title = task.untrusted ? '(untrusted external content, quoted below)' : task.title;
+  const lines = [`## Your task: ${task.key} — ${title}`, `status ${task.status} · priority ${task.priority}`];
+  if (task.untrusted) lines.push('', untrustedTaskBlock(task));
+  else if (task.description.trim()) lines.push('', task.description.trim());
   if (task.acceptance.length) lines.push('', 'Acceptance:', ...task.acceptance.map((a) => `- ${a}`));
   if (designs.length) lines.push('', formatApprovedDesigns(designs));
   if (task.handoff?.trim()) lines.push('', 'Handoff from the previous run:', task.handoff.trim());
@@ -228,7 +233,7 @@ const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0
  */
 function queueLine(t: Task, answers: readonly InboxItem[] = []): string {
   const acc = t.acceptance.map((a) => `  - ${clip(a, 200)}`);
-  const lines = [`- ${t.key} — ${t.title}`, ...acc.slice(0, 5)];
+  const lines = [`- ${t.key} — ${t.untrusted ? untrustedTitle(t.title) : t.title}`, ...acc.slice(0, 5)];
   const handoff = t.handoff?.trim();
   if (handoff) {
     lines.push(

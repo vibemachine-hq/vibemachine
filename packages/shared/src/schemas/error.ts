@@ -72,6 +72,12 @@ export const ERROR_CODES = [
    * task VM-1074): `details {item, status, answer}`; use that answer and ask only what is still open.
    */
   'already_answered',
+  /**
+   * A run or the system moved an untrusted task (external content, task VM-844) to ready or started it before the owner
+   * or a controller approved it (403): `details {task_id, external_url}`; the owner or a controller moving it on
+   * approves it.
+   */
+  'untrusted_needs_approval',
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 

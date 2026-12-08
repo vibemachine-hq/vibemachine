@@ -358,8 +358,15 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   Illegal move → 409 `invalid_transition`; action not allowed for the run's mode → 403 (merge/chat runs act like dev
   runs). Run-created tasks get `source: agent` (test runs: `test`) whatever the body says; the owner and controllers
   may set `source: owner` (controllers when they relay an owner request, task VM-344), runs never (400). Runs may not
-  change `owner_review`, `max_attempts`, `mode`, `model_override`, `requirements`, `status`, `source` or `attempts`
-  of an existing task (403); on create they may not set `max_attempts` above the default 3 or a `model_override`.
+  change `owner_review`, `max_attempts`, `mode`, `model_override`, `requirements`, `status`, `source`, `untrusted` or
+  `attempts` of an existing task (403); on create they may not set `max_attempts` above the default 3 or a
+  `model_override`.
+- Untrusted tasks (task VM-844, SPEC §17.13): `Task.untrusted`, `external_url`, `trust_approved_by`; create takes
+  `untrusted` and `external_url` (a run's or the system's untrusted task is created in `backlog`; the owner's or a
+  controller's ready one is approved by them). Moving an unapproved untrusted task to ready/in_progress/review/verified
+  (`PATCH {status}`, `reopen`, `start`) by a run or the system → 403 `untrusted_needs_approval` `{task_id,
+  external_url}`; by the owner or a controller it sets `trust_approved_by`. `PATCH {untrusted}` (owner/controller)
+  sets or clears the mark and drops the approval. `tasks/next` skips unapproved untrusted tasks.
 - Status set (task VM-344): `PATCH /tasks/:id {status, reason}` from the owner or a controller moves a task from any
   status to any other (the same status is no change); `reason` (≥ 10 characters, required with `status`, 400
   otherwise; `reason` without `status` → 400) is the event's note. Other fields of the same PATCH are applied first.

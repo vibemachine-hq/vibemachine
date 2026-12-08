@@ -7,7 +7,7 @@ import {
   type TaskStatus,
   type TaskType,
 } from '@vibem/shared';
-import { and, asc, desc, eq, gt, inArray, ne, notInArray, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNotNull, ne, notInArray, or, sql } from 'drizzle-orm';
 import { formatTaskKey } from '../keys.js';
 import { milestones, projects, tasks } from '../schema.js';
 import { bump, defined, hasKeys, type RepoContext } from './context.js';
@@ -23,6 +23,10 @@ export interface TaskInput {
   status?: TaskStatus;
   /** Default `owner`. */
   source?: string;
+  /** Untrusted external content (VM-844). */
+  untrusted?: boolean;
+  external_url?: string | null;
+  trust_approved_by?: string | null;
   priority?: number;
   milestone_id?: string | null;
   parent_id?: string | null;
@@ -119,6 +123,9 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
             type: input.type ?? 'feature',
             status: input.status ?? 'ready',
             source,
+            untrusted: input.untrusted ?? false,
+            external_url: input.external_url ?? null,
+            trust_approved_by: input.trust_approved_by ?? null,
             priority: input.priority ?? DEFAULT_TASK_PRIORITY,
             milestone_id: input.milestone_id ?? null,
             parent_id: input.parent_id ?? null,
@@ -244,23 +251,32 @@ export function taskRepository({ db, newId, now, history }: RepoContext) {
               : // Test runs verify every task in review — merge tasks too (a merge run hands its task to review, task 56).
                 // Never ready work (VM-467): a test run may not start or complete a ready task, whatever its mode.
                 eq(tasks.status, 'review');
-      return db
-        .select({ id: tasks.id })
-        .from(tasks)
-        .leftJoin(milestones, eq(milestones.id, tasks.milestone_id))
-        .where(and(eq(tasks.project_id, projectId), candidate))
-        .orderBy(
-          asc(tasks.priority),
-          sql`CASE WHEN ${milestones.order} IS NULL THEN 1 ELSE 0 END`,
-          asc(milestones.order),
-          desc(sql`${tasks.source} = 'owner'`),
-          asc(tasks.created_at),
-          asc(tasks.seq),
-        )
-        .limit(page?.limit ?? -1)
-        .offset(page?.offset ?? 0)
-        .all()
-        .map((r) => r.id);
+      return (
+        db
+          .select({ id: tasks.id })
+          .from(tasks)
+          .leftJoin(milestones, eq(milestones.id, tasks.milestone_id))
+          // An untrusted task nobody approved is never work for a run (VM-844), whatever status it reached.
+          .where(
+            and(
+              eq(tasks.project_id, projectId),
+              candidate,
+              or(eq(tasks.untrusted, false), isNotNull(tasks.trust_approved_by)),
+            ),
+          )
+          .orderBy(
+            asc(tasks.priority),
+            sql`CASE WHEN ${milestones.order} IS NULL THEN 1 ELSE 0 END`,
+            asc(milestones.order),
+            desc(sql`${tasks.source} = 'owner'`),
+            asc(tasks.created_at),
+            asc(tasks.seq),
+          )
+          .limit(page?.limit ?? -1)
+          .offset(page?.offset ?? 0)
+          .all()
+          .map((r) => r.id)
+      );
     },
 
     update(id: string, patch: TaskUpdate): Task | undefined {

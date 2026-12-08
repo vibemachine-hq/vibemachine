@@ -352,6 +352,8 @@ export function taskFlags(t: Task): Flag[] {
   if (t.owner_review && t.status !== 'done' && t.status !== 'cancelled') {
     flags.push({ label: 'owner review', tone: 'yellow' });
   }
+  // Untrusted external content (VM-844): until approved it never becomes work for a run.
+  if (t.untrusted) flags.push({ label: 'untrusted', tone: t.trust_approved_by ? 'yellow' : 'red' });
   return flags;
 }
 

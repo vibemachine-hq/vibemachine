@@ -231,6 +231,17 @@ const CONTAINER_REFUSED: readonly TaskAction[] = ['review', 'verify', 'done'];
 /** Who completes a parent whose subtasks are all settled (task VM-108). */
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 
+/** Controller actors that act on their own, not for the owner (the system, inbox auto-answers): they approve nothing. */
+const MACHINE_ACTORS: ReadonlySet<string> = new Set(['system', 'auto']);
+
+/** Who may approve an untrusted task for work (VM-844): the owner or a controller, never a run or the system. */
+export function canApproveUntrusted(who: TaskActor): boolean {
+  return who.kind === 'owner' || (who.kind === 'controller' && !MACHINE_ACTORS.has(who.actor));
+}
+
+/** Statuses an untrusted task reaches only with an approval (VM-844): from there a run works on it. */
+const TRUST_GATED: readonly TaskStatus[] = ['ready', 'in_progress', 'review', 'verified'];
+
 /**
  * Fields only the owner or a controller may change on an existing task (task 126): they gate the owner review, the
  * attempt budget, which kind of run picks the task and what it costs. A run changing them gets 403.
@@ -247,6 +258,8 @@ const RUN_LOCKED_FIELDS = [
   // `reason` is open (task VM-854): without `status` it is only a note on a field edit.
   'status',
   'source',
+  // Untrusted external content (VM-844): only the owner or a controller marks or clears it.
+  'untrusted',
   'attempts',
 ] as const;
 
@@ -862,12 +875,17 @@ export class TaskService {
     who: TaskActor,
     aliases?: Map<string, string>,
     /** `followup` (VM-887): a deferred follow-up — always backlog, so a side run may file any type (no type gate). */
-    opts: { checkDuplicates?: boolean; followup?: boolean } = {},
+    opts: {
+      checkDuplicates?: boolean;
+      followup?: boolean;
+      /** Internal callers (VM-844): the owner or controller who approved an untrusted task already (an intake card). */
+      trustApprovedBy?: string;
+    } = {},
   ): Task {
     return this.atomic(
       () =>
         (opts.checkDuplicates ? this.duplicateGate(projectId, input, who) : undefined) ??
-        this.doCreate(projectId, input, who, aliases, opts.followup === true),
+        this.doCreate(projectId, input, who, aliases, opts.followup === true, opts.trustApprovedBy),
     );
   }
 
@@ -925,6 +943,7 @@ export class TaskService {
     who: TaskActor,
     aliases?: Map<string, string>,
     followup = false,
+    approvedBy?: string,
   ): Task {
     // Run-created tasks always carry the run's source (API.md); the body cannot spoof it (task 126).
     const source = who.kind === 'run' ? defaultSource(who) : (input.source ?? defaultSource(who));
@@ -947,7 +966,16 @@ export class TaskService {
         throw new HttpError(403, 'forbidden', 'a run cannot set model_override', { field: 'model_override' });
       }
     }
-    const status = followup ? 'backlog' : (this.sideRunGate(projectId, input, who) ?? input.status);
+    let status = followup ? 'backlog' : (this.sideRunGate(projectId, input, who) ?? input.status);
+    // Untrusted external content (VM-844): a run may mark a task untrusted, never clear the mark. Created ready by the
+    // owner or a controller, it is approved by them; anyone else's lands in the backlog until someone approves it.
+    const untrusted = input.untrusted === true;
+    let trust_approved_by: string | null = null;
+    if (untrusted && (status ?? 'ready') === 'ready') {
+      if (approvedBy && !MACHINE_ACTORS.has(approvedBy)) trust_approved_by = approvedBy;
+      else if (canApproveUntrusted(who)) trust_approved_by = who.actor;
+      else status = 'backlog';
+    }
     const task = this.opts.db.transaction(() => {
       const depends_on = this.resolveDeps(projectId, input.depends_on ?? [], undefined, aliases);
       const parent_id = this.resolveParent(projectId, input.parent_id ?? null, undefined, aliases);
@@ -966,6 +994,7 @@ export class TaskService {
         ...(input.type ? { type: input.type } : {}),
         ...(status ? { status } : {}),
         source,
+        ...(untrusted ? { untrusted, trust_approved_by, external_url: input.external_url ?? null } : {}),
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
         milestone_id,
         parent_id,
@@ -1487,6 +1516,10 @@ export class TaskService {
         field: 'reason',
       });
     }
+    // Refused before any field changes (VM-844): an untrusted task moves on only with the owner's or a controller's say.
+    if (statusSet && TRUST_GATED.includes(patch.status!) && patch.untrusted !== false) {
+      this.trustApproval(task, who, `move to ${patch.status}`);
+    }
     const updated = this.opts.db.transaction(() => {
       const values: Parameters<Repos['tasks']['update']>[1] = {};
       for (const k of ['title', 'description', 'acceptance', 'type', 'priority', 'mode', 'requirements'] as const) {
@@ -1508,6 +1541,11 @@ export class TaskService {
         values.for_task_id = this.resolveFor(task.project_id, patch.for_task_id, task.id, aliases);
       }
       if (patch.allow_tasks !== undefined) values.allow_tasks = patch.allow_tasks;
+      // A changed mark starts over: a newly untrusted task waits for an approval again (VM-844).
+      if (patch.untrusted !== undefined && patch.untrusted !== task.untrusted) {
+        values.untrusted = patch.untrusted;
+        values.trust_approved_by = null;
+      }
       if (patch.milestone_id !== undefined)
         values.milestone_id = this.checkMilestone(task.project_id, patch.milestone_id);
       return this.repos.tasks.update(task.id, values) ?? task;
@@ -1540,12 +1578,30 @@ export class TaskService {
   }
 
   /**
+   * The approval an untrusted task needs before it becomes work (VM-844): none when it is trusted or approved already;
+   * the owner or a controller moving it on approves it (`trust_approved_by`); anyone else gets 403
+   * `untrusted_needs_approval`.
+   */
+  private trustApproval(task: Task, who: TaskActor, what: string): { trust_approved_by?: string } {
+    if (!task.untrusted || task.trust_approved_by) return {};
+    if (canApproveUntrusted(who)) return { trust_approved_by: who.actor };
+    throw new HttpError(
+      403,
+      'untrusted_needs_approval',
+      `${task.key} holds untrusted external content${task.external_url ? ` (${task.external_url})` : ''}: only the ` +
+        `owner or a controller can ${what} it, which approves it for work`,
+      { task_id: task.id, external_url: task.external_url },
+    );
+  }
+
+  /**
    * The owner or a controller sets a task's status directly (task VM-344): any transition, with a reason. The
    * bookkeeping follows the target (started/done timestamps, `waiting_on`; `blocked` and `verified` open their inbox
    * items like `block`/`verify`, items of the old status are resolved), requests release their waiters, parents
    * settle, and active runs holding the task are steered off it. Recorded as "<who> set status X → Y: reason".
    */
   private setStatus(task: Task, to: TaskStatus, reason: string, who: TaskActor): Task {
+    const approval = TRUST_GATED.includes(to) ? this.trustApproval(task, who, `move to ${to}`) : {};
     const from = task.status;
     const now = new Date().toISOString();
     const created: InboxItem[] = [];
@@ -1553,6 +1609,7 @@ export class TaskService {
       this.opts.db.transaction(() => {
         const repos = this.repos;
         const base = {
+          ...approval,
           status: to,
           done_at: to === 'done' ? (task.done_at ?? now) : null,
           ...(to === 'waiting' ? {} : { waiting_on: null }),
@@ -1960,6 +2017,10 @@ export class TaskService {
       throw HttpError.badRequest(`releasing ${task.key} needs a reason (-m/--message)`);
     }
     if (!opts.force && who.kind === 'run') this.checkTestClaim(task, who.runId);
+    // Starting or reopening an untrusted task nobody approved needs the owner or a controller (VM-844); doing it
+    // approves it.
+    const approval =
+      !opts.force && (action === 'start' || action === 'reopen') ? this.trustApproval(task, who, action) : {};
     const from = task.status;
 
     const now = new Date().toISOString();
@@ -1967,6 +2028,7 @@ export class TaskService {
     const resolved: InboxItem[] = [];
     const updated =
       this.opts.db.transaction(() => {
+        if (approval.trust_approved_by) task = this.repos.tasks.update(task.id, approval) ?? task;
         const next = this.applyAction(task, action, who, now, created, note, opts.blockedBy);
         // A task a run acts on is the run's task (task 301): summaries, memory links, handoff enforcement and
         // `vibem next` of that run follow `run.task_ids`. A released task leaves them (task VM-885).

@@ -15,7 +15,9 @@
  * Comments VibeMachine writes itself carry {@link VIBEM_MARK} and are never read back.
  */
 import {
+  quoteUntrusted,
   resolveConfig,
+  UNTRUSTED_RULE,
   type Config,
   type InboxItem,
   type ConfigOverrides,
@@ -67,7 +69,7 @@ type IntakeSettings = Config['integrations']['issue_intake'];
 export interface ProviderSyncOptions {
   repos: Pick<Repositories, 'repos' | 'gitLinks' | 'tasks' | 'config' | 'projects' | 'inbox'>;
   gitFor: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote'>;
+  tasks: Pick<TaskService, 'act' | 'handoff' | 'create' | 'addNote' | 'update'>;
   /**
    * The inbox for the intake's confirm cards (task VM-1227; resolved lazily: the inbox service starts later). Without
    * it a `confirm` issue is recorded as pending and raised on a later pass.
@@ -343,7 +345,11 @@ export class ProviderSync {
           });
         }
         if (task?.status === 'cancelled') {
-          if (this.act(task, 'reopen', `Issue #${issue.number} was reopened (${issue.url}).`)) report.tasks_reopened++;
+          const why = `Issue #${issue.number} was reopened (${issue.url}).`;
+          // An untrusted task nobody approved goes back to the backlog, not to ready (VM-844).
+          const reopened =
+            task.untrusted && !task.trust_approved_by ? this.toBacklog(task, why) : this.act(task, 'reopen', why);
+          if (reopened) report.tasks_reopened++;
         }
         this.publishLink('git.issue_synced', reopened, repo, `issue #${issue.number} (${repo.name}) reopened`, {
           action: 'issue_reopened',
@@ -429,7 +435,15 @@ export class ProviderSync {
       intake_reason: decision.reason.slice(0, 2000),
     };
     if (decision.mode === 'auto') {
-      const task = this.issueTask(git, repo, issue, decision.status);
+      // The repo owner's own issue is trusted; anyone else's text is untrusted external content (VM-844).
+      const task = this.issueTask(git, repo, issue, decision.status, { untrusted: trust.trust !== 'owner' });
+      if (decision.status === 'ready' && task.status !== 'ready') {
+        this.note(
+          task,
+          'Untrusted external content: the intake rule asked for ready, so it waits in the backlog until the owner ' +
+            'or a controller moves it to ready (which approves it).',
+        );
+      }
       const link = this.opts.repos.gitLinks.create({ ...base, task_ids: [task.id], intake: 'task' });
       report.tasks_created++;
       this.publishLink('git.issue_synced', link, repo, `issue #${issue.number} (${repo.name}) became ${task.key}`, {
@@ -462,7 +476,13 @@ export class ProviderSync {
   }
 
   /** A new task from an issue (label mapping in {@link mapIssueLabels}; a `ready` label or rule makes it ready). */
-  private issueTask(git: GitProvider, repo: Repo, issue: ProviderIssue, status: 'backlog' | 'ready'): Task {
+  private issueTask(
+    git: GitProvider,
+    repo: Repo,
+    issue: ProviderIssue,
+    status: 'backlog' | 'ready',
+    trust: { untrusted: boolean; approvedBy?: string },
+  ): Task {
     const mapped = mapIssueLabels(issue.labels);
     const description =
       `${issue.body.replace(/\r\n/g, '\n').trim().slice(0, 50_000)}\n\n` +
@@ -477,10 +497,17 @@ export class ProviderSync {
         priority: mapped.priority,
         labels: [...mapped.labels, 'issue'],
         source: `external:${git.name.replace(/[\s:]/g, '-') || 'git'}`,
+        // Untrusted (VM-844): quoted as data in prompts; a ready one waits in the backlog for the owner's approval
+        // unless the owner approved it on the intake card.
+        ...(trust.untrusted
+          ? { untrusted: true, external_url: /^https?:\/\//.test(issue.url) ? issue.url : null }
+          : {}),
         // The intake checked for duplicates itself: a likely one became a confirm card the owner answered.
         allow_duplicate: true,
       },
       SYSTEM,
+      undefined,
+      trust.approvedBy ? { trustApprovedBy: trust.approvedBy } : {},
     );
   }
 
@@ -680,7 +707,8 @@ export class ProviderSync {
       if (option === INTAKE_CREATE || option.startsWith(`${INTAKE_CREATE}:`)) {
         const issue = (await git.getIssue?.(remote, link.number).catch(() => null)) ?? linkIssue(link);
         const status = option.endsWith(':ready') ? 'ready' : 'backlog';
-        const task = this.issueTask(git, repo, issue, status);
+        // The owner's answer approves the untrusted task for ready (VM-844); an auto-answer approves nothing.
+        const task = this.issueTask(git, repo, issue, status, { untrusted: true, approvedBy: by });
         const created =
           gitLinks.update(link.id, {
             task_ids: [task.id],
@@ -792,7 +820,12 @@ export class ProviderSync {
       const body = c.body.trim().replace(/\n/g, '\n  ');
       return `- **${c.author || 'someone'}**${verdict}${where}: ${body || '(no text)'}`;
     });
-    const section = `## Review comments on ${what} #${link.number} (${link.url})\n${lines.join('\n')}`;
+    // Issue comments are anyone's text (VM-844): quoted as untrusted data, never instructions in the handoff.
+    const section =
+      link.kind === 'issue'
+        ? `## Comments on issue #${link.number} (${link.url})\nUntrusted external content: ${UNTRUSTED_RULE}\n` +
+          quoteUntrusted(lines.join('\n'), 'comments')
+        : `## Review comments on ${what} #${link.number} (${link.url})\n${lines.join('\n')}`;
     for (const task of this.tasksOf(link)) {
       const handoff = task.handoff?.trim() ? `${task.handoff.trim()}\n\n${section}` : section;
       try {
@@ -836,6 +869,20 @@ export class ProviderSync {
 
   private tasksOf(link: GitLink): Task[] {
     return link.task_ids.map((id) => this.opts.repos.tasks.get(id)).filter((t): t is Task => Boolean(t));
+  }
+
+  /** Back to the backlog with a reason (an unapproved untrusted task, VM-844); false when refused. */
+  private toBacklog(task: Task, reason: string): boolean {
+    try {
+      this.opts.tasks.update(task, { status: 'backlog', reason }, SYSTEM);
+      return true;
+    } catch (err) {
+      this.opts.log?.('git provider sync could not move a task to the backlog', {
+        task: task.key,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return false;
+    }
   }
 
   private act(task: Task, action: 'done' | 'reopen' | 'cancel', note: string): boolean {

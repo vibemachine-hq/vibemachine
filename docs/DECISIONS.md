@@ -4108,3 +4108,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   synchronous secret lookup, a Vault outage fails the run before anything was deployed (never halfway), and one run
   sees one value even if the secret rotates while it runs. A global pipeline may name only integrations that are not
   limited to projects, the same rule as its vault secrets.
+- **2026-12-08 — Untrusted issue tasks: an explicit mark, approval by moving them on (agent decision, task VM-844).**
+  The mark is a task column (`untrusted`, with `external_url` and `trust_approved_by`), not derived from
+  `source: external:*`: CI-failure bug tasks keep `external:<kind>` and stay trusted. Issues by the repo owner are
+  trusted; everyone else's (collaborators too) are untrusted. There is no separate approve action: the owner or a
+  controller moving the task to ready (or starting it, or answering the intake card with "Create task (ready)") is the
+  approval; the `system` actor and inbox auto-answers never approve. Pull-request review comments stay unquoted in the
+  handoff (the reviewers of VibeMachine's own pull requests); only issue comments are quoted as untrusted data.

@@ -5,6 +5,7 @@
  */
 import type { ApprovedDesign, TaskNext, TaskNote } from '../schemas/task.js';
 import { isOpenAssumption } from '../constants.js';
+import { untrustedTaskBlock } from './untrusted.js';
 
 const LIMITS = {
   title: 200,
@@ -56,9 +57,20 @@ export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): st
   if (!t) return `No actionable task${opts.mode ? ` for ${opts.mode}` : ''}.${next.reason ? `\n${next.reason}` : ''}`;
   const lines: string[] = [];
   const meta = [t.status, `P${t.priority}`, t.type, ...(t.labels.length ? [t.labels.join(',')] : [])];
-  lines.push(`${t.key} ${cut(oneLine(t.title), LIMITS.title)} (${meta.join(' · ')})`);
+  // Untrusted external content (VM-844): title and description only as quoted data under a notice.
+  const untrusted = t.untrusted === true;
+  const title = untrusted ? '(untrusted external content, quoted below)' : cut(oneLine(t.title), LIMITS.title);
+  lines.push(`${t.key} ${title} (${meta.join(' · ')})`);
   if (t.attempts > 0) lines.push(`Attempt ${t.attempts + 1} of ${t.max_attempts}.`);
-  if (t.description.trim()) lines.push('', cut(t.description, LIMITS.description));
+  if (untrusted) {
+    lines.push(
+      '',
+      untrustedTaskBlock(
+        { ...t, title: cut(oneLine(t.title), LIMITS.title), external_url: t.external_url ?? null },
+        { maxDescription: LIMITS.description },
+      ),
+    );
+  } else if (t.description.trim()) lines.push('', cut(t.description, LIMITS.description));
   if (t.acceptance.length > 0) {
     lines.push('', 'Acceptance:');
     for (const a of t.acceptance.slice(0, LIMITS.acceptanceItems))

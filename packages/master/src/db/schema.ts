@@ -324,6 +324,10 @@ export const tasks = sqliteTable(
     type: text('type').$type<TaskType>().notNull(),
     status: text('status').$type<TaskStatus>().notNull(),
     source: text('source').notNull(),
+    /** Untrusted external content (VM-844): quoted as data in prompts; ready only after the owner's approval. */
+    untrusted: bool('untrusted').notNull().default(false),
+    external_url: text('external_url'),
+    trust_approved_by: text('trust_approved_by'),
     priority: integer('priority').notNull(),
     milestone_id: text('milestone_id').references(() => milestones.id, { onDelete: 'set null' }),
     parent_id: text('parent_id').references((): AnySQLiteColumn => tasks.id, { onDelete: 'set null' }),

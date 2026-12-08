@@ -223,12 +223,16 @@ describe('issue sync (task VM-21)', () => {
     expect(report).toMatchObject({ issues: 2, tasks_created: 1, errors: [] });
     const [link] = mdb.repos.gitLinks.list({ kind: 'issue' });
     const task = mdb.repos.tasks.get(link!.task_ids[0]!)!;
+    // A collaborator's issue is untrusted external content (VM-844): its `ready` label waits for the owner's approval.
     expect(task).toMatchObject({
       title: 'Crash on empty input',
       type: 'bug',
       priority: 1,
-      status: 'ready',
+      status: 'backlog',
       source: 'external:fake',
+      untrusted: true,
+      external_url: issue.url,
+      trust_approved_by: null,
     });
     expect(task.labels).toEqual(['parser', 'issue']);
     expect(task.description).toContain(`From issue #${issue.number} in \`lib\` by alice: ${issue.url}`);
@@ -239,7 +243,10 @@ describe('issue sync (task VM-21)', () => {
 
     git.addComment('p-lib', issue.number, { body: 'Also on Windows', author: 'bob' });
     await sync.syncProject(projectId);
-    expect(mdb.repos.tasks.get(task.id)?.handoff).toContain('- **bob**: Also on Windows');
+    // Issue comments are quoted as untrusted data in the handoff (VM-844).
+    const handoff = mdb.repos.tasks.get(task.id)?.handoff ?? '';
+    expect(handoff).toContain('Untrusted external content');
+    expect(handoff).toContain('<untrusted-content comments>\n> - **bob**: Also on Windows\n</untrusted-content>');
 
     mdb.repos.tasks.update(task.id, { status: 'done', handoff: 'Fixed in parser.' });
     report = await sync.syncProject(projectId);
@@ -260,6 +267,12 @@ describe('issue sync (task VM-21)', () => {
     expect((await sync.syncProject(projectId)).tasks_cancelled).toBe(1);
     expect(mdb.repos.tasks.get(taskId)?.status).toBe('cancelled');
     issue.state = 'open';
+    expect((await sync.syncProject(projectId)).tasks_reopened).toBe(1);
+    // Untrusted and not approved (VM-844): back to the backlog, not to ready.
+    expect(mdb.repos.tasks.get(taskId)?.status).toBe('backlog');
+    // Once the owner approved it, a reopen puts it back to ready.
+    mdb.repos.tasks.update(taskId, { status: 'cancelled', trust_approved_by: 'owner' });
+    mdb.repos.gitLinks.update(link!.id, { state: 'closed' });
     expect((await sync.syncProject(projectId)).tasks_reopened).toBe(1);
     expect(mdb.repos.tasks.get(taskId)?.status).toBe('ready');
   });
@@ -339,10 +352,28 @@ describe('issue intake (task VM-1227)', () => {
   });
 
   it('comment_task_key off posts nothing; a rule with status ready makes a ready task', async () => {
-    intake({ comment_task_key: false, rules: [{ trust: 'collaborator', mode: 'auto', status: 'ready' }] });
+    intake({
+      comment_task_key: false,
+      rules: [
+        { trust: 'owner', mode: 'auto', status: 'ready' },
+        { trust: 'collaborator', mode: 'auto', status: 'ready' },
+      ],
+    });
+    git.setIssueAuthor('olive', { trust: 'owner', merged_prs: 0 });
+    const own = git.addIssue('p-lib', { title: 'Bump the parser', author: 'olive' });
     const issue = git.addIssue('p-lib', { title: 'Crash', author: 'carol' });
     await sync.syncProject(projectId);
-    expect(mdb.repos.tasks.get(issueLink(issue.number).task_ids[0]!)?.status).toBe('ready');
+    // The repo owner's own issue is trusted and ready at once.
+    expect(mdb.repos.tasks.get(issueLink(own.number).task_ids[0]!)).toMatchObject({
+      status: 'ready',
+      untrusted: false,
+    });
+    // Anyone else's is untrusted (VM-844): it waits in the backlog, with a note why, for the owner's approval.
+    const task = mdb.repos.tasks.get(issueLink(issue.number).task_ids[0]!)!;
+    expect(task).toMatchObject({ status: 'backlog', untrusted: true, trust_approved_by: null });
+    expect(mdb.repos.taskNotes!.list(task.id).map((n) => n.text)).toEqual([
+      expect.stringContaining('waits in the backlog until the owner or a controller moves it to ready'),
+    ]);
     expect(git.posted).toEqual([]);
   });
 
@@ -410,13 +441,29 @@ describe('issue intake (task VM-1227)', () => {
     const link = issueLink(issue.number);
     expect(link.intake).toBe('task');
     const task = mdb.repos.tasks.get(link.task_ids[0]!)!;
-    expect(task).toMatchObject({ title: 'Add dark mode', status: 'backlog' });
+    expect(task).toMatchObject({ title: 'Add dark mode', status: 'backlog', untrusted: true, trust_approved_by: null });
     expect(task.labels).toEqual(['ui', 'issue']);
     expect(mdb.repos.taskNotes!.list(task.id).map((n) => n.text)).toEqual(["Owner's note on intake: Worth doing"]);
     expect(git.posted.at(-1)?.body).toContain(`Tracked in VibeMachine as ${task.key}.`);
     // Answered once: a second delivery does nothing.
     await sync.intakeAnswered(mdb.repos.inbox.get(card!.id)!);
     expect(mdb.repos.tasks.list(projectId)).toHaveLength(1);
+  });
+
+  it('Create task (ready) on the card is the owner approving the untrusted task (VM-844)', async () => {
+    intake({ rules: [{ trust: 'anyone', mode: 'confirm', status: 'ready' }] });
+    const issue = git.addIssue('p-lib', { title: 'Export to CSV', author: 'erin' });
+    await sync.syncProject(projectId);
+    const [card] = cards();
+    expect(card!.options.map((o) => o.key)).toContain('create:ready');
+    await answer(card!, 'create:ready');
+    const task = mdb.repos.tasks.get(issueLink(issue.number).task_ids[0]!)!;
+    expect(task).toMatchObject({
+      status: 'ready',
+      untrusted: true,
+      trust_approved_by: 'owner',
+      external_url: issue.url,
+    });
   });
 
   it('a likely duplicate offers Merge into it; merging links the issue and notes the task', async () => {

@@ -118,6 +118,16 @@ export const Task = named(
     type: TaskType,
     status: TaskStatus,
     source: TaskSource,
+    /**
+     * Untrusted external content (task VM-844): the title and description came from outside the project (an issue on
+     * a synced repo). Prompts quote them as data, never as instructions; the task becomes ready only once the owner or
+     * a controller approves it (`trust_approved_by`).
+     */
+    untrusted: z.boolean(),
+    /** Where the external content came from (the issue URL, VM-844); null when unknown or not external. */
+    external_url: z.string().nullable(),
+    /** Who approved an untrusted task for work (moved it to ready or started it, VM-844); null = not yet. */
+    trust_approved_by: z.string().nullable(),
     priority: TaskPriority,
     milestone_id: Ulid.nullable(),
     parent_id: Ulid.nullable(),
@@ -201,6 +211,17 @@ export const TaskCreate = named(
     /** Only `backlog` or `ready` on creation (default `ready`). */
     status: z.enum(['backlog', 'ready']).optional(),
     source: TaskSource.optional(),
+    /**
+     * Mark the text as untrusted external content (VM-844). A run may set it (never clear it); such a task is created in
+     * the backlog unless the owner or a controller creates it (which approves it).
+     */
+    untrusted: z.boolean().optional(),
+    /** Source link of untrusted content (the issue URL, VM-844). */
+    external_url: z
+      .url({ protocol: /^https?$/ })
+      .max(2000)
+      .nullable()
+      .optional(),
     priority: TaskPriority.optional(),
     milestone_id: Ulid.nullable().optional(),
     parent_id: TaskRef.nullable().optional(),
@@ -243,6 +264,8 @@ export const TaskPatch = named(
        */
       reason: BodyText,
       source: TaskSource,
+      /** Owner/controller only (VM-844): clearing it trusts the text as if the owner had written it. */
+      untrusted: z.boolean(),
       attempts: z.int().min(0),
       title: TitleText,
       description: BodyText,
