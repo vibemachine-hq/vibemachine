@@ -151,18 +151,22 @@ export function resetLabel(iso: string | null, now = Date.now()): string {
  * A vault-backed account whose secret is gone (VM-1323, the doctor's `account.<id>` check): runs on it fail, or work only
  * on the nodes with their own login. Null while the secret is there (or the account has none).
  */
-export function missingCredential(a: Account): { label: string; tone: Tone; reason: string } | null {
+export function missingCredential(a: Account): { label: string; tone: Tone; line: string; reason: string } | null {
   if (!a.secret_missing || !a.secret) return null;
-  const fix = `store it again (Re-login, or vibem secret set ${a.secret})`;
-  return a.nodes.length
+  // The visible line fits the narrow State column (the Nodes column names the secret); the tooltip says it all.
+  const fix = `store it again with Replace token or \`vibem secret set ${a.secret}\``;
+  const n = a.nodes.length;
+  return n
     ? {
         label: 'secret missing',
         tone: 'yellow',
-        reason: `Vault secret ${a.secret} not found: works only on the ${a.nodes.length} node${a.nodes.length === 1 ? '' : 's'} it is logged in on; ${fix}.`,
+        line: `Works only on its ${n} node login${n === 1 ? '' : 's'}.`,
+        reason: `Vault secret ${a.secret} not found: ${a.name} works only on the ${n} node${n === 1 ? '' : 's'} it is logged in on; ${fix}.`,
       }
     : {
         label: 'no credential',
         tone: 'red',
+        line: 'Vault secret gone: runs fail. Replace token.',
         reason: `Vault secret ${a.secret} not found: runs on ${a.name} fail; ${fix}.`,
       };
 }
@@ -606,9 +610,10 @@ function AccountState({ a, now }: { a: Account; now: number }) {
       </div>
       {missing ? (
         <div
+          title={missing.reason}
           className={`mt-0.5 line-clamp-3 text-[11px] [overflow-wrap:anywhere] ${missing.tone === 'red' ? 'text-red' : 'text-tx2'}`}
         >
-          {missing.reason}
+          {missing.line}
         </div>
       ) : null}
       {state === 'limited' && until && (

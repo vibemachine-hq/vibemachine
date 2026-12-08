@@ -293,6 +293,8 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('Vault secret CLAUDE_SETUP_TOKEN not found: runs on claude-main fail');
     expect(html.match(/>secret missing</g)).toHaveLength(2);
     expect(html).toContain('works only on the 1 node it is logged in on');
+    expect(html).toContain('>Vault secret gone: runs fail. Replace token.<');
+    expect(html).toContain('>Works only on its 1 node login.<');
     expect(html).toContain('vault · secret missing');
     // Only the healthy account still shows a green ok (desktop row + phone card).
     expect(html.match(/>ok</g)).toHaveLength(2);
