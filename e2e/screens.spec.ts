@@ -4149,6 +4149,15 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await page.getByLabel('Compare with run').selectOption({ index: 1 });
   await expect(page.getByLabel('Image compare').locator('img')).toHaveCount(2);
   await check(page, w, info, 'run-artifacts-compare');
+  // VM-1236: the design run's screenshots (playlist-export-*) share no name with an earlier run's, so there is
+  // nothing to compare with: no select (it listed the test runs and showed only "No screenshot named …").
+  const design = runs.find((r) => r.mode === 'design')!;
+  await page.goto(`${base()}/projects/sync-music/runs/${design.id}?tab=artifacts`);
+  await settle(page);
+  await expect(page.getByRole('button', { name: 'Show playlist-export-1280.png' })).toBeVisible();
+  await expect(page.getByLabel('Compare with run')).toHaveCount(0);
+  await expect(page.getByText(/“Compare with run”/)).toHaveCount(0);
+  await check(page, w, info, 'vm1236-design-artifacts');
 });
 
 test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392, VM-1234)', async ({

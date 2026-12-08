@@ -46,12 +46,20 @@ export function screenshotsOf(items: readonly Artifact[]): Artifact[] {
     .sort((x, y) => x.name.localeCompare(y.name, 'en', { numeric: true }));
 }
 
-/** Earlier runs of the project that uploaded screenshots, newest first (candidates for "Compare with run …"). */
-export function compareRuns(all: readonly Artifact[], run: Pick<Run, 'id'>): { runId: string; at: string }[] {
+/**
+ * Earlier runs of the project with a screenshot named like one of this run's (`names`), newest first: the candidates
+ * for "Compare with run …". A run whose screenshots share no name would only show "No screenshot named …" (VM-1236).
+ */
+export function compareRuns(
+  all: readonly Artifact[],
+  run: Pick<Run, 'id'>,
+  names: readonly string[],
+): { runId: string; at: string }[] {
+  const wanted = new Set(names);
   const byRun = new Map<string, string>();
   for (const a of screenshotsOf(all)) {
     // Run ids are ULIDs: lexical order is creation order, so "earlier run" = smaller id.
-    if (!a.run_id || a.run_id >= run.id) continue;
+    if (!a.run_id || a.run_id >= run.id || !wanted.has(a.name)) continue;
     const prev = byRun.get(a.run_id);
     if (!prev || a.created_at > prev) byRun.set(a.run_id, a.created_at);
   }
@@ -348,7 +356,13 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
         })
       ).items as Artifact[],
   });
-  const candidates = earlier.data ? compareRuns(earlier.data, run) : [];
+  const candidates = earlier.data
+    ? compareRuns(
+        earlier.data,
+        run,
+        shots.map((s) => s.name),
+      )
+    : [];
   const current = shots.find((s) => s.id === selected) ?? shots[0]!;
   const twin =
     against && earlier.data
@@ -435,7 +449,9 @@ function ScreenshotGallery({ run, project, shots }: { run: Run; project: Project
           ))}
         </ul>
         <p className="px-3 pb-2 text-[12px] text-tx3">
-          Pick a screenshot to view it; “Compare with run” puts the same-named screenshot of an earlier run beside it.
+          {candidates.length > 0
+            ? 'Pick a screenshot to view it; “Compare with run” puts the same-named screenshot of an earlier run beside it.'
+            : 'Pick a screenshot to view it.'}
         </p>
       </div>
     </Card>
