@@ -4130,3 +4130,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   refines the VM-844 entry (review comments unquoted). On a public repo anyone can review VibeMachine's pull requests,
   so comments by authors below collaborator are quoted as untrusted data in the handoff and their "request changes"
   reopens nothing. A provider without an author lookup (Bitbucket) therefore quotes every review comment.
+- **Creating guards refuse the call, the run goes on** (owner request, VM-1309, 2026-12-08): run guards on creating actions (`tasks_created`, `inbox_items`,
+  `prompt_edits`, `memory_entries`) refuse only the call over the limit (429 `guard_exceeded`, `stopped: false`, a
+  `hint`); the run goes on, the owner gets one low-urgency notice per run and guard (updated with the refused count)
+  instead of a "Run stopped" health item. Two bug-hunt research runs were cut off before their report while filing real
+  findings. `api_calls` still stops the run at the first excess; `guards.stop_after_refusals` (default null = off)
+  stops a loop of refused creating calls in a row.

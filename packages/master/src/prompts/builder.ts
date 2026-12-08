@@ -53,6 +53,8 @@ it may be killed at any moment.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
   \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
+- \`guard_exceeded\` refuses one call past your run's limit (tasks, memory…), the run goes on: stop filing, put the rest
+  in your handoff.
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
 - No secrets in git, logs, tasks, memory or artifacts.
 

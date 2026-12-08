@@ -178,9 +178,12 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   (`guards.rate.{run,controller,owner}`: `per_minute` refill, `burst` size) → **429 `rate_limited`** with
   `Retry-After`. Run tokens also count per run: every request (`api_calls`), task creates (incl. bulk create ops),
   inbox items, prompt edits and memory entries against `guards.run.<mode>` (`guards.controller` for controller/chat
-  runs); the first excess → **429 `guard_exceeded`** (`details: {guard, limit, count}`), the run is stopped
-  (`reason: guard`, its token dies) and a `blocked` inbox item lists the counts and the last requests. A run may raise
-  its own `tasks_created` limit once (`POST /runs/:id/guards/raise`, VM-445, below).
+  runs); an excess → **429 `guard_exceeded`** (`details: {guard, limit, count, stopped, refused?, hint?}`). It no
+  longer means the run was stopped (VM-1309): over a creating guard only that call is refused (`stopped: false`,
+  `refused` = calls refused so far, `hint` what to do) and a low-urgency notice per run and guard counts them; only
+  `api_calls`, or `guards.stop_after_refusals` refused creating calls in a row (off by default), stop the run
+  (`stopped: true`, `reason: guard`, its token dies, a health item lists the counts and the last requests). A run may
+  raise its own `tasks_created` limit once (`POST /runs/:id/guards/raise`, VM-445, below).
 - Correlation (SPEC §17.9): every response carries `X-Request-Id` (a well-formed incoming one — `[A-Za-z0-9._:-]`,
   ≤ 128 chars — is kept, otherwise `req-<hex>`) and a W3C `traceparent` (the caller's trace id is continued when
   its `traceparent` is valid, with the master's own span id). Log lines carry `request_id`, `trace_id` and, where
@@ -404,7 +407,7 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   checked like `POST /projects/:id/tasks` (side-run gate, source, `max_attempts`, duplicates); their `update`,
   `delete` and `action` ops fail with `forbidden` (the single routes keep the run's scope). Every create op counts
   against `guards.run.<mode>.tasks_created`; a request that would pass the limit is refused whole (429
-  `guard_exceeded`) and stops the run.
+  `guard_exceeded`); the run goes on (VM-1309).
 
 ## Lanes (SPEC §17.35, task 474)
 | Method | Path | Scopes | CLI |

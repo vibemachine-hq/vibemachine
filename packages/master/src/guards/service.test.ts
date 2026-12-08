@@ -57,3 +57,91 @@ describe('GuardService memory (VM-688)', () => {
     }
   });
 });
+
+describe('GuardService creating guards (VM-1309)', () => {
+  function setup(overrides: Record<string, unknown>) {
+    const mdb = memoryDb();
+    const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    const guards = new GuardService({ repos: mdb.repos, transaction: mdb.transaction, events });
+    const project = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha', config_overrides: overrides as never });
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'research',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const principal = {
+      via: 'token',
+      scope: `run:${run.id}`,
+      grant: { kind: 'run', run: run.id, project: project.id },
+      token: { id: 'tok' },
+    } as unknown as Principal;
+    const attempt = (op: string) => {
+      try {
+        guards.check(principal, op, 'POST', '/x', {});
+        return null;
+      } catch (e) {
+        return e as { statusCode: number; code: string; details: Record<string, unknown> };
+      }
+    };
+    return { mdb, guards, run, attempt };
+  }
+
+  it('refuses only the call over a creating guard: no stop, no health item, one notice updated in place', () => {
+    const { mdb, run, attempt } = setup({ guards: { run: { research: { tasks_created: 2 } } } });
+    try {
+      expect(attempt('createTask')).toBeNull();
+      expect(attempt('createTask')).toBeNull();
+      for (let i = 1; i <= 4; i++) {
+        expect(attempt('createTask')).toMatchObject({
+          statusCode: 429,
+          code: 'guard_exceeded',
+          details: { guard: 'tasks_created', limit: 2, count: 2, refused: i, stopped: false },
+        });
+      }
+      // Reads and other creating actions go on.
+      expect(attempt('listTasks')).toBeNull();
+      expect(attempt('createMemory')).toBeNull();
+      expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
+      const items = mdb.repos.inbox.list({});
+      expect(items.map((i) => [i.type, i.urgency, i.dedup_key])).toEqual([
+        ['notice', 'low', `guard-limit:${run.id}:tasks_created`],
+      ]);
+      expect(items[0]?.title).toBe(`Research run ${run.id} reached its tasks_created limit 2; 4 further calls refused`);
+    } finally {
+      mdb.close();
+    }
+  });
+
+  it('api_calls over the limit stops the run at the first excess', () => {
+    const { mdb, run, attempt } = setup({ guards: { run: { research: { api_calls: 2 } } } });
+    try {
+      expect(attempt('listTasks')).toBeNull();
+      expect(attempt('listTasks')).toBeNull();
+      expect(attempt('listTasks')).toMatchObject({ statusCode: 429, details: { guard: 'api_calls', stopped: true } });
+      expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+      expect(mdb.repos.inbox.list({}).map((i) => [i.type, i.dedup_key])).toEqual([['health', `guard:${run.id}`]]);
+    } finally {
+      mdb.close();
+    }
+  });
+
+  it('stop_after_refusals stops a loop of refused creating calls; an accepted creating call resets the streak', () => {
+    const { mdb, run, attempt } = setup({
+      guards: { run: { research: { tasks_created: 1 } }, stop_after_refusals: 2 },
+    });
+    try {
+      expect(attempt('createTask')).toBeNull();
+      expect(attempt('createTask')).toMatchObject({ details: { stopped: false } });
+      expect(attempt('createMemory')).toBeNull(); // accepted: the streak starts again
+      expect(attempt('createTask')).toMatchObject({ details: { stopped: false } });
+      expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
+      expect(attempt('createTask')).toMatchObject({ details: { refused: 3, stopped: true } });
+      expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+    } finally {
+      mdb.close();
+    }
+  });
+});

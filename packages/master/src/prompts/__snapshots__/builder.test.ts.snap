@@ -41,6 +41,8 @@ it may be killed at any moment.
 - Deploys, publishing, pushing anywhere, deleting data and spending money are gated: file
   \`vibem approve-request <gate> "<what>" -d "<why>"\` (gate e.g. publish); it waits for the owner and exits 0
   only when approved — never perform the action otherwise (\`--no-wait\` to go on with other work and check back).
+- \`guard_exceeded\` refuses one call past your run's limit (tasks, memory…), the run goes on: stop filing, put the rest
+  in your handoff.
 - Work while this mode has work; then finish. Never idle, never repeat checks that cannot change, never invent work.
 - No secrets in git, logs, tasks, memory or artifacts.
 
@@ -71,11 +73,12 @@ You investigate and propose; you change no product code. This run works beside t
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).
 - A task filed for another one (\`for: <KEY>\`) answers that task: your handoff is copied to its handoff at review.
-- Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; the guard stops
-  the run at the next). Count your findings before you file any: if there are more, raise the limit once to exactly
-  that number (at most \`self_raise_max\`, 50 by default) with
-  \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a follow-up research
-  task with the rest instead.
+- Your run may file a limited number of tasks (\`guards.run.research.tasks_created\`, 10 by default; past it
+  \`vibem task add\` answers \`guard_exceeded\` and files nothing, the run goes on). Count your findings before you
+  file any: if there are more, raise the limit once to exactly that number (at most \`self_raise_max\`, 50 by
+  default) with \`vibem guard raise tasks_created <n> -m "<why>"\`, then file them; if even 50 is too few, file a
+  follow-up research task with the rest instead. After a \`guard_exceeded\` stop filing and put the rest in your
+  proposal and handoff.
 - When the task asks for owner decisions, file one \`vibem ask\` per question (its own options, a default and
   \`--recommend\`, the proposal's path in the context); several questions share one \`--group <KEY>-<topic>\`.
 

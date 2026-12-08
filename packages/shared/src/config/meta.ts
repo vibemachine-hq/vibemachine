@@ -265,7 +265,10 @@ function guardEntries(): Record<string, Entry> {
       label: `${label} per {1} run`,
       description:
         `Runaway guard: the most ${what} a single {1} run may make. Past it further such requests are refused, ` +
-        'so a looping or prompt-injected agent cannot flood the project.',
+        'so a looping or prompt-injected agent cannot flood the project.' +
+        (key === 'api_calls'
+          ? ' The first call past it stops the run.'
+          : ' The run itself goes on (you get a low-urgency notice).'),
       control: num(1),
     };
     out[`guards.controller.${key}`] = {
@@ -1157,6 +1160,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: num(1),
       nullLabel: 'off',
       related: ['guards.run.{1}.tasks_created'],
+    },
+    'guards.stop_after_refusals': {
+      label: 'Stop a run after refused calls',
+      description:
+        'A run whose creating calls (tasks, inbox items, prompt edits, memory entries) are refused by its guards this ' +
+        'many times in a row is stopped as a runaway loop (you get a health item). Empty = never: a refused call ' +
+        'is only refused and the run goes on.',
+      control: num(1, 1000),
+      nullLabel: 'never',
+      related: ['guards.run.dev.tasks_created', 'guards.run.research.tasks_created'],
     },
     'guards.rate.*.per_minute': {
       label: 'Request rate ({1})',

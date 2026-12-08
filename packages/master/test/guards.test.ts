@@ -67,28 +67,96 @@ async function call(method: 'GET' | 'POST', url: string, bearer: string, payload
 }
 
 describe('run guards', () => {
-  it('a run creating tasks beyond its guard gets 429, is stopped with reason guard and the owner is told', async () => {
+  it('a run creating tasks beyond its guard gets 429 for that call and goes on; one notice counts the refusals (VM-1309)', async () => {
     const { run, secret } = devRun();
     for (let i = 0; i < 3; i++) {
       expect((await call('POST', '/projects/sync-music/tasks', secret, { title: `t${i}` })).status).toBe(201);
     }
     const over = await call('POST', '/projects/sync-music/tasks', secret, { title: 'one too many' });
     expect(over.status).toBe(429);
-    expect(over.body.error).toMatchObject({ code: 'guard_exceeded', details: { guard: 'tasks_created', limit: 3 } });
+    expect(over.body.error).toMatchObject({
+      code: 'guard_exceeded',
+      details: { guard: 'tasks_created', limit: 3, count: 3, refused: 1, stopped: false },
+    });
+    expect((over.body.error?.details as { hint: string }).hint).toContain('report or handoff');
     expect(mdb.repos.tasks.list(project.id)).toHaveLength(3);
-    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
-    const items = mdb.repos.inbox.list({ project_id: project.id });
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ type: 'health', run_id: run.id, dedup_key: `guard:${run.id}` });
-    expect(items[0]?.title).toContain('tasks_created');
-    expect(items[0]?.context).toContain('tasks_created: 3');
-    expect(items[0]?.context).toContain('POST /projects/:id/tasks');
-    expect(mdb.repos.events.list({ type: 'run.ended' })[0]?.data).toMatchObject({ reason: 'guard' });
-    // The run has ended, so its token is dead.
-    expect((await call('GET', '/projects/sync-music/tasks', secret)).status).toBe(401);
+    // Not stopped, no health item, no run.ended; the token still works.
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'running' });
+    expect(mdb.repos.events.list({ type: 'run.ended' })).toHaveLength(0);
+    expect(mdb.repos.inbox.list({ project_id: project.id, type: 'health' })).toHaveLength(0);
+    expect((await call('GET', '/projects/sync-music/tasks', secret)).status).toBe(200);
+    // Two more refusals update the one notice in place.
+    for (let i = 0; i < 2; i++) {
+      expect((await call('POST', '/projects/sync-music/tasks', secret, { title: `more ${i}` })).status).toBe(429);
+    }
+    const notices = mdb.repos.inbox.list({ project_id: project.id });
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({
+      type: 'notice',
+      urgency: 'low',
+      blocking: false,
+      run_id: run.id,
+      dedup_key: `guard-limit:${run.id}:tasks_created`,
+      title: `Dev run ${run.id} reached its tasks_created limit 3; 3 further calls refused`,
+    });
+    expect(notices[0]?.context).toContain('guards.run.dev.tasks_created');
+    expect(app.guards?.counts(run.id)).toMatchObject({ tasks_created: 3 });
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
   });
 
-  it('bulk creates of a run count op by op: a bulk past the limit is refused whole and stops the run (VM-880)', async () => {
+  it('inbox items, memory entries and prompt edits over their guard are refused the same way (VM-1309)', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { guards: { run: { dev: { inbox_items: 1, memory_entries: 1, prompt_edits: 1 } } } },
+    });
+    const { run } = devRun();
+    const guards = app.guards!;
+    const principal = {
+      via: 'token',
+      scope: `run:${run.id}`,
+      grant: { kind: 'run', run: run.id, project: project.id },
+      token: { id: 'tok-x' },
+    } as never;
+    for (const [op, guard] of [
+      ['createInboxItem', 'inbox_items'],
+      ['createMemory', 'memory_entries'],
+      ['putPrompt', 'prompt_edits'],
+    ] as const) {
+      guards.check(principal, op, 'POST', '/x', {});
+      let err: unknown;
+      try {
+        guards.check(principal, op, 'POST', '/x', {});
+      } catch (e) {
+        err = e;
+      }
+      expect(err, guard).toMatchObject({ statusCode: 429, code: 'guard_exceeded', details: { guard, stopped: false } });
+    }
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
+    const keys = mdb.repos.inbox.list({ project_id: project.id }).map((i) => [i.type, i.dedup_key]);
+    expect(keys.sort()).toEqual(
+      ['inbox_items', 'memory_entries', 'prompt_edits'].map((g) => ['notice', `guard-limit:${run.id}:${g}`]),
+    );
+  });
+
+  it('guards.stop_after_refusals: that many refused creating calls in a row stop the run as a loop (VM-1309)', async () => {
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { guards: { run: { dev: { tasks_created: 1 } }, stop_after_refusals: 3 } },
+    });
+    const { run, secret } = devRun();
+    const add = (title: string) => call('POST', '/projects/sync-music/tasks', secret, { title });
+    expect((await add('one')).status).toBe(201);
+    expect((await add('two')).body.error?.details).toMatchObject({ refused: 1, stopped: false });
+    expect((await add('three')).body.error?.details).toMatchObject({ refused: 2, stopped: false });
+    expect(mdb.repos.runs.get(run.id)?.status).toBe('running');
+    const third = await add('four');
+    expect(third.status).toBe(429);
+    expect(third.body.error?.details).toMatchObject({ guard: 'tasks_created', refused: 3, stopped: true });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+    const [health] = mdb.repos.inbox.list({ project_id: project.id, type: 'health' });
+    expect(health?.title).toBe('Run stopped after 3 refused tasks_created calls in a row (limit 1)');
+    expect(mdb.repos.events.list({ type: 'run.ended' })[0]?.data).toMatchObject({ refused_in_a_row: 3 });
+  });
+
+  it('bulk creates of a run count op by op: a bulk past the limit is refused whole, the run goes on (VM-880)', async () => {
     const { run, secret } = devRun();
     const ops = (n: number, from = 0) =>
       Array.from({ length: n }, (_, i) => ({
@@ -104,16 +172,24 @@ describe('run guards', () => {
     expect(over.status).toBe(429);
     expect(over.body.error).toMatchObject({ code: 'guard_exceeded', details: { guard: 'tasks_created', limit: 3 } });
     expect(mdb.repos.tasks.list(project.id)).toHaveLength(2);
-    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'running' });
+    // The one that still fits is created.
+    expect((await call('POST', '/tasks/bulk', secret, { ops: ops(1, 4) })).status).toBe(200);
+    expect(mdb.repos.tasks.list(project.id)).toHaveLength(3);
   });
 
-  it('every request counts against api_calls', async () => {
+  it('every request counts against api_calls; its first excess still stops the run', async () => {
     mdb.repos.projects.update(project.id, { config_overrides: { guards: { run: { dev: { api_calls: 5 } } } } });
     const { run, secret } = devRun();
     for (let i = 0; i < 5; i++) expect((await call('GET', '/projects/sync-music/tasks', secret)).status).toBe(200);
     expect(app.guards?.counts(run.id)?.api_calls).toBe(5);
     const r = await call('GET', '/projects/sync-music/tasks', secret);
-    expect(r.body.error).toMatchObject({ code: 'guard_exceeded', details: { guard: 'api_calls', limit: 5 } });
+    expect(r.body.error).toMatchObject({
+      code: 'guard_exceeded',
+      details: { guard: 'api_calls', limit: 5, stopped: true },
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'guard' });
+    expect(mdb.repos.inbox.list({ project_id: project.id, type: 'health' })[0]?.dedup_key).toBe(`guard:${run.id}`);
     // The trip ended the run; its counters went with it (VM-688).
     expect(mdb.repos.runs.get(run.id)?.ended_at).toBeTruthy();
     expect(app.guards?.counts(run.id)).toBeUndefined();

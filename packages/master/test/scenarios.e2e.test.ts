@@ -184,22 +184,25 @@ describe('loop scenarios (task 218)', () => {
   );
 
   it(
-    'guard exceeded: a runaway run filing tasks is refused past its guard, stopped, and reported to the owner',
+    'guard exceeded: a runaway run filing tasks is refused past its guard; a loop of refusals stops it (VM-1309)',
     { timeout: 120_000 },
     async () => {
-      world = await createWorld({ config: { guards: { run: { dev: { tasks_created: 3 } } } } });
+      // Refused creating calls alone never stop a run (VM-1309); this one opts into the loop stop.
+      world = await createWorld({
+        config: { guards: { run: { dev: { tasks_created: 3 } }, stop_after_refusals: 3 } },
+      });
       await world.addTask('Plan the work');
       world.queue = ['loop-runaway'];
       const [run] = await world.tick();
       expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'stopped', reason: 'guard' });
       // Stopped by the guard itself, not ended by the session (load-independent, VM-1173: a wall-clock bound failed
-      // under CPU load): the only end event is the guard's, at the 4th task.
+      // under CPU load): the only end event is the guard's, at the 3rd refused task in a row (the 6th).
       const ends = world.db.repos.events.list({ type: 'run.ended', run_id: run!.id });
       expect(ends.map((e) => (e.data as { guard?: string }).guard)).toEqual(['tasks_created']);
       const titles = world.db.repos.tasks.list(world.project.id).map((t) => t.title);
       expect(titles.filter((t) => t.startsWith('Follow-up'))).toEqual(['Follow-up 1', 'Follow-up 2', 'Follow-up 3']);
       const [item] = world.inbox('health');
-      expect(item?.title).toMatch(/guard/i);
+      expect(item?.title).toMatch(/3 refused tasks_created calls in a row/);
     },
   );
   it(

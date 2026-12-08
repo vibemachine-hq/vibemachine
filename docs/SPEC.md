@@ -4160,14 +4160,22 @@ and a revert never turns a danger switch on — not even the owner's (403: switc
 
 ### 17.19 Runaway guards and rate limits
 Per run (configurable per mode): max API calls, max tasks created, max inbox items, max prompt/skill edits, max
-memory entries; per token: requests/minute with burst. Exceeding a guard → `429 guard_exceeded`, the run is stopped
-with reason `guard`, an inbox item explains what happened (counts + sample). Controllers have higher limits; the
+memory entries; per token: requests/minute with burst. Exceeding a guard → `429 guard_exceeded` (`details {guard,
+limit, count, stopped, refused?, hint?}`). **`api_calls`** (a real runaway): the first excess stops the run with reason
+`guard` and a health item explains what happened (counts + sample). **Creating guards** (`tasks_created`,
+`inbox_items`, `prompt_edits`, `memory_entries`; owner request 2026-12-08, VM-1309): only that call is refused and the run
+goes on; the `hint` says to raise once with `raise_run_guard` where the mode allows it, else to put the rest in the
+report/handoff. The owner gets one low-urgency `notice` per run and guard (`dedup_key guard-limit:<run>:<guard>`,
+"Research run X reached its tasks_created limit 36; N further calls refused"), updated in place with every refusal; no
+health item. `guards.stop_after_refusals` (default null = never) stops a run whose creating calls were refused that many
+times in a row (an accepted creating call resets the streak) as a loop, like `api_calls`. The run harness says: on
+`guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP
-`raise_run_guard`; only the run's own token). Afterwards its limit is exactly `n` (task `n+1` stops it as usual). The
+`raise_run_guard`; only the run's own token). Afterwards its limit is exactly `n` (task `n+1` is refused as usual). The
 raise is stamped on the run (`stamps.guard_raise {key, from, to, reason, at}`, so a master restart keeps it), published
 as `run.guard_raised`, filed as a low-urgency, non-blocking info item, and the run page shows "Task limit raised
 10 → n". A second raise, `n` out of range or a mode without it → 409. The research harness says: count the findings
