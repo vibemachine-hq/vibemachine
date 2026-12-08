@@ -6,7 +6,13 @@
  * - **Manual**: a single-use join token and the Docker command for a machine the owner sets up (docs/INSTALL-NODE.md).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { NodeJoinTokenCreated, Probe, ProvisionSession, ProvisionTokenCreated } from '@vibem/shared';
+import {
+  nodeInstallCommand,
+  type NodeJoinTokenCreated,
+  type Probe,
+  type ProvisionSession,
+  type ProvisionTokenCreated,
+} from '@vibem/shared';
 import { Check, Copy } from 'lucide-react';
 import { useId, useState } from 'react';
 import { useNavigate } from 'react-router';
@@ -76,7 +82,7 @@ export function isLoopbackOrigin(origin: string): boolean {
   );
 }
 
-type JoinCreated = Pick<NodeJoinTokenCreated, 'secret' | 'ca_fingerprint' | 'master_url'>;
+type JoinCreated = Pick<NodeJoinTokenCreated, 'secret' | 'ca_fingerprint' | 'master_url' | 'release_tag'>;
 
 /** The master address of the manual join: the one the master picked (task VM-408, like VM-201), else the browser's. */
 export function joinMasterUrl(browserOrigin: string, created: JoinCreated): string {
@@ -100,11 +106,20 @@ export function joinWarning(
 }
 
 /**
- * The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. One
- * variable per line (VM-703): the block wraps at spaces and never splits a variable name.
+ * The Docker command of a manual node (docs/INSTALL-NODE.md), with the internal TLS when the master has it. A master
+ * on a published release (VM-1333) gives the one-line install.sh of that release; a local build the compose command
+ * from a checkout, one variable per line (VM-703): the block wraps at spaces and never splits a variable name.
  */
 export function manualCommand(browserOrigin: string, created: JoinCreated) {
   const master = joinMasterUrl(browserOrigin, created);
+  if (created.release_tag) {
+    return nodeInstallCommand({
+      release_tag: created.release_tag,
+      master,
+      token: created.secret,
+      ca_fingerprint: created.ca_fingerprint,
+    });
+  }
   return [
     'sudo install -d -o 1000 -g 1000 /var/lib/vibemachine/node',
     'export VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock)',
@@ -361,8 +376,8 @@ function Manual() {
   return (
     <div className="flex flex-col gap-4">
       <p className="text-[13px] text-tx2">
-        For a machine you set up yourself: Docker installed and a checkout of the VibeMachine repository (the image
-        builds for the machine&apos;s architecture). Details:{' '}
+        For a machine you set up yourself with Docker: one line installs the master&apos;s release from GHCR (a master
+        built from source: a checkout of the repository, the image builds for the machine&apos;s architecture). Details:{' '}
         <span className="font-mono text-[12px]">docs/INSTALL-NODE.md</span>.
       </p>
       <Section n={1} title="Join token">

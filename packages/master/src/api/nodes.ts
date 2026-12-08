@@ -2,6 +2,7 @@ import {
   TEST_NODE_RUN_LABEL,
   buildIdent,
   filtersOf,
+  publishedImage,
   routes,
   type JsonObject,
   type Node,
@@ -438,6 +439,8 @@ export function registerNodeRoutes(
       // The node joins over the master's TLS on the same port when it has the internal CA (task 260).
       master_url: fingerprint ? where.origin.replace(/^http:/i, 'https:') : where.origin,
       master_url_warning: where.warning,
+      // A master on a published release image (VM-1333): the node installs the same release with one line.
+      release_tag: publishedImage(build?.().image)?.tag ?? null,
     };
     // The global controller never sees the token (task VM-437): it goes to the owner's inbox.
     return toInbox ? sendJoinTokenToInbox(ownerInbox, created, actorOf(principal)) : created;

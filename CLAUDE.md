@@ -59,7 +59,7 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   no build, a healthy master on the release image and the release run image pulled. Runs inside runs too.
 - Installer (task VM-1332): `scripts/install-it.sh` runs `./install.sh` against this tree's compose files (file://)
   as `vibem-test-install[-<run>]` in a temp dir: the error checks, install (URL + setup code), re-run, owner setup,
-  `--uninstall` (data kept), `--purge`, `--from-source --no-start`; `VIBEM_IT_INSTALL_IMAGE` / `_RUN_IMAGE` as in
+  `--uninstall` (data kept), `--purge`, `--from-source --no-start`, a `--role node` install that joins it (VM-1333); `VIBEM_IT_INSTALL_IMAGE` / `_RUN_IMAGE` as in
   `release-compose-it.sh` until the GHCR images exist. Runs inside runs too (~2 min).
 - Git proxy load (task VM-857): `node scripts/git-proxy-load.mjs [--clones 1,4,8] [--limits 0,4] [--json f]` (after
   `pnpm typecheck` or a build: it imports `packages/master/dist`) clones this repo N times in parallel through the

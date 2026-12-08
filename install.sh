@@ -1,12 +1,19 @@
 #!/bin/sh
-# VibeMachine installer (task VM-1332): installs a master with Docker Compose from the published images.
+# VibeMachine installer (tasks VM-1332, VM-1333): installs a master, or a node that joins one, with Docker Compose
+# from the published images.
 #
 #   curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
 #   curl -fsSL …/install.sh | sh -s -- --version v0.5.0 --port 3100
+#   curl -fsSL …/install.sh | sh -s -- --role node --version v0.5.0 --master https://<master>:3100 --token <join token>
 #
 # Options:
-#   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), or main / sha-<short>
-#   --dir <path>      install directory (default /opt/vibemachine): compose files, .env, the node's data dir
+#   --role master|node  what to install (default master); the master's Nodes › Add node prints the node line
+#   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), or main / sha-<short>;
+#                     a node takes its master's (the Add node line pins it)
+#   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node): compose files,
+#                     .env, the node's data dir
+#   --master <url>    node: the master's URL;  --token <t>: the join token;  --ca-sha256 <fp>: the master's CA pin;
+#   --name <name>     node: its name on the master (default: the host name)
 #   --port <port>     the master's port (default 3100)
 #   --host <address>  the address browsers and run containers use to reach the master (default: this machine's
 #                     first LAN address)
@@ -16,7 +23,7 @@
 #
 # What it does: checks the machine (Linux, amd64/arm64, Docker 23+ with Compose 2.24+, the port, free disk), puts
 # docker-compose.yml + docker-compose.release.yml of the release and a .env into --dir, pulls the images, starts the
-# master (it is also the first node) and prints its URL and the one-time setup code. It never installs Docker or other
+# master (it is also the first node) and prints its URL and the one-time setup code; a node joins the master instead. It never installs Docker or other
 # packages itself. Re-running it is safe: .env and data are kept; --version moves the install to another release.
 # Afterwards: cd <dir> && docker compose ps|logs|pull|up -d. Documentation: docs/INSTALL.md in the repo.
 set -eu
@@ -27,13 +34,18 @@ REPO=vibemachine-hq/vibemachine
 RAW_URL="${VIBEM_INSTALL_RAW_URL:-https://raw.githubusercontent.com/$REPO}"
 API_URL="${VIBEM_INSTALL_API_URL:-https://api.github.com/repos/$REPO}"
 GIT_URL="${VIBEM_INSTALL_GIT_URL:-https://github.com/$REPO.git}"
-PROJECT="${VIBEM_INSTALL_PROJECT:-vibem}"
+PROJECT="${VIBEM_INSTALL_PROJECT:-}"
 MIN_DOCKER=23
 MIN_COMPOSE=2.24
 MIN_DISK_GB="${VIBEM_INSTALL_MIN_DISK_GB:-5}"
 
+role=master
 version=""
-dir=/opt/vibemachine
+dir=""
+master_url=""
+join_token=""
+ca_sha=""
+node_name=""
 port=3100
 host=""
 from_source=0
@@ -50,7 +62,12 @@ die() {
 need_value() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 while [ $# -gt 0 ]; do
   case "$1" in
+    --role) need_value "$@"; role="$2"; shift 2 ;;
     --version) need_value "$@"; version="$2"; shift 2 ;;
+    --master) need_value "$@"; master_url="$2"; shift 2 ;;
+    --token) need_value "$@"; join_token="$2"; shift 2 ;;
+    --ca-sha256) need_value "$@"; ca_sha="$2"; shift 2 ;;
+    --name) need_value "$@"; node_name="$2"; shift 2 ;;
     --dir) need_value "$@"; dir="$2"; shift 2 ;;
     --port) need_value "$@"; port="$2"; shift 2 ;;
     --host) need_value "$@"; host="$2"; shift 2 ;;
@@ -63,6 +80,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$port" in '' | *[!0-9]*) die "--port must be a number" ;; esac
+case "$role" in
+  master) dir="${dir:-/opt/vibemachine}"; PROJECT="${PROJECT:-vibem}" ;;
+  node) dir="${dir:-/opt/vibemachine-node}"; PROJECT="${PROJECT:-vibem-node}" ;;
+  *) die "--role is master or node" ;;
+esac
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
 
 # Root for what needs it (the install directory under /opt), sudo otherwise.
@@ -117,7 +139,7 @@ if [ "$uninstall" = 1 ]; then
     rm -rf "$dir" 2>/dev/null || as_root rm -rf "$dir"
     say "Removed $dir and the data volumes."
   else
-    say "Containers removed; data kept (volume ${PROJECT}_vibem-data and $dir). --uninstall --purge removes them."
+    say "Containers removed; data kept (the ${PROJECT}_* volumes and $dir). --uninstall --purge removes them."
   fi
   say "Run containers a node left behind: docker ps -a --filter label=vibem.managed=true"
   exit 0
@@ -150,8 +172,8 @@ port_busy() {
 installed=0
 [ -f "$dir/.env" ] && installed=1
 running=""
-[ "$installed" = 1 ] && running="$(compose ps -q master 2>/dev/null || true)"
-if [ -z "$running" ] && port_busy "$port"; then
+[ "$installed" = 1 ] && running="$(compose ps -q "$role" 2>/dev/null || true)"
+if [ "$role" = master ] && [ -z "$running" ] && port_busy "$port"; then
   die "port $port is in use: free it or pick another with --port"
 fi
 
@@ -209,12 +231,24 @@ else
     mv "$dir/$f.tmp" "$dir/$f"
   done
   compose_file="docker-compose.yml:docker-compose.release.yml"
-  run_image=""
+  # Empty = the release's run image (docker-compose.release.yml); an explicit VIBEM_RUN_IMAGE is kept in .env.
+  run_image="${VIBEM_RUN_IMAGE:-}"
 fi
 [ -z "${VIBEM_INSTALL_EXTRA_COMPOSE:-}" ] || compose_file="$compose_file:$VIBEM_INSTALL_EXTRA_COMPOSE"
 
-if [ -z "$host" ] && [ -f "$dir/.env" ]; then host="$(sed -n 's/^VIBEM_PUBLIC_HOSTS=//p' "$dir/.env")"; fi
-if [ -z "$host" ]; then
+old() { if [ -f "$dir/.env" ]; then sed -n "s/^$1=//p" "$dir/.env" | head -n1; fi; }
+if [ "$role" = node ]; then
+  # The join values of a first install; a re-run keeps them (the node joined already: its token is in its volume).
+  master_url="${master_url:-$(old VIBEM_MASTER_URL)}"
+  join_token="${join_token:-$(old VIBEM_JOIN_TOKEN)}"
+  ca_sha="${ca_sha:-$(old VIBEM_JOIN_CA_SHA256)}"
+  node_name="${node_name:-$(old VIBEM_NODE_NAME)}"
+  node_name="${node_name:-$(hostname 2>/dev/null || echo node)}"
+  [ -n "$master_url" ] || die "a node needs --master <url> (Nodes › Add node on the master prints the line)"
+  [ -n "$join_token" ] || [ "$installed" = 1 ] || die "a node needs --token <join token> (Nodes › Add node on the master)"
+fi
+if [ -z "$host" ]; then host="$(old VIBEM_PUBLIC_HOSTS)"; fi
+if [ "$role" = master ] && [ -z "$host" ]; then
   host="$(hostname -I 2>/dev/null | awk '{print $1}')"
   [ -n "$host" ] || host="$(ip route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')"
   [ -n "$host" ] || die "could not find this machine's LAN address: pass --host <address>"
@@ -228,20 +262,27 @@ keep=""
   say "# VibeMachine install (written by install.sh; edit below the marker, re-run install.sh to apply)."
   say "COMPOSE_PROJECT_NAME=$PROJECT"
   say "COMPOSE_FILE=$compose_file"
-  say "COMPOSE_PROFILES=master"
+  say "COMPOSE_PROFILES=$role"
   say "VIBEM_INSTALL_METHOD=$([ "$from_source" = 1 ] && echo install.sh-source || echo install.sh)"
   say "VIBEM_INSTALL_DIR=$dir"
   say "VIBEM_INSTALL_VERSION=$version"
   say "VIBEM_TAG=$version"
   [ -z "${VIBEM_REGISTRY:-}" ] || say "VIBEM_REGISTRY=$VIBEM_REGISTRY"
   [ -z "$run_image" ] || say "VIBEM_RUN_IMAGE=$run_image"
-  say "VIBEM_PORT=$port"
   say "VIBEM_UID=$uid"
   say "VIBEM_GID=$gid"
   say "VIBEM_DOCKER_GID=$(stat -c %g /var/run/docker.sock 2>/dev/null || echo 0)"
   say "VIBEM_NODE_DATA_DIR=$node_data"
-  say "VIBEM_PUBLIC_HOSTS=$host"
-  say "VIBEM_RUN_MASTER_URL=http://$host:$port"
+  if [ "$role" = master ]; then
+    say "VIBEM_PORT=$port"
+    say "VIBEM_PUBLIC_HOSTS=$host"
+    say "VIBEM_RUN_MASTER_URL=http://$host:$port"
+  else
+    say "VIBEM_MASTER_URL=$master_url"
+    say "VIBEM_JOIN_TOKEN=$join_token"
+    say "VIBEM_JOIN_CA_SHA256=$ca_sha"
+    say "VIBEM_NODE_NAME=$node_name"
+  fi
   say "# --- your settings below (kept by install.sh) ---"
   [ -z "$keep" ] || say "$keep"
 } >"$dir/.env.tmp"
@@ -257,15 +298,15 @@ fi
 if [ "$from_source" = 1 ]; then
   step "Building the images (this takes a while)"
   $DOCKER build -t "$run_image" -t vibemachine-run:latest -f "$dir/src/images/vibemachine-run/Dockerfile" "$dir/src"
-  compose build master
+  compose build "$role"
 else
   step "Pulling the images of $version"
   compose pull
 fi
-# The master's data volume belongs to the master's user (the image's default user is 1000).
+# The data volume belongs to the container's user (the image's default user is 1000).
 if [ "$uid" != 1000 ]; then
   # shellcheck disable=SC2016 # the inner script expands $1 in the container
-  cid="$(compose run -d --no-deps -T --user 0:0 --entrypoint sh master -c \
+  cid="$(compose run -d --no-deps -T --user 0:0 --entrypoint sh "$role" -c \
     '[ "$(stat -c %u:%g /data)" = "$1" ] || chown -R "$1" /data; [ -e /data/.owner ] || { echo "$1" >/data/.owner && chown "$1" /data/.owner; }' \
     sh "$uid:$gid")"
   [ "$($DOCKER wait "$cid")" = 0 ] || die "could not hand the data volume to $uid:$gid"
@@ -274,17 +315,26 @@ fi
 
 step "Starting VibeMachine"
 compose up -d --no-build --remove-orphans
-master="$(compose ps -q master)"
-[ -n "$master" ] || die "the master container did not start (cd $dir && docker compose logs master)"
+main="$(compose ps -q "$role")"
+[ -n "$main" ] || die "the $role container did not start (cd $dir && docker compose logs $role)"
+# Healthy = the master answers, or the node is connected to its master (the image's HEALTHCHECK).
 i=0
 while :; do
-  state="$($DOCKER inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$master" 2>/dev/null || echo gone)"
+  state="$($DOCKER inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$main" 2>/dev/null || echo gone)"
   [ "$state" = healthy ] && break
-  case "$state" in exited | dead | gone | unhealthy) die "the master is $state (cd $dir && docker compose logs master)" ;; esac
+  case "$state" in exited | dead | gone | unhealthy) die "the $role is $state (cd $dir && docker compose logs $role)" ;; esac
   i=$((i + 1))
-  [ "$i" -lt 90 ] || die "the master did not become healthy in 3 minutes (cd $dir && docker compose logs master)"
+  [ "$i" -lt 90 ] || die "the $role did not become healthy in 3 minutes (cd $dir && docker compose logs $role)"
   sleep 2
 done
+
+if [ "$role" = node ]; then
+  say ""
+  say "VibeMachine node $node_name ($version) is connected to $master_url: it shows up on the master's Nodes page."
+  say "Manage it with: cd $dir && docker compose ps | logs -f node"
+  exit 0
+fi
+master="$main"
 
 # Setup still pending? Asked inside the container (the port may be firewalled from here); the master logs a fresh
 # setup code on every start until the owner password is set.

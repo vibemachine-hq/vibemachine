@@ -10,7 +10,8 @@ The one line installs the latest release on a Linux machine with Docker (amd64 o
 never installs Docker itself; without it, it prints how. [`install.sh`](../install.sh) is short and commented: read it
 first if you like. Options (after `sh -s --`): `--version vX.Y.Z` (or `main`), `--dir`, `--port`, `--host` (the
 address browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start`
-(write the files only), `--uninstall` (data stays) and `--uninstall --purge`. Re-running it is safe: `.env` (lines
+(write the files only), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
+([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe: `.env` (lines
 below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
 Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
 [5. First-run setup](#5-first-run-setup).

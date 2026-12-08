@@ -63,6 +63,23 @@ describe('Add node dialog (task 422)', () => {
     expect(plain).not.toContain('CA_SHA256');
   });
 
+  it('a master on a published release gives the one-line install.sh of that release (VM-1333)', () => {
+    const cmd = manualCommand('http://10.0.1.140:3100', {
+      secret: 'vbm_join',
+      ca_fingerprint: 'sha256:ab',
+      master_url: 'https://10.0.1.140:3100',
+      release_tag: 'v0.5.0',
+    });
+    expect(cmd).toBe(
+      'curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh -s -- --role node ' +
+        '--version v0.5.0 --master https://10.0.1.140:3100 --token vbm_join --ca-sha256 sha256:ab',
+    );
+    // A local build (release_tag null): the checkout command as before.
+    expect(manualCommand('http://10.0.1.140:3100', { secret: 'x', ca_fingerprint: null, release_tag: null })).toContain(
+      'docker compose -p vibem-node --profile node up -d --build',
+    );
+  });
+
   it('the manual command never uses a loopback origin when the master offers an address (VM-408)', () => {
     const created = {
       secret: 'vbm_join',

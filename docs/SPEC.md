@@ -131,6 +131,15 @@ one project.
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
   `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`. `scripts/install-it.sh` checks it in a throwaway project.
+- **Nodes on published images (task VM-1333):** a master that runs a published image (`publishedImage`: a
+  registry-qualified ref such as `ghcr.io/vibemachine-hq/vibemachine:<tag>`) reports its tag as `release_tag` with a
+  new join token; the Add node dialog, `vibem node token create` and the owner's inbox item then give the one line
+  `install.sh --role node --version <tag> --master <url> --token <t> [--ca-sha256 <fp>]`, which installs the node from
+  the same published images. A node update (manual or auto-update) of such a master hands the node the master's own
+  image and published run image (multi-arch, anonymous pull, no registry lookup or build); auto-update targets it at
+  once. Runs pull a published master run image from where it is published first; the platform registry is the
+  fallback for nodes that cannot reach it. A node on another version than the master's that auto-update does not
+  move has the problem `behind_master` (why, and how to update). A master built from source keeps the registry path.
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,

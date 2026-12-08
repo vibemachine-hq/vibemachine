@@ -4,7 +4,13 @@
  * to an owner-only inbox item (`GET /inbox/:id/secret`), which the owner copies from. The owner's own calls are
  * unchanged.
  */
-import type { InboxSecretEntry, NodeJoinTokenCreated, ProvisionTokenCreated, TokenSentToInbox } from '@vibem/shared';
+import {
+  nodeInstallCommand,
+  type InboxSecretEntry,
+  type NodeJoinTokenCreated,
+  type ProvisionTokenCreated,
+  type TokenSentToInbox,
+} from '@vibem/shared';
 import type { Principal } from '../auth/routes.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
@@ -28,6 +34,19 @@ export function joinTokenEntries(created: NodeJoinTokenCreated, master: string):
       label: 'On the node',
       value: `vibem-node join --master ${master} --token ${created.secret}` + (pin ? ` --ca-sha256 ${pin}` : ''),
     },
+    ...(created.release_tag
+      ? [
+          {
+            label: 'Or with Docker (one line, the master’s release)',
+            value: nodeInstallCommand({
+              release_tag: created.release_tag,
+              master,
+              token: created.secret,
+              ca_fingerprint: pin,
+            }),
+          },
+        ]
+      : []),
     {
       label: 'Or with Docker (from a checkout of the repo)',
       value:

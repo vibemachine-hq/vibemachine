@@ -4224,3 +4224,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   marker. Health is read from the image's HEALTHCHECK and setup state from `/api/v1/auth/me` inside the container, so
   a firewalled port does not fail the install. Docker is never installed by the script (owner plan: print the
   distro's line instead).
+- 2026-12-08 (task VM-1333): **nodes of a published master pull GHCR directly; the registry is the fallback; no forced
+  auto-update.** A master on `ghcr.io/vibemachine-hq/vibemachine:<tag>` gives nodes exactly that ref (one multi-arch
+  manifest, public): no per-arch builds into the platform registry, no credentials. Runs try the published run image
+  first and the platform registry second, so a node without internet still works when the registry has the image
+  (filled by `vibem node image build --run`). The node auto-update channel stays `off` by default (the owner decides
+  when nodes restart); instead a node behind the master's version shows the `behind_master` problem saying why it is
+  not updated and how (Update node, or the channel). "Published" is a registry-qualified image name; a master on a
+  local `vibemachine:<tag>` (source builds, the owner's own deploys) keeps the registry path unchanged.
