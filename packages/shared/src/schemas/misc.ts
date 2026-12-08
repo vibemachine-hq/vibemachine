@@ -322,8 +322,47 @@ export type McpInstall = z.infer<typeof McpInstall>;
 
 /** MCP server names: rendered as config keys and `mcp__<name>__<tool>` tool prefixes. */
 export const MCP_NAME_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-/** `{{secret:NAME}}` in env/header values: a vault secret, resolved only into the session env (task 136). */
-export const MCP_SECRET_REF = /\{\{secret:([A-Za-z_][A-Za-z0-9_]{0,127})\}\}/g;
+/**
+ * `{{secret:NAME}}` in env/header values: a vault secret, resolved only into the session env (task 136). NAME may also
+ * be an external ref `<integration>:<mount>/<path>#<key>` (VM-1217; check it with {@link parseExternalSecretRef}); the
+ * node gets it under {@link secretEnvName}.
+ */
+export const MCP_SECRET_REF =
+  /\{\{secret:([A-Za-z_][A-Za-z0-9_]{0,127}|[^\s/#{}:]{1,64}:[A-Za-z0-9_.-]{1,128}\/[A-Za-z0-9_.@=+/-]{1,400}#[A-Za-z0-9_.@=+-]{1,256})\}\}/g;
+
+/** FNV-1a (32 bit) as 8 hex digits: a short, stable tag (no crypto: shared code runs in the browser too). */
+function fnv1a(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+/**
+ * The session env name a secret ref is delivered under (VM-1217): a vault secret name is its own env name; an external
+ * ref becomes `VIBEM_EXT_<INTEGRATION>_<KEY>_<hash of the ref>` (readable, unique per ref), since `{{secret:…}}` is
+ * rendered as `${…}` on the node.
+ */
+export function secretEnvName(ref: string): string {
+  const p = parseExternalSecretRef(ref);
+  if (!p) return ref;
+  const part = (v: string, max: number) =>
+    v
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, '_')
+      .replace(/^_+|_+$/g, '')
+      .slice(0, max);
+  return ['VIBEM_EXT', part(p.integration, 32), part(p.key, 32), fnv1a(ref).toUpperCase()].filter(Boolean).join('_');
+}
+
+/** An env/header value as a node renders it (VM-1217): external `{{secret:<ref>}}` → `{{secret:<env name>}}`. */
+export function nodeSecretRefs(value: string): string {
+  return value.replace(MCP_SECRET_REF, (m: string, ref: string) =>
+    parseExternalSecretRef(ref) ? `{{secret:${secretEnvName(ref)}}}` : m,
+  );
+}
 
 export const McpServer = named(
   'McpServer',
@@ -378,7 +417,8 @@ export type McpServer = z.infer<typeof McpServer>;
 export const McpValueInput = z.union([
   z.string().max(4096),
   z.strictObject({ value: z.string().trim().min(1).max(4096) }),
-  z.strictObject({ secret: SecretName }),
+  /** A vault secret name or an external ref (VM-1217). */
+  z.strictObject({ secret: SecretRefName }),
 ]);
 export type McpValueInput = z.infer<typeof McpValueInput>;
 const McpEnvMap = z

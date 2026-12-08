@@ -22,6 +22,7 @@ import {
   routes,
   type ConfigOverrides,
   type JsonObject,
+  parseExternalSecretRef,
   parseQueryString,
   type Health,
   type InboxItem,
@@ -2072,6 +2073,8 @@ export async function buildApp({
           ...(bus ? { events: bus } : {}),
           ...(secretVault
             ? {
+                // Node env vars backed by an external secret ref (VM-1221) must name an existing secrets integration.
+                secretRefProblem: (ref: string) => secretVault.refProblem(ref),
                 sessionSecrets: (() => {
                   // SSH remotes (VM-963): the deploy key and pinned host keys stay on the master. The node gets its own
                   // proxy token (node-only, never in the container) and fetches/pushes the session's SSH repos through
@@ -2199,6 +2202,39 @@ export async function buildApp({
                       mcpRunTokens && db.repos.runs.get(runId)
                         ? { ...env, ...(await mcpRunTokens.forRun(runId)) }
                         : env;
+                    // External secret refs of the run's MCP servers (VM-1217) and of the node's env vars (VM-1221)
+                    // are read first (async, the run's project scope), so the sync sources of `forRun` find them;
+                    // one that fails is left out (logged), never served stale.
+                    const row = db.repos.runs.get(runId);
+                    if (!salvage && row && row.node_id === nodeId) {
+                      const node = db.repos.nodes.get(nodeId);
+                      // Only the env vars this run gets (their scope), as the node env source below delivers them.
+                      const envRefs = node?.env?.some((e) => e.secret)
+                        ? runNodeMounts(node, {
+                            projectId: row.project_id,
+                            projectSlug: db.repos.projects.get(row.project_id)?.slug,
+                            mode: row.mode,
+                          })
+                            .secret_env.map((e) => e.secret)
+                            .filter((ref) => parseExternalSecretRef(ref) !== null)
+                        : [];
+                      return Promise.all([
+                        mcpService ? mcpService.warmSessionSecrets(row) : [],
+                        Promise.all(
+                          [...new Set(envRefs)].map((ref) =>
+                            secretVault.resolve(ref, { projectId: row.project_id }).then(
+                              () => [],
+                              (err: unknown) => [{ ref, error: err instanceof Error ? err.message : String(err) }],
+                            ),
+                          ),
+                        ).then((l) => l.flat()),
+                      ]).then(([mcpFailed, envFailed]) => {
+                        for (const f of [...mcpFailed, ...envFailed]) {
+                          app.log.warn({ run_id: runId, ref: f.ref, err: f.error }, 'secret ref not delivered');
+                        }
+                        return withTokens(sessions.forRun(nodeId, runId, channel));
+                      });
+                    }
                     return salvage
                       ? salvage.then(() => sessions.forRun(nodeId, runId, channel))
                       : withTokens(sessions.forRun(nodeId, runId, channel));

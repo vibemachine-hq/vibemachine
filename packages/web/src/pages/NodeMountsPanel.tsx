@@ -18,6 +18,7 @@ import {
   type NodeMount,
   type NodeMountScope,
   type NodeRunMode,
+  parseExternalSecretRef,
 } from '@vibem/shared';
 import { Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
@@ -149,7 +150,8 @@ export function NodeMountsPanel({ node: n }: { node: Node }) {
                 <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                   <code className="text-[13px] font-[600] break-all text-tx">{e.name}</code>
                   {e.secret ? (
-                    <Pill tone="teal">{`secret ${e.secret}`}</Pill>
+                    // A ref into a secrets integration is long (VM-1221): it wraps instead of overflowing on phones.
+                    <Pill tone="teal" wrap>{`secret ${e.secret}`}</Pill>
                   ) : (
                     <code className="text-[13px] break-all text-tx2">{e.value || '""'}</code>
                   )}
@@ -406,8 +408,9 @@ function EnvDialog({
     const nm = name.trim();
     const issue = nodeEnvNameProblem(nm);
     if (issue) return setProblem(issue);
-    if (kind === 'secret' && !/^[A-Z][A-Z0-9_]*$/.test(value.trim())) {
-      return setProblem('Enter the name of a vault secret (e.g. HF_TOKEN).');
+    // A vault secret name, or an external ref into a secrets integration (VM-1221).
+    if (kind === 'secret' && !/^[A-Z][A-Z0-9_]*$/.test(value.trim()) && !parseExternalSecretRef(value.trim())) {
+      return setProblem('Enter the name of a vault secret (e.g. HF_TOKEN) or <integration>:<mount>/<path>#<key>.');
     }
     setProblem(null);
     save(nm, {
@@ -450,7 +453,9 @@ function EnvDialog({
           onChange={setKind}
         />
         <label className="flex flex-col gap-1">
-          <span className="text-[12px] text-tx3">{kind === 'secret' ? 'Vault secret name' : 'Value'}</span>
+          <span className="text-[12px] text-tx3">
+            {kind === 'secret' ? 'Vault secret name or secrets-integration ref' : 'Value'}
+          </span>
           <input
             className={INPUT}
             value={value}
@@ -460,7 +465,8 @@ function EnvDialog({
         </label>
         {kind === 'secret' ? (
           <p className="text-[12px] text-tx3">
-            Delivered with the run’s secrets, only to runs of projects the secret is scoped to (Settings → Secrets).
+            Delivered with the run’s secrets, only to runs of projects the secret is scoped to (Settings → Secrets). A
+            ref such as vault-main:kv/ci/hf#token is read from that integration when a run starts.
           </p>
         ) : (
           <p className="text-[12px] text-tx3">Visible to owners and controllers: use a vault secret for tokens.</p>

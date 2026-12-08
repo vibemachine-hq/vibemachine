@@ -97,6 +97,10 @@ describe('node env', () => {
     expect(NodeEnvInput.safeParse({ secret: 'HF_TOKEN' }).success).toBe(true);
     expect(NodeEnvInput.safeParse({}).success).toBe(false);
     expect(NodeEnvInput.safeParse({ value: 'x', secret: 'HF_TOKEN' }).success).toBe(false);
+    // An external ref into a secrets integration (VM-1221); anything else is refused.
+    expect(NodeEnvInput.safeParse({ secret: 'vault-main:kv/ci/hf#token' }).success).toBe(true);
+    expect(NodeEnvInput.safeParse({ secret: 'vault-main:kv' }).success).toBe(false);
+    expect(NodeEnvInput.safeParse({ secret: 'hf_token' }).success).toBe(false);
   });
 });
 

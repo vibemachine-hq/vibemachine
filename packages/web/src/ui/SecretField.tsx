@@ -6,9 +6,11 @@
  * X was created by hand). The value it reports is the API's `SecretInput`: `{value}`, `{secret}` or null (unchanged).
  * The chat's secret window (VM-995) adds a multi-line value (SSH keys keep their line breaks), a file upload and a
  * third mode, "Generate key pair", whose content the caller renders (the value is then null).
+ * Integration credentials (VM-1194) add "Secrets integration": an external ref `<integration>:<mount>/<path>#<key>`
+ * into a `secrets` integration (HashiCorp Vault, VM-852), picked from the list and typed as `mount/path#key`.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { Secret, SecretInput } from '@vibem/shared';
+import { parseExternalSecretRef, type Secret, type SecretInput } from '@vibem/shared';
 import { Eye, EyeOff, KeyRound, Search, Upload } from 'lucide-react';
 import { useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { api } from '../lib/api.js';
@@ -18,7 +20,7 @@ import { SECRETS_KEY } from '../pages/settings/VaultSettings.js';
 const FIELD =
   'h-9 w-full min-w-0 rounded-md border border-bd bg-s1 px-2.5 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3 max-md:h-11';
 
-export type SecretFieldMode = 'paste' | 'existing' | 'generate';
+export type SecretFieldMode = 'paste' | 'existing' | 'generate' | 'external';
 type Mode = SecretFieldMode;
 
 /** Largest file the upload reads (the vault's value limit, SECRET_VALUE_MAX). */
@@ -38,8 +40,34 @@ export function usedByText(secret: Pick<Secret, 'used_by'> | undefined): string 
   return (secret?.used_by ?? []).map((u) => u.label).join(', ');
 }
 
-/** "Stored in vault as X · used by Y" for a field that references `name`. */
+/**
+ * The external ref an "external" field stands for (VM-1194): `<source>:<mount/path#key>`, or a problem to show once
+ * something was typed (null ref = nothing usable yet).
+ */
+export function externalRefOf(source: string, path: string): { ref: string | null; problem: string | null } {
+  const p = path.trim();
+  if (!source) return { ref: null, problem: 'Pick a secrets integration.' };
+  if (!p) return { ref: null, problem: null };
+  const ref = `${source}:${p}`;
+  return parseExternalSecretRef(ref)
+    ? { ref, problem: null }
+    : { ref: null, problem: 'Expected mount/path#key, e.g. kv/vibem/github#token.' };
+}
+
+/** "Stored in vault as X · used by Y" for a field that references `name`; an external ref says where it is read. */
 export function StoredIn({ name, secrets }: { name: string; secrets: readonly Secret[] | undefined }) {
+  const ext = parseExternalSecretRef(name);
+  if (ext) {
+    return (
+      <span className="flex min-w-0 items-start gap-1.5 text-[12px] text-tx2" data-testid="secret-stored-in">
+        <KeyRound size={13} className="mt-0.5 shrink-0 text-tx3" aria-hidden="true" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          Read from <span className="font-mono text-tx">{ext.integration}</span> at{' '}
+          <span className="font-mono text-tx">{`${ext.mount}/${ext.path}#${ext.key}`}</span>
+        </span>
+      </span>
+    );
+  }
   const meta = secrets?.find((s) => s.name === name);
   const users = usedByText(meta);
   return (
@@ -66,6 +94,8 @@ export function SecretField({
   multiline = false,
   upload = false,
   generate,
+  external,
+  onProblem,
   onModeChange,
 }: {
   /** Visible label, e.g. "Admin token". */
@@ -86,11 +116,25 @@ export function SecretField({
   upload?: boolean;
   /** A third mode "Generate key pair" showing this content (the caller generates; the value is null). */
   generate?: { label: string; content: ReactNode };
+  /**
+   * A mode "Secrets integration" with these `secrets` integrations to pick from (VM-1194): the value is then
+   * `{secret: "<integration>:<mount>/<path>#<key>"}`. Offered when the list is not empty or `current` is such a ref.
+   */
+  external?: readonly string[];
+  /** The external ref typed is unusable (true) or fine/not in that mode (false): the form blocks saving meanwhile. */
+  onProblem?: (problem: boolean) => void;
   onModeChange?: (mode: SecretFieldMode) => void;
 }) {
   const id = useId();
   const secrets = useSecrets(!pasteOnly);
-  const [mode, setMode] = useState<Mode>('paste');
+  const currentExt = current ? parseExternalSecretRef(current) : null;
+  const sources = [...(external ?? [])];
+  if (currentExt && !sources.includes(currentExt.integration)) sources.unshift(currentExt.integration);
+  const offerExternal = external !== undefined && sources.length > 0;
+  const [mode, setMode] = useState<Mode>(currentExt && offerExternal ? 'external' : 'paste');
+  const [source, setSource] = useState(currentExt?.integration ?? sources[0] ?? '');
+  const [path, setPath] = useState(currentExt ? `${currentExt.mount}/${currentExt.path}#${currentExt.key}` : '');
+  const [pathTouched, setPathTouched] = useState(false);
   const [shown, setShown] = useState(false);
   const [filter, setFilter] = useState('');
   const [uploadError, setUploadError] = useState('');
@@ -103,13 +147,27 @@ export function SecretField({
   const matches = list.filter(
     (s) => !needle || s.name.toLowerCase().includes(needle) || usedByText(s).toLowerCase().includes(needle),
   );
+  const ext = externalRefOf(source, path);
+  const setExternal = (src: string, p: string) => {
+    const next = externalRefOf(src, p);
+    // The stored ref typed again is "unchanged"; a usable new one is the value; anything else blocks saving.
+    onChange(next.ref && next.ref !== current ? { secret: next.ref } : null);
+    onProblem?.(next.ref === null && (p.trim() !== '' || !current));
+  };
   const switchMode = (m: Mode) => {
     setMode(m);
     setUploadError('');
     onChange(null); // switching back and forth never leaks a half-typed value into the other mode
+    if (m === 'external') setExternal(source, path);
+    else onProblem?.(false);
     onModeChange?.(m);
   };
-  const modes: readonly Mode[] = generate ? ['paste', 'generate', 'existing'] : ['paste', 'existing'];
+  const modes: readonly Mode[] = [
+    'paste',
+    ...(generate ? (['generate'] as const) : []),
+    'existing',
+    ...(offerExternal ? (['external'] as const) : []),
+  ];
   const readFile = (file: File | undefined) => {
     if (!file) return;
     if (file.size > UPLOAD_MAX) {
@@ -145,6 +203,7 @@ export function SecretField({
               paste: upload ? 'Paste or upload' : 'Paste value',
               existing: 'Use existing secret',
               generate: generate?.label ?? 'Generate',
+              external: 'Secrets integration',
             }}
             onChange={switchMode}
             disabled={disabled}
@@ -152,7 +211,50 @@ export function SecretField({
         )}
       </span>
       {current ? <StoredIn name={current} secrets={secrets.data} /> : null}
-      {mode === 'generate' && generate ? (
+      {mode === 'external' && offerExternal ? (
+        <div className="flex min-w-0 flex-col gap-1" data-testid="secret-external">
+          <span className="flex min-w-0 gap-2 max-md:flex-col">
+            <select
+              aria-label={`${label}: secrets integration`}
+              className={`${FIELD} md:w-44 md:shrink-0`}
+              value={source}
+              disabled={disabled}
+              onChange={(e) => {
+                setSource(e.target.value);
+                setExternal(e.target.value, path);
+              }}
+            >
+              {sources.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <input
+              aria-label={`${label}: path and key`}
+              className={`${FIELD} font-mono`}
+              value={path}
+              placeholder="kv/app/github#token"
+              autoComplete="off"
+              spellCheck={false}
+              disabled={disabled}
+              aria-invalid={pathTouched && ext.problem ? true : undefined}
+              onChange={(e) => {
+                setPath(e.target.value);
+                setExternal(source, e.target.value);
+              }}
+              onBlur={() => setPathTouched(true)}
+            />
+          </span>
+          {pathTouched && ext.problem ? (
+            <span className="text-red">{ext.problem}</span>
+          ) : (
+            <span className="text-tx3">
+              Read from the integration (KV v2: mount/path#key) when used; only the reference is kept here.
+            </span>
+          )}
+        </div>
+      ) : mode === 'generate' && generate ? (
         <div className="min-w-0" data-testid="secret-generate">
           {generate.content}
         </div>
@@ -221,7 +323,9 @@ export function SecretField({
               ? pasted
                 ? list.find((s) => s.name === current)?.created_for
                   ? `Saving replaces the value of ${current} (rotation).`
-                  : `${current} was created by hand: the new value is stored as a new vault secret.`
+                  : currentExt
+                    ? `The new value is stored in the vault instead of reading it from ${currentExt.integration}.`
+                    : `${current} was created by hand: the new value is stored as a new vault secret.`
                 : 'Leave empty to keep the stored value.'
               : 'Stored encrypted in the vault for you; only its name is kept here.'}
           </span>
