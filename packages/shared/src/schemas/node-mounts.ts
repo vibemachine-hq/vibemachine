@@ -3,7 +3,7 @@
  * `node-mounts-rules.ts` (no zod, shared with light clients).
  */
 import { z } from 'zod';
-import { parseExternalSecretRef } from './misc.js';
+import { parseExternalSecretRef } from './secret-ref.js';
 import { named } from './registry.js';
 import { NODE_RUN_MODES } from './node-settings-meta.js';
 import { NODE_ENV_VALUE_MAX, NODE_MOUNT_MODES } from './node-mounts-rules.js';

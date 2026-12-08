@@ -22,10 +22,8 @@ const SECRET_NAMES = new Set([
   'drainNode .env[].secret',
   'addNodeMount .env[].secret',
   'createAccount .secret',
-  // Pipelines (VM-987): vault secret names of the webhook trigger and the step env, never values.
-  'createPipeline .triggers[]|6.secret',
-  'createPipeline .secrets[].secret',
-  'createPipeline .steps[].target.http.headers{}|1.secret',
+  // Pipelines (VM-987): the webhook trigger's `secret`, `.secrets[].secret` and http header `{secret}` are vault secret
+  // names or external refs (VM-1218): a union the walker does not report as a string field; never values.
   // Integrations (VM-817): `.auth.secret` is a vault secret name or an external ref (VM-852), a union the walker
   // does not report as a string field; never a value.
   'refreshAccountLimits .account.secret',
