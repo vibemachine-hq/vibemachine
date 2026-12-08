@@ -280,6 +280,92 @@ describe('vibem container|image|volume ls (task 180)', () => {
     expect(activity).not.toMatch(/[0-9a-f]{64}/);
   });
 
+  it('container prune --older-than and --only send the VM-1019 options (VM-1179)', async () => {
+    const labels = managedLabels({ kind: 'test_stack', createdBy: 'system', project: projectId });
+    const owned = { labels, managed: true, project_id: projectId, kind: 'test_stack' };
+    const stopped = (id: string, name: string, days: number) => ({
+      id,
+      name,
+      image: 'postgres:16',
+      state: 'exited',
+      status: 'Exited (0)',
+      created_at: new Date(Date.now() - days * 86_400_000).toISOString(),
+      ports: [],
+      ...owned,
+      run_id: null,
+    });
+    later.containers.push(
+      stopped('a'.repeat(64), 'vibem-test-old-db', 10),
+      stopped('b'.repeat(64), 'vibem-test-new-db', 1),
+    );
+    later.volumes.push({ name: 'vibem-test-old-data', driver: 'local', created_at: null, ...owned });
+
+    // Age: a volume without a creation time stays.
+    const aged = await vibem(['container', 'prune', '--node', 'pi-5', '--volumes', '--older-than', '7']);
+    expect(aged.code, aged.err.join('\n')).toBe(0);
+    expect(aged.out).toEqual([
+      'would remove  container  vibem-test-old-db  test_stack exited',
+      'dry run: repeat with --apply to remove',
+    ]);
+    expect((await vibem(['container', 'prune', '--node', 'pi-5', '--older-than', '0'])).code).toBe(2);
+
+    // Selection by a name and an id prefix (comma list and a repeated option); the request carries full targets.
+    const picked = await vibem([
+      'container',
+      'prune',
+      '--node',
+      'pi-5',
+      '--volumes',
+      '--only',
+      'bbbbbbbbbbbb,vibem-test-old-data',
+      '--json',
+    ]);
+    expect(picked.code, picked.err.join('\n')).toBe(0);
+    const job = JSON.parse(picked.out.join('\n')) as {
+      params: Record<string, unknown>;
+      result: { would_remove: { name: string }[] };
+    };
+    expect(job.params).toMatchObject({ only: ['b'.repeat(64), 'vibem-test-old-data'], dry_run: true });
+    expect(job.result.would_remove.map((i) => i.name)).toEqual(['vibem-test-new-db', 'vibem-test-old-data']);
+
+    // An unknown value (or one the age filter dropped) fails before anything is removed.
+    const before = actions.length;
+    const unknown = await vibem([
+      'container',
+      'prune',
+      '--node',
+      'pi-5',
+      '--older-than',
+      '7',
+      '--only',
+      'vibem-test-new-db',
+      '--apply',
+    ]);
+    expect(unknown.code).toBe(1);
+    expect(unknown.err[0]).toBe('vibem: not in the prune preview: vibem-test-new-db');
+    expect(actions.length).toBe(before);
+
+    const applied = await vibem([
+      'container',
+      'prune',
+      '--node',
+      'pi-5',
+      '--volumes',
+      '--only',
+      'vibem-test-old-db',
+      '--only',
+      'vibem-test-old-data',
+      '--apply',
+    ]);
+    expect(applied.code, [...applied.out, ...applied.err].join('\n')).toBe(0);
+    expect(applied.out).toEqual([
+      'removed  container  vibem-test-old-db  test_stack exited',
+      'removed  volume  vibem-test-old-data  test_stack volume',
+    ]);
+    expect(later.containers.map((c) => c.name)).toContain('vibem-test-new-db');
+    later.containers = later.containers.filter((c) => c.name !== 'vibem-test-new-db');
+  });
+
   it('container logs -f streams over the node channel until the container stops (task 258)', async () => {
     const running = vibem(['container', 'logs', 'vibem-run-01jrun', '-f', '--tail', '5']);
     const end = Date.now() + 5000;

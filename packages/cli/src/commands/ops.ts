@@ -1,6 +1,6 @@
 // Job, gc, activity and shell completion commands (task 197, API.md "Jobs", "Inbox, activity", "Global").
 // Type-only imports from @vibem/shared: this module adds nothing to the CLI's startup time.
-import type { ActivityEvent, BackupList, Job, JobLogLine } from '@vibem/shared';
+import type { ActivityEvent, BackupList, Job, JobLogLine, PruneRequest } from '@vibem/shared';
 import { optionsOf, UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
@@ -68,10 +68,40 @@ const waitOptions = {
  * line whenever it changes (stderr with --json; none with `quiet`, for commands that print their own result) and
  * finally the job. Exit 0 when it succeeded, else 1.
  */
+/** One object of a `docker.prune` job result. */
+export interface PruneResultItem {
+  kind: string;
+  target: string;
+  name: string;
+  reason: string;
+}
+
+/**
+ * Maps `vibem container prune --only` values to the plan's targets (VM-1179): a target or a name as the preview lists
+ * it selects every item with it; otherwise a unique prefix of an id (`sha256:` optional). Ambiguous prefixes and
+ * values the preview does not have are `unknown`.
+ */
+export function resolvePruneTargets(
+  planned: readonly PruneResultItem[],
+  wanted: readonly string[],
+): { targets: string[]; unknown: string[] } {
+  const targets = new Set<string>();
+  const unknown: string[] = [];
+  const bare = (id: string) => id.replace(/^sha256:/, '');
+  for (const w of wanted) {
+    const exact = planned.filter((i) => i.target === w || i.name === w);
+    const hits = exact.length > 0 || !bare(w) ? exact : planned.filter((i) => bare(i.target).startsWith(bare(w)));
+    // A prefix must name one object; an exact name may name several (e.g. a container and its volume).
+    if (hits.length === 0 || (exact.length === 0 && hits.length > 1)) unknown.push(w);
+    else for (const h of hits) targets.add(h.target);
+  }
+  return { targets: [...targets], unknown };
+}
+
 export async function follow(
   ctx: Context,
   start: Job,
-  opts: { quiet?: boolean; timeoutS?: number } = {},
+  opts: { quiet?: boolean; timeoutS?: number; noPrint?: boolean } = {},
 ): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
@@ -94,7 +124,7 @@ export async function follow(
     await sleep(WAIT_POLL_MS);
     job = await ctx.call('getJob', { params: { id: job.id } });
   }
-  if (ctx.json) ctx.print(job, () => []);
+  if (ctx.json && !opts.noPrint) ctx.print(job, () => []);
   if (job.status === 'failed') ctx.io.err(`vibem: job ${job.kind} ${job.id} failed: ${oneLine(job.error ?? '', 500)}`);
   if (job.status === 'cancelled') ctx.io.err(`vibem: job ${job.kind} ${job.id} was cancelled`);
   return job.status === 'succeeded' ? 0 : 1;
@@ -294,6 +324,13 @@ export const opsCommands: Command[] = [
       volumes: { type: 'boolean', description: 'also throwaway volumes (test stacks, environments, …)' },
       'no-images': { type: 'boolean', description: 'keep images' },
       'no-containers': { type: 'boolean', description: 'keep containers' },
+      'older-than': { type: 'string', value: '<days>', description: 'only objects created more than <days> days ago' },
+      only: {
+        type: 'string',
+        value: '<target,...>',
+        multiple: true,
+        description: 'only these objects of the preview (names as listed, ids or id prefixes, volume names)',
+      },
       apply: { type: 'boolean', description: 'remove (default: only list)' },
       timeout: waitOptions.timeout!,
     },
@@ -301,24 +338,53 @@ export const opsCommands: Command[] = [
       const node = ctx.str('node');
       const project = ctx.str('project');
       if (!node && !project) throw new UsageError('pass --node or --project', ctx.command);
-      const body = {
+      const olderThan = ctx.int('older-than', { min: 1, max: 3650 });
+      const wanted = ctx
+        .strs('only')
+        .flatMap((v) => v.split(','))
+        .map((v) => v.trim())
+        .filter(Boolean);
+      if (ctx.strs('only').length > 0 && wanted.length === 0)
+        throw new UsageError('--only needs a target', ctx.command);
+      const body: PruneRequest = {
         containers: !ctx.flag('no-containers'),
         images: !ctx.flag('no-images'),
         volumes: ctx.flag('volumes'),
         dry_run: !ctx.flag('apply'),
+        ...(olderThan !== undefined ? { older_than_days: olderThan } : {}),
         ...(project && node ? { node } : {}),
       };
-      const accepted = project
-        ? await ctx.call('pruneProject', { params: { id: project }, body })
-        : await ctx.call('pruneNode', { params: { id: node! }, body });
+      const prune = async (b: PruneRequest) => {
+        const accepted = project
+          ? await ctx.call('pruneProject', { params: { id: project }, body: b })
+          : await ctx.call('pruneNode', { params: { id: node! }, body: b });
+        return accepted.job;
+      };
+      if (wanted.length > 0) {
+        // `only` takes the plan's targets (full ids, volume names); a preview with the same options maps what the
+        // owner saw (names, short ids) to them, and an unknown value fails before anything is removed.
+        const preview = await prune({ ...body, dry_run: true });
+        const code = await follow(ctx, preview, { quiet: true, noPrint: true });
+        if (code !== 0) return code;
+        const done = await ctx.call('getJob', { params: { id: preview.id } });
+        const planned = ((done.result ?? {}) as { would_remove?: PruneResultItem[] }).would_remove ?? [];
+        const { targets, unknown } = resolvePruneTargets(planned, wanted);
+        if (unknown.length > 0) {
+          ctx.io.err(`vibem: not in the prune preview: ${unknown.join(', ')}`);
+          for (const i of planned) ctx.io.err(`  ${i.kind}  ${i.name}  ${i.target}`);
+          return 1;
+        }
+        body.only = targets;
+      }
+      const job = await prune(body);
       // The result lines below say everything; no job progress lines (task 262).
-      const code = await follow(ctx, accepted.job, { quiet: true });
+      const code = await follow(ctx, job, { quiet: true });
       if (ctx.json || code !== 0) return code;
-      const job = await ctx.call('getJob', { params: { id: accepted.job.id } });
-      const r = (job.result ?? {}) as {
+      const finished = await ctx.call('getJob', { params: { id: job.id } });
+      const r = (finished.result ?? {}) as {
         dry_run?: boolean;
-        would_remove?: { kind: string; name: string; reason: string }[];
-        removed?: { kind: string; name: string; reason: string }[];
+        would_remove?: PruneResultItem[];
+        removed?: PruneResultItem[];
         failed?: { kind: string; name: string; error: string }[];
       };
       const items = r.dry_run ? (r.would_remove ?? []) : (r.removed ?? []);
