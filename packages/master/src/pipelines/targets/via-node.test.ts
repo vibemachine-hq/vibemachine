@@ -29,7 +29,7 @@ import { HttpTarget } from './http.js';
 import { NodeTarget } from './node.js';
 import { shellQuote } from './shell.js';
 import { SshTarget, type HostKeyPin, type SshHostKeyPins } from './ssh.js';
-import { keyScanResult, viaNodeProblem } from './via-node.js';
+import { answerLog, keyScanResult, viaNodeProblem } from './via-node.js';
 
 const sshKey = (type: 'ssh-ed25519' | 'ssh-rsa') =>
   `${type} ${generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'der' }).toString('base64')}`;
@@ -145,6 +145,9 @@ const sshStep = (ssh: Partial<NonNullable<PipelineStep['target']['ssh']>>, run =
   }) as PipelineStep;
 
 const PRIVATE_KEY = generateKeyPairSync('ed25519').privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+
+// A vault value the answer echoes right at the 4 KiB cut (VM-1272). secret-scan: allow
+const CUT_SECRET = 'hook-secret-q7Lm2Xv9Rt4Wz8Kp'; // secret-scan: allow (fake)
 
 describe('ssh via_node (VM-1151)', () => {
   it('scans the key from the node, pins it, logs in from there and runs the command with its env and outputs', async () => {
@@ -279,6 +282,8 @@ describe('http via_node (VM-1151)', () => {
       req.on('end', () => {
         seen.push({ method: req.method!, url: req.url!, auth: req.headers.authorization, body });
         if (req.url === '/big') return res.writeHead(200).end('x'.repeat(10_000));
+        if (req.url === '/secret-at-cut')
+          return res.writeHead(200).end(`${'x'.repeat(4090)}${CUT_SECRET}${'z'.repeat(100)}`);
         if (req.url === '/moved') return res.writeHead(302, { location: '/elsewhere' }).end();
         res.writeHead(201, { 'content-type': 'application/json' }).end('{"ok":true}');
       });
@@ -311,6 +316,45 @@ describe('http via_node (VM-1151)', () => {
     expect(ctx.logged()).toContain('{"ok":true}');
     expect(dispatched[0]).toMatchObject({ node: 'pi', repos: [] });
     expect(dispatched[0]!.command).not.toContain('t0ken');
+  });
+
+  it('redacts the answer on the master before its 4 KiB cut (VM-1272)', async () => {
+    const target = new HttpTarget({ node: nodeTarget() });
+    const ctx = stepContext(httpStep({ url: `http://127.0.0.1:${port}/secret-at-cut` }), {
+      secrets: { HOOK: CUT_SECRET },
+    });
+    expect(await target.run(ctx)).toEqual({ exit_code: 0, output: 'status=200\n' });
+    expect(ctx.logged()).toContain('HTTP 200 OK');
+    expect(ctx.logged()).toContain('x'.repeat(4090));
+    expect(ctx.logged()).not.toContain(CUT_SECRET.slice(0, 4));
+    expect(ctx.logged()).toContain('… (answer cut at 4 KiB)');
+    expect(ctx.logged()).not.toContain('vibem-answer-'); // the markers never reach the log
+  });
+
+  it('answerLog: passes output through, the answer between markers goes out once complete, in any chunking', () => {
+    const marker = 'vibem-answer-0123';
+    const all = `vibem: start\nHTTP 200 OK\n${marker}\nbody line\nsecret!\n${marker}\nvibem: done\n`;
+    for (const size of [1, 3, 7, all.length]) {
+      const out: string[] = [];
+      const log = answerLog(
+        (c) => out.push(c),
+        marker,
+        (raw) => `<${raw.replace('secret!', '[R]')}>\n`,
+      );
+      for (let i = 0; i < all.length; i += size) log.write(all.slice(i, i + size));
+      log.end();
+      expect(out.join('')).toBe('vibem: start\nHTTP 200 OK\n<body line\n[R]>\nvibem: done\n');
+    }
+    // A step that ends inside the answer (killed): what came is still redacted and cut, never written raw.
+    const out: string[] = [];
+    const log = answerLog(
+      (c) => out.push(c),
+      marker,
+      (raw) => `<${raw.length}>`,
+    );
+    log.write(`HTTP 200 OK\n${marker}\nsecret!`);
+    log.end();
+    expect(out.join('')).toBe('HTTP 200 OK\n<7>');
   });
 
   it('cuts the answer at 4 KiB, does not follow redirects and fails on an unexpected status', async () => {

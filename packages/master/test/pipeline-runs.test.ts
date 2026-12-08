@@ -16,7 +16,7 @@ import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
-import { parseOutputs, RunRedactor, stepEnvName } from '../src/pipelines/executor.js';
+import { parseOutputs, RunRedactor, StepLog, stepEnvName } from '../src/pipelines/executor.js';
 import { webhookSignature } from '../src/pipelines/rules.js';
 import { SecretVault } from '../src/secrets/index.js';
 import { memoryDb } from './db.js';
@@ -448,6 +448,46 @@ steps: [{name: a, target: {node: {}}, run: 'echo "got $VIBEM_TRIGGER_JSON"'}]
   });
 });
 
+describe('step log cut points (VM-1272)', () => {
+  // The bug hunt's repro (VM-1223): 62 characters of prefix, then the secret, so the 80-character cut falls inside it.
+  it('an ignored $VIBEM_OUTPUT line never shows part of a secret in the step log', async () => {
+    await addPipeline(`
+name: build
+secrets: [{env: KEY, secret: WEB_TOKEN}]
+steps:
+  - name: build
+    target: {node: {}}
+    run: |
+      printf 'curl -s https://api.example.com/v1/build --header "X-Api-Key: %s"\\n' "$KEY" >> "$VIBEM_OUTPUT"
+`);
+    const run = await waitFor((await start('build')).id);
+    const log = run.logs['build'] ?? '';
+    expect(log).toContain('output line ignored');
+    expect(log).toContain('[REDACTED]');
+    expect(log).not.toContain(SECRET.slice(0, 8));
+  });
+
+  it('a line over 64 KiB is split, never through a secret', async () => {
+    // The secret sits right at the 64 KiB split, in one long line without whitespace.
+    await addPipeline(`
+name: long
+secrets: [{env: KEY, secret: WEB_TOKEN}]
+steps:
+  - name: long
+    target: {node: {}}
+    run: |
+      head -c 65530 /dev/zero | tr '\\0' x; printf '%s' "$KEY"; head -c 70000 /dev/zero | tr '\\0' y; echo
+`);
+    const run = await waitFor((await start('long')).id);
+    expect(run.status).toBe('succeeded');
+    const log = run.logs['long'] ?? '';
+    expect(log).toContain('[REDACTED]');
+    expect(log).not.toContain(SECRET.slice(0, 8));
+    expect(log).not.toContain(SECRET.slice(-8));
+    expect(log.match(/x{1000,}/g)?.join('')).toHaveLength(65530); // nothing lost at the split
+  });
+});
+
 describe('executor helpers (VM-988)', () => {
   it('parses outputs with limits', () => {
     const many = Array.from({ length: 70 }, (_, i) => `k${i}=v`).join('\n');
@@ -458,6 +498,46 @@ describe('executor helpers (VM-988)', () => {
     expect(r.problems.some((p) => p.includes('long ignored'))).toBe(true);
     expect(r.problems.some((p) => p.includes('not a line'))).toBe(true);
     expect(stepEnvName('build-web')).toBe('BUILD_WEB');
+  });
+
+  it('an ignored output line is redacted before its 80-character cut (VM-1272)', () => {
+    const r = new RunRedactor();
+    r.add(SECRET);
+    const line = `curl -s https://api.example.com/v1/build --header "X-Api-Key: ${SECRET}"`;
+    expect(parseOutputs(line).problems[0]).toContain(SECRET.slice(0, 12)); // without a redactor: the bug
+    const [problem] = parseOutputs(line, (t) => r.redact(t)).problems;
+    expect(problem).toBe(`output line ignored (expected key=value): ${line.replace(SECRET, '[REDACTED]')}`);
+    expect(problem).not.toContain(SECRET.slice(0, 4));
+  });
+
+  it('a cut point never splits a known value; it prefers a whitespace (VM-1272)', () => {
+    const r = new RunRedactor();
+    r.add(SECRET);
+    expect(r.longest).toBe(SECRET.length);
+    const text = `${'x'.repeat(100)}${SECRET}${'y'.repeat(100)}`;
+    for (const at of [101, 110, 100 + SECRET.length - 1]) expect(r.cutPoint(text, at)).toBe(100);
+    expect(r.cutPoint(text, 100)).toBe(100);
+    expect(r.cutPoint(text, 100 + SECRET.length)).toBe(100 + SECRET.length);
+    // A token only the base patterns know (no whitespace inside) stays whole too.
+    expect(r.cutPoint(`words then ghp_${'a'.repeat(40)}`, 30)).toBe('words then '.length);
+  });
+
+  it('the 64 KiB split of a long line keeps a secret that is still arriving whole (VM-1272)', () => {
+    const r = new RunRedactor();
+    r.add(SECRET);
+    let stored = '';
+    const log = new StepLog(
+      r,
+      (t) => (stored = t),
+      () => 0,
+    );
+    // The line passes 64 KiB while only the first part of the secret has arrived.
+    log.write(`${'x'.repeat(65530)}${SECRET.slice(0, 10)}`);
+    log.write(`${SECRET.slice(10)}${'y'.repeat(10)}\n`);
+    log.flush();
+    expect(stored).not.toContain(SECRET.slice(0, 4));
+    expect(stored).toContain('[REDACTED]');
+    expect(stored.replace(/\n/g, '')).toBe(`${'x'.repeat(65530)}[REDACTED]${'y'.repeat(10)}`);
   });
 
   it('redacts multi-line secrets line by line, longest first', () => {

@@ -8,6 +8,8 @@ import { HttpTarget } from './http.js';
 
 let server: Server;
 let base: string;
+// A vault value the answer echoes right at the 4 KiB cut (VM-1272). secret-scan: allow
+const CUT_SECRET = 'hook-secret-q7Lm2Xv9Rt4Wz8Kp'; // secret-scan: allow (fake)
 let seen: { method: string; url: string; headers: IncomingMessage['headers']; body: string }[] = [];
 
 beforeAll(async () => {
@@ -19,6 +21,8 @@ beforeAll(async () => {
       seen.push({ method: req.method!, url: req.url!, headers: req.headers, body });
       if (req.url === '/redirect') {
         res.writeHead(302, { location: 'http://192.0.2.1/elsewhere' }).end();
+      } else if (req.url === '/secret-at-cut') {
+        res.writeHead(200).end(`${'x'.repeat(4090)}${CUT_SECRET}${'z'.repeat(100)}`);
       } else if (req.url === '/big') {
         res.writeHead(200).end('x'.repeat(10_000));
       } else if (req.url === '/slow') {
@@ -93,6 +97,14 @@ describe('HttpTarget', () => {
     expect(await new HttpTarget().run(redirect)).toMatchObject({ exit_code: 1 });
     expect(redirect.logged()).toContain('(redirect to http://192.0.2.1/elsewhere not followed)');
     expect(seen.map((s) => s.url)).not.toContain('/elsewhere');
+  });
+
+  it('redacts the answer before its 4 KiB cut: no part of a secret crossing the cut is logged (VM-1272)', async () => {
+    const ctx = stepContext(step({ url: `${base}/secret-at-cut` }), { secrets: { HOOK: CUT_SECRET } });
+    await new HttpTarget().run(ctx);
+    expect(ctx.logged()).toContain('x'.repeat(4090));
+    expect(ctx.logged()).not.toContain(CUT_SECRET.slice(0, 4));
+    expect(ctx.logged()).toContain('answer cut at 4 KiB');
   });
 
   it('logs at most 4 KiB of the answer; times out; aborts; refuses bad values', async () => {

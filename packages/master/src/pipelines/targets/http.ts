@@ -3,7 +3,7 @@
  * (`{{vars.X}}`, `{{trigger.ref}}`, `{{steps.s.outputs.k}}`) are filled for their position: URL-encoded in the URL,
  * as they are in headers (a CR or LF fails the step), JSON-escaped in the body. Header values may be vault secrets
  * (`{secret: NAME}`). Redirects are not followed (a 3xx is the answer). The status and the first 4 KiB of the answer
- * go into the step log (the executor redacts it); the step succeeds when the status is one of `expect_status`
+ * go into the step log (redacted before the cut, then by the executor); the step succeeds when the status is one of `expect_status`
  * (default 200) and outputs `status=<code>`. Abort (timeout, cancel, shutdown) aborts the request. `via_node`
  * (VM-1151, `via-node.ts`): the same request, prepared here, is sent from a container on that node.
  */
@@ -18,6 +18,20 @@ import { httpViaNode, viaNodeProblem, type NodeTransport } from './via-node.js';
 
 /** Bytes of the answer that reach the log. */
 export const HTTP_LOG_BYTES = 4096;
+/**
+ * Bytes read past the head so a secret crossing the cut is whole when the answer is redacted (VM-1272): the cut is made
+ * after redaction. Vault values are far shorter.
+ */
+export const HTTP_LOG_OVERLAP = 64 * 1024;
+
+/** The log lines of an answer's head: redacted first, then cut to {@link HTTP_LOG_BYTES} (VM-1272). */
+export function answerHead(ctx: Pick<PipelineStepContext, 'redact'>, raw: string, more: boolean): string {
+  if (!raw) return '';
+  const cut = more || Buffer.byteLength(raw) > HTTP_LOG_BYTES;
+  let text = ctx.redact(raw);
+  if (cut) text = new TextDecoder().decode(Buffer.from(text).subarray(0, HTTP_LOG_BYTES)).replace(/\uFFFD$/, '');
+  return `${text}${text.endsWith('\n') ? '' : '\n'}${cut ? '… (answer cut at 4 KiB)\n' : ''}`;
+}
 const DEFAULT_TIMEOUT_S = 30;
 const PLACEHOLDER = /\{\{\s*([^}]*?)\s*\}\}/g;
 
@@ -143,9 +157,10 @@ export class HttpTarget implements PipelineTargetRunner {
           body: body ?? null,
           timeoutS,
           expected,
-          max: HTTP_LOG_BYTES,
+          max: HTTP_LOG_BYTES + HTTP_LOG_OVERLAP,
         },
         shown,
+        (raw) => answerHead(ctx, raw, false),
       );
     }
     ctx.log(`vibem: ${shown}\n`);
@@ -165,15 +180,14 @@ export class HttpTarget implements PipelineTargetRunner {
       if (e.name === 'TimeoutError') throw new Error(`no answer within ${timeoutS} s`, { cause: err });
       throw new Error(`the request failed: ${e.cause?.code ?? e.cause?.message ?? e.message}`, { cause: err });
     }
-    const head = await readHead(res, HTTP_LOG_BYTES).catch(() => ({ text: '', more: false }));
+    const head = await readHead(res, HTTP_LOG_BYTES + HTTP_LOG_OVERLAP).catch(() => ({ text: '', more: false }));
     const ok = expected.includes(res.status);
     const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
     ctx.log(
       `HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}${location ? ` (redirect to ${location} not followed)` : ''}` +
         `${ok ? '' : ` — expected ${expected.join(' or ')}`}\n`,
     );
-    if (head.text)
-      ctx.log(`${head.text}${head.text.endsWith('\n') ? '' : '\n'}${head.more ? '… (answer cut at 4 KiB)\n' : ''}`);
+    if (head.text) ctx.log(answerHead(ctx, head.text, head.more));
     return { exit_code: ok ? 0 : 1, output: `status=${res.status}\n` };
   }
 }

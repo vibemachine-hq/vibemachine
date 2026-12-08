@@ -69,6 +69,10 @@ export function stepContext(
     },
     signal: ac.signal,
     log: (chunk) => chunks.push(chunk),
+    redact: (text) =>
+      Object.values(opts.secrets ?? {})
+        .filter((v) => v.length >= 4)
+        .reduce((t, v) => t.split(v).join('[REDACTED]'), text),
     logged: () => chunks.join(''),
     asked,
     abort: (reason = 'cancel') => ac.abort(reason),

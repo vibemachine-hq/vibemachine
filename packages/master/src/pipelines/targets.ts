@@ -29,6 +29,11 @@ export interface PipelineStepContext {
   signal: AbortSignal;
   /** Output of the step, in chunks as it comes; the executor redacts it before anything is stored or streamed. */
   log(chunk: string): void;
+  /**
+   * `text` with every value the run's redactor knows replaced. A target that cuts text before logging it (the head of
+   * an http answer) redacts first: a cut secret is no longer recognised (VM-1272).
+   */
+  redact(text: string): string;
 }
 
 export interface PipelineStepResult {

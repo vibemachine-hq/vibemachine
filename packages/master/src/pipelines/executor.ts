@@ -122,8 +122,14 @@ const defaultSleep = (ms: number, signal: AbortSignal) =>
 /** `build-web` → `BUILD_WEB` (env names of step outputs). */
 export const stepEnvName = (step: string) => step.toUpperCase().replace(/[^A-Z0-9]/g, '_');
 
-/** `key=value` lines of `$VIBEM_OUTPUT`: at most 64 keys of 4 KiB; other lines are reported. */
-export function parseOutputs(text: string): { outputs: Record<string, string>; problems: string[] } {
+/**
+ * `key=value` lines of `$VIBEM_OUTPUT`: at most 64 keys of 4 KiB; other lines are reported, redacted by `redact` before
+ * they are cut to 80 characters (a cut secret is no longer the value the redactor knows, VM-1272).
+ */
+export function parseOutputs(
+  text: string,
+  redact: (text: string) => string = (t) => t,
+): { outputs: Record<string, string>; problems: string[] } {
   const outputs: Record<string, string> = {};
   const problems: string[] = [];
   for (const raw of text.split('\n')) {
@@ -132,7 +138,7 @@ export function parseOutputs(text: string): { outputs: Record<string, string>; p
     const eq = line.indexOf('=');
     const key = eq > 0 ? line.slice(0, eq).trim() : '';
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(key)) {
-      problems.push(`output line ignored (expected key=value): ${line.slice(0, 80)}`);
+      problems.push(`output line ignored (expected key=value): ${redact(line).slice(0, 80)}`);
       continue;
     }
     const value = line.slice(eq + 1);
@@ -162,6 +168,31 @@ export class RunRedactor {
     this.values.sort((a, b) => b.length - a.length);
   }
 
+  /**
+   * Where `text` may be cut at or before `at` without splitting a known value (VM-1272): each half alone would no
+   * longer be recognised. A cut also moves back to just after a whitespace within the last 4 KiB, so a token the
+   * base patterns know (no whitespace inside) stays whole too.
+   */
+  cutPoint(text: string, at: number): number {
+    let cut = Math.max(0, Math.min(at, text.length));
+    const window = text.slice(Math.max(0, cut - 4096), cut);
+    const ws = window.search(/\s\S*$/);
+    if (ws >= 0) cut = cut - window.length + ws + 1;
+    for (let moved = true; moved;) {
+      moved = false;
+      for (const v of this.values) {
+        const i = text.indexOf(v, Math.max(0, cut - v.length + 1));
+        if (i >= 0 && i < cut) [cut, moved] = [i, true];
+      }
+    }
+    return cut;
+  }
+
+  /** The longest known value (characters a cut keeps back so a value can still arrive whole). */
+  get longest(): number {
+    return this.values[0]?.length ?? 0;
+  }
+
   redact(text: string): string {
     let out = text;
     for (const v of this.values) out = out.split(v).join('[REDACTED]');
@@ -170,7 +201,7 @@ export class RunRedactor {
 }
 
 /** A step's log: complete lines are redacted and appended, the tail is capped, writes are batched. */
-class StepLog {
+export class StepLog {
   private text = '';
   private pending = '';
   private cut = false;
@@ -193,8 +224,12 @@ class StepLog {
       this.append(this.pending.slice(0, nl + 1));
       this.pending = this.pending.slice(nl + 1);
     } else if (this.pending.length > PENDING_LINE_MAX) {
-      this.append(`${this.pending}\n`);
-      this.pending = '';
+      // A long line is split, but never through a known value (VM-1272): the cut keeps back the longest one's length
+      // (its rest may still be on the way) and moves before any value it would split.
+      const keep = Math.min(Math.max(this.redactor.longest, 4096), PENDING_LINE_MAX / 2);
+      const at = this.redactor.cutPoint(this.pending, this.pending.length - keep) || this.pending.length - keep;
+      this.append(`${this.pending.slice(0, at)}\n`);
+      this.pending = this.pending.slice(at);
     }
     const wait = LOG_FLUSH_MS - (this.now() - this.lastFlush);
     if (wait <= 0) this.flush();
@@ -1022,6 +1057,7 @@ export class PipelineRunService {
               secret: (name) => this.reveal(ex.def, name, ex.redactor, ex.external),
               signal: ac.signal,
               log: (chunk) => log.write(chunk),
+              redact: (text) => ex.redactor.redact(text),
             }),
             gaveUp,
           ]);
@@ -1033,7 +1069,7 @@ export class PipelineRunService {
             rec.exit_code = res.exit_code;
             if (res.exit_code !== 0) error = `exit code ${res.exit_code}`;
             if (res.output) {
-              const parsed = parseOutputs(res.output);
+              const parsed = parseOutputs(res.output, (t) => ex.redactor.redact(t));
               for (const p of parsed.problems) log.note(p);
               // Later steps of this run get the values as written; the run record keeps them redacted.
               ex.outputs[rec.name] = parsed.outputs;

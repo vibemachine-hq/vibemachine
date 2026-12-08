@@ -19,6 +19,7 @@
  * The container's output comes back when it ends (no live log). A project pipeline only: global pipelines have no
  * project to run a container for.
  */
+import { randomBytes } from 'node:crypto';
 import type { KeyScan } from '../../git/ssh.js';
 import type { PipelineStepContext, PipelineStepResult } from '../targets.js';
 import { penaltyHint, RETRY_DELAYS_MS } from './host-keys.js';
@@ -212,7 +213,10 @@ export interface HttpViaNodeRequest {
   body: string | null;
   timeoutS: number;
   expected: number[];
+  /** Bytes of the answer read: the logged head and the overlap the master needs to redact before it cuts (VM-1272). */
   max: number;
+  /** A random line the answer is printed between, so the master finds it in the step's output (VM-1272). */
+  marker: string;
 }
 
 /** Node program sent as the container's command: one request from the node, as the master's own (http.ts). */
@@ -230,11 +234,11 @@ delete process.env.${VIA_NODE_ENV.http};
       : 'vibem: the request failed: ' + ((e.cause && (e.cause.code || e.cause.message)) || e.message));
     process.exit(2);
   }
-  const chunks = []; let size = 0; let more = false;
+  const chunks = []; let size = 0;
   if (res.body) {
     const reader = res.body.getReader();
     try {
-      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.byteLength; if (size > r.max) { more = true; break; } }
+      for (;;) { const { done, value } = await reader.read(); if (done) break; chunks.push(value); size += value.byteLength; if (size > r.max) break; }
     } catch {} finally { await reader.cancel().catch(() => {}); }
   }
   const text = new TextDecoder('utf-8', { fatal: false }).decode(Buffer.concat(chunks).subarray(0, r.max));
@@ -242,21 +246,94 @@ delete process.env.${VIA_NODE_ENV.http};
   const location = res.status >= 300 && res.status < 400 ? res.headers.get('location') : null;
   process.stdout.write('HTTP ' + res.status + (res.statusText ? ' ' + res.statusText : '') +
     (location ? ' (redirect to ' + location + ' not followed)' : '') + (ok ? '' : ' — expected ' + r.expected.join(' or ')) + '\\n');
-  if (text) process.stdout.write(text + (text.endsWith('\\n') ? '' : '\\n') + (more ? '… (answer cut at 4 KiB)\\n' : ''));
+  if (text) process.stdout.write(r.marker + '\\n' + text + '\\n' + r.marker + '\\n');
   fs.appendFileSync(process.env.VIBEM_OUTPUT, 'status=' + res.status + '\\n');
   process.exit(ok ? 0 : 1);
 })();
 `;
 
-/** One http request from the node `viaNode`. */
+/**
+ * A log that passes everything through except the answer between `marker` lines, which goes out as `head(answer)`
+ * once complete (redacted, then cut: VM-1272). `end` writes out what is still held.
+ */
+export function answerLog(
+  log: (chunk: string) => void,
+  marker: string,
+  head: (raw: string) => string,
+): { write(chunk: string): void; end(): void } {
+  let state: 'before' | 'answer' | 'after' = 'before';
+  let buf = '';
+  const open = `${marker}\n`;
+  const close = `\n${marker}\n`;
+  const step = () => {
+    if (state === 'before') {
+      const i = buf.indexOf(open);
+      if (i < 0) {
+        const keep = Math.min(buf.length, open.length - 1);
+        if (buf.length > keep) log(buf.slice(0, buf.length - keep));
+        buf = buf.slice(buf.length - keep);
+        return;
+      }
+      if (i > 0) log(buf.slice(0, i));
+      buf = buf.slice(i + open.length);
+      state = 'answer';
+    }
+    if (state === 'answer') {
+      const j = buf.indexOf(close);
+      if (j < 0) return;
+      log(head(buf.slice(0, j)));
+      buf = buf.slice(j + close.length);
+      state = 'after';
+    }
+    if (buf) log(buf);
+    buf = '';
+  };
+  return {
+    write(chunk) {
+      buf += chunk;
+      step();
+    },
+    end() {
+      if (buf) log(state === 'answer' ? head(buf) : buf);
+      buf = '';
+    },
+  };
+}
+
+/** One http request from the node `viaNode`; `head` makes the log text of the answer (redact, then cut). */
 export async function httpViaNode(
+  node: NodeTransport,
+  ctx: PipelineStepContext,
+  viaNode: string,
+  req: Omit<HttpViaNodeRequest, 'marker'>,
+  display: string,
+  head: (raw: string) => string,
+): Promise<PipelineStepResult> {
+  const minutes = Math.max(1, Math.ceil((req.timeoutS + 30) / 60));
+  const marker = `vibem-answer-${randomBytes(12).toString('hex')}`;
+  const out = answerLog((chunk) => ctx.log(chunk), marker, head);
+  try {
+    return await httpOnNode(
+      node,
+      { ...ctx, log: (chunk) => out.write(chunk) },
+      viaNode,
+      { ...req, marker },
+      display,
+      minutes,
+    );
+  } finally {
+    out.end();
+  }
+}
+
+function httpOnNode(
   node: NodeTransport,
   ctx: PipelineStepContext,
   viaNode: string,
   req: HttpViaNodeRequest,
   display: string,
+  minutes: number,
 ): Promise<PipelineStepResult> {
-  const minutes = Math.max(1, Math.ceil((req.timeoutS + 30) / 60));
   return node.runOnNode(
     { ...ctx, env: { [VIA_NODE_ENV.http]: JSON.stringify(req) }, step: { ...ctx.step, timeout_minutes: minutes } },
     { node: viaNode, memory_mb: VIA_NODE_MEMORY_MB },
