@@ -4289,3 +4289,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   it on" should mean notifications arrive. The master-down watchdog keeps its per-channel slots for older nodes and
   adds an optional `integrations` list (no protocol bump: older nodes drop the unknown key); only ntfy and Telegram,
   the providers a node already pushes to without the master.
+- 2026-12-08 (task VM-1256): **the run preview answers a refused start with 200.** `POST /projects/:id/runs/preview`
+  backs the Start run confirm, and "no node can take the run" (or a paused project, a budget, a repo without a
+  remote) is a normal state of that dialog, but its 409 logged a failed request in the browser console on every open
+  and field change, which e2e and click-QA count as errors (VM-616's rule). The preview now answers 200
+  `{refused: {code, message, details}}` with exactly the start's 409 error body; the web turns it back into the same
+  error, so the dialog and Start anyway are unchanged. The start itself keeps its 409s; 404 and 403 stay errors on the
+  preview too. The route is not an MCP tool, so agents see no change.

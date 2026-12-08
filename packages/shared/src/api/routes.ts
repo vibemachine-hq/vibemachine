@@ -318,6 +318,7 @@ import {
   RunStopRequest,
   NextModeView,
   RunPreview,
+  RunPreviewRefused,
   RunStart,
   RunSummary,
   RunSummaryResult,
@@ -2476,12 +2477,12 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/projects/:id/runs/preview',
     summary:
-      'What a start with this body would do now: mode and why, provider/model/effort, node, lane (nothing is created; refusals as the start)',
+      'What a start with this body would do now: mode and why, provider/model/effort, node, lane (nothing is created); a refusal the start answers with 409 is 200 `{refused: {code, message, details}}`',
     tags: ['runs'],
     scopes: [O, C],
     params: ProjectParams,
     body: RunStart,
-    response: RunPreview,
+    response: z.union([RunPreview, RunPreviewRefused]),
   },
   getNextMode: {
     method: 'GET',

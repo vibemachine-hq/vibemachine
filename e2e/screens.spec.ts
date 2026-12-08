@@ -15736,14 +15736,14 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
         })
       : r.fallback(),
   );
-  // The preview: auto places on pi5-master in lane B; a chosen node is full (forceable 409).
+  // The preview: auto places on pi5-master in lane B; a chosen node is full (a forceable refusal).
   await page.route(`**/api/v1/projects/${shop.id}/runs/preview`, (r) => {
     const body = r.request().postDataJSON() as { task: string; node?: string };
     if (body.node) {
+      // A refusal answers 200 with it (VM-1256), like the master.
       return r.fulfill({
-        status: 409,
         json: {
-          error: {
+          refused: {
             code: 'conflict',
             message:
               'no node can take the run: pi5-master: not enough allocatable resources (memory: 2048 MB requested by 2 runs + 4096 MB > 5120 MB)',
@@ -15890,6 +15890,40 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('start confirm with no node to take the run: the refusal shows, the preview answers 200 and the console stays clean (VM-1256)', async ({
+  page,
+}, info) => {
+  test.setTimeout(loadMs(90_000));
+  const w = watch(page);
+  // The seeded node never connects: every start is refused (no_placement). The refusal is an expected state of the
+  // confirm, so the preview answers 200 with it (VM-616) — no "Failed to load resource" line in the console.
+  const failed: string[] = [];
+  page.on('response', (r) => {
+    if (r.url().includes('/runs/preview') && r.status() >= 400) failed.push(`${r.status()} ${r.url()}`);
+  });
+  page.on('console', (m) => {
+    if (m.type() === 'error') failed.push(`console: ${m.text()}`);
+  });
+  const drawer = page.locator('[aria-label="Task details"]');
+  const dialog = page.getByRole('dialog', { name: /Start a run on/ });
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.goto(`${base()}/projects/shop/board?task=SHO-2`);
+    await drawer.getByRole('button', { name: 'Run this task now…' }).click();
+    await expect(dialog.getByRole('alert')).toContainText(/no node can take the run/i);
+    await expect(dialog.getByRole('button', { name: 'Start run' })).toBeDisabled();
+    // Every field change asks again; still no failed request.
+    await dialog.getByLabel('Mode').selectOption('test');
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await check(page, w, info, `vm1256-start-refused-${theme}`);
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toHaveCount(0);
+  }
+  expect(failed).toEqual([]);
+  expect(w.problems).toEqual([]);
+});
+
 test('Run now: every mode, the start dialog with task, node modes/memory and overcommit; Run this task now on a design task (VM-956)', async ({
   page,
 }, info) => {
@@ -15972,10 +16006,10 @@ test('Run now: every mode, the start dialog with task, node modes/memory and ove
     const t = tasks.find((x) => x.key === body.task);
     const mode = body.mode ?? (t?.type === 'design' || t?.type === 'research' ? t.type : 'dev');
     if ((mode === 'design' || mode === 'research') && !body.force) {
+      // A refusal answers 200 with it (VM-1256), like the master.
       return r.fulfill({
-        status: 409,
         json: {
-          error: {
+          refused: {
             code: 'conflict',
             message: `no node can take the run: pi5-master: not enough allocatable resources (memory: 6144 MB requested by 3 runs + 2048 MB > 6144 MB); steamdeck: mode ${mode} not allowed`,
             details: {

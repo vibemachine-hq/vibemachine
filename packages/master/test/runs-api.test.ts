@@ -103,13 +103,21 @@ describe('/runs', () => {
   });
 
   it('previews a start with the same refusals and scopes (task VM-499)', async () => {
-    const pre = await call<{ error: { details: { reason: string } } }>(
+    // The start's 409 is an expected state of the confirm: 200 with the refusal (VM-1256).
+    const pre = await call<{ refused: { code: string; message: string; details: { reason: string } } }>(
       'POST',
       '/projects/alpha/runs/preview',
       owner,
       {},
     );
-    expect([pre.status, pre.body.error.details.reason]).toEqual([409, 'no_placement']);
+    expect([pre.status, pre.body.refused.code, pre.body.refused.details.reason]).toEqual([
+      200,
+      'conflict',
+      'no_placement',
+    ]);
+    expect(pre.body.refused.message).toMatch(/no nodes have joined|no node can take the run/);
+    const start = await call('POST', '/projects/alpha/runs', owner, {});
+    expect(start.status).toBe(409);
     expect((await call('POST', '/projects/nope/runs/preview', owner, {})).status).toBe(404);
     const ctl = tokens.create({ scope: `controller:${beta.id}` }).secret;
     expect((await call('POST', '/projects/alpha/runs/preview', ctl, {})).status).toBe(403);

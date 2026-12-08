@@ -12,6 +12,7 @@ import { boardKey, taskKey } from './model.js';
 import {
   heldIndex,
   heldRun,
+  previewOrRefusal,
   runPreviewKey,
   startOffer,
   startRunBody,
@@ -107,6 +108,26 @@ function render(node: ReactNode, seed?: (c: QueryClient) => void, path = '/proje
 afterEach(() => vi.restoreAllMocks());
 
 describe('Start run on a task (task VM-499)', () => {
+  it('a refused preview (200 {refused}, VM-1256) becomes the start error the dialog shows, forceable kept', () => {
+    expect(previewOrRefusal(preview)).toBe(preview);
+    const refused = {
+      refused: {
+        code: 'conflict',
+        message: 'no node can take the run: pi5-master: unreachable',
+        details: { reason: 'no_placement', forceable: true, force_node: 'pi5-master' },
+      },
+    };
+    let err: unknown;
+    try {
+      previewOrRefusal(refused);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 409, code: 'conflict', details: refused.refused.details });
+    expect((err as Error).message).toBe('no node can take the run: pi5-master: unreachable');
+  });
+
   it('offers it for ready and review tasks; links the run holding a task; nothing for closed ones', () => {
     const active = project;
     expect(startOffer(task(1), active, undefined)).toEqual({ kind: 'start' });

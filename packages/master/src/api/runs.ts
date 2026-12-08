@@ -184,7 +184,13 @@ export function registerRunRoutes(
       if (!project) throw HttpError.notFound('project not found');
       // Nothing starts, so no audit: the start itself audits a forced start.
       const trusted = body.force === true && principal?.grant.kind === 'controller' && controllerUnderAllowAll(request);
-      return runs.preview(project, body, actorOf(principal), trusted ? { trusted } : {});
+      // A refusal the start answers with 409 is an expected state of the confirm (VM-1256, VM-616): 200 with it.
+      return runs.preview(project, body, actorOf(principal), trusted ? { trusted } : {}).catch((err: unknown) => {
+        if (err instanceof HttpError && err.statusCode === 409) {
+          return { refused: { code: err.code, message: err.message, details: err.details } };
+        }
+        throw err;
+      });
     });
     registerRoute(api, routes.getNextMode, deps, ({ params }) => {
       const project = deps.repos.projects.resolve(params.id);

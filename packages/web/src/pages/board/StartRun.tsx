@@ -22,6 +22,7 @@ import {
   type Project,
   type Run,
   type RunPreview,
+  type RunPreviewRefused,
   type ScheduledMode,
   type Task,
 } from '@vibem/shared';
@@ -29,7 +30,7 @@ import { Play } from 'lucide-react';
 import { createContext, useState } from 'react';
 import { Link } from 'react-router';
 import { useMe } from '../../auth/AuthGate.js';
-import { api, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ModePill, StatusPill } from '../../ui/kit.js';
 import { ACTIVE_RUN } from '../../ui/slots.js';
 import { forceableOf, StartAnyway } from '../../ui/StartAnyway.js';
@@ -284,8 +285,11 @@ export function StartRunDialog({
   };
   const preview = useQuery({
     queryKey: runPreviewKey(project.id, choice, task?.version ?? 0),
-    queryFn: () =>
-      api.ops.previewRun({ params: { id: project.id }, body: startRunBody(choice) }) as Promise<RunPreview>,
+    queryFn: async () =>
+      previewOrRefusal(
+        (await api.ops.previewRun({ params: { id: project.id }, body: startRunBody(choice) })) as
+          RunPreview | RunPreviewRefused,
+      ),
     retry: false,
     staleTime: 0,
   });
@@ -465,6 +469,15 @@ export function StartRunDialog({
       </div>
     </Dialog>
   );
+}
+
+/**
+ * The preview, or its refusal as the start's own error (VM-1256): the master answers a refusal with 200 `{refused}`
+ * so the browser logs no failed request, and the dialog shows it (with Start anyway when forceable) as before.
+ */
+export function previewOrRefusal(r: RunPreview | RunPreviewRefused): RunPreview {
+  if ('refused' in r) throw new ApiError(409, r.refused.code, r.refused.message, r.refused.details, 'previewRun');
+  return r;
 }
 
 /**

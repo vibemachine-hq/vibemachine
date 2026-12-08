@@ -485,9 +485,9 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
         call: (f) => ['GET', `/projects/${pid(f)}/tasks/next?mode=merge`],
       },
       {
-        // Controllers: no node is connected (409).
+        // Controllers: no node is connected — the preview answers 200 with the refusal (VM-1256).
         row: 'runs.start: start a run',
-        expect: '403 403 403 403 403 403 403 409 409',
+        expect: '403 403 403 403 403 403 403 ok ok',
         call: (f) => ['POST', `/projects/${pid(f)}/runs/preview`, { mode: 'dev' }],
       },
       // VM-883: every role lists runs (dev, test and merge runs see their own and related runs, the list test below).

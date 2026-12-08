@@ -902,7 +902,8 @@ export type RunStart = z.input<typeof RunStart>;
 
 /**
  * `POST /projects/:id/runs/preview` (task VM-499): what `POST /projects/:id/runs` with the same body would start now —
- * the same checks and placement, nothing created. Refusals are the start's own errors (409 `no_placement`, …).
+ * the same checks and placement, nothing created. The start's 409 refusals answer 200 {@link RunPreviewRefused}
+ * (VM-1256); other refusals are the start's own errors.
  */
 export const RunPreview = named(
   'RunPreview',
@@ -928,6 +929,20 @@ export const RunPreview = named(
   }),
 );
 export type RunPreview = z.infer<typeof RunPreview>;
+
+/**
+ * What `POST /projects/:id/runs/preview` answers when the start would be refused with a 409 (VM-1256): an expected
+ * state of the Start run confirm, so it answers 200 and the browser logs no failed request (VM-616). `code`, `message`
+ * and `details` are the start's own 409 error (`details.reason`: `no_placement` with `forceable`, `budget_exceeded`,
+ * `repo_without_remote`, …). 404 task/node and 403 `force` stay errors.
+ */
+export const RunPreviewRefused = named(
+  'RunPreviewRefused',
+  z.object({
+    refused: z.object({ code: z.string(), message: z.string(), details: z.unknown().optional() }),
+  }),
+);
+export type RunPreviewRefused = z.infer<typeof RunPreviewRefused>;
 
 /** `GET /projects/:id/next-mode` (task 47): the mode a run started now without `mode` would get (SPEC §6.2). */
 export const NextModeView = named(
