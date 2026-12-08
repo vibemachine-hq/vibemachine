@@ -15912,7 +15912,9 @@ test('project pages: Integrations › Git link, no project group on a project in
     for (const tab of ['chats', 'runs']) {
       await page.goto(`${base()}/projects/shop/${tab}`);
       await settle(page);
-      await expect(page.locator('main').getByText('sleeping', { exact: true }).first()).toBeVisible();
+      await expect(
+        page.locator('main').getByText('sleeping', { exact: true }).locator('visible=true').first(),
+      ).toBeVisible();
       await expect(page.locator('main').getByText('idle', { exact: true })).toHaveCount(0);
     }
     // Lanes tab: the stuck lane's merge task is a link, stuck in red.
