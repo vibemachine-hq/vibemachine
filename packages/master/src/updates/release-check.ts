@@ -116,7 +116,7 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
     } catch (err) {
       const cause = (err as { cause?: { code?: string; message?: string } }).cause;
       const why = cause?.code ?? cause?.message ?? (err instanceof Error ? err.message : String(err));
-      throw new Error(`${new URL(url).host} unreachable: ${why}`);
+      throw new Error(`${new URL(url).host} unreachable: ${why}`, { cause: err });
     }
   };
   const timed = (signal?: AbortSignal) =>
