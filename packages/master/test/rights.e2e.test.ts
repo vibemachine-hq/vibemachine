@@ -45,6 +45,9 @@ let project: Project;
 let par: Project;
 let other: Project;
 let node: Node;
+/** The internal project (the global controller's) and a session token as the dispatcher mints it (VM-893). */
+let internal: Project;
+let sessionToken: (run: { id: string; project_id: string }) => string;
 const tok = {} as Record<Role | 'owner', string>;
 /** Per role: its run (controllers: their controller run), tasks it holds and tasks it does not. */
 interface Fixture {
@@ -121,7 +124,7 @@ beforeAll(async () => {
   par = db.repos.projects.create({ slug: 'par', name: 'Parallel' });
   other = db.repos.projects.create({ slug: 'blog', name: 'Blog' });
   // The global controller is the controller of the internal project (task 77).
-  const internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
+  internal = db.repos.projects.create({ slug: 'vibem-internal', name: 'Internal', internal: true } as never);
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
   node = db.repos.nodes.create({ name: 'pi', arch: 'arm64' });
   await ownerCall('PATCH', `/projects/${par.id}/config`, { parallel: { max_test_sessions: 2 } });
@@ -138,6 +141,7 @@ beforeAll(async () => {
     runs: { end: () => undefined } as never,
     tokens,
   });
+  sessionToken = (run) => dispatcher.sessionEnv({ ...run, node_id: node.id }).VIBEM_TOKEN!;
   for (const role of ROLES) {
     const p = role === 'ptest' ? par : project;
     const parent = task(p, `parent near ${role}`, { status: 'ready' });
@@ -873,5 +877,32 @@ describe('run reads: related runs, project runs and inbox, search and audit', ()
     } finally {
       await ownerCall('PATCH', `/projects/${project.id}/config`, { permissions: { dev: null } });
     }
+  });
+
+  it("a chat of the global controller's project has chat rights in that project only, not the global controller's (VM-893)", async () => {
+    // Owner decision pending (VM-893): such chats keep the `chat` role — a run token confined to the internal project.
+    const chat = db.repos.runs.create({
+      project_id: internal.id,
+      mode: 'chat',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    });
+    const token = sessionToken(chat);
+    const internalTask = task(internal, 'internal backlog item', { status: 'ready' });
+    const otherTask = task(other, 'other project task', { status: 'ready' });
+    // Its own project and the node list: yes.
+    expect((await inject(token, 'GET', `/projects/${internal.id}/tasks`)).status).toBe(200);
+    expect((await inject(token, 'GET', `/tasks/${internalTask.id}`)).status).toBe(200);
+    expect((await inject(token, 'GET', '/nodes')).status).toBe(200);
+    // Global reads stay the global controller's: other projects, node images, node inspection, the global config.
+    expect([403, 404]).toContain((await inject(token, 'GET', `/projects/${other.id}/tasks`)).status);
+    expect([403, 404]).toContain((await inject(token, 'GET', `/tasks/${otherTask.id}`)).status);
+    expect((await inject(token, 'GET', '/registry/node-images')).status).toBe(403);
+    expect((await inject(token, 'GET', `/nodes/${node.id}/history`)).status).toBe(403);
+    expect((await inject(token, 'GET', '/config')).status).toBe(403);
+    // The global controller itself reads them.
+    expect((await inject(tok.gctl, 'GET', `/projects/${other.id}/tasks`)).status).toBe(200);
+    expect((await inject(tok.gctl, 'GET', '/registry/node-images')).status).toBe(200);
   });
 });

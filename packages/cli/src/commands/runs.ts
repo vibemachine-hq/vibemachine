@@ -13,6 +13,7 @@ import type {
 } from '@vibem/shared';
 import {
   callInput,
+  chatRightsNote,
   CONTROLLER_REQUEST_ACTIONS,
   CONTROLLER_REQUEST_CAUSES,
   cutLine,
@@ -825,8 +826,16 @@ export const runCommands: Command[] = [
       }
       if (ctx.flag('force')) body.force = true;
       const r = await ctx.call('startChat', { params: { id: ctx.project() }, body: body as never });
+      // Which rights the chat has (VM-893): a chat of the global controller's project is not the global controller.
+      const internal = ctx.flag('json')
+        ? false
+        : await ctx
+            .call('getProject', { params: { id: r.project_id } })
+            .then((p) => p.internal === true)
+            .catch(() => false);
       ctx.print(r, () => [
         `${r.id} chat starting (${r.provider} ${r.model}) — vibem run log ${r.id} · vibem run say ${r.id} "…"`,
+        `rights: ${chatRightsNote(internal)}`,
         ...overcommitLines(r),
       ]);
     },

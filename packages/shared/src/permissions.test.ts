@@ -8,6 +8,7 @@ import {
   PermissionRoleDoc,
   effectivePermissions,
   permissionRoleOf,
+  chatRightsNote,
   presetDoc,
   replaceRoleDocPatch,
   resolvePermission,
@@ -186,5 +187,10 @@ describe('the permissions config key', () => {
     expect(permissionRoleOf({ kind: 'run', mode: 'chat', workshop: true })).toBe('workshop_chat');
     expect(permissionRoleOf({ kind: 'run', mode: 'dev' })).toBe('dev');
     expect(permissionRoleOf({ kind: 'run', mode: 'controller' })).toBeNull();
+  });
+
+  it("a chat start says which rights it has; in the global controller's project not the controller's (VM-893)", () => {
+    expect(chatRightsNote(false)).toMatch(/^Chat rights in this project only/);
+    expect(chatRightsNote(true)).toMatch(/not the global controller's: no other projects, node images/);
   });
 });

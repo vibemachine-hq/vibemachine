@@ -3166,6 +3166,10 @@ subtasks and asking task (`for_task_id`); **proj** = its own project; **all** = 
 target b (the task that changes it in the reason). Columns: D dev · T test (a parallel test session, role
 `parallel_test`, has the same rights; it differs only in the claim rules) · M merge · R research · Ds design · Ch chat
 (a workshop chat, `workshop_chat`, has the same rights) · PC project controller · GC global controller.
+A chat of the global controller's own (internal) project — `vibem chat new -p <internal>`, the node provisioning
+agent — is a **Ch** like any other: a `run:<id>` token confined to that project, not the global controller's rights
+(no other projects, node images or inspection, global config; VM-893, asserted in `rights.e2e.test.ts`). The chat
+start says so (CLI `rights:` line, the New chat dialog); for global reads ask the global controller itself.
 
 **Tasks**
 
