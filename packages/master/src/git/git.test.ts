@@ -483,7 +483,7 @@ describe('fetchFailure (task 415)', () => {
   const failed = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: { code } });
   it('names the socket cause instead of the error class', () => {
     expect(fetchFailure(failed('ECONNREFUSED'), 10_000)).toBe('connection refused');
-    expect(fetchFailure(failed('ENOTFOUND'), 10_000)).toBe('host not found (DNS)');
+    expect(fetchFailure(failed('ENOTFOUND'), 10_000)).toBe('DNS lookup failed');
     expect(fetchFailure(failed('DEPTH_ZERO_SELF_SIGNED_CERT'), 10_000)).toMatch(/^TLS certificate error/);
     expect(fetchFailure(Object.assign(new Error('x'), { name: 'TimeoutError' }), 10_000)).toBe('timed out after 10 s');
     expect(fetchFailure(new TypeError('fetch failed'), 10_000)).toBe('request failed');

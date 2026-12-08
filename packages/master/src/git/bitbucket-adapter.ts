@@ -82,7 +82,7 @@ export class BitbucketIntegrationAdapter implements IntegrationAdapter {
         redirect: 'error',
       });
     } catch (err) {
-      return { error: `Bitbucket unreachable (${fetchFailure(err, this.timeoutMs)})` };
+      return { error: `Bitbucket is unreachable (${fetchFailure(err, this.timeoutMs)})` };
     }
     const text = await res.text();
     let body: unknown;

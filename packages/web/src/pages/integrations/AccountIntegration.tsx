@@ -33,13 +33,17 @@ export function AccountIntegration({ id, name }: { id: string; name: string }) {
   return (
     <div className="mt-1 min-w-0">
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-[11px]">
+        {/* The pill wraps inside the narrow State column instead of running into the 5 h window (VM-1324). */}
         <span
+          className="max-w-full min-w-0"
           title={
             row.health.error ??
             (row.health.checked_at ? `integration health, checked ${fullTime(row.health.checked_at)}` : undefined)
           }
         >
-          <Pill tone={row.enabled ? HEALTH_TONE[row.health.state] : 'tx3'}>{`health ${healthText(row)}`}</Pill>
+          <Pill tone={row.enabled ? HEALTH_TONE[row.health.state] : 'tx3'} wrap>
+            {`health ${healthText(row)}`}
+          </Pill>
         </span>
         <button
           type="button"
@@ -53,12 +57,14 @@ export function AccountIntegration({ id, name }: { id: string; name: string }) {
       </div>
       {/* The reason as text, not only in the pill's tooltip: phones have no hover (VM-1247). A fresh Test result says more. */}
       {row.health.error && row.enabled && !result ? (
-        <div className="mt-0.5 line-clamp-2 text-[11px] [overflow-wrap:anywhere] text-red">{row.health.error}</div>
+        <div title={row.health.error} className="mt-0.5 line-clamp-4 text-[11px] [overflow-wrap:anywhere] text-red">
+          {row.health.error}
+        </div>
       ) : null}
       {result ? (
         <div
           role="status"
-          className={`mt-0.5 line-clamp-2 text-[11px] [overflow-wrap:anywhere] ${failed ? 'text-red' : 'text-green'}`}
+          className={`mt-0.5 line-clamp-4 text-[11px] [overflow-wrap:anywhere] ${failed ? 'text-red' : 'text-green'}`}
         >
           {typeof result === 'string' ? result : accountTestLine(result)}
         </div>

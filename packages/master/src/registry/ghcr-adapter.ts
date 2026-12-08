@@ -256,7 +256,7 @@ export class GhcrRegistryAdapter implements IntegrationAdapter {
         signal: AbortSignal.timeout(timeoutMs),
       });
     } catch (err) {
-      return { error: `GitHub unreachable (${fetchFailure(err, timeoutMs)})`, reachable: false, revoked: false };
+      return { error: `GitHub is unreachable (${fetchFailure(err, timeoutMs)})`, reachable: false, revoked: false };
     }
     const body = (await res.json().catch(() => null)) as { login?: unknown } | null;
     if (res.status === 401) {

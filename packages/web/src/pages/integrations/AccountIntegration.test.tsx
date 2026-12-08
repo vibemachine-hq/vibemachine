@@ -59,4 +59,10 @@ describe('AccountIntegration (VM-1247)', () => {
     expect(html({ ...row, health: { ...row.health, state: 'ok', error: null } })).not.toContain('text-red');
     expect(html({ ...row, enabled: false })).not.toMatch(/>vault secret CLAUDE_SETUP_TOKEN not found</);
   });
+
+  it('the pill wraps inside the State column and the error is never cut short (VM-1324)', () => {
+    const out = html(row);
+    expect(out).toMatch(/whitespace-normal[^>]*>health degraded</);
+    expect(out).toMatch(/title="vault secret CLAUDE_SETUP_TOKEN not found"[^>]*line-clamp-4/);
+  });
 });

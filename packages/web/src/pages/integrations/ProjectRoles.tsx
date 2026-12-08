@@ -149,7 +149,7 @@ export function RoleRow({
   return (
     <li className="flex min-w-0 flex-col gap-2 px-4 py-3 md:flex-row md:items-start md:gap-4">
       <div className="min-w-0 md:w-64 md:shrink-0">
-        <div className="text-[13px] font-[650] capitalize">{label}</div>
+        <div className="text-[13px] font-[650]">{label}</div>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-tx2">
           {r.all ? <span>{allLabel(r)}</span> : null}
           {r.effective.length ? (

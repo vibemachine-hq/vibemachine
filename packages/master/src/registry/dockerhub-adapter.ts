@@ -60,7 +60,7 @@ async function hubToken(
       signal: AbortSignal.timeout(timeoutMs),
     });
   } catch (err) {
-    return { error: `Docker Hub unreachable (${fetchFailure(err, timeoutMs)})`, reachable: false, revoked: false };
+    return { error: `Docker Hub is unreachable (${fetchFailure(err, timeoutMs)})`, reachable: false, revoked: false };
   }
   const body = (await res.json().catch(() => null)) as { access_token?: unknown } | null;
   if (res.status === 401 || res.status === 403) {

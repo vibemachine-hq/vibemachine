@@ -412,10 +412,11 @@ export function AccountsPage() {
                   {/* Rank + two 28 px arrows + padding (task 416: 84 px let the arrows overflow into Account). */}
                   <th className="w-[112px] py-2 pr-2 pl-4 font-normal">#</th>
                   <th className="px-2 py-2 font-normal">Account</th>
-                  <th className="w-[104px] px-2 py-2 font-normal">State</th>
+                  {/* Room for 'health not checked' (120 px) beside the switch (VM-1324: 104 px let it run into the meters). */}
+                  <th className="w-[136px] px-2 py-2 font-normal">State</th>
                   {/* Narrower meters leave the Account column room for 'claude · subscription' at 1280 (task 401). */}
-                  <th className="w-[16%] px-2 py-2 font-normal">5 h window</th>
-                  <th className="w-[16%] px-2 py-2 font-normal">Weekly</th>
+                  <th className="w-[15%] px-2 py-2 font-normal">5 h window</th>
+                  <th className="w-[15%] px-2 py-2 font-normal">Weekly</th>
                   <th className="w-[15%] px-2 py-2 font-normal">Nodes</th>
                   <th className="w-[6%] px-2 py-2 font-normal">Projects</th>
                   <th className="w-[72px] px-4 py-2 text-right font-normal">Today</th>
