@@ -182,7 +182,7 @@ describe('live smoke (VM-822)', () => {
     let r = await service().run(['telegram', 'slack'], 'owner');
     // Telegram: no answer registered → DNS failure; the bot URL (with the token) never shows.
     expect(r.results.map((x) => [x.provider, x.status, x.error])).toEqual([
-      ['telegram', 'failed', 'host not found (DNS)'],
+      ['telegram', 'failed', 'DNS lookup failed'],
       ['slack', 'failed', 'slack: invalid_auth'],
     ]);
     r = await service({ slack: leaky }).run(['slack'], 'owner');

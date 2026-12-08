@@ -83,6 +83,8 @@ import {
   type AuthChoice,
   type IntegrationTab,
   type ProviderChoice,
+  cardHealthError,
+  sentence,
 } from './model.js';
 
 export { INTEGRATIONS_KEY, useIntegrations };
@@ -147,9 +149,17 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
       {tab.path === 'mcp' ? null : (
         <div className="flex min-w-0 items-start justify-between gap-3">
           <p className="min-w-0 text-[13px] text-tx2">{tab.blurb}</p>
-          <Button kind="primary" onClick={() => setEditing({ entry: null })}>
-            <Plus size={14} aria-hidden="true" /> Add
-          </Button>
+          {/* One primary per view (DESIGN §4, VM-1250): where the tab's panel brings its own primary add (Git
+              providers, AI accounts), this one is secondary and says what it adds. */}
+          {OWN_ADD_PANELS.has(tab.path) ? (
+            <Button onClick={() => setEditing({ entry: null })}>
+              <Plus size={14} aria-hidden="true" /> Add integration
+            </Button>
+          ) : (
+            <Button kind="primary" onClick={() => setEditing({ entry: null })}>
+              <Plus size={14} aria-hidden="true" /> Add
+            </Button>
+          )}
         </div>
       )}
       {panel ? <LegacyPanel tab={tab.path} onAdd={() => setEditing({ entry: null })} /> : null}
@@ -265,6 +275,8 @@ function IntegrationCard({
   const qc = useQueryClient();
   const [removing, setRemoving] = useState(false);
   const [result, setResult] = useState<IntegrationTestResult | string | null>(null);
+  const resultText = result === null ? null : typeof result === 'string' ? result : testLine(result);
+  const healthError = cardHealthError(i.health, i.enabled, resultText);
   const refresh = () => void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
   const test = useMutation({
     mutationFn: () => api.ops.testIntegration({ params: { ref: i.id } }) as Promise<IntegrationTestResult>,
@@ -371,15 +383,13 @@ function IntegrationCard({
           ) : null}
         </dl>
         <McpForAgents entry={i} />
-        {i.health.error && i.enabled ? (
-          <p className="text-[12px] [overflow-wrap:anywhere] text-red">{i.health.error}</p>
-        ) : null}
-        {result ? (
+        {healthError ? <p className="text-[12px] [overflow-wrap:anywhere] text-red">{sentence(healthError)}</p> : null}
+        {resultText !== null ? (
           <p
             role="status"
-            className={`text-[12px] [overflow-wrap:anywhere] ${typeof result === 'string' || !result.ok ? 'text-red' : 'text-green'}`}
+            className={`text-[12px] [overflow-wrap:anywhere] ${typeof result === 'string' || !result?.ok ? 'text-red' : 'text-green'}`}
           >
-            {typeof result === 'string' ? result : testLine(result)}
+            {sentence(resultText)}
           </p>
         ) : null}
         {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
@@ -509,6 +519,10 @@ const AUTH_LABEL: Record<AuthChoice, string> = {
 };
 /** Methods whose sign-in has a username field (AppRole: the role id, VM-852). */
 const WITH_USERNAME = new Set<AuthChoice>(['basic', 'approle']);
+/** Kinds whose integrations bring changes in by webhooks or polls (VM-859). */
+const POLLED_KINDS: ReadonlySet<string> = new Set(['git', 'tracker']);
+/** Tabs whose panel has its own primary add button: Git providers (+ Provider), AI accounts (+ Account). */
+const OWN_ADD_PANELS: ReadonlySet<string> = new Set(['git', 'ai']);
 const keptMethod = (m: string): AuthChoice =>
   m === 'basic' || m === 'approle' || m === 'app' || m === 'none' ? m : 'token';
 
@@ -578,7 +592,10 @@ function IntegrationDialog({
     method === 'none'
       ? []
       : (choice?.extraSecrets ?? []).filter((f) => !(method === 'app' && f.key === 'app_private_key'));
-  const pollable = (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
+  // Webhooks/polling matter where changes come from (git, trackers), not on a Forgejo's Registry card (VM-1250).
+  const pollable =
+    POLLED_KINDS.has(tab.kind) &&
+    (POLLED_PROVIDERS as readonly string[]).includes(choice?.provider ?? entry?.provider ?? '');
   const pollErr = pollSecondsProblem(pollSeconds.trim());
   // External secret refs (VM-1194): not for a secrets integration's own credential or a legacy-backed provider.
   const extAllowed = externalRefAllowed(choice?.provider ?? entry?.provider ?? '', entry);
@@ -689,7 +706,7 @@ function IntegrationDialog({
   };
   return (
     <Dialog
-      title={entry ? `Edit ${entry.name}` : `Add a ${tab.label.toLowerCase()} integration`}
+      title={entry ? `Edit ${entry.name}` : tab.addTitle}
       onClose={onClose}
       anchor="top"
       actions={

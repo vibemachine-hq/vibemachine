@@ -139,7 +139,7 @@ export class GiteaIntegrationAdapter implements IntegrationAdapter {
         redirect: 'error',
       });
     } catch (err) {
-      return { error: `${this.label} unreachable (${fetchFailure(err, this.timeoutMs)})` };
+      return { error: `${this.label} is unreachable (${fetchFailure(err, this.timeoutMs)})` };
     }
     const text = await res.text();
     let body: unknown;

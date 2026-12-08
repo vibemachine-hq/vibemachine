@@ -124,7 +124,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
         redirect: 'error',
       });
     } catch (err) {
-      return { error: `GitHub unreachable (${fetchFailure(err, this.timeoutMs)})` };
+      return { error: `GitHub is unreachable (${fetchFailure(err, this.timeoutMs)})` };
     }
     const text = await res.text();
     let body: unknown;

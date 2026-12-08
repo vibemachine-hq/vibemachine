@@ -21,7 +21,7 @@ export function fetchFailure(err: unknown, timeoutMs: number): string {
       return 'connection refused';
     case 'ENOTFOUND':
     case 'EAI_AGAIN':
-      return 'host not found (DNS)';
+      return 'DNS lookup failed';
     case 'ECONNRESET':
     case 'UND_ERR_SOCKET':
       return 'connection reset';

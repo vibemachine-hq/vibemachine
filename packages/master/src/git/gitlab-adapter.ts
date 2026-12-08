@@ -141,7 +141,7 @@ export class GitLabIntegrationAdapter implements IntegrationAdapter {
         redirect: 'error',
       });
     } catch (err) {
-      return { error: `GitLab unreachable (${fetchFailure(err, this.timeoutMs)})` };
+      return { error: `GitLab is unreachable (${fetchFailure(err, this.timeoutMs)})` };
     }
     const text = await res.text();
     let body: unknown;

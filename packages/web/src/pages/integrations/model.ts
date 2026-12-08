@@ -5,6 +5,7 @@
 import {
   INTEGRATION_EXTRA_SECRET_FIELDS,
   INTEGRATION_PROVIDER_KINDS,
+  INTEGRATION_ROLES,
   INTEGRATION_SETTING_FIELDS,
   notifyRouted,
   POLL_SECONDS_MAX,
@@ -29,22 +30,61 @@ export interface IntegrationTab {
   kind: IntegrationKind;
   /** One line under the tabs: what this kind is for. */
   blurb: string;
+  /** Title of the Add dialog on this tab (VM-1250: 'Add an AI integration', not 'Add a ai integration'). */
+  addTitle: string;
 }
 
 export const INTEGRATION_TABS: readonly IntegrationTab[] = [
-  { path: 'git', label: 'Git', kind: 'git', blurb: 'Where project repos live: clone, push, merge, webhooks.' },
-  { path: 'registry', label: 'Registry', kind: 'registry', blurb: 'Container registries that builds push images to.' },
+  {
+    path: 'git',
+    label: 'Git',
+    kind: 'git',
+    blurb: 'Where project repos live: clone, push, merge, webhooks.',
+    addTitle: 'Add a git integration',
+  },
+  {
+    path: 'registry',
+    label: 'Registry',
+    kind: 'registry',
+    blurb: 'Container registries that builds push images to.',
+    addTitle: 'Add a container registry',
+  },
   {
     path: 'notifications',
     label: 'Notifications',
     kind: 'notify',
     blurb: 'Channels that deliver notifications. Which events go where is set in Settings › Notifications.',
+    addTitle: 'Add a notification channel',
   },
-  { path: 'ai', label: 'AI', kind: 'ai', blurb: 'Model providers and accounts that runs use.' },
-  { path: 'trackers', label: 'Trackers', kind: 'tracker', blurb: 'Issue trackers whose issues become tasks.' },
-  { path: 'deploy', label: 'Deploy', kind: 'deploy', blurb: 'Targets that pipelines deploy to.' },
-  { path: 'secrets', label: 'Secrets', kind: 'secrets', blurb: 'External secret stores next to the built-in vault.' },
-  { path: 'mcp', label: 'MCP', kind: 'mcp', blurb: 'MCP servers that agents can use.' },
+  {
+    path: 'ai',
+    label: 'AI',
+    kind: 'ai',
+    blurb: 'Model providers and accounts that runs use.',
+    addTitle: 'Add an AI integration',
+  },
+  {
+    path: 'trackers',
+    label: 'Trackers',
+    kind: 'tracker',
+    blurb: 'Issue trackers whose issues become tasks.',
+    addTitle: 'Add an issue tracker',
+  },
+  {
+    path: 'deploy',
+    label: 'Deploy',
+    kind: 'deploy',
+    blurb: 'Targets that pipelines deploy to.',
+    addTitle: 'Add a deploy target',
+  },
+  {
+    path: 'secrets',
+    label: 'Secrets',
+    kind: 'secrets',
+    blurb: 'External secret stores next to the built-in vault.',
+    addTitle: 'Add a secret store',
+  },
+  { path: 'mcp', label: 'MCP', kind: 'mcp', blurb: 'MCP servers that agents can use.', addTitle: 'Add an MCP server' },
 ];
 
 /**
@@ -292,14 +332,32 @@ export function withSettingFields(
 /** `app` = a GitHub App: its private key is the secret, app id and owner are settings (VM-1159). */
 export type AuthChoice = 'token' | 'basic' | 'approle' | 'app' | 'none';
 
-/** Presets (§17.44.2): public services that are a provider at a fixed URL. */
-const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth' | 'settings'> & { auth?: readonly AuthChoice[] })[] =
-  [
-    { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org' },
-    { id: 'github.com', label: 'GitHub', provider: 'github', url: 'https://github.com' },
-    { id: 'gitlab.com', label: 'GitLab.com', provider: 'gitlab', url: 'https://gitlab.com' },
-    { id: 'ntfy.sh', label: 'ntfy.sh', provider: 'ntfy', url: 'https://ntfy.sh', auth: ['none', 'token'] },
-  ];
+/**
+ * Presets (§17.44.2): public services that are a provider at a fixed URL, offered only on the tabs of their `kinds`
+ * (VM-1250: a git host's preset does not lead the Registry tab just because its provider also serves a registry).
+ */
+const PRESETS: readonly (Omit<ProviderChoice, 'needsUrl' | 'auth' | 'settings'> & {
+  auth?: readonly AuthChoice[];
+  kinds: readonly IntegrationKind[];
+})[] = [
+  { id: 'codeberg', label: 'Codeberg', provider: 'forgejo', url: 'https://codeberg.org', kinds: ['git', 'tracker'] },
+  { id: 'github.com', label: 'GitHub.com', provider: 'github', url: 'https://github.com', kinds: ['git', 'tracker'] },
+  { id: 'gitlab.com', label: 'GitLab.com', provider: 'gitlab', url: 'https://gitlab.com', kinds: ['git', 'tracker'] },
+  {
+    id: 'ntfy.sh',
+    label: 'ntfy.sh',
+    provider: 'ntfy',
+    url: 'https://ntfy.sh',
+    auth: ['none', 'token'],
+    kinds: ['notify'],
+  },
+];
+
+/** A preset's option text: its provider in parentheses unless the label already names it ('Codeberg (Forgejo)', 'GitHub.com'). */
+export function presetLabel(label: string, provider: string): string {
+  const name = providerLabel(provider);
+  return label.toLowerCase().startsWith(name.toLowerCase()) ? label : `${label} (${name})`;
+}
 
 /** Providers that need no URL (a hosted API with one address, or nothing to reach). */
 const NO_URL = new Set([
@@ -379,7 +437,7 @@ export function providerChoices(
     .sort((a, b) => a.label.localeCompare(b.label));
   const byProvider = new Map(serving.map((i) => [i.provider, i]));
   const presets: ProviderChoice[] = [
-    ...PRESETS.filter((x) => byProvider.has(x.provider)).map((x) => ({
+    ...PRESETS.filter((x) => x.kinds.includes(kind) && byProvider.has(x.provider)).map(({ kinds: _kinds, ...x }) => ({
       ...x,
       auth: x.auth ?? authOf(byProvider.get(x.provider)!),
       settings: settingFieldsOf(byProvider.get(x.provider)!),
@@ -399,7 +457,7 @@ export function providerChoices(
           ...(Object.keys(p.settings).length ? { presetSettings: p.settings } : {}),
         })),
     ),
-  ].map((x) => ({ ...x, label: `${x.label} (${providerLabel(x.provider)})`, needsUrl: true }));
+  ].map((x) => ({ ...x, label: presetLabel(x.label, x.provider), needsUrl: true }));
   return [...presets, ...plain];
 }
 
@@ -527,8 +585,14 @@ export function credentialText(ref: string): { text: string; external: boolean }
     : { text: ref, external: false };
 }
 
-/** `repo host`, `issue sources`. */
-export const roleLabel = (role: string): string => role.replace(/_/g, ' ');
+/**
+ * A project role as people read it (VM-1250): the Integrations tab of its kind ('Git', 'Trackers', 'Notifications',
+ * 'AI'), so the roles card and the tabs name the same thing one way; an unknown role keeps its key, underscores spaced.
+ */
+export function roleLabel(role: string): string {
+  const kind = (INTEGRATION_ROLES as Readonly<Record<string, { kind: IntegrationKind }>>)[role]?.kind;
+  return INTEGRATION_TABS.find((t) => t.kind === kind)?.label ?? role.replace(/_/g, ' ');
+}
 
 /** Who uses an integration through project roles: `shop: repo host`, grouped per project, in project order. */
 export function usedBy(id: string, projects: readonly { slug: string; roles?: ProjectIntegrations | undefined }[]) {
@@ -819,4 +883,22 @@ export function pollSettings(
     (current.events ?? 'auto') === (next.events ?? 'auto') &&
     (current.poll_seconds ?? null) === (next.poll_seconds ?? null);
   return same ? null : next;
+}
+
+/** A status line as a sentence (VM-1250): adapters word failures in lower case ('the registry is unreachable …'). */
+export function sentence(text: string): string {
+  return text ? `${text.charAt(0).toUpperCase()}${text.slice(1)}` : text;
+}
+
+/**
+ * The health error a card shows (VM-1250): none when disabled, and none while the result of a Test just pressed says
+ * the same thing (a failed test also becomes the health error, so the card would print it twice).
+ */
+export function cardHealthError(
+  health: { error: string | null },
+  enabled: boolean,
+  testText: string | null,
+): string | null {
+  if (!health.error || !enabled) return null;
+  return testText !== null && testText.trim() === health.error.trim() ? null : health.error;
 }

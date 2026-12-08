@@ -8,6 +8,11 @@ import { ME_KEY } from '../../auth/AuthGate.js';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { INTEGRATIONS_KEY, IntegrationsPage } from './IntegrationsPage.js';
 import {
+  cardHealthError,
+  INTEGRATION_TABS,
+  presetLabel,
+  roleLabel,
+  sentence,
   allowedText,
   budgetText,
   budgetTone,
@@ -179,7 +184,7 @@ describe('integrations page (VM-1037)', () => {
     expect(html).not.toContain('ntfy.example.com');
     expect(html).toContain('Missing scopes: write:repository');
     expect(html).toContain('MCP for agents');
-    expect(html).toContain('default repo host');
+    expect(html).toContain('default Git');
     expect(html).toContain('all projects');
     expect(html).toContain('aria-label="Test gitea-lab"');
     expect(html).toContain('aria-label="Edit gitea-lab"');
@@ -267,6 +272,54 @@ describe('integrations model (VM-1037)', () => {
     expect(providerChoices('secrets').find((c) => c.provider === 'vault')?.auth).toEqual(['token', 'approle']);
   });
 
+  it('provider choices keep presets on the tabs of their kind and never repeat the provider (VM-1250)', () => {
+    const labels = (kind: Parameters<typeof providerChoices>[0]) => providerChoices(kind).map((c) => c.label);
+    expect(labels('git').slice(0, 3)).toEqual(['Codeberg (Forgejo)', 'GitHub.com', 'GitLab.com']);
+    expect(labels('git')).not.toContain('GitHub (GitHub)');
+    // Registry: no git-host preset leads, the plain providers do.
+    const registry = providerChoices('registry');
+    expect(registry.map((c) => c.id)).not.toContain('codeberg');
+    expect(registry.map((c) => c.id)).not.toContain('github.com');
+    expect(registry[0]!.label).not.toMatch(/\(/);
+    expect(providerChoices('tracker')[0]!.id).toBe('codeberg');
+    expect(providerChoices('notify').map((c) => c.label)).toContain('ntfy.sh');
+    expect(presetLabel('GitLab.com', 'gitlab')).toBe('GitLab.com');
+    expect(presetLabel('Codeberg', 'forgejo')).toBe('Codeberg (Forgejo)');
+  });
+
+  it('add titles and role labels read as the tabs do (VM-1250)', () => {
+    expect(INTEGRATION_TABS.map((t) => t.addTitle)).toEqual([
+      'Add a git integration',
+      'Add a container registry',
+      'Add a notification channel',
+      'Add an AI integration',
+      'Add an issue tracker',
+      'Add a deploy target',
+      'Add a secret store',
+      'Add an MCP server',
+    ]);
+    expect(['repo_host', 'registry', 'issue_sources', 'notify', 'ai', 'deploy'].map(roleLabel)).toEqual([
+      'Git',
+      'Registry',
+      'Trackers',
+      'Notifications',
+      'AI',
+      'Deploy',
+    ]);
+    expect(roleLabel('some_future_role')).toBe('some future role');
+  });
+
+  it('a card prints a failure once: the health error hides while the fresh test says the same (VM-1250)', () => {
+    const health = { error: 'the registry is unreachable (DNS lookup failed)' };
+    expect(cardHealthError(health, true, null)).toBe(health.error);
+    expect(cardHealthError(health, true, 'the registry is unreachable (DNS lookup failed)')).toBeNull();
+    expect(cardHealthError(health, true, 'ok · version 2')).toBe(health.error);
+    expect(cardHealthError(health, false, null)).toBeNull();
+    expect(cardHealthError({ error: null }, true, 'x')).toBeNull();
+    expect(sentence('the registry is unreachable')).toBe('The registry is unreachable');
+    expect(sentence('')).toBe('');
+  });
+
   it('names: suggested unique, checked like the server', () => {
     expect(suggestName({ id: 'gitea', provider: 'gitea' }, ['Gitea'])).toBe('gitea-2');
     expect(suggestName({ id: 'github.com', provider: 'github' }, [])).toBe('github');
@@ -319,10 +372,10 @@ describe('integrations model (VM-1037)', () => {
         { slug: 'x' },
       ]),
     ).toEqual([
-      { slug: 'shop', roles: ['repo host'], inherited: false },
-      { slug: 'docs', roles: ['issue sources'], inherited: true },
+      { slug: 'shop', roles: ['Git'], inherited: false },
+      { slug: 'docs', roles: ['Trackers'], inherited: true },
     ]);
-    expect(globalRoles('ntfy', { notify: ['webpush', 'ntfy'], repo_host: 'builtin' })).toEqual(['notify']);
+    expect(globalRoles('ntfy', { notify: ['webpush', 'ntfy'], repo_host: 'builtin' })).toEqual(['Notifications']);
     expect(globalRoles('x', undefined)).toEqual([]);
     expect(allowedText([], projects)).toBe('all projects');
     expect(allowedText([projects[1]!.id], projects)).toBe('docs');
