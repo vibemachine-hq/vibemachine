@@ -3,7 +3,7 @@
 // page) plus measured boxes, written to <out-dir>/<name>.png and <out-dir>/late.json. Not product code.
 //
 //   node docs/research/ui-audit-2026-12-08/shoot-late.mjs <base-url> <password> <out-dir> <wide|earlier>
-/* global document -- browser code in page.evaluate callbacks */
+/* global document, getComputedStyle -- browser code in page.evaluate callbacks */
 import { chromium } from '@playwright/test';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
