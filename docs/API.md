@@ -1035,8 +1035,9 @@ Operations that outlast a request return **202** `{job_id, job}`; follow the job
 - Durable events are rows of the activity log (`seq` = cursor); activity types outside the list arrive as
   `activity` with the whole log entry as `data`. `run.event` and `node.heartbeat` are live only and repeat the last
   durable `seq` (dedupe by seq only for durable types). Post-run merges (task 52) are activity types
-  `run.merged` / `run.merge_conflict` / `run.merge_failed` with `{repo, branch, base, result {status:
-  fast_forward|merged|up_to_date|conflict|missing|error, sha?, files?, message?}, task?}` (one per repo), and once
+  `run.merged` / `run.merge_conflict` / `run.merge_failed` / `run.merge_held` (VM-856: the run worked on untrusted
+  input; `result {status: held, message, sources[]}`, `task` = the hold task) with `{repo, branch, base, result {status:
+  fast_forward|merged|up_to_date|conflict|missing|error|blocked|held, sha?, files?, message?}, task?}` (one per repo), and once
   per run or workspace terminal afterwards, when at least one repo got new commits, `run.integrated {mode (the run's
   mode, or `terminal`), repos [{repo, base, status, sha?}], terminal_id?}`; a pipeline's `merged` trigger
   or an automation can use it. A repo with `integration: pull_request` (task VM-21) yields `run.pr_opened` instead, with

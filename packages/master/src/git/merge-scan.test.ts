@@ -150,6 +150,13 @@ const setMode = (secret_scan: string, allow: string[] = []) =>
   mdb.repos.config.put({ security: { secret_scan, secret_scan_allow: allow } });
 
 describe('secret scan before the merge (VM-1133)', () => {
+  it('diffStat (VM-856): the branch against its merge branch from the same cache; null when unreadable', async () => {
+    const stat = await scanner().diffStat(repo, CLEAN);
+    expect(stat).toContain('a.txt');
+    expect(stat).toMatch(/1 file changed, 1 insertion/);
+    expect(await scanner().diffStat({ ...repo, remote: 'ssh://git@gitea.example.com/x.git' }, CLEAN)).toBeNull();
+  });
+
   it('off: merges without scanning', async () => {
     setMode('off');
     expect(await scanner(noGitleaks).check(run, repo, LEAKY)).toEqual({ merge: true });

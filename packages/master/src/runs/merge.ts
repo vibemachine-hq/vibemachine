@@ -5,9 +5,17 @@
  * **merge task** (type `merge`, priority 0), which makes the next run a merge run (§6.2) that gets the project's
  * agent-editable `merge-rules` prompt. Merges of one project run one after another. Once `merge_to` contains a
  * conflicting branch (the merge run merged it), the branch is deleted on the provider too (task 300).
+ *
+ * Untrusted input (task VM-856): a run that worked on an untrusted task (external content, VM-844) or read untrusted
+ * integration results (`vibem forge`, issue and pull request text) is not merged on its own. Its branches are held, a
+ * **hold task** (type `merge`, backlog, untrusted: no run picks it) names them and the run's review tasks depend on it,
+ * and an owner-only approval (gate {@link MERGE_HOLD_GATE}) shows the diff summary, the test and gate results of the
+ * handoffs and the untrusted sources. **Merge** merges the held branches (the secret scan still runs); **Decline**
+ * leaves them unmerged and sends the run's review tasks back with the owner's note.
  */
 import type {
   GitProvider,
+  InboxItem,
   JsonObject,
   MergeBranchInput,
   MergeBranchResult,
@@ -46,6 +54,54 @@ export const VIBEM_MARK = '<!-- vibemachine -->\n';
 /** Runs that still hold their tasks (a merge task they hold is theirs to finish). */
 const ACTIVE_RUN_STATUSES = ['queued', 'starting', 'running', 'idle'] as const;
 
+/** Gate of the owner-only approval of a held merge (task VM-856). */
+export const MERGE_HOLD_GATE = 'untrusted_merge';
+export const MERGE_HOLD_APPROVE = 'merge';
+export const MERGE_HOLD_DECLINE = 'decline';
+export const MERGE_HOLD_OPTIONS = [
+  {
+    key: MERGE_HOLD_APPROVE,
+    label: 'Merge',
+    description: 'I reviewed the diff: merge the held branches (the secret scan still runs).',
+  },
+  {
+    key: MERGE_HOLD_DECLINE,
+    label: 'Decline',
+    description: 'Leave the branches unmerged; the run’s tasks go back with your note.',
+  },
+];
+/** Title of a held run's approval card; the run id in it is read back by the answer. */
+export const holdTitle = (runId: string) => `Merge held for review: run ${runId} worked on untrusted input`;
+const HOLD_TITLE = /^Merge held for review: run ([0-9A-HJKMNP-TV-Z]{26}) /;
+/** Marker lines near the top of the card, read back by the answer (the handoffs quoted below cannot add repos). */
+const HOLD_TASK_KEY = /^Hold task: ([A-Za-z][A-Za-z0-9]*-\d+)$/m;
+const HELD_REPOS = /^Held repos: (.+)$/m;
+
+/**
+ * The untrusted input a run worked with (task VM-856): untrusted tasks it held or acted on (VM-844) and untrusted
+ * integration results it read (`integration.called` with `untrusted`), one line each; empty = trusted.
+ */
+export function untrustedSources(
+  repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'events'>>,
+  run: Pick<Run, 'id' | 'task_ids'>,
+): string[] {
+  const out: string[] = [];
+  const events = repos.events?.list({ run_id: run.id, limit: 5000, order: 'asc' }) ?? [];
+  const taskIds = new Set([...run.task_ids, ...events.map((e) => e.task_id).filter((id): id is string => !!id)]);
+  for (const id of taskIds) {
+    const t = repos.tasks.get(id);
+    if (t?.untrusted) out.push(`task ${t.key} (${t.source}${t.external_url ? `, ${t.external_url}` : ''})`);
+  }
+  const calls = new Set<string>();
+  for (const e of events) {
+    if (e.type !== 'integration.called' || e.data?.untrusted !== true || e.data.status !== 'ok') continue;
+    const target = typeof e.data.target === 'string' && e.data.target ? ` on ${e.data.target}` : '';
+    calls.add(`integration ${String(e.data.integration)} ${String(e.data.op)}${target}`);
+  }
+  out.push(...[...calls].slice(0, 30));
+  return out;
+}
+
 /** Run outcomes whose commits are merged (a failed run's partial work stays on its branch). */
 const MERGED_OUTCOMES = new Set(['succeeded', 'stopped', 'limited']);
 
@@ -59,21 +115,23 @@ export interface RepoMerge {
     /** Integration `pull_request` (task VM-21): the branch went to a pull request. */
     | { status: 'pr_opened'; number: number; url: string; link: string }
     /** The secret scan before the merge (task VM-1133, `security.secret_scan: block`) kept the branch unmerged. */
-    | { status: 'blocked'; message: string; findings: number };
+    | { status: 'blocked'; message: string; findings: number }
+    /** The run worked on untrusted input (task VM-856): the branch waits for the owner's approval. */
+    | { status: 'held'; message: string; sources: string[] };
   /** The merge task a conflict created (or the open one for this branch). */
   task?: string;
 }
 
 export interface MergeServiceOptions {
   repos: Pick<Repositories, 'runs' | 'repos' | 'tasks' | 'projects'> &
-    Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory'>>;
+    Partial<Pick<Repositories, 'gitLinks' | 'artifacts' | 'memory' | 'events'>>;
   /** The run's system log (task VM-54): one `merge` entry per repo. */
   runLog?: Pick<RunLogService, 'record'>;
   git: Pick<GitProvider, 'capabilities' | 'mergeBranch' | 'deleteMergedBranch'> &
     Partial<Pick<GitProvider, 'openPullRequest' | 'commentIssue'>>;
   /** Providers per project (task 411); preferred over `git`. */
   gitFor?: Pick<ProjectGit, 'forProject'>;
-  tasks: Pick<TaskService, 'create'> & Partial<Pick<TaskService, 'act' | 'waitPullRequest'>>;
+  tasks: Pick<TaskService, 'create'> & Partial<Pick<TaskService, 'act' | 'waitPullRequest' | 'addNote'>>;
   /** Base URL of the web UI (`notifications.ui_url`) for links in pull request bodies (task VM-21). */
   uiUrl?: () => string | null;
   prompts?: Pick<PromptService, 'list' | 'put'>;
@@ -101,12 +159,30 @@ export interface MergeServiceOptions {
     branch: string,
     allow: readonly string[],
   ) => Promise<{ merge: true; note?: string } | { merge: false; message: string; findings: number }>;
+  /**
+   * Opens the owner-only approval of a held merge (task VM-856, gate {@link MERGE_HOLD_GATE},
+   * {@link MERGE_HOLD_OPTIONS}), linked to these tasks. Without it untrusted runs are held all the same.
+   */
+  hold?: (input: { project_id: string; title: string; context: string; task_ids: string[] }) => void;
+  /** `git diff --stat` of the branch against its merge branch for the hold card (task VM-856); null = unknown. */
+  diffStat?: (repo: Repo, branch: string) => Promise<string | null>;
 }
 
-/** Merge again one repo of a run (task VM-1133: after the owner allowed what the secret scan found). */
+/**
+ * Merge again some repos of a run: after the owner allowed what the secret scan found (task VM-1133) or approved a
+ * held merge (task VM-856). `approved`: no hold for untrusted input (the owner saw it).
+ */
 interface Again {
-  repo: string;
+  repos: readonly string[];
   allow: readonly string[];
+  approved: boolean;
+}
+
+/** A repo whose branch is held for the owner (task VM-856). */
+interface Held {
+  repo: Repo;
+  branch: string;
+  commits: Run['commits'];
 }
 
 /** What a workspace terminal pushed when it ended (task 495). */
@@ -167,7 +243,8 @@ export class MergeService {
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
     if (!run) return Promise.resolve([]);
     const prev = this.queue.get(run.project_id) ?? Promise.resolve();
-    const next = prev.then(() => this.merge(run, { repo, allow }));
+    // Reached only after the owner saw the run (a held merge is approved before its secret scan runs).
+    const next = prev.then(() => this.merge(run, { repos: [repo], allow, approved: true }));
     const settled = next.catch(() => undefined);
     this.queue.set(run.project_id, settled);
     void settled.then(() => {
@@ -198,8 +275,11 @@ export class MergeService {
     const project = repos.projects.get(run.project_id);
     if (!project) return [];
     const out: RepoMerge[] = [];
+    // Untrusted input (task VM-856): what the run read from outside holds its merges for the owner.
+    const sources = again?.approved || this.terminals.has(run.id) ? [] : untrustedSources(repos, fresh);
+    const held: Held[] = [];
     for (const repo of repos.repos.list(project.id)) {
-      if (again && repo.name !== again.repo) continue;
+      if (again && !again.repos.includes(repo.name)) continue;
       const branch = fresh.branches?.[repo.name];
       const commits = (fresh.commits ?? []).filter((c) => c.repo === repo.name);
       if (!branch || commits.length === 0 || repo.readonly || repo.role === 'reference') continue;
@@ -216,6 +296,10 @@ export class MergeService {
         const merge = await this.openPullRequest(git, fresh, repo, remote, branch);
         this.publish(fresh, merge);
         out.push(merge);
+        continue;
+      }
+      if (sources.length) {
+        held.push({ repo, branch, commits });
         continue;
       }
       const title = `Merge ${branch} into ${repo.merge_to}${keys.length ? ` (${keys.join(', ')})` : ''}`;
@@ -272,6 +356,7 @@ export class MergeService {
         await this.cleanupConflictBranches(fresh, repo, remote, branch);
       }
     }
+    if (held.length) out.push(...(await this.hold(fresh, held, sources)));
     this.publishIntegrated(fresh, out);
     const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
     if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
@@ -285,6 +370,174 @@ export class MergeService {
       }
     }
     return out;
+  }
+
+  /**
+   * Holds the branches of a run that worked on untrusted input (task VM-856): one hold task the run's review tasks
+   * depend on (so no test run verifies work that is not on the merge branch) and one owner-only approval card.
+   */
+  private async hold(run: Run, held: readonly Held[], sources: readonly string[]): Promise<RepoMerge[]> {
+    const { repos } = this.opts;
+    const tasks = run.task_ids.map((id) => repos.tasks.get(id)).filter((t): t is Task => !!t);
+    const keys = tasks.map((t) => t.key);
+    const branches = held.map((h) => `\`${h.branch}\` (${h.repo.name})`).join(', ');
+    const hold = this.opts.tasks.create(
+      run.project_id,
+      {
+        title: `Owner review before merging run ${run.id} (untrusted input)`,
+        type: 'merge',
+        priority: 0,
+        status: 'backlog',
+        // Untrusted (VM-844): no run starts it and nobody but the owner or a controller makes it ready.
+        untrusted: true,
+        description:
+          `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) worked on untrusted input, so ` +
+          `VibeMachine did not merge ${branches}. The owner reviews the diff on the approval card in the inbox: ` +
+          '**Merge** merges the branches and completes this task, **Decline** leaves them unmerged.\n\n' +
+          `Untrusted sources:\n${sources.map((s) => `- ${s}`).join('\n')}`,
+        acceptance: ['the owner approved or declined the merge on the inbox card'],
+        labels: ['merge', 'untrusted'],
+        allow_duplicate: true,
+      },
+      { kind: 'controller', actor: 'system' },
+    );
+    this.waitForMerge(run, hold);
+    const context = await this.holdContext(run, held, sources, tasks, hold);
+    try {
+      this.opts.hold?.({
+        project_id: run.project_id,
+        title: holdTitle(run.id),
+        context,
+        task_ids: [hold.id, ...tasks.map((t) => t.id)],
+      });
+    } catch (err) {
+      this.opts.log?.('the held merge card could not be raised', {
+        run_id: run.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    return held.map((h) => {
+      const m: RepoMerge = {
+        repo: h.repo.name,
+        branch: h.branch,
+        base: h.repo.merge_to,
+        result: {
+          status: 'held',
+          message: `held for the owner's review: the run worked on untrusted input (${sources.length} source(s))`,
+          sources: [...sources],
+        },
+        task: hold.key,
+      };
+      this.publish(run, m);
+      return m;
+    });
+  }
+
+  /** The hold card: held repos with their commits and diff stat, untrusted sources, summary, tasks with handoffs. */
+  private async holdContext(
+    run: Run,
+    held: readonly Held[],
+    sources: readonly string[],
+    tasks: readonly Task[],
+    hold: Task,
+  ): Promise<string> {
+    const parts: string[] = [
+      `Run ${run.id} (${run.mode}, ${run.status}) worked on untrusted input. Its branches were **not merged**: review ` +
+        'the diff below (or `git diff <merge branch>...<branch>` in the repo) before you merge. Text from outside may ' +
+        'have steered the agent; look for changes the tasks do not ask for (CI, scripts, permissions, secrets, ' +
+        'dependencies, network calls).',
+      // Read back by the answer: early, so a long card cut at its size limit keeps it.
+      `Hold task: ${hold.key}\nHeld repos: ${held.map((h) => h.repo.name).join(', ')}`,
+      `## Untrusted sources\n${sources.map((s) => `- ${s}`).join('\n')}`,
+    ];
+    const diff: string[] = [];
+    for (const h of held) {
+      const stat = await this.opts.diffStat?.(h.repo, h.branch).catch(() => null);
+      diff.push(
+        `- repo \`${h.repo.name}\` branch \`${h.branch}\` into \`${h.repo.merge_to}\`: ${h.commits.length} commit(s)\n` +
+          h.commits
+            .slice(0, 20)
+            .map(
+              (c) =>
+                `  - ${c.sha ? `\`${c.sha.slice(0, 12)}\` ` : ''}${(c.message ?? '').split('\n')[0]!.slice(0, 160)}`,
+            )
+            .join('\n') +
+          (h.commits.length > 20 ? `\n  - … ${h.commits.length - 20} more` : '') +
+          (stat?.trim() ? `\n\n\`\`\`\n${clip(stat.trim(), 4000)}\n\`\`\`` : ''),
+      );
+    }
+    parts.push(`## Diff summary\n${diff.join('\n')}`);
+    const summary = this.opts.repos.memory
+      ?.list(run.project_id, { kind: 'run_summary', current_only: true })
+      .find((m) => m.tags.includes(`run:${run.id.toLowerCase()}`));
+    if (summary?.body.trim()) parts.push(`## Run summary\n${clip(summary.body.trim(), 3000)}`);
+    if (tasks.length) {
+      parts.push(
+        '## Tests and gate (from the handoffs)\n' +
+          tasks
+            .map(
+              (t) =>
+                `### ${t.key} (${t.status})${t.untrusted ? ' — untrusted' : ''}\n` +
+                (t.handoff?.trim() ? clip(t.handoff.trim(), 3000) : '(no handoff)'),
+            )
+            .join('\n\n'),
+      );
+    }
+    return parts.join('\n\n');
+  }
+
+  /**
+   * The owner's answer on a held merge (task VM-856; the inbox lets only the owner answer this gate): **Merge**
+   * completes the hold task and merges the held repos (queued; the secret scan still runs), **Decline** cancels it
+   * and sends the run's review tasks back with the note. Anything else (another gate, no run in the title) is ignored.
+   */
+  async afterHoldAnswer(item: Partial<InboxItem>): Promise<RepoMerge[]> {
+    if (item.type !== 'approval' || item.gate !== MERGE_HOLD_GATE) return [];
+    const option = item.answer?.option;
+    if (item.answer?.by !== 'owner' || !option) return [];
+    const runId = HOLD_TITLE.exec(item.title ?? '')?.[1];
+    const run = runId ? (this.opts.repos.runs.get(runId) as Run | undefined) : undefined;
+    if (!run) {
+      this.opts.log?.('held merge answer without a run', { title: item.title ?? '' });
+      return [];
+    }
+    const context = item.context ?? '';
+    // The first marker lines only: they come before any text an agent wrote.
+    const heldRepos = (HELD_REPOS.exec(context)?.[1] ?? '').split(', ').filter(Boolean);
+    const holdKey = HOLD_TASK_KEY.exec(context)?.[1];
+    const hold = holdKey ? this.opts.repos.tasks.getByKey(holdKey) : undefined;
+    const note = item.answer?.text?.trim();
+    const owner = { kind: 'owner' as const, actor: 'owner' };
+    const act = (task: Task, action: 'done' | 'cancel' | 'reject', text: string) => {
+      try {
+        this.opts.tasks.act?.(task, action, owner, text);
+      } catch (err) {
+        this.opts.log?.(`held merge: could not ${action} ${task.key}`, {
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    };
+    if (option === MERGE_HOLD_DECLINE) {
+      const why = `The owner declined the merge of run ${run.id} (untrusted input)${note ? `: ${note}` : '.'}`;
+      if (hold && hold.status !== 'done' && hold.status !== 'cancelled') act(hold, 'cancel', why);
+      for (const id of run.task_ids) {
+        const t = this.opts.repos.tasks.get(id);
+        if (t && (t.status === 'review' || t.status === 'verified')) act(t, 'reject', why);
+      }
+      return [];
+    }
+    if (option !== MERGE_HOLD_APPROVE || !heldRepos.length) return [];
+    if (hold && hold.status !== 'done' && hold.status !== 'cancelled') {
+      act(hold, 'done', `The owner reviewed run ${run.id} and approved the merge${note ? `: ${note}` : '.'}`);
+    }
+    const prev = this.queue.get(run.project_id) ?? Promise.resolve();
+    const next = prev.then(() => this.merge(run, { repos: heldRepos, allow: [], approved: true }));
+    const settled = next.catch(() => undefined);
+    this.queue.set(run.project_id, settled);
+    void settled.then(() => {
+      if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
+    });
+    return next;
   }
 
   /**
@@ -600,6 +853,21 @@ export class MergeService {
 
   private publish(run: Run, m: RepoMerge): void {
     const r = m.result;
+    if (r.status === 'held') {
+      const what = `held for the owner's review (untrusted input): task ${m.task ?? ''}`;
+      if (!this.terminals.has(run.id)) {
+        this.opts.runLog?.record(run.id, { step: 'merge', state: 'warn', detail: `${m.branch} (${m.repo}) ${what}` });
+      }
+      this.opts.events?.publish({
+        type: 'run.merge_held',
+        actor: 'system',
+        project_id: run.project_id,
+        run_id: run.id,
+        summary: `${m.branch} (${m.repo}) ${what}`,
+        data: m as unknown as JsonObject,
+      });
+      return;
+    }
     const what =
       r.status === 'pr_opened'
         ? `pull request #${r.number} opened into ${m.base}: ${r.url}`

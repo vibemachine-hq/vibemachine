@@ -2102,6 +2102,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   them to the project's `security.secret_scan_allow`. Both are audited as `run.merge_scan_allowed`. **Leave unmerged**
   does nothing. A scan that cannot run (no gitleaks on the master, a non-http(s) remote, a failed fetch) is a run-log
   note under `warn` and a block under `block` (fail closed). Pull requests (integration `pull_request`) are not scanned.
+- **Merges held for untrusted input (task VM-856):** a run that worked on an untrusted task (§17.13 "Untrusted external
+  content", VM-844: one in its `task_ids` or one it acted on, by its events) or read an untrusted integration result
+  (`integration.called` with `untrusted: true`, e.g. `vibem forge issue show`) is not merged on its own. Before the
+  secret scan, its branches stay unmerged (merge status `held` with `sources`, event `run.merge_held`, run log `warn`),
+  one **hold task** (type `merge`, priority 0, `backlog`, untrusted, labels `merge`, `untrusted`; no run picks it) names
+  them and the run's review tasks depend on it (no test run verifies unmerged work), and one owner-only approval
+  "Merge held for review: run <id> worked on untrusted input" (gate `untrusted_merge`, raised by the master only,
+  urgent, linked to the hold task and the run's tasks) shows the hold task, the held repos, the untrusted sources, the
+  diff summary (commits per repo and `git diff --stat` from the merge-scan cache), the run summary and each task's
+  handoff (its test and gate results). **Merge** completes the hold task and merges the held repos (the secret scan
+  still runs); **Decline** cancels it and rejects the run's tasks in review/verified with the owner's note. Pull
+  requests and workspace terminals are not held; trusted runs merge as before.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request

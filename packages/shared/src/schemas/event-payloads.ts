@@ -532,6 +532,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
     ),
   )
   .define(v1('run.merge_failed', RepoMerge))
+  /** A run's branch held for the owner's review: the run worked on untrusted input (task VM-856). */
+  .define(v1('run.merge_held', RepoMerge))
   .define(v1('account.created', loose({ account: Account })))
   .define(v1('account.updated', loose({ account: Account, fields: z.array(z.string()) })))
   .define(v1('account.deleted', loose({ id: Ulid, name: z.string() })))

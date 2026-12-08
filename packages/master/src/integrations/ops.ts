@@ -377,7 +377,14 @@ export class IntegrationOpsService {
   audit(
     caller: OpsCaller,
     actor: string,
-    entry: { integration: string; integration_id: string | null; op: string; target: string | null },
+    entry: {
+      integration: string;
+      integration_id: string | null;
+      op: string;
+      target: string | null;
+      /** The result carries text from outside (VM-844); a run that read it has its merge held (VM-856). */
+      untrusted?: boolean;
+    },
     projectId: string | null,
     status: string,
     ms: number,
@@ -389,6 +396,7 @@ export class IntegrationOpsService {
       target: entry.target,
       status,
       ms,
+      untrusted: entry.untrusted ?? false,
       run_id: caller.grant.kind === 'run' ? caller.grant.run : null,
     };
     this.deps.events?.publish({
@@ -490,6 +498,7 @@ export class IntegrationOpsService {
       integration_id: null as string | null,
       op: opName,
       target: null as string | null,
+      untrusted: false,
     };
     let cfg: IntegrationConfig | undefined;
     try {
@@ -502,6 +511,7 @@ export class IntegrationOpsService {
       if (!op) {
         throw new HttpError(404, 'not_found', `integration ${row.name} has no op ${opName}`, { reason: 'unknown_op' });
       }
+      entry.untrusted = op.untrusted ?? true;
       this.allowed(caller, op.write, projectId, { throws: true });
       const args = this.args(op, body.args ?? {});
       const { target, label } = this.target(row, op, args, projectId);

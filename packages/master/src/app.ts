@@ -157,6 +157,8 @@ import {
   attachmentArtifacts,
   ENDED_RUN_STATUSES,
   GlobalController,
+  MERGE_HOLD_GATE,
+  MERGE_HOLD_OPTIONS,
   MergeService,
   mcpStamp,
   NodeRunDispatcher,
@@ -2631,6 +2633,16 @@ export async function buildApp({
     });
     app.addHook('onClose', async () => void offScan());
   }
+  if (bus) {
+    // The owner's answer on a held merge (VM-856): merge the held branches or send the run's tasks back.
+    const offHold = bus.subscribe((event) => {
+      if (event.type !== 'inbox.answered') return;
+      void runMerges
+        ?.afterHoldAnswer(event.data as Partial<InboxItem>)
+        .catch((err: unknown) => app.log.warn({ err }, 'held merge answer failed'));
+    });
+    app.addHook('onClose', async () => void offHold());
+  }
   const runDispatcher: NodeRunDispatcher | undefined =
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
@@ -2710,8 +2722,28 @@ export async function buildApp({
               ? {
                   secretScan: (run: Run, repo: Repo, branch: string, allow: readonly string[]) =>
                     mergeScan.check(run, repo, branch, allow),
+                  // The held merge's card (VM-856) shows the diff stat from the scan's branch cache.
+                  diffStat: (repo: Repo, branch: string) => mergeScan.diffStat(repo, branch),
                 }
               : {}),
+            // A run that worked on untrusted input waits for the owner (VM-856): an owner-only card.
+            hold: ({ project_id, title, context, task_ids }) =>
+              queueMicrotask(() => {
+                try {
+                  inboxService?.raiseInternalApproval({
+                    projectId: project_id,
+                    title,
+                    context,
+                    actor: 'system',
+                    gate: MERGE_HOLD_GATE,
+                    options: MERGE_HOLD_OPTIONS,
+                    urgency: 'urgent',
+                    taskIds: task_ids,
+                  });
+                } catch (err) {
+                  app.log.warn({ err }, 'held merge item could not be created');
+                }
+              }),
             log: (msg, data) => app.log.warn(data ?? {}, msg),
             ...(laneService
               ? {

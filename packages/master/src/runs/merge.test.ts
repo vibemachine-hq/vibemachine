@@ -10,7 +10,8 @@ import { FakeGitProvider } from '../git/fake.js';
 import { PromptService } from '../prompts/service.js';
 import { reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
-import { MERGE_RULES_PROMPT, MergeService } from './merge.js';
+import { holdTitle, MERGE_HOLD_GATE, MERGE_HOLD_OPTIONS, MERGE_RULES_PROMPT, MergeService } from './merge.js';
+import { InboxService } from '../inbox/service.js';
 
 let mdb: MasterDatabase;
 let git: FakeGitProvider;
@@ -671,5 +672,160 @@ describe('secret scan before the merge (task VM-1133)', () => {
       allow: ['c0:.env:generic-api-key:1'],
     });
     expect(await scanned.mergeAgain('01M97Z0000000000000000NONE', 'workspace', [])).toEqual([]);
+  });
+});
+
+describe('held merges of runs that worked on untrusted input (VM-856)', () => {
+  type Card = { project_id: string; title: string; context: string; task_ids: string[] };
+  let cards: Card[];
+  let held: MergeService;
+
+  beforeEach(() => {
+    cards = [];
+    held = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      prompts,
+      events,
+      hold: (c) => cards.push(c),
+      diffStat: async (repo) => ` src/${repo.name}.ts | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)`,
+    });
+  });
+
+  function untrustedTask() {
+    return mdb.repos.tasks.create({
+      project_id: projectId,
+      title: 'Crash on empty playlist',
+      source: 'external:gitea',
+      untrusted: true,
+      external_url: 'https://gitea.example.com/acme/shop/issues/7',
+      trust_approved_by: 'owner',
+    });
+  }
+  function answer(card: Card, option: string, text?: string) {
+    return held.afterHoldAnswer({
+      type: 'approval',
+      gate: 'untrusted_merge',
+      project_id: card.project_id,
+      title: card.title,
+      context: card.context,
+      answer: { option, by: 'owner', at: new Date().toISOString(), ...(text ? { text } : {}) },
+    } as never);
+  }
+
+  it('a run on an untrusted task is not merged: a hold task, a card with diff, gate results and sources', async () => {
+    const t = untrustedTask();
+    mdb.repos.tasks.update(t.id, { status: 'review', handoff: 'Fixed. vitest packages/lib: 12 passed. Gate: green.' });
+    const run = endedRun('succeeded', ['workspace', 'lib'], 'dev', [t.id]);
+    const res = await held.afterRun(run);
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([
+      ['workspace', 'held'],
+      ['lib', 'held'],
+    ]);
+    expect(git.merges).toEqual([]);
+    const hold = mdb.repos.tasks.getByKey(res[0]!.task!)!;
+    expect(hold).toMatchObject({ type: 'merge', status: 'backlog', untrusted: true, priority: 0 });
+    // The run's review task waits for it: no test run verifies work that is not merged.
+    expect(mdb.repos.tasks.get(t.id)?.depends_on).toEqual([hold.id]);
+    expect(cards).toHaveLength(1);
+    const card = cards[0]!;
+    expect(card.title).toBe(`Merge held for review: run ${run.id} worked on untrusted input`);
+    expect(card.task_ids).toEqual([hold.id, t.id]);
+    for (const s of [
+      `Hold task: ${hold.key}\nHeld repos: workspace, lib`,
+      `task ${t.key} (external:gitea, https://gitea.example.com/acme/shop/issues/7)`,
+      `- repo \`lib\` branch \`vibem/run-${run.id}\` into \`develop\`: 1 commit(s)`,
+      'src/lib.ts | 4 ++--',
+      '## Tests and gate (from the handoffs)',
+      'vitest packages/lib: 12 passed. Gate: green.',
+    ]) {
+      expect(card.context).toContain(s);
+    }
+    expect(mdb.repos.events.list({ type: 'run.merge_held' })).toHaveLength(2);
+    expect(mdb.repos.events.list({ type: 'run.merge_failed' })).toEqual([]);
+  });
+
+  it('Merge: the owner approves, the held repos are merged and the hold task is done', async () => {
+    const t = untrustedTask();
+    mdb.repos.tasks.update(t.id, { status: 'review' });
+    const run = endedRun('succeeded', ['lib'], 'dev', [t.id]);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: 'f1' });
+    const [m] = await held.afterRun(run);
+    const res = await answer(cards[0]!, 'merge', 'looked fine');
+    expect(res.map((r) => [r.repo, r.result.status])).toEqual([['lib', 'fast_forward']]);
+    expect(git.merges.map((g) => g.repo)).toEqual(['p-lib']);
+    expect(mdb.repos.tasks.getByKey(m!.task!)?.status).toBe('done');
+    // A card answer by anyone but the owner does nothing (the inbox lets only the owner answer this gate anyway).
+    expect(await held.afterHoldAnswer({ ...cards[0]!, type: 'approval', gate: 'untrusted_merge' } as never)).toEqual(
+      [],
+    );
+  });
+
+  it('Decline: nothing merged, the hold task cancelled, the run’s review tasks rejected with the note', async () => {
+    const t = untrustedTask();
+    mdb.repos.tasks.update(t.id, { status: 'review' });
+    const run = endedRun('succeeded', ['lib'], 'dev', [t.id]);
+    const [m] = await held.afterRun(run);
+    expect(await answer(cards[0]!, 'decline', 'it adds a curl | sh to CI')).toEqual([]);
+    expect(git.merges).toEqual([]);
+    expect(mdb.repos.tasks.getByKey(m!.task!)?.status).toBe('cancelled');
+    const back = mdb.repos.tasks.get(t.id)!;
+    expect(back.status).toBe('ready');
+    expect(back.handoff).toContain('The owner declined the merge');
+    expect(back.handoff).toContain('it adds a curl | sh to CI');
+  });
+
+  it('a run that read untrusted integration results is held too', async () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Answer the PR review' } as never);
+    const run = endedRun('succeeded', ['lib'], 'dev', [task.id]);
+    events.publish({
+      type: 'integration.called',
+      actor: `run:${run.id}`,
+      project_id: projectId,
+      run_id: run.id,
+      summary: 'integration hub issue.show on acme/shop: ok',
+      data: { integration: 'hub', op: 'issue.show', target: 'acme/shop', status: 'ok', untrusted: true },
+    });
+    const [m] = await held.afterRun(run);
+    expect(m!.result.status).toBe('held');
+    expect(cards[0]!.context).toContain('- integration hub issue.show on acme/shop');
+  });
+
+  it('the card is owner-only: a controller cannot answer it, even with approvals allowed to controllers', () => {
+    const inbox = new InboxService({ db: mdb, tasks: new TaskService({ db: mdb, events }), events });
+    const t = untrustedTask();
+    const item = inbox.raiseInternalApproval({
+      projectId,
+      title: holdTitle('01JDQ8Z5X3V6M2N4P7R9S0T1W3'),
+      context: 'Hold task: P-1',
+      actor: 'system',
+      gate: MERGE_HOLD_GATE,
+      options: MERGE_HOLD_OPTIONS,
+      taskIds: [t.id],
+    });
+    expect(item.task_ids).toEqual([t.id]);
+    expect(() => inbox.answer(item, { option: 'merge' }, { kind: 'controller', actor: 'controller:global' })).toThrow(
+      /only the owner/,
+    );
+    expect(inbox.answer(item, { option: 'merge' }, { kind: 'owner', actor: 'owner' }).answer?.by).toBe('owner');
+  });
+
+  it('normal trusted runs keep merging at once, with no card', async () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Feature' } as never);
+    const run = endedRun('succeeded', ['lib'], 'dev', [task.id]);
+    events.publish({
+      type: 'integration.called',
+      actor: `run:${run.id}`,
+      project_id: projectId,
+      run_id: run.id,
+      summary: 'integration hub pr.create: ok',
+      data: { integration: 'hub', op: 'pr.create', target: null, status: 'ok', untrusted: false },
+    });
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: 'f1' });
+    const res = await held.afterRun(run);
+    expect(res.map((r) => r.result.status)).toEqual(['fast_forward']);
+    expect(cards).toEqual([]);
+    expect(mdb.repos.tasks.list(projectId).filter((t) => t.type === 'merge')).toEqual([]);
   });
 });

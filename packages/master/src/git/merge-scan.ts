@@ -151,8 +151,30 @@ export class MergeSecretScan {
     return this.blocked(run, repo, branch, scan, scanSummary(scan));
   }
 
-  /** Fetches the merge branch and the run branch and scans `branch --not merge_to`. */
-  private async scan(repo: Repo, branch: string, allow: readonly string[]): Promise<MirrorScan> {
+  /**
+   * `git diff --stat` of `branch` against the merge base with its merge branch (task VM-856: the held merge's card),
+   * from the same cache; null when it cannot be read (SSH remote, fetch failed).
+   */
+  async diffStat(repo: Repo, branch: string): Promise<string | null> {
+    try {
+      const cache = await this.fetchPair(repo, branch);
+      const out = await this.exec([
+        '-C',
+        cache,
+        'diff',
+        '--stat=120',
+        '--stat-count=60',
+        `refs/heads/${repo.merge_to}...refs/heads/${branch}`,
+      ]);
+      return out.trim() || null;
+    } catch (err) {
+      this.opts.log?.(`${repo.name} ${branch}: diff stat failed: ${err instanceof Error ? err.message : String(err)}`);
+      return null;
+    }
+  }
+
+  /** Fetches the merge branch and `branch` into the repo's cache; returns the cache's path. */
+  private async fetchPair(repo: Repo, branch: string): Promise<string> {
     if (!/^https?:\/\//i.test(repo.remote)) throw new Error('only http(s) remotes are scanned before merges');
     const valid = (b: string) => /^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/.test(b) && !b.includes('..');
     if (!valid(branch) || !valid(repo.merge_to)) throw new Error(`invalid branch ${branch} or ${repo.merge_to}`);
@@ -177,6 +199,12 @@ export class MergeSecretScan {
       ],
       src.env,
     );
+    return cache;
+  }
+
+  /** Fetches the merge branch and the run branch and scans `branch --not merge_to`. */
+  private async scan(repo: Repo, branch: string, allow: readonly string[]): Promise<MirrorScan> {
+    const cache = await this.fetchPair(repo, branch);
     const rev = async (ref: string) => (await this.exec(['-C', cache, 'rev-parse', `refs/heads/${ref}`])).trim();
     return scanRange({
       exec: this.exec,
