@@ -28,5 +28,8 @@
  "p-lane-plus-enabled": "VM-1259",
  "p-cosmetics": "VM-1260",
  "l-widget-cosmetics": "VM-1261",
- "dw-usage-limit-band": "VM-1262"
+ "dw-usage-limit-band": "VM-1262",
+ "dw-wide-prose": "VM-1263",
+ "dw-wide-topbar": "VM-1264",
+ "l-earlier-session-pending": "VM-1265"
 }

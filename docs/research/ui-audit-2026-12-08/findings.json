@@ -1133,10 +1133,9 @@
   "priority": 3,
   "milestone_hint": "ui-polish (wide screens)",
   "screenshots": [
-   "/tmp/audit/darkwide/f-workshop-summary-1920.png",
-   "/tmp/audit/darkwide/f-gc-intro-1920.png",
-   "/tmp/audit/darkwide/f-integrations-help-1920.png",
-   "/tmp/audit/darkwide/f-workshop-summary-dark-w1440.png"
+   "/tmp/audit/late/wide-workshop-summary-light-wide.png",
+   "/tmp/audit/late/wide-music-controller-light-wide.png",
+   "/tmp/audit/late/wide-integrations-notifications-dark-w1440.png"
   ],
   "id": "dw-wide-prose",
   "milestone": "M12",
@@ -1149,7 +1148,8 @@
   ],
   "refs": [
    "darkwide"
-  ]
+  ],
+  "recheck": "Run 01M99RGA re-shot it on a freshly seeded master (same tree): at 1920 the workshop 'Where we left off' paragraph is one line across the 1240 px column (x 468-1672) and the Sync Music controller intro 'It plans milestones and tasks, ...' runs to x~1557; at 1280 the column is 985 px, so the lines are shorter but still ~140 characters. Main still has the uncapped paragraphs (WorkshopSummary.tsx:53, no max-w); only RegistrySettings.tsx:193 uses max-w-[72ch]."
  },
  {
   "kind": "cosmetic",
@@ -1168,8 +1168,9 @@
   "priority": 3,
   "milestone_hint": "ui-polish (wide screens)",
   "screenshots": [
-   "/tmp/audit/darkwide/f-topbar-1920-shop.png",
-   "/tmp/audit/darkwide/f-topbar-1920-dash.png"
+   "/tmp/audit/late/wide-topbar-shop-light-wide.png",
+   "/tmp/audit/late/wide-topbar-dashboard-light-wide.png",
+   "/tmp/audit/late/wide-music-controller-light-wide.png"
   ],
   "id": "dw-wide-topbar",
   "milestone": "M12",
@@ -1183,7 +1184,8 @@
   ],
   "refs": [
    "darkwide"
-  ]
+  ],
+  "recheck": "Run 01M99RGA measured it on a freshly seeded master: at 1920 the header spans x 232-1920 with its title h1 at x 256, the page column (max-width 1240 px) spans x 449-1689 with the project h1 at x 449, and the banner's 'Turn on' sits at x 1831-1896 (207 px right of the column). At 1440 and 1280 the edges coincide (column x 256). Main: Shell.tsx:410 header px-6 full width, scheduler.tsx:65 banner px-6 full width."
  },
  {
   "id": "l-earlier-session-pending",
@@ -1217,9 +1219,10 @@
   "regression_of": null,
   "existing": null,
   "screenshots": [
-   "/tmp/audit/lead/earlier-collapsed-d.png",
-   "/tmp/audit/lead/earlier-expanded-d.png",
-   "/tmp/audit/lead/earlier-collapsed-p.png"
-  ]
+   "/tmp/audit/late/earlier-collapsed-light-d.png",
+   "/tmp/audit/late/earlier-apply-409-light-d.png",
+   "/tmp/audit/late/earlier-collapsed-dark-p.png"
+  ],
+  "recheck": "Run 01M99RGA re-seeded the master and waited for the global session to turn 'lost' (node pi5-master unreachable for 10 min). GET /runs/<session>/chat-requests: questions, owner_action, plan, diff 'pending'. /controller at 1280/390, light/dark: only 'Show earlier session (1 more)', no pending count. Expanded: radios, checkboxes, 'Apply', 'Reject…', 'Apply selected (5)' and 'Dismiss' are all enabled ('Submit answers' stays disabled until every question has an answer). Clicking the plan's 'Apply selected (5)' → POST /chat-requests/<id>/answer 409 and 'No node can take the run: pi5-master: unreachable.' under the card plus a console error; the owner_action's 'Apply' ran on the master and turned the card answered. The Inbox holds only 'Failure: controller run … lost', not the three open requests. Main: chat-requests.ts:932 still cancels only for run.mode === 'chat'."
  }
 ]
