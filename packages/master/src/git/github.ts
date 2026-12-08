@@ -212,6 +212,11 @@ export class GitHubProvider implements GitProvider {
     return { username: await this.tokenUser(), password: token };
   }
 
+  /** An App's installation token lives an hour (VM-1355); a personal token does not expire within a session. */
+  gitCredentialExpires(): boolean {
+    return this.isApp();
+  }
+
   async createRepo(input: CreateRepoInput): Promise<RemoteRepo> {
     const owner = await this.owner();
     if (!owner.isOrg && this.isApp()) {

@@ -156,10 +156,17 @@ export interface SshCredentials {
   token: string;
   ca?: string;
   resolve?: string;
+  /**
+   * http(s) repos (by name) that go through the proxy too (VM-1355): the provider's credential expires within a
+   * session (a GitHub App), so the node pushes them through the master, which reads it per request.
+   */
+  repos?: readonly string[];
 }
 
 /** Env marker of {@link Workspace.sshEnv}: the proxy base SSH remotes are rewritten to. */
 const SSH_PROXY_ENV = 'VIBEM_NODE_SSH_PROXY';
+/** Env marker of {@link Workspace.sshEnv}: the http(s) repos (comma-separated names) rewritten to the proxy too. */
+const PROXY_REPOS_ENV = 'VIBEM_NODE_PROXY_REPOS';
 
 /** Remote transports the node may use (git `protocol.<name>.allow`); `file` only for tests. */
 export type GitProtocol = 'http' | 'https' | 'ssh' | 'file';
@@ -378,6 +385,23 @@ export class WorkspaceManager {
     // SSH remotes only through the master's git proxy with the node's token (VM-963): the deploy key stays on the
     // master, ssh is never allowed here (an unrewritten spelling fails instead of using the node user's own keys).
     const proxy = env[SSH_PROXY_ENV];
+    // http(s) repos of a provider whose credential expires (VM-1355): the record URL rewritten to the proxy.
+    if (
+      proxy &&
+      (protocol === 'http' || protocol === 'https') &&
+      (env[PROXY_REPOS_ENV] ?? '').split(',').includes(repo.name) &&
+      /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(repo.name) &&
+      !/[\s\0]/.test(repo.remote)
+    ) {
+      const transports = (['http', 'https', 'file'] as const).filter((p) => p !== 'file' || this.protocols.includes(p));
+      return [
+        '-c',
+        'protocol.allow=never',
+        ...transports.flatMap((p) => ['-c', `protocol.${p}.allow=always`]),
+        '-c',
+        `url.${proxy}/${repo.name}.git.insteadOf=${repo.remote.trim()}`,
+      ];
+    }
     if (protocol === 'ssh' && proxy) {
       const viaProxy = sshRemoteSpellings(repo.remote);
       if (!viaProxy) throw new GitError(`${repo.name}: this SSH remote cannot go through the master's git proxy`);
@@ -426,6 +450,7 @@ export class WorkspaceManager {
     if (ssh.resolve) config.push([`http.${base}/.curloptResolve`, ssh.resolve]);
     return {
       [SSH_PROXY_ENV]: base,
+      ...(ssh.repos?.length ? { [PROXY_REPOS_ENV]: ssh.repos.join(',') } : {}),
       GIT_CONFIG_COUNT: String(config.length),
       ...Object.fromEntries(
         config.flatMap(([k, v], i) => [

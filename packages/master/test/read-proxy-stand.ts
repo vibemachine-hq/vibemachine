@@ -23,6 +23,8 @@ export interface ReadProxyStand {
   seeder: BuiltinGitProvider;
   /** Pushes through the proxy (agent and node tokens; agents' `git.push_own` is denied here, VM-963). */
   pushes: ProxyPushAudit[];
+  /** How often the proxy read the provider credential (VM-1355: per request, never a copy kept on the node). */
+  credentialReads(): number;
   close(): Promise<void>;
 }
 
@@ -105,6 +107,7 @@ export async function startReadProxyStand(
   });
   const proxy = new GitReadProxy();
   const pushes: ProxyPushAudit[] = [];
+  let credentialReads = 0;
   const port = await listen(() => {
     const app = Fastify();
     registerGitReadProxy(
@@ -119,7 +122,12 @@ export async function startReadProxyStand(
           },
           repos: { list: (id) => rows.find((p) => p.id === id)?.repos ?? [] },
         },
-        () => ({ gitCredential: async () => ({ username: 'owner', password: SECRET }) }),
+        () => ({
+          gitCredential: async () => {
+            credentialReads++;
+            return { username: 'owner', password: SECRET };
+          },
+        }),
         undefined,
         { key: () => deployKey, knownHosts: () => '' },
       ),
@@ -141,6 +149,7 @@ export async function startReadProxyStand(
     proxy,
     seeder,
     pushes,
+    credentialReads: () => credentialReads,
     close: async () => {
       for (const app of apps) await app.close();
     },

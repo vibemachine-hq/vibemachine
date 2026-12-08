@@ -492,6 +492,43 @@ describe('sessions the run clones itself (VM-952)', () => {
     }
   });
 
+  it('VM-1355: https repos of a provider whose credential expires go through the proxy with the node token', async () => {
+    const RUN = '01RUNHTTPPUSH0000000000001';
+    // `gh` is an http(s) repo the provider serves (a GitHub App's repo): the upstream wants the provider credential,
+    // which only the master has.
+    const stand = await startReadProxyStand(join(tmp, 'stand'), { alpha: { gh: 'gh-app' } }, { [RUN]: 'alpha' });
+    try {
+      const branch = `vibem/run-${RUN}`;
+      const upstream = stand.seeder.repoDir('gh-app');
+      const wsRemote = remote('ws', { 'a.md': 'a\n' });
+      // The record URL of the repo (what the provider's API calls it); the node never talks to it directly.
+      const ghRemote = `${stand.proxyUrl.replace(/\/git-proxy$/, '')}/upstream/acme/gh-app.git`;
+      const repos = [
+        repo({ name: 'workspace', role: 'workspace', path: '.', remote: wsRemote, push_allow: [] }),
+        repo({ name: 'gh', remote: ghRemote, path: 'gh' }),
+      ];
+      const nodeToken = stand.proxy.issueNode(RUN, 'p-alpha', { branch }).token;
+      const ssh = { url: stand.proxyUrl, token: nodeToken, repos: ['gh'] };
+      const ws = await wm.prepare(input(RUN, repos, { clone: false, ssh }));
+      const gh = ws.repos.find((r) => r.name === 'gh')!;
+      expect(await readFile(join(gh.dir, 'README.md'), 'utf8')).toBe('# gh-app\n');
+      await writeFile(join(gh.dir, 'new.md'), 'new\n');
+      git(gh.dir, 'add', 'new.md');
+      git(gh.dir, '-c', 'user.name=a', '-c', 'user.email=a@a', 'commit', '--quiet', '-m', 'feat: app repo');
+      const reads = stand.credentialReads();
+      // The post-run push (hours later in a real run) needs no credential on the node: the proxy reads it now.
+      await wm.push('alpha', RUN, repos[1]!, branch, undefined, ssh);
+      expect(git(upstream, 'log', '--format=%s', '-1', branch)).toBe('feat: app repo');
+      expect(stand.credentialReads()).toBeGreaterThan(reads);
+      expect(stand.pushes.map((p) => [p.result, p.node])).toEqual([['ok', true]]);
+      // A repo not named in the list is not rewritten: the node would talk to the record URL itself (404 here).
+      await expect(wm.push('alpha', RUN, repos[1]!, branch, undefined, { ...ssh, repos: [] })).rejects.toThrow();
+      expect(stand.pushes).toHaveLength(1);
+    } finally {
+      await stand.close();
+    }
+  });
+
   it('spellings of SSH remotes', () => {
     expect(sshRemoteSpellings('git@h.example:acme/r.git')).toEqual({
       name: 'r',
