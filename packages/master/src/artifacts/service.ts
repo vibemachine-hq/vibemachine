@@ -47,6 +47,12 @@ export interface ArtifactServiceOptions {
 
 export class ArtifactService {
   private readonly now: () => number;
+  /**
+   * Bytes of uploads in flight per run (VM-1294): their declared length (the per-object limit without one). Each new
+   * upload's room is the run's cap less what is stored and what is in flight, so parallel uploads cannot each see the
+   * same remaining quota; a re-check after the store (synchronous with the record) keeps the stored total within it.
+   */
+  private readonly inflight = new Map<string, number>();
 
   constructor(private readonly opts: ArtifactServiceOptions) {
     this.now = opts.now ?? Date.now;
@@ -83,11 +89,21 @@ export class ArtifactService {
       taskIds.add(task.id);
     }
     const max = this.opts.store.capabilities.maxBytes;
-    const remaining = (this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES) - this.repos.artifacts.runBytes(run.id);
+    const cap = this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES;
+    const pending = this.inflight.get(run.id) ?? 0;
+    const remaining = cap - this.repos.artifacts.runBytes(run.id) - pending;
     const limit = Math.min(max, remaining);
-    if (limit <= 0)
-      throw tooLarge(`the run's artifacts reached ${this.opts.runMaxBytes ?? ARTIFACT_RUN_MAX_BYTES} bytes`);
+    if (limit <= 0) {
+      throw tooLarge(
+        pending > 0
+          ? `the run's artifacts and its uploads in progress reached ${cap} bytes`
+          : `the run's artifacts reached ${cap} bytes`,
+      );
+    }
     if (input.length !== undefined && input.length > limit) throw tooLarge(`artifact larger than ${limit} bytes`);
+    // An upload without a length holds nothing in reserve: the re-check below still keeps the total within the cap.
+    const reserved = input.length ?? 0;
+    this.inflight.set(run.id, pending + reserved);
     let stored;
     try {
       stored = await this.opts.store.put({
@@ -99,6 +115,16 @@ export class ArtifactService {
     } catch (err) {
       if (err instanceof ArtifactTooLargeError) throw tooLarge(`artifact larger than ${limit} bytes`);
       throw err;
+    } finally {
+      const left = (this.inflight.get(run.id) ?? 0) - reserved;
+      if (left > 0) this.inflight.set(run.id, left);
+      else this.inflight.delete(run.id);
+    }
+    // Parallel uploads without a length (or a store slower than its reservation) may have filled the run meanwhile:
+    // the stored total is re-read here, synchronously with the record below, and the object dropped when it no longer fits.
+    if (this.repos.artifacts.runBytes(run.id) + stored.size > cap) {
+      await this.opts.store.delete(stored.storeRef).catch(() => false);
+      throw tooLarge(`the run's artifacts reached ${cap} bytes`);
     }
     const createdAt = this.now();
     const record = this.repos.artifacts.create({

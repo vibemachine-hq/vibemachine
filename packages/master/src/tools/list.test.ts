@@ -5,7 +5,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { ConfigService } from '../config/index.js';
 import type { MasterDatabase } from '../db/index.js';
-import { agentPolicy, desiredPackages, PackageService, projectWanted, sharedWanted } from '../packages/service.js';
+import {
+  agentPolicy,
+  desiredPackages,
+  PackageService,
+  projectTools,
+  projectWanted,
+  sharedWanted,
+} from '../packages/service.js';
 import { customNameFor, ToolListService } from './list.js';
 
 let mdb: MasterDatabase;
@@ -167,5 +174,49 @@ describe('agent requests and policy (task VM-872)', () => {
       data: { ...item, answer: { option: 'approve', by: 'owner' } } as never,
     });
     expect(mdb.repos.projects.get(p.id)?.config_overrides).toEqual({ tools: { project: ['nix:hello'] } });
+  });
+});
+
+describe('overlapping edits (VM-1293, from the VM-1223 bug hunt)', () => {
+  /** A list service whose nixpkgs check waits until the test opens its gate. */
+  function gated() {
+    const gates: (() => void)[] = [];
+    const service = new ToolListService({
+      repos: mdb.repos,
+      config,
+      assertKnown: () => new Promise<void>((resolve) => gates.push(resolve)),
+    });
+    return { service, gates };
+  }
+
+  it('two overlapping project tool adds keep both entries', async () => {
+    const p = mdb.repos.projects.create({ slug: 'alpha', name: 'Alpha' });
+    const ctl = { kind: 'controller' as const, project: p.id, actor: `controller:${p.id}` };
+    const { service, gates } = gated();
+    const a = service.edit(ctl, { project: 'alpha', add: ['nix:python3Packages.requests'] });
+    const b = service.edit(ctl, { project: 'alpha', add: ['nix:hello'] });
+    await new Promise((r) => setTimeout(r, 0));
+    expect(gates).toHaveLength(2);
+    gates[0]!();
+    await a;
+    gates[1]!();
+    await b;
+    const list = projectTools(mdb.repos, mdb.repos.projects.get(p.id)!)?.project ?? [];
+    expect(list.sort()).toEqual(['nix:hello', 'nix:python3Packages.requests']);
+  });
+
+  it('an owner edit of the global list during the check is kept', async () => {
+    mdb.repos.config.put({ tools: { preinstall: ['jq'] } });
+    const { service, gates } = gated();
+    const slow = service.edit(owner, { add: ['nix:hello'] });
+    await new Promise((r) => setTimeout(r, 0));
+    await service.edit(owner, { add: ['codex'], remove: ['jq'] });
+    gates[0]!();
+    const view = await slow;
+    const preinstall = (mdb.repos.config.get()?.data as { tools: { preinstall: string[] } }).tools.preinstall;
+    expect(preinstall).toContain('codex');
+    expect(preinstall).not.toContain('jq');
+    expect(preinstall.length).toBe(2);
+    expect(view.entries.map((e) => e.entry)).toEqual(preinstall);
   });
 });

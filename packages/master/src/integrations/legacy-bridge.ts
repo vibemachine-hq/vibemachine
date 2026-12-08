@@ -20,7 +20,7 @@ import type {
   SecretInput,
   UnusedSecrets,
 } from '@vibem/shared';
-import { resolveConfig } from '@vibem/shared';
+import { NOTIFICATION_CHANNELS, resolveConfig } from '@vibem/shared';
 import type { AccountService } from '../accounts/service.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
@@ -227,7 +227,11 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
           : undefined;
       });
       if (!roleMatchesLegacy(db, 'notify', roles.notify) && channels.every((c) => c !== undefined)) {
-        const next = [...new Set(channels as string[])];
+        // Added notify integrations routed by name (VM-1352) stay: the role speaks only for the built-in channels.
+        const added = cfg.notifications.channels.filter(
+          (c) => !(NOTIFICATION_CHANNELS as readonly string[]).includes(c),
+        );
+        const next = [...new Set([...(channels as string[]), ...added])];
         if (JSON.stringify(next) !== JSON.stringify(cfg.notifications.channels)) {
           patch.notifications = { channels: next };
         }

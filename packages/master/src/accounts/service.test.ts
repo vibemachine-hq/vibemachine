@@ -233,6 +233,23 @@ describe('AccountService selection (SPEC §9)', () => {
     expect(mdb.repos.accounts.get(o.id)!.provider_limits?.windows[0]).toMatchObject({ utilization: 0.5 });
   });
 
+  it('a key refused on an integration Test makes an API-key account invalid; a fresh key makes it ok (VM-1351)', () => {
+    vault.put({ name: 'OR_KEY', value: 'sk-or-v1-fake-0123456789' });
+    const o = svc.create({ provider: 'openrouter', name: 'or-key', kind: 'api_key', secret: 'OR_KEY' }, 'owner');
+    svc.recordRefusedKey(o.id, 'the provider refused the API key (HTTP 401)');
+    expect(mdb.repos.accounts.get(o.id)).toMatchObject({
+      state: 'invalid',
+      state_reason: 'the provider refused the API key (HTTP 401) (integration Test)',
+    });
+    expect(svc.select({ provider: 'openrouter', projectId: project.id, nodeId: node('pi').id })).toBeUndefined();
+    svc.update(mdb.repos.accounts.get(o.id)!, { credential: 'sk-or-v1-fake-9876543210' }, 'owner');
+    expect(mdb.repos.accounts.get(o.id)).toMatchObject({ state: 'ok', state_reason: null });
+    // A subscription (no key of the master's) is never touched.
+    const sub = svc.create({ provider: 'claude', name: 'max-x', kind: 'subscription' }, 'owner');
+    svc.recordRefusedKey(sub.id, 'refused');
+    expect(mdb.repos.accounts.get(sub.id)!.state).toBe('ok');
+  });
+
   it('picks the first usable account in priority order: state, project, node availability', () => {
     vault.put({ name: 'TOK', value: 'sk-ant-oat01-abcdef' });
     const n1 = node('pi');

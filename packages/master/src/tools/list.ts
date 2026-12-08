@@ -139,7 +139,10 @@ export class ToolListService {
       }
     }
 
-    const current = project ? (projectTools(this.opts.repos, project)?.project ?? []) : g.preinstall;
+    // Read the list again after the lookups above (VM-1293): an overlapping edit may have written it meanwhile, and
+    // the list is written as a whole array. From here to the patch nothing awaits, so no other edit interleaves.
+    const fresh = project ? (this.opts.repos.projects.get(project.id) ?? project) : undefined;
+    const current = fresh ? (projectTools(this.opts.repos, fresh)?.project ?? []) : this.globalTools().preinstall;
     const drop = new Set<string>();
     const droppedAttrs = new Set<string>();
     for (const raw of remove) {

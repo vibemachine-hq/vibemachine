@@ -1,13 +1,13 @@
 /**
  * Config settings that name other entities (tasks VM-120, VM-124): the registry of every config path (`*` = any key
  * at that level) that holds a name — or a list of names — of an account, a vault secret, an MCP server, a skill or
- * (VM-561) a project slug.
+ * (VM-561) a project slug, or (VM-1352) a notification target: a built-in channel or a notify integration's name.
  * The master refuses a patch that adds a name nothing answers to (`reject`) or saves it with a warning (`warn`: a
  * secret may be stored after the setting that names it), lists dangling names (`GET /config/check`) and cleans them
  * up when entities go away. Providers and models are not entities here: the schema limits providers to an enum, and a
  * model id is the provider's to accept (VM-124 decision).
  */
-export const CONFIG_REF_KINDS = ['account', 'secret', 'mcp', 'skill', 'project'] as const;
+export const CONFIG_REF_KINDS = ['account', 'secret', 'mcp', 'skill', 'project', 'notify'] as const;
 export type ConfigRefKind = (typeof CONFIG_REF_KINDS)[number];
 
 export interface ConfigRefSpec {
@@ -38,6 +38,9 @@ export const CONFIG_REFS: readonly ConfigRefSpec[] = [
   { path: 'controllers.danger_repos', kind: 'project', onUnknown: 'warn' },
   { path: 'mcp.*', kind: 'mcp', onUnknown: 'reject' },
   { path: 'skills.*', kind: 'skill', onUnknown: 'reject' },
+  // Notification targets (VM-1352): a built-in channel or an added notify integration's name.
+  { path: 'notifications.channels', kind: 'notify', onUnknown: 'reject' },
+  { path: 'notifications.routes.*', kind: 'notify', onUnknown: 'reject' },
 ];
 
 /** Setting control kinds that name entities: each such setting needs a registry entry (checked by a test). */

@@ -559,11 +559,27 @@ export function managedElsewhere(i: Pick<Integration, 'source' | 'migrated_from'
 }
 
 /**
- * Whether the Add/Edit dialog warns that the integration gets no notifications yet (VM-1249): every notify
- * integration added here (routing by integration name is VM-1322), and editing one that is not routed.
+ * A notify integration the owner added (VM-1353): routed by its own name in Settings › Notifications, unlike the
+ * built-in web push row and the rows mirrored from the channel settings (reached through their channel).
  */
-export function dialogSaysNotRouted(kind: string, entry: Pick<Integration, 'kinds' | 'source'> | null): boolean {
-  return kind === 'notify' && (entry === null || !notifyRouted(entry));
+export function addedNotify(i: Pick<Integration, 'kinds' | 'source'>): boolean {
+  return !notifyRouted(i);
+}
+
+/** The events routed to an added notify integration (its name in `notifications.channels` and the event's route). */
+export function notifyEventsOf(
+  name: string,
+  n: { channels: readonly string[]; routes: Readonly<Record<string, readonly string[]>> } | undefined,
+): string[] {
+  if (!n || !n.channels.includes(name)) return [];
+  return Object.entries(n.routes)
+    .filter(([, list]) => list.includes(name))
+    .map(([event]) => event);
+}
+
+/** Whether the Add/Edit dialog says how a notify integration gets notifications (VM-1353: route it by name). */
+export function dialogSaysRouteIt(kind: string, entry: Pick<Integration, 'kinds' | 'source'> | null): boolean {
+  return kind === 'notify' && (entry === null || addedNotify(entry));
 }
 
 /**

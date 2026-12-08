@@ -2150,7 +2150,8 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `warn` (default), `block`), before the master merges a run branch into `merge_to` it fetches both into
   `<data>/merge-scan-cache/<repo id>.git` and runs gitleaks over `branch --not merge_to` (the mirror pre-push scan's
   `scanRange`, §17.33, without size or path checks). Accepted: `security.secret_scan_allow` (`<commit|*>:<file>:<rule>[:<line>]`)
-  and the branch tip's `.gitleaksignore`. `warn`: the merge goes ahead, and findings open one owner `health` item per run
+  the branch tip's `.gitleaksignore` and a secret on a line with an inline marker `secret-scan: allow` (the gate's) or
+  `gitleaks:allow` (VM-1310; also in the mirror pre-push scan). `warn`: the merge goes ahead, and findings open one owner `health` item per run
   and repo (`secret-scan:<run>:<repo>`, matches redacted). `block`: the branch stays unmerged (merge status
   `blocked`, event `run.merge_failed`, run log `failed`) and an owner-only approval "Merge blocked by the secret scan:
   <repo> <branch>" (gate `merge_scan`, raised by the master only) lists the findings with their fingerprints. **Allow
@@ -5088,7 +5089,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   50: blobs of the range over it) and denied path patterns (`mirrors.denied_paths`: files the range's commits add or
   change; a pattern without `/` matches the file name). Each finding has a fingerprint `<commit>:<file>:<rule>[:<line>]`
   (gitleaks' own for secrets); fingerprints in `mirrors.scan_allow` (owner-only, `*` as commit = any commit), the
-  repo's `.gitleaksignore` at the tip or the job's one-off `allow` list are dropped. Matches are redacted (first 4
+  repo's `.gitleaksignore` at the tip or the job's one-off `allow` list are dropped, and so are secrets on a line with
+  `secret-scan: allow` or `gitleaks:allow` (VM-1310). Matches are redacted (first 4
   characters of long secrets + length) everywhere. Without a gitleaks binary on the master (`$VIBEM_GITLEAKS` or
   PATH; the image ships a pinned one) the scan fails closed with a `gitleaks-unavailable` finding. Findings fail the
   job at once (no retry; result `{status: blocked, scan}`) and open one owner-only approval item per repo/mirror/branch,
@@ -6428,7 +6430,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
 - **Test connection** (`POST /integrations/:id/test`, owner; also before create with `dry_run`): reachability, version,
   the identity the credential belongs to, detected capabilities and **missing token scopes** per capability (e.g. "PR
   mode needs `pull_requests: write`"). The result is stored as `capabilities` and `last_test`, published as
-  `integration.tested`; it never returns a credential.
+  `integration.tested`; it never returns a credential. A passing Test counts as a successful health check; a failing
+  one (other than only missing scopes) as a failed one (VM-1341).
 - **Health**: a periodic check every `integrations.health_minutes` (default 15; 0 = off) of each enabled integration
   that a role or an allowed project uses — the adapter's cheapest authenticated call. One failure → `degraded`, two in
   a row → `failing`, which raises one `health` inbox item per integration (key `integration:<id>`, the error, the Test
@@ -6542,9 +6545,15 @@ like `notifications.*`: a controller that could re-point a role could route code
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
   hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
   `git.poll_minutes`, model policy and limits behaviour.
-- Until routing by integration name (VM-1322), notifications reach only the built-in web push row and the rows mirrored
-  from the channel settings (`notifications.<channel>`); a notify integration added on Integrations › Notifications is
-  marked "not used yet" on its card and in the Add dialog, and the `notify` role warns about it (VM-1249).
+- Routing by integration name (VM-1352): `notifications.channels` and `notifications.routes.*` hold the built-in
+  channel names (aliases of the built-in web push row and the rows mirrored from `notifications.<channel>`, which keep
+  their own senders) or the name of a notify integration the owner added; a patch naming anything else is refused
+  (config refs, kind `notify`), a renamed integration's name follows in every layer and a removed one leaves them. A
+  routed event goes through the integration's adapter `notify` facet with the row's own config; ntfy rows get the
+  ntfy channel's signed answer buttons (approvals per `allow_approvals_channels.ntfy`), other providers list the
+  options and link to the item. An added integration named like a built-in channel is reached through that channel.
+  Until the Settings routing table lists integrations (VM-1353) such a row is marked "not used yet" on its card and in
+  the Add dialog, the `notify` role warns about it (VM-1249), and its name shows as an "unknown to this page" chip.
 - API: `GET /projects/:id/integrations` → per role `{value, effective, source}`; set through config
   (`vibem config set integrations.roles.registry harbor --project p`) or `vibem integration use <name> --role
   registry [--project p]`.
@@ -6661,7 +6670,9 @@ deprecated in this release (no successor does their job yet): `GET|PATCH /accoun
 routes and `vibem git provider test` / `vibem registry test` (deprecated when their providers get integration adapters,
 M15–M17). VM-824: accounts got the `claude`/`codex` integration adapters (Test: account state, node logins, an API
 key's model list; health: the account state without network calls and without a second inbox item); the AI tab shows
-each account's integration health and Test beside its state.
+each account's integration health and Test beside its state. A key the provider refuses (401/403) on a Test makes the
+API-key account `invalid` (VM-1351), so runs skip it and its health stays failing until Replace token stores a fresh key
+or `vibem account set <name> --state ok`.
 Runs once at master start after the migration-safety procedure (VM-858: automatic backup first, dry run on a copy of
 the production database with a diff of affected records, dev before prod, tested rollback). Idempotent: every source
 record is matched by `migrated_from`, so a rerun is a no-op. Old tables and config keys are **not dropped** in the

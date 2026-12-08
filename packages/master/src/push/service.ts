@@ -19,7 +19,6 @@ import {
   type ConfigOverrides,
   type InboxItem,
   type NotifyEvent,
-  type NOTIFICATION_CHANNELS,
   type PushSendResult,
   type PushSubscribeRequest,
   type PushSubscription,
@@ -29,6 +28,7 @@ import type { Repositories } from '../db/index.js';
 import { answerable, type AnswerLinks } from './answer-links.js';
 import type { DiscordChannel } from './discord.js';
 import type { DeliverChannel } from './deliver-channel.js';
+import { IntegrationChannel } from './integration-channel.js';
 import type { MatrixChannel } from './matrix.js';
 import type { SlackChannel } from './slack.js';
 import type { NtfyChannel } from './ntfy.js';
@@ -43,8 +43,6 @@ import {
   type PushUrgency,
   type VapidKeys,
 } from './webpush.js';
-
-type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
 export const VAPID_SECRET = 'VIBEM_VAPID_KEYS';
 /** RFC 8292 `sub`: push services want a contact; a self-hosted master has none to give, so an inert address. */
@@ -296,7 +294,7 @@ export class PushService {
   }
 
   /** Whether an event kind goes to Web Push (`notifications.channels` and `.routes`). */
-  routed(kind: NotifyEvent, channel: NotificationChannel = 'webpush'): boolean {
+  routed(kind: NotifyEvent, channel: string = 'webpush'): boolean {
     const n = this.routes();
     return n.channels.includes(channel) && (n.routes[kind] ?? []).includes(channel);
   }
@@ -313,6 +311,8 @@ export class PushService {
   /** Email and the signed webhook (task VM-841), set by the app likewise. */
   smtp: DeliverChannel | null = null;
   webhook: DeliverChannel | null = null;
+  /** Notify integrations the owner added, routed by name (task VM-1352), set by the app likewise. */
+  integrations: IntegrationChannel | null = null;
   /** Signed answer links for web push buttons (task 488), set by the app; without them pushes only deep-link. */
   links: AnswerLinks | null = null;
 
@@ -355,6 +355,21 @@ export class PushService {
       smtp: this.routed(kind, 'smtp') && this.smtp?.configured() != null,
       webhook: this.routed(kind, 'webhook') && this.webhook?.configured() != null,
     };
+  }
+
+  /** Added notify integrations (VM-1352) that are enabled in `channels` and pass `pick`, deliverable now. */
+  private integrationTargets(pick: (name: string) => boolean): string[] {
+    const channel = this.integrations;
+    if (!channel) return [];
+    return this.routes().channels.filter(
+      (name) => IntegrationChannel.isIntegration(name) && pick(name) && channel.configured(name),
+    );
+  }
+
+  private integrationSend(names: readonly string[], p: PushPayload, item?: InboxItem): void {
+    for (const name of names) {
+      void this.integrations?.send(name, p, item).catch((err: unknown) => this.deps.onError?.(err));
+    }
   }
 
   private ntfySend(p: PushPayload, item?: InboxItem): void {
@@ -495,7 +510,8 @@ export class PushService {
     const p = this.payloadFor(eventOf(envelope));
     if (!p) return null;
     const to = this.targets(p.kind);
-    if (!Object.values(to).some(Boolean)) return null;
+    const added = this.integrationTargets((name) => this.routed(p.kind, name));
+    if (!Object.values(to).some(Boolean) && added.length === 0) return null;
     // Quiet hours (task 87): hold it for the digest unless it is urgent and urgent items may bypass.
     const { quiet, bypass } = this.quiet();
     if (quiet && !(p.urgent && bypass)) {
@@ -509,6 +525,7 @@ export class PushService {
     if (to.matrix) this.matrixSend(p.payload, p.item);
     if (to.smtp) this.deliverSend('smtp', p.payload, p.item);
     if (to.webhook) this.deliverSend('webhook', p.payload, p.item);
+    this.integrationSend(added, p.payload, p.item);
     return to.push ? this.send(this.repos.pushSubscriptions.list(), this.withActions(p.payload, p.item)) : null;
   }
 
@@ -552,8 +569,7 @@ export class PushService {
             tag: 'vibem-digest',
             urgency: 'low',
           };
-      const to = (ch: NotificationChannel) =>
-        this.routed('digest', ch) || held.some((h) => this.routed(h.kind as NotifyEvent, ch));
+      const to = (ch: string) => this.routed('digest', ch) || held.some((h) => this.routed(h.kind as NotifyEvent, ch));
       if (to('telegram') && this.telegram?.configured() != null) this.telegramSend(payload);
       if (to('ntfy') && this.ntfy?.configured() != null) this.ntfySend(payload);
       if (to('discord') && this.discord?.configured() != null) this.discordSend(payload);
@@ -561,6 +577,7 @@ export class PushService {
       if (to('matrix') && this.matrix?.configured() != null) this.matrixSend(payload);
       if (to('smtp') && this.smtp?.configured() != null) this.deliverSend('smtp', payload);
       if (to('webhook') && this.webhook?.configured() != null) this.deliverSend('webhook', payload);
+      this.integrationSend(this.integrationTargets(to), payload);
       if (!to('webpush')) return null;
       return await this.send(this.repos.pushSubscriptions.list(), payload);
     } catch (err) {
@@ -594,6 +611,10 @@ export class PushService {
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'matrix'))) this.matrixSend(digestMsg);
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'smtp'))) this.deliverSend('smtp', digestMsg);
     if (held.some((h) => this.routed(h.kind as NotifyEvent, 'webhook'))) this.deliverSend('webhook', digestMsg);
+    this.integrationSend(
+      this.integrationTargets((name) => held.some((h) => this.routed(h.kind as NotifyEvent, name))),
+      digestMsg,
+    );
     if (subs.length === 0) return null;
     return this.send(subs, digestMsg);
   }

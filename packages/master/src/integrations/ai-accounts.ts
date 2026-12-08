@@ -9,7 +9,8 @@
  *   call that spends no limits). OpenRouter's is the key itself (`GET /api/v1/key`): label and credits, which go to the
  *   account (`credits` limit window; used-up credits = `exhausted`). A subscription is checked by the CLI on a node; the master has nothing to call.
  * - `health`: the account state only, never the network (the periodic pass must not call providers from every master,
- *   test masters included): `invalid` is failing. The account raises its own re-login item, so the integration service
+ *   test masters included): `invalid` is failing. A key the provider refuses on a Test makes the account `invalid`
+ *   (VM-1351), so health follows without polling the provider. The account raises its own re-login item, so the integration service
  *   raises none for rows mirrored from accounts.
  */
 import type {
@@ -35,6 +36,11 @@ export interface AccountAdapterOptions {
   timeoutMs?: number;
   /** A key's credits the provider reported (OpenRouter, VM-1313), for the account of the integration row. */
   credits?: (accountId: string, credits: ProviderCredits) => void;
+  /**
+   * The provider refused the account's API key on a Test (401/403, VM-1351): the account turns `invalid` like after a
+   * refused run, so its integration health stays failing until a fresh key is stored.
+   */
+  refused?: (accountId: string, reason: string) => void;
 }
 
 type AiProvider = 'claude' | 'codex' | 'gemini' | 'openrouter';
@@ -167,6 +173,7 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
         reachable = models.reachable;
         caps.push(cap('models', models.ok, models.detail));
         if (!models.ok) errors.push(models.detail ?? 'model list refused');
+        if (models.refused && account?.secret) this.opts.refused?.(account.id, models.detail ?? 'API key refused');
         if (models.body !== undefined && this.name === 'openrouter') {
           const key = openrouterKey(models.body, new Date());
           if (key) {
@@ -204,7 +211,7 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
   /** GET the model list with the key: 401/403 = refused key; other failures = not reachable. */
   private async models(
     key: string,
-  ): Promise<{ ok: boolean; reachable: boolean; detail: string | null; body?: unknown }> {
+  ): Promise<{ ok: boolean; reachable: boolean; detail: string | null; body?: unknown; refused?: boolean }> {
     const f = this.opts.fetch ?? (globalThis.fetch as unknown as FetchLike);
     const api = MODELS[this.name];
     try {
@@ -219,7 +226,12 @@ export class AccountIntegrationAdapter implements IntegrationAdapter {
       }
       // The Gemini API answers an invalid key with 400 API_KEY_INVALID.
       if (res.status === 401 || res.status === 403 || (this.name === 'gemini' && res.status === 400)) {
-        return { ok: false, reachable: true, detail: `the provider refused the API key (HTTP ${res.status})` };
+        return {
+          ok: false,
+          reachable: true,
+          refused: true,
+          detail: `the provider refused the API key (HTTP ${res.status})`,
+        };
       }
       return { ok: false, reachable: true, detail: `model list answered HTTP ${res.status}` };
     } catch (err) {

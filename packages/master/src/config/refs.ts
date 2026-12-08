@@ -170,6 +170,30 @@ export function removeFromLayers(
 }
 
 /**
+ * Renames `from` → `to` in every list (or string) at the references matching `pattern` in the global config and every
+ * project's overrides (an entity renamed, VM-1352: a notify integration). Returns the layers changed.
+ */
+export function renameInLayers(
+  repos: Pick<Repositories, 'config' | 'projects'>,
+  pattern: string,
+  from: string,
+  to: string,
+): string[] {
+  return renameInConfig(repos, (layer) => {
+    let next: JsonObject | null = null;
+    for (const path of refPathsIn(layer, pattern)) {
+      const v = valueAt(next ?? layer, path);
+      if (Array.isArray(v) && v.includes(from)) {
+        next = withValue(next ?? layer, path, [...new Set(v.map((n) => (n === from ? to : n)))]);
+      } else if (v === from) {
+        next = withValue(next ?? layer, path, to);
+      }
+    }
+    return next;
+  });
+}
+
+/**
  * The startup sweep: drops unknown names at every given reference of every layer. Only for entities that exist
  * installation-wide (accounts): `known()` is asked without a project. Returns what it removed per layer (`global` or a
  * project slug) and concrete path.

@@ -22,13 +22,7 @@ import type {
   ProjectIntegrations,
   SecretInput,
 } from '@vibem/shared';
-import {
-  INTEGRATION_EVENT_MODES,
-  NOTIFY_NOT_ROUTED,
-  notifyRouted,
-  POLLED_PROVIDERS,
-  type IntegrationEventMode,
-} from '@vibem/shared';
+import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
@@ -43,8 +37,10 @@ import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
+  addedNotify,
   allowedText,
-  dialogSaysNotRouted,
+  dialogSaysRouteIt,
+  notifyEventsOf,
   EVENT_MODE_HINT,
   EVENT_MODE_LABEL,
   pollSecondsProblem,
@@ -112,6 +108,8 @@ export function IntegrationsPage() {
   return <IntegrationsTab tab={tab} />;
 }
 
+type NotifyRouting = { channels: string[]; routes: Record<string, string[]> };
+
 function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
   const q = useIntegrations();
   const projects = useProjects().data ?? [];
@@ -129,7 +127,8 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
     INTEGRATION_TABS.map((t) => [t.path, all.filter((i) => i.kinds.includes(t.kind)).length]),
   );
   const withRoles = projects.slice(0, 50).map((p, i) => ({ ...p, roles: roleQueries[i]?.data }));
-  const effective = config.data?.effective as { integrations?: { roles?: Record<string, unknown> } } | undefined;
+  const effective = config.data?.effective as
+    { integrations?: { roles?: Record<string, unknown> }; notifications?: NotifyRouting } | undefined;
   const roles = effective?.integrations?.roles;
   // `#integration-<id>` (the MCP tab's generated rows link here): scroll the card into view once the list is in.
   const { hash } = useLocation();
@@ -195,6 +194,7 @@ function IntegrationsTab({ tab }: { tab: IntegrationTab }) {
                   projects={projects}
                   usedBy={usedBy(i.id, withRoles)}
                   globalRoles={globalRoles(i.name, roles)}
+                  notifications={effective?.notifications}
                   onEdit={() => setEditing({ entry: i })}
                 />
               </li>
@@ -265,12 +265,15 @@ function IntegrationCard({
   projects,
   usedBy: users,
   globalRoles: global,
+  notifications,
   onEdit,
 }: {
   entry: Integration;
   projects: readonly Project[];
   usedBy: ReturnType<typeof usedBy>;
   globalRoles: string[];
+  /** The effective notification routing (VM-1353: what reaches an added notify integration). */
+  notifications?: NotifyRouting | undefined;
   onEdit: () => void;
 }) {
   const qc = useQueryClient();
@@ -298,8 +301,9 @@ function IntegrationCard({
     },
   });
   const fixed = managedElsewhere(i);
-  // An added notify integration receives nothing yet (VM-1249): say so instead of a bare "Used by —".
-  const unrouted = !notifyRouted(i);
+  // An added notify integration gets what Settings › Notifications routes to its name (VM-1353).
+  const added = addedNotify(i);
+  const routedEvents = added ? notifyEventsOf(i.name, notifications) : [];
   const caps = i.capabilities.items;
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
   const cred = i.auth.secret ? credentialText(i.auth.secret) : null;
@@ -364,11 +368,14 @@ function IntegrationCard({
           ) : null}
           <dt className="text-tx3">Used by</dt>
           <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
-            {global.length === 0 && users.length === 0
-              ? unrouted
-                ? 'not used yet'
+            {global.length === 0 && users.length === 0 && routedEvents.length === 0
+              ? added
+                ? 'not routed'
                 : '—'
               : [
+                  ...(routedEvents.length
+                    ? [`notifications: ${routedEvents.length} event${routedEvents.length === 1 ? '' : 's'}`]
+                    : []),
                   ...(global.length ? [`default ${global.join(', ')}`] : []),
                   ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
                 ].join(' · ')}
@@ -395,7 +402,7 @@ function IntegrationCard({
         ) : null}
         {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
-        {unrouted ? <NotRoutedHint /> : null}
+        {added && routedEvents.length === 0 ? <RouteHint /> : null}
         {needsIntegrationCard(i) ? (
           <p className="text-[12px] text-tx3">
             {`Also listed under Git providers. Edit here for what the provider form lacks: ${
@@ -440,11 +447,11 @@ function IntegrationCard({
   );
 }
 
-/** Why an added notify integration gets no notifications yet, with the way to routing (VM-1249). */
-function NotRoutedHint() {
+/** How an added notify integration gets notifications: its column in the routing table (VM-1353). */
+function RouteHint() {
   return (
-    <p className="text-[12px] [overflow-wrap:anywhere] text-yellow" data-testid="notify-not-routed">
-      {`${NOTIFY_NOT_ROUTED} `}
+    <p className="text-[12px] [overflow-wrap:anywhere] text-tx3" data-testid="notify-route-hint">
+      {'Gets notifications once routed by its name: tick the events in its column of the routing table. '}
       <Link to="/settings/notifications" className="text-blue hover:underline">
         Open routing
       </Link>
@@ -747,7 +754,7 @@ function IntegrationDialog({
         <p className="text-[13px] text-tx2">No provider of this kind can be added here yet.</p>
       ) : (
         <form ref={formRef} className="flex flex-col gap-3" onSubmit={submit}>
-          {dialogSaysNotRouted(tab.kind, entry) ? <NotRoutedHint /> : null}
+          {dialogSaysRouteIt(tab.kind, entry) ? <RouteHint /> : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             Provider
             {entry ? (

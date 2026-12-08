@@ -24,6 +24,8 @@ import { Button, Segmented, Toggle } from '../controls.js';
 import { configValue, stageValue, TextKey } from './GeneralSettings.js';
 import { SecretField } from '../../ui/SecretField.js';
 import { ScrollX } from '../../ui/ScrollX.js';
+import { addedNotify } from '../integrations/model.js';
+import { useIntegrations } from '../integrations/query.js';
 
 export const PUSH_KEY = ['push', 'subscriptions'] as const;
 
@@ -276,17 +278,31 @@ type RouteChannel = keyof typeof ROUTE_NAMES;
 /** Always shown; Slack, Matrix, Email and Webhook get a column once enabled or routed (VM-840/841: phones). */
 const BASE_ROUTE_CHANNELS: readonly RouteChannel[] = ['webpush', 'telegram', 'ntfy', 'discord'];
 
+/** A routing column: a built-in channel, or a notify integration the owner added (VM-1353), by its name. */
+type RouteColumn = { key: string; header: string; name: string; integration: boolean; off: boolean };
+
 function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
   const channels = (configValue(rows, editing, 'notifications.channels') as string[] | undefined) ?? [];
   const pushOn = channels.length > 0;
-  const shown = (Object.keys(ROUTE_NAMES) as RouteChannel[]).filter(
-    (ch) =>
-      BASE_ROUTE_CHANNELS.includes(ch) ||
-      channels.includes(ch) ||
-      NOTIFY_EVENTS.some((e) =>
-        ((configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? []).includes(ch),
-      ),
-  );
+  const routeOf = (e: string) =>
+    (configValue(rows, editing, `notifications.routes.${e}`) as string[] | undefined) ?? [];
+  const routed = (name: string) => channels.includes(name) || NOTIFY_EVENTS.some((e) => routeOf(e).includes(name));
+  const builtIn: RouteColumn[] = (Object.keys(ROUTE_NAMES) as RouteChannel[])
+    .filter((ch) => BASE_ROUTE_CHANNELS.includes(ch) || routed(ch))
+    .map((ch) => ({ key: ch, header: ROUTE_HEADERS[ch], name: ROUTE_NAMES[ch], integration: false, off: false }));
+  // Enabled added notify integrations, and disabled ones still routed (so they can be taken out).
+  const added: RouteColumn[] = (useIntegrations().data ?? [])
+    .filter((i) => i.kinds.includes('notify') && addedNotify(i) && !(i.name in ROUTE_NAMES))
+    .filter((i) => i.enabled || routed(i.name))
+    .map((i) => ({ key: i.name, header: i.name, name: i.name, integration: true, off: !i.enabled }));
+  const shown = [...builtIn, ...added];
+  /** Toggles a route; routing an added integration also turns it on in `notifications.channels`. */
+  const toggle = (path: string, value: string[], col: RouteColumn, on: boolean) => {
+    stageValue(rows, editing, path, on ? value.filter((c) => c !== col.key) : [...value, col.key]);
+    if (!on && col.integration && !channels.includes(col.key)) {
+      stageValue(rows, editing, 'notifications.channels', [...channels, col.key]);
+    }
+  };
   return (
     <Card>
       <CardHeader title="Routing · what notifies" />
@@ -300,14 +316,24 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
           <thead className="text-[12px] text-tx3">
             <tr className="border-b border-bd">
               <th className="px-4 py-2 font-normal">Event</th>
-              {shown.map((ch) => (
+              {shown.map((col) => (
                 <th
-                  key={ch}
+                  key={col.key}
+                  title={
+                    col.integration
+                      ? `Integration ${col.name}${col.off ? ' (disabled: nothing is sent)' : ''}`
+                      : undefined
+                  }
                   className={`px-2 py-2 text-center font-normal max-md:px-0.5 max-md:text-[11px] ${
                     shown.length > 5 ? 'w-[72px] max-md:w-[44px]' : 'w-[84px] max-md:w-[52px]'
                   }`}
                 >
-                  {ROUTE_HEADERS[ch]}
+                  {/* An integration's own name, cut to the column (whole name in the title). */}
+                  <span
+                    className={`block truncate ${col.integration ? 'mx-auto max-w-[96px] font-mono text-[11px] max-md:max-w-[52px]' : ''} ${col.off ? 'line-through' : ''}`}
+                  >
+                    {col.header}
+                  </span>
                 </th>
               ))}
             </tr>
@@ -322,11 +348,11 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
                     <span className="block">{NOTIFY_LABELS[e].label}</span>
                     <span className="block text-[12px] text-tx3">{NOTIFY_LABELS[e].hint}</span>
                   </td>
-                  {shown.map((ch) => {
-                    const on = value.includes(ch);
-                    const name = ROUTE_NAMES[ch];
+                  {shown.map((col) => {
+                    const on = value.includes(col.key);
+                    const name = col.name;
                     return (
-                      <td key={ch} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
+                      <td key={col.key} className="px-2 py-2 text-center max-md:px-0.5 max-md:py-0">
                         {/* A 44 px label around the checkbox on phones (VM-367): the whole cell toggles it. */}
                         <label className="inline-flex items-center justify-center max-md:size-11">
                           <input
@@ -334,9 +360,7 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
                             className="size-4 accent-[var(--ac)]"
                             checked={on}
                             aria-label={`${NOTIFY_LABELS[e].label}: ${name}`}
-                            onChange={() =>
-                              stageValue(rows, editing, path, on ? value.filter((c) => c !== ch) : [...value, ch])
-                            }
+                            onChange={() => toggle(path, value, col, on)}
                           />
                         </label>
                       </td>
@@ -349,7 +373,9 @@ function RoutingCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
         </table>
       </ScrollX>
       <p className="border-t border-bd px-4 py-2.5 text-[12px] text-tx3">
-        Each notification opens what it is about. Quiet hours and the morning digest are under General.
+        Each notification opens what it is about. Quiet hours and the morning digest are under General. A notify
+        integration added under Integrations › Notifications gets a column by its name (ntfy ones answer approvals like
+        ntfy).
       </p>
     </Card>
   );

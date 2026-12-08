@@ -9,6 +9,7 @@ import {
   allowed,
   deniedPattern,
   globToRegExp,
+  hasAllowMarker,
   hostGitleaks,
   parseReport,
   redactSecret,
@@ -183,6 +184,46 @@ describe('scanRange (VM-869)', () => {
     expect(none).toMatchObject({ status: 'clean', commits: 0, findings: [] });
   });
 
+  // VM-1310: the gate's inline marker and gitleaks' own allow a known-fake value on their line.
+  const MARK = ['secret-scan', ': allow (fake)'].join('');
+  const GL_MARK = ['gitleaks', ':allow'].join('');
+
+  it('drops secrets whose line carries an inline allow marker (reported Line or read from the blob)', async () => {
+    const first = await commit({ 'a.txt': 'a' });
+    const tip = await commit({
+      'marked.ts': `const a = '${AWS}'; // ${MARK}\n`,
+      'gl.ts': `\nconst b = '${AWS}'; // ${GL_MARK}\n`,
+      'plain.ts': `const c = '${AWS}';\n`,
+    });
+    const row = (File: string, StartLine: number, Line?: string) => ({
+      RuleID: 'aws-access-token',
+      Secret: AWS,
+      File,
+      Commit: tip,
+      StartLine,
+      ...(Line !== undefined ? { Line } : {}),
+    });
+    // gitleaks with `Line` in its report.
+    const withLine = fakeGitleaks(() => [
+      row('marked.ts', 1, `const a = '${AWS}'; // ${MARK}`),
+      row('plain.ts', 1, `const c = '${AWS}';`),
+    ]);
+    const s1 = await scanRange({ ...base, gitleaks: withLine.runner, repoDir: work, tip, exclude: [first] });
+    expect(s1.findings.map((f) => f.file)).toEqual(['plain.ts']);
+    expect(s1.allowed).toBe(1);
+    // Without `Line` the line is read from the commit's blob.
+    const noLine = fakeGitleaks(() => [row('marked.ts', 1), row('gl.ts', 2), row('plain.ts', 1)]);
+    const s2 = await scanRange({ ...base, gitleaks: noLine.runner, repoDir: work, tip, exclude: [first] });
+    expect(s2.findings.map((f) => f.file)).toEqual(['plain.ts']);
+    expect(s2.allowed).toBe(2);
+    // The same value without the marker is still a finding.
+    const s3 = await scanRange({ ...base, gitleaks: noLine.runner, repoDir: work, tip, exclude: [first], allow: [] });
+    expect(s3.status).toBe('findings');
+    expect(hasAllowMarker(`x // ${MARK}`)).toBe(true);
+    expect(hasAllowMarker(`x # ${GL_MARK}`)).toBe(true);
+    expect(hasAllowMarker('x // secret-scan allow')).toBe(false);
+  });
+
   it('fails closed without gitleaks', async () => {
     const tip = await commit({ 'a.txt': 'a' });
     const scan = await scanRange({
@@ -218,5 +259,18 @@ describe('scanRange (VM-869)', () => {
       expect.objectContaining({ kind: 'secret', rule: 'aws-access-token', file: 'leak.txt', commit: tip }),
     ]);
     expect(JSON.stringify(scan)).not.toContain(AWS);
+  });
+
+  it.runIf(hasGitleaks)('the real gitleaks: a marked fake key is allowed, the same key unmarked is not', async () => {
+    const first = await commit({ 'a.txt': 'a' });
+    const tip = await commit({
+      'marked.ts': `const a = '${AWS}'; // ${MARK}\n`,
+      'plain.ts': `const c = '${AWS}';\n`,
+    });
+    const bare = join(tmp, 'b.git');
+    git('clone', '--quiet', '--bare', work, bare);
+    const scan = await scanRange({ ...base, gitleaks: hostGitleaks(), repoDir: bare, tip, exclude: [first] });
+    expect(scan.findings).toEqual([expect.objectContaining({ kind: 'secret', file: 'plain.ts', commit: tip })]);
+    expect(scan.allowed).toBe(1);
   });
 });

@@ -107,6 +107,9 @@ describe('route capabilities (VM-898)', () => {
       'getChatRequestProgress',
       // VM-1003: the rows of the session's own table or chart (datasets checked at create time).
       'getChatRequestData',
+      // VM-1344: the master update status is a read for every controller (API.md: O C); no controller-wide system read
+      // capability exists (system.read is the global controller's only), so its scope decides.
+      'getMasterUpdate',
     ]);
     const unmapped = Object.entries(routes as Record<string, { scopes: readonly string[] }>)
       .filter(([, r]) => r.scopes.some((s) => s === 'run' || s === 'controller' || s === 'global_controller'))

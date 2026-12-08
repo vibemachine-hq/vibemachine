@@ -60,6 +60,9 @@ const LEAKY = 'vibem/run-leaky';
 /** A realistic fake AWS key for the real gitleaks, built at runtime (no secret shape in the tree). */
 const AWS = ['AKIA', 'IOSFODNN7', 'EXAMPL4'].join('');
 const REAL = 'vibem/run-real';
+const MARKED = 'vibem/run-marked';
+/** The inline allow marker (VM-1310), built at runtime so this file's own lines do not carry it. */
+const MARK = ['secret-scan', ': allow (fake)'].join('');
 const hasGitleaks = (() => {
   try {
     execFileSync('gitleaks', ['version'], { stdio: 'ignore' });
@@ -92,6 +95,9 @@ beforeAll(async () => {
   git('-C', work, 'checkout', '--quiet', '-b', REAL, 'main');
   commit(work, 'config.txt', `aws = ${AWS}\n`, 'a realistic fake key');
   git('-C', work, 'push', '--quiet', join(root, 'code.git'), REAL);
+  git('-C', work, 'checkout', '--quiet', '-b', MARKED, 'main');
+  commit(work, 'config.txt', `aws = ${AWS} # ${MARK}\n`, 'a marked fake key');
+  git('-C', work, 'push', '--quiet', join(root, 'code.git'), MARKED);
   await listenOnTestPort(async (port) => {
     server = await startHttpGit(root, port, { username: 'u', password: 'pw' });
   });
@@ -221,6 +227,13 @@ describe('secret scan before the merge (VM-1133)', () => {
     expect(blocks[0]!.context).toContain('aws-access-token');
     expect(blocks[0]!.context).toContain('config.txt');
     expect(blocks[0]!.context).not.toContain(AWS);
+  });
+
+  it.runIf(hasGitleaks)('block with the real gitleaks: the same key on a marked line merges (VM-1310)', async () => {
+    setMode('block');
+    const verdict = await scanner(hostGitleaks()).check(run, repo, MARKED);
+    expect(verdict).toMatchObject({ merge: true, note: expect.stringMatching(/^scan: clean/) });
+    expect(blocks).toEqual([]);
   });
 
   it("the owner's answers: allow once merges again, false positive also adds to the allowlist, dismiss nothing", async () => {
