@@ -73,6 +73,8 @@ const githubUpstream = scripted(GH_API, [
     ],
   ],
   ['GET', /^\/search\/issues\?/, () => [200, { total_count: 0, incomplete_results: false, items: [] }]],
+  // The sync also reads the CI checks of the merge branch head (VM-1356): the shop has no main branch yet.
+  ['GET', /^\/repos\/vibem-it\/shop\/git\/ref\/heads\/main$/, () => [404, { message: 'Not Found' }]],
   ['GET', /^\/repos\/vibem-it\/shop\/collaborators\/alice$/, () => [204, null]],
   ['GET', /^\/repos\/vibem-it\/shop\/collaborators\/drive-by$/, () => [404, { message: 'Not Found' }]],
   ['POST', /^\/repos\/vibem-it\/shop\/issues\/1\/comments$/, (_, b) => [201, { id: 9001, body: JSON.parse(b!).body }]],

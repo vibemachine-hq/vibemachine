@@ -108,7 +108,8 @@ async function setup(
     local.stop();
     await app.close();
     db.close();
-    await rm(tmp, { recursive: true, force: true });
+    // The stopped node's background work may still write into it for a moment (ENOTEMPTY): rm retries.
+    await rm(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
   await until(() => local.agent.state === 'connected');
   const call = async (method: 'GET' | 'POST' | 'PATCH', path: string, body?: object, anonymous = false) => {

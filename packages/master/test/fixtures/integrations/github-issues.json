@@ -20,6 +20,20 @@
     {
       "request": {
         "method": "GET",
+        "url": "{{base}}/repos/vibem-it/shop/git/ref/heads/main",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"message\":\"Not Found\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
         "url": "{{base}}/repos/vibem-it/shop/issues?state=all&sort=updated&direction=desc&per_page=100&page=1",
         "body": null
       },
@@ -71,6 +85,20 @@
           "content-type": "application/json; charset=utf-8"
         },
         "body": "{\"id\":9001,\"body\":\"<!-- vibemachine -->\\nTracked in VibeMachine as SHO-1.\"}"
+      }
+    },
+    {
+      "request": {
+        "method": "GET",
+        "url": "{{base}}/repos/vibem-it/shop/git/ref/heads/main",
+        "body": null
+      },
+      "response": {
+        "status": 404,
+        "headers": {
+          "content-type": "application/json; charset=utf-8"
+        },
+        "body": "{\"message\":\"Not Found\"}"
       }
     },
     {

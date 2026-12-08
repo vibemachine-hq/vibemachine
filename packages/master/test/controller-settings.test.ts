@@ -124,6 +124,8 @@ describe('controller settings coverage (task 147)', () => {
         'gcPackages',
         'importMcp',
         'deleteRepo',
+        // Drops the project's PR/issue links (VM-1355); owner, or a controller under allow_all.
+        'moveProjectGitProvider',
         'nodeDiskGc',
         'patchMcp',
         'pruneNode',
