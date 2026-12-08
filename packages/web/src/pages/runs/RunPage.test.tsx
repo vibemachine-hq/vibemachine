@@ -254,6 +254,15 @@ describe('a live run on a node that stopped reporting (VM-1233)', () => {
     expect(html).toContain('Node pi5-master is offline: write the note now, Send works once the node reports again');
   });
 
+  it('the Live tab transcript shows the node offline mark, not the pulsing live dot (VM-1346)', () => {
+    const live = render(`/projects/shop/runs/${R}?tab=live`, withNode('unreachable', 7));
+    expect(live).toContain('aria-label="Run monitor"');
+    expect(live).toContain('data-testid="transcript-offline"');
+    const online = render(`/projects/shop/runs/${R}?tab=live`, withNode('online', 0));
+    expect(online).toContain('aria-label="Run monitor"');
+    expect(online).not.toContain('data-testid="transcript-offline"');
+  });
+
   it('a reporting node changes nothing', () => {
     const html = render(`/projects/shop/runs/${R}`, withNode('online', 0));
     expect(html).not.toContain('run-node-down');

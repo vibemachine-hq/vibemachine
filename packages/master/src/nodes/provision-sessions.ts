@@ -21,6 +21,9 @@ import {
   type EventEnvelope,
   type InboxItem,
   type ProvisionExec,
+  type ProvisionExecResult,
+  type ProvisionJoin,
+  type ProvisionJoinResult,
   type ProvisionFinish,
   type ProvisionJoinToken,
   type ProvisionPlan,
@@ -117,6 +120,10 @@ export function nodeNameOf(name: string): string {
 /** Scripts kept per step for the node recipe, and the size of each (task 511). */
 const MAX_STEP_SCRIPTS = 40;
 const MAX_SCRIPT_CHARS = 16_000;
+/** Output tail kept as a reported step's note (VM-867). */
+const NOTE_TAIL_CHARS = 600;
+/** How often `join` looks whether the node connected (VM-867). */
+const JOIN_POLL_MS = 250;
 
 const RECIPE_TOKEN_HINT = ' — issue a new one with `vibem provision join-token <id>` and run its script';
 
@@ -378,6 +385,16 @@ export class ProvisionSessionService {
    * the plan is approved; the token goes to the redactor and only into the script.
    */
   joinToken(id: string, name: string | undefined, actor: string, grant?: Grant | null): ProvisionJoinToken {
+    const { secret: _secret, ...issued } = this.mintJoinToken(id, name, actor, grant);
+    return issued;
+  }
+
+  private mintJoinToken(
+    id: string,
+    name: string | undefined,
+    actor: string,
+    grant?: Grant | null,
+  ): ProvisionJoinToken & { secret: string } {
     const r = this.active(id, grant);
     this.executing(r);
     if (!this.opts.joinTokens) throw new HttpError(503, 'unavailable', 'this master cannot issue node join tokens');
@@ -399,6 +416,7 @@ export class ProvisionSessionService {
       node_name: nodeName,
     });
     return {
+      secret: token.secret,
       node_name: nodeName,
       expires_at: token.expires_at ?? this.iso(),
       ca_fingerprint: ca,
@@ -745,8 +763,138 @@ export class ProvisionSessionService {
     return this.shown(saved);
   }
 
-  /** A root command through the probe, behind the safety guard (see the module comment). */
-  async exec(id: string, body: ProvisionExec, actor: string, grant?: Grant | null): Promise<ProbeExecResult> {
+  /**
+   * A root command through the probe, behind the safety guard (see the module comment). With `report` (VM-867) the
+   * step is also marked done (exit 0) or failed after it, the output tail as its note unless `note` says otherwise.
+   */
+  async exec(id: string, body: ProvisionExec, actor: string, grant?: Grant | null): Promise<ProvisionExecResult> {
+    if (body.report && !body.step) throw HttpError.badRequest('report needs step', { field: 'report' });
+    const result = await this.runCommand(id, body, actor, grant);
+    if (!body.report || !body.step) return result;
+    return { ...result, ...this.reportStep(id, body.step, result, body.note, actor, grant) };
+  }
+
+  /** The step's outcome after its command (VM-867); a node-service step whose node has not connected stays running. */
+  private reportStep(
+    id: string,
+    stepId: string,
+    result: ProbeExecResult,
+    note: string | undefined,
+    actor: string,
+    grant?: Grant | null,
+  ): { step_status: ProvisionStep['status']; step_note: string | null } {
+    const passed = result.ok && result.exit_code === 0;
+    const text = note ?? this.outcomeNote(result);
+    try {
+      const saved = this.updateStep(id, stepId, { status: passed ? 'done' : 'failed', note: text }, actor, grant);
+      const step = saved.plan!.steps.find((s) => s.id === stepId)!;
+      return { step_status: step.status, step_note: step.note };
+    } catch (err) {
+      if (passed && err instanceof HttpError && (err.details as { reason?: string })?.reason === 'node_not_connected') {
+        return { step_status: 'running', step_note: err.message };
+      }
+      throw err;
+    }
+  }
+
+  /** A step's note from its command's result: the exit and the output tail, secrets scrubbed (VM-867). */
+  private outcomeNote(result: ProbeExecResult): string {
+    const head = result.timed_out
+      ? 'timed out'
+      : result.error
+        ? `did not run: ${result.error}`
+        : result.exit_code === null
+          ? `killed${result.signal ? ` by ${result.signal}` : ''}`
+          : `exit ${result.exit_code}`;
+    const out =
+      `${result.stdout}${result.stdout && result.stderr && !result.stdout.endsWith('\n') ? '\n' : ''}${result.stderr}`
+        .trim()
+        .replace(/\r/g, '');
+    const scrubbed = this.opts.redactText?.(out) ?? out;
+    const tail = scrubbed.length > NOTE_TAIL_CHARS ? `…${scrubbed.slice(-NOTE_TAIL_CHARS)}` : scrubbed;
+    return tail ? `${head}: ${tail}` : head;
+  }
+
+  /**
+   * The node-service step in one call (VM-867): the master mints the join token and runs its script inside the step,
+   * so neither passes through the agent; the token is scrubbed from the result. Failed script → step failed; else the
+   * step is done once the node connected (up to `wait_s`), or stays running with a note saying what to check.
+   */
+  async join(id: string, body: ProvisionJoin, actor: string, grant?: Grant | null): Promise<ProvisionJoinResult> {
+    const r = this.active(id, grant);
+    const plan = this.executing(r);
+    const step = plan.steps.find((s) => s.id === body.step);
+    if (!step) throw HttpError.notFound(`the plan has no step ${body.step}`);
+    // Checked before a token is minted (the command's own check runs again below).
+    if (step.status !== 'approved' && step.status !== 'running') {
+      throw new HttpError(
+        403,
+        'forbidden',
+        step.status === 'pending'
+          ? `step ${step.id} needs the owner's approval (${step.danger.join(', ')})`
+          : `step ${step.id} is ${step.status}`,
+        { reason: 'step_not_approved' },
+      );
+    }
+    const issued = this.mintJoinToken(id, body.name, actor, grant);
+    const scrub = (text: string) => {
+      const plain = text.split(issued.secret).join('***');
+      return this.opts.redactText?.(plain) ?? plain;
+    };
+    const raw = await this.runCommand(
+      id,
+      { step: step.id, command: { script: issued.script }, timeout_s: body.timeout_s ?? 3600 },
+      actor,
+      grant,
+    );
+    const result: ProbeExecResult = {
+      ...raw,
+      stdout: scrub(raw.stdout),
+      stderr: scrub(raw.stderr),
+      error: raw.error === null ? null : scrub(raw.error),
+    };
+    const out = (status: ProvisionStep['status'], note: string | null, nodeId: string | null, connected: boolean) => ({
+      node_name: issued.node_name,
+      node_id: nodeId,
+      connected,
+      step_status: status,
+      step_note: note,
+      result,
+    });
+    if (!(result.ok && result.exit_code === 0)) {
+      const failed = this.reportStep(id, step.id, result, undefined, actor, grant);
+      return out(failed.step_status, failed.step_note, null, false);
+    }
+    const deadline = this.now() + (body.wait_s ?? 180) * 1000;
+    const look = () => {
+      const fresh = this.opts.repos.provisionSessions.get(id);
+      const node = fresh ? (fresh.node_id ?? this.joinedNode(fresh)) : null;
+      return { nodeId: node, connected: node !== null && (this.opts.nodeConnected?.(node) ?? true) };
+    };
+    let { nodeId, connected } = look();
+    while (!connected && this.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, JOIN_POLL_MS));
+      ({ nodeId, connected } = look());
+    }
+    if (connected) {
+      const done = this.reportStep(id, step.id, result, `node ${issued.node_name} connected`, actor, grant);
+      return out(done.step_status, done.step_note, nodeId, true);
+    }
+    const note =
+      `the node service started, but node ${issued.node_name} has not ${nodeId ? 'connected' : 'joined'} within ` +
+      `${body.wait_s ?? 180} s: check \`docker logs vibem-node\` on the machine, then \`vibem provision step ${id} ` +
+      `${step.id} done\` once it shows up — or report it failed`;
+    const saved = this.updateStep(id, step.id, { status: 'running', note }, actor, grant);
+    const now = saved.plan!.steps.find((s) => s.id === step.id)!;
+    return out(now.status, now.note, nodeId, false);
+  }
+
+  private async runCommand(
+    id: string,
+    body: ProvisionExec,
+    actor: string,
+    grant?: Grant | null,
+  ): Promise<ProbeExecResult> {
     const r = this.active(id, grant);
     const command = body.command as ProbeCommand;
     const dangers = commandDangers(command);

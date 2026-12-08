@@ -304,7 +304,7 @@ import {
   registerGitReadProxy,
 } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
-import { SshBridge } from './git/ssh-bridge.js';
+import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import {
   DeployKeys,
@@ -1735,6 +1735,16 @@ export async function buildApp({
         ...(secretVault ? { vault: secretVault } : {}),
         cacheDir: join(env.dataDir, 'mirror-cache'),
         ...(bus ? { events: bus } : {}),
+        // SSH sources (VM-964): fetched over SSH with the repo's key on the master.
+        ...(deployKeys && knownHosts
+          ? {
+              sshSource: (repo: Repo) => sshUpstreamOf(repo),
+              ssh: {
+                dir: join(env.dataDir, 'ssh-mirror'),
+                onHostKeyFailure: (remote: string) => sshHostKeyFailure(remote),
+              },
+            }
+          : {}),
       }),
     );
     if (bus) {
@@ -2592,21 +2602,16 @@ export async function buildApp({
     db && deployKeys && knownHosts
       ? new SshMerger({
           dir: join(env.dataDir, 'ssh-merge'),
-          onHostKeyFailure: (remote) => {
-            const repo = db.repos.projects
-              .list()
-              .flatMap((p) => db.repos.repos.list(p.id).map((r) => ({ project: p.id, remote: r.remote })))
-              .find((r) => r.remote === remote);
-            void knownHosts.recheck(remote, repo?.project ?? null);
-          },
+          onHostKeyFailure: (remote) => sshHostKeyFailure(remote),
         })
       : undefined;
-  const masterSshMerge = (repo: Repo, input: SshMergeInput): Promise<MergeBranchResult> => {
+  // An SSH repo as the master reaches it (merges VM-963, the remote poller VM-964): the repo's own key from the vault
+  // (VM-833), else the project's deploy key, and the pinned host keys.
+  const sshUpstreamOf = (repo: Repo): SshUpstream => {
     const project = db?.repos.projects.get(repo.project_id);
-    if (!sshMerger || !project || !deployKeys || !knownHosts) {
+    if (!project || !deployKeys || !knownHosts) {
       throw new HttpError(503, 'unavailable', 'SSH remotes need the secrets vault (the deploy key) on the master');
     }
-    // The repo's own key from the vault (VM-833), else the project's deploy key.
     let key: string;
     if (repo.credential) {
       if (!secretVault) throw new HttpError(503, 'unavailable', 'no secret vault on this master');
@@ -2615,14 +2620,21 @@ export async function buildApp({
       deployKeys.ensure(project);
       key = deployKeys.privateKey(project.id) ?? '';
     }
-    return sshMerger.merge(
-      {
-        remote: repo.remote,
-        key,
-        knownHosts: knownHosts.lines([repo.remote]),
-      },
-      input,
-    );
+    return { remote: repo.remote, key, knownHosts: knownHosts.lines([repo.remote]) };
+  };
+  const sshHostKeyFailure = (remote: string) => {
+    if (!db || !knownHosts) return;
+    const repo = db.repos.projects
+      .list()
+      .flatMap((p) => db.repos.repos.list(p.id).map((r) => ({ project: p.id, remote: r.remote })))
+      .find((r) => r.remote === remote);
+    void knownHosts.recheck(remote, repo?.project ?? null);
+  };
+  const masterSshMerge = (repo: Repo, input: SshMergeInput): Promise<MergeBranchResult> => {
+    if (!sshMerger) {
+      throw new HttpError(503, 'unavailable', 'SSH remotes need the secrets vault (the deploy key) on the master');
+    }
+    return sshMerger.merge(sshUpstreamOf(repo), input);
   };
   // Runs on nodes (task 268): run.start/run.stop, run.status/run.exit reports, run token in the session env.
   // The post-run merge queue (task 52); the scheduler asks it whether merges are in flight (VM-183).
@@ -3338,6 +3350,20 @@ export async function buildApp({
       vault: secretVault,
       ...(bus ? { events: bus } : {}),
       ...(lsRemote ? { lsRemote } : {}),
+      // SSH remotes too (VM-964): git ls-remote over SSH with the repo's key on the master (not with an injected
+      // http lister: tests reach no SSH host).
+      ...(deployKeys && knownHosts && !lsRemote
+        ? {
+            sshUpstream: (repo: Repo) => {
+              try {
+                return sshUpstreamOf(repo);
+              } catch {
+                return null;
+              }
+            },
+            ssh: { dir: join(env.dataDir, 'ssh-poll'), onHostKeyFailure: sshHostKeyFailure },
+          }
+        : {}),
       now,
       log: (msg, data) => app.log.warn(data ?? {}, msg),
     });

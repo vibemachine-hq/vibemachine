@@ -354,7 +354,10 @@ describe('project settings (task 70)', () => {
       });
     });
     expect(html).toContain('aria-label="Integration roles"');
-    expect(html).toContain('>Git</div>'); // role named as its tab (VM-1250)
+    // Roles read as their Integrations tab since VM-1250: repo_host → Git, notify → Notifications.
+    expect(html).toContain('<div class="text-[13px] font-[650]">Git</div>');
+    expect(html).toContain('<div class="text-[13px] font-[650]">Notifications</div>');
+    expect(html).not.toContain('repo host');
     expect(html).toContain('this project');
     expect(html).toContain('global default');
     expect(html).toContain('ntfy is disabled');

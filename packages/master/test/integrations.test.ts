@@ -233,6 +233,18 @@ describe('integrations API (VM-817)', () => {
     expect(settingsFields([], undefined)).toEqual([]);
   });
 
+  it('offers an enum setting with its options so the dialog shows a select (VM-1340)', () => {
+    const schema = z.strictObject({
+      mode: z.enum(['fast', 'safe']).optional().describe('fast or safe'),
+      level: z.enum(['a', 'b']),
+    });
+    expect(settingsFields([{ key: 'kind', label: 'Kind', options: ['x', 'y'] }], schema)).toEqual([
+      { key: 'kind', label: 'Kind', help: null, placeholder: null, required: false, options: ['x', 'y'] },
+      { key: 'mode', label: 'Mode', help: 'fast or safe', placeholder: null, required: false, options: ['fast', 'safe'] },
+      { key: 'level', label: 'Level', help: null, placeholder: null, required: true, options: ['a', 'b'] },
+    ]);
+  });
+
   it('validates provider, kinds, auth, settings and allowed projects', async () => {
     const bad = async (body: object) =>
       (await api('POST', '/integrations', { name: 'x', provider: 'fakehub', ...body })).json().error;

@@ -242,6 +242,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           project={project}
           steer={canSteer(run) && !run.takeover ? <SteerBox run={run} down={down} /> : null}
           stop={canStop(run) ? <StopControls run={run} /> : null}
+          offline={!!down}
         />
       ) : tab === 'transcript' ? (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">

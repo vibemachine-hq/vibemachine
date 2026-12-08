@@ -87,6 +87,7 @@ export function RunLive({
   project,
   steer,
   stop = null,
+  offline = false,
 }: {
   run: Run;
   project: Project;
@@ -94,6 +95,8 @@ export function RunLive({
   steer: React.ReactNode;
   /** Stop gracefully · Kill (owned by the run page; task 382). */
   stop?: React.ReactNode;
+  /** The run's node is not connected (VM-1346): the transcript shows "node offline", not the pulsing live dot. */
+  offline?: boolean;
 }) {
   if (!LIVE_STATUSES.has(run.status)) {
     return (
@@ -106,7 +109,7 @@ export function RunLive({
       </Note>
     );
   }
-  return <LiveBody key={run.id} run={run} project={project} steer={steer} stop={stop} />;
+  return <LiveBody key={run.id} run={run} project={project} steer={steer} stop={stop} offline={offline} />;
 }
 
 function LiveBody({
@@ -114,11 +117,13 @@ function LiveBody({
   project,
   steer,
   stop,
+  offline,
 }: {
   run: Run;
   project: Project;
   steer: React.ReactNode;
   stop: React.ReactNode;
+  offline: boolean;
 }) {
   const running = run.status === 'running';
   const monitor = useQuery({
@@ -156,6 +161,7 @@ function LiveBody({
           <TranscriptView
             blocks={blocks}
             live
+            offline={offline}
             boxed
             loading={snap.loading}
             error={snap.error ? errorMessage(snap.error) : null}

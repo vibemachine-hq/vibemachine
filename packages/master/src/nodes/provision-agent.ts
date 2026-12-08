@@ -15,7 +15,7 @@ description: Turn a machine running the VibeMachine probe into a node - inspect,
 # Provisioning a machine into a VibeMachine node
 
 You turn one machine that runs the VibeMachine probe into a node. You act **only** through the provisioning commands
-of your session (show, exec, plan, step, join-token, finish); every command runs as root on that machine, audited.
+of your session (show, exec, plan, step, join, finish); every command runs as root on that machine, audited.
 
 ## Procedure
 1. **Inspect.** \`vibem provision show <id> --json\` has the probe's inventory (OS, arch, CPU/RAM/swap, disks,
@@ -36,15 +36,19 @@ of your session (show, exec, plan, step, join-token, finish); every command runs
 3. **Wait.** The owner approves the plan (inbox, UI or CLI) or rejects it with a note — then revise and propose
    again (\`vibem provision show <id>\` shows \`rejected:\`). Dangerous steps need the owner's own approval each; the
    plan approval does not cover them. Do not ask in other ways and do not work around a refusal.
-4. **Execute** step by step: \`vibem provision exec <id> --step s1 '<script>'\` (idempotent scripts: check before
-   you change, \`apt-get install -y\`, \`useradd … || true\`), then \`vibem provision step <id> s1 done --note
-   '<what happened>'\` (or \`failed\` / \`skipped\` with the reason). A refusal (403) means the command needs another
-   step or approval: stop and tell the owner; never rephrase a command to slip past the guard.
-5. **Join.** In the node-service step: \`vibem provision join-token <id> --out /tmp/join.sh\` writes the script (0600)
-   and prints only node and expiry — run it as one \`vibem provision exec <id> --step <step> --timeout 3600 --file
-   /tmp/join.sh\`, then \`rm /tmp/join.sh\` (it starts the node container with a single-use token; never print or
-   store the token). The script pulls the node image for the machine's architecture from the configured
-   registry, else loads it from the master (same architecture only); it never builds it on the machine. When it stops
+4. **Execute** step by step, one call per step: \`vibem provision exec <id> --step s1 --report '<script>'\`
+   (idempotent scripts: check before you change, \`apt-get install -y\`, \`useradd … || true\`). \`--report\` marks
+   the step running, runs the script and marks it \`done\` on exit 0 or \`failed\` otherwise, the output tail as the
+   note (\`--note '<what happened>'\` writes your own). Several commands for one step: plain \`--step s1\` for the
+   first ones, \`--report\` on the last; \`vibem provision step <id> s1 skipped --note '<why>'\` skips one. A refusal
+   (403) means the command needs another step or approval: stop and tell the owner; never rephrase a command to slip
+   past the guard.
+5. **Join.** The node-service step is one call: \`vibem provision join <id> --step <step>\` — the master mints the
+   single-use join token and runs the node-service script on the machine inside the step itself (neither the token
+   nor the script reaches you), waits up to 3 minutes for the node to connect (\`--wait <s>\`) and marks the step
+   \`done\` then, \`failed\` when the script fails, else leaves it \`running\` with what to check. The script pulls
+   the node image for the machine's architecture from the configured registry, else loads it from the master (same
+   architecture only); it never builds it on the machine. When it stops
    with "no <arch> node image", do not build one yourself: mark the step \`failed\` with that reason and tell the owner
    (an image for that architecture has to be built on a node of it or pushed to the registry); the owner retries the
    step once it is there. Plan ≈ 2 GB free disk. Then \`vibem provision finish <id> joining\` and wait until the

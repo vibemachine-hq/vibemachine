@@ -557,6 +557,18 @@ export function presetDoc(preset: PermissionPreset, role: PermissionRole): Permi
   }
 }
 
+/**
+ * What a new chat may do, said where it starts (VM-893): a chat holds a run token of the `chat` role in its project —
+ * also in the global controller's own project, where it does not get the global controller's rights (owner decision
+ * pending; `permissions.chat` changes the role's capabilities, not the project scope).
+ */
+export function chatRightsNote(internal: boolean): string {
+  return internal
+    ? "Chat rights in the global controller's project only, not the global controller's: no other projects, node " +
+        'images or inspection, and no global config. Ask the global controller itself for those.'
+    : 'Chat rights in this project only (Settings › Permissions › Chats).';
+}
+
 /** Run mode / principal → role (chats in a workshop are `workshop_chat`; parallel test sessions `parallel_test`). */
 export function permissionRoleOf(input: {
   kind: 'run' | 'controller';

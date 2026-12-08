@@ -179,8 +179,13 @@ describe('harness prompts (task 44)', () => {
     const section = /^## Finding and filing VibeMachine bugs$([\s\S]*?)^## /m.exec(g)?.[1] ?? '';
     expect(section).not.toBe('');
     expect(section).toContain('`file-bug` skill');
-    expect(section).toMatch(/Source: read-only/);
+    expect(section).toMatch(/Source of any project, read-only/);
     expect(section).toContain('`vibem repo ls -p <slug>`');
+    // VM-926: the real clone/fetch commands, no `--help` hedge, and one source paragraph in the whole harness.
+    expect(section).toMatch(/`vibem repo clone -p <slug> <repo>\s+\/var\/tmp\/src\/<slug>-<repo>`/);
+    expect(section).toContain('`vibem repo fetch --dir <dir>`');
+    expect(section).not.toMatch(/--help` on the repo group/);
+    expect(g.match(/vibem repo clone/g)).toHaveLength(1);
     expect(section).toContain('`vibem task similar "<draft title>" -p <slug>`');
     expect(section).toContain('`vibem search "<words>" --open --any -p <slug>`');
     expect(section).toContain('`-d @<file>`');

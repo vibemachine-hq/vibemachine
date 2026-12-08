@@ -9,6 +9,9 @@
  * the project's effective `gates`, else straight away. One open approval per repo/mirror/branch; approving pushes the
  * branch as it is then.
  *
+ * SSH sources (VM-964): a repo with an SSH remote is fetched over SSH with its key (its own vault key, else the
+ * project's deploy key) and the pinned host keys on the master (`ssh-git.ts`); the mirror URL stays http(s).
+ *
  * Failures (task VM-59): the job error names the step (fetch from the source or push to the mirror), keeps git's
  * `remote:` lines (GitHub push protection explains itself there) and adds a hint for the usual causes (credential,
  * token scope, non-fast-forward, branch protection, push protection). A mirror push that fails for good raises a
@@ -48,6 +51,9 @@ import {
 } from './mirror-scan.js';
 import { parseCredential } from './remote-creds.js';
 import type { ProjectGit } from './providers.js';
+import type { SshUpstream } from './ssh-bridge.js';
+import { withSshGit, type SshGitOptions } from './ssh-git.js';
+import { sshRemote } from './ssh.js';
 
 export const MIRROR_PUSH_JOB = 'mirror_push';
 /** The gate mirror pushes go through. */
@@ -190,6 +196,13 @@ export interface MirrorPushOptions {
   exec?: GitExec;
   /** The pre-push scan's gitleaks (task VM-869); the host's by default. */
   gitleaks?: GitleaksRunner;
+  /**
+   * SSH sources (VM-964): the repo's SSH remote with its key and pinned host keys; the fetch from the source then runs
+   * over SSH ({@link withSshGit}). Absent = http(s) sources only. Mirrors themselves stay http(s) URLs.
+   */
+  sshSource?: (repo: Repo) => SshUpstream;
+  /** Key dirs and ssh program of SSH sources. */
+  ssh?: SshGitOptions;
 }
 
 /** The pre-push scan settings of a project (task VM-869); defaults when the stored config is invalid. */
@@ -238,14 +251,23 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     if (!/^[A-Za-z0-9][A-Za-z0-9._/-]{0,254}$/.test(branch) || branch.includes('..')) {
       throw new Error(`invalid branch ${branch}`);
     }
-    if (!/^https?:\/\//i.test(repo.remote)) throw new Error(`repo ${repo.name} has no http(s) remote`);
+    const viaSsh = !!sshRemote(repo.remote);
+    if (viaSsh && !(opts.sshSource && opts.ssh)) {
+      throw new Error(`repo ${repo.name} has an SSH remote, and this master has no deploy key to fetch it with`);
+    }
+    if (!viaSsh && !/^https?:\/\//i.test(repo.remote)) {
+      throw new Error(`repo ${repo.name} has neither an http(s) nor an SSH remote`);
+    }
     const reveal = (name: string) => {
       if (!opts.vault) throw new Error('the secrets vault is not available');
       return parseCredential(opts.vault.reveal(name));
     };
-    const source: Creds = repo.credential
-      ? reveal(repo.credential)
-      : ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null);
+    // An SSH source's credential is its key (sshSource), not a username/password.
+    const source: Creds = viaSsh
+      ? null
+      : repo.credential
+        ? reveal(repo.credential)
+        : ((await (opts.gitFor?.forProject(repo.project_id) ?? opts.git).gitCredential?.()) ?? null);
     const target: Creds = mirror.credential ? reveal(mirror.credential) : null;
 
     await mkdir(opts.cacheDir, { recursive: true });
@@ -253,11 +275,13 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     await exec(['init', '--quiet', '--bare', cache]).catch(() => '');
     const src = credentialArgs(source);
     log(`fetch ${branch} from ${repo.remote}`);
+    const refspec = `+refs/heads/${branch}:refs/heads/${branch}`;
     await step(`fetch of ${branch} from ${repo.remote} failed`, branch, () =>
-      exec(
-        [...src.args, '-C', cache, 'fetch', '--quiet', repo.remote, `+refs/heads/${branch}:refs/heads/${branch}`],
-        src.env,
-      ),
+      viaSsh
+        ? withSshGit(opts.ssh!, opts.sshSource!(repo), ({ env, transport }) =>
+            exec([...transport, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], env),
+          )
+        : exec([...src.args, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], src.env),
     );
     const sha = (await exec(['-C', cache, 'rev-parse', `refs/heads/${branch}`])).trim();
     const dst = credentialArgs(target);

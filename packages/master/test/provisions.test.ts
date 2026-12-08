@@ -1023,6 +1023,125 @@ describe('provisioning sessions (task 509)', () => {
     expect(recipes[0]!.prompt).not.toContain('## s2.');
   });
 
+  it('exec --report: one call per step marks it done on exit 0, failed with the output tail, refused outside an approved step (VM-867)', async () => {
+    const ran: string[] = [];
+    const { probe, id: probeId } = await connectedProbe(ran, (text) =>
+      /ufw allow/.test(text) && !ran.some((t) => /RETRIED/.test(t))
+        ? { ...ok('opening\n'), exit_code: 1, stderr: 'ERROR: could not find a profile\n' }
+        : ok('done\n'),
+    );
+    const agent = runToken();
+    const session = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    await until(async () => (await probes())[0]!.sessions.includes(session.id));
+    app.provisions!.attachRun(session.id, agent.id);
+    const path = `/provisions/${session.id}`;
+    await api('POST', `${path}/plan`, PLAN, agent.secret);
+    await api('POST', `${path}/approve`, { steps: ['s2'] });
+    const exec = (body: object) => api('POST', `${path}/exec`, body, agent.secret);
+
+    // report needs a step; note needs report.
+    expect((await exec({ command: { argv: ['true'] }, report: true })).status).toBe(400);
+    expect((await exec({ step: 's1', command: { argv: ['true'] }, note: 'x' })).status).toBe(400);
+    // Not approved (s3 is a disk step the owner has not approved): refused, nothing marked.
+    const refused = await exec({ step: 's3', command: { script: 'mkfs.ext4 /dev/sdb1' }, report: true });
+    expect(refused.status).toBe(403);
+
+    const done = await exec({ step: 's1', command: { script: 'apt-get install -y docker.io' }, report: true });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body).toMatchObject({ ok: true, exit_code: 0, step_status: 'done', step_note: 'exit 0: done' });
+
+    const failed = await exec({ step: 's2', command: { script: 'ufw allow 3100/tcp' }, report: true });
+    expect(failed.status).toBe(200);
+    expect(failed.body).toMatchObject({
+      exit_code: 1,
+      step_status: 'failed',
+      step_note: 'exit 1: opening\nERROR: could not find a profile',
+    });
+    let shown = (await api('GET', path)).body as ProvisionSession;
+    expect(shown.plan!.steps.map((s) => s.status)).toEqual(['done', 'failed', 'pending']);
+    // The owner retries; the second try passes, its note is the agent's.
+    expect((await api('POST', `${path}/steps/s2/retry`)).status).toBe(200);
+    const again = await exec({
+      step: 's2',
+      command: { script: 'echo RETRIED; ufw allow 3100/tcp' },
+      report: true,
+      note: 'port 3100 open',
+    });
+    expect(again.body).toMatchObject({ step_status: 'done', step_note: 'port 3100 open' });
+    shown = (await api('GET', path)).body as ProvisionSession;
+    expect(shown.plan!.steps[1]).toMatchObject({ status: 'done', note: 'port 3100 open', commands: 2 });
+    probe.stop();
+  });
+
+  it('provision join: the master runs the join script inside the step; the token never reaches the agent; done once the node connected (VM-867)', async () => {
+    const ran: string[] = [];
+    let joinOnRun = false;
+    const { probe, id: probeId } = await connectedProbe(ran, (text) => {
+      const secret = /VIBEM_JOIN='([^']+)'/.exec(text)?.[1];
+      if (secret && joinOnRun) {
+        void api(
+          'POST',
+          '/nodes/join',
+          { token: secret, name: 'gpu-box', hello: { proto: 7, vibem_version: '0.4.0', arch: 'amd64' } },
+          '',
+        );
+      }
+      // A script that echoes the token: the result must not carry it.
+      return ok(secret ? `started with ${secret}\n` : 'done\n');
+    });
+    const agent = runToken();
+    const session = (await api('POST', '/provisions', { probe_id: probeId })).body as ProvisionSession;
+    await until(async () => (await probes())[0]!.sessions.includes(session.id));
+    app.provisions!.attachRun(session.id, agent.id);
+    const path = `/provisions/${session.id}`;
+    const join = (body: object) => api('POST', `${path}/join`, body, agent.secret);
+    // Before approval: refused.
+    expect((await join({ step: 's1' })).status).toBe(409);
+    await api('POST', `${path}/plan`, PLAN, agent.secret);
+    await api('POST', `${path}/approve`, { steps: [] });
+    // A step the owner has not approved: refused before a token is minted.
+    expect((await join({ step: 's3' })).status).toBe(403);
+    expect(mdb.repos.events.list({ type: 'provision.join_token' })).toEqual([]);
+    expect(ran.some((t) => t.includes('VIBEM_JOIN'))).toBe(false);
+
+    // The script runs, the node never joins within the wait: the step stays running with what to check.
+    const waiting = await join({ step: 's1', wait_s: 0 });
+    expect(waiting.status, JSON.stringify(waiting.body)).toBe(200);
+    expect(waiting.body).toMatchObject({
+      node_name: 'gpu-box',
+      node_id: null,
+      connected: false,
+      step_status: 'running',
+    });
+    expect((waiting.body as { step_note: string }).step_note).toMatch(/has not joined within 0 s: check `docker logs/);
+
+    // Again, and this time the node joins and connects: the step is done.
+    joinOnRun = true;
+    const connected = vi.spyOn(app.nodes!, 'connected').mockImplementation(() => true);
+    const joined = await join({ step: 's1', wait_s: 10 });
+    expect(joined.status, JSON.stringify(joined.body)).toBe(200);
+    const body = joined.body as { node_id: string | null; result: ProbeExecResult };
+    expect(joined.body).toMatchObject({
+      connected: true,
+      step_status: 'done',
+      step_note: 'node gpu-box connected',
+    });
+    expect(body.node_id).toBe(mdb.repos.nodes.getByName('gpu-box')!.id);
+    // The token: in the scripts the machine ran, never in a response, the step's scripts or the events.
+    const secrets = ran.map((t) => /VIBEM_JOIN='([^']+)'/.exec(t)?.[1]).filter((x): x is string => !!x);
+    expect(secrets).toHaveLength(2);
+    expect(body.result.stdout).toBe('started with ***\n');
+    const seen = JSON.stringify([
+      waiting.body,
+      joined.body,
+      (await api('GET', path, undefined, agent.secret)).body,
+      mdb.repos.events.list({}),
+    ]);
+    for (const secret of secrets) expect(seen).not.toContain(secret);
+    connected.mockRestore();
+    probe.stop();
+  });
+
   it('cancel closes the probe session; a master restart re-opens the active ones', async () => {
     const ran: string[] = [];
     const { probe, id: probeId } = await connectedProbe(ran);

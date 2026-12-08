@@ -6,6 +6,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
+import { chatRightsNote } from '@vibem/shared';
 import { ChevronLeft, GitBranch, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
@@ -492,6 +493,8 @@ function NewChatDialog({
           {active ? 'A run is active: the chat' : 'The chat'} works on its own branch{' '}
           <span className="font-mono text-tx2">vibem/chat-…</span> and merges like a run when it ends.
         </p>
+        {/* Which rights the chat has (VM-893). */}
+        <p className="text-tx3">{chatRightsNote(project.internal === true)}</p>
         {start.error ? <p className="text-red">{errorMessage(start.error)}</p> : null}
         {forceableOf(start.error) ? (
           <StartAnyway

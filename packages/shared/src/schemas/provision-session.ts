@@ -208,19 +208,77 @@ export const ProvisionStepUpdate = named(
 );
 export type ProvisionStepUpdate = z.infer<typeof ProvisionStepUpdate>;
 
-/** A root command on the machine. Without `step` only during inspection (before the plan is approved). */
+/**
+ * A root command on the machine. Without `step` only during inspection (before the plan is approved). `report`
+ * (VM-867, needs `step`): the master also marks the step running before and done (exit 0) or failed after, with the
+ * output tail as the step's note (`note` overrides it) — one call per plan step.
+ */
 export const ProvisionExec = named(
   'ProvisionExec',
-  z.object({
-    step: z.string().max(20).optional(),
-    command: ProbeCommand,
-    timeout_s: z.int().min(1).max(PROBE_EXEC_MAX_S).default(300),
-  }),
+  z
+    .object({
+      step: z.string().max(20).optional(),
+      command: ProbeCommand,
+      timeout_s: z.int().min(1).max(PROBE_EXEC_MAX_S).default(300),
+      report: z.boolean().optional(),
+      note: z.string().trim().max(4000).optional(),
+    })
+    .refine((b) => !b.report || b.step !== undefined, { message: 'report needs step', path: ['report'] })
+    .refine((b) => b.note === undefined || b.report === true, { message: 'note needs report', path: ['note'] }),
 );
 export type ProvisionExec = z.input<typeof ProvisionExec>;
 
-/** The probe's result of the command. */
-export const ProvisionExecResult = ProbeExecResult;
+/**
+ * The probe's result of the command; with `report` (VM-867) also the step's status and note after it. A node-service
+ * step whose node has not connected yet stays `running` (the master refuses `done` before, VM-294).
+ */
+export const ProvisionExecResult = named(
+  'ProvisionExecResult',
+  ProbeExecResult.extend({
+    step_status: ProvisionStepStatus.optional(),
+    step_note: z.string().nullable().optional(),
+  }),
+);
+export type ProvisionExecResult = z.infer<typeof ProvisionExecResult>;
+
+/**
+ * `POST /provisions/:id/join` (VM-867): the master mints the node join token and runs the node-service script on the
+ * machine inside `step` itself, so neither the token nor the script passes through the agent's shell. The step is
+ * marked running, then failed when the script fails, done once the node connected (waiting up to `wait_s`), else it
+ * stays running.
+ */
+export const ProvisionJoin = named(
+  'ProvisionJoin',
+  z.object({
+    step: z.string().max(20),
+    /** Node name (default: the probe's name as a slug). */
+    name: z
+      .string()
+      .trim()
+      .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+      .optional(),
+    /** Time limit of the script (pulls the node image: default 3600 s). */
+    timeout_s: z.int().min(1).max(PROBE_EXEC_MAX_S).default(PROBE_EXEC_MAX_S),
+    /** How long to wait for the node to connect after the script (default 180 s; 0 = do not wait). */
+    wait_s: z.int().min(0).max(900).default(180),
+  }),
+);
+export type ProvisionJoin = z.input<typeof ProvisionJoin>;
+
+export const ProvisionJoinResult = named(
+  'ProvisionJoinResult',
+  z.object({
+    node_name: z.string(),
+    /** The node, once it registered with the token. */
+    node_id: Ulid.nullable(),
+    connected: z.boolean(),
+    step_status: ProvisionStepStatus,
+    step_note: z.string().nullable(),
+    /** The script's result, the token scrubbed from its output. */
+    result: ProbeExecResult,
+  }),
+);
+export type ProvisionJoinResult = z.infer<typeof ProvisionJoinResult>;
 
 /** Agent: the machine is joining as a node now (`joining`), or the session ends with a report. */
 export const ProvisionFinish = named(

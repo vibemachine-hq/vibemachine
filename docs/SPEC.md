@@ -3166,6 +3166,10 @@ subtasks and asking task (`for_task_id`); **proj** = its own project; **all** = 
 target b (the task that changes it in the reason). Columns: D dev · T test (a parallel test session, role
 `parallel_test`, has the same rights; it differs only in the claim rules) · M merge · R research · Ds design · Ch chat
 (a workshop chat, `workshop_chat`, has the same rights) · PC project controller · GC global controller.
+A chat of the global controller's own (internal) project — `vibem chat new -p <internal>`, the node provisioning
+agent — is a **Ch** like any other: a `run:<id>` token confined to that project, not the global controller's rights
+(no other projects, node images or inspection, global config; VM-893, asserted in `rights.e2e.test.ts`). The chat
+start says so (CLI `rights:` line, the New chat dialog); for global reads ask the global controller itself.
 
 **Tasks**
 
@@ -5030,11 +5034,14 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   Implemented (task 334): the master runs `git ls-remote --heads` with the repo credential every `git.poll_minutes`
   and publishes `repo.pushed` per branch moved/created/deleted outside VibeMachine (run branches and commits of recent
   `run.merged`, `config.synced` and `memory.exported` events are skipped). Provider repos get the same event from their
-  push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads.
+  push webhooks (§17.13, task VM-784). The first poll after a master start only records the heads. SSH remotes are polled
+  too (VM-964): `git ls-remote` over SSH with the repo's key (its own vault key, else the project's deploy key) and the
+  pinned host keys only, from the master like the merges below. Mirror pushes (task 335) fetch an SSH source the same
+  way; mirror targets stay http(s) URLs.
 - **SSH deploy keys** (implemented, task 323): `GET /projects/:id/deploy-key` (generated on first use, ed25519, private
   part in the vault), `rotate`; host keys pinned on the first run of a project with that host (`ssh-keyscan` from the
   master); only the master connects, strictly against the pinned keys: the git proxy's SSH bridge (fetch and pushes of
-  runs and nodes, §4.2 read proxy) and the master's merges (VM-963). Nodes never get the key or the host keys (task
+  runs and nodes, §4.2 read proxy), the master's merges (VM-963), the remote poller and mirror sources (VM-964). Nodes never get the key or the host keys (task
   VM-963; before it they got both in the session env). A connection that fails with "Host key verification failed"
   makes the master rescan: a different key is stored as pending (`GET /known-hosts`), `known_host.changed` is
   published and an urgent inbox decision asks the owner; accepting (item or `POST /known-hosts/:host/accept`) pins it.
@@ -5406,7 +5413,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   Every answer — plan approved (with the dangerous steps still waiting), a dangerous step approved later, plan rejected
   with its note — is also sent into the agent's session as a message (resuming it when idle; task VM-180), and an agent
   that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
-  A failure to reach it is the session's `error`. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
+  A failure to reach it is the session's `error`. One call per step (VM-867): `exec … report` marks the step done on exit 0 or failed with the output tail, and `POST /provisions/:id/join` runs the node-service step on the master's side — it mints the join token and runs the script below inside the step, so neither passes through the agent, and marks the step done once the node connected. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
   pulls `vibemachine:<version>-<short sha>-<arch>` — the master's own commit, never a moving alias (VM-533) — from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
   else loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon
@@ -6602,7 +6609,7 @@ Implemented so far (VM-1037): the page `/integrations/<tab>` (`/integrations` �
 eight tabs, cards (provider, URL, health, kinds, capability badges with missing scopes, allowed projects, global roles
 and the projects whose roles resolve to it, enabled switch, MCP-for-agents state, Test with its result), an add/edit
 dialog per provider (presets first: Codeberg = Forgejo at codeberg.org, GitHub, GitLab.com, ntfy.sh, plus adapter
-presets; auth token/basic/none with a vault secret field; the provider's settings as text fields — Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; allowed projects) and remove (optionally with its secret).
+presets; auth token/basic/none with a vault secret field; the provider's settings as text fields — Harbor project, OCI namespace, the git host's owner/group/workspace, from `settings_fields` of `GET /integration-providers`, required ones checked before Add/Save, empty ones not stored, VM-1176; an enum setting with `options` is a select and a refused save's `settings.<key>` problems show under their field, VM-1340; allowed projects) and remove (optionally with its secret).
 Built-in, env and settings-mirrored rows say where they are changed instead of offering Edit/Remove. The add flow
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
 test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.

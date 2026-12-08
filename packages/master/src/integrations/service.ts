@@ -288,10 +288,11 @@ export function settingsFields(
     help: f.help ?? null,
     placeholder: f.placeholder ?? null,
     required: f.required ?? false,
+    ...(f.options ? { options: [...f.options] } : {}),
   }));
   if (!schema) return out;
   let json: {
-    properties?: Record<string, { type?: unknown; description?: unknown; deprecated?: unknown }>;
+    properties?: Record<string, { type?: unknown; description?: unknown; deprecated?: unknown; enum?: unknown }>;
     required?: unknown;
   };
   try {
@@ -316,6 +317,10 @@ export function settingsFields(
       help: typeof prop.description === 'string' ? prop.description : null,
       placeholder: null,
       required: required.includes(key),
+      // An enum (OpenRouter's harness, data_collection) is a select, not a free-text field (VM-1340).
+      ...(Array.isArray(prop.enum) && prop.enum.length && prop.enum.every((v) => typeof v === 'string')
+        ? { options: prop.enum as string[] }
+        : {}),
     });
   }
   return out;

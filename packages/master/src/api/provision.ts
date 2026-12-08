@@ -251,6 +251,9 @@ export function registerProvisionSessionRoutes(
   registerRoute(api, routes.execProvision, deps, ({ params, body, principal }) =>
     sessions.exec(params.id, body, actorOf(principal), principal?.grant),
   );
+  registerRoute(api, routes.joinProvision, deps, ({ params, body, principal }) =>
+    sessions.join(params.id, body, actorOf(principal), principal?.grant),
+  );
   registerRoute(api, routes.finishProvision, deps, ({ params, body, principal }) =>
     sessions.finish(params.id, body, actorOf(principal), principal?.grant),
   );

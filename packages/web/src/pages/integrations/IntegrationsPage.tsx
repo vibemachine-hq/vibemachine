@@ -73,6 +73,7 @@ import {
   fieldsForMethod,
   secretKindChanges,
   settingFieldsOf,
+  settingErrorsOf,
   settingProblem,
   settingValues,
   suggestName,
@@ -576,6 +577,9 @@ function IntegrationDialog({
     settingValues(initial?.settings ?? [], entry?.settings ?? initial?.presetSettings),
   );
   const [touched, setTouched] = useState<ReadonlySet<string>>(new Set());
+  // Fields edited since the last refused save: their problem from the API is stale (VM-1340).
+  const [editedSinceSave, setEditedSinceSave] = useState<ReadonlySet<string>>(new Set());
+  const formRef = useRef<HTMLFormElement>(null);
   // Webhooks or polling (VM-859): the mode and an own interval (blank = the global integrations.poll_seconds).
   const [eventMode, setEventMode] = useState<IntegrationEventMode>(
     (INTEGRATION_EVENT_MODES as readonly unknown[]).includes(entry?.settings.events)
@@ -670,12 +674,32 @@ function IntegrationDialog({
       await api.ops.testIntegration({ params: { ref: created.id } }).catch(() => undefined);
       return created;
     },
+    onMutate: () => setEditedSinceSave(new Set()),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY });
       onClose();
     },
   });
+  // A refused save's settings problems go under their fields, the rest below the form (VM-1340).
+  const saveErrs = save.error
+    ? settingErrorsOf(
+        save.error,
+        fields.map((f) => f.key),
+      )
+    : null;
+  const saveRest = !save.error
+    ? null
+    : !Object.keys(saveErrs!.fields).length
+      ? errorMessage(save.error)
+      : saveErrs!.rest
+        ? errorMessage(new Error(saveErrs!.rest))
+        : null;
+  // The dialog may be scrolled away from the problem: bring the first one into view.
+  useEffect(() => {
+    if (!save.error) return;
+    formRef.current?.querySelector('[aria-invalid="true"], [data-save-error]')?.scrollIntoView?.({ block: 'nearest' });
+  }, [save.error]);
   const needsUrl = choice?.needsUrl ?? false;
   const nameErr = nameProblem(name, taken, entry?.name);
   const urlErr = urlProblem(url.trim(), needsUrl);
@@ -692,6 +716,7 @@ function IntegrationDialog({
         : settingProblem(f, values[f.key] ?? ''),
     ]),
   );
+  const serverErr = (key: string): string | null => (editedSinceSave.has(key) ? null : (saveErrs?.fields[key] ?? null));
   const ok =
     choice !== undefined &&
     nameErr === null &&
@@ -721,7 +746,7 @@ function IntegrationDialog({
       {choices.length === 0 && !entry ? (
         <p className="text-[13px] text-tx2">No provider of this kind can be added here yet.</p>
       ) : (
-        <form className="flex flex-col gap-3" onSubmit={submit}>
+        <form ref={formRef} className="flex flex-col gap-3" onSubmit={submit}>
           {dialogSaysNotRouted(tab.kind, entry) ? <NotRoutedHint /> : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             Provider
@@ -828,25 +853,52 @@ function IntegrationDialog({
             />
           ) : null}
           {fields.map((f) => {
-            const err = fieldErrs[f.key];
-            const shown = err && (touched.has(f.key) || (values[f.key] ?? '') !== '');
+            const local = fieldErrs[f.key];
+            const err =
+              (local && (touched.has(f.key) || (values[f.key] ?? '') !== '') ? local : null) ?? serverErr(f.key);
+            const shown = err !== null;
+            const edit = (value: string) => {
+              setValues((v) => ({ ...v, [f.key]: value }));
+              setEditedSinceSave((s) => new Set(s).add(f.key));
+            };
+            const current = values[f.key] ?? '';
             return (
               <label key={f.key} className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
                 <span>
                   {f.label}
                   {f.required ? <span className="text-tx3"> (required)</span> : null}
                 </span>
-                <input
-                  className={`${field} font-mono`}
-                  value={values[f.key] ?? ''}
-                  maxLength={255}
-                  placeholder={f.placeholder ?? ''}
-                  onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                  onBlur={() => setTouched((t) => new Set(t).add(f.key))}
-                  aria-invalid={shown ? true : undefined}
-                  aria-required={f.required || undefined}
-                />
-                {shown ? <span className="text-red">{err}</span> : null}
+                {f.options ? (
+                  // An enum setting (VM-1340: OpenRouter's harness, data collection): a select, blank = the default.
+                  <select
+                    className={`${field} font-mono`}
+                    value={current}
+                    onChange={(e) => edit(e.target.value)}
+                    onBlur={() => setTouched((t) => new Set(t).add(f.key))}
+                    aria-invalid={shown ? true : undefined}
+                    aria-required={f.required || undefined}
+                  >
+                    <option value="">{f.required ? 'Choose…' : 'Default'}</option>
+                    {current && !f.options.includes(current) ? <option value={current}>{current}</option> : null}
+                    {f.options.map((o) => (
+                      <option key={o} value={o}>
+                        {o}
+                      </option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    className={`${field} font-mono`}
+                    value={current}
+                    maxLength={255}
+                    placeholder={f.placeholder ?? ''}
+                    onChange={(e) => edit(e.target.value)}
+                    onBlur={() => setTouched((t) => new Set(t).add(f.key))}
+                    aria-invalid={shown ? true : undefined}
+                    aria-required={f.required || undefined}
+                  />
+                )}
+                {shown ? <span className="text-red [overflow-wrap:anywhere]">{err}</span> : null}
                 {f.help ? <span className="text-tx3 [overflow-wrap:anywhere]">{f.help}</span> : null}
               </label>
             );
@@ -943,8 +995,10 @@ function IntegrationDialog({
               </div>
             ) : null}
           </fieldset>
-          {save.error ? (
-            <p className="text-[13px] [overflow-wrap:anywhere] text-red">{errorMessage(save.error)}</p>
+          {saveRest ? (
+            <p data-save-error className="text-[13px] [overflow-wrap:anywhere] text-red">
+              {saveRest}
+            </p>
           ) : null}
           <button type="submit" hidden />
         </form>

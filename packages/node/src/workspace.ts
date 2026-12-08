@@ -39,11 +39,12 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { chmod, lchown, lstat, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_GIT_IDENTITY, gitIdentityEnv } from '@vibem/shared';
 import type { GitIdentity, MergeBranchResult, RepoFetch, RuntimeMount } from '@vibem/shared';
 import {
   ATTACHMENTS_DIR,
+  DEFAULT_GIT_IDENTITY,
   GENERATED_RULES_FILES,
+  gitIdentityEnv,
   generatedRules,
   isCoreDumpPath,
   isGeneratedRules,

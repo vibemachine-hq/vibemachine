@@ -481,7 +481,7 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 
 /**
  * Task VM-890 (proposal VM-802 §4.1): one precise, deduplicated bug instead of the same investigation by hand. It
- * names only commands this CLI has; source reading points at `--help` until the clone command exists. VM-891: the
+ * names only commands this CLI has (VM-926: the source through `vibem repo clone`/`fetch`, VM-804). VM-891: the
  * duplicate step uses `task similar` and `search --open --any`.
  */
 const FILE_BUG = `---
@@ -505,9 +505,10 @@ description: Turn a VibeMachine problem into one precise, deduplicated bug - rep
 - Copy only the lines that matter; never secrets or tokens.
 
 ## 3. Read the code
-- Find the function behind the symptom and name it as file:line. The source is a read-only clone of the project's
-  repos (\`vibem repo ls -p <project>\` lists them; \`vibem repo --help\` shows the clone command where your session has
-  one). No access: say so in the bug instead of guessing paths.
+- Find the function behind the symptom and name it as file:line. Read it in a read-only clone of the project's repos:
+  \`vibem repo ls -p <project>\` lists them, \`vibem repo clone -p <project> <repo> /var/tmp/src/<project>-<repo>\`
+  clones one (a run its own project's repos, the global controller every project's), \`vibem repo fetch --dir <dir>\`
+  updates it later. A refused clone: say so in the bug instead of guessing paths.
 - Say what the code does, not only what the UI shows; give the likely cause as a hypothesis.
 
 ## 4. Duplicates
