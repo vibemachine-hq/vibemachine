@@ -37,6 +37,8 @@ export interface PortainerIntegration {
 export interface StepIntegration extends PortainerIntegration {
   /** Further credentials by purpose (vault names), e.g. a cluster's `ca`. */
   extra: Record<string, string>;
+  /** Provider settings (never secrets), e.g. a Docker host's `docker_host` (VM-1157). */
+  settings?: Record<string, unknown>;
 }
 
 export interface PortainerTargetOptions {

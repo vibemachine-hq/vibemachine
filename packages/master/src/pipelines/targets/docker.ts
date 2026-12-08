@@ -17,6 +17,10 @@
  *   …`) and `previous_image_<name>`, and every later docker step of the same run (rollback steps too, also after a
  *   failed step, whose outputs the executor drops) gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES`:
  *   the first image each container had in this run, so a rollback step redeploys it.
+ * - **Docker-host integration** (VM-1157): `integration` names a `docker` integration (kind `deploy`) instead of the
+ *   inline settings: `settings.docker_host` (`tcp://…` or `ssh://user@host`, as the step's `url`; an integration's
+ *   `url` is http(s) only), `auth.secret` (the SSH key for ssh://, the client key for tcp://) and `auth.extra.ca` and
+ *   `auth.extra.cert` (tcp://). Host key pins stay on the step (first use writes them there, as for an inline url).
  * The credentials travel as session env (node-delivered like secrets) and are unset before the command runs.
  */
 import { openSshPrivateKey } from '@vibem/node';
@@ -31,6 +35,7 @@ import type {
 import type { NodeTarget } from './node.js';
 import { parseOutputsText, shellQuote } from './shell.js';
 import { HostKeys, HostKeyUnchecked, hostPublicKeyProblem, type SshHostKeyPins } from './host-keys.js';
+import type { StepIntegration } from './portainer.js';
 
 export interface DockerTargetOptions {
   /** The node transport (the node target's `script.run`). */
@@ -39,6 +44,18 @@ export interface DockerTargetOptions {
   keyscan?: KeyScan;
   /** Shared with the ssh target (one scan cache per master); default: its own from `pins` and `keyscan`. */
   hostKeys?: HostKeys;
+  /** Docker-host integrations (VM-1157): by id or name, undefined when missing or not allowed for the project. */
+  integration?(ref: string, projectId: string | null): StepIntegration | undefined;
+}
+
+/** Where a step's engine is and the vault names of its credentials (inline or from its integration). */
+export interface DockerConnection {
+  url: string;
+  ca: string | null;
+  cert: string | null;
+  key: string | null;
+  /** `integration <name>` or `url`: where problems point. */
+  from: string;
 }
 
 type DockerSettings = NonNullable<PipelineStep['target']['docker']>;
@@ -76,6 +93,12 @@ export function dockerEndpoint(url: string): DockerEndpoint {
   const port = Number(rawPort ?? 22);
   if (!user) throw new Error('url: ssh:// needs a user (ssh://deploy@host)');
   return { kind: 'ssh', host, port, user, dockerHost: `ssh://${user}@${rawHost}${rawPort ? `:${port}` : ''}` };
+}
+
+/** A Docker-host integration's engine (`settings.docker_host`, VM-1157), or null. */
+export function dockerHostOf(settings: Record<string, unknown> | undefined): string | null {
+  const v = settings?.docker_host;
+  return typeof v === 'string' && v.trim() ? v.trim() : null;
 }
 
 /** Env name part of a container name: `web-1` → `WEB_1`. */
@@ -163,27 +186,79 @@ export class DockerTarget implements PipelineTargetRunner {
       opts.hostKeys ?? new HostKeys({ pins: opts.pins, ...(opts.keyscan ? { keyscan: opts.keyscan } : {}) });
   }
 
+  /** The step's connection (its integration's, else its own settings), or the problems that stop it. */
+  connection(t: DockerSettings, projectId: string | null): { conn: DockerConnection | null; problems: string[] } {
+    if (!t.integration) {
+      if (!t.url) return { conn: null, problems: [] };
+      return {
+        conn: {
+          url: t.url,
+          ca: t.ca_secret ?? null,
+          cert: t.cert_secret ?? null,
+          key: t.key_secret ?? null,
+          from: 'url',
+        },
+        problems: [],
+      };
+    }
+    const name = t.integration;
+    const problems: string[] = [];
+    if (t.url || t.ca_secret || t.cert_secret || t.key_secret) {
+      problems.push('integration: give either an integration or url and secrets, not both');
+    }
+    if (!this.opts.integration) return { conn: null, problems: [...problems, 'integration: not available here'] };
+    const row = this.opts.integration(name, projectId);
+    // Missing or not allowed: the pipeline service names it at save; a run says it here.
+    if (!row) return { conn: null, problems: [...problems, `integration ${name} not found (or not allowed here)`] };
+    if (row.provider !== 'docker') problems.push(`integration: ${name} is a ${row.provider} integration, not docker`);
+    if (!row.enabled) problems.push(`integration: ${name} is disabled`);
+    const host = dockerHostOf(row.settings);
+    if (!host) {
+      problems.push(`integration: ${name} has no settings.docker_host (tcp://host:2376 or ssh://user@host)`);
+    }
+    if (!row.secret) problems.push(`integration: ${name} has no key (auth.secret)`);
+    if (problems.length) return { conn: null, problems };
+    return {
+      conn: {
+        url: host!,
+        ca: row.extra.ca ?? null,
+        cert: row.extra.cert ?? null,
+        key: row.secret,
+        from: `integration ${name}`,
+      },
+      problems,
+    };
+  }
+
   validate(step: PipelineStep, pipeline: PipelineTargetPipeline): string[] {
     const t = settings(step);
     const out: string[] = [];
     if (pipeline.project_id === null) out.push('a docker step needs a project to check out (it runs on a node)');
-    if (t.integration)
-      out.push('integration: Docker-host integrations are not supported yet (VM-1157); give url and secrets');
-    if (!t.url) return out;
+    const { conn, problems } = this.connection(t, pipeline.project_id);
+    out.push(...problems.filter((p) => !p.endsWith('not found (or not allowed here)')));
+    if (!conn) return out;
+    const via = conn.from === 'url' ? '' : ` (${conn.from})`;
     let endpoint: DockerEndpoint;
     try {
-      endpoint = dockerEndpoint(t.url);
+      endpoint = dockerEndpoint(conn.url);
     } catch (err) {
-      return [...out, (err as Error).message];
+      return [...out, `${(err as Error).message}${via}`];
     }
     if (endpoint.kind === 'tls') {
-      for (const f of ['ca_secret', 'cert_secret', 'key_secret'] as const) {
-        if (!t[f]) out.push(`${f}: tcp:// needs TLS (ca_secret, cert_secret and key_secret); plain tcp is refused`);
+      if (conn.from === 'url') {
+        for (const f of ['ca_secret', 'cert_secret', 'key_secret'] as const) {
+          if (!t[f]) out.push(`${f}: tcp:// needs TLS (ca_secret, cert_secret and key_secret); plain tcp is refused`);
+        }
+      } else if (!conn.ca || !conn.cert) {
+        out.push(
+          `${conn.from}: tcp:// needs TLS: the CA and client certificate as auth.extra.ca and auth.extra.cert, the ` +
+            'client key as auth.secret; plain tcp is refused',
+        );
       }
       if (t.host_key || t.host_public_key) out.push('host_key: only for ssh://');
     } else {
-      if (!t.key_secret) out.push('key_secret: ssh:// needs a key (keys only from secrets)');
-      if (t.ca_secret || t.cert_secret) out.push('ca_secret, cert_secret: only for tcp://');
+      if (!conn.key) out.push('key_secret: ssh:// needs a key (keys only from secrets)');
+      if (conn.from === 'url' && (t.ca_secret || t.cert_secret)) out.push('ca_secret, cert_secret: only for tcp://');
       const keyProblem = hostPublicKeyProblem(t.host_key, t.host_public_key);
       if (keyProblem) out.push(keyProblem);
     }
@@ -192,10 +267,11 @@ export class DockerTarget implements PipelineTargetRunner {
 
   async dryRun(step: PipelineStep, pipeline: PipelineTargetPipeline, signal?: AbortSignal): Promise<PipelineCheck[]> {
     const t = settings(step);
-    if (!t.url) return [];
+    const { conn } = this.connection(t, pipeline.project_id);
+    if (!conn) return [];
     let endpoint: DockerEndpoint;
     try {
-      endpoint = dockerEndpoint(t.url);
+      endpoint = dockerEndpoint(conn.url);
     } catch (err) {
       return [{ check: 'docker url', status: 'error', detail: (err as Error).message }];
     }
@@ -227,14 +303,15 @@ export class DockerTarget implements PipelineTargetRunner {
   async run(ctx: PipelineStepContext): Promise<PipelineStepResult> {
     const t = settings(ctx.step);
     const problems = this.validate(ctx.step, { id: ctx.run.pipeline_id, project_id: ctx.run.project_id, name: '' });
-    if (!t.url) problems.push('url is required');
+    const { conn, problems: missing } = this.connection(t, ctx.run.project_id);
+    if (!conn && !problems.length) problems.push(...(missing.length ? missing : ['url or integration is required']));
     if (problems.length) throw new Error(`docker: ${problems.join('; ')}`);
-    const endpoint = dockerEndpoint(t.url!);
+    const endpoint = dockerEndpoint(conn!.url);
     const env: Record<string, string> = {};
     if (endpoint.kind === 'tls') {
-      env[ENV.ca] = ctx.secret(t.ca_secret!).trim();
-      env[ENV.cert] = ctx.secret(t.cert_secret!).trim();
-      env[ENV.key] = ctx.secret(t.key_secret!).trim();
+      env[ENV.ca] = ctx.secret(conn!.ca!).trim();
+      env[ENV.cert] = ctx.secret(conn!.cert!).trim();
+      env[ENV.key] = ctx.secret(conn!.key!).trim();
     } else {
       const chosen = await this.hostKeys.resolve({
         runId: ctx.run.id,
@@ -248,7 +325,7 @@ export class DockerTarget implements PipelineTargetRunner {
       });
       if (ctx.signal.aborted) throw new Error('aborted');
       if (chosen.fresh) ctx.log(`vibem: pinned the host key of ${endpoint.host} on first use: ${chosen.fingerprint}\n`);
-      env[ENV.sshKey] = openSshPrivateKey(ctx.secret(t.key_secret!).trim());
+      env[ENV.sshKey] = openSshPrivateKey(ctx.secret(conn!.key!).trim());
       env[ENV.knownHosts] = `${hostPattern(endpoint)} ${chosen.key}`;
     }
     // What earlier docker steps of this run replaced: the rollback's images.
@@ -257,7 +334,7 @@ export class DockerTarget implements PipelineTargetRunner {
     if (previous.size) {
       env.VIBEM_REPLACED_IMAGES = [...previous].map(([n, i]) => `${n}=${i}`).join(' ');
     }
-    ctx.log(`vibem: docker engine ${endpoint.dockerHost}\n`);
+    ctx.log(`vibem: docker engine ${endpoint.dockerHost}${conn!.from === 'url' ? '' : ` (${conn!.from})`}\n`);
     const res = await this.opts.node.runOnNode(
       ctx,
       {},

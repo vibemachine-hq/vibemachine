@@ -4117,6 +4117,10 @@ export async function buildApp({
               node,
               pins: hostKeyPins,
               hostKeys,
+              // Docker-host integrations (VM-1157).
+              ...(integrationService
+                ? { integration: (ref: string, projectId: string | null) => integrationService.forStep(ref, projectId) }
+                : {}),
             }),
             ...(integrationService
               ? {

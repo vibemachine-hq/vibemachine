@@ -4097,3 +4097,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   and checks (`HostKeys` with a per-step key scan), so a scan is not shared with the master's or another step's;
   (3) the log comes when the container ends (no live lines); (4) the dry-run starts no container, so it does not
   check a via-node host key.
+- **2026-12-08 — Docker-host integrations keep the engine in `settings.docker_host`; pins stay on the step (task
+  VM-1157).** An integration's `url` is http(s) without credentials (§17.44), so a Docker engine
+  (`tcp://host:2376`, `ssh://user@host`) goes in the provider setting `docker_host` (a dialog field), the SSH key or
+  TLS client key in `auth.secret` and the TLS CA and client certificate in `auth.extra.ca`/`cert`. Host key pins of
+  an ssh:// engine are written into the pipeline's steps that use the integration, like an inline url, not into the
+  integration: a pipeline run never changes an integration, and the pin stays owner-visible in the pipeline history.

@@ -125,6 +125,17 @@ export const INTEGRATION_SETTING_FIELDS: Readonly<Record<string, readonly Integr
       required: true,
     },
   ],
+  docker: [
+    {
+      key: 'docker_host',
+      label: 'Docker host',
+      help:
+        'tcp://host:2376 (TLS: the client key as the secret, the CA and client certificate as extra secrets ca and ' +
+        'cert) or ssh://user@host[:port] (the SSH key as the secret). Pipeline docker steps use it (VM-1157).',
+      placeholder: 'ssh://deploy@docker.example.com',
+      required: true,
+    },
+  ],
   smtp: [
     { key: 'from', label: 'Sender', help: 'Sender address the server accepts for the login.', required: true },
     {

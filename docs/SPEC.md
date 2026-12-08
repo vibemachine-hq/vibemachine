@@ -6578,8 +6578,13 @@ dir is the first of HOME, the workspace and TMPDIR where a file may execute (/tm
 the engine's running containers before and after the command: changed or removed ones are output as
 `replaced_images` and `previous_image_<name>`, and the target keeps the first image each container had in the run,
 so every later docker step of the run, rollback steps after a failed deploy included (whose outputs the executor
-drops), gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES` to redeploy it. Docker-host integrations
-come with VM-1157. **portainer** (VM-850, `targets/portainer.ts`): runs like a node step (fresh checkout; `file`,
+drops), gets `VIBEM_PREVIOUS_IMAGE_<NAME>` and `VIBEM_REPLACED_IMAGES` to redeploy it. *Docker-host integrations
+(VM-1157):* `integration` names a `docker` integration (kind `deploy`) instead of `url` and secrets (both together are
+refused at save): the engine is its `settings.docker_host` (`tcp://host:2376` or `ssh://user@host[:port]`; an
+integration's `url` is http(s) only), the SSH key or the TLS client key its `auth.secret`, the TLS CA and client
+certificate `auth.extra.ca` and `auth.extra.cert`. It must exist, be enabled and allowed for the project. The rest is
+the same transport; host key pins of an ssh:// engine stay on the step (the first use writes them there, as for an
+inline url). **portainer** (VM-850, `targets/portainer.ts`): runs like a node step (fresh checkout; `file`,
 default `docker-compose.yml`) and calls Portainer's API there with `curl` and `jq` (run image), the integration's
 `url` and API token (`auth.secret`, sent as `X-API-Key` from a header file of a private dir, never argv). The
 integration must exist, be enabled, allowed for the project and of provider `portainer` with a url and a token.
