@@ -300,6 +300,14 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await expect(catalog.getByText('failed on pi5-master').filter({ visible: true }).first()).toBeVisible();
   await check(page, w, info, 'vm875-tools');
 
+  // Long groups collapse to their every-node rows plus a few (VM-1268); 'Show n more' opens one group.
+  await expect(catalog.getByRole('button', { name: /^Show \d+ more in / }).first()).toBeVisible();
+  const moreQuality = catalog.getByRole('button', { name: /^Show \d+ more in Code quality$/ });
+  if (await moreQuality.count()) {
+    await moreQuality.click();
+    await expect(moreQuality).toHaveCount(0);
+  }
+
   // A switch stages the every-node list into the Save bar.
   const hadolint = catalog.getByRole('switch', { name: 'Preinstall hadolint' });
   await hadolint.click();
@@ -316,6 +324,27 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await expect(drawer.getByRole('button', { name: 'Roll back to 2.1.318' })).toBeVisible();
   await expect(drawer.getByRole('radiogroup', { name: 'Update policy of claude' })).toBeVisible();
   await expect(drawer.getByRole('button', { name: /Pin current \(2\.1\.325\)/ })).toBeVisible();
+  // The registry's newest version (VM-1268): none checked on this seed; Check now is played back (no registry call).
+  const newestLine = drawer.getByTestId('tool-newest');
+  await expect(newestLine).toContainText('Newest version: not checked yet');
+  await page.route('**/api/v1/tools/catalog/claude/latest', (r) =>
+    r.request().method() === 'POST'
+      ? r.fulfill({
+          json: {
+            name: 'claude',
+            package: '@anthropic-ai/claude-code',
+            latest: '2.1.330',
+            checked_at: new Date().toISOString(),
+            source: 'now',
+            error: null,
+          },
+        })
+      : r.fallback(),
+  );
+  await newestLine.getByRole('button', { name: 'Check now' }).click();
+  await expect(newestLine).toContainText('Newest version 2.1.330');
+  await expect(newestLine).toContainText('checked just now');
+  await expect(newestLine.getByText('update', { exact: true })).toBeVisible();
   await check(page, w, info, 'vm875-drawer-tool');
   await drawer.getByRole('button', { name: 'Close' }).first().click();
   await expect(drawer).toHaveCount(0);

@@ -20,6 +20,7 @@ import { configValue, stageValue } from '../settings/GeneralSettings.js';
 import { AdvancedNix } from './AdvancedNix.js';
 import {
   byCategory,
+  collapseGroup,
   CATALOG_FILTERS,
   filterCounts,
   matchesFilter,
@@ -242,6 +243,8 @@ function CatalogCard({
   const [text, setText] = useState('');
   const [layout, setLayout] = useState<'list' | 'node'>('list');
   const [checked, setChecked] = useState<string | null>(null);
+  // Categories the owner opened with 'Show n more' (VM-1268); groups collapse only in the unfiltered list.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const noNode = !!states.nodes.data && states.ready.length === 0;
   const check = useMutation({
     mutationFn: async () => {
@@ -370,48 +373,75 @@ function CatalogCard({
             <span className="text-right">Preinstall</span>
           </div>
           <ul className="divide-y divide-bd" aria-label="Tool catalog">
-            {byCategory(shown).flatMap(([category, items]) => [
-              <li
-                key={`category:${category}`}
-                className="vm-label flex justify-between gap-2 bg-s2 px-4 py-1.5"
-                data-testid="tool-category"
-              >
-                <span>{category}</span>
-                <span className="font-normal normal-case">
-                  {items.every((t) => t.source === 'image')
-                    ? 'built in'
-                    : `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`}
-                </span>
-              </li>,
-              ...items.map((t) => (
-                <ToolRow
-                  key={t.name}
-                  tool={t}
-                  cells={cells.get(t.name)!}
-                  wanted={wanted(t.name)}
-                  staged={wanted(t.name) !== stored.includes(t.name)}
-                  pinned={!!cfg.pins[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
-                  active={open === t.name}
-                  onOpen={() => onOpen(t.name)}
-                  control={
-                    t.source === 'image' ? (
-                      <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>
-                    ) : (
-                      <span className="flex items-center gap-2">
-                        <span className="text-[11px] whitespace-nowrap text-tx3 max-md:hidden">
-                          {wanted(t.name) ? 'every node' : 'on demand'}
+            {byCategory(shown).flatMap(([category, items]) => {
+              const collapse = filter === 'all' && source === 'any' && !text.trim() && !expanded.has(category);
+              const { visible, hidden } = collapse
+                ? collapseGroup(
+                    items,
+                    (t) =>
+                      wanted(t.name) ||
+                      failed.has(t.name) ||
+                      open === t.name ||
+                      wanted(t.name) !== stored.includes(t.name) ||
+                      !!cfg.pins[t.name],
+                  )
+                : { visible: items, hidden: 0 };
+              return [
+                <li
+                  key={`category:${category}`}
+                  className="vm-label flex justify-between gap-2 bg-s2 px-4 py-1.5"
+                  data-testid="tool-category"
+                >
+                  <span>{category}</span>
+                  <span className="font-normal normal-case">
+                    {items.every((t) => t.source === 'image')
+                      ? 'built in'
+                      : `${items.filter((t) => wanted(t.name)).length} of ${items.length} on every node`}
+                  </span>
+                </li>,
+                ...visible.map((t) => (
+                  <ToolRow
+                    key={t.name}
+                    tool={t}
+                    cells={cells.get(t.name)!}
+                    wanted={wanted(t.name)}
+                    staged={wanted(t.name) !== stored.includes(t.name)}
+                    pinned={!!cfg.pins[t.name] || !!(t.source === 'nix' && packages?.pins[t.package])}
+                    active={open === t.name}
+                    onOpen={() => onOpen(t.name)}
+                    control={
+                      t.source === 'image' ? (
+                        <span className="text-[11px] whitespace-nowrap text-tx3">in the run image</span>
+                      ) : (
+                        <span className="flex items-center gap-2">
+                          <span className="text-[11px] whitespace-nowrap text-tx3 max-md:hidden">
+                            {wanted(t.name) ? 'every node' : 'on demand'}
+                          </span>
+                          <Toggle
+                            label={`Preinstall ${t.name}`}
+                            on={wanted(t.name)}
+                            onChange={(next) => toggle(t.name, next)}
+                          />
                         </span>
-                        <Toggle
-                          label={`Preinstall ${t.name}`}
-                          on={wanted(t.name)}
-                          onChange={(next) => toggle(t.name, next)}
-                        />
-                      </span>
-                    )
-                  }
-                />
-              )),
-            ])}
+                      )
+                    }
+                  />
+                )),
+                ...(hidden
+                  ? [
+                      <li key={`more:${category}`} className="px-4 py-1.5">
+                        <button
+                          type="button"
+                          className="text-[12px] text-blue hover:underline max-md:py-2"
+                          onClick={() => setExpanded((cur) => new Set([...cur, category]))}
+                        >
+                          {`Show ${hidden} more in ${category}`}
+                        </button>
+                      </li>,
+                    ]
+                  : []),
+              ];
+            })}
           </ul>
           <DotsLegend nodes={states.refs} />
         </>

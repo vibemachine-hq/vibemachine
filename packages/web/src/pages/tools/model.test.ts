@@ -2,6 +2,7 @@ import type { NodeNixProfile, NodeNixProfiles, NodeTools, PackagesOverview } fro
 import { describe, expect, it } from 'vitest';
 import {
   catalogEntryOf,
+  collapseGroup,
   filterCounts,
   nodeCells,
   profileCell,
@@ -191,5 +192,19 @@ describe('node profiles (VM-1267)', () => {
     ];
     expect(unlistedTools(tools, listed).map((t) => t.name)).toEqual(['aider']);
     expect(unlistedTools(null, listed)).toEqual([]);
+  });
+});
+
+describe('catalog group collapse (VM-1268)', () => {
+  const items = ['a', 'b', 'c', 'd', 'e', 'f'];
+  it('keeps the rows that matter, fills up to 3 in order and hides the rest', () => {
+    expect(collapseGroup(items, () => false)).toEqual({ visible: ['a', 'b', 'c'], hidden: 3 });
+    expect(collapseGroup(items, (t) => t === 'e')).toEqual({ visible: ['a', 'b', 'e'], hidden: 3 });
+    expect(collapseGroup(items, (t) => 'bdef'.includes(t))).toEqual({ visible: ['b', 'd', 'e', 'f'], hidden: 2 });
+  });
+  it('shows everything when fewer than 2 rows would hide', () => {
+    expect(collapseGroup(items.slice(0, 4), () => false)).toEqual({ visible: ['a', 'b', 'c', 'd'], hidden: 0 });
+    expect(collapseGroup(items, (t) => t !== 'a')).toEqual({ visible: items, hidden: 0 });
+    expect(collapseGroup([], () => false)).toEqual({ visible: [], hidden: 0 });
   });
 });

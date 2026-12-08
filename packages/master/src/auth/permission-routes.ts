@@ -275,6 +275,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getToolCatalog: 'tools.catalog',
   addCatalogEntry: 'tools.catalog',
   removeCatalogEntry: 'tools.catalog',
+  getToolLatest: 'tools.catalog',
+  checkToolLatest: 'tools.catalog',
   setNixpkgs: 'tools.catalog',
   previewNixpkgs: 'tools.catalog',
   pinPackage: 'tools.catalog',

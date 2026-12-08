@@ -4644,6 +4644,9 @@ System-level packages (what one would `apt install`) are installed **without roo
   project entries, the tools of the node's tool dir that no list names, and Retry (a sync, or an update for a tool) and
   Logs (the last lines of Nix's output; the node keeps what its last converge of each profile failed on in
   `<data>/nix/var/vibem/failures.json`) on a failed row.
+  The catalog collapses long groups to the rows that matter (on every node, failed, pinned, open, unsaved) plus a few
+  ("Show n more in <category>", only in the unfiltered list), and a tool's drawer shows the registry's newest version,
+  when it was checked and Check now (`GET|POST /tools/catalog/:name/latest`, VM-1268).
 - **Relation to tools**: agent CLIs (claude, codex) and Playwright browsers keep their official installers (§17.30,
   decision 45); other catalog utilities (ripgrep, jq, ffmpeg, …) may use nixpkgs as their source. Language package
   managers (npm/uv/cargo/go) into `tools/` stay available for language-level tools. Project-specific needs that require

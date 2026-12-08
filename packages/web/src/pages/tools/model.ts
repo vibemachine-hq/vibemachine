@@ -56,6 +56,26 @@ export function byCategory<T extends { category: string }>(tools: readonly T[]):
     .map(([c, items]) => [categoryLabel(c), items]);
 }
 
+/** Rows a catalog group shows before 'Show n more in <category>' (design VM-877 01, VM-1268). */
+export const GROUP_ROWS = 3;
+
+/**
+ * A catalog group collapsed (VM-1268): rows that matter (`keep`: on every node, failed, pinned, open, staged…) always
+ * show, the others in order until {@link GROUP_ROWS} rows show; the rest is hidden. Fewer than 2 hidden rows are not
+ * worth a 'Show more' line: then everything shows.
+ */
+export function collapseGroup<T>(
+  items: readonly T[],
+  keep: (t: T) => boolean,
+  rows = GROUP_ROWS,
+): { visible: T[]; hidden: number } {
+  const kept = items.filter(keep).length;
+  let room = Math.max(0, rows - kept);
+  const visible = items.filter((t) => keep(t) || (room > 0 && room-- > 0));
+  const hidden = items.length - visible.length;
+  return hidden < 2 ? { visible: [...items], hidden: 0 } : { visible, hidden };
+}
+
 /** `1.3 GB` / `420 MB`. */
 export function sizeLabel(mb: number): string {
   if (mb <= 0) return '–';

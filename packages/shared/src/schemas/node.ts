@@ -909,6 +909,26 @@ export const ToolCatalogCustom = named(
 );
 export type ToolCatalogCustom = z.infer<typeof ToolCatalogCustom>;
 
+/** `GET|POST /tools/catalog/:name/latest` (VM-1268): the registry's newest version of a `tool` entry. */
+export const ToolLatest = named(
+  'ToolLatest',
+  z.object({
+    name: z.string(),
+    /** npm package asked. */
+    package: z.string(),
+    /** Newest published version; null = never checked (no tool_update check of a node had it, no Check now yet). */
+    latest: z.string().nullable(),
+    /** When that version was found (ISO); null with `latest`. */
+    checked_at: z.string().nullable(),
+    /** check = a node's tool_update job, now = an on-demand check (Check now). */
+    source: z.enum(['check', 'now']).nullable(),
+    /** The last on-demand check failed (the registry's message); `latest` keeps the older answer. */
+    error: z.string().nullable(),
+  }),
+  "The registry's newest version of a catalog tool and when it was checked",
+);
+export type ToolLatest = z.infer<typeof ToolLatest>;
+
 export const ToolCatalogNameParams = z.object({ name: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/) });
 
 /** `POST /nodes/:id/tools/:name/update` and `/rollback` body. */

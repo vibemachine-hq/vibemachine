@@ -365,6 +365,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getToolCatalog: { operationId: 'getToolCatalog', method: 'GET', path: '/tools/catalog', body: false },
   addCatalogEntry: { operationId: 'addCatalogEntry', method: 'POST', path: '/tools/catalog/custom', body: true },
   removeCatalogEntry: { operationId: 'removeCatalogEntry', method: 'DELETE', path: '/tools/catalog/custom/:name', body: false },
+  getToolLatest: { operationId: 'getToolLatest', method: 'GET', path: '/tools/catalog/:name/latest', body: false },
+  checkToolLatest: { operationId: 'checkToolLatest', method: 'POST', path: '/tools/catalog/:name/latest', body: false },
   getToolList: { operationId: 'getToolList', method: 'GET', path: '/tools/list', body: false },
   editToolList: { operationId: 'editToolList', method: 'POST', path: '/tools/list', body: true },
   migrateTools: { operationId: 'migrateTools', method: 'POST', path: '/tools/migrate', body: true },
