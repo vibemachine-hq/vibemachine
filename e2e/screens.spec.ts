@@ -19275,3 +19275,54 @@ test('wide screens: prose keeps its 72ch measure — workshop summary, controlle
     }
   }
 });
+
+test('wide screens: the top bar and the scheduler banner sit in the page column — edges match the content (VM-1264)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the column is centred only on wide screens');
+  test.setTimeout(loadMs(180_000));
+  const w = watch(page);
+  // The seed's scheduler is off: the banner shows on the Dashboard and project pages.
+  const pages: [string, string][] = [
+    ['dashboard', '/'],
+    ['board', '/projects/shop/board'],
+    ['inbox', '/inbox'],
+    ['settings', '/settings/general'],
+  ];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      for (const [name, path] of pages) {
+        await page.goto(`${base()}${path}`);
+        await settle(page);
+        const tag = `${name} at ${width} (${theme})`;
+        const col = (await page.locator('main > *').first().boundingBox())!;
+        const title = (await page.locator('header h1').boundingBox())!;
+        const live = (await page
+          .locator('header')
+          .getByText(/^(live|connecting|offline)$/)
+          .boundingBox())!;
+        expect(Math.abs(title.x - col.x), `${tag}: top-bar title starts at the column`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(live.x + live.width - (col.x + col.width)),
+          `${tag}: top bar ends at the column`,
+        ).toBeLessThanOrEqual(1);
+        const banner = page.getByRole('status').filter({ hasText: 'Scheduler is off' });
+        if (name === 'dashboard' || name === 'board') {
+          const icon = (await banner.locator('svg').first().boundingBox())!;
+          const turnOn = (await banner.getByRole('button', { name: 'Turn on' }).boundingBox())!;
+          expect(Math.abs(icon.x - col.x), `${tag}: banner starts at the column`).toBeLessThanOrEqual(1);
+          expect(
+            Math.abs(turnOn.x + turnOn.width - (col.x + col.width)),
+            `${tag}: Turn on ends at the column`,
+          ).toBeLessThanOrEqual(1);
+          // The banner's background still spans the main area.
+          expect((await banner.boundingBox())!.width, `${tag}: banner background`).toBeGreaterThan(col.width);
+        }
+        if (width === 1920) await check(page, w, info, `vm1264-${name}-${theme}`);
+      }
+    }
+  }
+});

@@ -41,6 +41,7 @@ import { useBuildWatch, type UpdateState } from '../lib/update.js';
 import { applyTheme, saveTheme, storedTheme } from '../lib/theme.js';
 import { clearDrafts } from '../ui/drafts.js';
 import { SchedulerBanner } from '../ui/scheduler.js';
+import { COLUMN, COLUMN_GUTTER } from '../ui/column.js';
 import { CommandPalette } from './CommandPalette.js';
 import { Logo } from './Logo.js';
 import { NAV, NAV_LOW, PHONE_TABS, isActive, titleOf, type NavItem } from './nav.js';
@@ -407,35 +408,40 @@ function TopBar({ title, live }: { title: string; live: LiveState }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
   return (
-    <header className="flex h-[58px] shrink-0 items-center gap-4 border-b border-bd bg-bg px-6 max-md:h-[52px] max-md:px-3">
-      <span className="md:hidden">
-        <Logo compact />
-      </span>
-      <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">{title}</h1>
-      <form role="search" onSubmit={submit} className="relative max-md:hidden">
-        <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
-        <input
-          id="global-search"
-          type="search"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Search…"
-          aria-label="Search"
-          className="h-8 w-[280px] rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
-        />
-        <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
-          Ctrl K
-        </kbd>
-      </form>
-      <Link
-        to="/search"
-        className="flex h-11 w-11 items-center justify-center rounded-md text-tx2 md:hidden"
-        aria-label="Search"
-      >
-        <Search size={18} strokeWidth={1.8} />
-      </Link>
-      <HealthBadge />
-      <LivePill state={live} />
+    <header className="shrink-0 border-b border-bd bg-bg">
+      {/* Title and controls sit in the page column, so their edges match the page's on wide screens (VM-1264). */}
+      <div className={COLUMN_GUTTER}>
+        <div className={`${COLUMN} flex h-[58px] items-center gap-4 max-md:h-[52px]`}>
+          <span className="md:hidden">
+            <Logo compact />
+          </span>
+          <h1 className="min-w-0 flex-1 truncate text-[16px] font-[650] md:text-[18px]">{title}</h1>
+          <form role="search" onSubmit={submit} className="relative max-md:hidden">
+            <Search size={14} className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" />
+            <input
+              id="global-search"
+              type="search"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Search…"
+              aria-label="Search"
+              className="h-8 w-[280px] rounded-md border border-bd bg-s1 pr-14 pl-8 text-tx placeholder:text-tx3"
+            />
+            <kbd className="pointer-events-none absolute top-1/2 right-2 -translate-y-1/2 rounded border border-bd px-1 font-mono text-[10px] text-tx3">
+              Ctrl K
+            </kbd>
+          </form>
+          <Link
+            to="/search"
+            className="flex h-11 w-11 items-center justify-center rounded-md text-tx2 md:hidden"
+            aria-label="Search"
+          >
+            <Search size={18} strokeWidth={1.8} />
+          </Link>
+          <HealthBadge />
+          <LivePill state={live} />
+        </div>
+      </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} initialQuery={q} />
     </header>
   );
