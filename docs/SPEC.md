@@ -6111,7 +6111,10 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   suites against a fake GitLab over the real built-in registry (`packages/master/test/fake-gitlab-registry.ts`:
   images project, group and user namespaces) in the gate; live with `VIBEM_IT_GITLAB_REGISTRY_TOKEN/PROJECT`
   [`VIBEM_IT_GITLAB_URL`, `VIBEM_IT_GITLAB_REGISTRY_URL`] (`packages/master/test/gitlab-registry.contract.test.ts`):
-  gitlab.com test account or a GitLab CE with its registry on, never the gate.
+  gitlab.com test account or a GitLab CE with its registry on, never the gate. The kit's `gitlab` service (VM-1220)
+  turns GitLab CE's registry on (plain http next to it, external_url = the tests' address so the token realm is
+  reachable), creates `vibem-it/vibemachine-images` and exports these variables: `node scripts/it-services.mjs run
+  gitlab --heavy -- pnpm vitest run packages/master/test/gitlab-registry.contract.test.ts` (nightly, VM-1149).
 - **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
   (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider

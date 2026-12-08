@@ -31,6 +31,15 @@ const RUN_SUFFIX = process.env.VIBEM_RUN_ID ? process.env.VIBEM_RUN_ID.slice(-8)
 export const IN_RUN = Boolean(process.env.VIBEM_RUN_ID) && process.env.DOCKER_HOST === 'unix:///var/run/docker.sock';
 const LABEL = 'it-service.vibemachine'; // the run's Docker proxy reserves the vibem.* labels
 
+/** GitLab CE's container registry (VM-1220): its port in the container and, on the host, its published test port. */
+const GITLAB_REGISTRY_PORT = 5050;
+const GITLAB_REGISTRY_TEST_PORT = 3103;
+/** The registry's address next to GitLab's own `url` (same host: the container name in runs, 127.0.0.1 on the host). */
+export function gitlabRegistryUrl(url) {
+  const host = new URL(url).hostname;
+  return `http://${host}:${IN_RUN ? GITLAB_REGISTRY_PORT : GITLAB_REGISTRY_TEST_PORT}`;
+}
+
 const pw = () => `${randomBytes(18).toString('base64url')}Aa1`;
 
 /** Gitea and Forgejo share their admin CLI and API; `bin` is the CLI inside the image. */
@@ -670,6 +679,21 @@ export const SERVICES = {
     ready: '/-/readiness',
     heavy: true,
     readySeconds: 900,
+    // VM-1220: external_url = the address tests use (nginx stays on 80), so clone URLs and the registry's token realm
+    // (`<external_url>/jwt/auth`) are reachable; the container registry on plain http (5050 on the service network in
+    // runs; 127.0.0.1:3103 on the host) for the live registry contract (gitlab-registry.contract.test.ts).
+    env: (url) => ({
+      GITLAB_OMNIBUS_CONFIG: [
+        `external_url '${url}'`,
+        "nginx['listen_port'] = 80",
+        "nginx['listen_https'] = false",
+        `registry_external_url '${gitlabRegistryUrl(url)}'`,
+        `registry_nginx['listen_port'] = ${GITLAB_REGISTRY_PORT}`,
+        "registry_nginx['listen_https'] = false",
+        "gitlab_rails['registry_enabled'] = true",
+      ].join('; '),
+    }),
+    args: () => (NETWORK ? [] : ['-p', `127.0.0.1:${GITLAB_REGISTRY_TEST_PORT}:${GITLAB_REGISTRY_PORT}`]),
     // Tokens for the gitlab adapter's live contract suite (VM-831): an admin token with every scope the platform
     // uses, a read_api-only one (missing_scopes) and a group vibem-it as owner. Set with gitlab-rails (documented
     // "create a personal access token programmatically"), so the values are known without parsing output.
@@ -692,9 +716,32 @@ export const SERVICES = {
         body: JSON.stringify({ name: 'vibem-it', path: 'vibem-it', visibility: 'private' }),
       });
       if (!res.ok) throw new Error(`creating the test group answered ${res.status}`);
-      return { TOKEN: token, SCOPED_TOKEN: scoped, OWNER: 'vibem-it' };
+      const group = /** @type {{ id: number }} */ (await res.json());
+      // The registry contract's project (VM-1220): pushes and cleans its own repositories there.
+      const project = await fetch(`${ctx.url}/api/v4/projects`, {
+        method: 'POST',
+        headers: { 'private-token': token, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          name: 'vibemachine-images',
+          path: 'vibemachine-images',
+          namespace_id: group.id,
+          visibility: 'private',
+          container_registry_access_level: 'enabled',
+        }),
+      });
+      if (!project.ok) throw new Error(`creating the registry test project answered ${project.status}`);
+      return {
+        TOKEN: token,
+        SCOPED_TOKEN: scoped,
+        OWNER: 'vibem-it',
+        REGISTRY_URL: gitlabRegistryUrl(ctx.url),
+        REGISTRY_TOKEN: token,
+        REGISTRY_PROJECT: 'vibem-it/vibemachine-images',
+      };
     },
-    exports: 'URL, TOKEN (root, all scopes), SCOPED_TOKEN (read_api), OWNER (group vibem-it)',
+    exports:
+      'URL, TOKEN (root, all scopes), SCOPED_TOKEN (read_api), OWNER (group vibem-it), REGISTRY_URL (plain http), ' +
+      'REGISTRY_TOKEN (api, read_registry, write_registry), REGISTRY_PROJECT (vibem-it/vibemachine-images)',
   },
   harbor: {
     image: `goharbor/* ${HARBOR_VERSION}`,
