@@ -71,7 +71,9 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
   column, prose keeps a readable measure of its own (transcript messages and chat summaries at most 72ch); the
   project tab-bar divider ends at the column edges. Below 1240 px plus the sidebar and padding the column simply
   fills the main area (1280/390 layouts unchanged). Full-height tools (Workbench, Chats, run transcript) follow their
-  own layout.
+  own layout. The run page fits 1280×800 (VM-1235): above it the project header is compact on desktop (the name on
+  one line, cut with the full name as its title; no plain scheduler line — blockers, draining and pause points still
+  show), and from `lg` the read-only banner sits at the top of the side column instead of above the transcript.
 - Everything is reachable by URL (`/projects/:slug/board?task=SM-312`), drawers included.
 - Live data via WS `/events`; new items fade in, never reorder under the cursor.
 

@@ -815,7 +815,7 @@ test('account plan: shown in place of "subscription", set in the Edit dialog (VM
   await expect(page.getByText('claude · subscription').locator('visible=true').first()).toBeVisible();
 });
 
-test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer (VM-937)', async ({
+test('run page layout: no overflow at 1280/1440/2000, transcript box ends above the pinned composer, fits at 1280×800 (VM-937, VM-1235)', async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -866,10 +866,20 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     run.image_digest = `sha256:${'4250c6c459f1'.repeat(5)}`;
     await r.fulfill({ response: res, json: run });
   });
-  const widths = info.project.name === 'phone' ? [390] : [1280, 1440, 2000];
+  // 1280×800 is the desktop reference size (VM-1235): the compact project header and the read-only banner in the
+  // side column leave the transcript room there too.
+  const sizes: [number, number][] =
+    info.project.name === 'phone'
+      ? [[390, 844]]
+      : [
+          [1280, 800],
+          [1280, 900],
+          [1440, 900],
+          [2000, 900],
+        ];
   mkdirSync(join(SHOTS, info.project.name), { recursive: true });
-  for (const width of widths) {
-    await page.setViewportSize({ width, height: 900 });
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
     await page.goto(`${base()}/projects/shop/runs/${live.id}`);
     await settle(page);
     const main = page.locator('#main');
@@ -906,11 +916,18 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     ]);
     expect(b!.y + b!.height, `box above the composer at ${width}`).toBeLessThanOrEqual(c!.y + 0.5);
     expect(c!.y + c!.height, `composer in view at ${width}`).toBeLessThanOrEqual(m.bottom + 0.5);
-    if (width >= 1024) expect(m.scroll, `the run page fits at ${width}`).toBeLessThan(2);
+    if (width >= 1024) {
+      expect(m.scroll, `the run page fits at ${width}×${height}`).toBeLessThan(2);
+      expect(b!.height, `the box keeps more than its minimum at ${width}×${height}`).toBeGreaterThan(170);
+      // The read-only banner sits in the side column, not above the transcript.
+      await expect(
+        page.getByRole('complementary', { name: 'Run context' }).getByTestId('read-only-banner'),
+      ).toBeVisible();
+    }
     // The newest message sits inside the box, above the composer.
     const newest = await page.getByText('Step 90: must run vitest').boundingBox();
     expect(newest!.y + newest!.height).toBeLessThanOrEqual(b!.y + b!.height + 0.5);
-    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}.png`) });
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}x${height}.png`) });
     // Scrolled into the middle: rows that pass the box's top fade out under a solid edge below the filter chips.
     await box.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
     const fade = await box.evaluate((el) => getComputedStyle(el).maskImage || getComputedStyle(el).webkitMaskImage);
@@ -920,7 +937,26 @@ test('run page layout: no overflow at 1280/1440/2000, transcript box ends above 
     // The page scrolled to its end (phones): the composer is still the last thing in view.
     await main.evaluate((el) => (el.scrollTop = el.scrollHeight));
     await expect(composer).toBeInViewport();
-    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}-scrolled.png`) });
+    await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}x${height}-scrolled.png`) });
+  }
+  if (info.project.name !== 'phone') {
+    // A two-line project name (Kvartyrna) at 1280×800 (VM-1235): its name stays on one line and the page fits.
+    const kv = await api<Item>(page, '/projects/kvartyrna-bukhhalteriia');
+    const kvRun = (
+      await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${kv.id}&limit=50`)
+    ).items.find((r) => r.status === 'running' && r.mode === 'test')!;
+    expect(kvRun).toBeTruthy();
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/runs/${kvRun.id}`);
+    await settle(page);
+    const name = page.getByTestId('project-head').getByRole('heading', { level: 1 });
+    const lines = await name.evaluate((el) =>
+      Math.round(el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight)),
+    );
+    expect(lines, 'the project name is one line on the run page').toBe(1);
+    const scroll = await page.locator('#main').evaluate((el) => el.scrollHeight - el.clientHeight);
+    expect(scroll, 'the Kvartyrna run page fits at 1280×800').toBeLessThan(2);
+    await page.screenshot({ path: join(SHOTS, info.project.name, 'vm1235-run-layout-kvartyrna-1280x800.png') });
   }
   expect(w.problems, 'run page layout: errors').toEqual([]);
 });
@@ -3509,16 +3545,17 @@ test('controller chat: messages sent mid-turn wait in the Queued block, editable
   expect(w.problems, 'controller-queued: errors').toEqual([]);
 });
 
-test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353)', async ({
+test('project tabs: the active tab is fully in view on every tab after the counts load; all fit at 1280 (VM-353, VM-1258)', async ({
   page,
 }, info) => {
-  // 15 tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
-  test.setTimeout(75_000);
+  // 15 tabs and 2 workshop tabs, each loaded and settled: a loop of page loads, so a budget of its own (stretched by load; VM-588).
+  test.setTimeout(90_000);
   const w = watch(page);
   const phone = info.project.name === 'phone';
   /** The active item lies inside its row (2 px tolerance for the underline). */
   const inView = async (row: ReturnType<Page['locator']>) => {
-    const active = row.locator('[aria-current="page"]');
+    // The current tab's link, or the More toggle while a tab behind it is current (VM-1258).
+    const active = row.locator('[aria-current="page"], [data-current-tab]').first();
     const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
     return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
   };
@@ -3550,6 +3587,11 @@ test('project tabs: the active tab is fully in view on every tab after the count
     const moreRow = page.getByRole('navigation', { name: 'More project sections' });
     await expect(moreRow).toHaveCount(behindMore ? 1 : 0);
     await expect.poll(() => inView(behindMore ? moreRow : row), `${tab}: active tab in view`).toBe(true);
+    if (behindMore) {
+      // The main row keeps its current item, the More toggle, in view too (VM-1258: it was scrolled off at 390 px).
+      await expect(row.locator('button[aria-current="true"][data-current-tab]')).toHaveCount(1);
+      await expect.poll(() => inView(row), `${tab}: the More toggle in view`).toBe(true);
+    }
     if (!phone) {
       const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
       expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
@@ -3559,6 +3601,15 @@ test('project tabs: the active tab is fully in view on every tab after the count
       }
     }
     if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
+  }
+  // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
+  for (const tab of ['board', 'runs']) {
+    await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
+    await settle(page);
+    const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+    await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
+    await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
+    if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
   }
   // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
   for (const section of ['tools', 'notifications', 'diagnostics']) {
@@ -4095,7 +4146,7 @@ test('screen run artifacts: test report, table, screenshot compare (task 377)', 
   await check(page, w, info, 'run-artifacts-compare');
 });
 
-test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392)', async ({
+test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393, VM-371, VM-374, VM-391, VM-392, VM-1234)', async ({
   page,
 }, info) => {
   test.setTimeout(240_000);
@@ -4128,7 +4179,8 @@ test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393
   const laneRun = musicRuns.find((r) => r.lane_id && r.status === 'succeeded')!;
   const ended = musicRuns.find((r) => r.mode === 'dev' && r.status === 'succeeded' && !r.lane_id)!;
   const musicTest = musicRuns.find((r) => r.mode === 'test' && r.status === 'failed')!;
-  for (const r of [beforeStart, overLimit, chat, controller, shopLive, laneRun, ended, musicTest])
+  const lostMerge = musicRuns.find((r) => r.mode === 'merge' && r.status === 'lost')!;
+  for (const r of [beforeStart, overLimit, chat, controller, shopLive, laneRun, ended, musicTest, lostMerge])
     expect(r).toBeTruthy();
   const open = async (path: string) => {
     await page.goto(`${base()}${path}`);
@@ -4163,10 +4215,25 @@ test('run page: status texts, empty states, tabs, time bar and cosmetics (VM-393
     await expect(facts).not.toContainText('tokens');
     await expect(page.getByRole('button', { name: 'Expand all tool calls' })).toHaveCount(0);
     await expect(page.getByText(/0 msg/)).toHaveCount(0);
-    await expect(page.getByText('The run failed before the agent started — see the')).toBeVisible();
+    // The cause in place (VM-1234), then the link to its log, which has steps.
+    await expect(
+      page.getByText(
+        'The run failed before the agent started: workspace: remote transport file is not allowed on this node. See the',
+      ),
+    ).toBeVisible();
     await check(page, w, info, `run393-before-start-transcript-${theme}`);
     await page.getByRole('link', { name: 'Log', exact: true }).click();
     await expect(page.getByRole('radio', { name: 'Log' })).toHaveAttribute('aria-checked', 'true');
+    // A lost run without log steps opens on its Transcript, which says it was lost and why — no link to the empty
+    // Log (VM-1234: that was a dead end).
+    await open(`/projects/sync-music/runs/${lostMerge.id}`);
+    await expect(page.getByRole('radio', { name: 'Transcript' })).toHaveAttribute('aria-checked', 'true');
+    const transcript = page.getByRole('region', { name: 'Transcript' });
+    await expect(transcript).toContainText(
+      'The run was lost before its agent wrote anything: the node restarted; the session is gone.',
+    );
+    await expect(transcript.getByRole('link', { name: 'Log', exact: true })).toHaveCount(0);
+    await check(page, w, info, `run1234-lost-no-log-${theme}`);
     await open(`/projects/${long}/runs`);
     const row = phone
       ? page
@@ -16876,7 +16943,7 @@ test('dashboard shows node problems: live runs on an unreachable node warn, a no
   expect(w.problems).toEqual([]);
 });
 
-test("board live mark, runs rows and project header say when a live run's node is unreachable (VM-683)", async ({
+test("board live mark, runs rows, project header and the run page say when a live run's node is unreachable (VM-683, VM-1233)", async ({
   page,
 }, info) => {
   const w = watch(page);
@@ -16945,6 +17012,20 @@ test("board live mark, runs rows and project header say when a live run's node i
       /node pi5-master unreachable · last seen 7 min ago/,
     );
     await check(page, w, info, `runs683-node-down-${theme}`);
+    // The run page (VM-1233): red "node offline" beside the status and the node line under the facts, a still
+    // "node offline" mark instead of the pulsing live dot, and steer text that says the note cannot reach the agent now.
+    await page.goto(`${base()}/projects/sync-music/runs/${live.id}`);
+    await settle(page);
+    const runHeader = page.locator('header').filter({ has: page.getByRole('link', { name: 'All runs' }) });
+    await expect(runHeader.getByTestId('run-node-down')).toContainText('node offline');
+    const line = runHeader.getByTestId('run-node-down-text');
+    await expect(line).toContainText('node pi5-master unreachable · last seen 7 min ago');
+    await expect(line).toHaveCSS('color', await color('var(--red)'));
+    await expect(page.getByTestId('transcript-offline')).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Transcript' }).locator('.animate-pulse')).toHaveCount(0);
+    await expect(page.getByTestId('read-only-banner')).toContainText('once node pi5-master reports again');
+    await expect(page.getByText('write the note now, Send works once the node reports again')).toBeVisible();
+    await check(page, w, info, `run1233-node-down-${theme}`);
   }
   await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
   expect(w.problems).toEqual([]);

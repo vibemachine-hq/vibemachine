@@ -237,6 +237,8 @@ function ProjectView({
       <ProjectHeader
         project={project}
         stats={stats}
+        // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
+        compact={tab.path === 'runs' && !!runId}
         nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
       />
       {tab.path === 'board' ? (
@@ -368,6 +370,10 @@ function ProjectTabsNav({
             type="button"
             aria-expanded={moreOpen}
             aria-controls="project-more-tabs"
+            // The current item of the main row while one of its tabs is current: scrolled into view like a tab
+            // (VM-1258), announced as current.
+            aria-current={current.more ? 'true' : undefined}
+            data-current-tab={current.more ? '' : undefined}
             onClick={() => setMoreOpen((o) => !o)}
             className={`${TAB_CLASS} inline-flex items-center gap-1 ${current.more ? 'font-semibold text-tx' : 'text-tx2 hover:text-tx'}`}
           >
@@ -413,10 +419,17 @@ function ProjectHeader({
   project,
   stats,
   nav,
+  compact = false,
 }: {
   project: Project;
   stats: ReturnType<typeof useProjectStats>;
   nav: ReactNode;
+  /**
+   * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
+   * title) and the plain scheduler line ("Running: …") is left out — the run page says what runs. Blockers, draining
+   * and pause points still show.
+   */
+  compact?: boolean;
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
@@ -466,8 +479,11 @@ function ProjectHeader({
     // The name is inline text and the icons follow its last line (VM-423): a wrapped block heading took the whole
     // row's width and left the icons far right of a two-line name.
     // nowrap on the wrapper, normal inside the name: no line break between the last word and the icons.
-    <div className="min-w-0 text-[20px] leading-7 whitespace-nowrap">
-      <h1 title={project.name} className="inline font-[650] whitespace-normal break-words">
+    <div className={`min-w-0 text-[20px] leading-7 whitespace-nowrap ${compact ? 'flex items-center' : ''}`}>
+      <h1
+        title={project.name}
+        className={compact ? 'min-w-0 truncate font-[650]' : 'inline font-[650] whitespace-normal break-words'}
+      >
         {project.name}
       </h1>
       <span className="ml-1.5 inline-flex gap-1.5 align-middle">
@@ -555,7 +571,7 @@ function ProjectHeader({
     <>
       {blocker ? (
         <ProjectBlockerLine project={project} blocker={blocker} />
-      ) : (
+      ) : compact && !phone ? null : (
         <ProjectSchedulerLine projectId={project.id} />
       )}
       <DrainingLine projectId={project.id} />
@@ -585,7 +601,7 @@ function ProjectHeader({
         ) : (
           <header className="flex flex-col gap-2">
             <div className="flex items-start gap-x-4 gap-y-2">
-              <div className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
                 {title}
                 {state}
                 {pills}

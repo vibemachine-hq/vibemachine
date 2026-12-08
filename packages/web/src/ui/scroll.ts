@@ -1,8 +1,14 @@
 import { useEffect, useRef } from 'react';
 
-/** Scrolls `row` sideways so its active item (`[aria-current="page"]`) is fully in view; never vertically. */
+/**
+ * The active item of a tab row: the current page's link, or a control that stands for it (`data-current-tab`, e.g.
+ * the project tabs' More toggle while one of its tabs is current, VM-1258).
+ */
+export const ACTIVE_ITEM = '[aria-current="page"], [data-current-tab]';
+
+/** Scrolls `row` sideways so its active item (`ACTIVE_ITEM`) is fully in view; never vertically. */
 export function bringActiveIntoView(row: HTMLElement): void {
-  const el = row.querySelector<HTMLElement>('[aria-current="page"]');
+  const el = row.querySelector<HTMLElement>(ACTIVE_ITEM);
   if (!el) return;
   const r = row.getBoundingClientRect();
   const e = el.getBoundingClientRect();
@@ -10,7 +16,7 @@ export function bringActiveIntoView(row: HTMLElement): void {
 }
 
 /**
- * Horizontally scrolling tab rows: keeps the active item (`[aria-current="page"]`) in view whenever `key` changes —
+ * Horizontally scrolling tab rows: keeps the active item (`ACTIVE_ITEM`) in view whenever `key` changes —
  * horizontally only, the page never jumps vertically (task 347). Items that widen later (tab counts arriving, web
  * fonts loading, task VM-353) bring it back into view too, until the owner scrolls the row by hand.
  */

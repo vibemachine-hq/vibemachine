@@ -6,7 +6,7 @@
  * for failed runs); tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
 import { useQuery } from '@tanstack/react-query';
-import type { MessageAttachment, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
+import type { MessageAttachment, Node, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
@@ -44,7 +44,9 @@ import { RunLogView, useRunLog } from './RunLog.js';
 import { DiagnoseButton } from '../settings/DiagnoseButton.js';
 import { runKey, StopButton, StopControls, useRunAction } from './RunStop.js';
 import { canTakeover, isTakenOver, ReleaseButton, TakeoverBox, TakeoverButton } from './RunTakeover.js';
-import { RunAccount, useRunNames } from './RunsPage.js';
+import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
+import { nodeDownText } from '../../ui/nodeDown.js';
+import { useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
 
 export { runKey, StopButton } from './RunStop.js';
@@ -94,6 +96,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
       ? (raw as RunTab)
       : fallback;
   const names = useRunNames();
+  // Wide screens (the side column shows, lg) put the read-only banner beside the transcript, not above it (VM-1235):
+  // the transcript column keeps its height at 1280×800.
+  const wide = useMediaQuery(SIDE_QUERY);
   const artifacts = useRunArtifacts(runId);
   const retry = useOomRetry(q.data);
   const laneId = q.data?.lane_id ?? null;
@@ -121,6 +126,9 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   if (!q.data || (failedLike && !raw && log.isPending)) return <Note>Loading…</Note>;
   const run = q.data;
   const live = LIVE_STATUSES.has(run.status);
+  // An active run whose node stopped reporting (VM-608/683, VM-1233): red marks in the header, no pulsing "live".
+  const down = names.nodeDown(run);
+  const banner = live && !run.takeover ? <ReadOnlyBanner run={run} down={down} /> : null;
   // A taken-over run is idle: its terminal opens on the kept worktree (task 490).
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const session = sessionLink(run, project);
@@ -147,6 +155,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           <ModePill mode={run.mode} />
           {lane ? <LaneBadge lane={lane} /> : null}
           <StatusPill status={run.status} />
+          <NodeDownPill node={down} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />
@@ -193,6 +202,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           ) : null}
         </div>
         <RunMeta run={run} names={names} />
+        {down ? (
+          <p data-testid="run-node-down-text" className="pl-10 text-[12px] break-words text-red max-md:pl-0">
+            {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
+          </p>
+        ) : null}
         {run.started_at ? <TimeBar run={run} project={project} /> : null}
         {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{runReasonText(run)}</p> : null}
         <RunActivityBlock run={run} />
@@ -226,40 +240,33 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
         <RunLive
           run={run}
           project={project}
-          steer={canSteer(run) && !run.takeover ? <SteerBox run={run} /> : null}
+          steer={canSteer(run) && !run.takeover ? <SteerBox run={run} down={down} /> : null}
           stop={canStop(run) ? <StopControls run={run} /> : null}
         />
       ) : tab === 'transcript' ? (
         <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
           {/* The column the live transcript box fits into (VM-937): the box ends above the composer. */}
           <div data-fit-column className="flex min-w-0 flex-col gap-2">
-            {live && !run.takeover ? <ReadOnlyBanner run={run} /> : null}
+            {wide ? null : banner}
             <PromptRow run={run} />
             <RunTranscript
               key={run.id}
               runId={run.id}
               live={live}
+              offline={!!down}
               // A live transcript follows its end inside its own box (VM-399): opening the run never scrolls the run
               // header, its status and Stop / Take over out of view.
               boxed={live}
               fit
               empty={
                 isFailedLike(run.status) ? (
-                  <>
-                    {run.started_at
-                      ? 'The run failed before its agent wrote anything — see the '
-                      : 'The run failed before the agent started — see the '}
-                    <Link to="?tab=log" className="text-blue hover:underline">
-                      Log
-                    </Link>
-                    .
-                  </>
+                  <FailedEmpty run={run} hasLog={(log.data?.items.length ?? 0) > 0} />
                 ) : undefined
               }
             />
-            {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} /> : null}
+            {isTakenOver(run) ? <TakeoverBox run={run} /> : canSteer(run) ? <SteerBox run={run} down={down} /> : null}
           </div>
-          <RunSide run={run} project={project} />
+          <RunSide run={run} project={project} top={wide ? banner : null} />
         </div>
       ) : tab === 'log' ? (
         <RunLogView run={run} />
@@ -304,7 +311,7 @@ function RunActivityBlock({ run }: { run: Run }) {
  * sits right below the transcript's own scrolling box, which ends above it (VM-937), so it never covers rows — on the
  * Transcript tab as below the Live tab's box (task 365). Phones pin it above the bottom nav (VM-623, task 355).
  */
-function SteerBox({ run }: { run: Run }) {
+function SteerBox({ run, down }: { run: Run; down: Node | null }) {
   const [text, setText] = useDraft(`steer:${run.id}`);
   const att = useComposerAttachments(`steer:${run.id}`);
   const steer = useRunAction<{ text: string; attachments?: MessageAttachment[] }>(run, (body) =>
@@ -332,12 +339,16 @@ function SteerBox({ run }: { run: Run }) {
       onChange={setText}
       onSend={send}
       att={att}
-      busy={steer.isPending}
+      busy={steer.isPending || !!down}
       accent
       rows={1}
       maxLength={4000}
       placeholder="Send a note to the running agent"
-      note="Delivered at the agent's next turn as an owner note — no takeover"
+      note={
+        down
+          ? `Node ${down.name} is offline: write the note now, Send works once the node reports again`
+          : "Delivered at the agent's next turn as an owner note — no takeover"
+      }
       error={steer.error ? errorMessage(steer.error) : null}
     />
   );
@@ -455,7 +466,7 @@ function TimeBar({ run, project }: { run: Run; project: Project }) {
  * DESIGN §4 `ReadOnlyBanner`: blue tint + lock. It names Take over only when the header offers it (VM-372); before
  * the agent's session has started it says when Take over becomes available.
  */
-function ReadOnlyBanner({ run }: { run: Run }) {
+function ReadOnlyBanner({ run, down }: { run: Run; down: Node | null }) {
   const takeover = canTakeover(run);
   const work = ['dev', 'test', 'merge'].includes(run.mode);
   return (
@@ -466,7 +477,10 @@ function ReadOnlyBanner({ run }: { run: Run }) {
       <Lock size={13} className="mt-0.5 shrink-0 text-blue" aria-hidden="true" />
       <span>
         <b className="font-semibold text-tx">Read-only:</b> this run is driven by the project loop. Send a note below to
-        steer it (the agent reads it at its next turn)
+        steer it{' '}
+        {down
+          ? `once node ${down.name} reports again (it is offline: a note cannot reach the agent now)`
+          : '(the agent reads it at its next turn)'}
         {takeover
           ? ', or Take over to continue its session yourself.'
           : work && run.status !== 'running'
@@ -542,10 +556,14 @@ export function noTaskText(mode: Run['mode']): string {
 }
 
 /** Right column of the transcript tab (task 382): linked tasks and the run's branches per repo. */
-function RunSide({ run, project }: { run: Run; project: Project }) {
+/** When the run page's side column shows (Tailwind `lg`). */
+const SIDE_QUERY = '(min-width: 1024px)';
+
+function RunSide({ run, project, top }: { run: Run; project: Project; top: ReactNode }) {
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   return (
     <aside className="flex min-w-0 flex-col gap-3 max-lg:hidden" aria-label="Run context">
+      {top}
       <Card>
         <CardHeader title={run.task_ids.length > 1 ? 'Tasks' : 'Task'} />
         {run.task_ids.length === 0 ? (
@@ -703,6 +721,35 @@ function NameList({ names }: { names: string[] }) {
  * The run's end reason for people (VM-623): a session ended by Fresh context reads as such instead of the master's
  * `refreshed (by owner)`; other reasons are shown as they are.
  */
+/**
+ * The empty transcript of a failed or lost run (VM-390, VM-1234): what happened, in the run's own word, and why — the
+ * reason the header shows too, so the owner is not sent elsewhere to find it.
+ */
+export function emptyFailedText(run: Pick<Run, 'status' | 'started_at' | 'reason' | 'mode'>): string {
+  const what = run.status === 'lost' ? 'was lost' : 'failed';
+  const when = run.started_at ? 'before its agent wrote anything' : 'before the agent started';
+  const why = run.reason ? `: ${runReasonText(run).replace(/[.\s]+$/, '')}` : '';
+  return `The run ${what} ${when}${why}.`;
+}
+
+/** The empty transcript of a failed or lost run; only a log with steps is worth a link (VM-1234: an empty one was a dead end). */
+export function FailedEmpty({ run, hasLog }: { run: Run; hasLog: boolean }) {
+  return (
+    <>
+      {emptyFailedText(run)}
+      {hasLog ? (
+        <>
+          {' See the '}
+          <Link to="?tab=log" className="text-blue hover:underline">
+            Log
+          </Link>
+          .
+        </>
+      ) : null}
+    </>
+  );
+}
+
 export function runReasonText(run: Pick<Run, 'reason' | 'mode'>): string {
   const reason = run.reason ?? '';
   const m = /^refreshed \((.*)\)$/.exec(reason);

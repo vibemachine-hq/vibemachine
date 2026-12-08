@@ -11,6 +11,8 @@ import {
   JobsPage,
   jobDuration,
   jobLogsKey,
+  jobRunHref,
+  jobTitle,
   jobSortColumns,
   jobsSummary,
   matchesStatus,
@@ -66,10 +68,10 @@ const jobs = [
   },
 ] as unknown as Job[];
 
-function render(path: string, data: Job[] = jobs) {
+function render(path: string, data: Job[] = jobs, projects: unknown[] = []) {
   const c = new QueryClient();
   c.setQueryData(JOBS_KEY, data);
-  c.setQueryData(PROJECTS_KEY, []);
+  c.setQueryData(PROJECTS_KEY, projects);
   c.setQueryData(NODES_KEYS.list, [{ id: 'N1', name: 'pi5-master' }]);
   c.setQueryData(jobLogsKey('01JJOB000000000000000PRUNE'), [
     { seq: 1, at: now, attempt: 1, line: 'planning prune of 12 objects' },
@@ -175,5 +177,61 @@ describe('jobs sort (VM-1129)', () => {
     const html = render('/activity/jobs?sort=status');
     expect(html).toMatch(/aria-sort="ascending"><button[^>]*>Status/);
     expect(html).toContain('aria-label="Sort by"');
+  });
+});
+
+describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', () => {
+  const shop = { id: 'P1', slug: 'shop', name: 'Shop' };
+  const pr = (id: string, pipeline: string, status: string, project_id: string | null = 'P1') =>
+    ({
+      ...base,
+      scope: project_id ? 'project' : 'global',
+      project_id,
+      node_id: null,
+      runs_on: 'master',
+      id,
+      kind: 'pipeline_run',
+      status,
+      params: { run_id: `01RUN${id.replace(/^01JJOB0*/, '')}`, pipeline },
+      progress: { percent: 100, message: '' },
+    }) as unknown as Job;
+  const list = [
+    pr('01JJOB0000000000000SMOKE1', 'smoke-health', 'succeeded'),
+    pr('01JJOB000000000000DEPLOY1', 'deploy-web-production-eu-west-with-a-long-name', 'failed'),
+    pr('01JJOB000000000000GLOBAL1', 'nightly-health', 'succeeded', null),
+  ];
+
+  it('helpers: title from params, run link under the project or the global pipelines', () => {
+    expect(jobTitle(list[0]!)).toBe('smoke-health');
+    expect(jobTitle({ kind: 'mcp_install', params: { name: 'github' } })).toBe('github');
+    expect(jobTitle({ kind: 'gc', params: {} })).toBeNull();
+    expect(jobRunHref(list[0]!, [shop] as never)).toBe('/projects/shop/pipelines/smoke-health/runs/01RUNSMOKE1');
+    expect(jobRunHref(list[2]!, [])).toBe('/pipelines/nightly-health/runs/01RUNGLOBAL1');
+    // The project is not loaded yet: no link rather than a wrong one.
+    expect(jobRunHref(list[0]!, [])).toBeNull();
+    expect(jobRunHref(jobs[0]!, [shop] as never)).toBeNull();
+  });
+
+  it('table rows and phone cards carry the pipeline name, the short id and the run link', () => {
+    const html = render('/activity/jobs', list, [shop]);
+    for (const name of ['smoke-health', 'deploy-web-production-eu-west-with-a-long-name', 'nightly-health']) {
+      // Once in the table, once on the phone card.
+      expect(html.split(`>${name}<`).length - 1).toBe(2);
+    }
+    // The short id on the card too (table + card).
+    expect(html.split('>smoke1<').length - 1).toBe(2);
+    expect(html).toContain('href="/projects/shop/pipelines/smoke-health/runs/01RUNSMOKE1"');
+    expect(html).toContain('href="/pipelines/nightly-health/runs/01RUNGLOBAL1"');
+    expect(html).toContain('aria-label="Open pipeline run of smoke-health"');
+    expect(html).toContain('>Pipeline run<');
+  });
+
+  it('the drawer header names the pipeline and links to the run', () => {
+    const html = render('/activity/jobs?job=01JJOB000000000000DEPLOY1', list, [shop]);
+    const drawer = html.slice(html.indexOf('aria-label="Job details"'));
+    expect(drawer.slice(0, drawer.indexOf('</header>'))).toContain('deploy-web-production-eu-west-with-a-long-name');
+    expect(drawer).toContain(
+      'href="/projects/shop/pipelines/deploy-web-production-eu-west-with-a-long-name/runs/01RUNDEPLOY1"',
+    );
   });
 });

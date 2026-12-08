@@ -329,3 +329,17 @@ describe('fitHeight (VM-937)', () => {
     expect(fitHeight({ viewport: 800.5, top: 300.2, below: 100.1, padBottom: 0 })).toBe(400);
   });
 });
+
+describe('live transcript of a run whose node stopped reporting (VM-1233)', () => {
+  it('shows a still red "node offline" mark instead of the pulsing live dot', () => {
+    const { items, facts } = claudeFixture();
+    const blocks = buildBlocks(items, facts);
+    const live = renderToString(<TranscriptView blocks={blocks} live />);
+    expect(live).toContain('animate-pulse');
+    expect(live).not.toContain('transcript-offline');
+    const offline = renderToString(<TranscriptView blocks={blocks} live offline />);
+    expect(offline).toContain('data-testid="transcript-offline"');
+    expect(offline).toContain('node offline');
+    expect(offline).not.toContain('animate-pulse');
+  });
+});

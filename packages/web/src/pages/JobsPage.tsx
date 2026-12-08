@@ -3,13 +3,15 @@
  * tool installs, prunes, gc, exports, …) newest first with status and kind chips, a table on desktop and cards on the
  * phone; a job opens a drawer with progress, error, attempts, its log (per attempt, polled while it runs) and
  * Cancel / Retry / Download log. VM-1129: the table's headers sort it (`?sort=`, default newest start first, status
- * live work first); phone cards get the same sort as a row of fields above them.
+ * live work first); phone cards get the same sort as a row of fields above them. VM-1240: a job shows a human title
+ * beside its kind tag (a pipeline run: the pipeline's name) and its short id everywhere, and a pipeline run links to its
+ * run page.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
-import { Download, RotateCcw, X } from 'lucide-react';
+import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
 import { useEffect } from 'react';
-import { useSearchParams } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
@@ -17,6 +19,7 @@ import { useProjects } from '../ui/projects.js';
 import { ROW, RowButton, rowProps } from '../ui/rowlink.js';
 import { SortBar, SortTh, statusRank, useTableSort, type SortColumns } from '../ui/sort.js';
 import { Button } from './controls.js';
+import { pipelinesBase } from './pipelines/model.js';
 import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 
@@ -66,6 +69,50 @@ function target(job: Job, projects: Project[], nodes: Node[]): string {
   return parts.length ? parts.join(' · ') : 'global';
 }
 
+/** A string param of a job, or null. */
+function stringParam(job: Pick<Job, 'params'>, key: string): string | null {
+  const v = (job.params as Record<string, unknown> | null)?.[key];
+  return typeof v === 'string' && v.trim() !== '' ? v : null;
+}
+
+/**
+ * The human title of a job beside its kind tag (DESIGN §4 JobRow, VM-1240): a pipeline run's pipeline name, an MCP
+ * install's server name; null when the job has none (the kind alone then).
+ */
+export function jobTitle(job: Pick<Job, 'kind' | 'params'>): string | null {
+  if (job.kind === 'pipeline_run') return stringParam(job, 'pipeline');
+  return stringParam(job, 'name');
+}
+
+/** The last six characters of the id, lower case: tells apart jobs of one kind and title. */
+export function shortJobId(job: Pick<Job, 'id'>): string {
+  return job.id.slice(-6).toLowerCase();
+}
+
+/**
+ * The run page of a pipeline run job (`/projects/<slug>/pipelines/<name>/runs/<id>`, global ones under `/pipelines`);
+ * null for other jobs or while the job's project is unknown.
+ */
+export function jobRunHref(job: Pick<Job, 'kind' | 'params' | 'project_id'>, projects: Project[]): string | null {
+  if (job.kind !== 'pipeline_run') return null;
+  const name = stringParam(job, 'pipeline');
+  const runId = stringParam(job, 'run_id');
+  if (!name || !runId) return null;
+  let slug: string | null = null;
+  if (job.project_id) {
+    slug = projects.find((p) => p.id === job.project_id)?.slug ?? null;
+    if (!slug) return null;
+  }
+  return `${pipelinesBase(slug)}/${encodeURIComponent(name)}/runs/${runId}`;
+}
+
+/** The kind as a small outlined mono tag. */
+function KindTag({ kind }: { kind: string }) {
+  return (
+    <span className="shrink-0 rounded border border-bd px-1 font-mono text-[11px] leading-[16px] text-tx2">{kind}</span>
+  );
+}
+
 /** Running first, then queued, then the rest; newest first within each group (task 392). */
 export function sortJobs<J extends Pick<Job, 'status' | 'created_at' | 'started_at'>>(jobs: readonly J[]): J[] {
   const rank = (j: J) => (j.status === 'running' ? 0 : j.status === 'queued' ? 1 : 2);
@@ -76,7 +123,7 @@ export function sortJobs<J extends Pick<Job, 'status' | 'created_at' | 'started_
 /** Sort columns of the jobs list (VM-1129); the time is the start, else the queueing. */
 export function jobSortColumns(projects: Project[], nodes: Node[]): SortColumns<Job> {
   return {
-    job: { value: (j) => j.kind },
+    job: { value: (j) => `${j.kind} ${jobTitle(j) ?? ''}` },
     scope: { value: (j) => target(j, projects, nodes) },
     status: { value: (j) => statusRank(j.status) },
     progress: { value: (j) => (j.status === 'succeeded' ? 100 : j.progress.percent), first: 'desc' },
@@ -191,14 +238,8 @@ export function JobsPage() {
                   {...rowProps()}
                   className={`${ROW} border-b border-bd last:border-0 ${open === j.id ? 'bg-s2' : ''}`}
                 >
-                  <td className="truncate px-4 py-2">
-                    <RowButton
-                      className="font-mono text-[12px] font-semibold hover:underline"
-                      onClick={() => set('job', j.id)}
-                    >
-                      {j.kind}
-                    </RowButton>
-                    <span className="ml-2 font-mono text-[11px] text-tx3">{j.id.slice(-6).toLowerCase()}</span>
+                  <td className="px-4 py-2">
+                    <JobName job={j} runHref={jobRunHref(j, projects)} onOpen={() => set('job', j.id)} />
                   </td>
                   <td className="truncate px-2 py-2 text-tx2" title={target(j, projects, nodes)}>
                     {target(j, projects, nodes)}
@@ -230,25 +271,42 @@ export function JobsPage() {
                   className="flex w-full min-w-0 flex-col gap-1.5 px-3 pt-3 pb-2 text-left"
                 >
                   <span className="flex min-w-0 items-center gap-2">
-                    <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{j.kind}</span>
+                    {jobTitle(j) ? (
+                      <>
+                        <KindTag kind={j.kind} />
+                        <span className="min-w-0 flex-1 truncate text-[13px] font-semibold" title={jobTitle(j)!}>
+                          {jobTitle(j)}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="min-w-0 flex-1 truncate font-mono text-[13px] font-semibold">{j.kind}</span>
+                    )}
                     <Pill tone={statusTone(j.status)}>{j.status}</Pill>
                   </span>
                   <span className="flex min-w-0 items-center gap-2 text-[12px]">
-                    <span className="min-w-0 flex-1 truncate text-tx2">{target(j, projects, nodes)}</span>
+                    <span className="min-w-0 flex-1 truncate text-tx2">
+                      {target(j, projects, nodes)}
+                      <span className="ml-2 font-mono text-[11px] text-tx3">{shortJobId(j)}</span>
+                    </span>
                     <span className="shrink-0 text-tx3" title={fullTime(j.started_at ?? j.created_at)}>
                       {j.started_at ? ago(j.started_at) : `queued ${ago(j.created_at)}`}
                     </span>
                   </span>
                   <ProgressCell job={j} />
                 </button>
-                <JobCardActions job={j} onLogs={() => set('job', j.id)} />
+                <JobCardActions job={j} runHref={jobRunHref(j, projects)} onLogs={() => set('job', j.id)} />
               </li>
             ))}
           </ul>
         </Card>
       )}
       {selected ? (
-        <JobDrawer job={selected} where={target(selected, projects, nodes)} onClose={() => set('job', null)} />
+        <JobDrawer
+          job={selected}
+          where={target(selected, projects, nodes)}
+          runHref={jobRunHref(selected, projects)}
+          onClose={() => set('job', null)}
+        />
       ) : open && q.data ? (
         <Note tone="red">{`Job ${open} not found.`}</Note>
       ) : null}
@@ -260,7 +318,7 @@ export function JobsPage() {
  * Phone job card actions (DESIGN §5 JobsPhone, VM-432): Logs always; Cancel while it runs or waits; Retry after a
  * failure or a cancel.
  */
-function JobCardActions({ job, onLogs }: { job: Job; onLogs: () => void }) {
+function JobCardActions({ job, runHref, onLogs }: { job: Job; runHref: string | null; onLogs: () => void }) {
   const qc = useQueryClient();
   const refresh = () => void qc.invalidateQueries({ queryKey: ['jobs'] });
   const cancel = useMutation({ mutationFn: () => api.ops.cancelJob({ params: { id: job.id } }), onSuccess: refresh });
@@ -270,6 +328,7 @@ function JobCardActions({ job, onLogs }: { job: Job; onLogs: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-2 px-3 pb-3" aria-label={`Actions of ${job.kind}`} role="group">
       <Button onClick={onLogs}>Logs</Button>
+      {runHref ? <RunLink href={runHref} /> : null}
       {live ? (
         <Button kind="danger" disabled={cancel.isPending || job.cancel_requested} onClick={() => cancel.mutate()}>
           {job.cancel_requested ? 'Cancelling…' : 'Cancel'}
@@ -283,6 +342,69 @@ function JobCardActions({ job, onLogs }: { job: Job; onLogs: () => void }) {
       ) : null}
       {error ? <span className="basis-full text-[12px] text-red">{errorMessage(error)}</span> : null}
     </div>
+  );
+}
+
+/**
+ * The Job cell of the table. A job with a title: the title (opens the drawer) and, for a pipeline run, its run link on
+ * the first line, the kind tag and short id below (one line squeezed the title to nothing in the narrow column). A job
+ * without one: the kind and short id on one line, as before.
+ */
+function JobName({ job, runHref, onOpen }: { job: Job; runHref: string | null; onOpen: () => void }) {
+  const title = jobTitle(job);
+  const id = <span className="shrink-0 font-mono text-[11px] text-tx3">{shortJobId(job)}</span>;
+  if (!title) {
+    return (
+      <span className="flex min-w-0 items-center gap-2">
+        <RowButton
+          className="min-w-0 truncate text-left font-mono text-[12px] font-semibold hover:underline"
+          onClick={onOpen}
+        >
+          {job.kind}
+        </RowButton>
+        {id}
+      </span>
+    );
+  }
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex min-w-0 items-center gap-1">
+        <RowButton
+          className="min-w-0 truncate text-left text-[13px] font-semibold hover:underline"
+          title={title}
+          onClick={onOpen}
+        >
+          {title}
+        </RowButton>
+        {runHref ? (
+          <Link
+            to={runHref}
+            aria-label={`Open pipeline run of ${title}`}
+            title="Open the pipeline run"
+            className="flex size-6 shrink-0 items-center justify-center rounded text-blue hover:bg-s3"
+          >
+            <ArrowUpRight size={14} aria-hidden="true" />
+          </Link>
+        ) : null}
+      </span>
+      <span className="flex min-w-0 items-center gap-2">
+        <KindTag kind={job.kind} />
+        {id}
+      </span>
+    </span>
+  );
+}
+
+/** A secondary-button-looking link to a pipeline run page. */
+function RunLink({ href }: { href: string }) {
+  return (
+    <Link
+      to={href}
+      className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+    >
+      <ArrowUpRight size={14} aria-hidden="true" />
+      Pipeline run
+    </Link>
   );
 }
 
@@ -304,7 +426,17 @@ function ProgressCell({ job }: { job: Job }) {
   );
 }
 
-function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: () => void }) {
+function JobDrawer({
+  job,
+  where,
+  runHref,
+  onClose,
+}: {
+  job: Job;
+  where: string;
+  runHref: string | null;
+  onClose: () => void;
+}) {
   const qc = useQueryClient();
   const live = !JOB_TERMINAL.includes(job.status);
   const logs = useQuery({
@@ -338,14 +470,18 @@ function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: 
       className="fixed inset-y-0 right-0 z-40 flex w-[520px] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
     >
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
-        <span className="font-mono text-[13px] font-semibold">{job.kind}</span>
+        <KindTag kind={job.kind} />
+        {/* A long pipeline name truncates; the scope keeps up to a third of the header (VM-1240). */}
+        <span className="min-w-0 truncate text-[13px] font-semibold" title={jobTitle(job) ?? undefined}>
+          {jobTitle(job) ?? ''}
+        </span>
         <Pill tone={statusTone(job.status)}>{job.status}</Pill>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-tx2">{where}</span>
+        <span className="max-w-[33%] shrink-0 truncate text-[12px] text-tx2">{where}</span>
         <button
           type="button"
           aria-label="Close"
           onClick={onClose}
-          className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+          className="ml-auto flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
         >
           <X size={16} aria-hidden="true" />
         </button>
@@ -372,6 +508,16 @@ function JobDrawer({ job, where, onClose }: { job: Job; where: string; onClose: 
         {/* Flush with the drawer's other blocks (a Note's own padding indented it 16 px, VM-432). */}
         {job.error ? <p className="text-[13px] [overflow-wrap:anywhere] text-red">{job.error}</p> : null}
         <dl className="grid grid-cols-[110px_minmax(0,1fr)] gap-x-3 gap-y-1 text-[12px]">
+          {runHref ? (
+            <>
+              <dt className="text-tx3">Pipeline run</dt>
+              <dd className="min-w-0 truncate">
+                <Link to={runHref} className="text-blue hover:underline" title={jobTitle(job) ?? undefined}>
+                  {`${jobTitle(job) ?? 'pipeline'} · ${stringParam(job, 'run_id')!.slice(-6).toLowerCase()}`}
+                </Link>
+              </dd>
+            </>
+          ) : null}
           <dt className="text-tx3">Attempts</dt>
           <dd className="font-mono">{`${job.attempts} of ${job.max_attempts}`}</dd>
           <dt className="text-tx3">Created</dt>
