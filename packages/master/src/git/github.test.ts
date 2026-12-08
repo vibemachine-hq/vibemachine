@@ -618,4 +618,107 @@ describe('GitHubProvider (VM-16)', () => {
       'license/cla',
     ]);
   });
+  describe('pipeline git steps (VM-1359)', () => {
+    const MAIN = '1111111111111111111111111111111111111111';
+    const TAGOBJ = '2222222222222222222222222222222222222222';
+
+    it('mergeBranch with noFastForward writes a merge commit where a fast-forward would do', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: 'base1' } }],
+        'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'head1' } }],
+        'GET /repos/octo/app/compare/main...develop': () => [200, { status: 'ahead', ahead_by: 3, files: [] }],
+        'POST /repos/octo/app/merges': () => [201, { sha: 'merge9' }],
+      });
+      const r = await provider(s.fetchFn).mergeBranch({
+        repo: 'app',
+        head: 'develop',
+        base: 'main',
+        title: 'Release 1.2',
+        noFastForward: true,
+      });
+      expect(r).toEqual({ status: 'merged', sha: 'merge9' });
+      expect(s.calls.some((c) => c.method === 'PATCH')).toBe(false);
+      expect(s.calls.find((c) => c.path.endsWith('/merges'))!.body).toEqual({
+        base: 'main',
+        head: 'develop',
+        commit_message: 'Release 1.2',
+      });
+    });
+
+    it('createTag: an annotated tag object, then the ref; lightweight without a message; never moved', async () => {
+      let tagRef: { object: { sha: string; type: string } } | null = null;
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/tags/v1.2.0': () => (tagRef ? [200, tagRef] : [404, { message: 'Not Found' }]),
+        'GET /repos/octo/app/commits/main': () => [200, { sha: MAIN }],
+        'POST /repos/octo/app/git/tags': () => [201, { sha: TAGOBJ }],
+        'POST /repos/octo/app/git/refs': (c) => {
+          tagRef = { object: { sha: (c.body as { sha: string }).sha, type: 'tag' } };
+          return [201, { ref: 'refs/tags/v1.2.0' }];
+        },
+        [`GET /repos/octo/app/git/tags/${TAGOBJ}`]: () => [200, { object: { sha: MAIN, type: 'commit' } }],
+      });
+      const gh = provider(s.fetchFn);
+      const identity = { name: 'Release Bot', email: 'release@example.com' };
+      expect(
+        await gh.createTag({ repo: 'app', name: 'v1.2.0', ref: 'main', message: 'Release 1.2.0', identity }),
+      ).toEqual({ status: 'created', sha: MAIN });
+      expect(s.calls.find((c) => c.path.endsWith('/git/tags'))!.body).toMatchObject({
+        tag: 'v1.2.0',
+        message: 'Release 1.2.0',
+        object: MAIN,
+        type: 'commit',
+        tagger: { name: 'Release Bot', email: 'release@example.com' },
+      });
+      expect(s.calls.find((c) => c.path.endsWith('/git/refs'))!.body).toEqual({ ref: 'refs/tags/v1.2.0', sha: TAGOBJ });
+      // The annotated tag dereferences to its commit; a second create is `exists` and sends nothing.
+      expect(await gh.tagSha('app', 'v1.2.0')).toBe(MAIN);
+      const posts = s.calls.filter((c) => c.method === 'POST').length;
+      expect(await gh.createTag({ repo: 'app', name: 'v1.2.0', ref: 'main' })).toEqual({ status: 'exists', sha: MAIN });
+      expect(s.calls.filter((c) => c.method === 'POST').length).toBe(posts);
+      // Lightweight: the ref points at the commit; a missing ref is `missing`.
+      const light = scripted({
+        ...me,
+        'GET /repos/octo/app/commits/abc1234': () => [200, { sha: MAIN }],
+        'POST /repos/octo/app/git/refs': () => [201, {}],
+      });
+      expect(await provider(light.fetchFn).createTag({ repo: 'app', name: 'v2', ref: 'abc1234' })).toEqual({
+        status: 'created',
+        sha: MAIN,
+      });
+      expect(light.calls.find((c) => c.method === 'POST')!.body).toEqual({ ref: 'refs/tags/v2', sha: MAIN });
+      expect(light.calls.some((c) => c.path.endsWith('/git/tags'))).toBe(false);
+      expect(await provider(light.fetchFn).createTag({ repo: 'app', name: 'v3', ref: 'gone' })).toEqual({
+        status: 'missing',
+        message: 'ref gone not found in app',
+      });
+    });
+
+    it("createTag: a ruleset refusing the tag is an error with GitHub's message", async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/commits/main': () => [200, { sha: MAIN }],
+        'POST /repos/octo/app/git/refs': () => [422, { message: 'Repository rule violations found' }],
+      });
+      await expect(provider(s.fetchFn).createTag({ repo: 'app', name: 'v1', ref: 'main' })).rejects.toMatchObject({
+        code: 'invalid',
+        message: expect.stringContaining('Repository rule violations found'),
+      });
+    });
+
+    it('commitChecks: the checks of the commit a tag or sha names', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/commits/v1.2.0': () => [200, { sha: MAIN }],
+        [`GET /repos/octo/app/commits/${MAIN}/check-runs`]: () => [200, ciFixture('check-runs-failed')],
+        [`GET /repos/octo/app/commits/${MAIN}/status`]: () => [200, ciFixture('status-failed')],
+      });
+      const gh = provider(s.fetchFn);
+      const checks = await gh.commitChecks('app', 'v1.2.0');
+      expect(checks?.sha).toBe(MAIN);
+      expect(checks?.checks.filter((c) => c.state === 'failure').map((c) => c.name)).toEqual(['gate', 'ci/external']);
+      expect(await gh.commitChecks('app', 'nope')).toBeNull();
+    });
+  });
 });

@@ -336,6 +336,75 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await git.deleteRepo('it-m-code');
   }, 120_000);
 
+  it('pipeline git steps (VM-1359): a merge commit where a fast-forward would do, tags never moved, commit statuses', async () => {
+    await git.createRepo({ name: 'it-rel' });
+    await git.seedFiles({ repo: 'it-rel', files: [{ path: 'a.txt', content: 'a\n' }], message: 'init' });
+    await git.commitFiles({ repo: 'it-rel', files: [{ path: 'a.txt', content: 'a\n' }], message: 'noop' });
+    const api = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${url}/api/v1/repos/${owner}/it-rel${path}`, {
+        method,
+        headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return (r.status === 204 ? {} : await r.json()) as Record<string, unknown>;
+    };
+    const head = async (b: string) => ((await api('GET', `/branches/${b}`)).commit as { id: string }).id;
+    // develop = main + one commit: fast-forwardable, yet merged with a merge commit.
+    await api('POST', '/branches', { new_branch_name: 'develop', old_branch_name: 'main' });
+    await git.commitFiles({
+      repo: 'it-rel',
+      files: [{ path: 'b.txt', content: 'b\n' }],
+      message: 'b',
+      branch: 'develop',
+    });
+    const base = await head('main');
+    const dev = await head('develop');
+    const merged = await git.mergeBranch!({
+      repo: 'it-rel',
+      head: 'develop',
+      base: 'main',
+      title: 'Release 1',
+      noFastForward: true,
+    });
+    expect(merged).toMatchObject({ status: 'merged' });
+    const main = await head('main');
+    expect(main).not.toBe(dev);
+    const commit = (await api('GET', `/git/commits/${main}`)) as { parents: { sha: string }[] };
+    expect(commit.parents.map((x) => x.sha).sort()).toEqual([base, dev].sort());
+
+    // Tags: annotated at main, an existing one is not moved, a missing ref is `missing`.
+    expect(await git.createTag!({ repo: 'it-rel', name: 'v1.0.0', ref: 'main', message: 'Release 1.0.0' })).toEqual({
+      status: 'created',
+      sha: main,
+    });
+    expect(await git.tagSha!('it-rel', 'v1.0.0')).toBe(main);
+    expect(await git.createTag!({ repo: 'it-rel', name: 'v1.0.0', ref: 'develop' })).toEqual({
+      status: 'exists',
+      sha: main,
+    });
+    expect(await git.createTag!({ repo: 'it-rel', name: 'light', ref: dev })).toEqual({ status: 'created', sha: dev });
+    expect((await git.createTag!({ repo: 'it-rel', name: 'v2', ref: 'nope' })).status).toBe('missing');
+    expect(await git.tagSha!('it-rel', 'nope')).toBeNull();
+
+    // Commit statuses of the commit a tag names: none, then a failure and a success (newest per context).
+    expect(await git.commitChecks!('it-rel', 'v1.0.0')).toEqual({ sha: main, checks: [] });
+    await api('POST', `/statuses/${main}`, { state: 'pending', context: 'ci/gate', description: 'running' });
+    await api('POST', `/statuses/${main}`, { state: 'failure', context: 'ci/gate', description: 'tests failed' });
+    await api('POST', `/statuses/${main}`, {
+      state: 'success',
+      context: 'ci/images',
+      target_url: 'https://ci.example.com/2',
+    });
+    const checks = await git.commitChecks!('it-rel', 'v1.0.0');
+    expect(checks?.sha).toBe(main);
+    expect(checks?.checks.map((c) => [c.name, c.state]).sort()).toEqual([
+      ['ci/gate', 'failure'],
+      ['ci/images', 'success'],
+    ]);
+    expect(await git.commitChecks!('it-rel', 'nope')).toBeNull();
+    await git.deleteRepo('it-rel');
+  }, 120_000);
+
   it('POST /projects creates the repos in Gitea with the workspace template (task 15)', async () => {
     const mdb = memoryDb();
     const tokens = new TokenService({ repos: mdb.repos });

@@ -145,6 +145,66 @@ describe('BuiltinGitProvider (task 322)', () => {
   });
 });
 
+describe('BuiltinGitProvider pipeline git steps (VM-1359)', () => {
+  it('merges with a merge commit on request, tags (annotated or not, never moved) and reports no CI', async () => {
+    const p = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: 'http://master:3100/' });
+    await p.createRepo({ name: 'app' });
+    await p.seedFiles({ repo: 'app', files: [{ path: 'README.md', content: '# App\n' }], message: 'seed' });
+    const dir = p.repoDir('app');
+    git(dir, 'branch', 'develop', 'main');
+    await p.commitFiles({ repo: 'app', files: [{ path: 'f.txt', content: 'f\n' }], message: 'f', branch: 'develop' });
+    const base = git(dir, 'rev-parse', 'main');
+    const head = git(dir, 'rev-parse', 'develop');
+    // Fast-forwardable, yet a merge commit: two parents, the head's tree, the project identity.
+    const merged = await p.mergeBranch({
+      repo: 'app',
+      head: 'develop',
+      base: 'main',
+      title: 'Release 1',
+      noFastForward: true,
+      identity: { name: 'Release Bot', email: 'release@example.com' },
+    });
+    expect(merged).toMatchObject({ status: 'merged' });
+    const sha = git(dir, 'rev-parse', 'main');
+    expect(git(dir, 'log', '-1', '--format=%P|%s|%an', 'main')).toBe(`${base} ${head}|Release 1|Release Bot`);
+    expect(git(dir, 'rev-parse', 'main^{tree}')).toBe(git(dir, 'rev-parse', 'develop^{tree}'));
+    expect(
+      await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', noFastForward: true }),
+    ).toEqual({ status: 'up_to_date' });
+
+    // Tags: annotated with a message, lightweight without; existing ones are never moved.
+    expect(
+      await p.createTag({
+        repo: 'app',
+        name: 'v1.0.0',
+        ref: 'main',
+        message: 'Release 1.0.0',
+        identity: { name: 'Release Bot', email: 'release@example.com' },
+      }),
+    ).toEqual({ status: 'created', sha });
+    expect(git(dir, 'cat-file', '-t', 'v1.0.0')).toBe('tag');
+    expect(git(dir, 'for-each-ref', '--format=%(contents:subject)|%(taggername)', 'refs/tags/v1.0.0')).toBe(
+      'Release 1.0.0|Release Bot',
+    );
+    expect(await p.createTag({ repo: 'app', name: 'light', ref: head.slice(0, 10) })).toEqual({
+      status: 'created',
+      sha: head,
+    });
+    expect(git(dir, 'cat-file', '-t', 'light')).toBe('commit');
+    expect(await p.tagSha('app', 'v1.0.0')).toBe(sha);
+    expect(await p.createTag({ repo: 'app', name: 'v1.0.0', ref: 'develop' })).toEqual({ status: 'exists', sha });
+    expect(await p.createTag({ repo: 'app', name: 'v2', ref: 'nope' })).toMatchObject({ status: 'missing' });
+    expect(await p.createTag({ repo: 'app', name: 'bad..name', ref: 'main' })).toMatchObject({ status: 'missing' });
+    expect(await p.createTag({ repo: 'gone', name: 'v1', ref: 'main' })).toMatchObject({ status: 'missing' });
+
+    // No CI on the built-in host: an existing ref has no checks, a missing one is null.
+    expect(await p.commitChecks('app', 'v1.0.0')).toEqual({ sha, checks: [] });
+    expect(await p.commitChecks('app', 'develop')).toEqual({ sha: head, checks: [] });
+    expect(await p.commitChecks('app', 'nope')).toBeNull();
+    expect(await p.commitChecks('app', '--all')).toBeNull();
+  });
+});
+
 /** Async git: the server under test runs in this process, so a sync call would deadlock it. */
 const agit = (cwd: string, ...args: string[]) =>
   new Promise<{ ok: boolean; out: string }>((resolve) => {

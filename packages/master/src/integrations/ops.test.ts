@@ -111,6 +111,24 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     expect(integrations.forStep('home', other.id)).toMatchObject({ provider: 'gitea' });
   });
 
+  it('gitTarget (VM-1359): the repo host and repo a pipeline git step acts on, only where the project may use it', async () => {
+    const shop = mdb.repos.projects.list().find((p) => p.slug === 'shop')!.id;
+    const t = await ops.gitTarget(shop, {});
+    expect(t).toMatchObject({ integration: 'home', repo: 'shop-app', label: 'app' });
+    expect(t.git).toBe(git);
+    expect((await ops.gitTarget(shop, { integration: 'home', repo: 'app' })).repo).toBe('shop-app');
+    await expect(ops.gitTarget(shop, { repo: 'other' })).rejects.toThrow(/repo other is not a repo of the project/);
+    // Not the project's repo host and named by none of its roles → refused.
+    projectGit = 'other';
+    await expect(ops.gitTarget(shop, { integration: 'home' })).rejects.toThrow(/not usable by this project/);
+    projectGit = 'home';
+    // Not allowed for the project → refused (role or name alike).
+    const other = mdb.repos.projects.create({ slug: 'other2', name: 'Other' });
+    mdb.repos.integrations.update(mdb.repos.integrations.byName('home')!.id, { allowed_projects: [other.id] });
+    await expect(ops.gitTarget(shop, { integration: 'home' })).rejects.toThrow(/integration home not found/);
+    await expect(ops.gitTarget(shop, {})).rejects.toThrow(/names no integration/);
+  });
+
   it('rate-limits a run', async () => {
     rate = 1;
     await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');

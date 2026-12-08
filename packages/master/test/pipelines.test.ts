@@ -264,6 +264,59 @@ describe('pipelines API (VM-987)', () => {
     expect(problems(global.body)).toEqual(['secrets[0]: secret WEB_DEPLOY_KEY is not allowed for global pipelines']);
   });
 
+  it('git steps (VM-1359): checked at save, project pipelines only, described and dry-run in the plan', async () => {
+    const bad = await call('POST', '/pipelines', owner, {
+      project: 'shop',
+      name: 'release',
+      steps: [
+        { name: 'merge', target: { git: { action: 'merge', from: 'develop', into: 'main', repo: 'api' } }, run: 'x' },
+        { name: 'tag', target: { git: { action: 'tag', name: '{{steps.later.outputs.v}}', ref: 'main' } } },
+        { name: 'ci', target: { git: { action: 'check_ci', ref: 'main', integration: 'ghost-host' } } },
+      ],
+    });
+    expect(bad.status).toBe(400);
+    const p = problems(bad.body);
+    for (const w of [
+      'steps[0]: a git step takes no run command',
+      'steps[0].target.git.repo: the project has no repo api',
+      'steps[1].target.git.name: {{steps.later.outputs.v}} names no earlier step',
+      'steps[2].target.git.integration: integration ghost-host not found',
+    ]) {
+      expect(
+        p.some((x) => x.includes(w)),
+        `${w}\n${p.join('\n')}`,
+      ).toBe(true);
+    }
+    const global = await call('POST', '/pipelines', owner, {
+      name: 'g-release',
+      steps: [{ name: 'ci', target: { git: { action: 'check_ci', ref: 'main' } } }],
+    });
+    expect(problems(global.body).join('\n')).toContain('global pipelines have none');
+
+    const ok = await call('POST', '/pipelines', owner, {
+      project: 'shop',
+      yaml: [
+        'name: release',
+        'steps:',
+        '  - {name: ci, target: {git: {action: check_ci, ref: develop}}}',
+        '  - {name: merge, target: {git: {action: merge, from: develop, into: main, repo: web}}}',
+        '  - {name: tag, target: {git: {action: tag, name: "v{{vars.VERSION}}", ref: "{{steps.merge.outputs.sha}}"}}}',
+        'vars: {VERSION: 1.2.0}',
+      ].join('\n'),
+    });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+    const plan = await call('POST', `/pipelines/${ok.body.id as string}/test`, owner, {});
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    const steps = plan.body.steps as { name: string; summary: string; checks: { check: string; status: string }[] }[];
+    expect(steps.map((s) => s.summary)).toEqual([
+      'git check_ci of develop (the repo on repo_host)',
+      'git merge develop into main (web on repo_host, merge commit, never forced)',
+      'git tag v{{vars.VERSION}} at {{steps.merge.outputs.sha}} (the repo on repo_host)',
+    ]);
+    // Every git step got the target's own check (here the project has no usable repo host: an error, nothing sent).
+    for (const s of steps) expect(s.checks.some((c) => c.check === 'git')).toBe(true);
+  });
+
   it('dry-run resolves the plan without side effects; matches an event against the triggers and conditions', async () => {
     const created = await call('POST', '/pipelines', owner, { project: 'shop', yaml: YAML });
     const id = created.body.id as string;
