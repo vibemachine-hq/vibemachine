@@ -142,7 +142,9 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
           return count ? <span className="text-red">{count}</span> : undefined;
         })()}
       />
-      <p className="px-4 pt-3 text-[13px] font-semibold text-red">{danger.data?.warning ?? ''}</p>
+      <p className="max-w-[calc(72ch+2rem)] px-4 pt-3 text-[13px] font-semibold text-red">
+        {danger.data?.warning ?? ''}
+      </p>
       <ul className="divide-y divide-bd">
         {switchesOf(projectId).map((s) => {
           const st = layerSwitchState(doc, s.key, projectId);
@@ -151,7 +153,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
               <span className="flex min-w-0 flex-1 flex-col">
                 <span className="text-[13px] font-semibold">{s.label}</span>
                 <span className="font-mono text-[11px] [overflow-wrap:anywhere] text-tx3">{`controllers.${s.key}`}</span>
-                <span className="text-[12px] text-tx3">{s.hint}</span>
+                <span className="max-w-[72ch] text-[12px] text-tx3">{s.hint}</span>
                 {st.inherited ? (
                   <span data-testid="danger-inherited" className="text-[12px] text-tx2">
                     On for all projects — turn it off in{' '}
@@ -210,7 +212,7 @@ export function DangerSwitches({ doc, projectId }: { doc: ConfigDocument | undef
           </select>
         </label>
         {/* Below the select on phones, not squeezed into a narrow column beside it (VM-734). */}
-        <span className="min-w-0 flex-1 basis-60 text-[12px] text-tx3 max-md:basis-full">
+        <span className="max-w-[72ch] min-w-0 flex-1 basis-60 text-[12px] text-tx3 max-md:basis-full">
           Turning a switch on asks for your password · every change is audited · a red banner shows on every page while
           one is on.
         </span>

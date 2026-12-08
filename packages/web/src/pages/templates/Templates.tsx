@@ -157,9 +157,11 @@ export function TemplatesSettings() {
           right={templates.data ? <span>{`${list.length - custom} built-in · ${custom} custom`}</span> : null}
         />
         <p className="border-b border-bd px-4 py-2.5 text-[12px] text-tx3">
-          A new project starts from a template: workspace files, repos, config, milestones, automations, skills and
-          prompts. Save your own from a project's settings (General › Save as template) or with{' '}
-          <code className="font-mono text-tx2">vibem template save</code>.
+          <span className="block max-w-[72ch]">
+            A new project starts from a template: workspace files, repos, config, milestones, automations, skills and
+            prompts. Save your own from a project's settings (General › Save as template) or with{' '}
+            <code className="font-mono text-tx2">vibem template save</code>.
+          </span>
         </p>
         {templates.error ? (
           <Note tone="red">{errorMessage(templates.error)}</Note>

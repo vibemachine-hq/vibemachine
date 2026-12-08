@@ -256,8 +256,29 @@ describe('Activity, Jobs and History as one page (VM-1006)', () => {
     );
     expect(tabs).toContain('href="/activity/history"');
     expect(titleOf('/activity/jobs')).toBe('Jobs');
-    expect(titleOf('/activity/history')).toBe('History & undo');
+    expect(titleOf('/activity/history')).toBe('History');
     expect(titleOf('/activity')).toBe('Activity');
     expect(isActive('/activity', '/activity/history')).toBe(true);
+  });
+});
+
+describe('one name and one icon per destination (VM-1245)', () => {
+  it("History is 'History' everywhere; no extra History link on Activity; More uses the sidebar's icon; Dashboard tab", () => {
+    expect(titleOf('/activity/history')).toBe('History');
+    expect(titleOf('/history')).toBe('History');
+    const activity = render('/activity');
+    expect(activity).not.toContain('History &amp; undo');
+    // The hub's History tab is the only History link on the Activity tab.
+    expect(activity.match(/href="\/activity\/history"/g)?.length).toBe(1);
+    // Phone tab bar: the page's own name, no 'Home'.
+    const tabs = activity.slice(activity.lastIndexOf('aria-label="Main"'));
+    expect(tabs).toMatch(/href="\/"[^>]*>.*?Dashboard<\/a>/);
+    expect(tabs).not.toMatch(/>Home</);
+    // More's hub row draws the sidebar's Activity (pulse) icon, not the History clock.
+    const more = render('/more');
+    const row = more.slice(more.lastIndexOf('href="/activity"'));
+    const icon = row.match(/class="lucide lucide-([a-z-]+)/)?.[1];
+    expect(icon).toBe('activity');
+    expect(more.slice(more.indexOf('<main'))).not.toContain('lucide-history');
   });
 });

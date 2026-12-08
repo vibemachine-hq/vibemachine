@@ -88,6 +88,18 @@ import {
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
 
+/**
+ * The empty state of a view (VM-1246, DESIGN §6 "say what will appear"): what lands in it, or that the filters hide
+ * everything.
+ */
+export function emptyViewText(view: InboxView, filtered: boolean): string {
+  const what = { open: 'open items', answered: 'answered items', archive: 'archived items' }[view];
+  if (filtered) return `No ${what} with these filters.`;
+  if (view === 'answered') return 'Nothing answered yet: items you or a controller answer move here, with the answer.';
+  if (view === 'archive') return 'Nothing archived yet: resolved and expired items move here.';
+  return 'Nothing open.';
+}
+
 /** Inbox views of the header chips and the statuses each one lists. */
 export const INBOX_VIEWS = {
   open: { label: 'Open', counter: 'open', statuses: ['open'] },
@@ -1215,7 +1227,20 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                   <Note>
                     {show === 'needs' && view === 'open' && !type && !projectFilter && !focus && !group
                       ? 'Nothing needs you right now.'
-                      : `Nothing here${filtered ? ' with these filters' : ''}.`}
+                      : emptyViewText(view, filtered)}
+                    {/* The one next action (DESIGN §6, VM-1246): back to what is open. */}
+                    {view !== 'open' ? (
+                      <>
+                        {' '}
+                        <button
+                          type="button"
+                          className="text-blue hover:underline max-md:min-h-11"
+                          onClick={() => set('status', null)}
+                        >
+                          Show open items
+                        </button>
+                      </>
+                    ) : null}
                   </Note>
                 </Card>
               ) : (
@@ -1797,7 +1822,8 @@ function RefChips({ refs }: { refs: NonNullable<InboxItem['refs']> }) {
             className="inline-flex max-w-full min-w-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
             style={{ borderColor: toneVar(open ? 'yellow' : 'green') }}
           >
-            <span className="shrink-0 font-mono text-tx3">{`${r.id.slice(0, 10)}…`}</span>
+            {/* The item by its title (VM-1246): the ids of one digest share their first characters. */}
+            <span className="max-w-[28ch] min-w-0 truncate text-tx">{r.title}</span>
             <span className="min-w-0 truncate text-tx2">{text}</span>
             {r.answered_by ? <span className="shrink-0 text-tx3">{`· ${r.answered_by}`}</span> : null}
           </span>

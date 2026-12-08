@@ -1067,7 +1067,7 @@ export class PipelineRunService {
             skipped = res.skipped;
           } else {
             rec.exit_code = res.exit_code;
-            if (res.exit_code !== 0) error = `exit code ${res.exit_code}`;
+            if (res.exit_code !== 0) error = res.error ?? `exit code ${res.exit_code}`;
             if (res.output) {
               const parsed = parseOutputs(res.output, (t) => ex.redactor.redact(t));
               for (const p of parsed.problems) log.note(p);
@@ -1113,7 +1113,8 @@ export class PipelineRunService {
       log.note(
         error
           ? `${rec.name}: attempt ${attempt} failed (${rec.error})`
-          : `${rec.name}: succeeded${rec.exit_code !== null ? ` (exit code ${rec.exit_code})` : ''}`,
+          : // An http step has no process exit code: its log already says the status (VM-1252).
+            `${rec.name}: succeeded${rec.exit_code !== null && kind !== 'http' ? ` (exit code ${rec.exit_code})` : ''}`,
       );
       if (!error) break;
       if (ex.signal.aborted || !target) break;

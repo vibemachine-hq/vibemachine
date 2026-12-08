@@ -74,3 +74,47 @@ describe('pipeline editor steps (VM-1192)', () => {
     expect(text(render(d))).toContain('+ build.');
   });
 });
+
+describe('on failure choices match what Save accepts (VM-1251)', () => {
+  /** The radios of each "On failure" group in render order: label → disabled. */
+  const groups = (html: string) =>
+    html
+      .split('role="radiogroup" aria-label="On failure"')
+      .slice(1)
+      .map((g) => g.slice(0, g.indexOf('</div>')))
+      .map((g) =>
+        Object.fromEntries(
+          [...g.matchAll(/<button([^>]*)>([^<]+)<\/button>/g)].map((m) => [m[2], / disabled=""/.test(m[1]!)]),
+        ),
+      );
+
+  it('main steps: rollback is shown but disabled, with the reason, while the pipeline has no rollback steps', () => {
+    const d = blankDraft(false);
+    expect(d.rollback_steps).toEqual([]);
+    const html = render(d);
+    expect(groups(html)).toEqual([{ stop: false, continue: false, rollback: true }]);
+    expect(html).toContain('title="rollback needs a rollback step below"');
+    expect(text(html)).toContain('rollback needs a rollback step below');
+  });
+
+  it('with rollback steps: main steps may fail over to rollback; a rollback step offers stop | continue only', () => {
+    const d = blankDraft(false);
+    const draft: Draft = { ...d, rollback_steps: [{ ...newStep(d.steps, false), name: 'undo' }] };
+    const html = render(draft);
+    expect(groups(html)).toEqual([
+      { stop: false, continue: false, rollback: false },
+      { stop: false, continue: false },
+    ]);
+    expect(text(html)).not.toContain('rollback needs a rollback step below');
+  });
+});
+
+describe('pipeline editor wording (VM-1252)', () => {
+  it('a schedule trigger reads in words beside its cron; the approval help says your own Run counts as approval', () => {
+    const d = blankDraft(false);
+    const html = text(render({ ...d, approval: true, triggers: [{ type: 'schedule', cron: '0 9 * * 1' }] }));
+    expect(html).toContain('every Monday at 09:00');
+    expect(html).toContain('your own Run counts as approval');
+    expect(html).not.toContain('Each run waits for your approval');
+  });
+});

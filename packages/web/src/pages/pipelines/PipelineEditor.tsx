@@ -11,6 +11,7 @@ import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GripVertical, Plus, Tras
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag } from '../../ui/dnd.js';
+import { describeCron } from '../../ui/SettingField.js';
 import { Pill } from '../../ui/kit.js';
 import { AREA, Button, INPUT, Segmented, Toggle } from '../controls.js';
 import {
@@ -27,6 +28,7 @@ import {
   draftFromDoc,
   headersText,
   kvText,
+  yamlErrorParts,
   moveItem,
   newStep,
   newTrigger,
@@ -134,7 +136,8 @@ export function PipelineEditor({
       onInvalid?.(false);
       return true;
     } catch (e) {
-      setYamlError(errorMessage(e));
+      // The parser's own message: its code frame ends in a caret line (errorMessage would add a period to it).
+      setYamlError(e instanceof Error ? e.message : errorMessage(e));
       onInvalid?.(true);
       return false;
     }
@@ -171,11 +174,7 @@ export function PipelineEditor({
             rows={Math.min(40, Math.max(12, (yamlText ?? '').split('\n').length + 2))}
             className={MONO_AREA}
           />
-          {yamlError ? (
-            <p role="alert" className="text-[12px] break-words text-red">
-              {yamlError}
-            </p>
-          ) : null}
+          {yamlError ? <YamlError message={yamlError} /> : null}
         </section>
       ) : (
         <>
@@ -209,7 +208,7 @@ export function PipelineEditor({
               label="Approval"
               on={draft.approval}
               onChange={(v) => set('approval', v)}
-              help="Each run waits for your approval in the inbox first. Only the owner can turn it off."
+              help="Triggered runs and runs started by others wait for your approval in the inbox; your own Run counts as approval. Only the owner can turn it off."
             />
             {global ? null : (
               <Switch
@@ -251,6 +250,7 @@ export function PipelineEditor({
             projectId={projectId}
             vars={draft.vars}
             before={[]}
+            noRollback={draft.rollback_steps.length === 0}
           />
           <StepsSection
             title="Rollback steps"
@@ -568,8 +568,18 @@ function TriggerFields({
           {field('pattern', 'pattern, e.g. v*')}
         </>
       );
-    case 'schedule':
-      return field('cron', '0 3 * * *', { width: 'md:w-56' });
+    case 'schedule': {
+      // The expression in words beside it, as Automations › Schedules shows it (VM-1252).
+      const words = describeCron(t.cron);
+      return (
+        <>
+          {field('cron', '0 3 * * *', { width: 'md:w-56' })}
+          <span className="pt-2 text-[12px] text-tx3" data-testid="cron-words">
+            {t.cron.trim() ? (words ?? 'custom cron expression (minute hour day month weekday)') : ''}
+          </span>
+        </>
+      );
+    }
     case 'webhook':
       return field('secret', 'signing secret', { list: secretsList, width: 'md:w-56' });
   }
@@ -696,6 +706,7 @@ function StepsSection({
   projectId,
   vars,
   before,
+  noRollback = false,
 }: {
   title: string;
   help?: string;
@@ -709,6 +720,8 @@ function StepsSection({
   vars: Record<string, string>;
   /** Steps that run before these (the main steps, for rollback steps): their outputs are inputs too. */
   before: readonly PipelineStep[];
+  /** Main steps of a pipeline without rollback steps: "on failure: rollback" has nothing to run (VM-1251). */
+  noRollback?: boolean;
 }) {
   // Steps open for editing by index; a new step opens itself.
   const [open, setOpen] = useState<Set<number>>(() => new Set(steps.length === 1 ? [0] : []));
@@ -825,6 +838,7 @@ function StepsSection({
                   global={global}
                   projectId={projectId}
                   inputChoices={agentInputChoices(vars, [...before, ...steps.slice(0, i)])}
+                  failover={zone === 'rollback' ? 'none' : noRollback ? 'no-rollback-steps' : 'rollback'}
                 />
               ) : null}
             </li>,
@@ -860,6 +874,34 @@ function StepsSection({
   );
 }
 
+/** A YAML parse error (VM-1252): where it is, the parser's sentence, and its code frame preformatted. */
+function YamlError({ message }: { message: string }) {
+  const p = yamlErrorParts(message);
+  return (
+    <div role="alert" className="flex min-w-0 flex-col gap-1 text-[12px] text-red">
+      <p className="break-words">
+        <span className="font-semibold">{p.where ? `YAML error at ${p.where}` : 'YAML error'}</span>: {p.message}
+      </p>
+      {p.frame ? (
+        <pre className="overflow-x-auto rounded-md border border-bd bg-s2 px-2 py-1 font-mono text-[12px] text-tx2">
+          {p.frame}
+        </pre>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The "on failure" choices of a step (VM-1251, SPEC §17.45.1), matching what Save accepts: a rollback step stops or
+ * continues the rollback (it cannot fail over to rollback); a main step may fail over to rollback only when the
+ * pipeline has rollback steps — until then the choice shows, disabled, with the reason.
+ */
+export type OnFailureChoice = 'rollback' | 'no-rollback-steps' | 'none';
+export const NO_ROLLBACK_STEPS = 'rollback needs a rollback step below';
+export function onFailureOptions(failover: OnFailureChoice): readonly ('stop' | 'continue' | 'rollback')[] {
+  return failover === 'none' ? (['stop', 'continue'] as const) : (['stop', 'continue', 'rollback'] as const);
+}
+
 function StepForm({
   step,
   onChange,
@@ -868,6 +910,7 @@ function StepForm({
   global,
   projectId,
   inputChoices,
+  failover,
 }: {
   step: PipelineStep;
   onChange: (s: PipelineStep) => void;
@@ -876,6 +919,8 @@ function StepForm({
   global: boolean;
   projectId: string | null;
   inputChoices: string[];
+  /** What "on failure: rollback" can do here (VM-1251): offered, not offered (a rollback step), or not yet possible. */
+  failover: OnFailureChoice;
 }) {
   const kind = targetKind(step.target);
   const t = targetSettings(step.target);
@@ -986,12 +1031,16 @@ function StepForm({
         </div>
       </Row>
       <Row label="On failure">
-        <Segmented
-          label="On failure"
-          value={step.on_failure ?? 'stop'}
-          options={['stop', 'continue', 'rollback'] as const}
-          onChange={(v) => onChange({ ...step, on_failure: v })}
-        />
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <Segmented
+            label="On failure"
+            value={step.on_failure ?? 'stop'}
+            options={onFailureOptions(failover)}
+            unavailable={failover === 'no-rollback-steps' ? { rollback: NO_ROLLBACK_STEPS } : undefined}
+            onChange={(v) => onChange({ ...step, on_failure: v })}
+          />
+          {failover === 'no-rollback-steps' ? <span className="text-[12px] text-tx3">{NO_ROLLBACK_STEPS}</span> : null}
+        </span>
       </Row>
     </div>
   );

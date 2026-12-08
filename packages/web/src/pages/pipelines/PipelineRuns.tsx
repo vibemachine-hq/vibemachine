@@ -103,6 +103,14 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
     queryFn: async () => (await api.ops.getPipelineRun({ params: { id: runId } })) as PipelineRunDetail,
     refetchInterval: (query) => (query.state.data && !isActiveRun(query.state.data) ? false : 2000),
   });
+  // The definition, for its approval rule (VM-1252); the same cache entry as the pipeline page (`pipelineKey`).
+  const scope = q.data?.project_id ?? null;
+  const pipeline = useQuery({
+    queryKey: ['pipelines', 'one', scope ?? 'global', name] as const,
+    queryFn: async () =>
+      (await api.ops.getPipeline({ params: { id: name }, query: scope ? { project: scope } : {} })) as Pipeline,
+    enabled: q.data !== undefined,
+  });
   const [rerunFrom, setRerunFrom] = useState<string | null>(null);
   const done = (r?: PipelineRun) => {
     void qc.invalidateQueries({ queryKey: ['pipelines', 'runs'] });
@@ -165,6 +173,12 @@ export function PipelineRunView({ base, name, runId }: { base: string; name: str
       <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-0.5 rounded-lg border border-bd bg-s1 px-4 py-3 text-[12px] max-md:px-3">
         <dt className="text-tx3">Trigger</dt>
         <dd className="min-w-0 break-words text-tx2">{runTriggerText(run)}</dd>
+        {ownStartApproved(run, pipeline.data) ? (
+          <>
+            <dt className="text-tx3">Approval</dt>
+            <dd className="text-tx2">started by the owner — counts as approval (no inbox card)</dd>
+          </>
+        ) : null}
         <dt className="text-tx3">Version</dt>
         <dd className="text-tx2">v{run.pipeline_version}</dd>
         <dt className="text-tx3">Started</dt>
@@ -299,7 +313,7 @@ function StepList({
               </button>
               <span className="ml-auto flex flex-wrap items-center gap-2 text-[12px] text-tx3">
                 {s.attempts > 1 ? <span>{s.attempts} attempts</span> : null}
-                {s.exit_code !== null ? <span className="font-mono">exit {s.exit_code}</span> : null}
+                <StepCode step={s} />
                 <StepTime step={s} />
                 {onRerun && rerunnable.has(s.name) ? (
                   <Button onClick={() => onRerun(s.name)} label={`Rerun from ${s.name}`}>
@@ -318,6 +332,17 @@ function StepList({
 }
 
 /** A running step's time ticks every second. */
+/**
+ * The step's result code: `exit N` of a command, the status of an http step (VM-1252: it has no process exit code; a
+ * failed one names the status in its error).
+ */
+export function StepCode({ step }: { step: Pick<PipelineRunStep, 'target' | 'exit_code' | 'outputs'> }) {
+  if (step.target === 'http') {
+    return step.outputs.status ? <span className="font-mono">HTTP {step.outputs.status}</span> : null;
+  }
+  return step.exit_code !== null ? <span className="font-mono">exit {step.exit_code}</span> : null;
+}
+
 function StepTime({ step }: { step: PipelineRunStep }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -359,4 +384,15 @@ function StepLog({ step, log, active }: { step: PipelineRunStep; log: string; ac
       </pre>
     </div>
   );
+}
+
+/**
+ * The owner's own manual start of a pipeline with approval on is its approval (SPEC §17.45, VM-989): the run page says
+ * so, or an approval pipeline's run that went straight to running looks like it skipped approval (VM-1252).
+ */
+export function ownStartApproved(
+  run: Pick<PipelineRun, 'trigger' | 'created_by'>,
+  pipeline: Pick<Pipeline, 'approval'> | undefined,
+): boolean {
+  return !!pipeline?.approval && run.trigger.type === 'manual' && run.created_by === 'owner';
 }

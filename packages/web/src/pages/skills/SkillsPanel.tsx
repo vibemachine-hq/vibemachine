@@ -105,7 +105,7 @@ export function SkillsPanel({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
+        <p className="max-w-[72ch] min-w-0 flex-1 text-[13px] text-tx2 max-md:basis-full">
           {project
             ? `The skills ${project.name} gets (project > global > built-in). Overrides and custom skills made here apply to this project only.`
             : 'Built-in and global skills. Runs and controllers get the skills enabled for their mode; each costs its description in every session and its body when used.'}

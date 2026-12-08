@@ -100,9 +100,11 @@ export function GitProxyCard() {
             </ul>
           ) : null}
           <p className="border-t border-bd px-4 py-2 text-[12px] text-tx3">
-            {`Since the master started ${ago(s.since)}: peak ${s.peak_active} running, ${s.peak_queued} waiting; ` +
-              `longest wait ${seconds(Math.round(s.wait_ms.max / 1000))}; ${s.totals.rejected_full + s.totals.wait_timeouts} refused as busy, ` +
-              `${s.totals.op_timeouts} over ${s.limits.op_timeout_min} min, ${s.totals.errors} failed. Limits: git.proxy_* settings.`}
+            <span className="block max-w-[72ch]">
+              {`Since the master started ${ago(s.since)}: peak ${s.peak_active} running, ${s.peak_queued} waiting; ` +
+                `longest wait ${seconds(Math.round(s.wait_ms.max / 1000))}; ${s.totals.rejected_full + s.totals.wait_timeouts} refused as busy, ` +
+                `${s.totals.op_timeouts} over ${s.limits.op_timeout_min} min, ${s.totals.errors} failed. Limits: git.proxy_* settings.`}
+            </span>
           </p>
         </>
       )}

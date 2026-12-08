@@ -112,7 +112,7 @@ export function Secrets({
   return (
     <div className="flex flex-col gap-3">
       {project ? null : (
-        <p className="rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2">
+        <p className="max-w-[calc(72ch+1.5rem)] rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2">
           Vault: AES-256-GCM · values are write-only and never shown again · redacted from transcripts and logs · master
           key <span className="font-mono">master.key</span> in the data directory (back it up with the database)
         </p>
@@ -135,7 +135,7 @@ export function Secrets({
         ) : !list ? (
           <p className="px-4 py-3 text-[13px] text-tx3">Loading…</p>
         ) : list.length === 0 ? (
-          <p className="px-4 py-3 text-[13px] text-tx3">
+          <p className="max-w-[calc(72ch+2rem)] px-4 py-3 text-[13px] text-tx3">
             {project
               ? 'No secrets scoped to this project. Secrets set here become environment variables of its runs.'
               : 'No secrets yet. Secrets you add here are encrypted; repos, accounts and MCP servers refer to them by name.'}

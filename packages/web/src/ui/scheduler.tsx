@@ -18,6 +18,7 @@ import {
 import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
+import { COLUMN, COLUMN_GUTTER } from './column.js';
 import { nodeDownText, runsOnDownNodes, useNodesQuery } from './nodeDown.js';
 import { useProjectByRef } from './projects.js';
 import { useRunsOverview } from './slots.js';
@@ -62,33 +63,36 @@ export function SchedulerBanner({ projectSlug }: { projectSlug?: string } = {}) 
   return (
     <div
       role="status"
-      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b px-6 py-2 text-[13px] text-tx max-md:px-3"
+      className={`shrink-0 border-b py-2 text-[13px] text-tx ${COLUMN_GUTTER}`}
       style={{
         background: 'color-mix(in srgb, var(--yellow) 14%, transparent)',
         borderColor: 'color-mix(in srgb, var(--yellow) 45%, transparent)',
       }}
     >
-      <PauseCircle size={16} className="shrink-0" style={{ color: 'var(--yellow)' }} aria-hidden="true" />
-      <span className="min-w-0 flex-1 break-words">
-        <strong className="font-semibold">Scheduler is off</strong>
-        <span className="text-tx2">
-          {s!.locked_by
-            ? ` — locked by the environment (${s!.locked_by}); runs start only manually.`
-            : ' — runs start only manually (Run now).'}
+      {/* In the page column: Turn on ends at the content's right edge on wide screens (VM-1264). */}
+      <div className={`${COLUMN} flex flex-wrap items-center gap-x-2 gap-y-1`}>
+        <PauseCircle size={16} className="shrink-0" style={{ color: 'var(--yellow)' }} aria-hidden="true" />
+        <span className="min-w-0 flex-1 break-words">
+          <strong className="font-semibold">Scheduler is off</strong>
+          <span className="text-tx2">
+            {s!.locked_by
+              ? ` — locked by the environment (${s!.locked_by}); runs start only manually.`
+              : ' — runs start only manually (Run now).'}
+          </span>
         </span>
-      </span>
-      {s!.locked_by ? null : (
-        <button
-          type="button"
-          disabled={set.isPending}
-          onClick={() => set.mutate('on')}
-          className="h-7 shrink-0 rounded-md border px-2.5 text-[12px] font-semibold disabled:opacity-50 max-md:h-9"
-          style={{ color: 'var(--yellow)', borderColor: 'color-mix(in srgb, var(--yellow) 60%, transparent)' }}
-        >
-          Turn on
-        </button>
-      )}
-      {set.error ? <span className="w-full text-[12px] text-red">{errorMessage(set.error)}</span> : null}
+        {s!.locked_by ? null : (
+          <button
+            type="button"
+            disabled={set.isPending}
+            onClick={() => set.mutate('on')}
+            className="h-7 shrink-0 rounded-md border px-2.5 text-[12px] font-semibold disabled:opacity-50 max-md:h-9"
+            style={{ color: 'var(--yellow)', borderColor: 'color-mix(in srgb, var(--yellow) 60%, transparent)' }}
+          >
+            Turn on
+          </button>
+        )}
+        {set.error ? <span className="w-full text-[12px] text-red">{errorMessage(set.error)}</span> : null}
+      </div>
     </div>
   );
 }

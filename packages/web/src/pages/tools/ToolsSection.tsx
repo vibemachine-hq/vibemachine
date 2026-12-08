@@ -104,7 +104,7 @@ export function ToolsSection({
   const live = liveProjects(projects.data);
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <p className="text-[13px] text-tx2">
+      <p className="max-w-[72ch] text-[13px] text-tx2">
         {view === 'nix' ? (
           'The machinery under the tool list. You rarely need it: the tool list decides what is installed; this page decides from which nixpkgs commit, and keeps the store tidy.'
         ) : (
@@ -349,7 +349,7 @@ function CatalogCard({
         ))}
       </div>
       {noNode ? (
-        <div className="border-b border-bd px-4 py-2">
+        <div className="border-b border-bd px-4 py-2 [&>*]:max-w-[72ch]">
           <NoReadyNode>
             No node is ready: versions show once a node is ready, and Check for updates asks each ready node.
           </NoReadyNode>
@@ -375,8 +375,10 @@ function CatalogCard({
         <>
           {filter === 'all' && source === 'any' && !text && every.length === 0 ? (
             <p className="border-b border-bd px-4 py-2.5 text-[13px] text-tx2">
-              Nothing is on every node yet: tools install on a node the first time a run needs them. Switch on the ★
-              recommended ones to preinstall them.
+              <span className="block max-w-[72ch]">
+                Nothing is on every node yet: tools install on a node the first time a run needs them. Switch on the ★
+                recommended ones to preinstall them.
+              </span>
             </p>
           ) : null}
           <div

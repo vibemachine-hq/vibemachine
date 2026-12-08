@@ -20,6 +20,11 @@ const LABEL = 'flex flex-col gap-1 text-[12px] text-tx2';
 export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 
 /** `tasks 12 · milestones 2 · …` (non-zero counts in the archive's order). */
+/** What a project archive holds, in the words of the Export card (VM-1257: environments are gone, VM-991). */
+export const ARCHIVE_CONTENTS =
+  'config, repos, tasks, milestones, lanes, memory, prompts with their versions, skills, MCP servers, automations, ' +
+  'runbooks, schedules, pause points and history';
+
 export function countsText(counts: Record<string, number>): string {
   const parts = Object.entries(counts)
     .filter(([, n]) => n > 0)
@@ -92,10 +97,11 @@ export function ExportProjectCard({ project }: { project: Project }) {
     <Card>
       <CardHeader title="Export" />
       <div className="flex flex-col gap-2 px-4 py-3 text-[13px]">
-        <p className="text-tx2">
-          The whole project as one file — tasks, milestones, memory, prompts with their versions, config, skills, MCP
-          servers, automations, environments and history — to import on another master (Projects › New › Import an
-          archive). Secret values are never exported, only their names.
+        {/* What the exporter really writes (VM-1257; SPEC §17.44, master projects/export.ts). */}
+        <p className="max-w-[72ch] text-tx2">
+          The whole project as one file — {ARCHIVE_CONTENTS} — to import on another master (Projects › New › Import an
+          archive). Secret values are never exported, only their names. Pipelines are not in it: copy each one from its
+          YAML view to the other master.
         </p>
         {/* 44 px tall labels on phones (VM-367/VM-798): the whole row toggles its checkbox. */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 max-md:gap-y-0">

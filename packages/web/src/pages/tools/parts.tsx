@@ -397,7 +397,7 @@ export function NixSearch({
       </form>
       <div className="px-4 py-3">
         {!q ? (
-          <p className="text-[12px] text-tx3">
+          <p className="max-w-[72ch] text-[12px] text-tx3">
             {owner
               ? 'Type a package name or what it does. A package that is not in the catalog becomes a Custom catalog entry when you add it, so it shows in the catalog from then on.'
               : 'Type a package name or what it does. A package that is not in the catalog is listed as nix:<attr>.'}

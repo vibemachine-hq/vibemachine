@@ -357,7 +357,7 @@ export function CardAnswers({
             <button
               type="button"
               onClick={() => setNoteOpen(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-blue hover:underline max-md:col-span-2 max-md:h-11 max-md:justify-center"
+              className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-[12px] text-blue hover:underline max-md:col-span-2 max-md:h-11 max-md:w-full max-md:justify-center"
             >
               <PencilLine size={12} aria-hidden /> Add note
             </button>

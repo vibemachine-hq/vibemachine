@@ -564,12 +564,8 @@ export function ActivityPage() {
         <CardHeader
           title="Activity"
           right={
-            <span className="flex items-center gap-3">
-              <span className="max-md:hidden">newest first</span>
-              <Link to="/activity/history" className="text-blue hover:underline">
-                History &amp; undo
-              </Link>
-            </span>
+            // No History link here: the hub's History tab sits right above it (VM-1245).
+            <span className="max-md:hidden">newest first</span>
           }
         />
         <ActivityFeed

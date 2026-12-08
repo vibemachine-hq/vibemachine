@@ -433,7 +433,10 @@ function ApprovalsCard({ rows, editing }: { rows: readonly ConfigRow[]; editing:
           ))}
         </div>
         {allowed.length ? (
-          <p role="note" className="rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-[12px] text-yellow">
+          <p
+            role="note"
+            className="max-w-[calc(72ch+1.5rem)] rounded-md border border-yellow/40 bg-yellow/10 px-3 py-2 text-[12px] text-yellow"
+          >
             {`${allowed.map((ch) => CHANNEL_NAMES[ch]).join(', ')} can answer approvals. ${APPROVALS_WARNING}`}
           </p>
         ) : (
@@ -532,13 +535,13 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
           Chat with the global controller
         </label>
         {chat ? (
-          <p className="text-tx3">
+          <p className="max-w-[72ch] text-tx3">
             Messages that answer no item go to the global controller; its replies come back here. Approvals and
             confirmations it asks for are answered in VibeMachine only. Messages from other chats are ignored and logged
             in Activity.
           </p>
         ) : null}
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Create a bot with @BotFather, paste its token above, send your bot a message, and put your chat id here
           (@userinfobot tells it). Inbox items arrive with a button per option; replying to a message answers with text.
           Approvals take a button (see Approvals from notifications).
@@ -573,7 +576,7 @@ function LinksCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Con
             </span>
           ) : null}
         </label>
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Telegram and ntfy messages open this address; ntfy answer buttons call it, so your phone must reach it.
         </p>
       </div>
@@ -691,12 +694,12 @@ function NtfyCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
           />
         </div>
         {publicServer ? (
-          <p className="text-yellow">
+          <p className="max-w-[72ch] text-yellow">
             On the public ntfy.sh anyone who knows the topic can read it — keep it long and random, or run your own
             server (compose profile <span className="font-mono">ntfy</span>).
           </p>
         ) : null}
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Subscribe to the topic in the ntfy app. Inbox items get up to three answer buttons; they call this master at
           the address under Links in messages{uiUrl ? '' : ' (set it, or the buttons and links are left out)'}, so the
           phone must reach it. Approvals get buttons only while ntfy may answer them (see Approvals from notifications).
@@ -781,7 +784,7 @@ function DiscordCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
             />
           </label>
         </div>
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Easiest: a channel webhook (Channel settings › Integrations › Webhooks › Copy Webhook URL). With a bot, give
           its token and the id of a channel it can post to. Discord has no answer buttons: messages list the options and
           link to the item at the address under Links in messages{uiUrl ? '' : ' (set it, or messages have no link)'}.
@@ -873,7 +876,7 @@ function SlackCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Con
             placeholder="xapp-…"
           />
         </div>
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Easiest: an incoming webhook of your Slack app. With a bot, give its token (scope chat:write), invite it to
           the channel and enter the channel id. Answer buttons need the app&apos;s app-level token (scope
           connections:write) with Socket Mode and Interactivity on: presses reach VibeMachine over Slack&apos;s
@@ -971,7 +974,7 @@ function MatrixCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Co
             placeholder="syt_…"
           />
         </div>
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Use a dedicated account: invite it to the room and accept, then store its access token. Matrix has no answer
           buttons: messages list the options and link to the item.
         </p>
@@ -1192,7 +1195,7 @@ function EmailCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: Con
             network.
           </p>
         ) : null}
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           smtp:// uses STARTTLS (port 587 by default), smtps:// TLS from the start (465). Many providers need an app
           password. Send test delivers a message to every recipient; Test on the integration only checks the login and
           addresses. Email has no answer buttons: messages list the options and link to the item.
@@ -1238,7 +1241,7 @@ function WebhookCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: C
             placeholder="at least 16 characters"
           />
         </div>
-        <p className="text-tx3">
+        <p className="max-w-[72ch] text-tx3">
           Every routed notification is POSTed as JSON (event, delivery, title, body, urgency, url, options) with{' '}
           <span className="font-mono">X-VibeMachine-Signature: sha256=HMAC(secret, timestamp.body)</span> and{' '}
           <span className="font-mono">X-VibeMachine-Timestamp</span>. Verify both before trusting a delivery; failed
@@ -1257,7 +1260,7 @@ export function NotificationsSettings({ rows, editing }: { rows: readonly Config
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Card>
-        <p className="px-4 py-3 text-[13px] text-tx2">
+        <p className="max-w-[calc(72ch+2rem)] px-4 py-3 text-[13px] text-tx2">
           Channels (web push devices, Telegram, ntfy, Discord, Slack, Matrix, email, webhook) are set up under{' '}
           <Link to="/integrations/notifications" className="text-blue hover:underline">
             Integrations › Notifications

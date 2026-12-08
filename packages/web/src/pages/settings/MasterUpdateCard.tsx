@@ -221,7 +221,7 @@ function ApplyLine({ status: s, error }: { status: MasterUpdateStatus; error: un
           automatic rollback.
         </span>
       ) : (
-        <span className="min-w-0 break-words">
+        <span className="max-w-[72ch] min-w-0 break-words">
           <Pill tone="tx3">Update now unavailable</Pill> {a.reason}
           {a.install ? ` (installed with ${a.install.method}${a.install.dir ? ` in ${a.install.dir}` : ''})` : ''}
         </span>

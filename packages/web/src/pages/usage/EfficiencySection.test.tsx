@@ -125,6 +125,25 @@ describe('EfficiencySection (VM-1010)', () => {
     expect(html).not.toMatch(/undefined|NaN/);
   });
 
+  it('a day whose value stands alone draws a dot, not an empty box (VM-1241)', () => {
+    const lone: UsageEfficiency = {
+      ...E,
+      throughput: [
+        day('2026-11-24', { work_usd: 1 }),
+        day('2026-11-25', { done: 1, work_usd: 0.6, done_median_usd: 0.6, done_mean_usd: 0.6 }),
+        day('2026-11-26', { work_usd: 2 }),
+      ],
+    };
+    const html = render(lone);
+    const svg = html.slice(html.indexOf('data-testid="usage-cost-trend"'));
+    // Median and per-done-task: one dot each (a zero-length round-capped segment), no bare 'M x,y' path.
+    expect(svg.match(/data-testid="trend-dot"/g)?.length).toBe(2);
+    expect(svg).toMatch(/d="M\d+\.\d,\d+\.\d l0,0"[^>]*stroke-linecap="round"/);
+    expect(svg).not.toMatch(/d="M[\d.]+,[\d.]+"/);
+    // Two days in a row are a line, no dots.
+    expect(render(E)).not.toContain('data-testid="trend-dot"');
+  });
+
   it('empty range and loading', () => {
     const empty: UsageEfficiency = {
       ...E,

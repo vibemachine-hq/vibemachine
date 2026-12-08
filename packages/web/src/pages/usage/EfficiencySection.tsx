@@ -75,6 +75,52 @@ export function trendSegments(values: (number | null)[], max: number, w: number,
   return out;
 }
 
+/**
+ * Draws one trend line (VM-1241): its segments as lines, and a value with no neighbour — a bare `M x,y`, which draws
+ * nothing — as a dot (a zero-length segment with round caps; the stroke does not scale, so it stays round in the
+ * stretched chart).
+ */
+function TrendLine({
+  segments,
+  stroke,
+  dashed,
+  id,
+}: {
+  segments: string[];
+  stroke: string;
+  dashed?: boolean;
+  id: string;
+}) {
+  return (
+    <>
+      {segments.map((d, i) =>
+        d.includes('L') ? (
+          <path
+            key={`${id}${i}`}
+            d={d}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={2}
+            strokeDasharray={dashed ? '5 3' : undefined}
+            vectorEffect="non-scaling-stroke"
+          />
+        ) : (
+          <path
+            key={`${id}${i}`}
+            d={`${d} l0,0`}
+            fill="none"
+            stroke={stroke}
+            strokeWidth={7}
+            strokeLinecap="round"
+            vectorEffect="non-scaling-stroke"
+            data-testid="trend-dot"
+          />
+        ),
+      )}
+    </>
+  );
+}
+
 export function EfficiencySection({ win, prev, vs, slug, project }: PeriodProps) {
   const q = useEfficiency(win, project);
   // The previous period of the same length, for the deltas (VM-1012).
@@ -270,7 +316,7 @@ function Trend({ e, slug }: { e: UsageEfficiency; slug: string }) {
             <svg
               viewBox={`0 0 ${W} ${H}`}
               preserveAspectRatio="none"
-              className="h-[96px] w-full"
+              className="h-[96px] w-full overflow-visible"
               role="img"
               aria-label={`Cost per finished task per day, at most ${usd(maxUsd)}`}
               onPointerMove={pick}
@@ -289,27 +335,8 @@ function Trend({ e, slug }: { e: UsageEfficiency; slug: string }) {
                   vectorEffect="non-scaling-stroke"
                 />
               ) : null}
-              {trendSegments(median, maxUsd, W, H - 4).map((d, i) => (
-                <path
-                  key={`m${i}`}
-                  d={d}
-                  fill="none"
-                  stroke="var(--blue)"
-                  strokeWidth={2}
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))}
-              {trendSegments(perDone, maxUsd, W, H - 4).map((d, i) => (
-                <path
-                  key={`p${i}`}
-                  d={d}
-                  fill="none"
-                  stroke="var(--ac)"
-                  strokeWidth={2}
-                  strokeDasharray="5 3"
-                  vectorEffect="non-scaling-stroke"
-                />
-              ))}
+              <TrendLine id="m" segments={trendSegments(median, maxUsd, W, H - 4)} stroke="var(--blue)" />
+              <TrendLine id="p" segments={trendSegments(perDone, maxUsd, W, H - 4)} stroke="var(--ac)" dashed />
             </svg>
           ) : (
             <Note>No task finished in this range.</Note>

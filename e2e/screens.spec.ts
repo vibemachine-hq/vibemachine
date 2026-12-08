@@ -10332,6 +10332,51 @@ test('navigation: Activity, Jobs and History are one entry at the bottom opening
   await expect(page).toHaveURL(/\/activity\?type=run\.ended$/);
 });
 
+test('navigation: one name and one icon per destination — History, the hub icon in More, Dashboard on the tab bar (VM-1245)', async ({
+  page,
+}, info) => {
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    await page.reload();
+    await settle(page);
+    // The History tab opens a page titled History; the Activity card carries no second History link.
+    await page.goto(`${base()}/activity`);
+    await settle(page);
+    await expect(page.getByRole('link', { name: 'History & undo' })).toHaveCount(0);
+    await expect(page.locator('main a[href="/activity/history"]')).toHaveCount(1);
+    await check(page, w, info, `vm1245-activity-${theme}`);
+    await page
+      .getByRole('navigation', { name: 'Activity, jobs and history' })
+      .getByRole('link', { name: 'History' })
+      .click();
+    await expect(page).toHaveURL(/\/activity\/history$/);
+    await expect(page).toHaveTitle(/^History\b/);
+    await expect(page.getByText('History & undo', { exact: true })).toHaveCount(0);
+    await settle(page);
+    await check(page, w, info, `vm1245-history-${theme}`);
+    if (phone) {
+      // The tab bar names the page Dashboard; More draws the sidebar's Activity icon for the hub.
+      const tabs = page.getByRole('navigation', { name: 'Main' });
+      await expect(tabs.getByRole('link', { name: 'Dashboard', exact: true })).toBeVisible();
+      await expect(tabs.getByRole('link', { name: 'Home', exact: true })).toHaveCount(0);
+      await page.goto(`${base()}/more`);
+      await settle(page);
+      const row = page.getByRole('link', { name: 'Activity · Jobs · History' });
+      await expect(row.locator('svg.lucide-activity')).toHaveCount(1);
+      await expect(row.locator('svg.lucide-history')).toHaveCount(0);
+      await check(page, w, info, `vm1245-more-${theme}`);
+    } else {
+      const entry = page
+        .getByRole('navigation', { name: 'Main' })
+        .getByRole('link', { name: 'Activity · Jobs · History' });
+      await expect(entry.locator('svg.lucide-activity')).toHaveCount(1);
+    }
+  }
+});
+
 test('sidebar: same width and icon boxes on every page, both states, no layout shift (task 369)', async ({
   page,
 }, info) => {
@@ -19168,4 +19213,116 @@ test('usage period switcher: every section follows the period, deltas vs the pre
     }
   }
   expect(w.problems).toEqual([]);
+});
+
+test('wide screens: prose keeps its 72ch measure — workshop summary, controller intros, integrations and settings help (VM-1263)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the measure matters on wide screens');
+  test.setTimeout(loadMs(240_000));
+  const w = watch(page);
+  // Each page with the paragraph the bug hunt measured at 1000–1200 px; every other prose block of the page counts too.
+  const pages: [string, string, RegExp][] = [
+    ['workshop', '/projects/tcl-tv-cleanup', /./],
+    ['controller', '/controller', /It sees every project, node and account/],
+    ['project-controller', '/projects/sync-music/controller', /It plans milestones and tasks/],
+    ['notifications', '/integrations/notifications', /Create a bot with @BotFather/],
+    ['git', '/integrations/git', /Any other git remote works too/],
+    ['permissions', '/settings/permissions', /Dangerous capabilities/],
+    ['security', '/settings/security', /Turning a switch on asks for your password/],
+    ['general', '/settings/general', /./],
+    ['templates', '/settings/templates', /A new project starts from a template/],
+    ['updates', '/settings/updates', /A restore replaces the master/],
+  ];
+  // The longest rendered line of every text block in main (own text ≥ 60 characters), in ch of its own font.
+  const overlong = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      for (const el of document.querySelectorAll<HTMLElement>('main p, main li, main div, main span')) {
+        const own = [...el.childNodes]
+          .filter((n) => n.nodeType === Node.TEXT_NODE)
+          .map((n) => n.textContent)
+          .join('')
+          .trim();
+        if (own.length < 60) continue;
+        const probe = document.createElement('span');
+        probe.textContent = '0'.repeat(20);
+        probe.style.cssText = 'position:absolute;visibility:hidden;white-space:pre';
+        el.appendChild(probe);
+        const ch = probe.getBoundingClientRect().width / 20;
+        probe.remove();
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const line = Math.max(0, ...[...range.getClientRects()].map((r) => r.width));
+        // 72ch plus rounding and a trailing inline code or pill.
+        if (line > ch * 74) out.push(`${Math.round(line / ch)}ch: ${el.textContent!.trim().slice(0, 60)}`);
+      }
+      return out;
+    });
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      for (const [name, path, text] of pages) {
+        await page.goto(`${base()}${path}`);
+        await settle(page);
+        if (name === 'workshop') await expect(page.getByRole('region', { name: 'Where we left off' })).toBeVisible();
+        else await expect(page.locator('main').getByText(text).first()).toBeVisible();
+        expect(await overlong(), `${name} at ${width} (${theme}): prose wider than 72ch`).toEqual([]);
+        if (width === 1920) await check(page, w, info, `vm1263-${name}-${theme}`);
+      }
+    }
+  }
+});
+
+test('wide screens: the top bar and the scheduler banner sit in the page column — edges match the content (VM-1264)', async ({
+  page,
+}, info) => {
+  test.skip(info.project.name === 'phone', 'the column is centred only on wide screens');
+  test.setTimeout(loadMs(180_000));
+  const w = watch(page);
+  // The seed's scheduler is off: the banner shows on the Dashboard and project pages.
+  const pages: [string, string][] = [
+    ['dashboard', '/'],
+    ['board', '/projects/shop/board'],
+    ['inbox', '/inbox'],
+    ['settings', '/settings/general'],
+  ];
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [1280, 1440, 1920]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${base()}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+      for (const [name, path] of pages) {
+        await page.goto(`${base()}${path}`);
+        await settle(page);
+        const tag = `${name} at ${width} (${theme})`;
+        const col = (await page.locator('main > *').first().boundingBox())!;
+        const title = (await page.locator('header h1').boundingBox())!;
+        const live = (await page
+          .locator('header')
+          .getByText(/^(live|connecting|offline)$/)
+          .boundingBox())!;
+        expect(Math.abs(title.x - col.x), `${tag}: top-bar title starts at the column`).toBeLessThanOrEqual(1);
+        expect(
+          Math.abs(live.x + live.width - (col.x + col.width)),
+          `${tag}: top bar ends at the column`,
+        ).toBeLessThanOrEqual(1);
+        const banner = page.getByRole('status').filter({ hasText: 'Scheduler is off' });
+        if (name === 'dashboard' || name === 'board') {
+          const icon = (await banner.locator('svg').first().boundingBox())!;
+          const turnOn = (await banner.getByRole('button', { name: 'Turn on' }).boundingBox())!;
+          expect(Math.abs(icon.x - col.x), `${tag}: banner starts at the column`).toBeLessThanOrEqual(1);
+          expect(
+            Math.abs(turnOn.x + turnOn.width - (col.x + col.width)),
+            `${tag}: Turn on ends at the column`,
+          ).toBeLessThanOrEqual(1);
+          // The banner's background still spans the main area.
+          expect((await banner.boundingBox())!.width, `${tag}: banner background`).toBeGreaterThan(col.width);
+        }
+        if (width === 1920) await check(page, w, info, `vm1264-${name}-${theme}`);
+      }
+    }
+  }
 });

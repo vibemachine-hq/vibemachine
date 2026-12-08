@@ -144,7 +144,7 @@ export function DiagnosticsSettings() {
                 </p>
               </>
             ) : (
-              <p className="text-[13px] text-tx2">
+              <p className="max-w-[72ch] text-[13px] text-tx2">
                 No self-test yet. It runs daily and after each upgrade; run it now to check the master and every node.
               </p>
             )}

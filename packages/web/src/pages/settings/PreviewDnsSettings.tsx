@@ -106,7 +106,7 @@ export function PreviewDnsSettings({ rows, editing }: { rows: readonly ConfigRow
           </div>
           {mode === 'public' ? (
             <div className="flex flex-col gap-2">
-              <p className="text-[13px] text-tx2">
+              <p className="max-w-[72ch] text-[13px] text-tx2">
                 Zero setup: works in LAN and VPN without any DNS change. Needs outbound DNS to the public resolver.
               </p>
               <div className="flex flex-wrap items-center gap-2">

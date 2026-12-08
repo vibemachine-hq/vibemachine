@@ -50,7 +50,9 @@ export function WorkshopSummary({ project }: { project: Project }) {
           </Link>
         </span>
       </div>
-      <p className={`min-w-0 break-words whitespace-pre-line text-tx2 ${open ? '' : 'line-clamp-3'}`}>{m.body}</p>
+      <p className={`min-w-0 max-w-[72ch] break-words whitespace-pre-line text-tx2 ${open ? '' : 'line-clamp-3'}`}>
+        {m.body}
+      </p>
     </section>
   );
 }

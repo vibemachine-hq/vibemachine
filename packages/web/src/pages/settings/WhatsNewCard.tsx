@@ -188,7 +188,7 @@ export function WhatsNewCard() {
       ) : !q.data ? (
         <Note>Loading…</Note>
       ) : updates.length === 0 ? (
-        <p className="px-4 py-3 text-[13px] text-tx2">
+        <p className="max-w-[calc(72ch+2rem)] px-4 py-3 text-[13px] text-tx2">
           {items[0]
             ? `No update since this master first started on ${buildText(items[0].to)} ${ago(items[0].at)}. After an update, the tasks that went in show up here and in the inbox.`
             : 'After the next master update, the tasks that went in show up here and in the inbox.'}

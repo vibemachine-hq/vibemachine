@@ -120,9 +120,11 @@ export function RegistrySettings({
     <Card>
       <CardHeader title="Container registry" right={<Pill tone="tx3">owner-only</Pill>} />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-        {layer === 'project'
-          ? "Where this project's images live. Override the platform registry to send them elsewhere; the node image always stays in the platform registry."
-          : 'Where built images live: project run images, environment-deploy images and the node image per architecture.'}
+        <span className="block max-w-[72ch]">
+          {layer === 'project'
+            ? "Where this project's images live. Override the platform registry to send them elsewhere; the node image always stays in the platform registry."
+            : 'Where built images live: project run images, environment-deploy images and the node image per architecture.'}
+        </span>
       </p>
       <ConfigTable
         rows={shown}

@@ -250,7 +250,8 @@ steps:
     });
     const run = await runToEnd('probe');
     expect(run.status).toBe('failed');
-    expect(run.steps[0]).toMatchObject({ exit_code: 1, error: 'exit code 1', outputs: {} });
+    // The error names the status, not the step's internal exit code (VM-1252).
+    expect(run.steps[0]).toMatchObject({ exit_code: 1, error: 'HTTP 500, expected 200', outputs: {} });
     expect(run.logs.check).toContain('HTTP 500 Internal Server Error — expected 200');
   });
 

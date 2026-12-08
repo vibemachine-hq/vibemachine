@@ -208,18 +208,20 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
         right={d && !noRunImage ? <span className="truncate font-mono">{`${repo}:${d.version}`}</span> : null}
       />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-        {run ? (
-          <>
-            The master&apos;s <span className="font-mono">vibemachine-run</span> image per architecture (one multi-arch
-            tag). Nodes pull it when a run starts, so every architecture of a joined node needs one; each is built
-            natively by a node of that architecture.
-          </>
-        ) : (
-          <>
-            The <span className="font-mono">vibemachine</span> image per architecture (one multi-arch tag). Joining and
-            provisioned machines pull theirs from here; each is built natively by a node of that architecture.
-          </>
-        )}
+        <span className="block max-w-[72ch]">
+          {run ? (
+            <>
+              The master&apos;s <span className="font-mono">vibemachine-run</span> image per architecture (one
+              multi-arch tag). Nodes pull it when a run starts, so every architecture of a joined node needs one; each
+              is built natively by a node of that architecture.
+            </>
+          ) : (
+            <>
+              The <span className="font-mono">vibemachine</span> image per architecture (one multi-arch tag). Joining
+              and provisioned machines pull theirs from here; each is built natively by a node of that architecture.
+            </>
+          )}
+        </span>
       </p>
       {noRunImage ? (
         <p
@@ -322,4 +324,5 @@ export function NodeImagesCard({ target = 'node' }: { target?: ImageTarget }) {
 const capital = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s).replace(/\.$/, '');
 
 /** A note in the card's own 12 px body size (VM-732: 13 px notes under 12 px descriptions). */
-export const CARD_NOTE = 'px-4 py-3 text-[12px] text-tx2';
+/** A card's note under its header; prose keeps its 72ch measure (VM-1263; the padding counts in). */
+export const CARD_NOTE = 'max-w-[calc(72ch+2rem)] px-4 py-3 text-[12px] text-tx2';

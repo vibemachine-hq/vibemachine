@@ -42,6 +42,11 @@ export interface PipelineStepResult {
   /** What the step wrote to `$VIBEM_OUTPUT` (`key=value` lines); parsed and capped by the executor. */
   output?: string;
   /**
+   * Why a non-zero `exit_code` failed, when the target knows it better than a process exit code (VM-1252: an http step
+   * says `HTTP 200, expected 418`); else the step's error is `exit code N`.
+   */
+  error?: string;
+  /**
    * The target did not run the step and the run goes on (VM-1191: an agent step without a token cap or headroom): the
    * reason, logged and kept as the step's note; the step is `skipped`, `exit_code` is ignored.
    */

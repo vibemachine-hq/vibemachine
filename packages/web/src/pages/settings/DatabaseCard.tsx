@@ -415,7 +415,9 @@ export function DatabaseCard() {
             </div>
           )}
           <p className="border-t border-bd px-4 py-2 text-[11px] text-tx3">
-            {`Sampled every minute, tables every 15 minutes (last ${historyTime(s.tables_at ?? s.at, '7d')}); cost ${dbMs(s.cost_ms.sample)} per sample, ${dbMs(s.cost_ms.tables)} per table measurement.`}
+            <span className="block max-w-[72ch]">
+              {`Sampled every minute, tables every 15 minutes (last ${historyTime(s.tables_at ?? s.at, '7d')}); cost ${dbMs(s.cost_ms.sample)} per sample, ${dbMs(s.cost_ms.tables)} per table measurement.`}
+            </span>
           </p>
         </>
       )}
