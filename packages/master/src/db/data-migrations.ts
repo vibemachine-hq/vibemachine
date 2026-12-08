@@ -15,7 +15,7 @@
  *    releases it). Runbook: docs/OPERATIONS.md "Infrastructure migrations".
  * Each migration runs in one transaction with its record: it is applied completely or not at all.
  */
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
@@ -53,7 +53,7 @@ export interface DataMigrationRecord {
 export class DataMigrationError extends Error {
   constructor(
     message: string,
-    readonly code: 'backup_required' | 'backup_failed' | 'unknown_migration' | 'no_backup_recorded',
+    readonly code: 'backup_required' | 'backup_failed' | 'unknown_migration' | 'no_backup_recorded' | 'no_database',
   ) {
     super(message);
     this.name = 'DataMigrationError';
@@ -295,6 +295,10 @@ export interface RollbackOptions {
 export async function rollbackDataMigration(id: string, opts: RollbackOptions): Promise<string> {
   const now = opts.now ?? Date.now;
   let record: DataMigrationRecord | undefined;
+  // Opening a missing file would create an empty database (task VM-984).
+  if (opts.dbPath === ':memory:' || !existsSync(opts.dbPath)) {
+    throw new DataMigrationError(`no master database at ${opts.dbPath}`, 'no_database');
+  }
   {
     const db = createMasterDatabase({ path: opts.dbPath, migrate: false });
     try {

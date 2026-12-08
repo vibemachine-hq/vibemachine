@@ -1,7 +1,7 @@
 // Migration safety for live infrastructure changes (task VM-858): an infrastructure data migration takes a backup
 // first and refuses to run without one; a dry run on a copy of the database prints the affected records; a rollback
 // restores the pre-migration state and holds the migration.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
@@ -184,7 +184,12 @@ describe('data migrations (VM-858)', () => {
     expect(pendingDataMigrations(db.sqlite, [toIntegrations])).toHaveLength(1);
     await expect(rollbackDataMigration('nope', { dataDir: dir, dbPath })).rejects.toMatchObject({
       code: 'unknown_migration',
+    }); // A missing database is named, never created (VM-984).
+    const missing = join(dir, 'missing.db');
+    await expect(rollbackDataMigration('nope', { dataDir: dir, dbPath: missing })).rejects.toMatchObject({
+      code: 'no_database',
     });
+    expect(existsSync(missing)).toBe(false);
   });
 
   it('vibem-master migrate: status, --dry-run, rollback and retry', async () => {
