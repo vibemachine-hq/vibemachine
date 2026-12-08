@@ -15890,6 +15890,48 @@ test('board: Start run on a task — drawer button, confirm with the preview, er
   await page.evaluate(() => localStorage.removeItem('vm-theme'));
 });
 
+test('project pages: Integrations › Git link, no project group on a project inbox, sleeping chats in Runs, stuck lane linked, dormant workshop status (VM-1260)', async ({
+  page,
+}, info) => {
+  test.setTimeout(loadMs(120_000));
+  const w = watch(page);
+  for (const theme of ['light', 'dark'] as const) {
+    await page.goto(`${base()}/`);
+    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    // Repos: git providers live under Integrations.
+    await page.goto(`${base()}/projects/shop/repos`);
+    await settle(page);
+    await expect(page.locator('main a[href="/integrations/git"]')).toHaveText('Integrations › Git');
+    // A project's own inbox: no project group head repeating the page; OK all sits by Select.
+    await page.goto(`${base()}/projects/shop/inbox`);
+    await settle(page);
+    await expect(page.locator('main [aria-controls^="inbox-project-"]')).toHaveCount(0);
+    await expect(page.locator('main [data-testid="inbox-project"]')).toHaveCount(1);
+    await check(page, w, info, `vm1260-inbox-${theme}`);
+    // One word for an idle session: sleeping, in Chats and in Runs.
+    for (const tab of ['chats', 'runs']) {
+      await page.goto(`${base()}/projects/shop/${tab}`);
+      await settle(page);
+      await expect(page.locator('main').getByText('sleeping', { exact: true }).first()).toBeVisible();
+      await expect(page.locator('main').getByText('idle', { exact: true })).toHaveCount(0);
+    }
+    // Lanes tab: the stuck lane's merge task is a link, stuck in red.
+    await page.goto(`${base()}/projects/sync-music/lanes`);
+    await settle(page);
+    const paused = page.getByTestId('lane-paused').first();
+    await expect(paused.getByRole('link', { name: /^SM-\d+$/ })).toBeVisible();
+    await expect(paused.getByTestId('lane-stuck')).toContainText('stuck:');
+    await check(page, w, info, `vm1260-lanes-${theme}`);
+    // A dormant workshop is dormant in its settings too.
+    await page.goto(`${base()}/projects/tcl-tv-cleanup/settings`);
+    await settle(page);
+    await expect(page.locator('main dt', { hasText: /^Status$/ }).locator('xpath=following-sibling::dd[1]')).toHaveText(
+      'dormant',
+    );
+  }
+  expect(w.problems).toEqual([]);
+});
+
 test('Lanes tab with lanes off (parallel.max_lanes 1): no + Lane the master would refuse, a link to the setting, no "0 of 1" (VM-1259)', async ({
   page,
 }, info) => {
@@ -16749,7 +16791,7 @@ test('board: a lane paused on a merge task whose run was lost shows as stuck in 
   await check(page, w, info, 'vm632-lane-stuck-strip');
   await item.getByRole('button').first().click();
   const details = panel.getByRole('article', { name: 'Lane B details' });
-  await expect(details.getByTestId('lane-stuck')).toHaveText(`(stuck: its run was lost (${key} in review))`);
+  await expect(details.getByTestId('lane-stuck')).toHaveText(`· stuck: its run was lost (${key} in review)`);
   await check(page, w, info, 'vm632-lane-stuck-details');
   // The Lanes view: lane B's row header says paused · stuck.
   await page.goto(`${base()}/projects/sync-music/board?view=lanes`);

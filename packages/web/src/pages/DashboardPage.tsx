@@ -34,6 +34,7 @@ import {
   Note,
   Pill,
   ResourceMeter,
+  RunStatusPill,
   StaleMeters,
   StatusPill,
   tempTone,
@@ -396,7 +397,7 @@ function RunCard({
             {project?.name ?? 'Project'}
           </span>
           <ModePill mode={run.mode} />
-          {run.status !== 'running' && <StatusPill status={run.status} />}
+          {run.status !== 'running' && <RunStatusPill status={run.status} />}
           <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{prog.minutes} min</span>
         </div>
         <div className="mt-1 truncate text-[13px] text-tx2">

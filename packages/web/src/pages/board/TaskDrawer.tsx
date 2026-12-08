@@ -23,7 +23,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
@@ -647,7 +647,7 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
                   className="flex min-w-0 items-center gap-2 rounded px-1 py-1 text-[13px] hover:bg-s2"
                 >
                   <ModePill mode={r.mode} />
-                  <StatusPill status={r.status} />
+                  <RunStatusPill status={r.status} />
                   <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-tx3">{r.model}</span>
                   <span className="shrink-0 text-[12px] text-tx3">{ago(r.started_at ?? r.created_at)}</span>
                 </Link>

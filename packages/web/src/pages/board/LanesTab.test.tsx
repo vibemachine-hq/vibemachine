@@ -105,6 +105,22 @@ describe('Lanes tab (VM-1014)', () => {
     expect(render(<LanesTab project={project} />, [], 2)).toContain('may open up to 2 lanes');
   });
 
+  it('a stuck lane: the paused line links the merge task and says stuck in red, as the Board does (VM-1260)', () => {
+    const html = render(
+      <LanesTab project={project} />,
+      [
+        lane('B', 'Node', {
+          paused: { reason: 'merge conflict: SH-3', task_id: tasks[2]!.id, at: now },
+          stuck: 'its run was lost (SH-3 in review)',
+        } as Partial<LaneView>),
+      ],
+      3,
+    );
+    expect(html).toContain('data-testid="lane-paused"');
+    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?task=SH-3"[^>]*>SH-3<\/a>/);
+    expect(html).toMatch(/data-testid="lane-stuck"[^>]*class="text-red"|class="text-red"[^>]*data-testid="lane-stuck"/);
+  });
+
   it('lanes off (max_lanes 1, VM-1259): no + Lane the master would refuse, a link to the setting, no "0 of 1"', () => {
     const off = render(<LanesTab project={project} />, [], 1);
     expect(off).not.toContain('+ Lane');

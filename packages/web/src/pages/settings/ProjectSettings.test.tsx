@@ -225,6 +225,16 @@ describe('project settings (task 70)', () => {
     expect(html).toContain('title="Project overrides">1</span>');
   });
 
+  it('a dormant workshop is "dormant" in General too, as in the header (VM-1260)', () => {
+    const active = render('/projects/shop/settings');
+    expect(active).toMatch(/Status<\/dt><dd[^>]*>.*?>active</);
+    const dormant = render('/projects/shop/settings', (c) =>
+      c.setQueryData(projectKey('shop'), { ...project, dormant_since: new Date().toISOString() }),
+    );
+    expect(dormant).toContain('dormant');
+    expect(dormant).not.toMatch(/Status<\/dt><dd[^>]*>.*?>active</);
+  });
+
   it('settings in intent groups: overridden here with Reset to inherited, inherited from platform links (task 550)', () => {
     const html = render('/projects/shop/settings');
     expect(html).toContain('How agents work');

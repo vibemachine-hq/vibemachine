@@ -23,6 +23,8 @@ import {
   lanesKey,
   maxLanesHref,
   OpenLaneDialog,
+  PausedLine,
+  pausedTaskKey,
   pausedText,
   useLanes,
   useMaxLanes,
@@ -142,6 +144,7 @@ export function LanesTab({ project }: { project: Project }) {
             run={live(lane)}
             nodes={nodes.data ?? []}
             addable={freeTasks(allTasks, open)}
+            pausedKey={pausedTaskKey(lane, allTasks)}
             onClose={() => setClosing(lane)}
           />
         ))
@@ -188,6 +191,7 @@ function LaneSettings({
   run,
   nodes,
   addable,
+  pausedKey,
   onClose,
 }: {
   project: Project;
@@ -195,6 +199,8 @@ function LaneSettings({
   run: Run | undefined;
   nodes: readonly Node[];
   addable: readonly Task[];
+  /** The merge task that unpauses the lane, linked in its paused line (VM-1260). */
+  pausedKey: string | null;
   onClose: () => void;
 }) {
   const client = useQueryClient();
@@ -268,7 +274,11 @@ function LaneSettings({
           Close lane…
         </button>
       </div>
-      {lane.paused ? <p className="text-[12px] break-words text-yellow">{pausedText(lane)}</p> : null}
+      {lane.paused ? (
+        <p className="min-w-0">
+          <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
+        </p>
+      ) : null}
       {!run && !lane.paused && lane.idle_reason ? (
         <p className="text-[12px] break-words text-tx2">{lane.idle_reason}</p>
       ) : null}

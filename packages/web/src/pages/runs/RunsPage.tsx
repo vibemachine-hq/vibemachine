@@ -13,7 +13,7 @@ import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SortTh, statusRank, useTableSort, type SortColumns } from '../../ui/sort.js';
 import { HeldItems, useLiveList } from '../../ui/liveList.js';
-import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, StatusPill } from '../../ui/kit.js';
+import { Card, EmptyState, ModePill, Note, Pill, RunPlacePills, RunStatusPill, StatusPill } from '../../ui/kit.js';
 import { ACCOUNTS_KEYS } from '../AccountsPage.js';
 import { Button, Segmented } from '../controls.js';
 import { FailedStep } from './RunLog.js';
@@ -331,7 +331,7 @@ function RunRow({
           <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             {/* The status pill and the 'Why it failed' chevron stay on one line (VM-623). */}
             <span className="flex shrink-0 items-center gap-1">
-              <StatusPill status={run.status} />
+              <RunStatusPill status={run.status} />
               {isFailedLike(run.status) ? (
                 <button
                   type="button"
@@ -453,7 +453,7 @@ function RunCard({
           <ModePill mode={run.mode} />
           {lane ? <LaneBadge lane={lane} /> : null}
           <span className="font-mono text-[12px]">{shortRun(run.id)}</span>
-          <StatusPill status={run.status} />
+          <RunStatusPill status={run.status} />
           <NodeDownPill node={names.nodeDown(run)} />
           <RunPlacePills run={run} />
           <OomRetryPills run={run} retry={retry} />

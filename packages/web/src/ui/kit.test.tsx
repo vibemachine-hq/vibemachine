@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { allowsFullAccess, RunPlacePills, statusTone } from './kit.js';
+import { allowsFullAccess, RunPlacePills, RunStatusPill, statusTone } from './kit.js';
 
 describe('RunPlacePills (task 467)', () => {
   it('host and root badges; nothing for a container run as a user', () => {
@@ -38,5 +38,13 @@ describe('status tones (VM-377, VM-400)', () => {
     expect(statusTone('lost')).toBe('red');
     expect(statusTone('limited')).toBe('red');
     expect(statusTone('failed')).toBe('red');
+  });
+});
+
+describe('RunStatusPill (VM-1260)', () => {
+  it('an idle session is "sleeping" everywhere a run status shows; other statuses as StatusPill', () => {
+    expect(renderToString(<RunStatusPill status="idle" />)).toContain('>sleeping<');
+    expect(renderToString(<RunStatusPill status="idle" />)).not.toContain('>idle<');
+    expect(renderToString(<RunStatusPill status="succeeded" />)).toContain('>succeeded<');
   });
 });

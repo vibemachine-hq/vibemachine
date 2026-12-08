@@ -157,6 +157,11 @@ export function StatusPill({ status }: { status: string }) {
   return <Pill tone={statusTone(status)}>{status.replace(/_/g, ' ')}</Pill>;
 }
 
+/** A run's status: an `idle` session is shown as **sleeping** everywhere (SPEC §controller sessions, VM-957, VM-1260). */
+export function RunStatusPill({ status }: { status: string }) {
+  return status === 'idle' ? <Pill tone="gray">sleeping</Pill> : <StatusPill status={status} />;
+}
+
 /** Node state (task 383): `ready` is green here — a task's `ready` stays neutral in `StatusPill`. */
 export function NodeStatePill({ state }: { state: string }) {
   return <Pill tone={state === 'ready' ? 'green' : state === 'unreachable' ? 'red' : statusTone(state)}>{state}</Pill>;

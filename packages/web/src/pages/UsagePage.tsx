@@ -17,8 +17,8 @@ import {
   Kpi,
   ModePill,
   Note,
+  RunStatusPill,
   SCROLL_FADE,
-  StatusPill,
   statusTone,
   toneVar,
 } from '../ui/kit.js';
@@ -982,7 +982,7 @@ function TopRuns({ win, slug, project }: { win: UsageWindow; slug: string; proje
                   <span className="w-[52px] text-right text-tx2">{tokens(totalTokens(r.usage))}</span>
                   <span className="w-[64px] text-right">{usd(r.usage.cost_usd)}</span>
                   <span className="w-[84px] max-md:hidden">
-                    <StatusPill status={r.status} />
+                    <RunStatusPill status={r.status} />
                   </span>
                   {/* Phones keep the outcome as a coloured dot (VM-433). */}
                   <span

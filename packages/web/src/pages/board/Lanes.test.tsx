@@ -214,10 +214,10 @@ describe('lanes on the board (task 476)', () => {
     );
     expect(details).toContain('data-testid="lane-stuck"');
     expect(details).toMatch(/stuck<\/span>: <!-- -->its run was lost \(SH-9 in review\)/);
-    expect(pausedText(stuck)).toBe('paused: merge conflict: SH-9 (stuck: its run was lost (SH-9 in review))');
+    expect(pausedText(stuck)).toBe('paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)');
     const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [] });
     expect(html).toContain('(stuck)');
-    expect(html).toContain('title="paused: merge conflict: SH-9 (stuck: its run was lost (SH-9 in review))"');
+    expect(html).toContain('title="paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)"');
     // Not stuck: no stuck text.
     expect(render('/projects/shop/board', { lanes, max: 2, runs: [] })).not.toContain('stuck');
   });

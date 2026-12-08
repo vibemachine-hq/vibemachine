@@ -16,7 +16,16 @@ import { Link, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
-import { Card, CardHeader, EmptyState, ModePill, Note, RunPlacePills, StatusPill } from '../../ui/kit.js';
+import {
+  Card,
+  CardHeader,
+  EmptyState,
+  ModePill,
+  Note,
+  RunPlacePills,
+  RunStatusPill,
+  StatusPill,
+} from '../../ui/kit.js';
 import { taskKey } from '../board/model.js';
 import { Segmented } from '../controls.js';
 import {
@@ -154,7 +163,7 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
           </h2>
           <ModePill mode={run.mode} />
           {lane ? <LaneBadge lane={lane} /> : null}
-          <StatusPill status={run.status} />
+          <RunStatusPill status={run.status} />
           <NodeDownPill node={down} />
           {run.takeover ? <StatusPill status="takeover" /> : null}
           <RunPlacePills run={run} />

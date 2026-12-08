@@ -79,9 +79,15 @@ export function ProjectGroupView({
   okAll,
   check = null,
   inboxHref = null,
+  bare = false,
   children,
 }: {
   group: ProjectGroup<InboxItem>;
+  /**
+   * A project's own inbox (VM-1260): the page already names the project and counts its items, so no head — just the
+   * card with its task groups, always open (the page header carries OK all).
+   */
+  bare?: boolean;
   /** The project's own inbox (task VM-1027, `/projects/<slug>/inbox`); null: none (Platform, or already in it). */
   inboxHref?: string | null;
   name: string;
@@ -96,6 +102,20 @@ export function ProjectGroupView({
   const bodyId = `inbox-project-${group.key}`;
   const platform = group.projectId === null;
   const soon = group.autoAt !== null && Date.parse(group.autoAt) - Date.now() < 3_600_000;
+  if (bare) {
+    return (
+      <section
+        aria-label={`Project ${name}`}
+        data-testid="inbox-project"
+        data-group={group.key}
+        className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1 max-md:rounded-xl"
+      >
+        <div id={bodyId} className="flex min-w-0 flex-col [&>*:first-child]:border-t-0">
+          {children}
+        </div>
+      </section>
+    );
+  }
   return (
     <section
       aria-label={`Project ${name}`}

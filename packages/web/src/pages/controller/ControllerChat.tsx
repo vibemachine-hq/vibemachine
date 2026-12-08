@@ -38,7 +38,7 @@ import {
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
-import { Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { LIVE_STATUSES } from '../runs/model.js';
 import { Confirmations } from './Confirmations.js';
@@ -509,7 +509,7 @@ export function ControllerChat({
                   className={`${activity?.waiting ? 'hidden @xl:inline-flex' : 'inline-flex'} shrink-0 cursor-help`}
                 >
                   {/* An idle session sleeps (task VM-957): no container, its context kept. */}
-                  {run.status === 'idle' ? <Pill tone="gray">sleeping</Pill> : <StatusPill status={run.status} />}
+                  <RunStatusPill status={run.status} />
                 </span>
                 {open ? <ActivityButton activity={activity} /> : null}
                 {compaction?.pendingSince && open ? (

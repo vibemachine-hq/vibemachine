@@ -42,7 +42,7 @@ import {
   NodeStatePill,
   allowsFullAccess,
   FullAccessPill,
-  StatusPill,
+  RunStatusPill,
   tempTone,
   toneVar,
   SCROLL_FADE,
@@ -1886,7 +1886,7 @@ function RunsCard({ node }: { node: Node }) {
                   )}
                   {r.mode ? <ModePill mode={r.mode} /> : null}
                   {r.task_key ? <span className="shrink-0 font-mono text-[12px] text-tx2">{r.task_key}</span> : null}
-                  <StatusPill status={r.status} />
+                  <RunStatusPill status={r.status} />
                   {/* The runs list's short id (VM-704): "run 1a2b3c4d", not the uppercase tail. */}
                   <span className="ml-auto shrink-0 font-mono text-[11px] text-tx3" title={r.run_id}>
                     {shortRun(r.run_id)}

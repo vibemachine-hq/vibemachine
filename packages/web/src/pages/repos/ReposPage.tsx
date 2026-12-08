@@ -40,7 +40,7 @@ const GIT_KIND_LABEL: Record<string, string> = { builtin: 'Built-in git server',
 
 /**
  * The git provider of a project (tasks 383, 413): the provider it was created with (`Project.git_provider`), else the
- * default. Reachability is known for the default provider only (others: Settings › Git › Test).
+ * default. Reachability is known for the default provider only (others: Integrations › Git › Test).
  */
 export function useProjectGitProvider(project: Pick<Project, 'git_provider'>) {
   const def = useGitProvider().data;
@@ -78,7 +78,7 @@ function ProviderLine({ project }: { project: Project }) {
         </Pill>
       ) : null}
       <Link to="/integrations/git" className="text-blue hover:underline">
-        Settings › Git
+        Integrations › Git
       </Link>
     </p>
   );

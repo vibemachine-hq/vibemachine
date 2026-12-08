@@ -14,7 +14,7 @@ import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
-import { Card, ModePill, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
 import { LaneOrder } from './LaneOrder.js';
@@ -416,10 +416,33 @@ export function LanesPanel({
   );
 }
 
-/** A paused lane's state as text (VM-632): "paused: merge conflict: VM-628 (stuck: its run was lost …)". */
+/** A paused lane's state as text (VM-632): "paused: merge conflict: VM-628 · stuck: its run was lost …". */
 export function pausedText(lane: Pick<LaneView, 'paused' | 'stuck'>): string {
   if (!lane.paused) return '';
-  return `paused: ${lane.paused.reason}${lane.stuck ? ` (stuck: ${lane.stuck})` : ''}`;
+  return `paused: ${lane.paused.reason}${lane.stuck ? ` · stuck: ${lane.stuck}` : ''}`;
+}
+
+/**
+ * A paused lane's line in its details and on the Lanes tab (VM-1260: one look in both): "paused: <reason>" with the
+ * merge task key as a link, and "(stuck: …)" in red.
+ */
+export function PausedLine({
+  project,
+  lane,
+  pausedKey,
+}: {
+  project: Project;
+  lane: Pick<LaneView, 'paused' | 'stuck'>;
+  pausedKey: string | null;
+}) {
+  if (!lane.paused) return null;
+  return (
+    <span className="text-[12px] break-words text-yellow" data-testid="lane-paused">
+      <span className="font-semibold">paused: </span>
+      <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
+      <Stuck why={lane.stuck} />
+    </span>
+  );
 }
 
 /** "stuck: …" after a paused reason (VM-632): no run works on the merge task, so the lane stays paused until someone acts. */
@@ -428,7 +451,8 @@ function Stuck({ why }: { why: string | undefined }) {
   return (
     <span className="text-red" data-testid="lane-stuck">
       {' '}
-      (<span className="font-semibold">stuck</span>: {why})
+      {/* A separator, not parentheses: the reason often ends in its own "(KEY in review)" (VM-1260). */}·{' '}
+      <span className="font-semibold">stuck</span>: {why}
     </span>
   );
 }
@@ -565,13 +589,7 @@ export function LaneDetails({
           <X size={14} aria-hidden="true" />
         </button>
       </div>
-      {lane.paused ? (
-        <span className="text-[12px] break-words text-yellow">
-          <span className="font-semibold">paused: </span>
-          <PausedReason project={project} reason={lane.paused.reason} taskKey={pausedKey} />
-          <Stuck why={lane.stuck} />
-        </span>
-      ) : null}
+      <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
       {run ? (
         <span className="text-[12px]">
           <Link to={`/runs/${run.id}`} className="text-blue hover:underline">
@@ -1027,7 +1045,7 @@ export function RunsByLane({
                 </div>
                 <span className="line-clamp-2 text-[13px] break-words text-tx2">{runTask(r)}</span>
               </div>
-              <StatusPill status={r.status} />
+              <RunStatusPill status={r.status} />
             </li>
           )),
         )}
@@ -1051,7 +1069,7 @@ export function RunsByLane({
                   </td>
                   <td className="max-w-[320px] truncate px-2 py-1.5 text-tx2">{runTask(r)}</td>
                   <td className="px-2 py-1.5 text-right">
-                    <StatusPill status={r.status} />
+                    <RunStatusPill status={r.status} />
                   </td>
                 </tr>
               )),

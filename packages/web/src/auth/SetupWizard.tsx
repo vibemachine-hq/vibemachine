@@ -512,8 +512,8 @@ function GitStep({
     <>
       <h2 className="text-[16px] font-[650]">Git provider</h2>
       <p className="text-tx2">
-        Where new projects keep their repositories. Settings › Git adds more providers later; each project keeps the one
-        it was created with.
+        Where new projects keep their repositories. Integrations › Git adds more providers later; each project keeps the
+        one it was created with.
       </p>
       <fieldset className="flex flex-col gap-2" aria-label="Git provider">
         {options.map((o) => {
@@ -545,7 +545,7 @@ function GitStep({
                 </span>
                 <span className="text-[12px] text-tx2">
                   {o === 'keep'
-                    ? `Keep ${GIT_LABELS[provider] ?? provider} for now and choose in Settings › Git.`
+                    ? `Keep ${GIT_LABELS[provider] ?? provider} for now and choose in Integrations › Git.`
                     : GIT_HINTS[o]}
                 </span>
               </span>

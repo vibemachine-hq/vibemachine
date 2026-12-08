@@ -14,7 +14,7 @@ import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../../ui/drafts.js';
 import { ago } from '../../ui/format.js';
-import { Card, EmptyState, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, EmptyState, Note, RunStatusPill } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { ControllerChat } from '../controller/ControllerChat.js';
 import { AttachButtons, AttachmentTray, DropOverlay, useComposerAttachments } from '../../ui/Attachments.js';
@@ -129,7 +129,7 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
                   </span>
                   <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
                   {/* An idle chat sleeps (task VM-957): its context is kept, the next message wakes it. */}
-                  {run.status === 'idle' ? <Pill tone="gray">sleeping</Pill> : <StatusPill status={run.status} />}
+                  <RunStatusPill status={run.status} />
                 </span>
                 <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
                   <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>

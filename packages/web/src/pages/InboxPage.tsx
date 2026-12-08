@@ -800,6 +800,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
     inScope(linked.data, scope);
   const items = lifted && linked.data ? [...live.items, linked.data] : live.items;
   const groups = groupInbox(items, sort);
+  // A project's own inbox (VM-1260): its one project group goes without a head that repeats the page.
+  const single = scope && groups.length === 1 && groups[0]!.projectId === scope.id ? groups[0]! : null;
   // Bulk actions (task VM-933): selection mode over the open cards on screen.
   const selectable = view === 'open' ? items.filter((i) => i.status === 'open') : [];
   const selection = useSelection(selectable.map((i) => i.id));
@@ -982,6 +984,12 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               <ListChecks size={14} aria-hidden /> Select
             </Button>
           ) : null}
+          {single
+            ? okAllButton(
+                single.tasks.flatMap((t) => t.fyi),
+                (n) => `OK all ${n} FYI`,
+              )
+            : null}
         </span>
       </header>
 
@@ -1256,7 +1264,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                       name={name}
                       // The project's own inbox (task VM-1027); not from inside it.
                       inboxHref={!scope && slug ? `/projects/${encodeURIComponent(slug)}/inbox` : null}
-                      open={open}
+                      bare={pg === single}
+                      open={pg === single || open}
                       onToggle={() => flip(pg.key, open)}
                       check={
                         selection.selecting ? (

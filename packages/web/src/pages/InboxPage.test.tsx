@@ -816,6 +816,9 @@ describe('project inbox tab (VM-1027)', () => {
     expect(html).not.toContain('aria-label="Project"');
     expect(html).not.toContain('Clear the project filter');
     expect(html).not.toContain('data-testid="project-inbox-link"');
+    // No project group head repeating the page's project and counts (VM-1260): the card is open, without a toggle.
+    expect(html).not.toMatch(/aria-controls="inbox-project-/);
+    expect(html).toContain('id="inbox-project-');
     // History: the status picker stays (Answered / Archive of this project).
     expect(html).toContain('aria-label="Status"');
     // The project page's flex column does not stretch an auto-margin item: the root fills it itself, else it grows

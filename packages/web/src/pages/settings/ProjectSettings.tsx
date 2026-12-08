@@ -42,6 +42,7 @@ import { COMMIT_IDENTITY_KEYS, CommitIdentityCard } from './CommitIdentityCard.j
 import { ProjectIntegrationRoles } from '../integrations/ProjectRoles.js';
 import { PermissionsSettings } from './PermissionsSettings.js';
 import { UnknownSectionNote, useFixUnknownSection } from './UnknownSection.js';
+import { DormantPill } from '../workshop/WorkshopSummary.js';
 
 /** `mcp.<mode>` lists (MCP matrix, task 138) and `prompt_builder` (Prompts, task 143) have their own editors. */
 const MATRIX_PREFIXES = ['mcp', 'prompt_builder', 'skills'];
@@ -281,7 +282,12 @@ function General({
             <span className="font-mono text-[12px]">{`${project.slug} · ${project.key_prefix}`}</span>
           </Fact>
           <Fact label="Status">
-            <StatusPill status={project.status} />
+            {/* One state per project (VM-423, VM-1260): a dormant workshop is "dormant" here too, as in the header. */}
+            {project.dormant_since && project.status === 'active' ? (
+              <DormantPill project={project} />
+            ) : (
+              <StatusPill status={project.status} />
+            )}
           </Fact>
           <Fact label="Created">{ago(project.created_at)}</Fact>
           {project.description ? <Fact label="Description">{project.description}</Fact> : null}
