@@ -6,6 +6,7 @@ import {
   INTEGRATION_EXTRA_SECRET_FIELDS,
   INTEGRATION_PROVIDER_KINDS,
   INTEGRATION_SETTING_FIELDS,
+  notifyRouted,
   POLL_SECONDS_MAX,
   POLL_SECONDS_MIN,
   parseExternalSecretRef,
@@ -465,6 +466,14 @@ export function managedElsewhere(i: Pick<Integration, 'source' | 'migrated_from'
       : 'Mirrors Settings › Registry: change it there for now.';
   }
   return null;
+}
+
+/**
+ * Whether the Add/Edit dialog warns that the integration gets no notifications yet (VM-1249): every notify
+ * integration added here (routing by integration name is VM-1322), and editing one that is not routed.
+ */
+export function dialogSaysNotRouted(kind: string, entry: Pick<Integration, 'kinds' | 'source'> | null): boolean {
+  return kind === 'notify' && (entry === null || !notifyRouted(entry));
 }
 
 /**

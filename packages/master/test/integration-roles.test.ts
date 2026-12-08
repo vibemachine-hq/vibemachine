@@ -160,6 +160,16 @@ describe('integration roles (VM-818)', () => {
     });
   });
 
+  it('an added notify integration in the notify role warns that it is not routed yet (VM-1249)', async () => {
+    expect((await setProject({ notify: ['ntfy'] })).statusCode).toBe(200);
+    const notify = await role('notify');
+    // Still resolved (the pick is kept), but the owner learns it receives nothing yet.
+    expect(notify.effective.map((e) => e.name)).toEqual(['ntfy']);
+    expect(notify.warnings).toEqual([
+      expect.stringMatching(/^ntfy: Not used for notifications yet.*channel cards of Integrations › Notifications/),
+    ]);
+  });
+
   it('roles are owner-only: controllers cannot change them', async () => {
     for (const token of [ctlShop, ctlGlobal]) {
       const res = await setProject({ registry: 'hub' }, token);

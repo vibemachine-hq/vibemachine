@@ -14,6 +14,7 @@ import {
   cardsFor,
   needsIntegrationCard,
   credentialText,
+  dialogSaysNotRouted,
   externalRefAllowed,
   generatedFrom,
   eventsText,
@@ -201,6 +202,27 @@ describe('integrations page (VM-1037)', () => {
     expect(notif).toContain('Other integrations');
     expect(notif).toContain('aria-label="Test team-discord"');
     expect(notif).not.toContain('aria-label="Test ntfy"');
+  });
+
+  it('an added notify integration says it is not used yet and how to use it (VM-1249)', () => {
+    const notif = render('/integrations/notifications');
+    const card = notif.slice(notif.indexOf('team-discord'));
+    expect(card).toContain('not used yet');
+    expect(card).toContain('Not used for notifications yet');
+    expect(card).toContain('channel cards of Integrations › Notifications');
+    expect(card).toContain('href="/settings/notifications"');
+    expect(notif.match(/data-testid="notify-not-routed"/g)).toHaveLength(1);
+    // Rows of other kinds keep the bare dash.
+    const deploy = render('/integrations/deploy');
+    expect(deploy).not.toContain('not used yet');
+    expect(deploy).not.toContain('notify-not-routed');
+    // The Add dialog of the Notifications tab says it too; editing a routed (mirrored) row does not.
+    const routed = list.find((i) => i.name === 'ntfy')!;
+    const added = list.find((i) => i.name === 'team-discord')!;
+    expect(dialogSaysNotRouted('notify', null)).toBe(true);
+    expect(dialogSaysNotRouted('notify', added)).toBe(true);
+    expect(dialogSaysNotRouted('notify', routed)).toBe(false);
+    expect(dialogSaysNotRouted('git', null)).toBe(false);
   });
 
   it('empty tabs and loading say so', () => {

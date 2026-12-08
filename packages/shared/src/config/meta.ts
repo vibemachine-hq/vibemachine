@@ -2465,7 +2465,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.notify': {
       label: 'Notification channels (integrations)',
       description:
-        'Notification integrations the owner is notified through (kind notify); routing stays in Notifications. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'Notification integrations the owner is notified through (kind notify); routing stays in Notifications. Only enabled integrations of that kind allowed for the project. A notify integration added on Integrations is not routed yet: notifications reach only web push and the channels set up there. Only you can change it.',
       control: chips(),
       effect: 'immediate',
     },

@@ -22,7 +22,13 @@ import type {
   ProjectIntegrations,
   SecretInput,
 } from '@vibem/shared';
-import { INTEGRATION_EVENT_MODES, POLLED_PROVIDERS, type IntegrationEventMode } from '@vibem/shared';
+import {
+  INTEGRATION_EVENT_MODES,
+  NOTIFY_NOT_ROUTED,
+  notifyRouted,
+  POLLED_PROVIDERS,
+  type IntegrationEventMode,
+} from '@vibem/shared';
 import { Pencil, PlugZap, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useParams } from 'react-router';
@@ -38,6 +44,7 @@ import { McpForAgents } from './McpForAgents.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
   allowedText,
+  dialogSaysNotRouted,
   EVENT_MODE_HINT,
   EVENT_MODE_LABEL,
   pollSecondsProblem,
@@ -278,6 +285,8 @@ function IntegrationCard({
     },
   });
   const fixed = managedElsewhere(i);
+  // An added notify integration receives nothing yet (VM-1249): say so instead of a bare "Used by —".
+  const unrouted = !notifyRouted(i);
   const caps = i.capabilities.items;
   const missing = [...new Set(caps.flatMap((c) => c.missing_scopes))];
   const cred = i.auth.secret ? credentialText(i.auth.secret) : null;
@@ -343,7 +352,9 @@ function IntegrationCard({
           <dt className="text-tx3">Used by</dt>
           <dd className="min-w-0 text-tx2 [overflow-wrap:anywhere]">
             {global.length === 0 && users.length === 0
-              ? '—'
+              ? unrouted
+                ? 'not used yet'
+                : '—'
               : [
                   ...(global.length ? [`default ${global.join(', ')}`] : []),
                   ...users.map((u) => `${u.slug}: ${u.roles.join(', ')}`),
@@ -373,6 +384,7 @@ function IntegrationCard({
         ) : null}
         {toggle.error ? <p className="text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
         {fixed ? <p className="text-[12px] text-tx3">{fixed}</p> : null}
+        {unrouted ? <NotRoutedHint /> : null}
         {needsIntegrationCard(i) ? (
           <p className="text-[12px] text-tx3">
             {`Also listed under Git providers. Edit here for what the provider form lacks: ${
@@ -414,6 +426,18 @@ function IntegrationCard({
       </div>
       {removing ? <RemoveDialog entry={i} usedBy={users} onClose={() => setRemoving(false)} /> : null}
     </Card>
+  );
+}
+
+/** Why an added notify integration gets no notifications yet, with the way to routing (VM-1249). */
+function NotRoutedHint() {
+  return (
+    <p className="text-[12px] [overflow-wrap:anywhere] text-yellow" data-testid="notify-not-routed">
+      {`${NOTIFY_NOT_ROUTED} `}
+      <Link to="/settings/notifications" className="text-blue hover:underline">
+        Open routing
+      </Link>
+    </p>
   );
 }
 
@@ -681,6 +705,7 @@ function IntegrationDialog({
         <p className="text-[13px] text-tx2">No provider of this kind can be added here yet.</p>
       ) : (
         <form className="flex flex-col gap-3" onSubmit={submit}>
+          {dialogSaysNotRouted(tab.kind, entry) ? <NotRoutedHint /> : null}
           <label className="flex flex-col gap-1 text-[12px] text-tx2">
             Provider
             {entry ? (
