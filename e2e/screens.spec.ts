@@ -2493,6 +2493,13 @@ test('follow-up card (VM-1002): waiting with its condition and Cancel, fired wit
   // The header's requests button (VM-1363): the waiting follow-ups (an earlier session's too) and the recent one.
   const button = page.getByTestId('chat-requests-button');
   await expect(page.getByTestId('chat-requests-count')).toHaveText('2');
+  // Beside it and the filter the status pill stays whole, on a phone too (VM-1371: Compact is in the session menu there).
+  const pill = page.getByTestId('chat-status-bar').getByText('sleeping', { exact: true }).first();
+  const [pillBox, group] = await Promise.all([
+    pill.boundingBox(),
+    pill.evaluate((el) => el.closest('.overflow-hidden')!.getBoundingClientRect().toJSON() as DOMRect),
+  ]);
+  expect(pillBox!.x + pillBox!.width, 'status pill not clipped').toBeLessThanOrEqual(group.x + group.width + 1);
   await button.click();
   const panel = page.getByTestId('chat-requests-panel');
   await expect(panel.getByTestId('chat-requests-follow-up')).toHaveCount(2);
