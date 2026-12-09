@@ -356,10 +356,13 @@ test('tools section (VM-875): requests, catalog with node versions, drawer, by n
   await page.getByRole('radio', { name: 'List' }).click();
 
   // Nothing in the catalog matches: search nixpkgs instead; results say what an add becomes.
-  await page.getByRole('textbox', { name: 'Filter the catalog' }).fill('bitmapzz');
-  await page.getByRole('button', { name: 'Search nixpkgs for “bitmapzz”' }).click();
   const results = page.getByRole('list', { name: 'Search results' });
-  await expect(results.getByText('new custom entry').first()).toBeVisible();
+  // Filled and searched again until the results show (VM-1375: on a loaded phone pass the search once never answered).
+  await expect(async () => {
+    await page.getByRole('textbox', { name: 'Filter the catalog' }).fill('bitmapzz');
+    await page.getByRole('button', { name: 'Search nixpkgs for “bitmapzz”' }).click();
+    await expect(results.getByText('new custom entry').first()).toBeVisible({ timeout: loadMs(5_000) });
+  }).toPass({ timeout: loadMs(30_000) });
   await results.getByRole('button', { name: 'More places to add graphicsmagick' }).click();
   await expect(page.getByRole('menuitem', { name: "Shop's list" })).toBeVisible();
   await check(page, w, info, 'vm875-add-package');
@@ -10241,7 +10244,8 @@ test('activity: config rows link to History with "undo"; job, node, milestone an
   const w = watch(page);
   const shop = await api<Item>(page, '/projects/shop');
   const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
-  // The seeded feed has a real global config change; the other rows are added to the real first page.
+  // Every row under test is added to the real first page: the seeded global config change is 10 min old, and on a
+  // busy worker master the tests before this one push it off the first 100 rows (VM-1375).
   await page.route('**/api/v1/activity?**', async (r) => {
     const url = new URL(r.request().url());
     const res = await r.fetch();
@@ -10268,6 +10272,9 @@ test('activity: config rows link to History with "undo"; job, node, milestone an
       ...extra,
     });
     const added = [
+      ev(15, 'config.changed', 'global config changed: schedule.timezone', {
+        data: { layer: 'global', paths: ['schedule.timezone'] },
+      }),
       ev(10, 'config.changed', 'config of Shop changed: limits.max_parallel_runs', {
         project_id: shop.id,
         data: { layer: 'project', paths: ['limits.max_parallel_runs'] },
@@ -10282,8 +10289,8 @@ test('activity: config rows link to History with "undo"; job, node, milestone an
   await page.goto(`${base()}/activity`);
   await settle(page);
   // Tests that ran earlier on this worker's master leave real rows with the same text (project settings saves, the
-  // timezone change in History): the injected rows lead the first page, the seeded global one is the newest of its
-  // kind or links the same, so the first match is the one under test (VM-736: strict mode found 3).
+  // timezone change in History): the injected rows lead the first page, so the first match is the one under test
+  // (VM-736: strict mode found 3).
   const row = (text: string) => page.getByRole('listitem').filter({ hasText: text }).first();
   const global = row('global config changed: schedule.timezone');
   await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/activity/history');

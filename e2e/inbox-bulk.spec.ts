@@ -48,31 +48,34 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
     if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
   });
   const tag = info.project.name;
-  // Agent decisions come from runs (`vibem assume`): the seeded shop's running run files them on a fresh task.
-  const runs = await (await page.request.get(`${base()}/api/v1/runs?project=shop&status=running`)).json();
+  // Agent decisions come from runs (`vibem assume`): the seeded Kvartyrna project's running run files them on a fresh
+  // task. Not the shop: acknowledging every agent decision of a project would answer the shop's seeded open one too,
+  // which later tests on this worker's master need (VM-97's inbox and task drawer checks, VM-1375).
+  const slug = 'kvartyrna-bukhhalteriia';
+  const runs = await (await page.request.get(`${base()}/api/v1/runs?project=${slug}&status=running`)).json();
   const runId = (runs as { items: { id: string }[] }).items[0]!.id;
   const bot = await post<{ secret: string }>(page, '/tokens', { scope: `run:${runId}`, name: `vm933 ${tag}` });
-  const task = await post<{ key: string }>(page, '/projects/shop/tasks', {
+  const task = await post<{ key: string }>(page, `/projects/${slug}/tasks`, {
     title: `Bulk replay store ${tag}`,
     allow_duplicate: true,
   });
   const texts = ['Kept raw payloads for replay', 'Used idempotency keys', 'Hashed signatures in logs'];
   for (const t of texts) await post(page, `/tasks/${task.key}/assumptions`, { text: `${t} (${tag})` }, bot.secret);
   const all = (await (
-    await page.request.get(`${base()}/api/v1/inbox?status=open&type=assumption&project=shop&limit=200`)
+    await page.request.get(`${base()}/api/v1/inbox?status=open&type=assumption&project=${slug}&limit=200`)
   ).json()) as { items: Item[] };
   const mine = all.items.filter((i) => i.title.endsWith(`(${tag})`));
   expect(mine).toHaveLength(3);
-  const shop = (await (await page.request.get(`${base()}/api/v1/projects/shop`)).json()) as { id: string };
+  const project = (await (await page.request.get(`${base()}/api/v1/projects/${slug}`)).json()) as { id: string };
   const gate = await post<Item>(page, '/inbox', {
-    project_id: shop.id,
+    project_id: project.id,
     type: 'approval',
     gate: 'publish',
     title: `Deploy the replay store? (${tag})`,
     task_ids: [task.key],
   });
 
-  await page.goto(`${base()}/inbox?project=shop`);
+  await page.goto(`${base()}/inbox?project=${slug}`);
   await page.getByRole('button', { name: 'Select', exact: true }).click();
   const bar = page.getByTestId('bulk-bar');
   await expect(bar.getByTestId('bulk-count')).toHaveText('0 selected');
@@ -134,7 +137,7 @@ test('inbox: select all agent decisions of a project and acknowledge them in one
   await expect(bar).toHaveCount(0);
   // Leaving the page inside the undo window sends what is held (VM-1055).
   expect((await get(page, gate.id)).status).toBe('open');
-  await page.goto(`${base()}/projects/shop/board`);
+  await page.goto(`${base()}/projects/${slug}/board`);
   await expect.poll(async () => (await get(page, gate.id)).status, { timeout: loadMs(5_000) }).toBe('resolved');
   expect(problems).toEqual([]);
 });
