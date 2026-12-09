@@ -1,6 +1,6 @@
 /**
  * Shared helpers of the screen specs (VM-1428): the problem watcher, settle(), check() (overflow, raw placeholders,
- * screenshot, optionally the segmented-switcher assertion of switchers.spec.ts), api(), the seeded-run guard and the
+ * screenshot, optionally the segmented-switcher assertion of the sweeps (VM-249)), api(), the seeded-run guard and the
  * static screen sweep list.
  */
 import { expect, quiet, type Page, type TestInfo } from './fixtures.js';
@@ -56,7 +56,7 @@ export async function groups(page: Page): Promise<SwitcherGroup[]> {
   });
 }
 
-/** The switcher assertion (switchers.spec.ts): at least `min` radio groups, none stretched, one-line ones 32/48 px. */
+/** The switcher assertion (VM-249, the sweeps in screens-shell.spec.ts): at least `min` radio groups, none stretched, one-line ones 32/48 px. */
 async function checkSwitchers(page: Page, info: TestInfo, name: string, min: number): Promise<void> {
   // Retried (VM-1126): a group in a section that renders after the page got quiet (a later query) counts too.
   let found: SwitcherGroup[] = [];

@@ -16,28 +16,6 @@ async function controlled(page: Page): Promise<void> {
   await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: loadMs(15_000) });
 }
 
-test(
-  'PWA: installable on a secure origin — manifest without errors, no installability errors (VM-32)',
-  { tag: '@both' },
-  async ({ page }) => {
-    await controlled(page);
-    const cdp = await page.context().newCDPSession(page);
-    const manifest = (await cdp.send('Page.getAppManifest')) as {
-      url: string;
-      errors: { message: string; critical: number }[];
-      parsed?: { name?: string; display?: string; start_url?: string };
-    };
-    expect(manifest.url).toBe(`${base()}/manifest.webmanifest`);
-    expect(manifest.errors).toEqual([]);
-    // Chromium reports why it would not offer "Install app"; none on our origin (SW with fetch handler, icons, etc.).
-    await expect
-      .poll(async () =>
-        ((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors ?? []).map((e) => e.errorId),
-      )
-      .toEqual([]);
-  },
-);
-
 /**
  * The headless shell has no notification platform (permission is always denied), so a shim stands in for the
  * browser's notification UI: prepended to the served sw.js, it records `showNotification` calls on a BroadcastChannel
@@ -76,10 +54,33 @@ type Shown = {
   };
 };
 
-test(
-  'PWA: a push of an urgent inbox item shows a notification that deep-links to the item; a button answers (VM-32)',
-  { tag: '@both' },
-  async ({ page }) => {
+test('pwa: install and push', async ({ page, browser }) => {
+  await test.step('PWA: installable on a secure origin — manifest without errors, no installability errors (VM-32)', async () => {
+    // A context of its own: the push step below needs its shimmed sw.js to be the first one registered.
+    const ctx = await browser.newContext({ storageState: process.env.VIBEM_E2E_STATE! });
+    try {
+      const p = await ctx.newPage();
+      await controlled(p);
+      const cdp = await ctx.newCDPSession(p);
+      const manifest = (await cdp.send('Page.getAppManifest')) as {
+        url: string;
+        errors: { message: string; critical: number }[];
+        parsed?: { name?: string; display?: string; start_url?: string };
+      };
+      expect(manifest.url).toBe(`${base()}/manifest.webmanifest`);
+      expect(manifest.errors).toEqual([]);
+      // Chromium reports why it would not offer "Install app"; none on our origin (SW with fetch handler, icons, etc.).
+      await expect
+        .poll(async () =>
+          ((await cdp.send('Page.getInstallabilityErrors')).installabilityErrors ?? []).map((e) => e.errorId),
+        )
+        .toEqual([]);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  await test.step('PWA: a push of an urgent inbox item shows a notification that deep-links to the item; a button answers (VM-32)', async () => {
     const items = (await (await page.request.get(`${base()}/api/v1/inbox?status=open&limit=1`)).json()) as {
       items: { id: string; title: string }[];
     };
@@ -158,5 +159,5 @@ test(
     ]);
     expect(new URL(page.url()).pathname).toBe('/inbox');
     await expect(page.getByText(item.title).locator('visible=true').first()).toBeVisible();
-  },
-);
+  });
+});
