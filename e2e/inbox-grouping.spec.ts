@@ -179,6 +179,8 @@ test('inbox: grouped by project and task, filters in the URL, deep links open th
   await expect(page).toHaveURL(/[?&]type=assumption/);
   await page.getByRole('combobox', { name: 'Project' }).selectOption('shop');
   await expect(page).toHaveURL(/[?&]project=shop(&|$)/);
+  // The project joins the type filter, it does not replace it (VM-1410: built on the URL before the type chip).
+  await expect(page).toHaveURL(/[?&]type=assumption(&|$)/);
   await expect(page.getByTestId('inbox-project')).toHaveCount(1);
   await expect(replay.locator('article')).toHaveCount(3);
   const line = page.getByRole('group', { name: 'Active filters' });
