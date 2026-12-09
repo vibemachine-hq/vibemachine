@@ -279,9 +279,21 @@ if [ "$role" = node ]; then
 fi
 if [ -z "$host" ]; then host="$(old VIBEM_PUBLIC_HOSTS)"; fi
 if [ "$role" = master ] && [ -z "$host" ]; then
-  host="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  [ -n "$host" ] || host="$(ip route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')"
+  # The source address of the default route (VM-1396), else the first of `hostname -I` that is no container bridge's
+  # (docker0, br-*, veth*, …: its order is not guaranteed).
+  host="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1)"
+  if [ -z "$host" ]; then
+    bridges="$(ip -4 -o addr show 2>/dev/null |
+      awk '$2 ~ /^(docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr)/ { sub(/\/.*/, "", $4); print $4 }')"
+    for a in $(hostname -I 2>/dev/null); do
+      case "$a" in *:* | 172.17.0.1) continue ;; esac
+      printf '%s\n' "$bridges" | grep -qxF "$a" && continue
+      host="$a"
+      break
+    done
+  fi
   [ -n "$host" ] || die "could not find this machine's LAN address: pass --host <address>"
+  say "Master address: $host (pass --host <address> for another one)"
 fi
 
 # .env: everything compose needs, rewritten on every run from the values above (settings of the running master live
