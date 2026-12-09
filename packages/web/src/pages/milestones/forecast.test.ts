@@ -1,7 +1,7 @@
 // Milestone forecast (task VM-1023): pace, tasks left and the expected finish range on fixtures.
 import type { Task, TaskStatus } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
-import { forecastMilestone, forecastText, paceOf, paceText } from './forecast.js';
+import { etaText, forecastMilestone, forecastText, paceOf, paceText, type MilestoneForecast } from './forecast.js';
 
 const DAY = 86_400_000;
 const NOW = Date.parse('2026-12-07T12:00:00Z');
@@ -78,5 +78,20 @@ describe('milestone forecast (VM-1023)', () => {
     expect(paceText({ perDay: 12.4, days: 14, done: 0 })).toBe('12/day');
     expect(paceText({ perDay: 1.25, days: 14, done: 0 })).toBe('1.3/day');
     expect(paceText({ perDay: 1 / 14, days: 14, done: 0 })).toBe('0.07/day');
+  });
+
+  it("the table's done-by cell: a day, a range in one month or across two, a dash without a forecast (VM-1443)", () => {
+    const pace = { perDay: 1, days: 14, done: 14 };
+    const f = (early: string, late: string): MilestoneForecast => ({
+      remaining: 3,
+      pace,
+      source: 'milestone',
+      finish: { early: `${early}T12:00:00Z`, likely: `${early}T12:00:00Z`, late: `${late}T12:00:00Z` },
+    });
+    expect(etaText(f('2026-12-10', '2026-12-10'))).toBe('≈ Dec 10');
+    expect(etaText(f('2026-12-10', '2026-12-12'))).toBe('≈ Dec 10–12');
+    expect(etaText(f('2026-12-30', '2027-01-02'))).toBe('≈ Dec 30 – Jan 2');
+    expect(etaText({ remaining: 3, pace, source: 'project', finish: null })).toBe('—');
+    expect(etaText({ ...f('2026-12-10', '2026-12-10'), remaining: 0 })).toBe('—');
   });
 });

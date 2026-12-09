@@ -1,110 +1,92 @@
 /**
- * Project · Milestones (task 64, DESIGN §5 `Milestones`): legend + "+ Milestone", one `MilestoneCard` per milestone
- * in order (the current one — first not done — with an orange border): key, title, status, done/total, a segmented
- * progress bar by task status, acceptance, the last acceptance check, "Tasks →" to the Board filtered by the
- * milestone, move up / down. `?m=M1` opens the milestone drawer: progress, acceptance, check (passed / failed),
- * its tasks (each opens the Board's task drawer, `?task=KEY`), edit and delete. Every write carries If-Match.
- * VM-1016: open milestones sort by share of done tasks (highest first; `?sort=order` = plan order, where the move
- * arrows are), finished ones always last and hidden by a "Hide finished" switch remembered in this browser.
- * VM-1129: a sort row (`SortBar`) — progress, plan order, key, title, status, tasks — with the sort in `?sort=`.
- * VM-1023: each open card shows its pace, tasks left and expected finish range (`forecast.ts`); `?view=graph` swaps
- * the cards for the dependency graph (`MilestoneGraph`).
+ * Board › Milestones (task 64; VM-1443, design VM-1426 artboard 05): the view switch, a search and "+ Milestone" in one
+ * row; Sort (plan order — the default —, progress, done by; `?msort=`) and the **Dependency graph** button (`?graph=1`,
+ * `MilestoneGraph`, VM-1023) below; then the grouped `MilestoneTable` (Current → Open, work left → Nothing left, check
+ * acceptance → Done). Each row expands in place; **Details** opens the milestone drawer (`?m=M1`): progress, acceptance
+ * and its check, its tasks (each opens the Board's task drawer, `?task=KEY`), pause after it, edit and delete. Every
+ * write carries If-Match. The "done by" cell and the pace come from `forecast.ts` (VM-1023).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
-import { ArrowDown, ArrowUp, Check, ChevronRight, Pencil, Plus, Trash2, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Check, GitFork, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
-import { actorLabel, ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
-import { ROW, RowButton, rowProps } from '../../ui/rowlink.js';
-import { SortBar, useTableSort } from '../../ui/sort.js';
-import { Button, Dialog, Segmented, Toggle } from '../controls.js';
+import { Button, Dialog, Segmented } from '../controls.js';
 import { PauseAfter } from '../pause-points/PausePoints.js';
 import { milestonesKey } from '../ProjectsPage.js';
 import { useBoardTasks, useMilestones } from '../board/BoardPage.js';
-import { forecastMilestone, forecastText } from './forecast.js';
+import { etaText, forecastMilestone, paceText, type MilestoneForecast } from './forecast.js';
 import { MilestoneGraph } from './MilestoneGraph.js';
+import { CheckDialog, CheckedMeta, MilestoneTable, type RowInfo } from './MilestoneTable.js';
 import { priorityTone } from '../board/model.js';
 import {
   breakdownByMilestone,
-  checkMilestone,
   createMilestone,
-  currentOf,
   deleteMilestone,
   editMilestone,
   emptyBreakdown,
   EMPTY_MILESTONE_FORM,
   findMilestone,
-  isFinished,
-  listMilestones,
-  MILESTONE_SORT_FALLBACK,
-  MILESTONE_SORT_FIELDS,
-  milestoneSortColumns,
+  groupMilestones,
   milestoneFormOf,
-  moveMilestone,
   progressOf,
   SEGMENTS,
   segmentsFor,
   sortMilestones,
+  tableSortOf,
   tasksOf,
   upsertMilestones,
   validateMilestoneForm,
   type Breakdown,
   type MilestoneForm,
+  type MilestoneTableSort,
 } from './model.js';
-
-/** "Hide finished" on the Milestones page (VM-1016), remembered per browser like the Board's view settings. */
-export const HIDE_FINISHED_KEY = 'vm-milestones-hide-finished';
-
-function useHideFinished(): [boolean, (on: boolean) => void] {
-  const [on, setOn] = useState(() => {
-    try {
-      return globalThis.localStorage?.getItem(HIDE_FINISHED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const set = (next: boolean) => {
-    setOn(next);
-    try {
-      globalThis.localStorage?.setItem(HIDE_FINISHED_KEY, next ? '1' : '0');
-    } catch {
-      // Private mode / storage full: the switch still works for this page.
-    }
-  };
-  return [on, set];
-}
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
-export function MilestonesPage({ project }: { project: Project }) {
+const SORT_LABELS: Record<MilestoneTableSort, string> = { order: 'Plan order', progress: 'Progress', due: 'Done by' };
+
+export function MilestonesPage({ project, viewSwitch }: { project: Project; viewSwitch?: ReactNode }) {
   const [params, setParams] = useSearchParams();
   const openRef = params.get('m');
   const milestones = useMilestones(project.id);
   const tasks = useBoardTasks(project.id);
   const [form, setForm] = useState<{ milestone: MilestoneView | null } | null>(null);
-  const client = useQueryClient();
+  const [query, setQuery] = useState('');
 
   const ms = sortMilestones(milestones.data ?? []);
   const empty = Boolean(milestones.data) && ms.length === 0;
-  const table = useTableSort(milestoneSortColumns(), { fallback: MILESTONE_SORT_FALLBACK });
-  const sort = table.sort;
-  const planOrder = sort.key === 'order' && sort.dir === 'asc';
-  const view: 'cards' | 'graph' = params.get('view') === 'graph' ? 'graph' : 'cards';
-  const setView = (v: 'cards' | 'graph') => {
+  const sort = tableSortOf(params.get('msort'));
+  const graph = params.get('graph') === '1';
+  const setParam = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
-    if (v === 'graph') next.set('view', 'graph');
-    else next.delete('view');
+    if (value === null) next.delete(key);
+    else next.set(key, value);
     setParams(next, { replace: true });
   };
   const [now] = useState(() => Date.now());
-  const [hideFinished, setHideFinished] = useHideFinished();
-  const finished = ms.filter(isFinished).length;
-  const listed = listMilestones(ms, sort).filter((m) => !hideFinished || !isFinished(m));
-  const breakdown = tasks.data ? breakdownByMilestone(tasks.data) : undefined;
-  const current = currentOf(ms);
+  const breakdown = useMemo(() => (tasks.data ? breakdownByMilestone(tasks.data) : undefined), [tasks.data]);
+  const forecasts = useMemo(() => {
+    const out = new Map<string, MilestoneForecast>();
+    if (tasks.data) for (const m of ms) if (m.status !== 'done') out.set(m.id, forecastMilestone(m, tasks.data, now));
+    return out;
+  }, [ms, tasks.data, now]);
+  const q = query.trim().toLowerCase();
+  const shown = q ? ms.filter((m) => m.key.toLowerCase().includes(q) || m.title.toLowerCase().includes(q)) : ms;
+  const groups = groupMilestones(shown, sort, (m) => {
+    const f = forecasts.get(m.id)?.finish;
+    return f ? Date.parse(f.likely) : undefined;
+  });
+  const info = (m: MilestoneView): RowInfo => {
+    const f = forecasts.get(m.id);
+    return {
+      breakdown: breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined,
+      eta: m.status === 'done' ? '—' : f ? etaText(f) : undefined,
+      pace: f && f.source === 'milestone' && f.pace.done > 0 && f.remaining > 0 ? paceText(f.pace) : undefined,
+    };
+  };
   const open = findMilestone(ms, openRef);
   const none = breakdown?.get('none');
   const unassigned = none ? Object.values(none).reduce((s, n) => s + n, 0) : 0;
@@ -115,57 +97,52 @@ export function MilestonesPage({ project }: { project: Project }) {
     setParams(next);
   };
 
-  const reorder = useMutation({
-    mutationFn: ({ id, dir }: { id: string; dir: -1 | 1 }) => moveMilestone(ms, id, dir),
-    onSuccess: (updated) =>
-      client.setQueryData<MilestoneView[]>(milestonesKey(project.id), (l) => upsertMilestones(l, updated)),
-    onSettled: () => void client.invalidateQueries({ queryKey: ['milestones'] }),
-  });
-
   return (
-    <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+    <div className="flex min-w-0 flex-col gap-3">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        {viewSwitch}
         {ms.length ? (
-          <>
-            <Legend />
-            <span className="text-[12px] text-tx3">{`${ms.length} milestone${ms.length === 1 ? '' : 's'}`}</span>
-          </>
+          <label className="relative flex h-9 min-w-0 flex-1 items-center md:max-w-[320px] max-md:h-11">
+            <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+            <input
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search milestones"
+              aria-label="Search milestones"
+              className="h-full w-full min-w-0 rounded-md border border-bd bg-s1 pr-2 pl-8 text-[13px] text-tx placeholder:text-tx3 hover:border-tx3"
+            />
+          </label>
         ) : null}
         {/* Empty: the button sits in the empty state instead (VM-424, DESIGN §6 "offer the one next action"). */}
         {empty ? null : (
-          <button
-            type="button"
-            onClick={() => setForm({ milestone: null })}
-            className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-md border border-bd bg-s2 px-3 text-[13px] font-semibold text-tx hover:bg-s3"
-          >
-            <Plus size={14} aria-hidden="true" /> Milestone
-          </button>
+          <span className="ml-auto">
+            <Button kind="primary" onClick={() => setForm({ milestone: null })} title="New milestone">
+              <Plus size={14} aria-hidden="true" /> Milestone
+            </Button>
+          </span>
         )}
       </div>
       {ms.length ? (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <Segmented<'cards' | 'graph'>
-            label="Milestones view"
-            value={view}
-            options={['cards', 'graph']}
-            labels={{ cards: 'Milestones', graph: 'Dependency graph' }}
-            onChange={setView}
-          />
-          {view === 'cards' ? (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 text-[12px] text-tx2">
+          {graph ? null : (
             <>
-              <SortBar fields={MILESTONE_SORT_FIELDS} sort={sort} onSort={table.toggle} />
-              <label className="inline-flex cursor-pointer items-center gap-2 text-[12px] text-tx2">
-                <Toggle on={hideFinished} label="Hide finished milestones" onChange={setHideFinished} />
-                {`Hide finished${finished ? ` (${finished})` : ''}`}
-              </label>
+              <span className="max-md:hidden">Sort</span>
+              <Segmented<MilestoneTableSort>
+                label="Sort milestones"
+                value={sort}
+                options={['order', 'progress', 'due']}
+                labels={SORT_LABELS}
+                onChange={(v) => setParam('msort', v === 'order' ? null : v)}
+              />
             </>
-          ) : null}
+          )}
+          <span className="ml-auto">
+            <Button onClick={() => setParam('graph', graph ? null : '1')} title="Tasks and their dependencies">
+              <GitFork size={14} aria-hidden="true" /> {graph ? 'Back to the table' : 'Dependency graph'}
+            </Button>
+          </span>
         </div>
-      ) : null}
-      {reorder.error ? (
-        <p role="alert" className="text-[13px] text-red">
-          {errorMessage(reorder.error)}
-        </p>
       ) : null}
       {milestones.error ? (
         <Note tone="red">{errorMessage(milestones.error)}</Note>
@@ -181,50 +158,24 @@ export function MilestonesPage({ project }: { project: Project }) {
             </Button>
           </div>
         </EmptyState>
-      ) : view === 'graph' ? (
+      ) : graph ? (
         <MilestoneGraph project={project} tasks={tasks.data} milestones={ms} />
+      ) : shown.length === 0 ? (
+        <Note>{`No milestone matches “${query.trim()}”.`}</Note>
       ) : (
-        <>
-          {listed.length ? (
-            <ol className="flex flex-col gap-3" aria-label="Milestones">
-              {listed.map((m, i) => {
-                // The arrows move within plan order and never across the open / finished boundary.
-                const prev = listed[i - 1];
-                const next = listed[i + 1];
-                return (
-                  <li key={m.id}>
-                    <MilestoneCard
-                      project={project}
-                      m={m}
-                      breakdown={breakdown ? (breakdown.get(m.id) ?? emptyBreakdown()) : undefined}
-                      forecast={
-                        tasks.data && !isFinished(m) ? forecastText(forecastMilestone(m, tasks.data, now)) : undefined
-                      }
-                      current={m.id === current?.id}
-                      first={!prev || isFinished(prev) !== isFinished(m)}
-                      last={!next || isFinished(next) !== isFinished(m)}
-                      movable={planOrder}
-                      busy={reorder.isPending}
-                      onOpen={() => setOpen(m.key)}
-                      onMove={(dir) => reorder.mutate({ id: m.id, dir })}
-                    />
-                  </li>
-                );
-              })}
-            </ol>
-          ) : null}
-          {hideFinished && finished ? (
-            <p className="text-[12px] text-tx3" data-testid="milestones-hidden">
-              {`${finished} finished milestone${finished === 1 ? '' : 's'} hidden · `}
-              <button type="button" className="text-blue hover:underline" onClick={() => setHideFinished(false)}>
-                Show
-              </button>
-            </p>
-          ) : null}
-        </>
+        <MilestoneTable
+          // A new search or sort starts from the current milestone expanded again.
+          key={`${q}|${sort}`}
+          project={project}
+          all={ms}
+          groups={groups}
+          info={info}
+          draggable={sort === 'order' && !q}
+          onDetails={(m) => setOpen(m.key)}
+        />
       )}
       {unassigned ? (
-        <p className={`mt-2 text-[12px] text-tx3 ${ms.length === 0 ? 'text-center' : ''}`}>
+        <p className={`text-[12px] text-tx3 ${ms.length === 0 ? 'text-center' : ''}`}>
           {`${unassigned} task${unassigned === 1 ? ' has' : 's have'} no milestone · `}
           <Link className="text-blue hover:underline" to={boardHref(project, 'milestone=none')}>
             show on the board
@@ -259,24 +210,7 @@ export function MilestonesPage({ project }: { project: Project }) {
   );
 }
 
-function Legend() {
-  return (
-    <ul className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx2" aria-label="Legend">
-      {SEGMENTS.map((s) => (
-        <li key={s.key} className="inline-flex items-center gap-1.5">
-          <span
-            className={`size-2 rounded-full ${s.key === 'todo' ? 'border border-tx3' : ''}`}
-            style={{ background: s.key === 'todo' ? 'var(--s3)' : toneVar(s.tone) }}
-            aria-hidden="true"
-          />
-          {s.label}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-/** DESIGN `SegmentedProgress`: 10 px bar split by status colours; "to do" is the empty track. */
+/** DESIGN `SegmentedProgress`: 10 px bar split by status colours; "to do" is the empty track (the drawer). */
 export function SegmentedProgress({
   m,
   breakdown,
@@ -308,162 +242,6 @@ export function SegmentedProgress({
           />
         ))}
     </div>
-  );
-}
-
-/** "2 in progress · 1 review · 3 to do" (non-zero, non-done segments). */
-function breakdownText(m: MilestoneView, b: Breakdown | undefined): string {
-  return segmentsFor(m, b)
-    .filter((s) => s.key !== 'done' && s.count > 0)
-    .map((s) => `${s.count} ${SEGMENTS.find((x) => x.key === s.key)!.label.toLowerCase()}`)
-    .join(' · ');
-}
-
-function CheckedMeta({ project, m }: { project: Project; m: MilestoneView }) {
-  if (!m.checked) return <span className="text-tx3">Acceptance not checked yet</span>;
-  const by = m.checked.by;
-  const who = by.startsWith('run:') ? (
-    <Link
-      className="font-mono text-blue hover:underline"
-      to={`/projects/${encodeURIComponent(project.slug)}/runs/${by.slice(4)}`}
-    >
-      {actorLabel(by)}
-    </Link>
-  ) : (
-    <span>{actorLabel(by)}</span>
-  );
-  return (
-    <span className="text-tx2">
-      <Check size={12} className="mr-1 inline text-green" aria-hidden="true" />
-      Checked by {who} · {ago(m.checked.at)}
-    </span>
-  );
-}
-
-function MilestoneCard({
-  project,
-  m,
-  breakdown,
-  forecast,
-  current,
-  first,
-  last,
-  movable,
-  busy,
-  onOpen,
-  onMove,
-}: {
-  project: Project;
-  m: MilestoneView;
-  /** Undefined while the tasks load (the bar then shows the master's done / to-do counts). */
-  breakdown: Breakdown | undefined;
-  /** VM-1023: pace · left · expected finish; open milestones once the tasks loaded. */
-  forecast?: string | undefined;
-  current: boolean;
-  first: boolean;
-  last: boolean;
-  /** Plan order (VM-1016): the move arrows show only there. */
-  movable: boolean;
-  busy: boolean;
-  onOpen: () => void;
-  onMove: (dir: -1 | 1) => void;
-}) {
-  const { done, total, pct } = progressOf(m);
-  const b = breakdown;
-  const rest = breakdownText(m, b);
-  const iconBtn =
-    'flex size-8 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx disabled:opacity-30 disabled:hover:bg-transparent max-md:size-10';
-  return (
-    <section
-      {...rowProps()}
-      className={`${ROW} min-w-0 rounded-lg border bg-s1 px-4 py-3 ${current ? 'border-ac' : 'border-bd'}`}
-    >
-      <article aria-label={`${m.key} ${m.title}`} data-current={current || undefined}>
-        <div className="flex min-w-0 items-start gap-2">
-          <span className="mt-0.5 font-mono text-[12px] text-tx3">{m.key}</span>
-          <RowButton
-            onClick={onOpen}
-            className="min-w-0 flex-1 text-left text-[14px] leading-5 font-[650] break-words hover:underline"
-          >
-            {m.title}
-          </RowButton>
-          <div className="flex shrink-0 items-center gap-1.5">
-            {current ? <Pill tone="blue">current</Pill> : null}
-            <StatusPill status={m.status} />
-          </div>
-        </div>
-        <div className="mt-2 flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <SegmentedProgress m={m} breakdown={b} />
-          </div>
-          {/* Fixed width, right-aligned, tabular (VM-424): every card's bar ends at the same x. */}
-          <span
-            data-testid="milestone-progress-label"
-            className="w-[12ch] shrink-0 text-right font-mono text-[12px] whitespace-nowrap text-tx2 tabular-nums"
-          >
-            {`${done}/${total}`}
-            <span className="ml-1.5 inline-block w-[4ch] text-tx3">{`${pct}%`}</span>
-          </span>
-        </div>
-        {rest ? <p className="mt-1 text-[12px] text-tx3">{rest}</p> : null}
-        {forecast ? (
-          <p className="mt-1 text-[12px] text-tx2" data-testid="milestone-forecast">
-            {forecast}
-          </p>
-        ) : null}
-        {m.acceptance.length ? (
-          <p className="mt-2 line-clamp-2 text-[13px] break-words text-tx2">
-            <span className="text-tx3">Acceptance: </span>
-            {m.acceptance.join(' · ')}
-          </p>
-        ) : (
-          <p className="mt-2 text-[13px] text-tx3">No acceptance criteria.</p>
-        )}
-        <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[12px]">
-          <CheckedMeta project={project} m={m} />
-          <div className="ml-auto flex items-center gap-1 max-md:ml-0 max-md:w-full">
-            <Link
-              to={boardHref(project, `milestone=${encodeURIComponent(m.id)}`)}
-              className="inline-flex h-8 items-center gap-0.5 rounded-md px-2 text-blue hover:bg-s2 max-md:h-10"
-            >
-              Tasks <ChevronRight size={13} aria-hidden="true" />
-            </Link>
-            <button
-              type="button"
-              onClick={onOpen}
-              className="inline-flex h-8 items-center rounded-md px-2 text-tx2 hover:bg-s2 hover:text-tx max-md:h-10"
-            >
-              Details
-            </button>
-            <span className="max-md:ml-auto" />
-            {movable ? (
-              <>
-                <button
-                  type="button"
-                  aria-label={`Move ${m.key} up`}
-                  title="Move up"
-                  disabled={first || busy}
-                  onClick={() => onMove(-1)}
-                  className={iconBtn}
-                >
-                  <ArrowUp size={14} aria-hidden="true" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Move ${m.key} down`}
-                  title="Move down"
-                  disabled={last || busy}
-                  onClick={() => onMove(1)}
-                  className={iconBtn}
-                >
-                  <ArrowDown size={14} aria-hidden="true" />
-                </button>
-              </>
-            ) : null}
-          </div>
-        </div>
-      </article>
-    </section>
   );
 }
 
@@ -560,7 +338,7 @@ function DrawerBody({
 }) {
   const { done, total, pct } = progressOf(m);
   const list = tasks ? tasksOf(tasks, m.id) : [];
-  const [check, setCheck] = useState<boolean | null>(null);
+  const [check, setCheck] = useState(false);
   const b = breakdown;
   return (
     <>
@@ -626,13 +404,10 @@ function DrawerBody({
         </div>
         <div className="mt-2 flex flex-wrap gap-2">
           <Button onClick={() => setCheck(true)}>
-            <Check size={13} aria-hidden="true" /> Check passed
-          </Button>
-          <Button onClick={() => setCheck(false)}>
-            <X size={13} aria-hidden="true" /> Check failed
+            <Check size={13} aria-hidden="true" /> Check acceptance…
           </Button>
         </div>
-        {check !== null ? <CheckDialog m={m} passed={check} onClose={() => setCheck(null)} /> : null}
+        {check ? <CheckDialog m={m} onClose={() => setCheck(false)} /> : null}
       </Section>
       <Section
         title={`Tasks${tasks ? ` (${list.length})` : ''}`}
@@ -675,51 +450,6 @@ function DrawerBody({
       </Section>
       <DeleteMilestone m={m} onDeleted={onClose} />
     </>
-  );
-}
-
-function CheckDialog({ m, passed, onClose }: { m: MilestoneView; passed: boolean; onClose: () => void }) {
-  const client = useQueryClient();
-  const [note, setNote] = useState('');
-  const id = useId();
-  const save = useMutation({
-    mutationFn: () => checkMilestone(m, passed, note),
-    onSuccess: (v) => {
-      client.setQueryData<MilestoneView[]>(milestonesKey(m.project_id), (l) => upsertMilestones(l, [v]));
-      void client.invalidateQueries({ queryKey: ['milestones'] });
-      onClose();
-    },
-  });
-  return (
-    <Dialog
-      title={passed ? `${m.key}: acceptance passed` : `${m.key}: acceptance failed`}
-      onClose={onClose}
-      actions={
-        <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button kind={passed ? 'primary' : 'danger'} disabled={save.isPending} onClick={() => save.mutate()}>
-            {passed ? 'Record pass' : 'Record failure'}
-          </Button>
-        </>
-      }
-    >
-      <p className="mb-2">
-        {passed
-          ? 'Marks the acceptance as checked. The milestone is done once all its tasks are done too.'
-          : 'Clears the last check, so the milestone stays (or goes back to) open.'}
-      </p>
-      <label htmlFor={id} className="mb-1 block text-[12px] text-tx2">
-        Note (optional)
-      </label>
-      <textarea
-        id={id}
-        value={note}
-        rows={3}
-        onChange={(e) => setNote(e.target.value)}
-        className="w-full rounded-md border border-bd bg-bg px-2 py-1.5 text-[13px] text-tx"
-      />
-      {save.error ? <p className="mt-2 text-red">{errorMessage(save.error)}</p> : null}
-    </Dialog>
   );
 }
 
@@ -891,7 +621,9 @@ export function MilestoneFormDialog({
           </p>
         </div>
         {!base.m && all.length ? (
-          <p className="text-[11px] text-tx3">New milestones go after the last one; move them with the arrows.</p>
+          <p className="text-[11px] text-tx3">
+            New milestones go after the last one; drag them in the table to reorder.
+          </p>
         ) : null}
         {/* Enter in a field submits. */}
         <button type="submit" className="hidden" aria-hidden="true" tabIndex={-1} />

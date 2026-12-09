@@ -8,7 +8,6 @@
 import type { MilestoneCreate, MilestonePatch, MilestoneView, Task, TaskStatus } from '@vibem/shared';
 import { api as defaultApi } from '../../lib/api.js';
 import type { Tone } from '../../ui/kit.js';
-import { sortRows, statusRank, type Sort, type SortColumns } from '../../ui/sort.js';
 
 export type MilestoneClient = Pick<typeof defaultApi, 'ops'>;
 
@@ -33,58 +32,101 @@ export function isFinished(m: Pick<MilestoneView, 'status'>): boolean {
   return m.status === 'done';
 }
 
-/**
- * How the Milestones page lists them (VM-1016): `progress` (default) = open ones by share of done tasks, highest
- * first, then plan order; `order` = plan order (the order the move arrows change). Finished ones always come last, in
- * plan order. VM-1129: any field of the sort row (`?sort=`, `-` = descending): key, title, status (by the VM-1015
- * order: open before done, so finished ones last only then follow the direction) and task count; finished ones stay
- * last for every field but status.
- */
-export type MilestoneListSort = 'progress' | 'order';
-
-export const MILESTONE_SORT_FALLBACK: Sort = { key: 'progress', dir: 'desc' };
-
-export const MILESTONE_SORT_FIELDS = [
-  { k: 'progress', label: 'Progress' },
-  { k: 'order', label: 'Plan order' },
-  { k: 'key', label: 'Key' },
-  { k: 'title', label: 'Title' },
-  { k: 'status', label: 'Status' },
-  { k: 'tasks', label: 'Tasks' },
-] as const;
-
 function shareOf(m: MilestoneView): number {
   const { done, total } = progressOf(m);
   return total ? done / total : 0;
 }
 
-/** Sort columns over `planned` (the plan order: `order` sorts by the position in it). */
-export function milestoneSortColumns(planned: readonly MilestoneView[] = []): SortColumns<MilestoneView> {
-  const at = new Map(planned.map((m, i) => [m.id, i]));
-  return {
-    progress: { value: shareOf, first: 'desc' },
-    order: { value: (m) => at.get(m.id) ?? m.order },
-    key: { value: (m) => milestoneNumber(m.key) },
-    title: { value: (m) => m.title.toLowerCase() },
-    status: { value: (m) => statusRank(m.status) },
-    tasks: { value: (m) => progressOf(m).total, first: 'desc' },
-  };
-}
-
-export function listMilestones(ms: readonly MilestoneView[], sort: MilestoneListSort | Sort): MilestoneView[] {
-  const s: Sort =
-    typeof sort === 'string' ? (sort === 'order' ? { key: 'order', dir: 'asc' } : MILESTONE_SORT_FALLBACK) : sort;
-  const planned = sortMilestones(ms);
-  // Stable: equal values keep plan order.
-  const rows = sortRows(planned, s, milestoneSortColumns(planned));
-  if (s.key === 'status') return rows;
-  const finished = s.key === 'progress' ? planned : rows;
-  return [...rows.filter((m) => !isFinished(m)), ...finished.filter(isFinished)];
-}
-
 /** The milestone being worked on: the first one in order that is not done. */
 export function currentOf(ms: readonly MilestoneView[]): MilestoneView | undefined {
   return sortMilestones(ms).find((m) => m.status !== 'done');
+}
+
+// ── Board › Milestones groups (VM-1443) ────────────────────────────────────────────────────────────────────────
+
+/** How the milestone table sorts inside its groups (`?msort=`): plan order (default), share done, expected finish. */
+export type MilestoneTableSort = 'order' | 'progress' | 'due';
+
+export function tableSortOf(raw: string | null): MilestoneTableSort {
+  return raw === 'progress' || raw === 'due' ? raw : 'order';
+}
+
+/** Tasks still to do (cancelled ones don't count). */
+export function remainingOf(m: Pick<MilestoneView, 'progress'>): number {
+  const { done, total } = progressOf(m);
+  return total - done;
+}
+
+/**
+ * Open with nothing left: it has tasks, all done, and only the acceptance check is missing (SPEC §4.4). A milestone
+ * without tasks still has work left: its tasks are not planned yet.
+ */
+export function nothingLeft(m: Pick<MilestoneView, 'progress' | 'status'>): boolean {
+  return m.status !== 'done' && progressOf(m).total > 0 && remainingOf(m) === 0;
+}
+
+export interface MilestoneGroups {
+  /** The first open milestone in plan order with work left (else the first open one). */
+  current: MilestoneView | undefined;
+  /** Open with work left, after the current one. */
+  open: MilestoneView[];
+  /** Open, nothing left: the acceptance check is missing. */
+  check: MilestoneView[];
+  done: MilestoneView[];
+}
+
+/**
+ * The table's groups (VM-1443): Current → Open, work left → Nothing left, check acceptance → Done. Plan order inside
+ * each group; `progress` puts the highest share done first, `due` the earliest expected finish (`due(m)` = ms, none
+ * last). Both sorts are stable, so ties keep plan order.
+ */
+export function groupMilestones(
+  ms: readonly MilestoneView[],
+  sort: MilestoneTableSort = 'order',
+  due: (m: MilestoneView) => number | undefined = () => undefined,
+): MilestoneGroups {
+  const planned = sortMilestones(ms);
+  const openOnes = planned.filter((m) => !isFinished(m));
+  const current = openOnes.find((m) => !nothingLeft(m)) ?? openOnes[0];
+  const by = (list: MilestoneView[]): MilestoneView[] => {
+    if (sort === 'progress') return [...list].sort((a, b) => shareOf(b) - shareOf(a));
+    if (sort === 'due') {
+      const at = (m: MilestoneView) => due(m) ?? Number.MAX_SAFE_INTEGER;
+      return [...list].sort((a, b) => at(a) - at(b));
+    }
+    return list;
+  };
+  return {
+    current,
+    open: by(openOnes.filter((m) => m !== current && !nothingLeft(m))),
+    check: by(openOnes.filter((m) => m !== current && nothingLeft(m))),
+    done: by(planned.filter(isFinished)),
+  };
+}
+
+/**
+ * PATCHes that drop milestone `id` at insertion index `index` among the other milestones of `group` (ids in plan order,
+ * the dragged one included): the group's slots in the plan keep their places, the group's milestones are reordered in
+ * them and the plan is renumbered 1…n, writing only the milestones whose order changes. Empty when it lands where it was.
+ */
+export function dropPlan(
+  ms: readonly MilestoneView[],
+  group: readonly string[],
+  id: string,
+  index: number,
+): { milestone: MilestoneView; order: number }[] {
+  const from = group.indexOf(id);
+  if (from < 0) return [];
+  const rest = group.filter((g) => g !== id);
+  const to = Math.max(0, Math.min(index, rest.length));
+  if (to === from) return [];
+  const moved = [...rest.slice(0, to), id, ...rest.slice(to)];
+  const inGroup = new Set(group);
+  const planned = sortMilestones(ms);
+  const byId = new Map(planned.map((m) => [m.id, m]));
+  let k = 0;
+  const next = planned.map((m) => (inGroup.has(m.id) ? byId.get(moved[k++]!)! : m));
+  return next.map((m, n) => ({ milestone: m, order: n + 1 })).filter((x) => x.milestone.order !== x.order);
 }
 
 /** Done / counted tasks (cancelled ones don't count) and the percentage. */
@@ -238,37 +280,6 @@ export function milestonePatchBody(before: MilestoneForm, after: MilestoneForm):
   return p;
 }
 
-// ── Reorder ────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * PATCHes that move milestone `id` one place up (-1) or down (+1) in the plan-order list (finished ones last, VM-1016:
- * an open milestone never swaps with a finished one). Neighbours with distinct orders swap them (two writes); ties are
- * resolved by renumbering the list 1…n, writing only the milestones whose order changes.
- */
-export function reorderPlan(
-  ms: readonly MilestoneView[],
-  id: string,
-  dir: -1 | 1,
-): { milestone: MilestoneView; order: number }[] {
-  const list = listMilestones(ms, 'order');
-  const i = list.findIndex((m) => m.id === id);
-  const j = i + dir;
-  if (i < 0 || j < 0 || j >= list.length) return [];
-  const a = list[i]!;
-  const b = list[j]!;
-  if (isFinished(a) !== isFinished(b)) return [];
-  if (a.order !== b.order) {
-    return [
-      { milestone: a, order: b.order },
-      { milestone: b, order: a.order },
-    ];
-  }
-  const next = [...list];
-  next[i] = b;
-  next[j] = a;
-  return next.map((m, n) => ({ milestone: m, order: n + 1 })).filter((x) => x.milestone.order !== x.order);
-}
-
 // ── Flows ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export async function loadMilestones(
@@ -326,15 +337,16 @@ export async function deleteMilestone(m: MilestoneView, client: MilestoneClient 
   await client.ops.deleteMilestone({ params: { id: m.project_id, mid: m.id } }, { ifVersion: m.version });
 }
 
-/** Runs a reorder plan in sequence (each write with If-Match); returns the updated milestones. */
-export async function moveMilestone(
+/** Runs a drop plan ({@link dropPlan}) in sequence (each write with If-Match); returns the updated milestones. */
+export async function dropMilestone(
   ms: readonly MilestoneView[],
+  group: readonly string[],
   id: string,
-  dir: -1 | 1,
+  index: number,
   client: MilestoneClient = defaultApi,
 ): Promise<MilestoneView[]> {
   const out: MilestoneView[] = [];
-  for (const { milestone, order } of reorderPlan(ms, id, dir)) {
+  for (const { milestone, order } of dropPlan(ms, group, id, index)) {
     out.push(
       (await client.ops.updateMilestone(
         { params: { id: milestone.project_id, mid: milestone.id }, body: { order } },

@@ -309,8 +309,8 @@ function BoardViewSwitch({ view }: { view: BoardTabView }) {
 
 /**
  * The Board tab: Kanban, List and (with open lanes) the swimlanes are the Board page. Lanes also shows today's Lanes
- * page — every lane setting, closed lanes, opening one — below the swimlanes (alone without open lanes), and
- * Milestones today's Milestones page, until VM-1442 / VM-1443 redraw them as Board views.
+ * page — every lane setting, closed lanes, opening one — below the swimlanes (alone without open lanes); Milestones is
+ * the grouped milestone table with the view switch in its toolbar (VM-1443).
  */
 function BoardTab({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
@@ -337,10 +337,11 @@ function BoardTab({ project }: { project: Project }) {
       </div>
     );
   }
+  if (view === 'milestones') return <MilestonesPage project={project} viewSwitch={<BoardViewSwitch view={view} />} />;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <BoardViewSwitch view={view} />
-      {view === 'lanes' ? <LanesTab project={project} /> : <MilestonesPage project={project} />}
+      <LanesTab project={project} />
     </div>
   );
 }
