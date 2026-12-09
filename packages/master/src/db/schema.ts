@@ -564,6 +564,11 @@ export const runs = sqliteTable(
     pipeline_step: json<RunPipelineStep>('pipeline_step'),
     /** That run's verdict (`vibem verdict`); null until given. */
     verdict: json<RunVerdict>('verdict'),
+    /**
+     * The reason of a stop asked of the node whose exit has not come yet (VM-1456): survives a master restart, cleared
+     * on idle and end. Internal: the runs repository keeps it out of the API shape.
+     */
+    stop_requested: text('stop_requested'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

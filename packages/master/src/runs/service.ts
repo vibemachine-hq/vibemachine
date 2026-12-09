@@ -358,8 +358,6 @@ export function stopActorText(actor: string): string {
 }
 
 export class RunService {
-  /** Stops asked of a node whose exit has not come yet: run id → the request's reason (VM-1424). */
-  private readonly stopRequests = new Map<string, string>();
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
   /** The master's own node (its in-process node, server.ts): where danger mode runs by default (task VM-473). */
@@ -1097,7 +1095,8 @@ export class RunService {
     }
     if (!delivered) return this.end(now, 'stopped', `${reason} (node unreachable)`, actor);
     // The node reports the exit later: only this request's reason may name who stopped it (VM-1424).
-    this.stopRequests.set(run.id, reason);
+    // Stored on the run (VM-1456): a master restart before the exit keeps who stopped it.
+    this.opts.repos.runs.setStopRequest(run.id, reason);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
   }
 
@@ -1106,7 +1105,7 @@ export class RunService {
    * a stored `reason` alone (an idle note, an earlier request) never turns a session's own end into "stopped by …".
    */
   stopRequested(runId: string): string | undefined {
-    return this.stopRequests.get(runId);
+    return this.opts.repos.runs.stopRequest(runId) ?? undefined;
   }
 
   /**
@@ -2513,7 +2512,7 @@ export class RunService {
    * resumable (no end, no merge); published as `run.idle`.
    */
   idle(reported: Run, reason: string, actor: string): Run {
-    this.stopRequests.delete(reported.id);
+    this.opts.repos.runs.setStopRequest(reported.id, null);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
     if (ENDED_RUN_STATUSES.has(run.status)) return run;
@@ -2572,7 +2571,7 @@ export class RunService {
 
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
-    this.stopRequests.delete(run.id);
+    this.opts.repos.runs.setStopRequest(run.id, null);
     const lost = this.resumeLost.delete(run.id);
     const pending = this.resumedWith.get(run.id);
     this.resumedWith.delete(run.id);

@@ -1077,6 +1077,52 @@ describe('NodeRunDispatcher', () => {
     expect(await byWhom(`controller:${project.id}`)).toBe('stopped by controller');
     expect(await byWhom('controller:global')).toBe('stopped by global controller');
   });
+
+  it('a pending stop survives a master restart; a stop without request or node reason is named (VM-1456)', async () => {
+    runs.setDispatcher(dispatcher);
+    const exit = (run: Run, reason: string) =>
+      dispatcher.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: run.id,
+        outcome: 'stopped',
+        reason,
+        exit_code: 130,
+        oom: false,
+        killed: false,
+        at: '2026-11-25T18:05:00.000Z',
+      });
+    const run = mkRun({ status: 'running', mode: 'chat' } as never);
+    await runs.stop(run, 'owner');
+    // The request is stored on the run, outside the API shape.
+    expect(mdb.repos.runs.stopRequest(run.id)).toBe('stopped by owner');
+    expect(mdb.repos.runs.get(run.id)).not.toHaveProperty('stop_requested');
+    // A fresh master (new RunService and dispatcher on the same database) receives the exit.
+    const restarted = new RunService({ db: mdb, repos: mdb.repos, events });
+    const fresh = new NodeRunDispatcher({
+      repos: mdb.repos,
+      nodes: { startRun: () => Promise.resolve(), stopRun: () => Promise.resolve(true) },
+      runs: restarted,
+      tokens,
+      events,
+      redactor,
+    });
+    fresh.onExit(nodeId, {
+      type: 'run.exit',
+      run_id: run.id,
+      outcome: 'stopped',
+      reason: 'interrupted',
+      exit_code: 130,
+      oom: false,
+      killed: false,
+      at: '2026-11-25T18:05:00.000Z',
+    });
+    expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'stopped by owner' });
+    expect(mdb.repos.runs.stopRequest(run.id)).toBeNull();
+    // No request and no reason from the node: never an empty reason.
+    const bare = mkRun({ status: 'running', mode: 'chat', reason: 'idle for 30m' } as never);
+    exit(bare, '');
+    expect(mdb.repos.runs.get(bare.id)).toMatchObject({ status: 'stopped', reason: 'stopped on its node' });
+  });
 });
 
 describe('NodeRunDispatcher git (task 269)', () => {

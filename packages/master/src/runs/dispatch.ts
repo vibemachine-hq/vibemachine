@@ -636,13 +636,19 @@ export class NodeRunDispatcher implements RunDispatcher {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
     // A stop this master asked for keeps its reason (`stopped by owner`; the node may say just "interrupted"). Only a
-    // pending request counts (VM-1424): a stored reason from before (an idle note, an earlier request) is no stop.
+    // pending request counts (VM-1424): a stored reason from before (an idle note, an earlier request) is no stop. The
+    // request is stored on the run, so a master restart before the exit keeps it (VM-1456).
     const requested = this.opts.runs.stopRequested?.(run.id);
     const interactive = run.mode === 'chat' || run.mode === 'controller';
     const reason =
       msg.outcome === 'stopped' && requested
         ? requested
-        : msg.reason || (interactive && msg.outcome === 'succeeded' ? 'the session ended by itself' : msg.reason);
+        : msg.reason ||
+          (interactive && msg.outcome === 'succeeded'
+            ? 'the session ended by itself'
+            : msg.outcome === 'stopped'
+              ? 'stopped on its node'
+              : msg.reason);
     // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
     // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
     const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;
