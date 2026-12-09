@@ -61,28 +61,18 @@ describe('workshop UI (task 331)', () => {
     const ws = projectTabs('workshop');
     expect(ws.map((t) => t.tab.path)).not.toContain('milestones');
     expect(projectTabs('product')[0]!.label).toBe('Controller');
-    // Products (VM-1144): ten tabs in the row, the setup tabs behind More, so the row fits at 1280 px.
+    // Products (VM-1440, design VM-1426): seven tabs, no More.
     const product = projectTabs('product');
-    expect(product.filter((t) => !t.more).map((t) => t.label)).toEqual([
+    expect(product.map((t) => t.label)).toEqual([
       'Controller',
       'Board',
-      'Milestones',
-      'Lanes',
       'Runs',
-      'Inbox',
-      'Chats',
       'Workbench',
       'Memory',
+      'Automation',
       'Settings',
     ]);
-    expect(product.filter((t) => t.more).map((t) => t.label)).toEqual([
-      'Containers',
-      'Repos',
-      'Pipelines',
-      'Automations',
-      'Runbooks',
-    ]);
-    expect(currentTab(product, 'automations').more).toBe(true);
+    expect(product.some((t) => t.more)).toBe(false);
   });
 
   it("shows DESIGN's six workshop tabs, the product tabs behind More (VM-712)", () => {
@@ -99,10 +89,7 @@ describe('workshop UI (task 331)', () => {
       'Controller',
       'Board',
       'Runs',
-      'Inbox', // the project Inbox tab (VM-1027)
-      'Repos',
-      'Automations',
-      'Containers',
+      'Automation', // VM-1440: Inbox → Needs you, Repos → Settings, Containers → Files, rules → Automation
     ]);
     expect(currentTab(ws, '').key).toBe('chats');
     expect(currentTab(ws, 'workbench/terminal').key).toBe('terminal');

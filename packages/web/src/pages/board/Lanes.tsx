@@ -313,10 +313,10 @@ export function LanesPanel({
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
           Lanes
         </button>
-        {/* The counter opens the Lanes tab with every lane setting (VM-1014). */}
+        {/* The counter opens Board › Lanes with every lane setting (VM-1014, VM-1440). */}
         <Link
-          to={`/projects/${project.slug}/lanes`}
-          title="Manage the lanes in the Lanes tab"
+          to={`/projects/${project.slug}/board?view=lanes`}
+          title="Manage the lanes in Board › Lanes"
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-11 ${chip.className}`}
           style={chip.style}
         >

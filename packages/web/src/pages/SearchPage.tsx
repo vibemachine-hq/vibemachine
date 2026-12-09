@@ -570,7 +570,10 @@ function FileResults({ q, project }: { q: string; project: { id: string; slug: s
       <Card>
         <Note>
           {`${project.name} has no repos yet, so there are no files to search. `}
-          <Link to={`/projects/${encodeURIComponent(project.slug)}/repos`} className="text-blue hover:underline">
+          <Link
+            to={`/projects/${encodeURIComponent(project.slug)}/settings?section=repos`}
+            className="text-blue hover:underline"
+          >
             Add a repo
           </Link>
         </Note>

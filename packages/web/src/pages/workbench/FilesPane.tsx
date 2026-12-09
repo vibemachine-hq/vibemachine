@@ -85,7 +85,10 @@ export function FilesPane({ project }: { project: Project }) {
     return (
       <EmptyState title="No repositories">
         Files show once the project has a repo.{' '}
-        <Link className="text-blue hover:underline" to={`/projects/${encodeURIComponent(project.slug)}/repos`}>
+        <Link
+          className="text-blue hover:underline"
+          to={`/projects/${encodeURIComponent(project.slug)}/settings?section=repos`}
+        >
           Repos
         </Link>
       </EmptyState>

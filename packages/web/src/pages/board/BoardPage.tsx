@@ -123,6 +123,19 @@ import {
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
+/**
+ * The Board tab's views (VM-1440, design VM-1426): Kanban and List here; Lanes and Milestones are the project page's
+ * Board views (today's Lanes and Milestones pages until VM-1442 / VM-1443), reached through the same switch.
+ */
+export const BOARD_VIEWS = ['kanban', 'list', 'lanes', 'milestones'] as const;
+export type BoardTabView = (typeof BOARD_VIEWS)[number];
+export const BOARD_VIEW_LABELS: Record<BoardTabView, string> = {
+  kanban: 'Kanban',
+  list: 'List',
+  lanes: 'Lanes',
+  milestones: 'Milestones',
+};
+
 export function useBoardTasks(projectId: string) {
   return useQuery({ queryKey: boardKey(projectId), queryFn: () => loadBoard(projectId) });
 }
@@ -299,7 +312,6 @@ export function BoardPage({ project }: { project: Project }) {
                   />
                   <Toolbar
                     view={view}
-                    hasLanes={openLanes.length > 0}
                     filter={filter}
                     set={set}
                     clear={() => setParams(clearedFilters(params), { replace: true })}
@@ -431,7 +443,6 @@ export function BoardPage({ project }: { project: Project }) {
 
 function Toolbar({
   view,
-  hasLanes,
   filter,
   set,
   clear,
@@ -445,7 +456,6 @@ function Toolbar({
   onNew,
 }: {
   view: BoardView;
-  hasLanes: boolean;
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
   clear: () => void;
@@ -474,11 +484,11 @@ function Toolbar({
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Segmented<BoardView>
+        <Segmented<BoardTabView>
           label="View"
           value={view}
-          options={hasLanes ? ['kanban', 'lanes', 'list'] : ['kanban', 'list']}
-          labels={{ kanban: 'Kanban', lanes: 'Lanes', list: 'List' }}
+          options={BOARD_VIEWS}
+          labels={BOARD_VIEW_LABELS}
           onChange={(v) => set('view', v === 'kanban' ? null : v)}
         />
         <label className="relative flex min-w-0 flex-1 items-center max-md:order-last max-md:basis-full sm:max-w-[280px]">

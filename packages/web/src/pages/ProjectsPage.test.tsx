@@ -7,7 +7,8 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { GIT_PROVIDERS_KEY } from '../ui/git.js';
 import { PROJECTS_KEY } from '../ui/projects.js';
-import { currentTab, PROJECT_TABS, ProjectPage, projectKey, projectTabs, taskPageRef } from './ProjectPage.js';
+import { currentTab, ProjectPage, projectKey, projectTabs, taskPageRef } from './ProjectPage.js';
+import { movedTab } from './ProjectFrame.js';
 import {
   PROJECTS_PAGE_KEYS,
   NewProjectDialog,
@@ -127,6 +128,29 @@ describe('ProjectsPage (task 62)', () => {
 });
 
 describe('ProjectPage frame (task 62)', () => {
+  it('old tab URLs move to their new homes with their query; workshops keep Chat and Runbooks (VM-1440)', () => {
+    const moved = (rest: string, search = '', kind: Project['kind'] = 'product') =>
+      movedTab(kind, 'shop', rest, search)?.to ?? null;
+    expect(moved('lanes')).toBe('/projects/shop/board?view=lanes');
+    expect(moved('milestones', '?m=M1')).toBe('/projects/shop/board?m=M1&view=milestones');
+    expect(moved('inbox')).toBe('/inbox?project=shop');
+    expect(moved('chats/R1')).toBe('/projects/shop/controller?chat=R1');
+    expect(moved('chats')).toBe('/projects/shop/controller?view=chats');
+    expect(moved('containers')).toBe('/projects/shop/workbench/containers');
+    expect(moved('repos')).toBe('/projects/shop/settings?section=repos');
+    expect(moved('pipelines')).toBe('/projects/shop/automation/pipelines');
+    expect(moved('pipelines/deploy/runs/R2')).toBe('/projects/shop/automation/pipelines/deploy/runs/R2');
+    expect(moved('automations')).toBe('/projects/shop/automation#rules');
+    expect(moved('runbooks')).toBe('/projects/shop/automation#runbooks');
+    for (const rest of ['', 'controller', 'board', 'runs/R1', 'workbench/files', 'memory', 'automation', 'settings']) {
+      expect(moved(rest)).toBeNull();
+    }
+    expect(moved('chats/R1', '', 'workshop')).toBeNull();
+    expect(moved('runbooks', '', 'workshop')).toBeNull();
+    expect(moved('repos', '', 'workshop')).toBe('/projects/shop/settings?section=repos');
+    expect(movedTab('product', 'shop', 'lanes', '')?.text).toBe('Lanes moved to Board › Lanes.');
+  });
+
   it('a task page path (VM-1017) belongs to the Board tab and names its task', () => {
     expect(taskPageRef('tasks/SH-2')).toBe('SH-2');
     expect(taskPageRef('tasks/')).toBeNull();
@@ -143,16 +167,32 @@ describe('ProjectPage frame (task 62)', () => {
     expect(html).toContain('Shop');
     expect(html).toContain('aria-label="Rename project"');
     expect(html).toContain('Pause');
-    expect(html).toContain('Run now');
-    // The setup tabs sit behind More (VM-1144): closed on Board, open on one of them.
-    const more = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'];
-    for (const t of PROJECT_TABS) {
-      if (more.includes(t.path)) expect(html).not.toContain(`href="/projects/shop/${t.path}"`);
-      else expect(html).toContain(`href="/projects/shop/${t.path}"`);
+    // "now" is screen-reader only on phones (VM-1440: the phone header says Run).
+    expect(html).toMatch(/Run<span class="max-md:sr-only">(&nbsp;|\u00a0| )now<\/span>/);
+    // Seven tabs, no More (VM-1440, design VM-1426); the moved ones are not tabs any more.
+    for (const path of ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings']) {
+      expect(html).toContain(`href="/projects/shop/${path}"`);
     }
-    expect(html).toMatch(/aria-expanded="false"[^>]*>More/);
-    const onMore = render('/projects/shop/repos', (c) => c.setQueryData(projectKey('shop'), project({})));
-    for (const path of more) expect(onMore).toContain(`href="/projects/shop/${path}"`);
+    for (const path of ['milestones', 'lanes', 'inbox', 'chats', 'containers', 'repos', 'pipelines', 'runbooks']) {
+      expect(html).not.toContain(`href="/projects/shop/${path}"`);
+    }
+    expect(html).not.toMatch(/aria-expanded="[a-z]+"[^>]*>More/);
+    expect(projectTabs('product').map((t) => t.label)).toEqual([
+      'Controller',
+      'Board',
+      'Runs',
+      'Workbench',
+      'Memory',
+      'Automation',
+      'Settings',
+    ]);
+    // Needs you: hidden at 0, the open count of this project otherwise, to the Inbox filtered to it.
+    expect(html).not.toContain('Needs you');
+    const asked = render('/projects/shop/board', (c) => {
+      c.setQueryData(projectKey('shop'), project({}));
+      c.setQueryData(['inbox', 'open-by-project'], { [project({}).id]: 2, other: 5 });
+    });
+    expect(asked).toMatch(/<a aria-label="Needs you: 2 open inbox items"[^>]*href="\/inbox\?project=shop"/);
     expect(html).toMatch(
       /aria-current="page"[^>]*href="\/projects\/shop\/board"|href="\/projects\/shop\/board"[^>]*aria-current="page"/,
     );

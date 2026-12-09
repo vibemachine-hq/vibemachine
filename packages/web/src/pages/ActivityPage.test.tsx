@@ -148,7 +148,7 @@ describe('activity screen (task 68)', () => {
 
     const run = { type: 'pipeline.failed', data: { id: 'R1', pipeline: 'deploy-web' } };
     expect(activityLink({ ...run, project_id: P }, 'shop')).toEqual({
-      href: '/projects/shop/pipelines/deploy-web/runs/R1',
+      href: '/projects/shop/automation/pipelines/deploy-web/runs/R1',
       label: 'pipeline run',
     });
     expect(activityLink({ ...run, project_id: null })).toEqual({
@@ -172,7 +172,7 @@ describe('activity screen (task 68)', () => {
     const html = render(<ActivityPage />, client);
     expect(html).toContain('>Deployments<');
     expect(html).toContain('>Integrations<');
-    expect(html).toContain('href="/projects/shop/pipelines/deploy-web/runs/R1"');
+    expect(html).toContain('href="/projects/shop/automation/pipelines/deploy-web/runs/R1"');
   });
 
   it('helpers: domain, tone, link, danger, day groups, keys', () => {
@@ -232,11 +232,11 @@ describe('activity screen (task 68)', () => {
     expect(activityLink({ type: 'node.status', data: { node_id: 'N2' } })?.href).toBe('/nodes/N2');
     expect(activityLink({ type: 'node.removed', data: {}, node_id: 'N1' })).toBeNull();
     expect(activityLink({ type: 'milestone.done', data: { id: 'M1', key: 'M1' } }, 'shop')).toEqual({
-      href: '/projects/shop/milestones?m=M1',
+      href: '/projects/shop/board?view=milestones&m=M1',
       label: 'milestone',
     });
     expect(activityLink({ type: 'milestone.created', data: { milestone: { id: 'M2' } } }, 'shop')?.href).toBe(
-      '/projects/shop/milestones?m=M2',
+      '/projects/shop/board?view=milestones&m=M2',
     );
     expect(activityLink({ type: 'milestone.deleted', data: { id: 'M1' } }, 'shop')).toBeNull();
     expect(activityLink({ type: 'project.created', data: {} }, 'shop')).toEqual({

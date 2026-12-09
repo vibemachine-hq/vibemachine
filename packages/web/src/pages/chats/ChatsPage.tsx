@@ -52,6 +52,16 @@ export function chatRows(
 /** `GET /runs` query of the Chats tab: this project's chats (task 433 — `project`, not `project_id`). */
 export const chatListQuery = (projectId: string): RunListQuery => ({ project: projectId, mode: 'chat', limit: 100 });
 
+/**
+ * A chat's page (VM-1440, design VM-1426): a workshop's Chat tab (`chats/<id>`); a product project lists its chats in
+ * the Controller tab (`controller?chat=<id>`, the list at `controller?view=chats`).
+ */
+export function chatHref(project: Pick<Project, 'slug' | 'kind'>, id?: string): string {
+  const base = `/projects/${encodeURIComponent(project.slug)}`;
+  if (project.kind === 'workshop') return `${base}/chats${id ? `/${id}` : ''}`;
+  return id ? `${base}/controller?chat=${encodeURIComponent(id)}` : `${base}/controller?view=chats`;
+}
+
 /** `GET /runs` query telling whether `chatId` is a chat of this project (VM-616): one item or none, never a 404. */
 export const chatProbeQuery = (projectId: string, chatId: string): RunListQuery => ({
   project: projectId,
@@ -89,7 +99,7 @@ function useChats(project: Project) {
 export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
   const { rows, loading, error } = useChats(project);
   const [creating, setCreating] = useState<{ text: string } | null>(null);
-  const base = `/projects/${encodeURIComponent(project.slug)}/chats`;
+  const href = (id?: string) => chatHref(project, id);
   const selected = rows.find((r) => r.run.id === chatId);
   const workshop = project.kind === 'workshop';
   const list = (
@@ -117,7 +127,7 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
           {rows.map(({ run, title }) => (
             <li key={run.id}>
               <Link
-                to={`${base}/${run.id}`}
+                to={href(run.id)}
                 aria-current={run.id === chatId ? 'page' : undefined}
                 className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${
                   run.id === chatId ? 'bg-s2' : ''
@@ -145,14 +155,14 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
   const pane = chatId ? (
     <>
       {/* The project tabs' back link (VM-709): chevron 16 px, 40 px tall, as on Memory. */}
-      <Link to={base} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
+      <Link to={href()} className="mb-2 hidden h-10 items-center gap-1 text-[13px] text-tx2 max-md:inline-flex">
         <ChevronLeft size={16} aria-hidden="true" />
         Chats
       </Link>
       <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
     </>
   ) : workshop ? (
-    <WorkshopStart project={project} base={base} onOptions={(text) => setCreating({ text })} />
+    <WorkshopStart project={project} href={href} onOptions={(text) => setCreating({ text })} />
   ) : (
     // The dashed empty state is its own frame (VM-709): no card around it.
     <EmptyState title="Pick a chat or start a new one">
@@ -161,7 +171,7 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
     </EmptyState>
   );
   const dialog = creating ? (
-    <NewChatDialog project={project} onClose={() => setCreating(null)} base={base} initialText={creating.text} />
+    <NewChatDialog project={project} onClose={() => setCreating(null)} href={href} initialText={creating.text} />
   ) : null;
   if (workshop) {
     // A workshop is chat-first (VM-712, DESIGN `Workshop`): the chat — or a composer that starts one — in the main
@@ -200,11 +210,11 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
  */
 function WorkshopStart({
   project,
-  base,
+  href,
   onOptions,
 }: {
   project: Project;
-  base: string;
+  href: (id?: string) => string;
   onOptions: (text: string) => void;
 }) {
   const qc = useQueryClient();
@@ -218,7 +228,7 @@ function WorkshopStart({
       })) as Run,
     onSuccess: (run) => {
       void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
-      void navigate(`${base}/${run.id}`);
+      void navigate(href(run.id));
     },
   });
   const send = () => {
@@ -351,7 +361,7 @@ function ChatNotFound({ project }: { project: Project }) {
   return (
     <EmptyState title="Chat not found">
       This chat does not exist in {project.name} (an old link or a removed chat).{' '}
-      <Link to={`/projects/${encodeURIComponent(project.slug)}/chats`} className="text-blue hover:underline">
+      <Link to={chatHref(project)} className="text-blue hover:underline">
         Back to Chats
       </Link>
     </EmptyState>
@@ -361,12 +371,12 @@ function ChatNotFound({ project }: { project: Project }) {
 function NewChatDialog({
   project,
   onClose,
-  base,
+  href,
   initialText = '',
 }: {
   project: Project;
   onClose: () => void;
-  base: string;
+  href: (id?: string) => string;
   initialText?: string;
 }) {
   const qc = useQueryClient();
@@ -404,7 +414,7 @@ function NewChatDialog({
     onSuccess: (run) => {
       void qc.invalidateQueries({ queryKey: chatsKey(project.id) });
       onClose();
-      void navigate(`${base}/${run.id}`);
+      void navigate(href(run.id));
     },
   });
   // One control style in the dialog (VM-709, DESIGN §2 inputs on s1): the model picker is mono (ids), so are the

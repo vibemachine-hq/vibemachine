@@ -205,7 +205,9 @@ describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', ()
     expect(jobTitle(list[0]!)).toBe('smoke-health');
     expect(jobTitle({ kind: 'mcp_install', params: { name: 'github' } })).toBe('github');
     expect(jobTitle({ kind: 'gc', params: {} })).toBeNull();
-    expect(jobRunHref(list[0]!, [shop] as never)).toBe('/projects/shop/pipelines/smoke-health/runs/01RUNSMOKE1');
+    expect(jobRunHref(list[0]!, [shop] as never)).toBe(
+      '/projects/shop/automation/pipelines/smoke-health/runs/01RUNSMOKE1',
+    );
     expect(jobRunHref(list[2]!, [])).toBe('/pipelines/nightly-health/runs/01RUNGLOBAL1');
     // The project is not loaded yet: no link rather than a wrong one.
     expect(jobRunHref(list[0]!, [])).toBeNull();
@@ -220,7 +222,7 @@ describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', ()
     }
     // The short id on the card too (table + card).
     expect(html.split('>smoke1<').length - 1).toBe(2);
-    expect(html).toContain('href="/projects/shop/pipelines/smoke-health/runs/01RUNSMOKE1"');
+    expect(html).toContain('href="/projects/shop/automation/pipelines/smoke-health/runs/01RUNSMOKE1"');
     expect(html).toContain('href="/pipelines/nightly-health/runs/01RUNGLOBAL1"');
     expect(html).toContain('aria-label="Open pipeline run of smoke-health"');
     expect(html).toContain('>Pipeline run<');
@@ -231,7 +233,7 @@ describe('pipeline run jobs show the pipeline and link to the run (VM-1240)', ()
     const drawer = html.slice(html.indexOf('aria-label="Job details"'));
     expect(drawer.slice(0, drawer.indexOf('</header>'))).toContain('deploy-web-production-eu-west-with-a-long-name');
     expect(drawer).toContain(
-      'href="/projects/shop/pipelines/deploy-web-production-eu-west-with-a-long-name/runs/01RUNDEPLOY1"',
+      'href="/projects/shop/automation/pipelines/deploy-web-production-eu-west-with-a-long-name/runs/01RUNDEPLOY1"',
     );
   });
 });

@@ -3,6 +3,7 @@
  * (asks for the inputs when it has any, then opens the chat), Schedule… (a schedule that runs it, ask-first unless the
  * runbook is auto), the ask | auto policy, the newest run and the schedules that run it; add, edit and delete.
  */
+import { chatHref } from '../chats/ChatsPage.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run, Runbook, RunbookInput, RunbookTrigger, Schedule } from '@vibem/shared';
 import { CalendarClock, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
@@ -248,10 +249,7 @@ function RunbookCard({
 export function RunbookLastRun({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
   if (!rb.last_run_id) return <>never</>;
   return (
-    <Link
-      to={`/projects/${encodeURIComponent(project.slug)}/chats/${rb.last_run_id}`}
-      className="text-blue hover:underline"
-    >
+    <Link to={chatHref(project, rb.last_run_id)} className="text-blue hover:underline">
       {rb.last_run_at ? <span title={fullTime(rb.last_run_at)}>{`ended ${ago(rb.last_run_at)}`}</span> : 'running now'}
     </Link>
   );
@@ -280,7 +278,7 @@ export function RunbookRunNow({
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
       void qc.invalidateQueries({ queryKey: ['runs'] });
-      void navigate(`/projects/${encodeURIComponent(project.slug)}/chats/${r.id}`);
+      void navigate(chatHref(project, r.id));
     },
   });
   const start = () => (rb.inputs.length ? setRunning(true) : run.mutate({}));

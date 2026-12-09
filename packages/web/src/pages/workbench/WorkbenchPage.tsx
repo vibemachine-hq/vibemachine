@@ -2,9 +2,11 @@
  * Workbench tab of a project (DESIGN `WbFiles` / `WbBrowser` / `WbTerminal`): `SubTabs` Files · Browser · Terminal.
  * Files is task 168, the browser pane task 166, terminals task 483. A workshop (VM-712) has Terminal as a project tab of
  * its own: there the terminal pane comes without sub-tabs and the Files tab's sub-tabs are Browser · Files.
+ * Containers (VM-1440, design VM-1426): the former Containers tab is a sub-view here (`workbench/containers`).
  */
 import type { Project } from '@vibem/shared';
 import { NavLink } from 'react-router';
+import { ContainersPanel } from '../containers/ContainersPanel.js';
 import { BrowserPane } from './BrowserPane.js';
 import { FilesPane } from './FilesPane.js';
 import { TerminalPane } from './TerminalPane.js';
@@ -13,6 +15,7 @@ export const WORKBENCH_TABS = [
   { path: 'browser', label: 'Browser', task: null, what: '' },
   { path: 'files', label: 'Files', task: null, what: '' },
   { path: 'terminal', label: 'Terminal', task: null, what: '' },
+  { path: 'containers', label: 'Containers', task: null, what: '' },
 ] as const;
 
 export function WorkbenchPage({ project, sub }: { project: Project; sub: string | undefined }) {
@@ -40,6 +43,8 @@ export function WorkbenchPage({ project, sub }: { project: Project; sub: string 
         <FilesPane project={project} />
       ) : tab.path === 'browser' ? (
         <BrowserPane project={project} />
+      ) : tab.path === 'containers' ? (
+        <ContainersPanel project={project} />
       ) : (
         <TerminalPane project={project} />
       )}

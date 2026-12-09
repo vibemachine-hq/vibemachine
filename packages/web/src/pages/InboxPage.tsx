@@ -1264,8 +1264,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                       key={pg.key}
                       group={pg}
                       name={name}
-                      // The project's own inbox (task VM-1027); not from inside it.
-                      inboxHref={!scope && slug ? `/projects/${encodeURIComponent(slug)}/inbox` : null}
+                      // Only this project's items (task VM-1027; the project inbox tab is this filter since VM-1440).
+                      inboxHref={!scope && slug ? `/inbox?project=${encodeURIComponent(slug)}` : null}
                       bare={pg === single}
                       open={pg === single || open}
                       onToggle={() => flip(pg.key, open)}

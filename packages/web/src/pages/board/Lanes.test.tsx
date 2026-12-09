@@ -112,10 +112,10 @@ describe('lane colours (VM-424)', () => {
 });
 
 describe('lanes on the board (task 476)', () => {
-  it('one stream by default: no lanes panel, no Lanes view', () => {
+  it('one stream by default: no lanes panel; the Lanes view is offered anyway (VM-1440: it opens a lane)', () => {
     const html = render('/projects/shop/board');
     expect(html).not.toContain('parallel lanes');
-    expect(html).not.toContain('>Lanes<');
+    expect(html).toMatch(/role="radio"[^>]*>Lanes</);
   });
 
   it('lanes allowed but none open: the limit chip, + Lane and a hint', () => {

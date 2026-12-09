@@ -129,7 +129,7 @@ describe('RunLive (task 185)', () => {
     // An exited child is only removed (task 353); both ask in a dialog before acting.
     expect(html).toContain('aria-label="Remove shop-seed-1"');
     expect(html).not.toContain('aria-label="Stop and remove shop-seed-1"');
-    expect(html).toContain('/projects/shop/containers');
+    expect(html).toContain('/projects/shop/workbench/containers');
     // The Child containers header shows a count like the other cards (task 401).
     expect(html).toMatch(/Child containers<\/h2><div[^>]*><span class="font-mono">2<\/span>/);
     // The tool name in mono, the time relative with the absolute one on hover, like Last event (VM-623).

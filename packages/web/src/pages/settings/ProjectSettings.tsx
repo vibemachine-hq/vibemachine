@@ -8,6 +8,7 @@
  * template (VM-776). The Danger zone
  * turns the project's danger switches on (owner password, auto-revert) / off, archives and deletes the project.
  */
+import { ReposPage } from '../repos/ReposPage.js';
 import { DanglingProvider } from '../../ui/dangling.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConfigDocument, Project } from '@vibem/shared';
@@ -57,6 +58,7 @@ type SectionKey =
   | 'prompts'
   | 'tools'
   | 'registry'
+  | 'repos'
   | 'git'
   | 'secrets'
   | 'permissions'
@@ -76,6 +78,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'prompts', label: 'Prompts' },
   { key: 'tools', label: 'Tools' },
   { key: 'registry', label: 'Registry' },
+  { key: 'repos', label: 'Repos' },
   { key: 'git', label: 'Git' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'permissions', label: 'Permissions' },
@@ -218,6 +221,9 @@ export function ProjectSettings({ project }: { project: Project }) {
                 inheritHref={(path) => `/integrations/registry?setting=${encodeURIComponent(path)}`}
               />
             )
+          ) : section === 'repos' ? (
+            // The former Repos tab (VM-1440, design VM-1426): a section until VM-1446 joins it with Git.
+            <ReposPage project={project} />
           ) : section === 'git' ? (
             doc.error ? (
               <Note tone="red">{errorMessage(doc.error)}</Note>

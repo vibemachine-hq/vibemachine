@@ -133,9 +133,9 @@ describe('Lanes tab (VM-1014)', () => {
     expect(on).not.toContain('Allow lanes…');
   });
 
-  it('the Board lane counter opens the Lanes tab', () => {
+  it('the Board lane counter opens Board › Lanes (VM-1440)', () => {
     const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
-    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/lanes"[^>]*>.*1 of 2/);
+    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes"[^>]*>.*1 of 2/);
   });
 });
 
