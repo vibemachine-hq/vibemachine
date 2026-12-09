@@ -12,7 +12,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import type { Memory, MemoryExportResult, Project, ProjectState } from '@vibem/shared';
 import { ChevronLeft, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { Markdown } from '../../transcript/markdown.js';
 import { ago, fullTime } from '../../ui/format.js';
@@ -21,6 +21,7 @@ import { SortBar, useTableSort } from '../../ui/sort.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 import {
   ALL_KINDS,
   allKinds,
@@ -79,25 +80,36 @@ const KIND_PLURAL: Record<MemoryKindKey, string> = {
 const KIND_TONE = { decision: 'green', fact: 'blue', run_summary: 'teal', state: 'yellow', note: 'tx2' } as const;
 
 export function MemoryPage({ project }: { project: Project }) {
-  const [params, setParams] = useSearchParams();
+  // Functional updates from the live URL: two filter changes in a row both stay in it (VM-1449).
+  const [params, setParams] = useLiveSearchParams();
   const filter = parseMemoryFilter(params);
   const entryId = params.get('entry');
   const list = useMemoryList(project.id, filter);
   const [q, setQ] = useState(filter.q);
   const [creating, setCreating] = useState<{ supersedes: Memory | null } | null>(null);
   const set = (key: string, value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null || value === '') next.delete(key);
-    else next.set(key, value);
-    setParams(next, { replace: key !== 'entry' });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: key !== 'entry' },
+    );
   };
   // A chip writes `kinds` (and drops an older single `kind` link's parameter).
   const setKinds = (value: string | null) => {
-    const next = new URLSearchParams(params);
-    next.delete('kind');
-    if (value === null) next.delete('kinds');
-    else next.set('kinds', value);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('kind');
+        if (value === null) next.delete('kinds');
+        else next.set('kinds', value);
+        return next;
+      },
+      { replace: true },
+    );
   };
   // Search as you type, debounced into the URL.
   useEffect(() => {
@@ -331,7 +343,7 @@ function EntryView({
   onDeleted: () => void;
 }) {
   const qc = useQueryClient();
-  const [, setParams] = useSearchParams();
+  const [, setParams] = useLiveSearchParams();
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const del = useMutation({

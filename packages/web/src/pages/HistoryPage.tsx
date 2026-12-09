@@ -8,12 +8,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Automation, HistoryEntry, HistoryUndoResult, Milestone, Task } from '@vibem/shared';
 import { useState } from 'react';
-import { useSearchParams } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, CardHeader, EmptyState, Note, Pill, type Tone } from '../ui/kit.js';
 import { useProjects } from '../ui/projects.js';
 import { SortBar, useTableSort, type SortColumns } from '../ui/sort.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 import { boardKey, loadBoard } from './board/model.js';
 import { Button, Dialog } from './controls.js';
 
@@ -146,7 +146,8 @@ const byKey = (a: Task, b: Task) =>
 const field = 'h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx max-md:h-11';
 
 export function HistoryPage() {
-  const [params, setParams] = useSearchParams();
+  // Live: two filter changes in a row both stay in the URL (VM-1449).
+  const [params, setParams] = useLiveSearchParams();
   const kind = (HISTORY_KINDS.find((k) => k.id === params.get('entity'))?.id ?? 'config') as HistoryKind;
   const projects = useProjects();
   const projectRef = params.get('project');

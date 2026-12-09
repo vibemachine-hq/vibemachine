@@ -1,4 +1,6 @@
-// Search param updates start from the live URL (task VM-1410).
+// Search param updates start from the live URL (task VM-1410, pages VM-1449).
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { liveSearch } from './searchParams.js';
 
@@ -22,5 +24,32 @@ describe('liveSearch (VM-1410)', () => {
     const copy = liveSearch('/inbox', router, win('/x', ''));
     copy.set('y', '1');
     expect(router.toString()).toBe('view=needs');
+  });
+});
+
+describe('pages with URL filters update from the live URL (VM-1449)', () => {
+  // A second filter change right after the first must start from the URL with the first in it: every page whose
+  // filters live in the URL takes its setter from useLiveSearchParams, never React Router's useSearchParams.
+  const pages = ['InboxPage.tsx', 'HistoryPage.tsx', 'SearchPage.tsx', 'NodesPage.tsx', 'memory/MemoryPage.tsx'];
+  it.each(pages)('%s', (page) => {
+    const src = readFileSync(join(import.meta.dirname, '..', 'pages', page), 'utf8');
+    expect(src).toMatch(/setParams\] = useLiveSearchParams\(\)/);
+    expect(src).not.toMatch(/\buseSearchParams\(/);
+    // Updates are functional, built on `prev` (the live URL), not on the render's `params`.
+    expect(src).not.toMatch(/setParams\(next\b/);
+  });
+
+  it('two filter changes in a row both stay in the URL', () => {
+    const at = { pathname: '/search', search: '?q=deploy' };
+    const w = { location: at } as unknown as Pick<Window, 'location'>;
+    const rendered = new URLSearchParams('q=deploy'); // the router renders this for both clicks
+    const apply = (k: string, v: string) => {
+      const next = liveSearch('/search', rendered, w);
+      next.set(k, v);
+      at.search = `?${next.toString()}`; // the browser URL changes at once
+    };
+    apply('types', 'task');
+    apply('project', 'shop');
+    expect(at.search).toBe('?q=deploy&types=task&project=shop');
   });
 });
