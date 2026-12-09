@@ -4375,3 +4375,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   merges exactly that commit (`MergeBranchInput.sha`) on hosts that can (`capabilities.mergeCommit`: GitHub, built-in);
   hosts that merge only branch heads keep refusing when the head moved. Still never an untested commit; this replaces
   VM-1388's "moved since the check merges nothing" for hosts that merge a commit.
+
+- **2026-12-09 — A limited controller moves to a free account at once (task VM-1418, owner request).** VM-645 moved
+  only an idle controller session to another account; a running one, or a turn that failed on the limit, held its
+  messages until the original account's reset even while another account was `ok`. Now every case first asks the
+  runs' account choice for the controller mode (so `limits.accounts`, `reserved_accounts` and `account_strategy`
+  apply) and refreshes the session onto the account it names; the hold until the reset stays only for "no account
+  free". A mid-turn move first persists the turn's messages (nothing lost if the master stops), so a running session is
+  cut off mid-turn here — unlike the automatic token refresh, which waits for idle: the turn has already failed.

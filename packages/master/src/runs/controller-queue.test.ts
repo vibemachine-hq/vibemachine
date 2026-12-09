@@ -86,7 +86,7 @@ const running = (run: Run) => mdb.repos.runs.update(run.id, { status: 'running',
  * The Claude CLI's lines for a turn refused on the 5-hour limit (the fake provider's `limit` step), parsed by the real
  * adapter and fed the way transcript ingest does: account state first, then the run's events.
  */
-function limitTurn(run: Run, resetsAt = RESET): void {
+async function limitTurn(run: Run, resetsAt = RESET): Promise<void> {
   const adapter = new ClaudeCodeAdapter({ now: () => new Date(nowMs) } as never);
   const reset = Date.parse(resetsAt) / 1000;
   const lines = [
@@ -105,7 +105,11 @@ function limitTurn(run: Run, resetsAt = RESET): void {
   const stored = mdb.repos.runs.get(run.id) as Run;
   for (const ev of evs) if (ev.kind === 'limit' || ev.kind === 'result') accounts.observe(stored, ev);
   svc.onRunEvents(run.id, evs as never);
+  // The move to another account (VM-1418) is tried first; the hold is announced after it.
+  await settle();
 }
+
+const settle = () => new Promise((r) => setTimeout(r, 20));
 
 const item = (title: string) =>
   mdb.repos.inbox.create({ project_id: shop.id, type: 'question', title, context: '', options: [] } as never);
@@ -119,7 +123,7 @@ describe('controller queue at a usage limit (VM-645)', () => {
     expect(sent).toEqual([{ kind: 'start', run: session.id, text: 'merge the lost branch' }]);
 
     // The turn fails on the 5-hour limit: the request goes back into the queue, not into the chat as an answer.
-    limitTurn(session);
+    await limitTurn(session);
     expect(mdb.repos.accounts.list()[0]).toMatchObject({ state: 'limited', limited_until: RESET });
     expect(mdb.repos.controllerPending.list(shop.id)).toMatchObject([
       {
@@ -178,7 +182,7 @@ describe('controller queue at a usage limit (VM-645)', () => {
 
   it('a live answer and direct input to a limited controller are held and delivered after the reset (VM-659)', async () => {
     const session = running((await svc.controllerSend(shop, 'ask the owner about the port', 'owner')).run!);
-    limitTurn(session);
+    await limitTurn(session);
     svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle for 30 min', 'system');
     const asked = item('Which port?');
     const answer = {
@@ -223,7 +227,7 @@ describe('controller queue at a usage limit (VM-645)', () => {
 
   it('a held message waits in front of a new one: the next message after the reset carries both, in order', async () => {
     const session = running((await svc.controllerSend(shop, 'first', 'owner')).run!);
-    limitTurn(session);
+    await limitTurn(session);
     svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle', 'system');
     nowMs = Date.parse('2026-12-03T17:05:00.000Z');
     const out = await svc.controllerSend(shop, 'second', 'owner');
@@ -234,14 +238,16 @@ describe('controller queue at a usage limit (VM-645)', () => {
 
   it('another free account of the provider: the idle session moves to it and the message goes in now', async () => {
     const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
-    limitTurn(session);
+    await limitTurn(session);
     svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle', 'system');
     const b = account('claude-b', 'CLAUDE_B');
     const out = await svc.controllerSend(shop, 'merge it', 'run:R1');
     expect(out.queued).toBeNull();
     expect(out.run!.id).not.toBe(session.id);
     expect(out.run!.account_id).toBe(b.id);
-    expect(mdb.repos.runs.get(session.id)?.reason).toMatch(/at its usage limit until .*; moved to another account/);
+    expect(mdb.repos.runs.get(session.id)?.reason).toMatch(
+      /^refreshed \(moved to claude-b: claude-a limited until 17:00 Z\)$/,
+    );
     // The message the failed turn got goes in together with the new one.
     expect(sent.at(-1)).toMatchObject({ kind: 'start', run: out.run!.id });
     expect(sent.at(-1)!.text).toContain('hello');
@@ -251,7 +257,7 @@ describe('controller queue at a usage limit (VM-645)', () => {
 
   it('no session and every account limited: the message is kept, the chat API answers with the last session', async () => {
     const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
-    limitTurn(session);
+    await limitTurn(session);
     await svc.stop(mdb.repos.runs.get(session.id) as Run, 'owner', 'test');
     svc.end(mdb.repos.runs.get(session.id) as Run, 'limited', 'usage limit', 'system');
     expect(svc.controllerOf(shop)).toBeNull();
@@ -269,7 +275,7 @@ describe('controller queue at a usage limit (VM-645)', () => {
   it('pending messages survive a master restart (persisted) and go out from the new service', async () => {
     const it1 = item('Run request: x');
     const session = running((await svc.controllerSend(shop, 'x', 'run:R1', [], { item_id: it1.id })).run!);
-    limitTurn(session);
+    await limitTurn(session);
     svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle', 'system');
     // "Restart": a new service over the same database; nothing in memory survives.
     svc.stopPendingDelivery();
@@ -284,7 +290,7 @@ describe('controller queue at a usage limit (VM-645)', () => {
   it('a long limit (weekly) sends the item to the owner with a note, once', async () => {
     const it1 = item('Run request: y');
     const session = running((await svc.controllerSend(shop, 'y', 'run:R1', [], { item_id: it1.id })).run!);
-    limitTurn(session, '2026-12-07T09:00:00.000Z');
+    await limitTurn(session, '2026-12-07T09:00:00.000Z');
     const owner = notes.filter((n) => /Owner: please decide/.test(n.text));
     expect(owner).toHaveLength(1);
     expect(owner[0]!.text).toMatch(/lasts until 2026-12-07T09:00:00.000Z — longer than 2 h/);
@@ -299,8 +305,151 @@ describe('controller queue at a usage limit (VM-645)', () => {
       { kind: 'text', text: 'ok' },
       { kind: 'result', ok: true },
     ]);
-    limitTurn(session);
+    await limitTurn(session);
     expect(mdb.repos.controllerPending.list()).toEqual([]);
+  });
+});
+
+describe('a limited controller moves to a free account at once (VM-1418)', () => {
+  const reason = (run: Run) => mdb.repos.runs.get(run.id)?.reason;
+  const accountOf = (run: Run) => mdb.repos.accounts.get(run.account_id!)?.name;
+  const limit = (name: string, until: string | null = RESET) => {
+    const a = mdb.repos.accounts.getByName(name)!;
+    mdb.repos.accounts.update(
+      a.id,
+      (until ? { state: 'limited', limited_until: until } : { state: 'exhausted' }) as never,
+    );
+  };
+
+  it('asleep (idle) session: moves to the free account with a chat line naming both', async () => {
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle after its turn', 'system');
+    account('claude-b', 'CLAUDE_B');
+    limit('claude-a');
+    const out = await svc.controllerSend(shop, 'status?', 'owner');
+    expect(out.queued).toBeNull();
+    expect(accountOf(out.run!)).toBe('claude-b');
+    expect(reason(session)).toBe('refreshed (moved to claude-b: claude-a limited until 17:00 Z)');
+    expect(sent.at(-1)).toEqual({ kind: 'start', run: out.run!.id, text: 'status?' });
+    expect(mdb.repos.controllerPending.list()).toEqual([]);
+    expect(published).toEqual([]);
+  });
+
+  it('active (running) session: refreshed mid-turn, the message starts the fresh session on the free account', async () => {
+    const session = running((await svc.controllerSend(shop, 'long job', 'owner')).run!);
+    account('claude-b', 'CLAUDE_B');
+    limit('claude-a');
+    const out = await svc.controllerSend(shop, 'and this', 'owner');
+    expect(out.queued).toBeNull();
+    expect(out.run!.id).not.toBe(session.id);
+    expect(accountOf(out.run!)).toBe('claude-b');
+    expect(reason(session)).toBe('refreshed (moved to claude-b: claude-a limited until 17:00 Z)');
+    expect(sent.at(-1)).toEqual({ kind: 'start', run: out.run!.id, text: 'and this' });
+    // The next message goes to the fresh session, not to the one being stopped.
+    running(out.run!);
+    const next = await svc.controllerSend(shop, 'one more', 'owner');
+    expect(next.run!.id).toBe(out.run!.id);
+    // (queued behind its running turn: no third session is started)
+    expect(sent.filter((m) => m.kind === 'start')).toHaveLength(2);
+  });
+
+  it('a turn that hits the limit mid-run redelivers its messages on the free account without waiting', async () => {
+    const asked = item('Run request: merge it');
+    const session = running((await svc.controllerSend(shop, 'merge it', 'run:R1', [], { item_id: asked.id })).run!);
+    account('claude-b', 'CLAUDE_B');
+    await limitTurn(session);
+    expect(reason(session)).toBe('refreshed (moved to claude-b: claude-a limited until 17:00 Z)');
+    const fresh = svc.controllerOf(shop)!;
+    expect(fresh.id).not.toBe(session.id);
+    expect(accountOf(fresh)).toBe('claude-b');
+    expect(sent.at(-1)).toMatchObject({ kind: 'start', run: fresh.id });
+    expect(sent.at(-1)!.text).toContain('--- 1. from run:R1 at 2026-12-03 16:25 Z (again):\nmerge it');
+    expect(mdb.repos.controllerPending.list()).toEqual([]);
+    // No "queued, after the reset" note: only the delivery.
+    expect(notes).toEqual([
+      { item: asked.id, text: `Delivered to the controller after its usage limit (session ${fresh.id}).` },
+    ]);
+    expect(published.map((e) => e.data)).toEqual([{ count: 0, limited_until: null, delivered: 1 }]);
+  });
+
+  it('every account limited: held until the reset as before, the session is not refreshed', async () => {
+    account('claude-b', 'CLAUDE_B');
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    limit('claude-b', '2026-12-03T18:00:00.000Z');
+    await limitTurn(session);
+    expect(mdb.repos.runs.get(session.id)).toMatchObject({ status: 'running', reason: null });
+    expect(mdb.repos.controllerPending.list(shop.id).map((m) => [m.text, m.redelivery])).toEqual([['hello', true]]);
+    expect(published.at(-1)?.data).toMatchObject({ count: 1, limited_until: RESET });
+    const out = await svc.controllerSend(shop, 'still there?', 'owner');
+    expect(out.queued).toMatchObject({ until: RESET, count: 2 });
+    expect(mdb.repos.runs.get(session.id)?.reason).toBeNull();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('held messages go out as soon as another account becomes usable, before the original reset', async () => {
+    svc.startPendingDelivery();
+    account('claude-b', 'CLAUDE_B');
+    limit('claude-b', '2026-12-03T16:40:00.000Z');
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    await limitTurn(session);
+    svc.idle(mdb.repos.runs.get(session.id) as Run, 'idle', 'system');
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(1);
+    // claude-b is set back to ok (its limit cleared early): delivered now, claude-a is still limited until 17:00.
+    accounts.update(mdb.repos.accounts.getByName('claude-b')!, { state: 'ok' } as never, 'owner');
+    await settle();
+    expect(mdb.repos.controllerPending.list()).toEqual([]);
+    const fresh = svc.controllerOf(shop)!;
+    expect(accountOf(fresh)).toBe('claude-b');
+    expect(sent.at(-1)).toMatchObject({ kind: 'start', run: fresh.id });
+    expect(reason(session)).toBe('refreshed (moved to claude-b: claude-a limited until 17:00 Z)');
+  });
+
+  it('a new account added while messages are held: they go out on it at once', async () => {
+    svc.startPendingDelivery();
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    await limitTurn(session);
+    expect(mdb.repos.controllerPending.list(shop.id)).toHaveLength(1);
+    account('claude-b', 'CLAUDE_B');
+    await settle();
+    expect(mdb.repos.controllerPending.list()).toEqual([]);
+    expect(accountOf(svc.controllerOf(shop)!)).toBe('claude-b');
+  });
+
+  it('never picks an account the mode may not use: limits.accounts, reserved_accounts, other projects', async () => {
+    const session = running((await svc.controllerSend(shop, 'hello', 'owner')).run!);
+    const b = account('claude-b', 'CLAUDE_B');
+    limit('claude-a');
+    // Reserved for dev runs: the controller may not take it.
+    mdb.repos.config.put({ limits: { accounts: { dev: ['claude-b'] }, reserved_accounts: ['claude-b'] } });
+    expect((await svc.controllerSend(shop, 'one', 'owner')).queued).toMatchObject({ until: RESET });
+    // The controller's own list names only claude-a.
+    mdb.repos.config.put({ limits: { accounts: { controller: ['claude-a'] } } });
+    expect((await svc.controllerSend(shop, 'two', 'owner')).queued).toMatchObject({ count: 2 });
+    // Allowed for another project only.
+    mdb.repos.config.put({});
+    mdb.repos.accounts.update(b.id, { allowed_projects: ['other'] } as never);
+    expect((await svc.controllerSend(shop, 'three', 'owner')).queued).toMatchObject({ count: 3 });
+    // Out of credits is not usable either.
+    mdb.repos.accounts.update(b.id, { allowed_projects: [], state: 'exhausted' } as never);
+    expect((await svc.controllerSend(shop, 'four', 'owner')).queued).toMatchObject({ count: 4 });
+    expect(mdb.repos.runs.get(session.id)?.reason).toBeNull();
+    // Usable again: all four go to it in one turn.
+    mdb.repos.accounts.update(b.id, { state: 'ok' } as never);
+    const out = await svc.controllerSend(shop, 'five', 'owner');
+    expect(out.queued).toBeNull();
+    expect(accountOf(out.run!)).toBe('claude-b');
+    expect(sent.at(-1)!.text).toMatch(/one[\s\S]*two[\s\S]*three[\s\S]*four[\s\S]*--- now from owner:\nfive$/);
+  });
+
+  it('the global controller moves too', async () => {
+    const internal = mdb.repos.projects.create({ slug: '_global', name: 'Global', internal: true } as never) as Project;
+    const session = running((await svc.controllerSend(internal, 'hello', 'owner')).run!);
+    account('claude-b', 'CLAUDE_B');
+    limit('claude-a');
+    const out = await svc.controllerSend(internal, 'status?', 'owner');
+    expect(out.queued).toBeNull();
+    expect(accountOf(out.run!)).toBe('claude-b');
+    expect(reason(session)).toBe('refreshed (moved to claude-b: claude-a limited until 17:00 Z)');
   });
 });
 

@@ -3823,9 +3823,16 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `limited`/`exhausted`, or a fresh session cannot start because every usable account is limited) the message is kept
   as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
   the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
-  "again"). An idle session on a limited account first moves to another free account of the provider (the runs'
-  account choice; a fresh session with the refresh summary), and the message goes in now. Otherwise the master looks
-  again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at most) and
+  "again"). **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
+  message in any session state (asleep, idle or mid-turn), or a turn that fails on the limit — and the runs' account
+  choice for the mode (`limits.accounts.controller` / `global_controller`, `reserved_accounts`, `account_strategy`;
+  never a limited, exhausted, invalid or disallowed account) finds another account, the session is refreshed at once
+  (`refreshed (moved to claude-b: claude-a limited until 17:50 Z)`, its refresh summary carries the context; the chat
+  shows it as an earlier session) and the messages, the failed turn's marked "again", go to the fresh session there
+  now, with no "queued" note. Held messages also go out as soon as an account becomes usable (an `account.state` to
+  `ok`, an account added or switched on), not only at the original reset. Only with no usable account they wait: the
+  master looks again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at
+  most) and
   sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
   fresh one); a new message after the reset carries the pending ones in front of it. This covers controller requests,
   routed inbox items (design reviews, Discuss) and owner chat messages (their files are not kept while they wait, only
