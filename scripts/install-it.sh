@@ -206,5 +206,16 @@ grep -qx "COMPOSE_FILE=src/docker-compose.yml" "$dir/.env" || fail ".env does no
 grep -qx "VIBEM_RUN_IMAGE=vibemachine-run:$version" "$dir/.env" || fail ".env has no local run image"
 ctx="$(cd "$dir" && docker compose config --format json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).services.master.build.context')"
 [ "$ctx" = "$dir/src" ] || fail "build context is $ctx, expected $dir/src"
-echo "install-it: ok — errors, install with URL + setup code, re-run, a node joins, uninstall keeps data, purge, from-source" >&2
+# 6b. A branch with '/' (VM-1403): git gets the branch, the images a valid tag.
+rm -rf "$dir"
+git -C "$work/src.git" branch -f feature/x-1 HEAD >/dev/null
+VIBEM_INSTALL_GIT_URL="file://$work/src.git" VIBEM_INSTALL_PROJECT="$project" \
+  sh ./install.sh --dir "$dir" --port "$port" --host "$mhost" --version feature/x-1 --from-source --no-start >/dev/null ||
+  fail "--from-source --version feature/x-1 failed"
+grep -qx "VIBEM_INSTALL_VERSION=feature/x-1" "$dir/.env" || fail ".env lost the branch name"
+grep -qx "VIBEM_TAG=feature-x-1" "$dir/.env" || fail ".env has no valid image tag for feature/x-1"
+grep -qx "VIBEM_RUN_IMAGE=vibemachine-run:feature-x-1" "$dir/.env" || fail ".env has no valid run image tag"
+img="$(cd "$dir" && docker compose config --format json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).services.master.image')"
+[ "$img" = vibemachine:feature-x-1 ] || fail "master image is $img, expected vibemachine:feature-x-1"
+echo "install-it: ok — errors, master address, install with URL + setup code, re-run, a node joins, uninstall keeps data, purge, from-source (also a slashed branch)" >&2
 echo "install-it: done in ${SECONDS} s" >&2

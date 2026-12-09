@@ -211,18 +211,22 @@ if [ -z "$version" ]; then
   [ -n "$version" ] || die "could not find the latest release on GitHub; pass --version vX.Y.Z (or main)"
 fi
 say "VibeMachine $version"
+# The image tag of the version (VM-1403): a branch like feature/x is no Docker tag; [A-Za-z0-9_.-] only, at most 128,
+# not starting with . or -. The version itself stays as given (git, the raw URL, VIBEM_INSTALL_VERSION).
+tag="$(printf '%s' "$version" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
+case "$tag" in [.-]*) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;; esac
 
 # ── Digest pin (VM-1393) ─────────────────────────────────────────────────────
 image_name="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine"
 if [ -n "$digest" ]; then
   # The tag must still be the approved image (VIBEM_INSTALL_VERIFY_DIGEST=0: a rollback to a reference that ran).
   if [ "${VIBEM_INSTALL_VERIFY_DIGEST:-1}" != 0 ]; then
-    step "Checking that $image_name:$version is $digest"
-    $DOCKER pull -q "$image_name:$version" >/dev/null || die "could not pull $image_name:$version"
-    if ! $DOCKER image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_name:$version" |
+    step "Checking that $image_name:$tag is $digest"
+    $DOCKER pull -q "$image_name:$tag" >/dev/null || die "could not pull $image_name:$tag"
+    if ! $DOCKER image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_name:$tag" |
       grep -qx "$image_name@$digest"; then
       printf 'install.sh: %s now points at another image than %s: refused, nothing changed\n' \
-        "$image_name:$version" "$digest" >&2
+        "$image_name:$tag" "$digest" >&2
       exit 3
     fi
   fi
@@ -254,7 +258,7 @@ if [ "$from_source" = 1 ]; then
     git clone -q --depth 1 --branch "$version" "$GIT_URL" "$dir/src"
   fi
   compose_file="src/docker-compose.yml"
-  run_image="vibemachine-run:$version"
+  run_image="vibemachine-run:$tag"
 else
   for f in docker-compose.yml docker-compose.release.yml; do
     fetch "$RAW_URL/$version/$f" "$dir/$f.tmp" || die "could not download $f of $version"
@@ -308,10 +312,10 @@ keep=""
   say "VIBEM_INSTALL_METHOD=$([ "$from_source" = 1 ] && echo install.sh-source || echo install.sh)"
   say "VIBEM_INSTALL_DIR=$dir"
   say "VIBEM_INSTALL_VERSION=$version"
-  say "VIBEM_TAG=$version"
+  say "VIBEM_TAG=$tag"
   if [ -n "$digest" ]; then
     say "VIBEM_INSTALL_DIGEST=$digest"
-    say "VIBEM_IMAGE=$image_name:$version@$digest"
+    say "VIBEM_IMAGE=$image_name:$tag@$digest"
   fi
   [ -z "${VIBEM_REGISTRY:-}" ] || say "VIBEM_REGISTRY=$VIBEM_REGISTRY"
   [ -z "$run_image" ] || say "VIBEM_RUN_IMAGE=$run_image"
