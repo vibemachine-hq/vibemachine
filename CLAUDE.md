@@ -61,6 +61,12 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   as `vibem-test-install[-<run>]` in a temp dir: the error checks, install (URL + setup code), re-run, owner setup,
   `--uninstall` (data kept), `--purge`, `--from-source --no-start`, a `--role node` install that joins it (VM-1333); `VIBEM_IT_INSTALL_IMAGE` / `_RUN_IMAGE` as in
   `release-compose-it.sh` until the GHCR images exist. Runs inside runs too (~2 min).
+- Clean machines (task VM-1336): `VIBEM_IT_TEST_MACHINE=<id> scripts/clean-machine-it.sh` (~25 min, a 4 GB test
+  machine) runs the public install path on nested Debian 13 and Ubuntu 24.04 machines (docker-ce from get.docker.com):
+  `--from-source` from GitHub, uninstall/purge, a release install + first-run setup, the Ubuntu node joining with the
+  one line, a dev run on it (dummy Codex key: ends at the 401), Update now and the automatic rollback of a never-healthy
+  release. Default: a TLS registry + raw stand-in fed by the source build (no published images needed);
+  `VIBEM_IT_CLEAN_GHCR_OLD=<tag> VIBEM_IT_CLEAN_GHCR_NEW=<tag>` uses the real GHCR tags instead (no rollback leg).
 - Git proxy load (task VM-857): `node scripts/git-proxy-load.mjs [--clones 1,4,8] [--limits 0,4] [--json f]` (after
   `pnpm typecheck` or a build: it imports `packages/master/dist`) clones this repo N times in parallel through the
   proxy and prints the proxy's RSS/CPU, the upstream's and the durations.
