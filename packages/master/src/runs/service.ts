@@ -334,7 +334,21 @@ export function harnessRefusal(provider: string, protocol: number | undefined): 
   return `node protocol ${protocol} cannot run ${provider} (needs ${needs}: update the node)`;
 }
 
+/**
+ * Who stopped a run, for people (VM-1424): `owner`, `controller` (a project's), `global controller`, `run <id>`,
+ * `the master` (system); anything else as it is.
+ */
+export function stopActorText(actor: string): string {
+  if (actor === 'controller:global') return 'global controller';
+  if (actor.startsWith('controller:')) return 'controller';
+  if (actor.startsWith('run:')) return `run ${actor.slice(4)}`;
+  if (actor === 'system') return 'the master';
+  return actor;
+}
+
 export class RunService {
+  /** Stops asked of a node whose exit has not come yet: run id → the request's reason (VM-1424). */
+  private readonly stopRequests = new Map<string, string>();
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
   /** The master's own node (its in-process node, server.ts): where danger mode runs by default (task VM-473). */
@@ -1033,7 +1047,7 @@ export class RunService {
    */
   async stop(run: Run, actor: string, why?: string, kill = false): Promise<Run> {
     if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
-    const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${actor}`;
+    const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${stopActorText(actor)}`;
     // An idle session has no container (task 360): it just ends. What it pushed when it went idle is merged now
     // (task 80: chat edits reach merge_to when the chat ends).
     if (run.status === 'queued' || run.status === 'idle' || !this.dispatcher) {
@@ -1056,7 +1070,17 @@ export class RunService {
       return ended;
     }
     if (!delivered) return this.end(now, 'stopped', `${reason} (node unreachable)`, actor);
+    // The node reports the exit later: only this request's reason may name who stopped it (VM-1424).
+    this.stopRequests.set(run.id, reason);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
+  }
+
+  /**
+   * The reason of a stop this master asked the node for and whose exit is still to come (VM-1424), else undefined:
+   * a stored `reason` alone (an idle note, an earlier request) never turns a session's own end into "stopped by …".
+   */
+  stopRequested(runId: string): string | undefined {
+    return this.stopRequests.get(runId);
   }
 
   /**
@@ -2364,6 +2388,7 @@ export class RunService {
    * resumable (no end, no merge); published as `run.idle`.
    */
   idle(reported: Run, reason: string, actor: string): Run {
+    this.stopRequests.delete(reported.id);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
     if (ENDED_RUN_STATUSES.has(run.status)) return run;
@@ -2422,6 +2447,7 @@ export class RunService {
 
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    this.stopRequests.delete(run.id);
     const lost = this.resumeLost.delete(run.id);
     const pending = this.resumedWith.get(run.id);
     this.resumedWith.delete(run.id);

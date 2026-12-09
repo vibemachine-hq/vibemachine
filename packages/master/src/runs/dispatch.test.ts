@@ -1033,6 +1033,50 @@ describe('NodeRunDispatcher', () => {
     });
     expect(mdb.repos.runs.get(run.id)).toMatchObject({ status: 'stopped', reason: 'stopped by owner' });
   });
+
+  it('a session that ends by itself keeps its own reason, whatever reason it stored before (VM-1424)', () => {
+    // A chat carrying an earlier stop's reason with no stop pending (a stop that went to an idle session, then a
+    // resume): its own end is not "stopped by owner".
+    const chat = mkRun({ status: 'running', mode: 'chat', reason: 'stopped by owner' } as never);
+    const exit = (run: Run, outcome: 'stopped' | 'succeeded', reason: string) =>
+      dispatcher.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: run.id,
+        outcome,
+        reason,
+        exit_code: 0,
+        oom: false,
+        killed: false,
+        at: '2026-11-25T18:05:00.000Z',
+      });
+    exit(chat, 'stopped', 'timed out after 60 min');
+    expect(mdb.repos.runs.get(chat.id)).toMatchObject({ status: 'stopped', reason: 'timed out after 60 min' });
+    const done = mkRun({ status: 'running', mode: 'chat', reason: 'idle for 30m' } as never);
+    exit(done, 'succeeded', '');
+    expect(mdb.repos.runs.get(done.id)).toMatchObject({ status: 'succeeded', reason: 'the session ended by itself' });
+  });
+
+  it('only a pending stop names who stopped it: owner, controller, global controller (VM-1424)', async () => {
+    runs.setDispatcher(dispatcher);
+    const byWhom = async (actor: string) => {
+      const run = mkRun({ status: 'running', mode: 'chat' } as never);
+      await runs.stop(run, actor);
+      dispatcher.onExit(nodeId, {
+        type: 'run.exit',
+        run_id: run.id,
+        outcome: 'stopped',
+        reason: 'interrupted',
+        exit_code: 130,
+        oom: false,
+        killed: false,
+        at: '2026-11-25T18:05:00.000Z',
+      });
+      return mdb.repos.runs.get(run.id)!.reason;
+    };
+    expect(await byWhom('owner')).toBe('stopped by owner');
+    expect(await byWhom(`controller:${project.id}`)).toBe('stopped by controller');
+    expect(await byWhom('controller:global')).toBe('stopped by global controller');
+  });
 });
 
 describe('NodeRunDispatcher git (task 269)', () => {
