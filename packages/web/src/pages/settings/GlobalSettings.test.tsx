@@ -6,7 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { MCP_KEY, mcpChecksKey } from '../mcp/model.js';
-import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY } from './GitSettings.js';
+import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, KNOWN_HOSTS_KEY, mirrorOf } from './GitSettings.js';
 import {
   GLOBAL_CONFIG_KEY,
   GlobalSettings,
@@ -79,7 +79,7 @@ const tokens = [
   },
 ] as unknown as ApiToken[];
 
-function render(path: string, gitProvider?: Record<string, unknown>) {
+function render(path: string, gitProvider?: Record<string, unknown>, integrations: unknown[] = []) {
   const c = new QueryClient();
   c.setQueryData(GLOBAL_CONFIG_KEY, doc);
   c.setQueryData(SECRETS_KEY, secrets);
@@ -339,7 +339,7 @@ function render(path: string, gitProvider?: Record<string, unknown>) {
       changed_at: new Date().toISOString(),
     },
   ]);
-  c.setQueryData(INTEGRATIONS_KEY, []);
+  c.setQueryData(INTEGRATIONS_KEY, integrations);
   if (gitProvider) c.setQueryData(GIT_PROVIDER_KEY, { ...c.getQueryData<object>(GIT_PROVIDER_KEY), ...gitProvider });
   return renderToString(
     <QueryClientProvider client={c}>
@@ -545,6 +545,32 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('new: SHA256:new');
     expect(html).toContain('Global overrides apply to every project'); // the config rows stay below
     expect(html).not.toContain('Regular mode');
+  });
+
+  it('git providers: a provider limited to projects says which; all projects says nothing (VM-1358)', () => {
+    const mirror = (allowed: string[]) => ({
+      id: '01INTEGRATIONGITEAHOME00000',
+      name: 'gitea-home',
+      migrated_from: { table: 'git_providers', key: 'gitea-home' },
+      allowed_projects: allowed,
+      provider: 'gitea',
+      kinds: ['git'],
+      enabled: true,
+      url: 'http://gitea.lan:3000',
+      auth: { method: 'token', secret: 'GITEA_TOKEN', username: null, extra: {} },
+      settings: {},
+      run_modes: [],
+      source: 'migrated',
+      health: null,
+      last_test: null,
+      events: null,
+      version: 1,
+    });
+    expect(render('/integrations/git', undefined, [mirror([P])])).toContain('Only for shop');
+    expect(render('/integrations/git', undefined, [mirror([])])).not.toContain('Only for');
+    expect(mirrorOf([mirror([P])], 'gitea-home')?.allowed_projects).toEqual([P]);
+    expect(mirrorOf([mirror([P])], 'other')).toBeNull();
+    expect(mirrorOf(undefined, 'gitea-home')).toBeNull();
   });
 
   it('Git: a Gitea regular (non-admin) token shows its mode and what is degraded (VM-64)', () => {

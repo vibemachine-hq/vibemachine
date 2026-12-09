@@ -65,7 +65,7 @@ export function SessionMenu({ items }: { items: SessionMenuItem[] }) {
                 setOpen(false);
                 it.onSelect();
               }}
-              className={`flex min-h-11 w-full items-start gap-2.5 px-3 py-2 hover:bg-s2 disabled:cursor-not-allowed disabled:opacity-50 ${it.danger ? 'text-red' : 'text-tx'}`}
+              className={`flex min-h-11 w-full items-start gap-2.5 px-3 py-2 text-left hover:bg-s2 disabled:cursor-not-allowed disabled:opacity-50 ${it.danger ? 'text-red' : 'text-tx'}`}
             >
               <span className="mt-0.5 shrink-0" aria-hidden="true">
                 {it.icon}
