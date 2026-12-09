@@ -12,6 +12,7 @@ import {
   DEFAULT_AUTHOR,
   enc,
   jsonRequest,
+  mergeBranchAt,
   providerBaseUrl,
   serverMessage,
   sleep,
@@ -152,6 +153,7 @@ export class GitLabProvider implements GitProvider {
     pullRequests: true,
     branchProtection: true,
     merge: true,
+    mergeCommit: true,
   };
   readonly url: string;
   private readonly api: string;
@@ -326,6 +328,25 @@ export class GitLabProvider implements GitProvider {
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const project = await this.projectPath(input.repo);
+    if (input.sha) {
+      // A given commit of `head` (VM-1438: what a gate tested, the branch may have moved on): a merge request merges
+      // branches only, so a temporary branch at the commit is merged and removed again.
+      if ((await this.branchHead(input.repo, input.head)) === null) {
+        return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+      }
+      const sha = await this.commitSha(input.repo, input.sha);
+      if (sha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+      const temp = mergeBranchAt(sha);
+      await this.deleteBranch(project, temp);
+      await this.request('POST', `${project}/repository/branches?branch=${enc(temp)}&ref=${enc(sha)}`);
+      try {
+        const r = await this.mergeBranch({ ...input, head: temp, sha: undefined, deleteHead: false });
+        if (input.deleteHead && r.status !== 'conflict') await this.deleteBranch(project, input.head);
+        return r;
+      } finally {
+        await this.deleteBranch(project, temp);
+      }
+    }
     const headSha = await this.branchHead(input.repo, input.head);
     if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
     const baseSha = await this.branchHead(input.repo, input.base);
@@ -520,6 +541,20 @@ export class GitLabProvider implements GitProvider {
       allow: [404],
     });
     return r.status === 404 ? null : (r.body?.commit?.id ?? null);
+  }
+
+  /** The newest commits of a branch, newest first (VM-1438: where `check_ci` searches for a green gate). */
+  async recentCommits(name: string, branch: string, limit: number): Promise<string[] | null> {
+    if ((await this.branchHead(name, branch)) === null) return null;
+    const project = await this.projectPath(name);
+    const n = Math.max(1, Math.min(100, limit));
+    const r = await this.request<{ id?: string }[]>(
+      'GET',
+      `${project}/repository/commits?ref_name=${enc(branch)}&per_page=${n}`,
+      { allow: [404] },
+    );
+    if (r.status !== 200 || !Array.isArray(r.body)) return null;
+    return r.body.map((c) => c.id ?? '').filter(Boolean);
   }
 
   /** The commit a branch, tag or (short) sha names; null when none does (task VM-1367). */

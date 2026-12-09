@@ -140,3 +140,9 @@ export function providerBaseUrl(label: string, url: string): URL {
 export const DEFAULT_AUTHOR = { name: 'VibeMachine', email: 'vibemachine@vibemachine.invalid' };
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * The temporary branch a provider whose pull/merge requests merge branches only puts at a given commit to merge it
+ * (VM-1438, `MergeBranchInput.sha` on GitLab and Bitbucket); removed again after the merge.
+ */
+export const mergeBranchAt = (sha: string) => `vibem-merge-${sha.slice(0, 12)}`;

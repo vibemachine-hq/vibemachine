@@ -20,6 +20,7 @@ import {
   enc,
   encPath,
   jsonRequest,
+  mergeBranchAt,
   providerBaseUrl,
   serverMessage,
   sleep,
@@ -169,6 +170,7 @@ export class BitbucketProvider implements GitProvider {
     pullRequests: true,
     branchProtection: true,
     merge: true,
+    mergeCommit: true,
   };
   readonly url: string;
   private readonly fetchFn: FetchLike;
@@ -288,6 +290,19 @@ export class BitbucketProvider implements GitProvider {
       { allow: [404] },
     );
     return r.status === 200 ? (r.body?.target?.hash ?? null) : null;
+  }
+
+  /** The newest commits of a branch, newest first (VM-1438: where `check_ci` searches for a green gate). */
+  async recentCommits(name: string, branch: string, limit: number): Promise<string[] | null> {
+    if ((await this.branchHead(name, branch)) === null) return null;
+    const n = Math.max(1, Math.min(100, limit));
+    const r = await this.request<Page<{ hash?: string }>>(
+      'GET',
+      `${this.repoPath(name)}/commits/${encPath(branch)}?pagelen=${n}`,
+      { allow: [404] },
+    );
+    if (r.status !== 200) return null;
+    return (r.body?.values ?? []).map((c) => c.hash ?? '').filter(Boolean);
   }
 
   /** The commit a branch, tag or (abbreviated) hash names; null when none does (task VM-1367). */
@@ -546,6 +561,25 @@ export class BitbucketProvider implements GitProvider {
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const repo = this.repoPath(input.repo);
+    if (input.sha) {
+      // A given commit of `head` (VM-1438: what a gate tested, the branch may have moved on): a pull request merges
+      // branches only, so a temporary branch at the commit is merged and removed again.
+      if ((await this.branchHead(input.repo, input.head)) === null) {
+        return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+      }
+      const sha = await this.commitSha(input.repo, input.sha);
+      if (sha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+      const temp = mergeBranchAt(sha);
+      await this.deleteBranch(input.repo, temp);
+      await this.request('POST', `${repo}/refs/branches`, { body: { name: temp, target: { hash: sha } } });
+      try {
+        const r = await this.mergeBranch({ ...input, head: temp, sha: undefined, deleteHead: false });
+        if (input.deleteHead && r.status !== 'conflict') await this.deleteBranch(input.repo, input.head);
+        return r;
+      } finally {
+        await this.deleteBranch(input.repo, temp);
+      }
+    }
     const headSha = await this.branchHead(input.repo, input.head);
     if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
     const baseSha = await this.branchHead(input.repo, input.base);
