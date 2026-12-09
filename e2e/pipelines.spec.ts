@@ -74,7 +74,7 @@ test(
       await steps.getByRole('button', { name: 'Move check down' }).click();
       await expect(steps.getByRole('listitem').first()).toHaveAccessibleName('Step ping');
       await page.getByRole('button', { name: 'Create' }).click();
-      await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${pipeline}$`));
+      await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${pipeline}$`));
       await expect(page.getByText('v1', { exact: true })).toBeVisible();
 
       // Edit: a description; Save makes version 2.
@@ -128,7 +128,7 @@ test(
       await shot(page, info, `pipelines-rerun-${theme}`);
 
       // A window that is closed now: a run waits for it; Cancel ends it.
-      await page.goto(`${base()}/projects/shop/pipelines/${pipeline}`);
+      await page.goto(`${base()}/projects/shop/automation/pipelines/${pipeline}`);
       await page.getByRole('region', { name: 'Rules' }).getByRole('button', { name: 'Add window' }).click();
       await page.getByLabel('Window 1 days').fill(closedDay());
       await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -142,7 +142,7 @@ test(
       await shot(page, info, `pipelines-cancelled-${theme}`);
 
       // The runs tab lists the three runs.
-      await page.goto(`${base()}/projects/shop/pipelines/${pipeline}/runs`);
+      await page.goto(`${base()}/projects/shop/automation/pipelines/${pipeline}/runs`);
       await expect(page.getByRole('list', { name: 'Runs' }).getByRole('listitem')).toHaveCount(3);
       await shot(page, info, `pipelines-runs-${theme}`);
 
@@ -166,7 +166,7 @@ test(
     page.on('response', (r) => {
       if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
     });
-    await page.goto(`${base()}/projects/shop/pipelines/_new`);
+    await page.goto(`${base()}/projects/shop/automation/pipelines/_new`);
     await page.getByLabel('Name', { exact: true }).fill(`e2e-agent-${info.project.name}`);
     await page.getByLabel('Variables', { exact: true }).fill('APP_URL=https://app.example.com');
     // The first step is a command step; the second becomes the agent check.
@@ -188,7 +188,7 @@ test(
     await second.getByLabel('Instruction').scrollIntoViewIfNeeded();
     await shot(page, info, 'pipelines-agent-step');
     await page.getByRole('button', { name: 'Create' }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/e2e-agent-${info.project.name}$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/e2e-agent-${info.project.name}$`));
     expect(problems).toEqual([]);
   },
 );
@@ -225,7 +225,7 @@ test(
       const row = page.getByRole('list', { name: 'Pipeline list' }).getByRole('listitem').filter({ hasText: name });
       const box = (await row.boundingBox())!;
       await page.mouse.click(box.x + box.width / 2, box.y + box.height - 4);
-      await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}$`));
+      await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${name}$`));
     }
   },
 );
@@ -243,9 +243,9 @@ test(
     const { id } = (await made.json()) as { id: string };
     // Not the global editor (which has no project-only targets and would show a git step as 'SSH host').
     await page.goto(`${base()}/pipelines/${id}`);
-    await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${name}$`));
     await page.goto(`${base()}/pipelines/${id}/runs`);
-    await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}/runs$`));
+    await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${name}/runs$`));
     await shot(page, info, 'vm1370-by-id');
   },
 );

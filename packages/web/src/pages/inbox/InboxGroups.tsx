@@ -88,7 +88,7 @@ export function ProjectGroupView({
    * card with its task groups, always open (the page header carries OK all).
    */
   bare?: boolean;
-  /** The project's own inbox (task VM-1027, `/projects/<slug>/inbox`); null: none (Platform, or already in it). */
+  /** The project's own inbox (task VM-1027, `/inbox?project=<slug>` since VM-1440); null: none (Platform, or already in it). */
   inboxHref?: string | null;
   name: string;
   open: boolean;

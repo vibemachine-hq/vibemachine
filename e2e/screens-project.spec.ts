@@ -562,21 +562,14 @@ test(
     const tabs = page.getByRole('navigation', { name: 'Project sections' });
     await tabs.getByRole('button', { name: 'More' }).click();
     const moreRow = page.getByRole('navigation', { name: 'More project sections' });
-    await expect(moreRow.getByRole('link')).toHaveText([
-      'Controller',
-      'Board',
-      'Runs',
-      'Inbox',
-      'Repos',
-      'Automations',
-      'Containers',
-    ]);
-    await moreRow.getByRole('link', { name: 'Repos' }).click();
-    await expect(page).toHaveURL(/\/projects\/tcl-tv-cleanup\/repos$/);
+    // Seven product tabs since VM-1440: a workshop's More keeps the four it does not lead with.
+    await expect(moreRow.getByRole('link')).toHaveText(['Controller', 'Board', 'Runs', 'Automation']);
+    await moreRow.getByRole('link', { name: 'Automation' }).click();
+    await expect(page).toHaveURL(/\/projects\/tcl-tv-cleanup\/automation$/);
     await expect(
-      page.getByRole('navigation', { name: 'More project sections' }).getByRole('link', { name: 'Repos' }),
+      page.getByRole('navigation', { name: 'More project sections' }).getByRole('link', { name: 'Automation' }),
     ).toHaveAttribute('aria-current', 'page');
-    await check(page, w, info, 'workshop-more-repos');
+    await check(page, w, info, 'workshop-more-automation');
     // Terminal is a tab of its own: the terminal pane without the workbench sub-tabs; Files keeps Browser · Files.
     await tabs.getByRole('link', { name: 'Terminal' }).click();
     await expect(page).toHaveURL(/\/workbench\/terminal$/);

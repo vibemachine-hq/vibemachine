@@ -73,48 +73,21 @@ test(
       const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
       return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
     };
-    const tabs = [
-      'controller',
-      'board',
-      'milestones',
-      'lanes',
-      'runs',
-      'inbox',
-      'chats',
-      'workbench',
-      'containers',
-      'memory',
-      'repos',
-      'pipelines',
-      'automations',
-      'runbooks',
-      'settings',
-    ];
+    // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
+    const tabs = ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings'];
     for (const tab of tabs) {
       await page.goto(`${base()}/projects/shop/${tab}`);
       await settle(page);
       const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
       // The counts ("2", "1 live") arrive after the first render and widen their tabs.
       await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
-      // The setup tabs sit behind More (VM-1144): their row is open while one of them is current.
-      const behindMore = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'].includes(tab);
-      const moreRow = page.getByRole('navigation', { name: 'More project sections' });
-      await expect(moreRow).toHaveCount(behindMore ? 1 : 0);
-      await expect.poll(() => inView(behindMore ? moreRow : row), `${tab}: active tab in view`).toBe(true);
-      if (behindMore) {
-        // The main row keeps its current item, the More toggle, in view too (VM-1258: it was scrolled off at 390 px).
-        await expect(row.locator('button[aria-current="true"][data-current-tab]')).toHaveCount(1);
-        await expect.poll(() => inView(row), `${tab}: the More toggle in view`).toBe(true);
-      }
+      await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
+      await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
       if (!phone) {
         const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
         expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
-        if (behindMore) {
-          const moreFits = await moreRow.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
-          expect(moreFits, `${tab}: the More row fits at 1280 px`).toBe(true);
-        }
       }
-      if (tab === 'chats' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
+      if (tab === 'automation' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
     }
     // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
     for (const tab of ['board', 'runs']) {

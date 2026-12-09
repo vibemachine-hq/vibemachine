@@ -88,7 +88,7 @@ test(
           await expect(card).toContainText(shortId(jobId));
           await expect(card.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute(
             'href',
-            `/projects/shop/pipelines/${name}/runs/${runs[name]!.id}`,
+            `/projects/shop/automation/pipelines/${name}/runs/${runs[name]!.id}`,
           );
         } else {
           const row = page.locator('tbody tr[data-status]').filter({ hasText: name });
@@ -96,7 +96,7 @@ test(
           await expect(row).toContainText(shortId(jobId));
           await expect(row.getByRole('link', { name: `Open pipeline run of ${name}` })).toHaveAttribute(
             'href',
-            `/projects/shop/pipelines/${name}/runs/${runs[name]!.id}`,
+            `/projects/shop/automation/pipelines/${name}/runs/${runs[name]!.id}`,
           );
         }
       }
@@ -119,7 +119,7 @@ test(
       await expect(drawer.locator('header')).toContainText('failed');
       await shot(page, info, `vm1240-jobs-drawer-${theme}`);
       await drawer.getByRole('link', { name: new RegExp(`^${long} · `) }).click();
-      await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${long}/runs/${runs[long]!.id}$`));
+      await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${long}/runs/${runs[long]!.id}$`));
       await expect(page.getByRole('region', { name: /^Pipeline run / })).toBeVisible();
     }
 
@@ -127,7 +127,7 @@ test(
     if (!phone) {
       await page.goto(`${base()}/activity/jobs`);
       await page.getByRole('link', { name: `Open pipeline run of ${short}` }).click();
-      await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${short}/runs/${runs[short]!.id}$`));
+      await expect(page).toHaveURL(new RegExp(`/projects/shop/automation/pipelines/${short}/runs/${runs[short]!.id}$`));
     }
     expect(problems).toEqual([]);
   },

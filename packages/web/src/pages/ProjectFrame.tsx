@@ -268,13 +268,11 @@ export function AutomationTab({ project, sub }: { project: Project; sub: string 
   if (head === 'pipelines' && rest.length > 0) {
     return <PipelinesPage project={project} sub={rest.join('/')} />;
   }
-  const section = (id: string, title: string, body: React.ReactNode) => (
-    <section id={`automation-${id}`} aria-labelledby={`automation-${id}-title`} className="flex min-w-0 flex-col gap-3">
-      <h2 id={`automation-${id}-title`} className="text-[15px] font-semibold">
-        {title}
-      </h2>
+  // Anchors only: each page below names its own region and heading ("Pipelines", "Automations", "Runbooks").
+  const section = (id: string, body: React.ReactNode) => (
+    <div id={`automation-${id}`} className="flex min-w-0 scroll-mt-[var(--vm-head,0px)] flex-col gap-3">
       {body}
-    </section>
+    </div>
   );
   return (
     <div className="flex min-w-0 flex-col gap-8">
@@ -293,16 +291,15 @@ export function AutomationTab({ project, sub }: { project: Project; sub: string 
           </a>
         ))}
       </nav>
-      {section('pipelines', 'Pipelines', <PipelinesPage project={project} sub="" />)}
+      {section('pipelines', <PipelinesPage project={project} sub="" />)}
       {section(
         'rules',
-        'Rules and schedules',
         <div className="flex min-w-0 flex-col gap-6">
           <AutomationsPanel project={project} />
           <SchedulesSection project={project} />
         </div>,
       )}
-      {section('runbooks', 'Runbooks', <RunbooksPage project={project} />)}
+      {section('runbooks', <RunbooksPage project={project} />)}
     </div>
   );
 }

@@ -2753,7 +2753,8 @@ test(
       await expect(page.getByText('Your first message starts the session')).toHaveCount(0);
       await check(page, w, info, `vm402-unknown-chat-${theme}`);
       await page.getByRole('link', { name: 'Back to Chats' }).click();
-      await expect(page).toHaveURL(/\/projects\/shop\/chats$/);
+      // Chats are in the Controller tab (VM-1440).
+      await expect(page).toHaveURL(/\/projects\/shop\/controller\?view=chats$/);
       if (phone) await expect(page.getByRole('heading', { name: 'Chats', exact: true })).toBeVisible();
     }
   },

@@ -4414,3 +4414,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `gitea` provider whose URL disappeared into an added provider with the same URL, owner and token secret instead of
   leaving its projects without a provider. Rejected: keeping a deprecated profile for one release (it would keep the
   provisioning code alive and new installs could still pick it).
+- **2026-12-09 — Seven project tabs, no "More" (task VM-1440, design VM-1426, owner answer a).** Supersedes VM-1144's
+  More row. A product project's tabs are Controller · Board · Runs · Workbench · Memory · Automation · Settings; the
+  project Inbox tab became the header's **Needs you · N** button (the global Inbox filtered to the project). Old tab
+  URLs redirect to the new homes with a one-time note. The follow-ups redraw the new homes (Board › Lanes VM-1442,
+  Board › Milestones VM-1443, Controller chats VM-1444, Automation VM-1445, Settings › Repos & Git VM-1446,
+  Workbench › Containers VM-1447); until each lands, its home shows the earlier page so no function is lost (owner OK
+  on the assumption 2026-12-09). Settings › Repos is `?section=repos` (Settings sections are query parameters), not
+  the design's `settings/repos`.

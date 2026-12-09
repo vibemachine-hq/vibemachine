@@ -1,7 +1,8 @@
 /**
- * Task VM-1027: a project's Inbox tab lists only the items that project sent (never global or another project's), with
- * the open count on the tab, the inbox's own cards and answers, its filters and resolved history; the main inbox links
- * each project group to it and `/projects/<slug>/inbox` deep-links. At 1280 px and 390 px.
+ * Task VM-1027, VM-1440: a project's inbox lists only the items that project sent (never global or another project's),
+ * the inbox's own cards and answers, its filters and resolved history. Since VM-1440 it is the main inbox filtered by
+ * `?project=<slug>`: the project header's *Needs you* button (the open count) opens it, the old
+ * `/projects/<slug>/inbox` redirects to it and the main inbox links each project group to it. At 1280 px and 390 px.
  */
 import { expect, loadMs, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
@@ -35,7 +36,7 @@ const get = async (page: Page, id: string) =>
   (await (await page.request.get(`${base()}/api/v1/inbox/${id}`)).json()) as Item;
 
 test(
-  'project inbox tab: only this project, badge, answers, history, links (VM-1027)',
+  'project inbox: only this project, Needs you, answers, history, links (VM-1027, VM-1440)',
   { tag: '@both' },
   async ({ page }, info) => {
     const problems: string[] = [];
@@ -64,17 +65,22 @@ test(
     await ask(other.id, `Other project question (${tag})`);
     await ask(null, `Platform question (${tag})`);
 
-    // The deep link: this project's cards only, the open count on the tab.
-    await page.goto(`${base()}/projects/${mine.slug}/inbox`);
-    const tabs = page.getByRole('navigation', { name: /Project sections|More project sections/ });
+    // The project header's Needs you button carries the open count and opens the filtered inbox.
+    await page.goto(`${base()}/projects/${mine.slug}`);
+    const needsYou = page.getByRole('link', { name: 'Needs you: 2 open inbox items' });
+    await expect(needsYou).toBeVisible();
+    await needsYou.click();
+    await expect(page).toHaveURL(new RegExp(`/inbox\\?project=${mine.slug}$`));
     const card = (title: string) => page.locator('article').filter({ hasText: title });
     await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
     await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
     await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
     await expect(page.getByText(`Platform question (${tag})`)).toHaveCount(0);
-    await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
-    await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toHaveAttribute('aria-current', 'page');
-    await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toContainText('2');
+    // The old deep link redirects to the same filtered inbox.
+    await page.goto(`${base()}/projects/${mine.slug}/inbox`);
+    await expect(page).toHaveURL(new RegExp(`/inbox\\?project=${mine.slug}$`));
+    await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
+    await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
     await shot(page, info, 'vm1027-project-inbox');
 
     // The same one-click answers: B, held for Undo, then sent. Not the default: an answer that confirms the default
@@ -92,7 +98,7 @@ test(
     await page.goto(`${base()}/inbox`);
     const group = page.getByRole('region', { name: `Project ${mine.name}` });
     await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
-    await expect(page).toHaveURL(new RegExp(`/projects/${mine.slug}/inbox$`));
+    await expect(page).toHaveURL(new RegExp(`/inbox\\?project=${mine.slug}$`));
     await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
     expect(problems).toEqual([]);
   },

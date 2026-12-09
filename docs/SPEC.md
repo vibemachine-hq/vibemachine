@@ -3489,7 +3489,15 @@ build id per tab (sessionStorage); if the id still differs afterwards only the b
 1. **Login** (only outside trusted networks).
 2. **Dashboard**: running runs (live), nodes (cpu/ram/temp), accounts & limits, inbox count, recent activity.
 3. **Inbox** (badge) and **Activity**.
-4. **Projects** list (status, current task, last run, today's usage) → **Project**:
+4. **Projects** list (status, current task, last run, today's usage) → **Project** (VM-1440, design VM-1426: a product
+   project has seven tabs, no More — Controller · Board · Runs · Workbench · Memory · Automation · Settings; the header
+   carries **Needs you · N** (the project's open inbox items → `/inbox?project=<slug>`, hidden at 0), one status line
+   and on a phone a ⋮ menu (Rename, Pin, Copy slug). Moved: Lanes and Milestones → Board views (`board?view=lanes|
+   milestones`), Chats → the Controller tab (`controller?chat=<id>`, `?view=chats`), Containers → `workbench/containers`,
+   Repos → `settings?section=repos`, Pipelines, Automations (rules + schedules) and Runbooks → **Automation**
+   (`automation#pipelines|rules|runbooks`, a pipeline at `automation/pipelines/<name>…`), the Inbox tab → Needs you. The
+   old URLs redirect there with a one-time "moved" note. Workshops keep Chat · Files · Runbooks · Memory · Terminal ·
+   Settings + More (Controller, Board, Runs, Automation). The list below is the content of each area):
    - *Controller* (pinned chat, default tab) · *Board* (kanban by status + list view, filters, task drawer with
      description/acceptance/handoff/runs/commits/inbox) · *Milestones* · *Runs* (group, read-only, live) ·
      *Inbox* (task VM-1027: the inbox screen fixed to the items this project sent — its runs, controller and jobs, never

@@ -3844,9 +3844,9 @@ test(
     await expect(details).toBeHidden();
     await check(page, w, info, 'vm1014-lane-collapsed');
 
-    // The counter opens the Lanes tab.
+    // The counter opens Board › Lanes, with every lane setting (VM-1440).
     await panel.getByRole('link', { name: /parallel lanes/ }).click();
-    await expect(page).toHaveURL(/\/projects\/sync-music\/lanes$/);
+    await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
     const tab = page.getByRole('region', { name: 'Lanes tab' });
     await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
     await expect(tab.getByRole('link', { name: 'Settings → Models' })).toBeVisible();

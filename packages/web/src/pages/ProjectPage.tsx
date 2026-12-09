@@ -686,7 +686,14 @@ function ProjectHeader({
           </header>
         )}
         {/* Phones: the one-line status sits in the sticky header too (design VM-1426: ~125 px with the tabs). */}
-        {phone && !editing ? scheduler : null}
+        {phone && !editing ? (
+          <div
+            data-testid="project-status-line"
+            className={`-mx-3 -my-1 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
+          >
+            {scheduler}
+          </div>
+        ) : null}
         {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
         {forceRun ? (
           <StartAnyway
@@ -1023,7 +1030,11 @@ function RunNowButton({
         onClick={() => setOpen((o) => !o)}
         className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold whitespace-nowrap text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11"
       >
-        <Play size={14} /> Run<span className="max-md:sr-only">&nbsp;now</span> <ChevronDown size={14} />
+        <Play size={14} />
+        <span>
+          Run<span className="max-md:sr-only"> now</span>
+        </span>
+        <ChevronDown size={14} />
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
