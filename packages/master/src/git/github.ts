@@ -33,6 +33,7 @@ import {
   type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
+  type WorkflowRunInfo,
   type IssueAuthorInfo,
   type IssueAuthorTrust,
   type MergeBranchInput,
@@ -734,6 +735,60 @@ export class GitHubProvider implements GitProvider {
     return sha ? this.checksOf(name, sha, branch) : null;
   }
 
+  /**
+   * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first, at
+   * most 30: on `branch` when given, created at or after a day before `since` and completed at or after it; failing
+   * ones with their failed jobs (one more call each).
+   */
+  async workflowRuns(name: string, opts: { branch?: string; since?: string } = {}): Promise<WorkflowRunInfo[]> {
+    const repo = await this.repoPath(name);
+    const q = new URLSearchParams({ status: 'completed', per_page: '30' });
+    if (opts.branch) q.set('branch', opts.branch);
+    // A nightly that started before `since` and finished after it still counts: look a day further back.
+    if (opts.since) q.set('created', `>=${new Date(Date.parse(opts.since) - 86_400_000).toISOString()}`);
+    const res = await this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${repo}/actions/runs?${q}`, {
+      allow: [403, 404],
+    });
+    if (res.status === 403) {
+      throw new GitProviderError(
+        'unauthorized',
+        'GitHub refused to list the Actions runs: the token needs Actions read access',
+        403,
+      );
+    }
+    const since = opts.since ? Date.parse(opts.since) : -Infinity;
+    const out: WorkflowRunInfo[] = [];
+    for (const r of res.body?.workflow_runs ?? []) {
+      const completed = r.updated_at ?? r.run_started_at ?? r.created_at ?? '';
+      if (!r.conclusion || !completed || Date.parse(completed) < since) continue;
+      out.push({
+        id: String(r.id),
+        name: r.name ?? r.display_title ?? 'workflow',
+        branch: r.head_branch ?? '',
+        sha: r.head_sha ?? '',
+        conclusion: r.conclusion,
+        url: r.html_url ?? '',
+        completed_at: completed,
+        failed_jobs: r.conclusion === 'failure' ? await this.failedJobs(repo, String(r.id)) : [],
+      });
+    }
+    return out;
+  }
+
+  /** The names of a workflow run's failed jobs (empty when GitHub does not list them). */
+  async failedJobs(repoOrName: string, runId: string): Promise<string[]> {
+    const repo = repoOrName.startsWith('/repos/') ? repoOrName : await this.repoPath(repoOrName);
+    const jobs = await this.request<{ jobs?: { name?: string; conclusion?: string | null }[] }>(
+      'GET',
+      `${repo}/actions/runs/${enc(runId)}/jobs?filter=latest&per_page=100`,
+      { allow: [403, 404] },
+    );
+    return (jobs.body?.jobs ?? [])
+      .filter((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out')
+      .map((j) => j.name ?? '')
+      .filter(Boolean);
+  }
+
   /** The checks of the commit a branch, tag or sha names (task VM-1359). */
   async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
@@ -946,6 +1001,20 @@ export class GitHubProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+/** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */
+interface GhWorkflowRun {
+  id: number;
+  name?: string | null;
+  display_title?: string | null;
+  head_branch?: string | null;
+  head_sha?: string | null;
+  conclusion?: string | null;
+  html_url?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  run_started_at?: string | null;
 }
 
 /** A check run's state: completed with a failing conclusion → failure, a passing one → success, else pending. */

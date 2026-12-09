@@ -511,6 +511,25 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       }),
     ),
   )
+  // A CI workflow run completed (VM-1421, GitHub Actions; webhook or polled): what `ci:` follow-ups wait for.
+  .define(
+    v1(
+      'git.workflow_run',
+      loose({
+        repo_id: Ulid,
+        repo: z.string(),
+        workflow: z.string(),
+        branch: z.string(),
+        sha: z.string(),
+        conclusion: z.string(),
+        url: z.string(),
+        completed_at: z.string(),
+        failed_jobs: z.array(z.string()),
+        host_run_id: z.string(),
+        source: z.enum(['webhook', 'poll']),
+      }),
+    ),
+  )
   // A check passes again on a merge branch: the provider sync closed its CI task (VM-1356, polling).
   .define(
     v1(

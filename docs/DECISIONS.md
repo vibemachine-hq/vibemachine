@@ -4383,3 +4383,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   apply) and refreshes the session onto the account it names; the hold until the reset stays only for "no account
   free". A mid-turn move first persists the turn's messages (nothing lost if the master stops), so a running session is
   cut off mid-turn here — unlike the automatic token refresh, which waits for idle: the turn has already failed.
+- **2026-12-09 — `ci:` follow-ups read completed workflow runs from the webhook, else poll only while one waits (task
+  VM-1421).** A controller waiting for a nightly had to wake on a timer and query GitHub itself. Completed GitHub
+  Actions runs now become `git.workflow_run` events, recorded once per host run: the `workflow_run` webhook (added to
+  the GitHub hook's events; its failures are still reported job by job through `workflow_job`, so the run adds no
+  second CI-failure task) and, for installs without the webhook or hooks installed before it, a poll of
+  `GET /repos/:o/:r/actions/runs?status=completed` every 2.5 min — only for projects and branches a `ci:` follow-up
+  waits on, so an idle master makes no Actions calls. A run counts when it *completed* after the follow-up was set
+  (the API query looks a day further back so a long run started earlier is found). Gitea/GitLab are refused with a
+  reason for now: their adapters have no workflow-run listing.

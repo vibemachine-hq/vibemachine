@@ -4,6 +4,7 @@ export {
   NoGitProvider,
   pullListLimit,
   type BranchChecks,
+  type WorkflowRunInfo,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,

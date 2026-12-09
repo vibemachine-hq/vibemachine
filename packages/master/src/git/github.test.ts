@@ -618,6 +618,71 @@ describe('GitHubProvider (VM-16)', () => {
       'license/cla',
     ]);
   });
+  it('lists completed workflow runs since a time, failed ones with their failed jobs (VM-1421)', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/shop/actions/runs': () => [
+        200,
+        {
+          workflow_runs: [
+            {
+              id: 9,
+              name: 'Nightly',
+              head_branch: 'develop',
+              head_sha: 'b'.repeat(40),
+              conclusion: 'failure',
+              html_url: 'https://github.com/octo/shop/actions/runs/9',
+              updated_at: '2026-12-09T03:00:00Z',
+            },
+            {
+              id: 8,
+              name: 'Nightly',
+              head_branch: 'develop',
+              head_sha: 'c'.repeat(40),
+              conclusion: 'success',
+              html_url: 'https://github.com/octo/shop/actions/runs/8',
+              updated_at: '2026-12-08T03:00:00Z',
+            },
+          ],
+        },
+      ],
+      'GET /repos/octo/shop/actions/runs/9/jobs': () => [
+        200,
+        {
+          jobs: [
+            { name: 'gate', conclusion: 'failure' },
+            { name: 'lint', conclusion: 'success' },
+            { name: 'e2e', conclusion: 'timed_out' },
+          ],
+        },
+      ],
+    });
+    const runs = await provider(s.fetchFn).workflowRuns('shop', { branch: 'develop', since: '2026-12-09T02:00:00Z' });
+    expect(runs).toEqual([
+      {
+        id: '9',
+        name: 'Nightly',
+        branch: 'develop',
+        sha: 'b'.repeat(40),
+        conclusion: 'failure',
+        url: 'https://github.com/octo/shop/actions/runs/9',
+        completed_at: '2026-12-09T03:00:00Z',
+        failed_jobs: ['gate', 'e2e'],
+      },
+    ]);
+    const list = s.calls.find((c) => c.path.startsWith('/repos/octo/shop/actions/runs?'))!;
+    const q = new URL(list.url).searchParams;
+    expect(Object.fromEntries(q)).toEqual({
+      status: 'completed',
+      per_page: '30',
+      branch: 'develop',
+      created: '>=2026-12-08T02:00:00.000Z',
+    });
+    // Without Actions read access: a clear error.
+    const denied = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [403, { message: 'Forbidden' }] });
+    await expect(provider(denied.fetchFn).workflowRuns('shop')).rejects.toThrow('needs Actions read access');
+  });
+
   describe('pipeline git steps (VM-1359)', () => {
     const MAIN = '1111111111111111111111111111111111111111';
     const TAGOBJ = '2222222222222222222222222222222222222222';

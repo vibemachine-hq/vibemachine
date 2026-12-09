@@ -339,6 +339,22 @@ export interface RepoFile {
   sha: string;
 }
 
+/** A completed CI workflow run (VM-1421). */
+export interface WorkflowRunInfo {
+  /** The host's id of the run. */
+  id: string;
+  /** The workflow's name. */
+  name: string;
+  branch: string;
+  sha: string;
+  /** success, failure, cancelled, skipped, timed_out, … (the host's word). */
+  conclusion: string;
+  url: string;
+  completed_at: string;
+  /** Names of the jobs that failed (failure only; may be empty when the host did not say). */
+  failed_jobs: string[];
+}
+
 export interface GitProviderStatus {
   kind: GitProviderKind;
   ok: boolean;
@@ -492,6 +508,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * default branch where webhooks cannot reach the master. Null when the branch does not exist.
    */
   branchChecks?(repo: string, branch: string): Promise<BranchChecks | null>;
+  /**
+   * Completed CI workflow runs of a repo (VM-1421: GitHub Actions; follow-ups `ci:<workflow>`), newest first: on
+   * `branch` when given, completed at or after `since`; failing ones with their failed jobs' names.
+   */
+  workflowRuns?(repo: string, opts: { branch?: string; since?: string }): Promise<WorkflowRunInfo[]>;
   /**
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist.
