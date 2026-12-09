@@ -2271,10 +2271,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'stable: only releases (vX.Y.Z). prerelease: also release candidates (vX.Y.Z-rc.N) and the nightly build of ' +
         'develop (published at 02:00 UTC on days it changed and passed CI); never older than the newest release. ' +
         'main is the old name of prerelease.',
-      control: sel(['stable', 'prerelease'], {
-        stable: 'Stable: releases only',
-        prerelease: 'Pre-release: nightlies and release candidates too',
-      }),
+      // Short names: the switcher keeps one 32 px line (VM-249); the description says what each channel offers.
+      control: sel(['stable', 'prerelease'], { stable: 'Stable', prerelease: 'Pre-release' }),
       effect: 'immediate',
       risk: 'careful',
     },

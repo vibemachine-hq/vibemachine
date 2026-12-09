@@ -13,6 +13,9 @@ import { CodexAdapter } from '../packages/agent-adapters/dist/codex.js';
 import { createMasterDatabase } from '../packages/master/dist/db/index.js';
 import { ArtifactService, LocalArtifactStore } from '../packages/master/dist/artifacts/index.js';
 import { FileTranscriptStore } from '../packages/master/dist/transcripts/store.js';
+import { loadMasterKey } from '../packages/master/dist/secrets/key.js';
+import { SecretVault } from '../packages/master/dist/secrets/vault.js';
+import { VERSION } from '../packages/shared/dist/constants.js';
 import { deflateSync } from 'node:zlib';
 
 const dir = process.argv[2];
@@ -96,7 +99,8 @@ r.memory.create({
   source: 'system',
 });
 
-const node = r.nodes.create({ name: 'pi5-master', arch: 'arm64', vibem_version: '0.4.0' });
+// The node agent runs the master's version: an older one adds 'node agent X (master Y)' to the updates digest (VM-486).
+const node = r.nodes.create({ name: 'pi5-master', arch: 'arm64', vibem_version: VERSION });
 // Devices discovered on it (task 518): an exposed USB stick and an unplugged serial adapter.
 r.devices.create({
   node_id: node.id,
@@ -313,7 +317,7 @@ r.nodes.update(node.id, {
         ],
         master_url: 'https://10.0.1.20:3200',
       },
-      vibem: { version: '0.4.0', protocol: 27, data_dir: '/var/lib/vibemachine' },
+      vibem: { version: VERSION, protocol: 27, data_dir: '/var/lib/vibemachine' },
       // Container platforms, native + QEMU-emulated (task VM-509).
       platforms: {
         checked_at: new Date(now - 60_000).toISOString(),
@@ -508,6 +512,12 @@ const win = (start, input, runs) => ({
 });
 // Logins per node (task 380): Claude through a vault setup-token, Codex logged in on the node but refused there.
 r.accounts.update(claude.id, { secret: 'CLAUDE_SETUP_TOKEN', plan: 'max_20x', plan_source: 'provider' });
+// The setup token is in the vault (the master's data-dir key, generated here first): an account whose vault secret is
+// gone fails the self-test since VM-1247, and Diagnostics should show claude-max as fine (VM-735).
+{
+  const { key } = await loadMasterKey({ dataDirKeyFile: join(resolve(dir), 'master.key') });
+  new SecretVault({ repos: r, key }).put({ name: 'CLAUDE_SETUP_TOKEN', value: 'sk-ant-oat01-fake-e2e-setup-token' }); // secret-scan: allow (fake)
+}
 r.accounts.update(codex.id, {
   nodes: [node.id],
   node_states: {

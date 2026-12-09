@@ -65,7 +65,7 @@ test('integrations: tabs, add/test/edit/remove a fake integration (VM-1037)', as
   const card = git.getByRole('listitem').filter({ hasText: name });
   await expect(card).toBeVisible();
   await card.getByRole('button', { name: `Test ${name}` }).click();
-  await expect(card.getByRole('status')).toContainText('ok · version 1.0.0-fake');
+  await expect(card.getByRole('status')).toContainText('Ok · version 1.0.0-fake'); // a sentence since VM-1250
   await expect(card.getByLabel('Capabilities')).toContainText('repos.read');
   await shot(page, info, 'integrations-card-tested');
 
@@ -225,7 +225,8 @@ test('project settings: integration roles with source, set and back to the defau
   await page.goto(`${base()}/projects/shop/settings?section=integrations`);
   const roles = page.getByRole('list', { name: 'Integration roles' });
   await expect(roles).toBeVisible();
-  const notify = roles.getByRole('listitem').filter({ hasText: /^notify/i });
+  // Roles read as their Integrations tab since VM-1250: notify is 'Notifications'.
+  const notify = roles.getByRole('listitem').filter({ hasText: /^Notifications/ });
   await shot(page, info, 'project-integration-roles');
   // The source pill alone: the row's text also holds the sr-only legend "notify for this project" (VM-1089: matching
   // the whole row passed before the save landed and could never fail to contain it afterwards).

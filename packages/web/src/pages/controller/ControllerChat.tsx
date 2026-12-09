@@ -597,6 +597,21 @@ export function ControllerChat({
                       },
                     ]
                   : []),
+                // Compact folds in here too on narrow cards: its button cost the bar's status group the room the
+                // activity control needs on a phone (VM-242, VM-1372). The popover is the same.
+                ...(compact && open
+                  ? [
+                      {
+                        label: 'Compact',
+                        icon: <FoldVertical size={14} />,
+                        hint: canCompact
+                          ? 'Summarises its context in place; the same session goes on'
+                          : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
+                        disabled: !canCompact,
+                        onSelect: () => setCompactOpen(true),
+                      },
+                    ]
+                  : []),
                 ...(canRefresh
                   ? [
                       {
@@ -1191,11 +1206,14 @@ function CompactButton({
     ? `Compact: summarise this session's context in place and go on in the same session${running ? ' (after the current turn)' : ''}`
     : `${provider || 'This'} sessions cannot compact in place — use Fresh context (a new session from a summary)`;
   return (
-    // Not positioned itself: the popover anchors to the status bar block, so it fits the card on a phone.
-    <div ref={root} className="shrink-0">
-      <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
-        <FoldVertical size={14} aria-hidden="true" />
-      </Button>
+    // Not positioned itself: the popover anchors to the status bar block, so it fits the card on a phone. No box of its
+    // own either: on narrow cards the button is hidden (the session menu offers Compact) and leaves no gap in the bar.
+    <div ref={root} className="contents">
+      <span className="hidden shrink-0 @md:flex">
+        <Button square onClick={() => setOpen(!open)} title={title} label="Compact" disabled={!enabled}>
+          <FoldVertical size={14} aria-hidden="true" />
+        </Button>
+      </span>
       {open && enabled ? (
         <form
           role="dialog"

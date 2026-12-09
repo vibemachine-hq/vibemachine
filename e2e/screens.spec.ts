@@ -3377,7 +3377,14 @@ test('Compact in the status bar and /compact in the composer compact in place; C
   });
   await page.goto(`${base()}/projects/shop/controller`);
   await settle(page);
-  await bar.getByRole('button', { name: 'Compact', exact: true }).click();
+  // Phones: Compact is in the session menu, its button would crowd the status group (VM-1372).
+  const phone = info.project.name === 'phone';
+  const menu = page.getByRole('menu', { name: 'Session actions' });
+  if (phone) {
+    await expect(bar.getByRole('button', { name: 'Compact', exact: true })).toBeHidden();
+    await bar.getByRole('button', { name: 'Session actions' }).click();
+    await menu.getByRole('menuitem', { name: 'Compact' }).click();
+  } else await bar.getByRole('button', { name: 'Compact', exact: true }).click();
   const pop = page.getByRole('dialog', { name: 'Compact context' });
   await expect(pop).toBeVisible();
   await pop.getByLabel('What to keep (optional)').fill('the open checkout tasks');
@@ -3402,7 +3409,10 @@ test('Compact in the status bar and /compact in the composer compact in place; C
   });
   await page.reload();
   await settle(page);
-  const disabled = bar.getByRole('button', { name: 'Compact', exact: true });
+  if (phone) await bar.getByRole('button', { name: 'Session actions' }).click();
+  const disabled = phone
+    ? menu.getByRole('menuitem', { name: 'Compact' })
+    : bar.getByRole('button', { name: 'Compact', exact: true });
   await expect(disabled).toBeDisabled();
   await expect(disabled).toHaveAttribute('title', /codex sessions cannot compact in place — use Fresh context/);
   expect(w.problems).toEqual([]);
@@ -10376,7 +10386,8 @@ test('navigation: one name and one icon per destination — History, the hub ico
     await page.goto(`${base()}/activity`);
     await settle(page);
     await expect(page.getByRole('link', { name: 'History & undo' })).toHaveCount(0);
-    await expect(page.locator('main a[href="/activity/history"]')).toHaveCount(1);
+    // The hub tab is the one History link; config rows keep their contextual 'undo →' link there (VM-381).
+    await expect(page.locator('main').getByRole('link', { name: 'History', exact: true })).toHaveCount(1);
     await check(page, w, info, `vm1245-activity-${theme}`);
     await page
       .getByRole('navigation', { name: 'Activity, jobs and history' })
@@ -19457,9 +19468,10 @@ test('wide screens: the top bar and the scheduler banner sit in the page column 
         await settle(page);
         const tag = `${name} at ${width} (${theme})`;
         const col = (await page.locator('main > *').first().boundingBox())!;
-        const title = (await page.locator('header h1').boundingBox())!;
+        // The top bar is the page's banner; a project page's own head is a <header> in main with an h1 too.
+        const title = (await page.getByRole('banner').locator('h1').boundingBox())!;
         const live = (await page
-          .locator('header')
+          .getByRole('banner')
           .getByText(/^(live|connecting|offline)$/)
           .boundingBox())!;
         expect(Math.abs(title.x - col.x), `${tag}: top-bar title starts at the column`).toBeLessThanOrEqual(1);
