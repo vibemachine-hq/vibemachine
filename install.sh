@@ -296,10 +296,39 @@ if [ "$no_start" = 1 ]; then
 fi
 
 # ── Images and start ─────────────────────────────────────────────────────────
+# Memory for a build (VM-1392): the smallest of this machine's RAM, its cgroup limit (a VM or container) and what the
+# Docker daemon reports, in MiB; empty when none is readable.
+build_mem_mb() {
+  {
+    awk '/^MemTotal:/ { printf "%d\n", $2 / 1024 }' /proc/meminfo 2>/dev/null
+    for f in /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+      v="$(cat "$f" 2>/dev/null || true)"
+      case "$v" in '' | max | *[!0-9]*) ;; *) echo $((v / 1048576)) ;; esac
+    done
+    v="$($DOCKER info --format '{{.MemTotal}}' 2>/dev/null || true)"
+    case "$v" in '' | *[!0-9]*) ;; *) echo $((v / 1048576)) ;; esac
+  } | awk '$1 > 0 && (m == "" || $1 < m) { m = $1 } END { if (m != "") print m }'
+}
+build_failed() {
+  die "building the images failed (exit $1). If the log above says 'Killed', 'exit code: 137' or 'out of memory', \
+this machine ran out of memory while building: it needs about 3 GB free for the build (${mem_mb:-?} MiB found). \
+Install the published images instead (without --from-source), add swap, or build on a larger machine."
+}
 if [ "$from_source" = 1 ]; then
   step "Building the images (this takes a while)"
-  $DOCKER build -t "$run_image" -t vibemachine-run:latest -f "$dir/src/images/vibemachine-run/Dockerfile" "$dir/src"
-  compose build "$role"
+  mem_mb="$(build_mem_mb)"
+  # Below ~6 GB two packages building at once (master's tsc ~1.7 GB next to the web build) get OOM-killed: one at a
+  # time with a fixed Node heap, like scripts/image-build.sh inside runs. VIBEM_BUILD_CONCURRENCY/_NODE_OPTIONS win.
+  if [ -n "$mem_mb" ] && [ "$mem_mb" -lt 6144 ]; then
+    export VIBEM_BUILD_CONCURRENCY="${VIBEM_BUILD_CONCURRENCY:-1}"
+    export VIBEM_BUILD_NODE_OPTIONS="${VIBEM_BUILD_NODE_OPTIONS:---max-old-space-size=1792}"
+    say "${mem_mb} MiB of memory: building one package at a time (VIBEM_BUILD_CONCURRENCY=$VIBEM_BUILD_CONCURRENCY)"
+    [ "$mem_mb" -ge 2900 ] || say "warning: building needs about 3 GB of memory; this may fail (add swap or install the published images)"
+  fi
+  rc=0
+  $DOCKER build -t "$run_image" -t vibemachine-run:latest -f "$dir/src/images/vibemachine-run/Dockerfile" "$dir/src" || rc=$?
+  [ "$rc" = 0 ] || build_failed "$rc"
+  compose build "$role" || build_failed "$?"
 else
   step "Pulling the images of $version"
   compose pull
