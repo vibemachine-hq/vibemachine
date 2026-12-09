@@ -36,6 +36,33 @@ export const APPROVAL_WAIT_S = 120;
 /** Longest server-side wait of one `GET /confirmations/:id?wait=` (CONFIRMATION_WAIT_MAX_S). */
 const APPROVAL_POLL_S = 60;
 
+/** How often a refused owner-only call's chat request is looked at (task VM-1419). */
+const OWNER_ACTION_POLL_MS = 3000;
+/** Methods an owner_action can carry. */
+const OFFERABLE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+/** Options of the CLI itself, not of the call: left out of the command line on the owner's card. */
+const OWN_OPTIONS = new Set(['json', 'api', 'help', 'confirm', 'approval-wait', 'why']);
+
+/** `details` of a 403 for an owner-only route (master `ownerOnlyDetails`, task VM-1419). */
+export interface OwnerOnlyDetails {
+  reason: 'owner_only';
+  operation: string;
+  method: string;
+  path: string;
+  body?: unknown;
+  owner_action: boolean;
+  why?: string;
+  owner_page?: string;
+  actor?: string;
+}
+
+function ownerOnly(err: ApiError): OwnerOnlyDetails | undefined {
+  const d = err.details as Partial<OwnerOnlyDetails> | undefined;
+  return err.status === 403 && d && typeof d === 'object' && d.reason === 'owner_only' && typeof d.path === 'string'
+    ? (d as OwnerOnlyDetails)
+    : undefined;
+}
+
 /** Statuses worth one more try with the same Idempotency-Key (no response, gateway errors). */
 const RETRY_STATUSES = new Set([0, 502, 503, 504]);
 const RETRIES = 2;
@@ -230,6 +257,7 @@ export class Context {
         return await request(operationId, input ?? {}, req);
       } catch (err) {
         if (err instanceof ApiError && err.code === 'confirmation_required') return this.awaitApproval(err);
+        if (err instanceof ApiError && ownerOnly(err)) return this.offerOwnerAction(err, ownerOnly(err)!);
         if (!(err instanceof ApiError) || !RETRY_STATUSES.has(err.status) || attempt >= RETRIES) throw err;
       }
     }
@@ -300,6 +328,113 @@ export class Context {
           { inbox_item_id: id },
         );
       }
+    }
+  }
+
+  /** The command line of this invocation, as typed (re-quoted where needed). */
+  commandLine(): string {
+    const quote = (v: string) => (/^[\w@%+=:,./-]+$/.test(v) ? v : `'${v.replace(/'/g, `'\\''`)}'`);
+    const words = ['vibem', ...this.command.path];
+    for (const v of Object.values(this.args)) {
+      for (const a of Array.isArray(v) ? v : v === undefined ? [] : [v]) words.push(quote(a));
+    }
+    for (const [k, v] of Object.entries(this.values)) {
+      if (v === undefined || v === false || OWN_OPTIONS.has(k)) continue;
+      for (const one of Array.isArray(v) ? v : [v])
+        words.push(one === true ? `--${k}` : `--${k} ${quote(String(one))}`);
+    }
+    return words.join(' ');
+  }
+
+  /**
+   * An owner-only call refused to a session's token (403 `owner_only`, task VM-1419): in a controller or chat session
+   * it becomes an `owner_action` chat request with the exact call; the CLI waits for the owner like an approval
+   * (`--approval-wait`, `$VIBEM_APPROVAL_WAIT`, 120 s for controllers) and returns the applied call's result as this
+   * call's own. Calls a chat cannot carry, and callers outside a session (or sessions without chat requests), keep the
+   * 403 — {@link describeError} names the owner's page.
+   */
+  private async offerOwnerAction(err: ApiError, d: OwnerOnlyDetails): Promise<unknown> {
+    const runId = this.io.env.VIBEM_RUN_ID;
+    if (!runId || d.owner_action !== true || !OFFERABLE_METHODS.has(d.method)) throw err;
+    const line = this.commandLine();
+    let req: { id: string };
+    try {
+      req = await this.call('createChatRequest', {
+        params: { id: runId },
+        body: {
+          kind: 'owner_action',
+          spec: {
+            title: `${this.command.path.join(' ')}: ${d.method} ${d.path}`.slice(0, 200),
+            method: d.method,
+            path: d.path,
+            ...(d.body !== undefined ? { body: d.body } : {}),
+            what: `\`${line.slice(0, 2000)}\` (${d.operation}, owner only)`,
+            why: this.str('why') ?? `My session's token may not make this owner-only call (${d.operation}).`,
+          },
+        },
+      });
+    } catch {
+      // Not a session with chat requests (a dev run) or the master refused the card: the original refusal stands.
+      throw err;
+    }
+    this.io.err(`vibem: ${d.method} ${d.path} is owner only; asked the owner in the chat (owner_action ${req.id})`);
+    const waitS = this.approvalWait(d.actor);
+    const sleep = this.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const now = this.io.now ?? Date.now;
+    const deadline = now() + waitS * 1000;
+    if (waitS > 0) this.io.err(`vibem: waiting up to ${waitS}s for the owner to apply or reject it`);
+    for (;;) {
+      if (waitS > 0) {
+        const c = await this.call('getChatRequest', { params: { id: req.id } });
+        if (c.state === 'answered') {
+          const a = (c.answer ?? {}) as {
+            decision?: string;
+            status?: number;
+            result?: unknown;
+            error?: { code: string; message: string };
+            reason?: string;
+          };
+          if (a.decision === 'applied') {
+            this.io.err(`vibem: applied by the owner (${req.id})`);
+            return a.result;
+          }
+          if (a.decision === 'rejected') {
+            throw new ApiError(
+              403,
+              'owner_action_rejected',
+              `the owner rejected it: ${a.reason ?? 'no reason'} (${req.id})`,
+              {
+                chat_request_id: req.id,
+              },
+            );
+          }
+          throw new ApiError(
+            a.status ?? 500,
+            a.error?.code ?? 'internal',
+            `the owner applied it, but the call failed: ${a.error?.message ?? 'no answer'} (${req.id})`,
+            { chat_request_id: req.id },
+          );
+        }
+        if (c.state !== 'pending') {
+          throw new ApiError(
+            409,
+            'owner_action_closed',
+            `owner_action ${req.id} ${c.state}${c.summary ? `: ${c.summary}` : ''}`,
+            {
+              chat_request_id: req.id,
+            },
+          );
+        }
+      }
+      if (now() >= deadline) {
+        throw new ApiError(
+          409,
+          'owner_action_pending',
+          `owner_action ${req.id} waits for the owner; the answer arrives as a message in this session — do not repeat the call (vibem chat requests)`,
+          { chat_request_id: req.id },
+        );
+      }
+      await sleep(OWNER_ACTION_POLL_MS);
     }
   }
 
@@ -475,6 +610,16 @@ export function describeError(err: ApiError): string[] {
         err.code === 'possible_duplicate'
           ? '  hint: add --allow-duplicate to create it anyway'
           : '  hint: work on that task (or add to it) instead of filing a new one',
+      );
+    }
+    // An owner-only call (task VM-1419): what the owner uses, or how a session asks for it.
+    const oo = details as Partial<OwnerOnlyDetails>;
+    if (oo.reason === 'owner_only') {
+      lines.push(`  call: ${String(oo.method)} ${String(oo.path)} (${String(oo.operation)})`);
+      lines.push(
+        oo.owner_action === false
+          ? `  hint: a chat request cannot carry it (${String(oo.why)}); the owner uses ${String(oo.owner_page)}`
+          : '  hint: only the owner may make it; in a controller or chat session the CLI asks the owner in the chat (owner_action)',
       );
     }
     // Only the node's allocatable resources are taken (task VM-177): the owner may start it anyway.

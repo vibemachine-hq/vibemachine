@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { authorize, resolveTarget, type AccessTarget } from '../auth/authorize.js';
+import { ownerOnlyDetails } from '../auth/owner-only-call.js';
 import { withAskApproval } from '../auth/ask-context.js';
 import { routeCapability } from '../auth/permission-routes.js';
 import { AskRequired, permissionDenied } from '../auth/permissions.js';
@@ -161,6 +162,11 @@ export function registerRoute<R extends RouteDef>(
       let askEntry: PermissionEntry | undefined;
       const viaAllowAll = authorize(grant, route, lazyTarget, {
         invalidToken: request.invalidToken,
+        // The refused call (VM-1419): a session's CLI offers it to the owner as an owner_action chat request.
+        ownerOnly: () => ({
+          ...ownerOnlyDetails(route.operationId, route.method, request.url, request.body, request.server.redactor),
+          actor: actorOf(request.principal),
+        }),
         allowAll: () => allowAll?.opens(grant, route, lazyTarget) ?? false,
         // permissions.<role> (task VM-898): a layer's explicit value of the route's capability decides.
         ...(permissions && capability

@@ -123,6 +123,18 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   request → 422 as usual. A token answer sent to the owner's inbox (VM-437) holds none and replays. Typed client:
   `RequestOptions.idempotencyKey`, or `idempotencyKeys: 'auto'` (one random key per call); the CLI/MCP send one key
   per invocation and reuse it on their retries.
+- Owner-only routes (task VM-1419): a route whose scopes include **O** but not the caller's answers a controller or
+  run token with 403 `forbidden` ("… not available to controller tokens (owner only)") and `details {reason:
+  "owner_only", operation, method, path (relative to /api/v1, with the query), body? (secrets redacted), owner_action,
+  why?, owner_page?, actor}`. `owner_action: false` when a chat request cannot carry the call — a read, an operation on
+  the refused list of "Apply as owner" (sign-in, tokens, secret values, account logins, danger switches, shells, chat
+  requests) or a body with a redacted secret — with `why` and `owner_page`, where the owner does it. In a controller or
+  chat session (`$VIBEM_RUN_ID`) the CLI turns an offerable one into a `POST /runs/:id/chat-requests` `owner_action`
+  with exactly that call (title `<command>: METHOD path`, `what` = the command line, `why` = `--why <text>` or a
+  default) and waits like for an approval (`--approval-wait`, `$VIBEM_APPROVAL_WAIT`, 120 s for controllers, 0 for
+  chats): applied → the call's result as its own, failed or rejected → exit 1 with the reason, still open → 409
+  `owner_action_pending` (the answer arrives as a message). A run whose session takes no chat requests, and the owner's
+  CLI, keep the plain 403. `permission_denied` (a layer's deny, below) is unchanged.
 - Owner confirmation of destructive controller calls (SPEC §10, task 147): routes marked **‡** below (archive a
   project, remove a repo or a managed volume, a prune/disk GC with `dry_run: false`, create/change/remove an MCP catalog
   entry) answer a controller token with **409 `confirmation_required`** and `details {inbox_item_id, operation,

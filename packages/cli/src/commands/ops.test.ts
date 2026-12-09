@@ -48,7 +48,7 @@ describe('completion scripts', () => {
     }
     // A command added later appears without touching the completion code.
     expect(completionScript('bash', [...registry, cmd(['new', 'thing'])])).toContain(
-      `'new thing|--json --api --help -h --confirm --approval-wait'`,
+      `'new thing|--json --api --help -h --confirm --approval-wait --why'`,
     );
     expect(() => completionScript('fish', registry)).toThrow(/unsupported shell/);
   });

@@ -2670,6 +2670,10 @@ event's `data.placement`.
   failed call (e.g. 409 `confirmation_required`, a stale version) is reported, not retried. **Reject** needs a reason
   and sends `{decision: rejected, reason}`. Only the owner answers (the answer route is owner-only); the session's
   token can neither apply nor replay it. Unanswered proposals expire like every request (7 days, `expires_in_s`).
+  **From a refused call** (task VM-1419): the session need not build the proposal by hand — an owner-only call from
+  the CLI in a controller or chat session answers 403 `owner_only` with the exact call (API.md "Owner-only routes"),
+  and the CLI posts it as this card (`what` = the command line, `why` from `--why`) and waits for the answer like an
+  approval; calls the card may not carry name the owner's page instead.
 - **Plans with checkboxes** (owner 2026-12-06, task VM-999): several proposed items in one window — `vibem chat
   request plan '{"title": "…", "items": [{"id": "api", "kind": "task", "title": "…", "details": "…", "fields":
   [{"key": "priority", "value": 1}, {"key": "type", "value": "feature", "options": ["feature", "bug"]},

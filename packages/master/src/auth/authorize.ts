@@ -1,4 +1,4 @@
-import type { RouteDef } from '@vibem/shared';
+import type { JsonObject, RouteDef } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import { permissionDenied } from './permissions.js';
@@ -143,6 +143,8 @@ export function authorize(
     permission?: () => { allowed: boolean; entry: PermissionEntry } | undefined;
     /** Whether a layer explicitly lets a project-confined caller reach another project (`projects.*_other`). */
     crossProject?: () => boolean;
+    /** `details` of the 403 for an owner-only route (VM-1419: the refused call, see `ownerOnlyDetails`). */
+    ownerOnly?: () => JsonObject;
   } = {},
 ): boolean {
   if (route.scopes.includes('public')) return false;
@@ -161,7 +163,13 @@ export function authorize(
   if (!permission && !scopeAllows(grant, route.scopes)) {
     viaAllowAll = grant.kind === 'controller' && route.scopes.includes('owner') && (opts.allowAll?.() ?? false);
     if (!viaAllowAll) {
-      throw new HttpError(403, 'forbidden', `this endpoint is not available to ${grant.kind} tokens`);
+      const details = route.scopes.includes('owner') ? opts.ownerOnly?.() : undefined;
+      throw new HttpError(
+        403,
+        'forbidden',
+        `this endpoint is not available to ${grant.kind} tokens${details ? ' (owner only)' : ''}`,
+        details,
+      );
     }
   }
   const own = projectRestriction(grant);

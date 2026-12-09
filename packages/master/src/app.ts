@@ -585,6 +585,8 @@ export interface AppDeps {
 
 declare module 'fastify' {
   interface FastifyInstance {
+    /** The master's redactor (vault values and secret shapes; VM-1419: bodies of refused owner-only calls). */
+    redactor?: Redactor;
     /** Scheduled tool updates (task 279); absent without a database or node registry. */
     toolUpdates?: ToolUpdateScheduler;
     /** Git provider used to create project repos and scoped credentials (task 14). */
@@ -925,6 +927,7 @@ export async function buildApp({
     });
   }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  app.decorate('redactor', redactor);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
   const permissionService = db ? new PermissionService(db.repos) : undefined;
   app.decorate('permissions', permissionService);
