@@ -223,7 +223,7 @@ export function ReposPage({ project }: { project: Project }) {
           className="flex min-w-0 items-start gap-3 rounded-md border border-bd bg-s2 px-4 py-3 text-[13px]"
         >
           <div className="min-w-0 flex-1">
-            <p className="font-[600] [overflow-wrap:anywhere]">{`${warned.name} is saved; its remote is not ready yet`}</p>
+            <p className="font-[600] [overflow-wrap:anywhere]">{savedWarningTitle(warned)}</p>
             <ul className="mt-1 list-disc pl-5 text-tx2">
               {warned.warnings!.map((w) => (
                 <li key={w.code} className="[overflow-wrap:anywhere]">
@@ -516,6 +516,13 @@ function Labeled({
  * Roles the Add dialog offers: the workspace repo only comes from project creation (exactly one per project; the
  * server refuses adding another), so it is never offered here (task 346).
  */
+/** Title of the note after a save that came back with warnings (VM-69 remote checks, VM-1380 dropped credential). */
+export function savedWarningTitle(repo: Pick<Repo, 'name' | 'warnings'>): string {
+  return (repo.warnings ?? []).some((w) => w.code !== 'credential_dropped')
+    ? `${repo.name} is saved; its remote is not ready yet`
+    : `${repo.name} is saved; its credential was removed`;
+}
+
 export const ADDABLE_ROLES = ['code', 'reference'] as const;
 
 function RepoDialog({

@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
-import { ADDABLE_ROLES, gitAccountKey, reposKey } from './ReposPage.js';
+import { ADDABLE_ROLES, gitAccountKey, reposKey, savedWarningTitle } from './ReposPage.js';
 import { gitLinksKey } from './Reviews.js';
 import { boardKey } from '../board/model.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY } from '../../ui/git.js';
@@ -76,6 +76,19 @@ function render(path: string, setup?: (c: QueryClient) => void) {
 describe('repos tab (task 339)', () => {
   it('the Add dialog never offers the workspace role (one per project, task 346)', () => {
     expect(ADDABLE_ROLES).toEqual(['code', 'reference']);
+  });
+
+  it('the note after a save names a dropped credential, else the remote that is not ready (VM-1380)', () => {
+    const w = (code: 'remote_empty' | 'branch_missing' | 'credential_dropped') => ({ code, message: code });
+    expect(savedWarningTitle({ name: 'api', warnings: [w('credential_dropped')] })).toBe(
+      'api is saved; its credential was removed',
+    );
+    expect(savedWarningTitle({ name: 'api', warnings: [w('credential_dropped'), w('remote_empty')] })).toBe(
+      'api is saved; its remote is not ready yet',
+    );
+    expect(savedWarningTitle({ name: 'api', warnings: [w('branch_missing')] })).toBe(
+      'api is saved; its remote is not ready yet',
+    );
   });
 
   it('cards with role, remote, branches, credential, read-only and mirrors', () => {
