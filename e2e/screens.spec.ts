@@ -5072,6 +5072,8 @@ test('repos mirrors: last scan (clean / findings, linked to the job) and last pu
 test('repos mirrors managed on the page: add, edit, auto, private, push now, remove; project settings gates as checkboxes (VM-870, VM-1365)', async ({
   page,
 }, info) => {
+  // Many steps (VM-870 + the private mirror of VM-1365): ~28 s alone, over the default budget under load.
+  test.setTimeout(60_000);
   const w = watch(page);
   const p = info.project.name;
   // A long name: the auto-named secret chip must wrap inside the card at 390 px (VM-914).
