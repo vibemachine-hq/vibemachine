@@ -198,7 +198,8 @@ test(
       await expect(results.getByText('new custom entry').first()).toBeVisible({ timeout: loadMs(5_000) });
     }).toPass({ timeout: loadMs(30_000) });
     await results.getByRole('button', { name: 'More places to add graphicsmagick' }).click();
-    await expect(page.getByRole('menuitem', { name: "Shop's list" })).toBeVisible();
+    // Exact (VM-1411): another spec's project 'Swipe shop' on the worker's master adds "Swipe shop's list".
+    await expect(page.getByRole('menuitem', { name: "Shop's list", exact: true })).toBeVisible();
     await check(page, w, info, 'vm875-add-package');
     await page.keyboard.press('Escape');
 

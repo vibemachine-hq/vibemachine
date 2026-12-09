@@ -4315,10 +4315,12 @@ test(
       await page.getByRole('button', { name: '30 days', exact: true }).click();
       await settle(page);
       await expect(line).toContainText('the previous 30 days');
-      expect(asked.get('usage/accounts')?.get('range')).toBe('30d');
-      expect(asked.get('usage/nodes')?.get('range')).toBe('30d');
+      // Polled (VM-1411): a section's request may start after the page went quiet once.
+      const param = (k: string, p: string) => asked.get(k)?.get(p) ?? null;
+      await expect.poll(() => param('usage/accounts', 'range')).toBe('30d');
+      await expect.poll(() => param('usage/nodes', 'range')).toBe('30d');
       for (const k of ['usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs'])
-        expect(asked.get(k)?.get('since')).toBeTruthy();
+        await expect.poll(() => param(k, 'since'), k).toBeTruthy();
 
       // Today: from local midnight, compared with the same hours yesterday.
       await page.getByRole('button', { name: 'Today', exact: true }).click();
@@ -4338,8 +4340,8 @@ test(
       expect(page.url()).toContain(`to=${to}`);
       await expect(line).toContainText('the previous 3 days');
       for (const k of ['usage/accounts', 'usage/nodes', 'usage/breakdown', 'usage/efficiency', 'runs/stats', 'runs']) {
-        expect(asked.get(k)?.get('until'), k).toBeTruthy();
-        expect(asked.get(k)?.get('since'), k).toBeTruthy();
+        await expect.poll(() => param(k, 'until'), k).toBeTruthy();
+        await expect.poll(() => param(k, 'since'), k).toBeTruthy();
       }
       await check(page, w, info, `vm1012-usage-custom-${theme}`);
 
