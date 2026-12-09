@@ -583,6 +583,7 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 |---|---|---|---|
 | GET | /projects/:id/memory `?kind&tag&q&include_superseded` + list conventions (`filter[id]=` finds one entry of any age without a 404, the web's memory links, VM-697) | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--body]` |
 | POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID]` |
+| GET | /memory/:id → `Memory` (task VM-1422; 404 unknown) | O C R | `vibem memory show <id> [--field f]` |
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
 | GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |

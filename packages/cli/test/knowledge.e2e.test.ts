@@ -41,6 +41,41 @@ const parse = <T>(out: string[]) => JSON.parse(out.join('\n')) as T;
 const idOf = (out: string[]) => /^added ([0-9A-Z]{26}) /.exec(out[0] ?? '')?.[1] as string;
 
 describe('vibem memory', () => {
+  it('show prints an entry in full, --json and --field work; ls lists like search without a query (VM-1422)', async () => {
+    // A project of its own: the other tests count the entries of know-proj.
+    await vibem(['project', 'new', 'Mem Show']);
+    const S = { env: { VIBEM_PROJECT: 'mem-show' } };
+    const key = await newTask('mem-show', 'Show me');
+    const a = await vibem(
+      ['memory', 'add', '-k', 'decision', 'Keep the queue in SQLite', '-b', '-', '--tag', 'queue', '--task', key],
+      { ...S, stdin: 'Line one.\nLine two.\n' },
+    );
+    const id = idOf(a.out);
+    const show = await vibem(['memory', 'show', id]);
+    expect(show.code).toBe(0);
+    expect(show.out).toEqual([
+      `${id}  decision`,
+      'title: Keep the queue in SQLite',
+      'tags: #queue',
+      expect.stringMatching(/^tasks: [0-9A-Z]{26}$/),
+      'source: owner',
+      expect.stringMatching(/^created: \d{4}-/),
+      '',
+      'Line one.',
+      'Line two.',
+    ]);
+    expect(parse<{ id: string; body: string }>((await vibem(['memory', 'show', id, '--json'])).out)).toMatchObject({
+      id,
+      body: expect.stringContaining('Line one.\nLine two.'),
+    });
+    expect((await vibem(['memory', 'show', id, '--field', 'kind'])).out).toEqual(['decision']);
+    const missing = await vibem(['memory', 'show', '01ARZ3NDEKTSV4RRFFQ69G5FAV']);
+    expect(missing.code).not.toBe(0);
+    const ls = await vibem(['memory', 'ls', '--tag', 'queue'], S);
+    expect(ls.out).toEqual([expect.stringContaining(id)]);
+    expect((await vibem(['memory', 'list', '--kind', 'decision'], S)).out).toEqual([expect.stringContaining(id)]);
+  });
+
   it('add, search (query, kind, tag, superseded, list flags), set, rm', async () => {
     const key = await newTask('know-proj', 'Storage');
     const a = await vibem(

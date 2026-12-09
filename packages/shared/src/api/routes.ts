@@ -2129,6 +2129,15 @@ const coreRoutes = defineRoutes({
     response: Memory,
     status: 201,
   },
+  getMemory: {
+    method: 'GET',
+    path: '/memory/:id',
+    summary: 'Get a memory entry (task VM-1422)',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Memory,
+  },
   updateMemory: {
     method: 'PATCH',
     path: '/memory/:id',

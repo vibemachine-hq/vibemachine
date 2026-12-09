@@ -273,6 +273,29 @@ describe('vibem config', () => {
     expect(back.out).toEqual(['schedule.quiet_hours = "23:00-08:00"']);
   });
 
+  it('get <path> of an unset key says so with its default; an unknown key fails with a did-you-mean (VM-1422)', async () => {
+    await vibem(['project', 'new', 'Unset Proj']);
+    const unset = await vibem(['config', 'get', 'schedule.quiet_hours', '-p', 'unset-proj']);
+    expect(unset.code).toBe(0);
+    expect(unset.out).toEqual(['schedule.quiet_hours: not set (project)', '  default: "23:00-08:00"']);
+    // A key without a default: only the note.
+    const none = await vibem(['config', 'get', 'budget.per_run_usd', '--global']);
+    expect(none.out[0]).toBe('budget.per_run_usd: not set (global)');
+    // A set key prints as before.
+    await vibem(['config', 'set', 'modes.dev.effort', 'high', '-p', 'unset-proj']);
+    expect((await vibem(['config', 'get', 'modes.dev.effort', '-p', 'unset-proj'])).out).toEqual([
+      'modes.dev.effort = "high"',
+    ]);
+    const typo = await vibem(['config', 'get', 'schedule.quiet_hour', '-p', 'unset-proj']);
+    expect(typo.code).not.toBe(0);
+    expect(typo.err.join('\n')).toContain(
+      'unknown config key schedule.quiet_hour — did you mean schedule.quiet_hours?',
+    );
+    const top = await vibem(['config', 'get', 'budgett', '--global']);
+    expect(top.code).not.toBe(0);
+    expect(top.err.join('\n')).toContain('did you mean budget?');
+  });
+
   it('check lists settings naming missing entities; unknown MCP servers are refused (task VM-124)', async () => {
     expect((await vibem(['config', 'check'])).out).toEqual([
       'no setting names a missing account, secret, MCP server or skill',

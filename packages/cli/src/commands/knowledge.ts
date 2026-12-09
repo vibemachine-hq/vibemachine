@@ -76,6 +76,54 @@ function searchFilters(ctx: Context): { open?: boolean; status?: string; match?:
   };
 }
 
+const memoryListOptions: Command['options'] = {
+  project: projectOpt,
+  kind: {
+    type: 'string',
+    short: 'k',
+    multiple: true,
+    value: '<kind,…>',
+    description: 'only these kinds (repeatable or a,b)',
+  },
+  tag: {
+    type: 'string',
+    multiple: true,
+    value: '<tag,…>',
+    description: 'only entries with one of these tags (a,b)',
+  },
+  superseded: { type: 'boolean', description: 'include superseded entries' },
+  body: { type: 'boolean', short: 'b', description: 'print the bodies too' },
+};
+
+/** `memory search` and `memory ls` (VM-1422: ls = search without a query). */
+async function listMemory(ctx: Context): Promise<void> {
+  const id = ctx.project();
+  const q = ctx.arg('query');
+  const extra = {
+    ...(q ? { q } : {}),
+    ...ctx.anyOf('kind', ['tag', 'tag', 'tags']),
+    ...(ctx.flag('superseded') ? { include_superseded: true } : {}),
+  };
+  const format = ctx.flag('body')
+    ? (m: Memory) => [memoryLine(m), ...(m.body ? clean(m.body).split('\n') : []).map((l) => `  ${l}`)].join('\n')
+    : memoryLine;
+  await ctx.list((query) => ctx.call('listMemory', { params: { id }, query: query as never }), format, extra);
+}
+
+/** A memory entry in full (VM-1422). */
+function memoryDetail(m: Memory): string[] {
+  return [
+    `${m.id}  ${m.kind}`,
+    `title: ${clean(m.title)}`,
+    ...(m.tags.length > 0 ? [`tags: #${m.tags.join(' #')}`] : []),
+    ...(m.task_ids.length > 0 ? [`tasks: ${m.task_ids.join(', ')}`] : []),
+    `source: ${m.source}`,
+    `created: ${m.created_at}`,
+    ...(m.superseded_by ? [`superseded by: ${m.superseded_by}`] : []),
+    ...(m.body ? ['', ...clean(m.body).split('\n')] : []),
+  ];
+}
+
 export const knowledgeCommands: Command[] = [
   // ── Memory ──────────────────────────────────────────────────────────────
   {
@@ -117,36 +165,23 @@ export const knowledgeCommands: Command[] = [
     summary: 'search project memory (words prefix-matched, best first; no query = newest first)',
     args: [{ name: 'query' }],
     list: true,
-    options: {
-      project: projectOpt,
-      kind: {
-        type: 'string',
-        short: 'k',
-        multiple: true,
-        value: '<kind,…>',
-        description: 'only these kinds (repeatable or a,b)',
-      },
-      tag: {
-        type: 'string',
-        multiple: true,
-        value: '<tag,…>',
-        description: 'only entries with one of these tags (a,b)',
-      },
-      superseded: { type: 'boolean', description: 'include superseded entries' },
-      body: { type: 'boolean', short: 'b', description: 'print the bodies too' },
-    },
+    options: memoryListOptions,
+    run: listMemory,
+  },
+  {
+    path: ['memory', 'ls'],
+    summary: 'list project memory, newest first (memory search without a query)',
+    list: true,
+    options: memoryListOptions,
+    run: listMemory,
+  },
+  {
+    path: ['memory', 'show'],
+    summary: 'print a memory entry in full: kind, title, body, tags, tasks, source, dates',
+    args: [{ name: 'id', required: true }],
     async run(ctx) {
-      const id = ctx.project();
-      const q = ctx.arg('query');
-      const extra = {
-        ...(q ? { q } : {}),
-        ...ctx.anyOf('kind', ['tag', 'tag', 'tags']),
-        ...(ctx.flag('superseded') ? { include_superseded: true } : {}),
-      };
-      const format = ctx.flag('body')
-        ? (m: Memory) => [memoryLine(m), ...(m.body ? clean(m.body).split('\n') : []).map((l) => `  ${l}`)].join('\n')
-        : memoryLine;
-      await ctx.list((query) => ctx.call('listMemory', { params: { id }, query: query as never }), format, extra);
+      const m = await ctx.call('getMemory', { params: { id: ctx.arg('id') as string } });
+      ctx.print(m, () => memoryDetail(m));
     },
   },
   {
