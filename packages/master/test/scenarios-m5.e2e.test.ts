@@ -2,7 +2,7 @@
 // in-process node, mock Claude CLI as local processes (no Docker, no subscription). Steer is covered by
 // run-control.e2e.test.ts (task 316). The controller acts through the `vibem` CLI with its session token
 // (`controller:<project>`), the same API and scope checks the built-in vibem MCP server uses.
-import type { Run, Task } from '@vibem/shared';
+import { editedMessageOf, type Run, type Task } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createWorld, until, type World } from './scenarios/world.js';
 
@@ -210,6 +210,64 @@ describe('M5 scenarios (task 315)', () => {
       expect(after.body.items.find((i) => i.text === 'Also check the README.')).toMatchObject({ state: 'delivered' });
       const order = (await texts(w, id)).filter((t) => /First answer done|Got: /.test(t));
       expect(order).toEqual(['text: First answer done.', 'text: Got: Also check the README.']);
+      await w.api<Run>('POST', `/runs/${id}/stop`, {});
+      await w.waitEnded(id);
+    },
+  );
+
+  it(
+    'Stop ends the reply in progress and keeps what it wrote; Edit re-runs the last message (task VM-1415)',
+    { timeout: 120_000 },
+    async () => {
+      world = await createWorld({ providers: ['claude'], config: { modes: { dev: CLAUDE } } });
+      const w = world;
+      w.queue = [
+        JSON.stringify({ turns: [{ steps: ['Deploying to prod…', { delay: 60_000 }, 'Deployed to prod.'] }] }),
+        // The stopped session resumes in a new CLI process.
+        JSON.stringify({ turns: [{ steps: ['Got: {{prompt}}'] }] }),
+      ];
+      const said = await w.api<Run>('POST', '/projects/demo/controller', { text: 'deploy shop' });
+      expect(said.status, JSON.stringify(said.body)).toBe(200);
+      const id = said.body.id;
+      await eventually(async () => (await texts(w, id)).some((t) => t.includes('Deploying to prod')), 30_000, 'turn 1');
+      const busy = await w.api<{ busy: boolean; items: { id: string; text: string; state: string }[] }>(
+        'GET',
+        `/runs/${id}/inputs`,
+      );
+      expect(busy.body.busy).toBe(true);
+      const last = busy.body.items.at(-1)!;
+      expect(last).toMatchObject({ text: 'deploy shop', state: 'delivered' });
+      // Stop: the turn ends within seconds, the session is kept (idle) and what it wrote stays.
+      const t0 = Date.now();
+      const stopped = await w.api<Run>('POST', `/runs/${id}/turn/stop`);
+      expect(stopped.status, JSON.stringify(stopped.body)).toBe(200);
+      await eventually(
+        async () => (await w.api<Run>('GET', `/runs/${id}`)).body.status === 'idle',
+        15_000,
+        'session idle after the stop',
+      );
+      expect(Date.now() - t0).toBeLessThan(15_000);
+      expect((await texts(w, id)).some((t) => t.includes('Deploying to prod'))).toBe(true);
+      expect((await texts(w, id)).some((t) => t.includes('Deployed to prod.'))).toBe(false);
+      expect(w.db.repos.events.list({ type: 'run.turn_stopped' })).toHaveLength(1);
+      // No turn runs: a second stop is refused.
+      expect((await w.api('POST', `/runs/${id}/turn/stop`)).status).toBe(409);
+      // Edit the last message: the edited text resumes the session, the old one is superseded.
+      const edited = await w.api<{ id: string; text: string }>('POST', `/runs/${id}/inputs/${last.id}/rerun`, {
+        text: 'deploy shop to staging',
+      });
+      expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+      expect(editedMessageOf(edited.body.text)).toEqual({ text: 'deploy shop to staging', edited: true });
+      await eventually(
+        async () => (await texts(w, id)).some((t) => t.includes('deploy shop to staging')),
+        30_000,
+        'turn 2 with the edited message',
+      );
+      expect(w.db.repos.events.list({ type: 'run.input.superseded' })).toEqual([
+        expect.objectContaining({ data: expect.objectContaining({ input_id: last.id, by: edited.body.id }) }),
+      ]);
+      // Only the last message can be edited.
+      expect((await w.api('POST', `/runs/${id}/inputs/${last.id}/rerun`, { text: 'x' })).status).toBe(409);
       await w.api<Run>('POST', `/runs/${id}/stop`, {});
       await w.waitEnded(id);
     },

@@ -2270,6 +2270,9 @@ describe('turns and held messages (task VM-172)', () => {
       expect.objectContaining({ input_id: first!.id, by: made.id, stopped: true }),
     ]);
     expect(types(chat.id, 'run.input').at(-1)).toMatchObject({ input_id: made.id, supersedes: first!.id });
+    // Edited again while it waits for the stopped turn: changed in place, still telling the session to drop the answer.
+    const queued = await runs.rerunInput(mdb.repos.runs.get(chat.id)!, made.id, 'deploy to staging', 'owner', true);
+    expect(queued).toMatchObject({ id: made.id, state: 'queued', text: editedMessage('deploy to staging') });
     const before = sent.length;
     runs.idle(mdb.repos.runs.get(chat.id)!, 'reply stopped by owner', `node:${nodeId}`);
     await vi.waitFor(() => expect(sent.length).toBe(before + 1));

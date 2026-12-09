@@ -18,6 +18,8 @@ import {
   Loader2,
   Lock,
   Paperclip,
+  Pencil,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -60,10 +62,12 @@ import {
   groupTools,
   withCompactionState,
   withDays,
+  withSuperseded,
   type ToolGroup,
   type ViewItem,
 } from './model.js';
 import { VirtualList } from './VirtualList.js';
+import { useOwnerEdit } from './ownerEdit.js';
 
 // ── data ──────────────────────────────────────────────────────────────────
 
@@ -186,9 +190,19 @@ const FILTERS: { id: TranscriptFilter; label: string; match: (b: Block) => boole
       b.type === 'compaction' ||
       b.type === 'compacting' ||
       b.type === 'wakeup' ||
-      b.type === 'chat_request',
+      b.type === 'chat_request' ||
+      b.type === 'stopped' ||
+      b.type === 'superseded',
   },
-  { id: 'tools', label: 'Tools', match: (b) => b.type === 'tool' || b.type === 'todos' || b.type === 'background' },
+  {
+    id: 'tools',
+    label: 'Tools',
+    match: (b) =>
+      b.type === 'tool' ||
+      b.type === 'todos' ||
+      b.type === 'background' ||
+      (b.type === 'superseded' && b.blocks.some((x) => x.type === 'tool')),
+  },
   {
     id: 'problems',
     label: 'Problems',
@@ -408,7 +422,8 @@ export function TranscriptView({
 }) {
   const [filter, setFilter] = useState<TranscriptFilter>('all');
   // The running turn's live usage (task VM-938) counts in the stats but is no row.
-  const blocks = useMemo(() => allBlocks.filter((b) => !(b.type === 'usage' && b.live)), [allBlocks]);
+  // The answer to a message the owner edited is one collapsed row (task VM-1415).
+  const blocks = useMemo(() => withSuperseded(allBlocks.filter((b) => !(b.type === 'usage' && b.live))), [allBlocks]);
   const [expanded, setExpanded] = useState(() => new Set(defaultExpanded));
   // Tool call groups (VM-51): collapsed unless a call failed or "Expand all tool calls" is on (remembered); the
   // owner's own toggles win.
@@ -466,6 +481,9 @@ export function TranscriptView({
       if (b.type === 'group') {
         if (!isOpen(b)) return 48;
         return 52 + b.tools.reduce((n, t) => n + estimateHeight(t) + (expanded.has(t.key) ? 160 : 0) + 4, 0);
+      }
+      if (b.type === 'superseded' && expanded.has(b.key)) {
+        return 52 + b.blocks.reduce((n, x) => n + estimateHeight(x) + 12, 0);
       }
       return expanded.has(b.key) ? estimateHeight(b) + 160 : estimateHeight(b);
     },
@@ -672,17 +690,51 @@ export function ownerBlockStyle(block: Pick<OwnerBlock, 'action' | 'by'>): 'bubb
 }
 
 function OwnerBubble({ block }: { block: OwnerBlock }) {
+  // Edit of the owner's last sent message (task VM-1415).
+  const edit = useOwnerEdit();
+  const editable = Boolean(edit && block.inputId && edit.inputId === block.inputId && !block.parts?.length);
+  const editing = Boolean(edit && block.inputId && edit.editing === block.inputId);
   return (
     <div className="flex justify-end px-1">
       <article
         data-owner-message
-        className={`max-w-[min(85%,72ch)] min-w-0 rounded-lg bg-s3 px-3 py-2 ${block.dropped ? 'opacity-60' : ''}`}
+        {...(block.supersededBy ? { 'data-superseded': '' } : {})}
+        {...(editing ? { 'data-editing': '' } : {})}
+        className={`max-w-[min(85%,72ch)] min-w-0 rounded-lg bg-s3 px-3 py-2 ${block.dropped || block.supersededBy ? 'opacity-60' : ''} ${editing ? 'ring-1 ring-ac' : ''}`}
       >
-        <p className="text-right font-mono text-[11px] text-tx3">
-          {block.by && block.by !== 'owner' ? `${block.by} · ` : 'owner · '}
-          <time dateTime={block.at} title={messageFullTime(block.at)}>
-            {messageTime(block.at)}
-          </time>
+        <p className="flex flex-wrap items-center justify-end gap-x-1.5 gap-y-0.5 text-right font-mono text-[11px] text-tx3">
+          <span>
+            {block.by && block.by !== 'owner' ? `${block.by} · ` : 'owner · '}
+            <time dateTime={block.at} title={messageFullTime(block.at)}>
+              {messageTime(block.at)}
+            </time>
+          </span>
+          {block.edited ? (
+            <span className="rounded-sm bg-s2 px-1 font-sans text-[11px] text-tx2" title="You edited this message">
+              edited
+            </span>
+          ) : null}
+          {block.supersededBy ? (
+            <span
+              className="rounded-sm bg-s2 px-1 font-sans text-[11px] text-tx2"
+              title="You edited this message; the edited version below replaced it"
+            >
+              replaced by an edit
+            </span>
+          ) : null}
+          {editable && !editing ? (
+            <button
+              type="button"
+              onClick={() => edit!.start(block.inputId!, block.text)}
+              title="Edit this message: the reply is stopped and answered again from the edited text"
+              aria-label="Edit message"
+              className="inline-flex items-center gap-1 rounded-sm px-1 font-sans text-[11px] text-tx2 hover:bg-s2 hover:text-tx max-md:min-h-9 max-md:px-2"
+            >
+              <Pencil size={11} aria-hidden="true" />
+              Edit
+            </button>
+          ) : null}
+          {editing ? <span className="font-sans text-[11px] text-ac">editing…</span> : null}
           {/* A message the agent never got (task VM-173). */}
           {block.dropped ? (
             <span className="ml-1.5 rounded-sm bg-s2 px-1 font-sans text-[11px] text-tx2">
@@ -1033,6 +1085,15 @@ function BlockRow({
           </span>
         </p>
       );
+    case 'stopped':
+      return (
+        <CentredDivider label="Reply stopped" at={block.at}>
+          <Square size={11} className="shrink-0 text-tx2" aria-hidden="true" />
+          <span className="font-semibold text-tx2">{`Reply stopped${block.by && block.by !== 'owner' ? ` by ${block.by}` : ''}`}</span>
+        </CentredDivider>
+      );
+    case 'superseded':
+      return <SupersededAnswer block={block} open={open} onToggle={onToggle} />;
     case 'compacting':
       return block.failed ? (
         <CentredDivider label="Compaction failed" at={block.at} tone="red">
@@ -1042,6 +1103,88 @@ function BlockRow({
         <PendingDivider label="Compacting context…" since={block.at} />
       );
   }
+}
+
+/**
+ * The answer to a message the owner edited (task VM-1415): collapsed to one row, the blocks inside on demand (they
+ * render like any other row, without virtualisation: an answer is short next to a whole session).
+ */
+function SupersededAnswer({
+  block,
+  open,
+  onToggle,
+}: {
+  block: Extract<Block, { type: 'superseded' }>;
+  open: boolean;
+  onToggle: (key: string) => void;
+}) {
+  const [inner, setInner] = useState(() => new Set<string>());
+  const toggleInner = useCallback(
+    (key: string) =>
+      setInner((s) => {
+        const n = new Set(s);
+        if (n.has(key)) n.delete(key);
+        else n.add(key);
+        return n;
+      }),
+    [],
+  );
+  const messages = block.blocks.filter((b) => b.type === 'message').length;
+  const tools = block.blocks.filter((b) => b.type === 'tool').length;
+  const what = [messages ? plural(messages, 'message') : null, tools ? plural(tools, 'tool call') : null].filter(
+    Boolean,
+  );
+  return (
+    <div data-superseded-answer className="rounded-md border border-dashed border-bd">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => onToggle(block.key)}
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
+      >
+        <ChevronRight
+          size={13}
+          className={`shrink-0 transition-transform ${open ? 'rotate-90' : ''}`}
+          aria-hidden="true"
+        />
+        <span className="min-w-0 flex-1">
+          <span className="font-semibold text-tx2">Earlier answer</span>
+          <span className="text-tx3">
+            {` · superseded by your edit${block.stopped ? ' · stopped' : ''}${what.length ? ` · ${what.join(', ')}` : ''}`}
+          </span>
+        </span>
+        <span className="shrink-0 font-mono text-[11px] text-tx3" title={fullTime(block.at)}>
+          {messageTime(block.at)}
+        </span>
+      </button>
+      {open ? (
+        <div className="flex flex-col gap-3 border-t border-dashed border-bd px-2 py-2 opacity-75">
+          {groupTools(block.blocks).map((b) =>
+            b.type === 'group' ? (
+              <ToolGroupRow
+                key={b.key}
+                group={b}
+                open={inner.has(b.key)}
+                onToggleGroup={(key, on) =>
+                  setInner((s) => {
+                    const n = new Set(s);
+                    if (on) n.add(key);
+                    else n.delete(key);
+                    return n;
+                  })
+                }
+                expanded={inner}
+                onToggle={toggleInner}
+                running={undefined}
+              />
+            ) : (
+              <BlockRow key={b.key} block={b as Block} open={inner.has(b.key)} onToggle={toggleInner} running={false} />
+            ),
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /** A resume that found no conversation (task VM-252): what happened to the message instead of an error. */

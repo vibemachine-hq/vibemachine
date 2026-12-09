@@ -6,6 +6,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CHAT_REQUEST_KINDS,
+  editedMessageOf,
   parseChatRequestMessage,
   type ActivityEvent,
   type ChatRequest,
@@ -27,6 +28,8 @@ interface InputFacts {
   deliveredAt?: string;
   group?: string;
   cancelled?: boolean;
+  /** Replaced by this edited message (task VM-1415). */
+  supersededBy?: string;
 }
 
 function factsOf(
@@ -48,6 +51,7 @@ function factsOf(
       if (typeof e.data.delivered_at === 'string') f.deliveredAt = e.data.delivered_at;
       if (typeof e.data.group === 'string') f.group = e.data.group;
     } else if (e.type === 'run.input.dropped' && e.data.reason === 'cancelled') f.cancelled = true;
+    else if (e.type === 'run.input.superseded' && typeof e.data.by === 'string') f.supersededBy = e.data.by;
     out.set(id, f);
   }
   return out;
@@ -78,7 +82,9 @@ export function ownerBlocks(
     const f = (id ? facts.get(id) : undefined) ?? {};
     if (r?.state === 'queued') continue;
     if (r ? r.state === 'dropped' && r.drop_reason === 'cancelled' : f.cancelled) continue;
-    const text = r ? r.text : (f.text ?? (typeof e.data.text === 'string' ? e.data.text : ''));
+    // An edited message (task VM-1415) carries a line for the session in front of its text: shown as "edited".
+    const sent = editedMessageOf(r ? r.text : (f.text ?? (typeof e.data.text === 'string' ? e.data.text : '')));
+    const text = sent.text;
     const answer = answerOf(text, e.data);
     const deliveredAt = r ? (r.state === 'delivered' ? r.delivered_at : null) : (f.deliveredAt ?? null);
     const block: OwnerBlock = {
@@ -89,6 +95,9 @@ export function ownerBlocks(
       action: 'message',
       text,
       by: e.actor,
+      ...(id ? { inputId: id } : {}),
+      ...(sent.edited ? { edited: true } : {}),
+      ...(f.supersededBy ? { supersededBy: f.supersededBy } : {}),
       ...(answer ? { answer } : {}),
       ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
@@ -167,6 +176,33 @@ export function linkAnswers(blocks: readonly Block[], requests: readonly ChatReq
     const request = byId.get(b.answer.requestId);
     return request ? { ...b, answer: { ...b.answer, request, kind: b.answer.kind ?? request.kind } } : b;
   });
+}
+
+/** `run.turn_stopped` events of a session (task VM-1415); under {@link inputsKey}, so run events refresh it. */
+export const stopsKey = (runId: string) => ['runs', runId, 'inputs', 'stops'] as const;
+
+/** The owner stopped a reply (`run.turn_stopped`, task VM-1415): a divider where it happened. */
+export function stoppedBlocks(events: readonly Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'>[]): Block[] {
+  return events
+    .map((e) => ({
+      type: 'stopped' as const,
+      key: `stopped-${e.id}`,
+      seq: 0,
+      at: typeof e.data.stopped_at === 'string' ? e.data.stopped_at : e.ts,
+      by: e.actor,
+    }))
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/**
+ * The message the owner may edit after sending it (task VM-1415): their last delivered message while nothing is
+ * queued after it (queued ones are edited in the queue). Null when there is none.
+ */
+export function editableInput(items: readonly RunInputRecord[] | undefined, actor = 'owner'): RunInputRecord | null {
+  if (!items?.length || items.some((r) => r.state === 'queued')) return null;
+  const last = items.filter((r) => r.state === 'delivered').at(-1);
+  if (!last || last.actor !== actor || parseChatRequestMessage(last.text)) return null;
+  return last;
 }
 
 export const deliveryKey = (runId: string) => ['runs', runId, 'delivery'] as const;

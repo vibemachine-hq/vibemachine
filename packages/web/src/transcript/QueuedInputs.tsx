@@ -5,7 +5,7 @@
  * message list as one bubble where the agent got them (task VM-1416: several queued messages are one group here too).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { chatRequestAnswerLines, type ChatRequest, type RunInputRecord } from '@vibem/shared';
+import { chatRequestAnswerLines, editedMessageOf, type ChatRequest, type RunInputRecord } from '@vibem/shared';
 import { Pencil, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
@@ -56,6 +56,8 @@ function QueuedAnswer({ answer, text }: { answer: OwnerAnswer; text: string }) {
 }
 
 function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readonly ChatRequest[] }) {
+  // An edited message waiting for its stopped turn (task VM-1415) shows without the line for the session.
+  const shown = editedMessageOf(item.text);
   const parsed = answerOf(item.text, {});
   const request = parsed ? requests.find((r) => r.id === parsed.requestId) : undefined;
   const answer: OwnerAnswer | null = parsed ? { ...parsed, ...(request ? { request } : {}) } : null;
@@ -88,7 +90,7 @@ function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readon
           <span className="ml-auto flex shrink-0 gap-1">
             {/* An answer is the window's to change, not free text. */}
             {answer ? null : (
-              <Button square label="Edit queued message" onClick={() => setEditing(item.text)}>
+              <Button square label="Edit queued message" onClick={() => setEditing(shown.text)}>
                 <Pencil size={13} aria-hidden="true" />
               </Button>
             )}
@@ -101,7 +103,10 @@ function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readon
       {answer && editing === null ? (
         <QueuedAnswer answer={answer} text={item.text} />
       ) : editing === null ? (
-        <p className="text-[13px] break-words whitespace-pre-wrap text-tx2 opacity-80">{item.text}</p>
+        <p className="text-[13px] break-words whitespace-pre-wrap text-tx2 opacity-80">
+          {shown.text}
+          {shown.edited ? <span className="ml-1.5 text-[11px] text-tx3">(edited)</span> : null}
+        </p>
       ) : (
         <div className="flex flex-col gap-1.5">
           <textarea

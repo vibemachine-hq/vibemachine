@@ -1,6 +1,7 @@
 import { boundedSet } from '../bounded-map.js';
 import {
   editedMessage,
+  editedMessageOf,
   nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
@@ -973,6 +974,20 @@ export class RunService {
     const prepared = await this.prepareAttachments(run, attached, actor);
     const message = interactive ? messageWithAttachments(interactive.message ?? '', prepared.refs) : '';
     if (interactive && message) {
+      // Delivered with the start, like later messages (task VM-1415: the owner may edit it while it is the last one).
+      const inputId = newId();
+      const at = new Date(this.now()).toISOString();
+      this.remember({
+        id: inputId,
+        run_id: run.id,
+        text: message,
+        actor,
+        state: 'delivered',
+        created_at: at,
+        delivered_at: at,
+        dropped_at: null,
+        drop_reason: null,
+      });
       this.opts.events?.publish({
         type: 'run.input',
         actor,
@@ -984,6 +999,7 @@ export class RunService {
           attachmentsSuffix(prepared.refs),
         data: {
           text: interactive.message ?? '',
+          input_id: inputId,
           started: true,
           mode: run.mode,
           ...interactive.meta,
@@ -1623,7 +1639,10 @@ export class RunService {
   editInput(run: Run, inputId: string, text: string, actor: string, owner: boolean): RunInputRecord {
     const { list, index } = this.heldFor(run, inputId, actor, owner);
     const m = list[index]!;
-    m.text = text;
+    // An edited message waiting for the stopped turn (task VM-1415) keeps the line telling the session to drop its
+    // earlier answer.
+    m.text = editedMessageOf(m.text).edited ? editedMessage(editedMessageOf(text).text) : text;
+    text = m.text;
     this.opts.events?.publish({
       type: 'run.input.updated',
       actor,
