@@ -30,6 +30,7 @@ import { ProviderSync } from '../src/git/provider-sync.js';
 import Fastify from 'fastify';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
 import { freeTestPort } from './ports.js';
+import { releaseMaster, stepStatus } from './release-pipeline.js';
 import { gitCredentials, readProxyUrl, REMOTE_CREDS_ENV, remoteCredentials } from '../../node/src/runs.js';
 import {
   credentialHelperScript,
@@ -404,6 +405,74 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     expect(await git.commitChecks!('it-rel', 'nope')).toBeNull();
     await git.deleteRepo('it-rel');
   }, 120_000);
+
+  it('release pipeline (VM-1361): merges develop into main and tags it; the same version is refused; red CI stops', async () => {
+    await git.createRepo({ name: 'it-release' });
+    const pkg = (v: string) => `{\n  "name": "it-release",\n  "version": "${v}"\n}\n`;
+    await git.seedFiles({
+      repo: 'it-release',
+      files: [{ path: 'package.json', content: pkg('0.4.0') }],
+      message: 'init',
+    });
+    await git.commitFiles({ repo: 'it-release', files: [{ path: 'a.txt', content: 'a\n' }], message: 'a' });
+    const api = async (method: string, path: string, body?: unknown) => {
+      const r = await fetch(`${url}/api/v1/repos/${owner}/it-release${path}`, {
+        method,
+        headers: { authorization: `token ${token}`, 'content-type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      return (r.status === 204 ? {} : await r.json()) as Record<string, unknown>;
+    };
+    const head = async (b: string) => ((await api('GET', `/branches/${b}`)).commit as { id: string }).id;
+    await api('POST', '/branches', { new_branch_name: 'develop', old_branch_name: 'main' });
+    const develop = (files: { path: string; content: string }[], message: string) =>
+      git.commitFiles({ repo: 'it-release', files, message, branch: 'develop' });
+    await develop([{ path: 'package.json', content: pkg('0.5.0') }], 'chore(release): v0.5.0');
+    await api('POST', `/statuses/${await head('develop')}`, { state: 'success', context: 'ci/gate' });
+
+    const m = await releaseMaster({ git, repo: 'it-release' });
+    try {
+      const id = await m.addRelease();
+      const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+      expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+
+      // A release: develop merged into main with a merge commit (both parents), tagged v0.5.0.
+      const before = await head('main');
+      const dev = await head('develop');
+      const first = await m.release(id);
+      expect(first.status, JSON.stringify(first.steps)).toBe('succeeded');
+      const main = await head('main');
+      const commit = (await api('GET', `/git/commits/${main}`)) as { parents: { sha: string }[] };
+      expect(commit.parents.map((p) => p.sha).sort()).toEqual([before, dev].sort());
+      expect(await git.tagSha!('it-release', 'v0.5.0')).toBe(main);
+      expect(((await api('GET', '/tags/v0.5.0')) as { message?: string }).message?.trim()).toBe('VibeMachine v0.5.0');
+      expect(await git.readFile!({ repo: 'it-release', path: 'package.json', branch: 'main' })).toMatchObject({
+        content: pkg('0.5.0'),
+      });
+
+      // develop moves on without a version bump: refused before the merge, main and the tag unchanged.
+      await develop([{ path: 'b.txt', content: 'b\n' }], 'feat: b');
+      await api('POST', `/statuses/${await head('develop')}`, { state: 'success', context: 'ci/gate' });
+      const second = await m.release(id);
+      expect(second.status).toBe('failed');
+      expect(stepStatus(second)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
+      expect(second.steps.find((s) => s.name === 'new-version')!.error).toContain('tag v0.5.0 exists already');
+      expect(await head('main')).toBe(main);
+
+      // The next version with a red CI: stopped before the merge.
+      await develop([{ path: 'package.json', content: pkg('0.5.1') }], 'chore(release): v0.5.1');
+      await api('POST', `/statuses/${await head('develop')}`, { state: 'failure', context: 'ci/gate' });
+      const red = await m.release(id);
+      expect(red.status).toBe('failed');
+      expect(stepStatus(red)).toMatchObject({ 'new-version': 'succeeded', 'develop-green': 'failed' });
+      expect(red.steps.find((s) => s.name === 'develop-green')!.error).toContain('failing: ci/gate');
+      expect(await head('main')).toBe(main);
+      expect(await git.tagSha!('it-release', 'v0.5.1')).toBeNull();
+    } finally {
+      await m.close();
+      await git.deleteRepo('it-release');
+    }
+  }, 180_000);
 
   it('POST /projects creates the repos in Gitea with the workspace template (task 15)', async () => {
     const mdb = memoryDb();
