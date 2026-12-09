@@ -103,13 +103,18 @@ So a release is: prepare it on `develop` (version and changelog, steps 1–4), t
    vibem pipeline test release -p vibe-machine
    ```
 
-6. **By hand** (only when the pipeline cannot run, owner). Merge `develop` into `main` with a merge commit and tag it
-   on GitHub:
+6. **By hand** (only when the pipeline cannot run, owner). GitHub is the repo itself (`origin` =
+   `https://github.com/vibemachine-hq/vibemachine.git`), not a mirror: merge `develop` into `main` with a merge commit
+   and push the branch and the tag there directly, with the owner's own GitHub login:
 
    ```sh
    git fetch origin && git checkout main && git merge --no-ff origin/develop -m "Release v$v"
    git tag -a v$v -m "VibeMachine v$v" && git push origin main v$v
    ```
+
+   `main`'s ruleset lets only the App and the bypass list update it: the push needs the owner on that list (e.g. the
+   Organization admin role). Backup mirrors of the repo (a Gitea, for example) get `main` with the next mirror push
+   and never need the tag: the workflows run on GitHub only.
 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.

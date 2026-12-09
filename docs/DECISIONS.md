@@ -4318,3 +4318,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   UTC only when develop changed and its CI passed, as `X.Y.Z-nightly.YYYYMMDD` (the next patch: semver puts it after
   the current release and before the next) and gets a git tag of the same name, because install.sh and the
   install.sh self-update read compose files and install.sh by the image tag's name. CI now runs on pushes to develop.
+- **2026-12-09 — GitHub is the primary host of the code repo; the Gitea keeps a backup mirror (task VM-1379, after
+  the VM-1355 cutover).** The owner's move to GitHub (decision log 2026-12-08) was carried out: the code repo lives at
+  `github.com/vibemachine-hq/vibemachine`, runs merge into `develop` there through the GitHub App, `main` changes only
+  through the `release` pipeline, and the former primary Gitea gets a private auto backup mirror after every merge.
+  This replaces the "push mirror of the primary Gitea's `main`" in decision 68; the public/private split itself
+  stays. Release tags are pushed to GitHub directly (`docs/RELEASING.md` step 6). The live cutover showed that
+  `PATCH` of a repo's `remote` keeps its `credential`: a repo moved to the new provider must have it cleared
+  (`vibem repo set <repo> --no-credential`) before `vibem project move-git`, or the move counts it as not hosted and
+  gives it no provider access.
