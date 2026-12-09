@@ -230,7 +230,9 @@ describe('self target (VM-1345)', () => {
     const D = `sha256:${'f'.repeat(64)}`;
     const pinned = target({ currentDigest: () => D });
     await pinned.t.run(stepContext(step('update'), { env: { TAG: 'v0.5.0' } }));
-    expect((await pinned.t.reconcile(run, def))?.outputs.update).toEqual({ previous: 'v0.4.0', previous_digest: D });
+    expect(await pinned.t.reconcile(run, def)).toMatchObject({
+      outputs: { update: { previous: 'v0.4.0', previous_digest: D } },
+    });
     // Another step before wait: its result is unknown, so no plan.
     const other = installSelfUpdateDefinition(3100);
     other.steps!.splice(1, 0, { name: 'note', target: { http: { url: 'http://x/' } } } as never);
@@ -246,12 +248,24 @@ describe('self target (VM-1345)', () => {
   it('rollback: a detached rollback helper to the recorded previous version', async () => {
     const { t, docker } = target();
     const ctx = stepContext(step('rollback'), {
-      env: { VIBEM_STEP_UPDATE_PREVIOUS: 'v0.4.0', VIBEM_STEP_BACKUP_BACKUP: '/data/backups/b' },
+      env: {
+        TAG: 'v0.5.0',
+        VIBEM_FAILED_STEP: 'health',
+        VIBEM_STEP_UPDATE_PREVIOUS: 'v0.4.0',
+        VIBEM_STEP_BACKUP_BACKUP: '/data/backups/b',
+      },
     });
     expect((await t.run(ctx)).exit_code).toBe(0);
     const body = docker.containers.get(helperName(RUN, true))!.body as { Env: string[] };
     expect(body.Env).toEqual(
-      expect.arrayContaining(['MODE=rollback', 'PREVIOUS=v0.4.0', 'BACKUP=/data/backups/b', 'PREVIOUS_DIGEST=']),
+      expect.arrayContaining([
+        'MODE=rollback',
+        'PREVIOUS=v0.4.0',
+        'BACKUP=/data/backups/b',
+        'PREVIOUS_DIGEST=',
+        'UPDATE=v0.5.0',
+        'FAILED_STEP=health',
+      ]),
     );
   });
 

@@ -22,12 +22,20 @@
  * "backup running" (VM-1395). `reconcile` puts it back on track from what lives outside the database, the update
  * helper (its env: TAG, PREVIOUS, BACKUP): the backup and update steps succeeded with those outputs, the run resumes
  * at `wait`, which records the helper's result and removes it.
+ *
+ * The same happens when a later step (the health check) fails and the rollback step's helper restores the backup
+ * (VM-1400): the run had ended `failed` with the rollback step done, but the restored record says "backup running".
+ * Then `reconcile` finds the rollback helper (its env: PREVIOUS, BACKUP, FAILED_STEP, UPDATE) and ends the run as it
+ * ended: the main steps before the failed one succeeded, the failed one failed, the rest skipped, the rollback step
+ * succeeded; error `step <failed> failed: rolled back to <previous> with the backup restored`. After the recovery
+ * (`recovered`) every rollback helper is waited for in the background and removed once it exited.
  */
 import { DockerApiError, type DockerEngine } from '@vibem/node';
 import type { PipelineCheck, PipelineRun, PipelineStep } from '@vibem/shared';
 import type { PipelineDefinition } from '../executor.js';
 import type {
   PipelineReconcile,
+  PipelineReconcileEnd,
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
@@ -38,6 +46,8 @@ export const DEFAULT_SELF_UPDATE_HELPER_IMAGE = 'docker:27-cli';
 export const DEFAULT_INSTALL_RAW_URL = 'https://raw.githubusercontent.com/vibemachine-hq/vibemachine';
 const HELPER_MEMORY = 256 * 1024 * 1024;
 const POLL_MS = 2000;
+/** How long `recovered` waits for a rollback helper to exit before leaving it be. */
+const SWEEP_MAX_MS = 30 * 60_000;
 const LOG_TAIL = 80;
 
 /**
@@ -242,7 +252,16 @@ export class SelfTarget implements PipelineTargetRunner {
         const pinned =
           recorded !== undefined ? (ctx.env.VIBEM_STEP_UPDATE_PREVIOUS_DIGEST ?? '') : this.currentDigest();
         const previousDigest = DIGEST_RE.test(pinned) ? pinned : '';
-        await this.startHelper(ctx, 'rollback', { tag: previous, digest: '', previous, previousDigest });
+        await this.startHelper(
+          ctx,
+          'rollback',
+          { tag: previous, digest: '', previous, previousDigest },
+          {
+            // What a reconcile needs when this helper's restore rewinds the run (VM-1400).
+            UPDATE: ctx.env.TAG ?? '',
+            FAILED_STEP: ctx.env.VIBEM_FAILED_STEP ?? '',
+          },
+        );
         ctx.log(`rolling back to ${previous || '?'} in ${helperName(ctx.run.id, true)} (detached)\n`);
         return { exit_code: 0 };
       }
@@ -277,6 +296,7 @@ export class SelfTarget implements PipelineTargetRunner {
     ctx: PipelineStepContext,
     mode: 'update' | 'rollback',
     ref: { tag: string; digest: string; previous: string; previousDigest: string },
+    extra: Record<string, string> = {},
   ) {
     const name = helperName(ctx.run.id, mode === 'rollback');
     const existing = await this.inspect(name);
@@ -301,6 +321,7 @@ export class SelfTarget implements PipelineTargetRunner {
       METHOD: this.opts.install!.method,
       RAW_URL: this.opts.rawUrl ?? DEFAULT_INSTALL_RAW_URL,
       BACKUP: ctx.env.VIBEM_STEP_BACKUP_BACKUP ?? '',
+      ...extra,
       ...this.opts.helperEnv,
     };
     const created = await this.opts.docker.json<{ Id: string }>(
@@ -353,7 +374,7 @@ export class SelfTarget implements PipelineTargetRunner {
     if (!before.every((s) => s.target.self?.action === 'backup' || s.target.self?.action === 'update')) return null;
     if (!before.some((s) => s.target.self?.action === 'update')) return null;
     const c = await this.inspect(helperName(run.id)).catch(() => null);
-    if (!c) return null;
+    if (!c) return this.reconcileRollback(run, pipeline);
     const env = helperEnv(c);
     const outputs: Record<string, Record<string, string>> = {};
     for (const s of before) {
@@ -369,6 +390,111 @@ export class SelfTarget implements PipelineTargetRunner {
       outputs,
       note: `recorded from ${helperName(run.id)} after a restart (a restored backup had rewound this run)`,
     };
+  }
+
+  /**
+   * A rewound run whose rollback step's helper exists (VM-1400): the run had failed at `FAILED_STEP` and rolled back.
+   * Ends it as it ended (see the file comment); null when the helper or its record is missing.
+   */
+  private async reconcileRollback(
+    run: PipelineRun,
+    pipeline: PipelineDefinition,
+  ): Promise<PipelineReconcileEnd | null> {
+    const name = helperName(run.id, true);
+    const c = await this.inspect(name).catch(() => null);
+    if (!c) return null;
+    const env = helperEnv(c);
+    const failedAt = pipeline.steps.findIndex((s) => s.name === env.FAILED_STEP);
+    const ownAt = pipeline.rollback_steps.findIndex((s) => s.target.self?.action === 'rollback');
+    if (failedAt < 0 || ownAt < 0) return null;
+    const note = `recorded from ${name} after a restart (a restored backup had rewound this run)`;
+    const outputsOf = (s: PipelineStep): Record<string, string> => {
+      switch (s.target.self?.action) {
+        case 'backup':
+          return env.BACKUP ? { backup: env.BACKUP } : {};
+        case 'update':
+          return {
+            previous: env.PREVIOUS ?? '',
+            ...(env.PREVIOUS_DIGEST ? { previous_digest: env.PREVIOUS_DIGEST } : {}),
+          };
+        case 'wait':
+          return { result: 'updated' };
+        default:
+          return {};
+      }
+    };
+    const exited = c.State?.Status === 'exited' || c.State?.Status === 'dead';
+    const code = exited ? (c.State?.ExitCode ?? 2) : 0;
+    const tail = exited ? await this.opts.docker.logs(name, { tail: LOG_TAIL }).catch(() => '') : '';
+    const failed = pipeline.steps[failedAt]!.name;
+    const to = env.PREVIOUS ? ` to ${env.PREVIOUS}` : '';
+    const error =
+      code === 0
+        ? `step ${failed} failed: rolled back${to}${env.BACKUP ? ' with the backup restored' : ''}`
+        : `step ${failed} failed and the rollback${to} failed: see the ${pipeline.rollback_steps[ownAt]!.name} step log`;
+    const steps: PipelineReconcileEnd['end']['steps'] = [
+      ...pipeline.steps.map((s, i) => ({
+        phase: 'main' as const,
+        name: s.name,
+        step:
+          i < failedAt
+            ? { status: 'succeeded' as const, outputs: outputsOf(s), note }
+            : i === failedAt
+              ? {
+                  status: 'failed' as const,
+                  exit_code: null,
+                  note: `failed (its result was lost with the restored backup; ${name} rolled back)`,
+                }
+              : { status: 'skipped' as const, note: null },
+      })),
+      ...pipeline.rollback_steps.slice(0, ownAt + 1).map((s, i) => ({
+        phase: 'rollback' as const,
+        name: s.name,
+        step:
+          i < ownAt
+            ? { status: 'succeeded' as const, note }
+            : {
+                status: code === 0 ? ('succeeded' as const) : ('failed' as const),
+                exit_code: code,
+                note: code === 0 ? note : error,
+                log:
+                  `rolling back${to}${env.UPDATE ? ` from ${env.UPDATE}` : ''} in ${name} (detached)\n` +
+                  (tail ? (tail.endsWith('\n') ? tail : `${tail}\n`) : ''),
+              },
+      })),
+    ];
+    return { end: { error, steps } };
+  }
+
+  /** After the restart recovery: waits for every rollback helper in the background and removes it (VM-1400). */
+  recovered(): void {
+    if (this.unavailable()) return;
+    void this.sweep().catch(() => {});
+  }
+
+  private async sweep(): Promise<void> {
+    const filters = encodeURIComponent(JSON.stringify({ label: ['vibem.kind=self-update'] }));
+    const list = await this.opts.docker.json<{ Names?: string[] }[]>(
+      'GET',
+      `/containers/json?all=true&filters=${filters}`,
+    );
+    const names = list
+      .flatMap((c) => c.Names ?? [])
+      .map((n) => n.replace(/^\//, ''))
+      .filter((n) => n.startsWith('vibem-self-update-') && n.endsWith('-rollback'));
+    await Promise.all(
+      names.map(async (name) => {
+        const deadline = Date.now() + SWEEP_MAX_MS;
+        for (;;) {
+          const c = await this.inspect(name);
+          if (!c) return;
+          if (c.State?.Status === 'exited' || c.State?.Status === 'dead') break;
+          if (Date.now() > deadline) return;
+          await new Promise<void>((r) => setTimeout(r, this.opts.pollMs ?? POLL_MS).unref?.());
+        }
+        await this.opts.docker.json('DELETE', `/containers/${encodeURIComponent(name)}?force=true`);
+      }),
+    );
   }
 
   /** Waits for the update helper; its log goes into the step log, its exit code is the step's. */

@@ -84,16 +84,43 @@ export interface PipelineTargetRunner {
    * Never throws for "not mine".
    */
   reconcile?(run: PipelineRun, pipeline: PipelineDefinition): Promise<PipelineReconcile | null>;
+  /**
+   * Called once after the restart recovery (`reconcile` answered for every lost run): housekeeping of what the
+   * target left outside the database, e.g. the self-update's detached rollback helpers (VM-1400). Never throws.
+   */
+  recovered?(): void;
 }
 
-/** How a target puts a rewound run back on track (VM-1395). */
-export interface PipelineReconcile {
+/** How a target puts a rewound run back on track (VM-1395), or ends it as it really ended (VM-1400). */
+export type PipelineReconcile = PipelineReconcileResume | PipelineReconcileEnd;
+
+export interface PipelineReconcileResume {
   /** The main step to resume at; it must be marked `resume_after_restart`. Every earlier main step is `succeeded`. */
   resume_at: string;
   /** Outputs of earlier steps by name (what the rewound record lost). */
   outputs: Record<string, Record<string, string>>;
   /** Kept as the note (`error`) of the earlier steps that the record had not finished: where their result came from. */
   note: string;
+}
+
+/** The run already ended (its rollback ran) before the record was rewound: it ends `failed` with these steps. */
+export interface PipelineReconcileEnd {
+  end: {
+    /** The run's error. */
+    error: string;
+    /** Steps by phase and name; a step not named is `cancelled` when it was pending or running, else kept. */
+    steps: { phase: 'main' | 'rollback'; name: string; step: PipelineReconcileStep }[];
+  };
+}
+
+export interface PipelineReconcileStep {
+  status: 'succeeded' | 'failed' | 'skipped';
+  exit_code?: number | null;
+  outputs?: Record<string, string>;
+  /** The step's `error` (why it failed, or where its result came from). */
+  note?: string | null;
+  /** Appended to the step's log. */
+  log?: string;
 }
 
 /** Runners by target kind; a kind without one fails its step with a clear message. */

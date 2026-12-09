@@ -43,7 +43,7 @@ import { HealthItems } from '../inbox/health.js';
 import type { JobContext, JobService } from '../jobs/index.js';
 import { inWindows } from './rules.js';
 import { summary, type PipelineCaller, type PipelineService } from './service.js';
-import type { PipelineTargets } from './targets.js';
+import type { PipelineReconcileEnd, PipelineTargets } from './targets.js';
 
 export const PIPELINE_RUN_JOB = 'pipeline_run';
 /** Dedup key prefix of a run's approval card: `pipeline-run:<run id>`. */
@@ -724,7 +724,19 @@ export class PipelineRunService {
       let steps = run.steps;
       if (!step && run.status === 'running') {
         const plan = await this.reconciled(run);
-        if (plan) ({ step, steps } = plan);
+        if (plan && 'end' in plan) {
+          // The run had ended before the record was rewound (VM-1400): end it as it ended.
+          for (const [name, text] of plan.logs) this.runs.setLog(run.id, name, text);
+          const ended = this.runs.update(
+            run.id,
+            { status: 'failed', error: plan.end.error, ended_at: this.iso(), steps: plan.end.steps },
+            ['running'],
+          );
+          if (ended) {
+            this.finished(ended);
+            continue;
+          }
+        } else if (plan) ({ step, steps } = plan);
       }
       if (step) {
         // Interrupted in a step that is safe to repeat: back to the queue with a new job (dispatch below).
@@ -747,6 +759,13 @@ export class PipelineRunService {
         ),
       });
       if (ended) this.finished(ended);
+    }
+    for (const target of Object.values(this.deps.targets)) {
+      try {
+        target?.recovered?.();
+      } catch {
+        // Housekeeping only.
+      }
     }
     for (const id of pipelines) this.dispatch(id);
   }
@@ -775,7 +794,13 @@ export class PipelineRunService {
    * step is a `resume_after_restart` main step wins. Earlier main steps become `succeeded` with the plan's outputs (the
    * ones the record had finished keep theirs).
    */
-  private async reconciled(run: PipelineRun): Promise<{ step: string; steps: PipelineRunStep[] } | undefined> {
+  private async reconciled(
+    run: PipelineRun,
+  ): Promise<
+    | { step: string; steps: PipelineRunStep[] }
+    | { end: { error: string; steps: PipelineRunStep[] }; logs: [string, string][] }
+    | undefined
+  > {
     if (run.steps.some((s) => s.phase === 'rollback' && s.status !== 'pending')) return undefined;
     let def: PipelineDefinition;
     try {
@@ -794,6 +819,7 @@ export class PipelineRunService {
         plan = null;
       }
       if (!plan) continue;
+      if ('end' in plan) return this.endedPlan(run, plan.end);
       const at = def.steps.findIndex((s) => s.name === plan.resume_at);
       if (at < 0 || !def.steps[at]!.resume_after_restart) continue;
       const before = new Set(def.steps.slice(0, at).map((s) => s.name));
@@ -815,6 +841,32 @@ export class PipelineRunService {
       return { step: plan.resume_at, steps };
     }
     return undefined;
+  }
+
+  /** The run's steps as a target's end plan says (VM-1400); the steps it does not name: pending/running → cancelled. */
+  private endedPlan(
+    run: PipelineRun,
+    end: PipelineReconcileEnd['end'],
+  ): { end: { error: string; steps: PipelineRunStep[] }; logs: [string, string][] } {
+    const now = this.iso();
+    const logs: [string, string][] = [];
+    const kept = this.runs.logs(run.id);
+    const steps = run.steps.map((s): PipelineRunStep => {
+      const p = end.steps.find((x) => x.phase === s.phase && x.name === s.name)?.step;
+      if (!p) return s.status === 'pending' || s.status === 'running' ? { ...s, status: 'cancelled' } : s;
+      if (p.log) logs.push([s.name, `${kept[s.name] ?? ''}${p.log}`]);
+      return {
+        ...s,
+        status: p.status,
+        exit_code: p.exit_code !== undefined ? p.exit_code : p.status === 'skipped' ? null : (s.exit_code ?? 0),
+        started_at: p.status === 'skipped' ? s.started_at : (s.started_at ?? now),
+        ended_at: p.status === 'skipped' ? s.ended_at : (s.ended_at ?? now),
+        duration_ms: s.status === p.status ? s.duration_ms : null,
+        outputs: { ...s.outputs, ...p.outputs },
+        error: p.note !== undefined ? p.note : s.error,
+      };
+    });
+    return { end: { error: end.error, steps }, logs };
   }
 
   /** The steps with `name` and every later one pending again; earlier results and outputs stay. */
