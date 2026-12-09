@@ -54,7 +54,7 @@ export async function stopProcess(proc: ChildProcess): Promise<void> {
  */
 export async function startMaster(
   env: NodeJS.ProcessEnv,
-): Promise<{ base: string; port: number; proc: ChildProcess; release(): void }> {
+): Promise<{ base: string; port: number; proc: ChildProcess; release(): void; stderr(): string }> {
   const main = join(root, 'packages/master/dist/main.js');
   const tried = new Set<number>();
   for (let attempt = 0; ; attempt++) {
@@ -70,7 +70,7 @@ export async function startMaster(
     proc.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-4000)));
     try {
       await waitHealthy(base, proc, () => stderr);
-      return { base, port, proc, release };
+      return { base, port, proc, release, stderr: () => stderr };
     } catch (err) {
       if (proc.exitCode === null) proc.kill('SIGKILL');
       release();
@@ -135,6 +135,44 @@ export async function reservePort(skip: Set<number> = new Set()): Promise<{ port
   );
 }
 
+/** How often the seeded master's login retries a connection error (VM-1378). */
+export const LOGIN_ATTEMPTS = 5;
+
+/**
+ * The owner login of a freshly started master (VM-1378). Under load (8 workers) the first POST after the health check
+ * now and then failed with `fetch failed` / `other side closed`: the connection closed before an answer, which
+ * failed every test of that worker. A connection error is retried with a fresh connection (a closed keep-alive socket
+ * leaves the pool) after a short pause, unless the master has exited. An HTTP answer is never retried. The final error
+ * names the cause (socket error code) and the master's stderr.
+ */
+export async function loginOwner(
+  base: string,
+  password: string,
+  master: { exited(): boolean; stderr(): string } = { exited: () => false, stderr: () => '' },
+  attempts = LOGIN_ATTEMPTS,
+): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await fetch(`${base}/api/v1/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+    } catch (err) {
+      const cause = (err as { cause?: { code?: string; message?: string } }).cause;
+      const why = `${String(err)}${cause ? ` (${cause.code ?? ''} ${cause.message ?? ''})`.replace('( ', '(') : ''}`;
+      if (master.exited() || attempt >= attempts) {
+        const state = master.exited() ? 'master exited' : `${attempt} attempts`;
+        throw new Error(`login to ${base} failed (${state}): ${why}\nmaster stderr: ${master.stderr()}`, {
+          cause: err,
+        });
+      }
+      console.warn(`e2e: login to ${base} failed (attempt ${attempt}/${attempts}): ${why}; retrying`);
+      await new Promise((r) => setTimeout(r, 200 * attempt));
+    }
+  }
+}
+
 /** Seeds a data dir, sets the owner password, starts the built master on a free test port and logs in once. */
 export async function startSeededMaster(label: string): Promise<SeededMaster> {
   const dir = mkdtempSync(join(process.env.VIBEM_E2E_TMP ?? tmpdir(), `vibem-e2e-${label}-`));
@@ -167,13 +205,17 @@ export async function startSeededMaster(label: string): Promise<SeededMaster> {
       encoding: 'utf8',
     });
     if (reset.status !== 0) throw new Error(`reset-password failed: ${reset.stderr}`);
-    const { base, port, proc } = await startMaster(env);
-    const login = await fetch(`${base}/api/v1/auth/login`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ password: PASSWORD }),
-    });
-    if (!login.ok) throw new Error(`login failed: ${login.status} ${await login.text()}`);
+    const { base, port, proc, stderr } = await startMaster(env);
+    let login: Response;
+    try {
+      login = await loginOwner(base, PASSWORD, {
+        exited: () => proc.exitCode !== null || proc.signalCode !== null,
+        stderr,
+      });
+    } catch (err) {
+      await stopProcess(proc);
+      throw err;
+    }
     const cookies = login.headers.getSetCookie().map((c) => {
       const [pair] = c.split(';');
       const i = pair!.indexOf('=');

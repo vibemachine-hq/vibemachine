@@ -1,10 +1,11 @@
 /**
  * The e2e fixtures themselves (VM-626, VM-1377): a route handler's `route.fetch()` and `page.request` calls survive a reset
- * connection; quiet() names what keeps a page busy (VM-756).
+ * connection; quiet() names what keeps a page busy (VM-756); the seeded master's login retries a dropped connection
+ * (VM-1378).
  */
 import { createServer, type Server } from 'node:http';
 import { freeTestPort } from '../packages/master/test/ports.js';
-import { expect, quiet, test } from './fixtures.js';
+import { expect, loginOwner, quiet, test } from './fixtures.js';
 
 test('fixtures: route.fetch in a page.route handler and page.request calls retry a reset connection (VM-626, VM-1377)', async ({
   page,
@@ -74,6 +75,53 @@ test('fixtures: quiet() that gives up names the request still in flight (VM-756)
     );
     expect(err).toMatch(/page never got quiet/);
     expect(err).toMatch(new RegExp(`fetch POST ${origin}/hang|fetch POST /hang`));
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
+});
+
+// eslint-disable-next-line no-empty-pattern -- no page: this test needs no seeded master
+test('fixtures: the seeded master login retries a dropped connection, never an answer (VM-1378)', async ({}, info) => {
+  test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  // A master stand-in that closes the first two login connections before answering, like the flake.
+  let drops = 2;
+  let logins = 0;
+  const server: Server = createServer((req, res) => {
+    logins++;
+    if (drops > 0) {
+      drops--;
+      req.socket.destroy();
+      return;
+    }
+    res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"bad_password"}');
+  });
+  const port = await freeTestPort();
+  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    const res = await loginOwner(base, 'pw');
+    // The answer after two drops comes back as it is: a 401 is not retried.
+    expect(res.status).toBe(401);
+    expect(logins).toBe(3);
+    // Out of attempts: the error names the socket error and the master's stderr.
+    drops = 5;
+    logins = 0;
+    const err = await loginOwner(base, 'pw', { exited: () => false, stderr: () => 'boom on stderr' }, 2).then(
+      () => '',
+      (e: unknown) => String(e),
+    );
+    expect(logins).toBe(2);
+    expect(err).toMatch(/failed \(2 attempts\).*fetch failed/s);
+    expect(err).toMatch(/master stderr: boom on stderr/);
+    // A master that exited is not retried.
+    logins = 0;
+    const gone = await loginOwner(base, 'pw', { exited: () => true, stderr: () => 'crashed' }).then(
+      () => '',
+      (e: unknown) => String(e),
+    );
+    expect(logins).toBe(1);
+    expect(gone).toMatch(/master exited.*crashed/s);
   } finally {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
