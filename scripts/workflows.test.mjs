@@ -53,8 +53,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     );
     const steps = gate.split(/\n {6}- name: /).slice(1);
     expect(steps.length).toBeGreaterThan(5);
-    for (const step of steps.slice(1))
-      expect(step).toMatch(/\n {8}if: [^\n]*needs\.decide\.outputs\.run == 'true'/);
+    for (const step of steps.slice(1)) expect(step).toMatch(/\n {8}if: [^\n]*needs\.decide\.outputs\.run == 'true'/);
     // No images and no tags any more: those follow main pushes (images.yml).
     const code = text
       .split('\n')
