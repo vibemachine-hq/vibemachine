@@ -1,7 +1,7 @@
 /**
  * Built-in skills shipped with VibeMachine (SPEC §13.2). Task 145 ships the library and `vibem-protocol`; task 146
  * adds the controller skills (project-setup, roadmap-planning, project-config, inbox-triage, node-and-accounts,
- * troubleshoot-runs; VM-460: owner-checks; VM-890: file-bug; VM-992: pipeline-planning) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
+ * troubleshoot-runs; VM-460: owner-checks; VM-890: file-bug; VM-992: pipeline-planning; VM-1414: chat-files) and the run skills (ui-testing, merge-resolution, test-session), condensed from an earlier
  * skill and session harness. Versioned with the release: their hash changes with the text. Bodies stay short: the
  * description is always in context, the body only when the agent opens the skill.
  */
@@ -607,6 +607,37 @@ rollback_steps:
 - Record the owner's choices (target, trigger, why) as memory: \`vibem memory add "<title>" --kind decision\`.
 `;
 
+/** Task VM-1414: hand files to the owner in the chat instead of pasting them. */
+const CHAT_FILES = `---
+name: chat-files
+description: Hand files to the owner in the chat (vibem chat file) instead of pasting them - anything over ~30 lines, a file the owner must import or upload elsewhere (GitHub rulesets, configs, scripts), exports and reports, binaries and images. Use whenever the owner needs a file rather than an answer.
+---
+
+# Files for the owner
+
+The owner reads the chat on a phone as often as on a desktop: long pasted blocks are hard to copy and easy to cut.
+Hand over a file when:
+- it is longer than about 30 lines (configs, scripts, JSON, CSV exports, reports);
+- the owner must import or upload it somewhere else (a GitHub ruleset, a Grafana dashboard, a Compose file);
+- it is binary (an image, an archive, a PDF) or must keep its exact bytes and name.
+Short snippets (a command, a few lines of config) stay inline in a fenced code block.
+
+## How
+- Write the file in your workspace (e.g. \`out/ruleset-main.json\`), check it (valid JSON, the script runs), then
+  \`vibem chat file out/ruleset-main.json out/ruleset-tags.json -t "GitHub rulesets" -m "Import under Settings → Rules → Import"\`.
+  All files go on one card: name, size, type, Download, a preview of text, JSON and images.
+- Without a shell: the MCP tool \`send_chat_files\` with \`attachments: [{path}]\`.
+- Say in \`-m\` what the files are and exactly what the owner does with them (where to import, in which order).
+- Nothing comes back to you: ask in the chat (or with \`vibem chat request\`) if you need the owner to confirm.
+
+## Never
+- No secrets in a file: a text file with a token, key or password is refused and nothing is posted. Refer to vault
+  secrets by name (\`vibem secret ls\`) and let the owner fill them in, or use a secret request
+  (\`vibem chat request secret …\`).
+- Do not paste the same content again in your message: the card is the copy.
+- Limits are the project's \`attachments\` config (count, size, types); split or compress what does not fit.
+`;
+
 /** Skills a global controller session gets on top of `skills.controller` (SPEC §13.2: global-only skills). */
 export { GLOBAL_CONTROLLER_SKILLS } from '@vibem/shared';
 
@@ -625,4 +656,5 @@ export const BUILTIN_SKILLS: readonly BuiltinSkill[] = [
   { name: 'test-session', content: TEST_SESSION },
   { name: 'node-provision', content: NODE_PROVISION },
   { name: 'owner-checks', content: OWNER_CHECKS },
+  { name: 'chat-files', content: CHAT_FILES },
 ];

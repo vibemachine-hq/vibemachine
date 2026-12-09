@@ -1,5 +1,7 @@
 import { API_PREFIX, routes } from '@vibem/shared';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { HttpError } from '../errors.js';
+import type { ChatFiles } from '../runs/chat-files.js';
 import type { OwnerCall } from '../runs/chat-owner-actions.js';
 import type { ChatRequests } from '../runs/chat-requests.js';
 import { actorOf } from './actor.js';
@@ -77,4 +79,12 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
   registerRoute(api, routes.reportChatRequestResults, deps, ({ params, body, principal }) =>
     requests.results(params.id, body.results, principal?.grant, actorOf(principal)),
   );
+}
+
+/** Files for the owner in a chat (task VM-1414): `POST /runs/:id/chat-files`. */
+export function registerChatFileRoutes(api: FastifyInstance, deps: RegisterDeps, files: ChatFiles): void {
+  registerRoute(api, routes.sendChatFiles, deps, ({ params, body, principal }) => {
+    if (!principal) throw new HttpError(401, 'unauthorized', 'authentication required');
+    return files.send(params.id, body, principal.grant, actorOf(principal));
+  });
 }

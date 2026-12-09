@@ -151,7 +151,20 @@ export type Block =
        * then holds them all.
        */
       parts?: OwnerPart[];
+      /** The message's delivery id (`input_id`, task VM-1415): the chat offers Edit on the owner's last one. */
+      inputId?: string;
+      /** The owner edited it after it was sent (task VM-1415): this is the new version. */
+      edited?: boolean;
+      /** Replaced by an edited version (task VM-1415): the input id of the new one. */
+      supersededBy?: string;
     }
+  /** The owner stopped the reply in progress (task VM-1415): what was written stays above it. */
+  | { type: 'stopped'; key: string; seq: number; at: string; by: string }
+  /**
+   * The answer to a message the owner then edited (task VM-1415): its blocks, collapsed into one row the owner can
+   * open; `stopped` when the reply was still being written.
+   */
+  | { type: 'superseded'; key: string; seq: number; at: string; blocks: Block[]; stopped: boolean }
   | {
       type: 'session';
       key: string;
@@ -813,6 +826,9 @@ export function estimateHeight(b: Block, width = 720): number {
       return 64;
     case 'compaction':
     case 'compacting':
+    case 'stopped':
+      return 44;
+    case 'superseded':
       return 44;
     case 'background':
       return b.summary ? 58 : 38;
@@ -926,6 +942,41 @@ export function withDays(items: readonly ViewItem[]): ViewItem[] {
       day = d;
     }
     out.push(it);
+  }
+  return out;
+}
+
+/**
+ * Collapses the answer to each message the owner edited (task VM-1415): the blocks after a superseded owner message up
+ * to the message that replaced it (else the next message of a person) become one `superseded` block. Stats still count
+ * them (the caller keeps the flat list for those).
+ */
+export function withSuperseded(blocks: readonly Block[]): Block[] {
+  const out: Block[] = [];
+  let i = 0;
+  while (i < blocks.length) {
+    const b = blocks[i]!;
+    out.push(b);
+    i++;
+    if (b.type !== 'owner' || !b.supersededBy) continue;
+    const by = b.supersededBy;
+    let j = i;
+    const ends = (x: Block) =>
+      x.type === 'owner' && (x.inputId === by || (x.action === 'message' && x.by !== 'system' && !x.supersededBy));
+    while (j < blocks.length && !ends(blocks[j]!)) j++;
+    const inner = blocks.slice(i, j);
+    if (inner.length) {
+      const first = inner[0]!;
+      out.push({
+        type: 'superseded',
+        key: `superseded-${b.key}`,
+        seq: first.seq,
+        at: first.at,
+        blocks: inner,
+        stopped: inner.some((x) => x.type === 'stopped'),
+      });
+    }
+    i = j;
   }
   return out;
 }

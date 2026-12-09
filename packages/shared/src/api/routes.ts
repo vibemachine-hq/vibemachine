@@ -55,6 +55,7 @@ import {
   ChatRequestResultsBody,
   ChatProgressStatus,
   ChatData,
+  ChatFilesRequest,
   ChatRequestCreate,
   ChatRequestListQuery,
   FollowUpListItem,
@@ -2763,6 +2764,24 @@ const coreRoutes = defineRoutes({
     body: ChatRequestCreate,
     response: ChatRequest,
     status: 201,
+  },
+  sendChatFiles: {
+    method: 'POST',
+    path: '/runs/:id/chat-files',
+    summary:
+      'Hand files to the owner in your chat (task VM-1414; agents: `{path}` of a local file): a ruleset JSON to import, a ' +
+      'script, an exported report, a binary — instead of pasting more than ~30 lines. Validated like message ' +
+      'attachments (config `attachments`: count, sizes, types), stored as artifacts of the session and shown as one ' +
+      'card (name, size, type, Download, a preview of text, JSON and images); answered at once, nothing comes back. ' +
+      'A text file with a secret in it is refused: 400 secret_found names it, nothing is stored. Controller and chat ' +
+      'sessions only; run tokens: their own run',
+    tags: ['runs', 'artifacts'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: ChatFilesRequest,
+    response: ChatRequest,
+    status: 201,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
   },
   getRunChatRequests: {
     method: 'GET',

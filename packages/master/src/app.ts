@@ -191,7 +191,8 @@ import {
 import { DockerEngine, npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
-import { registerChatRequestRoutes } from './api/chat-requests.js';
+import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
+import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
 import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
@@ -5739,6 +5740,24 @@ export async function buildApp({
           },
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
+        if (artifactService) {
+          registerChatFileRoutes(
+            api,
+            { repos: db.repos },
+            new ChatFiles({
+              requests: chatRequests,
+              artifacts: artifactService,
+              limits: (projectId) =>
+                resolveConfig({
+                  global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+                  project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+                }).config.attachments,
+              redact: (text) => redactor.redactString(text),
+              now,
+            }),
+          );
+        }
         // A device login that ends answers its login cards (VM-1005), after the account's own bookkeeping.
         if (nodeService) {
           const before = nodeService.loginReports;

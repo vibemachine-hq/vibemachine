@@ -110,6 +110,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getArtifact: 'artifacts.read',
   getArtifactContent: 'artifacts.read',
   uploadArtifact: 'artifacts.create',
+  // VM-1414: files for the owner are stored as artifacts of the session.
+  sendChatFiles: 'artifacts.create',
   addTaskAttachments: 'artifacts.create',
   deleteArtifact: 'artifacts.delete',
   // Git and repos

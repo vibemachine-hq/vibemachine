@@ -15,8 +15,9 @@ import {
   type MessageAttachment,
   type Node,
   type Run,
+  type RunInputRecord,
 } from '@vibem/shared';
-import { FoldVertical, Loader2, Moon, RotateCcw, Square } from 'lucide-react';
+import { FoldVertical, Loader2, Moon, Pencil, RotateCcw, Square } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
@@ -29,12 +30,16 @@ import {
 } from '../../transcript/model.js';
 import {
   deliveryKey,
+  editableInput,
   inputsKey,
   linkAnswers,
   mergeByTime,
   ownerBlocks,
+  stoppedBlocks,
+  stopsKey,
   useRunDelivery,
 } from '../../transcript/owner.js';
+import { OwnerEditProvider, type OwnerEdit } from '../../transcript/ownerEdit.js';
 import { reposFetchedOf, wakeBlock, type ReposFetched } from '../workshop/wake.js';
 import { QueuedInputs, queuedOf } from '../../transcript/QueuedInputs.js';
 import { PendingDivider, TranscriptView, useElapsed, useRunTranscript } from '../../transcript/Transcript.js';
@@ -228,14 +233,19 @@ export function ControllerChat({
     if (projectId && e.project_id !== projectId) return;
     void qc.invalidateQueries({ queryKey });
     if (run) void qc.invalidateQueries({ queryKey: inputsKey(run.id) });
+    // A stopped reply (task VM-1415) ends the turn: the Stop button goes with it.
+    if (run && e.type === 'run.turn_stopped') void qc.invalidateQueries({ queryKey: deliveryKey(run.id) });
     if (history) void qc.invalidateQueries({ queryKey: ['runs', 'controller-history'] });
   });
   const [text, setText] = useDraft(draftKey ?? null);
   const att = useComposerAttachments(draftKey ?? null);
   // Messages waiting for the agent's turn (task VM-173): the composer says how many.
-  const queuedCount = queuedOf(
-    useRunDelivery(run?.id ?? '', !!run && LIVE_STATUSES.has(run.status)).data?.items,
-  ).length;
+  // A sleeping session too: its last message may be edited (task VM-1415).
+  const delivery = useRunDelivery(
+    run?.id ?? '',
+    !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle'),
+  ).data;
+  const queuedCount = queuedOf(delivery?.items).length;
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
   const scroll = useChatScroll(count, run?.id ?? null);
@@ -250,6 +260,50 @@ export function ControllerChat({
       if (loadPending) void qc.invalidateQueries({ queryKey: pendingKey });
     },
   });
+  // Stop the reply in progress (task VM-1415): the turn ends, what it wrote stays; the session waits for a message.
+  const turnRunning = run?.status === 'running' && delivery?.busy === true;
+  const doStopTurn = useMutation({
+    mutationFn: (id: string) => api.ops.stopRunTurn({ params: { id } }) as Promise<Run>,
+    onSuccess: (r) => {
+      qc.setQueryData(queryKey, r);
+      void qc.invalidateQueries({ queryKey: inputsKey(r.id) });
+      void qc.invalidateQueries({ queryKey: deliveryKey(r.id) });
+    },
+  });
+  // Edit of the owner's last sent message (task VM-1415): its text goes into the composer; sending re-runs the turn.
+  const [editing, setEditing] = useState<{ inputId: string; draft: string } | null>(null);
+  const editable = run && (run.status === 'running' || run.status === 'idle') ? editableInput(delivery?.items) : null;
+  const doRerun = useMutation({
+    mutationFn: (m: { runId: string; inputId: string; text: string }) =>
+      api.ops.rerunRunInput({
+        params: { id: m.runId, input_id: m.inputId },
+        body: { text: m.text },
+      }) as Promise<RunInputRecord>,
+    onSuccess: (r) => {
+      setText(editing?.draft ?? '');
+      setEditing(null);
+      void qc.invalidateQueries({ queryKey });
+      void qc.invalidateQueries({ queryKey: inputsKey(r.run_id) });
+      void qc.invalidateQueries({ queryKey: deliveryKey(r.run_id) });
+    },
+  });
+  const cancelEdit = () => {
+    setText(editing?.draft ?? '');
+    setEditing(null);
+    doRerun.reset();
+  };
+  const ownerEdit = useMemo<OwnerEdit>(
+    () => ({
+      inputId: editable?.id ?? null,
+      editing: editing?.inputId ?? null,
+      start: (inputId, original) => {
+        setEditing((e) => ({ inputId, draft: e ? e.draft : text }));
+        setText(original);
+        doRerun.reset();
+      },
+    }),
+    [editable?.id, editing?.inputId, text, setText],
+  );
   const [confirmRefresh, setConfirmRefresh] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
   // The session a Fresh context just ended: shown above with its divider and summary link (task VM-77).
@@ -458,6 +512,10 @@ export function ControllerChat({
   // here (task VM-80); anything else — also an unknown `/something` — goes to the agent unchanged.
   const submit = () => {
     const t = text.trim();
+    if (editing && run) {
+      doRerun.mutate({ runId: run.id, inputId: editing.inputId, text: t });
+      return;
+    }
     const builtin = builtinOf(commands, t);
     if (builtin) {
       setText('');
@@ -474,363 +532,403 @@ export function ControllerChat({
   return (
     // Task 559: the chat fills the visible height, so the composer sits at the bottom even with a short transcript.
     <ComposerNoteProvider value={composerNote}>
-      <section
-        ref={fill.ref}
-        style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
-        className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
-      >
-        {/* Danger mode (task VM-471): only the global controller has it. */}
-        {scope === 'controller:global' ? <DangerModeStrip /> : null}
-        {/* The query container is this sticky block, not the card: a container contains its fixed descendants, and the
+      <OwnerEditProvider value={ownerEdit}>
+        <section
+          ref={fill.ref}
+          style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
+          className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
+        >
+          {/* Danger mode (task VM-471): only the global controller has it. */}
+          {scope === 'controller:global' ? <DangerModeStrip /> : null}
+          {/* The query container is this sticky block, not the card: a container contains its fixed descendants, and the
           card's dialogs (Fresh context, End chat) must cover the page. */}
-        {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next
+          {/* Task VM-76: one slim bar that stays on screen below the project header (VM-71): session, state (what the next
           message does is its tooltip), context, the transcript's filters and stats, and the session actions. */}
-        <div className="@container sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
-          {title ? (
-            <div data-testid="chat-title" className="flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2">
-              {title}
-            </div>
-          ) : null}
-          <div
-            data-testid="chat-status-bar"
-            className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"
-          >
-            {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
-            controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
-            filters and actions out, and a running step comes right after the state so it stays in view. */}
-            <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
-              {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708). */}
-              <span
-                className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
-              >
-                {scope}
-              </span>
-              {run ? (
-                <>
-                  {/* While the session waits, its activity control says more than "running": the pill gives way on
-                    narrow cards (task VM-242). */}
-                  <span
-                    title={hint}
-                    className={`${activity?.waiting ? 'hidden @xl:inline-flex' : 'inline-flex'} shrink-0 cursor-help`}
-                  >
-                    {/* An idle session sleeps (task VM-957): no container, its context kept. */}
-                    <RunStatusPill status={run.status} />
-                  </span>
-                  {open ? <ActivityButton activity={activity} /> : null}
-                  {compaction?.pendingSince && open ? (
-                    <LiveStep label="Compacting context…" elapsed={compactingFor} />
-                  ) : null}
-                  {/* Wide cards: a pill in the bar; narrow ones get a line of its own below (task VM-286). */}
-                  {nodeDown ? (
-                    <span className="hidden shrink-0 @xl:inline-flex">
-                      <Pill tone="red">node offline</Pill>
-                    </span>
-                  ) : null}
-                  {open && (used > 0 || meter.window || meter.threshold) ? (
-                    <ContextMeter
-                      used={used}
-                      window={meter.window}
-                      threshold={meter.threshold}
-                      source={meter.source}
-                      model={run.model}
-                      compacted={compaction?.count ?? 0}
-                      reset={run.context_tokens === null && (compaction?.count ?? 0) > 0}
-                    />
-                  ) : null}
-                  {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
-                </>
-              ) : (
-                <span className="min-w-0 text-tx3 @xl:truncate">{hint}</span>
-              )}
-              {doRefresh.isPending ? <LiveStep label="Writing summary…" elapsed={refreshingFor} /> : null}
-            </div>
-            <span className="sr-only" aria-live="polite">
-              {hint}
-            </span>
-            <div ref={setToolbarIn} className="flex shrink-0 items-center" />
-            {/* Armed follow-ups and open requests of the session (VM-1363): a count and a panel. */}
-            {run ? <RequestsButton runId={run.id} /> : null}
-            {compact && open ? (
-              <CompactButton
-                enabled={canCompact}
-                running={run?.status === 'running'}
-                provider={run?.provider ?? ''}
-                open={compactOpen}
-                setOpen={setCompactOpen}
-                pending={doCompact.isPending}
-                error={doCompact.error ? errorMessage(doCompact.error) : null}
-                onCompact={(instructions) => doCompact.mutate(instructions)}
-              />
-            ) : null}
-            {/* Wide cards: the session actions as icon buttons. Narrow cards (phones) fold them into one "⋯" menu so
-              the state stays readable and Sleep is still reachable (tasks VM-957, VM-967). */}
-            <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
-              {sleepable ? (
-                <Button
-                  square
-                  disabled={doSleep.isPending}
-                  onClick={() => doSleep.mutate(sleepable.id)}
-                  title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
-                  label="Sleep"
-                >
-                  <Moon size={14} aria-hidden="true" />
-                </Button>
-              ) : null}
-              {canRefresh ? (
-                <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
-                  <RotateCcw size={14} aria-hidden="true" />
-                </Button>
-              ) : null}
-              {canEnd ? (
-                <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
-                  <Square size={13} aria-hidden="true" />
-                </Button>
-              ) : null}
-            </div>
-            <div className="@md:hidden">
-              <SessionMenu
-                items={[
-                  ...(sleepable
-                    ? [
-                        {
-                          label: 'Sleep',
-                          icon: <Moon size={14} />,
-                          hint: 'Frees its node after this turn; your next message wakes it with its context',
-                          disabled: doSleep.isPending,
-                          onSelect: () => doSleep.mutate(sleepable.id),
-                        },
-                      ]
-                    : []),
-                  // Compact folds in here too on narrow cards: its button cost the bar's status group the room the
-                  // activity control needs on a phone (VM-242, VM-1372). The popover is the same.
-                  ...(compact && open
-                    ? [
-                        {
-                          label: 'Compact',
-                          icon: <FoldVertical size={14} />,
-                          hint: canCompact
-                            ? 'Summarises its context in place; the same session goes on'
-                            : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
-                          disabled: !canCompact,
-                          onSelect: () => setCompactOpen(true),
-                        },
-                      ]
-                    : []),
-                  ...(canRefresh
-                    ? [
-                        {
-                          label: 'Fresh context',
-                          icon: <RotateCcw size={14} />,
-                          hint: 'Ends this session; the next one starts from a summary',
-                          onSelect: () => setConfirmRefresh(true),
-                        },
-                      ]
-                    : []),
-                  ...(canEnd
-                    ? [
-                        {
-                          label: 'End chat',
-                          icon: <Square size={13} />,
-                          hint: 'Stops the session; its commits merge',
-                          danger: true,
-                          onSelect: () => setConfirmEnd(true),
-                        },
-                      ]
-                    : []),
-                ]}
-              />
-            </div>
-          </div>
-          {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
-          {run && nodeDown ? (
-            <div
-              role="note"
-              aria-label="node offline"
-              className="flex items-center gap-1.5 border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2 @xl:hidden"
-              style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}
-            >
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red" />
-              <span className="min-w-0 [overflow-wrap:anywhere]">
-                {`Node ${nodeDown} offline — messages reach the session once it is back.`}
-              </span>
-            </div>
-          ) : null}
-          {/* A failed Sleep on a narrow card (task VM-967): the menu has no tooltip to carry it. */}
-          {doSleep.error ? (
-            <div role="alert" className="border-b border-bd px-2 py-1.5 text-[12px] text-red @md:hidden">
-              {`Sleep failed: ${errorMessage(doSleep.error)}`}
-            </div>
-          ) : null}
-          {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
-          {pastThreshold ? (
-            <div
-              role="note"
-              className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-3 py-1.5 text-[12px] text-tx2 max-md:px-2"
-              style={{ background: 'color-mix(in srgb, var(--yellow) 10%, transparent)' }}
-            >
-              <span className="min-w-0 flex-1">
-                {`Context past the refresh threshold (${kTokens(meter.threshold!)}). `}
-                {run?.status === 'running'
-                  ? 'A running session is never cut off: it is refreshed on your next message once it is idle.'
-                  : 'Your next message refreshes it first: a summary is written and a fresh session continues.'}
-              </span>
-              {canRefresh ? (
-                <button
-                  type="button"
-                  onClick={() => setConfirmRefresh(true)}
-                  className="h-7 shrink-0 rounded-md border border-bd bg-s2 px-2.5 text-[12px] font-semibold text-tx hover:bg-s3 max-md:h-9"
-                >
-                  Fresh context now
-                </button>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-        {confirmEnd ? (
-          <Dialog
-            title="End this chat?"
-            onClose={() => setConfirmEnd(false)}
-            actions={
-              <>
-                <Button onClick={() => setConfirmEnd(false)}>Keep chatting</Button>
-                <Button kind="primary" disabled={doEnd.isPending} onClick={() => doEnd.mutate()}>
-                  End chat
-                </Button>
-              </>
-            }
-          >
-            The session stops. What it committed on its branch is merged into the base branch like a run's work
-            (conflicts become merge tasks).
-            {doEnd.error ? <p className="mt-2 text-red">{errorMessage(doEnd.error)}</p> : null}
-          </Dialog>
-        ) : null}
-        {confirmStop ? (
-          <Dialog
-            title="Stop this session?"
-            onClose={() => setConfirmStop(false)}
-            actions={
-              <>
-                <Button onClick={() => setConfirmStop(false)}>Keep session</Button>
-                <Button kind="primary" disabled={doStop.isPending} onClick={() => doStop.mutate()}>
-                  Stop session
-                </Button>
-              </>
-            }
-          >
-            The session stops now, without a summary. Your next message starts a new session (Fresh context instead
-            writes a summary first).
-            {doStop.error ? <p className="mt-2 text-red">{errorMessage(doStop.error)}</p> : null}
-          </Dialog>
-        ) : null}
-        {confirmRefresh ? (
-          <Dialog
-            title="Start with fresh context?"
-            onClose={() => setConfirmRefresh(false)}
-            actions={
-              <>
-                <Button onClick={() => setConfirmRefresh(false)}>Keep session</Button>
-                <Button kind="primary" disabled={doRefresh.isPending} onClick={() => doRefresh.mutate()}>
-                  Fresh context
-                </Button>
-              </>
-            }
-          >
-            This session ends. VibeMachine writes a summary — your last messages, open items and recent decisions — and
-            your next message starts a fresh session that reads it. Use it when the conversation got long or off track.
-            {doRefresh.error ? <p className="mt-2 text-red">{errorMessage(doRefresh.error)}</p> : null}
-          </Dialog>
-        ) : null}
-        {confirmActor ? <Confirmations actor={confirmActor} /> : null}
-        {session.error ? (
-          <Note tone="red">{errorMessage(session.error)}</Note>
-        ) : session.isPending ? (
-          <Note>Loading…</Note>
-        ) : (
-          <div className="flex-1">
-            {history && historyProject ? (
-              <EarlierSessions
-                projectId={historyProject}
-                currentId={run?.id ?? null}
-                Transcript={ChatTranscript}
-                reveal={refreshedFrom}
-              />
-            ) : null}
-            {run ? (
-              <ChatTranscript
-                key={run.id}
-                run={run}
-                onCount={setCount}
-                onCompaction={setCompaction}
-                onCommands={onCommands}
-                toolbarIn={toolbarIn}
-              />
-            ) : refreshedFrom && history ? null : (
-              // Short inline code (a CLI line) never breaks inside a flag (VM-708).
-              <div className="px-4 py-6 text-[13px] text-tx2 [&_code]:whitespace-nowrap">{intro}</div>
-            )}
-            {/* Fresh context (task VM-77): the summary is written before the session ends; show that it is under way. */}
-            {doRefresh.isPending && refreshStarted ? (
-              <div className="px-3">
-                <PendingDivider label="Writing summary… then a fresh session starts" since={refreshStarted} />
+          <div className="@container sticky top-[calc(var(--vm-head,0px)-20px)] z-[15] rounded-t-lg bg-s1 max-md:top-[calc(var(--vm-head,0px)-12px)]">
+            {title ? (
+              <div data-testid="chat-title" className="flex min-w-0 items-center gap-2 border-b border-bd px-3 py-2">
+                {title}
               </div>
             ) : null}
-            <SystemLines lines={lines} />
+            <div
+              data-testid="chat-status-bar"
+              className="flex min-h-11 items-center gap-2 rounded-t-lg border-b border-bd bg-s1 px-3 py-1.5 text-[12px] max-md:gap-1.5 max-md:px-2 max-md:py-1"
+            >
+              {/* What shows depends on the chat card's width (container queries: the chats page is narrower than the
+            controller tab): the scope, branch and stats give way first; this group clips rather than pushing the
+            filters and actions out, and a running step comes right after the state so it stays in view. */}
+              <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden max-md:gap-1.5">
+                {/* Without a session the hint is the only explanation: the scope gives way on narrow cards (VM-708). */}
+                <span
+                  className={`min-w-0 truncate font-mono text-tx2 ${run ? `hidden ${busy ? '' : '@5xl:inline'}` : 'hidden @xl:inline'}`}
+                >
+                  {scope}
+                </span>
+                {run ? (
+                  <>
+                    {/* While the session waits, its activity control says more than "running": the pill gives way on
+                    narrow cards (task VM-242). */}
+                    <span
+                      title={hint}
+                      className={`${activity?.waiting ? 'hidden @xl:inline-flex' : 'inline-flex'} shrink-0 cursor-help`}
+                    >
+                      {/* An idle session sleeps (task VM-957): no container, its context kept. */}
+                      <RunStatusPill status={run.status} />
+                    </span>
+                    {open ? <ActivityButton activity={activity} /> : null}
+                    {compaction?.pendingSince && open ? (
+                      <LiveStep label="Compacting context…" elapsed={compactingFor} />
+                    ) : null}
+                    {/* Wide cards: a pill in the bar; narrow ones get a line of its own below (task VM-286). */}
+                    {nodeDown ? (
+                      <span className="hidden shrink-0 @xl:inline-flex">
+                        <Pill tone="red">node offline</Pill>
+                      </span>
+                    ) : null}
+                    {open && (used > 0 || meter.window || meter.threshold) ? (
+                      <ContextMeter
+                        used={used}
+                        window={meter.window}
+                        threshold={meter.threshold}
+                        source={meter.source}
+                        model={run.model}
+                        compacted={compaction?.count ?? 0}
+                        reset={run.context_tokens === null && (compaction?.count ?? 0) > 0}
+                      />
+                    ) : null}
+                    {headerExtra ? <span className="hidden min-w-0 @xl:inline-flex">{headerExtra(run)}</span> : null}
+                  </>
+                ) : (
+                  <span className="min-w-0 text-tx3 @xl:truncate">{hint}</span>
+                )}
+                {doRefresh.isPending ? <LiveStep label="Writing summary…" elapsed={refreshingFor} /> : null}
+              </div>
+              <span className="sr-only" aria-live="polite">
+                {hint}
+              </span>
+              <div ref={setToolbarIn} className="flex shrink-0 items-center" />
+              {/* Armed follow-ups and open requests of the session (VM-1363): a count and a panel. */}
+              {run ? <RequestsButton runId={run.id} /> : null}
+              {compact && open ? (
+                <CompactButton
+                  enabled={canCompact}
+                  running={run?.status === 'running'}
+                  provider={run?.provider ?? ''}
+                  open={compactOpen}
+                  setOpen={setCompactOpen}
+                  pending={doCompact.isPending}
+                  error={doCompact.error ? errorMessage(doCompact.error) : null}
+                  onCompact={(instructions) => doCompact.mutate(instructions)}
+                />
+              ) : null}
+              {/* Wide cards: the session actions as icon buttons. Narrow cards (phones) fold them into one "⋯" menu so
+              the state stays readable and Sleep is still reachable (tasks VM-957, VM-967). */}
+              <div className="hidden shrink-0 items-center gap-2 max-md:gap-1.5 @md:flex">
+                {sleepable ? (
+                  <Button
+                    square
+                    disabled={doSleep.isPending}
+                    onClick={() => doSleep.mutate(sleepable.id)}
+                    title={doSleep.error ? `Sleep failed: ${errorMessage(doSleep.error)}` : SLEEP_HINT}
+                    label="Sleep"
+                  >
+                    <Moon size={14} aria-hidden="true" />
+                  </Button>
+                ) : null}
+                {canRefresh ? (
+                  <Button square onClick={() => setConfirmRefresh(true)} title={FRESH_HINT} label="Fresh context">
+                    <RotateCcw size={14} aria-hidden="true" />
+                  </Button>
+                ) : null}
+                {canEnd ? (
+                  <Button square onClick={() => setConfirmEnd(true)} title={END_HINT} label="End chat">
+                    <Square size={13} aria-hidden="true" />
+                  </Button>
+                ) : null}
+              </div>
+              <div className="@md:hidden">
+                <SessionMenu
+                  items={[
+                    ...(sleepable
+                      ? [
+                          {
+                            label: 'Sleep',
+                            icon: <Moon size={14} />,
+                            hint: 'Frees its node after this turn; your next message wakes it with its context',
+                            disabled: doSleep.isPending,
+                            onSelect: () => doSleep.mutate(sleepable.id),
+                          },
+                        ]
+                      : []),
+                    // Compact folds in here too on narrow cards: its button cost the bar's status group the room the
+                    // activity control needs on a phone (VM-242, VM-1372). The popover is the same.
+                    ...(compact && open
+                      ? [
+                          {
+                            label: 'Compact',
+                            icon: <FoldVertical size={14} />,
+                            hint: canCompact
+                              ? 'Summarises its context in place; the same session goes on'
+                              : `${run?.provider || 'This'} sessions cannot compact in place — use Fresh context`,
+                            disabled: !canCompact,
+                            onSelect: () => setCompactOpen(true),
+                          },
+                        ]
+                      : []),
+                    ...(canRefresh
+                      ? [
+                          {
+                            label: 'Fresh context',
+                            icon: <RotateCcw size={14} />,
+                            hint: 'Ends this session; the next one starts from a summary',
+                            onSelect: () => setConfirmRefresh(true),
+                          },
+                        ]
+                      : []),
+                    ...(canEnd
+                      ? [
+                          {
+                            label: 'End chat',
+                            icon: <Square size={13} />,
+                            hint: 'Stops the session; its commits merge',
+                            danger: true,
+                            onSelect: () => setConfirmEnd(true),
+                          },
+                        ]
+                      : []),
+                  ]}
+                />
+              </div>
+            </div>
+            {/* Node offline on a narrow card (task VM-286): a line of its own instead of a pill the bar would clip. */}
+            {run && nodeDown ? (
+              <div
+                role="note"
+                aria-label="node offline"
+                className="flex items-center gap-1.5 border-b border-bd px-3 py-1.5 text-[12px] text-red max-md:px-2 @xl:hidden"
+                style={{ background: 'color-mix(in srgb, var(--red) 8%, transparent)' }}
+              >
+                <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-red" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {`Node ${nodeDown} offline — messages reach the session once it is back.`}
+                </span>
+              </div>
+            ) : null}
+            {/* A failed Sleep on a narrow card (task VM-967): the menu has no tooltip to carry it. */}
+            {doSleep.error ? (
+              <div role="alert" className="border-b border-bd px-2 py-1.5 text-[12px] text-red @md:hidden">
+                {`Sleep failed: ${errorMessage(doSleep.error)}`}
+              </div>
+            ) : null}
+            {/* Past the refresh threshold (task VM-78): say when the automatic refresh happens and offer it now. */}
+            {pastThreshold ? (
+              <div
+                role="note"
+                className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-bd px-3 py-1.5 text-[12px] text-tx2 max-md:px-2"
+                style={{ background: 'color-mix(in srgb, var(--yellow) 10%, transparent)' }}
+              >
+                <span className="min-w-0 flex-1">
+                  {`Context past the refresh threshold (${kTokens(meter.threshold!)}). `}
+                  {run?.status === 'running'
+                    ? 'A running session is never cut off: it is refreshed on your next message once it is idle.'
+                    : 'Your next message refreshes it first: a summary is written and a fresh session continues.'}
+                </span>
+                {canRefresh ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmRefresh(true)}
+                    className="h-7 shrink-0 rounded-md border border-bd bg-s2 px-2.5 text-[12px] font-semibold text-tx hover:bg-s3 max-md:h-9"
+                  >
+                    Fresh context now
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
           </div>
-        )}
-        {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
+          {confirmEnd ? (
+            <Dialog
+              title="End this chat?"
+              onClose={() => setConfirmEnd(false)}
+              actions={
+                <>
+                  <Button onClick={() => setConfirmEnd(false)}>Keep chatting</Button>
+                  <Button kind="primary" disabled={doEnd.isPending} onClick={() => doEnd.mutate()}>
+                    End chat
+                  </Button>
+                </>
+              }
+            >
+              The session stops. What it committed on its branch is merged into the base branch like a run's work
+              (conflicts become merge tasks).
+              {doEnd.error ? <p className="mt-2 text-red">{errorMessage(doEnd.error)}</p> : null}
+            </Dialog>
+          ) : null}
+          {confirmStop ? (
+            <Dialog
+              title="Stop this session?"
+              onClose={() => setConfirmStop(false)}
+              actions={
+                <>
+                  <Button onClick={() => setConfirmStop(false)}>Keep session</Button>
+                  <Button kind="primary" disabled={doStop.isPending} onClick={() => doStop.mutate()}>
+                    Stop session
+                  </Button>
+                </>
+              }
+            >
+              The session stops now, without a summary. Your next message starts a new session (Fresh context instead
+              writes a summary first).
+              {doStop.error ? <p className="mt-2 text-red">{errorMessage(doStop.error)}</p> : null}
+            </Dialog>
+          ) : null}
+          {confirmRefresh ? (
+            <Dialog
+              title="Start with fresh context?"
+              onClose={() => setConfirmRefresh(false)}
+              actions={
+                <>
+                  <Button onClick={() => setConfirmRefresh(false)}>Keep session</Button>
+                  <Button kind="primary" disabled={doRefresh.isPending} onClick={() => doRefresh.mutate()}>
+                    Fresh context
+                  </Button>
+                </>
+              }
+            >
+              This session ends. VibeMachine writes a summary — your last messages, open items and recent decisions —
+              and your next message starts a fresh session that reads it. Use it when the conversation got long or off
+              track.
+              {doRefresh.error ? <p className="mt-2 text-red">{errorMessage(doRefresh.error)}</p> : null}
+            </Dialog>
+          ) : null}
+          {confirmActor ? <Confirmations actor={confirmActor} /> : null}
+          {session.error ? (
+            <Note tone="red">{errorMessage(session.error)}</Note>
+          ) : session.isPending ? (
+            <Note>Loading…</Note>
+          ) : (
+            <div className="flex-1">
+              {history && historyProject ? (
+                <EarlierSessions
+                  projectId={historyProject}
+                  currentId={run?.id ?? null}
+                  Transcript={ChatTranscript}
+                  reveal={refreshedFrom}
+                />
+              ) : null}
+              {run ? (
+                <ChatTranscript
+                  key={run.id}
+                  run={run}
+                  onCount={setCount}
+                  onCompaction={setCompaction}
+                  onCommands={onCommands}
+                  toolbarIn={toolbarIn}
+                />
+              ) : refreshedFrom && history ? null : (
+                // Short inline code (a CLI line) never breaks inside a flag (VM-708).
+                <div className="px-4 py-6 text-[13px] text-tx2 [&_code]:whitespace-nowrap">{intro}</div>
+              )}
+              {/* Fresh context (task VM-77): the summary is written before the session ends; show that it is under way. */}
+              {doRefresh.isPending && refreshStarted ? (
+                <div className="px-3">
+                  <PendingDivider label="Writing summary… then a fresh session starts" since={refreshStarted} />
+                </div>
+              ) : null}
+              <SystemLines lines={lines} />
+            </div>
+          )}
+          {/* Task 538: the composer stays pinned to the bottom of the page while the transcript scrolls above it; its shadow
           paints the page background over main's bottom padding (phone: the bottom-nav strip), so nothing shows below it.
           VM-614: while the slash menu is open the composer rises above the sticky status block (z-[15]) and the
           project header (z-20), so no row of the menu slides under them; closed, it stays below their popovers. */}
-        <div className="sticky bottom-0 z-10 rounded-b-lg has-[[data-testid=slash-menu]]:z-30 border-t border-bd bg-s1 shadow-[0_22px_0_0_var(--bg)] max-md:shadow-[0_28px_0_0_var(--bg)]">
-          {/* Live sessions follow the end in the transcript list itself (its own "Jump to latest"). */}
-          {scroll.unseen > 0 && !(run && LIVE_STATUSES.has(run.status)) ? (
-            <button
-              type="button"
-              onClick={scroll.jump}
-              className="absolute -top-10 left-1/2 -translate-x-1/2 rounded-full border border-bd bg-s1 px-3 py-1 text-[12px] font-semibold text-tx shadow-md hover:bg-s2"
-            >
-              {`↓ New messages (${scroll.unseen})`}
-            </button>
-          ) : null}
-          {loadPending ? <LimitStatus list={pending.data} /> : null}
-          {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
-          <Composer
-            className="px-4 pt-3 pb-2"
-            value={text}
-            onChange={setText}
-            onSend={submit}
-            att={att}
-            commands={commands}
-            onCommand={(c) => runCommand(c, '')}
-            busy={say.isPending || starting}
-            closed={closed}
-            placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
-            right={
-              run ? (
-                <>
-                  {queuedCount > 0 ? (
-                    <ComposerChip keep title="Messages waiting for the agent's turn to end">
-                      {`${queuedCount} queued`}
+          <div className="sticky bottom-0 z-10 rounded-b-lg has-[[data-testid=slash-menu]]:z-30 border-t border-bd bg-s1 shadow-[0_22px_0_0_var(--bg)] max-md:shadow-[0_28px_0_0_var(--bg)]">
+            {/* Live sessions follow the end in the transcript list itself (its own "Jump to latest"). */}
+            {scroll.unseen > 0 && !(run && LIVE_STATUSES.has(run.status)) ? (
+              <button
+                type="button"
+                onClick={scroll.jump}
+                className="absolute -top-10 left-1/2 -translate-x-1/2 rounded-full border border-bd bg-s1 px-3 py-1 text-[12px] font-semibold text-tx shadow-md hover:bg-s2"
+              >
+                {`↓ New messages (${scroll.unseen})`}
+              </button>
+            ) : null}
+            {loadPending ? <LimitStatus list={pending.data} /> : null}
+            {run ? <QueuedInputs runId={run.id} live={LIVE_STATUSES.has(run.status)} /> : null}
+            <Composer
+              className="px-4 pt-3 pb-2"
+              value={text}
+              onChange={setText}
+              onSend={submit}
+              att={att}
+              commands={commands}
+              onCommand={(c) => runCommand(c, '')}
+              busy={say.isPending || doRerun.isPending || starting}
+              {...(turnRunning && !closed
+                ? { onStop: () => doStopTurn.mutate(run!.id), stopping: doStopTurn.isPending }
+                : {})}
+              above={
+                editing ? (
+                  <div
+                    role="status"
+                    data-testid="composer-editing"
+                    className="flex min-w-0 items-center gap-2 rounded-md border border-ac/50 px-2.5 py-1.5 text-[12px] text-tx2"
+                    style={{ background: 'color-mix(in srgb, var(--ac) 8%, transparent)' }}
+                  >
+                    <Pencil size={12} className="shrink-0 text-ac" aria-hidden="true" />
+                    <span className="min-w-0 flex-1">
+                      {turnRunning
+                        ? 'Editing your last message — sending stops the reply and answers the edited text.'
+                        : 'Editing your last message — sending answers the edited text; the earlier answer is collapsed.'}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={cancelEdit}
+                      className="shrink-0 rounded-md px-2 py-0.5 font-semibold text-tx hover:bg-s3 max-md:min-h-9"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : null
+              }
+              closed={closed}
+              placeholder={closed ? 'This chat ended — start a new chat to go on.' : placeholder}
+              right={
+                run ? (
+                  <>
+                    {queuedCount > 0 ? (
+                      <ComposerChip keep title="Messages waiting for the agent's turn to end">
+                        {`${queuedCount} queued`}
+                      </ComposerChip>
+                    ) : null}
+                    <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
+                      {run.model}
+                      {run.effort ? <span className="max-md:hidden">{` · ${run.effort}`}</span> : null}
                     </ComposerChip>
-                  ) : null}
-                  <ComposerChip title={`${run.provider} ${run.model}${run.effort ? ` · effort ${run.effort}` : ''}`}>
-                    {run.model}
-                    {run.effort ? <span className="max-md:hidden">{` · ${run.effort}`}</span> : null}
+                  </>
+                ) : nextModel && !closed ? (
+                  <ComposerChip
+                    title={`The first message starts a ${nextModel.provider} session on ${nextModel.model}${nextModel.effort ? ` · effort ${nextModel.effort}` : ''} (Settings → Controller)`}
+                  >
+                    {nextModel.model}
+                    {nextModel.effort ? <span className="max-md:hidden">{` · ${nextModel.effort}`}</span> : null}
                   </ComposerChip>
-                </>
-              ) : nextModel && !closed ? (
-                <ComposerChip
-                  title={`The first message starts a ${nextModel.provider} session on ${nextModel.model}${nextModel.effort ? ` · effort ${nextModel.effort}` : ''} (Settings → Controller)`}
-                >
-                  {nextModel.model}
-                  {nextModel.effort ? <span className="max-md:hidden">{` · ${nextModel.effort}`}</span> : null}
-                </ComposerChip>
-              ) : null
-            }
-            error={say.error ? errorMessage(say.error) : doCompact.error ? errorMessage(doCompact.error) : null}
-          />
-        </div>
-      </section>
+                ) : null
+              }
+              error={
+                say.error
+                  ? errorMessage(say.error)
+                  : doRerun.error
+                    ? `Edit failed: ${errorMessage(doRerun.error)}`
+                    : doStopTurn.error
+                      ? `Stop failed: ${errorMessage(doStopTurn.error)}`
+                      : doCompact.error
+                        ? errorMessage(doCompact.error)
+                        : null
+              }
+            />
+          </div>
+        </section>
+      </OwnerEditProvider>
     </ComposerNoteProvider>
   );
 }
@@ -1054,6 +1152,13 @@ function ChatTranscript({
         .items as ActivityEvent[],
   });
   const requests = useChatRequests(run.id);
+  // Replies the owner stopped (task VM-1415): a divider where each ended.
+  const stops = useQuery({
+    queryKey: stopsKey(run.id),
+    queryFn: async () =>
+      (await api.ops.listActivity({ query: { run: run.id, type: 'run.turn_stopped', limit: 50 } }))
+        .items as ActivityEvent[],
+  });
   const blocks = useMemo(() => {
     const wake = (fetched.data ?? [])
       .map(reposFetchedOf)
@@ -1065,11 +1170,12 @@ function ChatTranscript({
       // Answers to its requests read as answer rows labelled from the request (VM-1150).
       ...linkAnswers(ownerBlocks(inputs.data ?? [], delivery.data?.items), requests.data ?? []),
       ...wake,
+      ...stoppedBlocks(stops.data ?? []),
       // Follow-ups of an earlier controller session are listed in the header's requests panel only (VM-1363).
       ...chatRequestBlocks((requests.data ?? []).filter((r) => r.run_id === run.id)),
     ].sort((a, b) => a.at.localeCompare(b.at));
     return withCompactionState(mergeByTime(buildBlocks(snap.items, snap.facts), owner), live);
-  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, live, run.id]);
+  }, [snap, inputs.data, delivery.data, fetched.data, requests.data, stops.data, live, run.id]);
   useEffect(() => onCount?.(blocks.length), [blocks.length, onCount]);
   // Compactions for the status bar's meter and live state (task VM-77).
   const compaction = useMemo(() => compactionsOf(blocks), [blocks]);

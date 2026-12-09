@@ -6,7 +6,7 @@
  * behave as before: `useComposerKeys` and `ComposerAttachments`. Slash commands (task VM-80): with `commands`, a `/` at
  * the start of the message opens an autocomplete list above the box (`SlashMenu`).
  */
-import { Send } from 'lucide-react';
+import { Loader2, Send, Square } from 'lucide-react';
 import {
   useEffect,
   useId,
@@ -52,6 +52,15 @@ export interface ComposerProps {
    * keeps its words. A full-height tool (the run page) gives that row to its transcript.
    */
   oneLineHint?: boolean;
+  /**
+   * Stop the reply in progress (task VM-1415): a Stop button beside Send while a turn runs; sending stays possible
+   * (the message waits for the turn's end, or goes in once the stop took effect).
+   */
+  onStop?: (() => void) | undefined;
+  /** The stop was asked and has not taken effect yet. */
+  stopping?: boolean;
+  /** Above the box: what the composer is doing (editing a sent message, task VM-1415). */
+  above?: ReactNode;
   /** A failed send, in red under the box. */
   error?: ReactNode;
   className?: string;
@@ -138,6 +147,9 @@ export function Composer({
   right,
   note,
   oneLineHint = false,
+  onStop,
+  stopping = false,
+  above,
   error,
   className = '',
   commands,
@@ -203,6 +215,7 @@ export function Composer({
     >
       {pickers ? <DropOverlay att={att} /> : null}
       {menuOpen ? <SlashMenu id={listId} commands={matches} active={active} onHover={setActive} onPick={pick} /> : null}
+      {above}
       <div
         data-testid="composer-box"
         // Typed text or attachments hold the automatic reload after a deploy (task VM-343).
@@ -241,6 +254,23 @@ export function Composer({
           {left ? <div className="flex min-w-0 items-center gap-1 max-md:hidden">{left}</div> : null}
           <span className="min-w-2 flex-1 self-stretch" onMouseDown={focusText} />
           {right ? <div className="flex min-w-0 items-center gap-1">{right}</div> : null}
+          {onStop ? (
+            <button
+              type="button"
+              aria-label="Stop reply"
+              title="Stop the reply in progress: what it wrote stays, the session waits for your next message"
+              disabled={stopping}
+              onClick={onStop}
+              className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md border border-bd bg-s1 px-2 text-[12px] font-semibold text-tx hover:bg-s3 disabled:cursor-not-allowed disabled:opacity-60 max-md:h-11 max-md:w-11 max-md:px-0"
+            >
+              {stopping ? (
+                <Loader2 size={13} className="animate-spin" aria-hidden="true" />
+              ) : (
+                <Square size={12} fill="currentColor" aria-hidden="true" />
+              )}
+              <span className="max-md:sr-only">{stopping ? 'Stopping…' : 'Stop'}</span>
+            </button>
+          ) : null}
           <button
             type="submit"
             aria-label={sendLabel}

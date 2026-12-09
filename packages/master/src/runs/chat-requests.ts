@@ -20,6 +20,7 @@ import {
   chatData,
   type ChatData as ChatDataView,
   type ChatRequestChartSpec,
+  type ChatRequestFilesSpec,
   type ChatRequestTableSpec,
   chatRequestDismissedMessage,
   chatRequestMessage,
@@ -94,7 +95,8 @@ const linkOf = (req: Pick<ChatRequest, 'id' | 'kind'>): ChatRequestLink => ({
 });
 
 export interface ChatRequestDeps {
-  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'>;
+  /** `artifacts`: the files of a `files` card (VM-1414); without it `files` requests are refused. */
+  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'> & Partial<Pick<Repositories, 'artifacts'>>;
   /**
    * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
@@ -155,8 +157,11 @@ export class ChatRequests {
     this.now = deps.now ?? Date.now;
   }
 
-  /** `POST /runs/:id/chat-requests`: only controller and chat sessions, run tokens their own run. */
-  create(runId: string, body: ChatRequestCreate, grant: Grant | undefined, actor: string): ChatRequest {
+  /**
+   * The session a request goes to (or files, VM-1414): a controller or chat session that has not ended; run tokens
+   * their own run.
+   */
+  session(runId: string, grant: Grant | undefined): Run {
     const run = this.run(runId);
     this.checkAccess(run, grant);
     if (run.mode !== 'controller' && run.mode !== 'chat') {
@@ -167,6 +172,12 @@ export class ChatRequests {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}`, { reason: 'not_running' });
     }
+    return run;
+  }
+
+  /** `POST /runs/:id/chat-requests`: only controller and chat sessions, run tokens their own run. */
+  create(runId: string, body: ChatRequestCreate, grant: Grant | undefined, actor: string): ChatRequest {
+    const run = this.session(runId, grant);
     const rules = CHAT_REQUEST_KIND_RULES[body.kind];
     const spec = rules.spec.safeParse(body.spec);
     if (!spec.success) {
@@ -194,6 +205,7 @@ export class ChatRequests {
         specData = { ...dataSpec, dataset: this.data().checkDataset(dataSpec.dataset, this.project(run)) };
       }
     }
+    if (body.kind === 'files') specData = this.checkFiles(specData as ChatRequestFilesSpec, run);
     let expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     if (body.kind === 'follow_up') {
       const checked = this.followUps().checkSpec(specData as ChatRequestFollowUpSpec, run, this.project(run));
@@ -317,6 +329,28 @@ export class ChatRequests {
   }
 
   /**
+   * The files of a `files` card (VM-1414): artifacts of this session, each once; name, type and size come from their
+   * records, never from the spec.
+   */
+  private checkFiles(spec: ChatRequestFilesSpec, run: Run): ChatRequestFilesSpec {
+    const artifacts = this.deps.repos.artifacts;
+    if (!artifacts) throw new HttpError(503, 'unavailable', 'this master stores no artifacts');
+    const seen = new Set<string>();
+    const files = spec.files.map((f) => {
+      const a = artifacts.get(f.artifact_id);
+      if (!a || a.run_id !== run.id) {
+        throw HttpError.badRequest(`artifact ${f.artifact_id} is not an artifact of this session`, {
+          reason: 'invalid_spec',
+        });
+      }
+      if (seen.has(a.id)) throw HttpError.badRequest(`artifact ${a.id} is listed twice`, { reason: 'invalid_spec' });
+      seen.add(a.id);
+      return { artifact_id: a.id, name: a.name, mime: a.mime, size: a.size };
+    });
+    return { ...spec, files };
+  }
+
+  /**
    * Waiting follow-ups of the other controller sessions of a controller's project, and the other pending requests of
    * its ended controller sessions (VM-1265; tables and charts are answered at once and never wait).
    */
@@ -324,7 +358,7 @@ export class ChatRequests {
     if (run.mode !== 'controller') return [];
     const out: ChatRequest[] = [];
     for (const kind of CHAT_REQUEST_KINDS) {
-      if (kind === 'table' || kind === 'chart') continue;
+      if (CHAT_REQUEST_DISPLAY.includes(kind)) continue;
       for (const req of this.deps.repos.chatRequests.listPending(kind)) {
         if (req.project_id !== run.project_id || req.run_id === run.id) continue;
         const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
