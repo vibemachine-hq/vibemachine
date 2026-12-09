@@ -77,117 +77,128 @@ async function touch(card: Locator, dx: number, holdMs = 0): Promise<void> {
   );
 }
 
-test(
-  'inbox on the phone: swipe right answers, swipe left asks for a reason, long press selects (VM-935)',
-  { tag: '@both' },
-  async ({ page }, info) => {
-    test.skip(info.project.name !== 'phone', 'touch gestures are a phone feature');
-    test.setTimeout(180_000);
-    const problems: string[] = [];
-    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-    page.on('response', (r) => {
-      if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
-    });
-    const project = await post<{ id: string; slug: string }>(page, '/projects', { name: 'Swipe shop' });
-    const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
-      title: 'Payment retries',
-      allow_duplicate: true,
-    });
-    const item = (extra: object) =>
-      post<Item>(page, '/inbox', { project_id: project.id, task_ids: [task.key], ...extra });
-    const question = await item({
-      type: 'question',
-      title: 'Where do the retry secrets live?',
-      options: [
-        { key: 'a', label: 'Vault secret per environment' },
-        { key: 'b', label: 'One shared secret' },
-      ],
-      default: 'a',
-    });
-    const request = await item({
-      type: 'question',
-      title: 'Cancel SH-180? It duplicates the retries task',
-      options: [
-        { key: 'done', label: 'Done' },
-        { key: 'declined', label: 'Declined' },
-      ],
-    });
-    const deploy = await item({
-      type: 'approval',
-      gate: 'publish',
-      title: 'Deploy the retries to prod',
-      options: [
-        { key: 'approve', label: 'Approve' },
-        { key: 'reject', label: 'Reject' },
-      ],
-    });
-    const other = await item({
-      type: 'question',
-      title: 'Retry budget per hour?',
-      options: [
-        { key: 'a', label: '10' },
-        { key: 'b', label: '100' },
-      ],
-      default: 'b',
-    });
+/** One part of the flow: its routes are reset when it ends. */
+async function part(page: Page, title: string, body: () => Promise<void>): Promise<void> {
+  await test.step(title, async () => {
+    try {
+      await body();
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+}
 
-    await page.goto(`${base()}/inbox?project=${project.id}`);
-    const card = (title: string) => page.locator('article').filter({ hasText: title });
-    await expect(card('Where do the retry secrets live?')).toBeVisible();
-    await shot(page, info, 'vm935-phone-rest');
+test('inbox: phone gestures and notification tap', { tag: '@both' }, async ({ page }, info) => {
+  test.setTimeout(240_000);
+  await part(
+    page,
+    'inbox on the phone: swipe right answers, swipe left asks for a reason, long press selects (VM-935)',
+    async () => {
+      // touch gestures are a phone feature
+      if (info.project.name !== 'phone') return;
+      const problems: string[] = [];
+      page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+      page.on('response', (r) => {
+        if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
+      });
+      const project = await post<{ id: string; slug: string }>(page, '/projects', { name: 'Swipe shop' });
+      const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
+        title: 'Payment retries',
+        allow_duplicate: true,
+      });
+      const item = (extra: object) =>
+        post<Item>(page, '/inbox', { project_id: project.id, task_ids: [task.key], ...extra });
+      const question = await item({
+        type: 'question',
+        title: 'Where do the retry secrets live?',
+        options: [
+          { key: 'a', label: 'Vault secret per environment' },
+          { key: 'b', label: 'One shared secret' },
+        ],
+        default: 'a',
+      });
+      const request = await item({
+        type: 'question',
+        title: 'Cancel SH-180? It duplicates the retries task',
+        options: [
+          { key: 'done', label: 'Done' },
+          { key: 'declined', label: 'Declined' },
+        ],
+      });
+      const deploy = await item({
+        type: 'approval',
+        gate: 'publish',
+        title: 'Deploy the retries to prod',
+        options: [
+          { key: 'approve', label: 'Approve' },
+          { key: 'reject', label: 'Reject' },
+        ],
+      });
+      const other = await item({
+        type: 'question',
+        title: 'Retry budget per hour?',
+        options: [
+          { key: 'a', label: '10' },
+          { key: 'b', label: '100' },
+        ],
+        default: 'b',
+      });
 
-    // A short drag does not arm: nothing is answered and the card stays.
-    await touch(card('Where do the retry secrets live?'), 60);
-    await expect(card('Where do the retry secrets live?').getByTestId('card-answers')).toBeVisible();
+      await page.goto(`${base()}/inbox?project=${project.id}`);
+      const card = (title: string) => page.locator('article').filter({ hasText: title });
+      await expect(card('Where do the retry secrets live?')).toBeVisible();
+      await shot(page, info, 'vm935-phone-rest');
 
-    // Swipe right = the recommended (here the default) option, held for Undo like a tap.
-    await touch(card('Where do the retry secrets live?'), 260);
-    const answered = page.locator(`#inbox-item-${question.id}`);
-    await expect(answered).toHaveAttribute('data-testid', 'inbox-card-answered');
-    await expect(answered).toContainText('Answered A · Vault secret per environment');
-    await expect(page.getByTestId('undo-toast')).toBeVisible();
-    await shot(page, info, 'vm935-phone-swiped-right');
-    await expect.poll(async () => (await get(page, question.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('a');
+      // A short drag does not arm: nothing is answered and the card stays.
+      await touch(card('Where do the retry secrets live?'), 60);
+      await expect(card('Where do the retry secrets live?').getByTestId('card-answers')).toBeVisible();
 
-    // Swipe left = the negative option's reason sheet; nothing is sent without a reason.
-    await touch(card('Cancel SH-180?'), -260);
-    const sheet = page.getByRole('dialog', { name: /Decline: Cancel SH-180\?/ });
-    await expect(sheet).toBeVisible();
-    expect((await get(page, request.id)).status).toBe('open');
-    await shot(page, info, 'vm935-phone-swiped-left');
-    await sheet.getByRole('textbox').fill('It covers the refunds endpoint too, keep it');
-    await sheet.getByRole('button', { name: 'Send — Decline' }).click();
-    await expect(sheet).toHaveCount(0);
-    await expect
-      .poll(async () => (await get(page, request.id)).answer, { timeout: loadMs(20_000) })
-      .toMatchObject({ option: 'declined', text: 'It covers the refunds endpoint too, keep it' });
+      // Swipe right = the recommended (here the default) option, held for Undo like a tap.
+      await touch(card('Where do the retry secrets live?'), 260);
+      const answered = page.locator(`#inbox-item-${question.id}`);
+      await expect(answered).toHaveAttribute('data-testid', 'inbox-card-answered');
+      await expect(answered).toContainText('Answered A · Vault secret per environment');
+      await expect(page.getByTestId('undo-toast')).toBeVisible();
+      await shot(page, info, 'vm935-phone-swiped-right');
+      await expect
+        .poll(async () => (await get(page, question.id)).answer?.option, { timeout: loadMs(20_000) })
+        .toBe('a');
 
-    // A gated approval is never approved by a swipe: a right swipe only opens it.
-    await touch(card('Deploy the retries to prod'), 260);
-    await expect(page).toHaveURL(new RegExp(`item=${deploy.id}`));
-    await expect(page.getByTestId('inbox-expanded')).toBeVisible();
-    expect((await get(page, deploy.id)).status).toBe('open');
-    await page.goto(`${base()}/inbox?project=${project.id}`);
+      // Swipe left = the negative option's reason sheet; nothing is sent without a reason.
+      await touch(card('Cancel SH-180?'), -260);
+      const sheet = page.getByRole('dialog', { name: /Decline: Cancel SH-180\?/ });
+      await expect(sheet).toBeVisible();
+      expect((await get(page, request.id)).status).toBe('open');
+      await shot(page, info, 'vm935-phone-swiped-left');
+      await sheet.getByRole('textbox').fill('It covers the refunds endpoint too, keep it');
+      await sheet.getByRole('button', { name: 'Send — Decline' }).click();
+      await expect(sheet).toHaveCount(0);
+      await expect
+        .poll(async () => (await get(page, request.id)).answer, { timeout: loadMs(20_000) })
+        .toMatchObject({ option: 'declined', text: 'It covers the refunds endpoint too, keep it' });
 
-    // Long press = selection mode with this card selected and the action bar over the tab bar.
-    await touch(card('Retry budget per hour?'), 0, 700);
-    const bar = page.getByTestId('bulk-bar');
-    await expect(bar.getByTestId('bulk-count')).toHaveText('1 selected');
-    const box = await bar.boundingBox();
-    expect(box && box.y + box.height).toBeGreaterThan(844 - 4);
-    await expect(page).not.toHaveURL(new RegExp(`item=${other.id}`));
-    await shot(page, info, 'vm935-phone-long-press');
-    await bar.getByRole('button', { name: 'Leave selection' }).click();
-    await expect(bar).toHaveCount(0);
-    expect((await get(page, other.id)).status).toBe('open');
-    expect(problems).toEqual([]);
-  },
-);
+      // A gated approval is never approved by a swipe: a right swipe only opens it.
+      await touch(card('Deploy the retries to prod'), 260);
+      await expect(page).toHaveURL(new RegExp(`item=${deploy.id}`));
+      await expect(page.getByTestId('inbox-expanded')).toBeVisible();
+      expect((await get(page, deploy.id)).status).toBe('open');
+      await page.goto(`${base()}/inbox?project=${project.id}`);
 
-test(
-  'inbox: a notification tap opens the card in its group without a reload (VM-935)',
-  { tag: '@both' },
-  async ({ page }, info) => {
+      // Long press = selection mode with this card selected and the action bar over the tab bar.
+      await touch(card('Retry budget per hour?'), 0, 700);
+      const bar = page.getByTestId('bulk-bar');
+      await expect(bar.getByTestId('bulk-count')).toHaveText('1 selected');
+      const box = await bar.boundingBox();
+      expect(box && box.y + box.height).toBeGreaterThan(844 - 4);
+      await expect(page).not.toHaveURL(new RegExp(`item=${other.id}`));
+      await shot(page, info, 'vm935-phone-long-press');
+      await bar.getByRole('button', { name: 'Leave selection' }).click();
+      await expect(bar).toHaveCount(0);
+      expect((await get(page, other.id)).status).toBe('open');
+      expect(problems).toEqual([]);
+    },
+  );
+  await part(page, 'inbox: a notification tap opens the card in its group without a reload (VM-935)', async () => {
     const tag = info.project.name;
     const project = await post<{ id: string; slug: string }>(page, '/projects', { name: `Notify shop ${tag}` });
     const task = await post<{ key: string }>(page, `/projects/${project.slug}/tasks`, {
@@ -234,5 +245,5 @@ test(
     await expect(group.getByRole('button', { name: new RegExp(task.key) })).toHaveAttribute('aria-expanded', 'true');
     await expect(expanded).toBeInViewport();
     await shot(page, info, 'vm935-notification-open');
-  },
-);
+  });
+});
