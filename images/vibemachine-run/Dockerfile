@@ -23,6 +23,8 @@ COPY packages/cli packages/cli
 # The CLI's build identity (task VM-533: `vibem --version` = `<version>+<short sha>`); no .git in the context.
 ARG VIBEM_BUILD_COMMIT=""
 ARG VIBEM_BUILD_DIRTY=""
+# The version of a nightly (VM-1360/VM-1385); empty = package.json's.
+ARG VIBEM_BUILD_PACKAGE_VERSION=""
 RUN pnpm --filter @vibem/cli... build \
  && pnpm --filter @vibem/cli --prod deploy --legacy /out/cli
 

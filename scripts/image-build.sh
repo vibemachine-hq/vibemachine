@@ -2,7 +2,7 @@
 # Builds the vibemachine image from this checkout (task VM-920), on a dev machine and inside runs alike:
 #   scripts/image-build.sh [-t <tag>]        # default tag vibemachine:dev; in a run vibem-test-vibemachine:<run id>
 # The image carries this checkout's build stamp (VIBEM_BUILD_COMMIT/DIRTY/TIME/VERSION and the source label, like
-# images.yml), so `scripts/image-smoke.sh vibemachine <tag> --commit <sha> --version <ident>` can check it afterwards.
+# images.yml; VIBEM_BUILD_PACKAGE_VERSION=0.5.1-nightly.<date> in the env stamps a nightly, VM-1385), so `scripts/image-smoke.sh vibemachine <tag> --commit <sha> --version <ident>` can check it afterwards.
 #
 # Inside a run (VIBEM_RUN_ID set, or VIBEM_IMAGE_BUILD_CLASSIC=1) the run's Docker proxy allows neither BuildKit
 # sessions nor the privileged container of a buildx `docker-container` builder, and it caps a build at
@@ -43,6 +43,7 @@ args=(
   --build-arg "VIBEM_BUILD_DIRTY=${dirty}"
   --build-arg "VIBEM_BUILD_TIME=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   --build-arg "VIBEM_BUILD_VERSION=${version}"
+  --build-arg "VIBEM_BUILD_PACKAGE_VERSION=${VIBEM_BUILD_PACKAGE_VERSION:-}"
   --label org.opencontainers.image.source=https://github.com/vibemachine-hq/vibemachine
   -t "$tag"
 )

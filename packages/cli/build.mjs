@@ -25,18 +25,21 @@ process.exitCode = await main(process.argv.slice(2), await processIO());
 
 /**
  * The build stamp baked into the bundle (task VM-533: `vibem --version` = `<version>+<short sha>`): the repo's
- * `scripts/build-info.mjs` (VIBEM_BUILD_COMMIT/DIRTY or git); null where it is not there (the run image copies only
- * the CLI and shared packages: then VIBEM_BUILD_COMMIT alone, else unknown).
+ * `scripts/build-info.mjs` (VIBEM_BUILD_COMMIT/DIRTY/PACKAGE_VERSION or git); without it (the run image copies only
+ * the CLI and shared packages) the same env alone, else unknown. `version` null = package.json's (VERSION of
+ * @vibem/shared); a nightly (VM-1385) carries its own (`0.5.1-nightly.20261209`). `load` is a seam for tests.
  */
-async function stamp() {
+export async function stamp(load = () => import('../../scripts/build-info.mjs'), env = process.env) {
+  const val = (k) => (env[k] ?? '').trim() || null;
   try {
-    const { buildInfo } = await import('../../scripts/build-info.mjs');
+    const { buildInfo } = await load();
     const info = buildInfo();
-    return { commit: info.commit, dirty: info.dirty };
+    return { version: info.version ?? val('VIBEM_BUILD_PACKAGE_VERSION'), commit: info.commit, dirty: info.dirty };
   } catch {
-    const commit = (process.env.VIBEM_BUILD_COMMIT ?? '').trim();
-    const dirty = (process.env.VIBEM_BUILD_DIRTY ?? '').trim();
+    const commit = val('VIBEM_BUILD_COMMIT') ?? '';
+    const dirty = val('VIBEM_BUILD_DIRTY');
     return {
+      version: val('VIBEM_BUILD_PACKAGE_VERSION'),
       commit: /^[0-9a-f]{7,40}$/.test(commit) ? commit : null,
       dirty: dirty ? dirty === '1' || dirty === 'true' : null,
     };
