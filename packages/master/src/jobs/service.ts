@@ -52,7 +52,28 @@ export interface JobServiceOptions {
 }
 
 export const JOB_LOG_LIMIT = 2000;
-const LINE_MAX = 4000;
+/** A job log line is cut at this many characters. */
+export const JOB_LOG_LINE_MAX = 4000;
+const LINE_MAX = JOB_LOG_LINE_MAX;
+
+/**
+ * `prefix` + `line` as job log lines that each fit {@link JOB_LOG_LINE_MAX} (VM-1398: a 4000-character output line
+ * with a `out| ` prefix lost its last 5 characters to the cut). A long line becomes several, each with the prefix;
+ * nothing is lost and a surrogate pair is never split.
+ */
+export function prefixedLogLines(prefix: string, line: string, max = JOB_LOG_LINE_MAX): string[] {
+  const room = Math.max(1, max - prefix.length);
+  if (line.length <= room) return [`${prefix}${line}`];
+  const out: string[] = [];
+  for (let i = 0; i < line.length;) {
+    let end = Math.min(line.length, i + room);
+    const c = line.charCodeAt(end - 1);
+    if (end < line.length && end - 1 > i && c >= 0xd800 && c <= 0xdbff) end--;
+    out.push(`${prefix}${line.slice(i, end)}`);
+    i = end;
+  }
+  return out;
+}
 const PROGRESS_INTERVAL_MS = 1000;
 const SHUTDOWN_GRACE_MS = 5000;
 const SYSTEM = 'system';

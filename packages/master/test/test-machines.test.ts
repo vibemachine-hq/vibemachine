@@ -87,6 +87,9 @@ function newRun(status: Run['status'] = 'running') {
 }
 
 /** An in-memory test machine node: records every call. */
+/** 10000 characters that differ along the line, so a lost piece shows (VM-1398). */
+const LONG = Array.from({ length: 10_000 }, (_, i) => String.fromCharCode(33 + ((i * 7) % 90))).join('');
+
 class FakeMachines implements TestMachineHandler {
   machines: NodeTestMachine[] = [];
   calls: string[] = [];
@@ -116,8 +119,13 @@ class FakeMachines implements TestMachineHandler {
     out: (stream: 'stdout' | 'stderr', lines: string[]) => void,
   ): Promise<NodeExecResult> {
     this.calls.push(`exec ${input.id} ${input.script}`);
-    out('stdout', ['active', 'Server Version: 20.10.24']);
-    out('stderr', ['note']);
+    if (input.script === 'long') {
+      // The node cuts a long output line into 4000-character pieces (LineSink); the master adds `out| ` (VM-1398).
+      out('stdout', [LONG.slice(0, 4000), LONG.slice(4000, 8000), LONG.slice(8000)]);
+    } else {
+      out('stdout', ['active', 'Server Version: 20.10.24']);
+      out('stderr', ['note']);
+    }
     return {
       exit_code: input.script.includes('fail') ? 2 : 0,
       signal: null,
@@ -298,6 +306,29 @@ describe('test machines (task VM-534)', () => {
     });
     expect(job!.error).toMatch(/exit 2/);
 
+    // A 10000-character line arrives whole (VM-1398): split into log lines that each fit, nothing cut.
+    const long = await api<JobAccepted>(
+      'POST',
+      `/runs/${run.id}/test-machines/${id}/exec`,
+      { script: 'long' },
+      run.token,
+    );
+    let longLog: TestMachineExecLog | undefined;
+    await until(async () => {
+      longLog = (
+        await api<TestMachineExecLog>(
+          'GET',
+          `/runs/${run.id}/test-machines/${id}/exec/${long.body.job_id}`,
+          undefined,
+          run.token,
+        )
+      ).body;
+      return longLog.job.status === 'succeeded';
+    });
+    const outLines = longLog!.lines.map((l) => l.line).filter((l) => l.startsWith('out| '));
+    expect(outLines.every((l) => l.length <= 4000)).toBe(true);
+    expect(outLines.map((l) => l.slice(5)).join('')).toBe(LONG);
+
     const removed = await api('DELETE', `/runs/${run.id}/test-machines/${id}`, undefined, run.token);
     expect(removed.status).toBe(200);
     expect(removed.body).toMatchObject({ id, node: 'deck', container: `vibem-test-machine-${id}` });
@@ -319,6 +350,7 @@ describe('test machines (task VM-534)', () => {
         'test_machine.created',
         'test_machine.exec',
         'test_machine.exec',
+        'test_machine.exec',
         'test_machine.removed',
       ].sort(),
     );
@@ -327,7 +359,12 @@ describe('test machines (task VM-534)', () => {
       expect(e.node_id).toBe(node.id);
       expect(e.actor).toBe(`run:${run.id}`);
     }
-    const ex = events.find((e) => e.type === 'test_machine.exec' && (e.data as { exit_code: number }).exit_code === 0)!;
+    const ex = events.find(
+      (e) =>
+        e.type === 'test_machine.exec' &&
+        (e.data as { exit_code: number; command: string }).exit_code === 0 &&
+        (e.data as { command: string }).command !== 'long',
+    )!;
     expect(ex.data).toMatchObject({ id, command: 'systemctl is-active docker; docker info | grep Server' });
   });
 

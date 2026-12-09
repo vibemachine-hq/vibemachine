@@ -47,7 +47,7 @@ import {
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import type { JobContext, JobService } from '../jobs/service.js';
+import { prefixedLogLines, type JobContext, type JobService } from '../jobs/service.js';
 import type { NodeService } from '../nodes/service.js';
 import { runDeadline } from '../tasks/deadline.js';
 
@@ -345,7 +345,7 @@ export class TestMachines {
         },
         (stream, lines) => {
           for (const line of lines) {
-            ctx.log(`${NODE_EXEC_LOG_PREFIX[stream]}${line}`);
+            for (const l of prefixedLogLines(NODE_EXEC_LOG_PREFIX[stream], line)) ctx.log(l);
             tails[stream].add(line);
           }
         },

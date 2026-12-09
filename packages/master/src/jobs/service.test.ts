@@ -6,7 +6,7 @@ import type { Job } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createMasterDatabase, type MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/index.js';
-import { JOB_LOG_LIMIT, JobService } from './service.js';
+import { JOB_LOG_LIMIT, JobService, prefixedLogLines } from './service.js';
 
 let t: number;
 const clock = () => t;
@@ -425,5 +425,21 @@ describe('a queue of its own for node updates (task VM-1130)', () => {
     expect(get(update.id).status).toBe('cancelled');
     await main.stop();
     await updates.stop();
+  });
+});
+
+describe('prefixedLogLines (VM-1398)', () => {
+  it('splits a prefixed line so every piece fits the job log line, nothing lost', () => {
+    const line = 'x'.repeat(3995) + 'abcdefghij';
+    const lines = prefixedLogLines('out| ', line);
+    expect(lines.map((l) => l.length)).toEqual([4000, 15]);
+    expect(lines.map((l) => l.slice(5)).join('')).toBe(line);
+    expect(prefixedLogLines('err| ', 'short')).toEqual(['err| short']);
+    expect(prefixedLogLines('out| ', '')).toEqual(['out| ']);
+    // A surrogate pair at the cut stays whole.
+    const emoji = `${'y'.repeat(3994)}😀z`;
+    const parts = prefixedLogLines('out| ', emoji);
+    expect(parts.map((l) => l.slice(5)).join('')).toBe(emoji);
+    expect(parts[0]!.endsWith('y')).toBe(true);
   });
 });
