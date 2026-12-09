@@ -818,6 +818,8 @@ export const adminCommands: Command[] = [
         params: { id: ctx.project(), repo: ctx.arg('repo') as string },
         body: body as never,
       });
+      // E.g. the old host's credential dropped with a remote change (VM-1380), an empty remote (VM-69).
+      for (const w of r.warnings ?? []) ctx.io.err(`warning: ${w.message}`);
       ctx.print(r, () => [repoLine(r)]);
     },
   },

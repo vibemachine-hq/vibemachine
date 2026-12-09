@@ -4324,6 +4324,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   through the `release` pipeline, and the former primary Gitea gets a private auto backup mirror after every merge.
   This replaces the "push mirror of the primary Gitea's `main`" in decision 68; the public/private split itself
   stays. Release tags are pushed to GitHub directly (`docs/RELEASING.md` step 6). The live cutover showed that
-  `PATCH` of a repo's `remote` keeps its `credential`: a repo moved to the new provider must have it cleared
+  `PATCH` of a repo's `remote` kept its `credential`: a repo moved to the new provider had to have it cleared
   (`vibem repo set <repo> --no-credential`) before `vibem project move-git`, or the move counts it as not hosted and
   gives it no provider access.
+- **2026-12-09 — A remote moved to another host drops the old host's credential (task VM-1380).** A repo credential
+  is bound to a host: kept across a remote change to another scheme, host or port it is sent to the new host on every
+  fetch and push (the mirror fetch prefers it over the provider's access) and it makes the provider move treat the
+  repo as not hosted. The change now clears it unless the same call sets a credential, and says so in the answer
+  (`warnings[credential_dropped]`, printed by `vibem repo set`, shown on the Repos page). Same origin keeps it. An ssh
+  remote with a key switched to https on the same host is no longer refused for the kept key: the key is dropped.

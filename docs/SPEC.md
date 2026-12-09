@@ -550,6 +550,10 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   own credential, or the provider's for provider refs; 15 s; failures add nothing). Without `default_branch` the
   remote's HEAD branch is used (else `main`). The answer carries `warnings` (never stored): `remote_empty` or
   `branch_missing` (the merge branch, for references the default branch); the repo is still saved, the UI shows them.
+- A remote change to another host (scheme, host or port; ssh spellings compared by host and port) drops the repo's
+  `credential` unless the same change sets one (VM-1380): the old host's secret would otherwise be sent to the new
+  host and shadow the provider's access there. The answer carries the warning `credential_dropped`; `vibem repo set`
+  prints it.
 - `provider_access` (task 414): the project's runs get git-provider access to the repo (scoped-token grants, provider
   merges with the master's identity, branch protection, the read proxy's and mirror fetch's provider credential) only
   when the provider provisioned it for the project or the owner set its remote **and the provider hosts that remote**

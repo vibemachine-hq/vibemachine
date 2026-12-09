@@ -170,9 +170,12 @@ export const Repo = named(
     /**
      * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
-     * branch does not exist there). Never stored.
+     * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
+     * another host (scheme, host or port) and removed the old host's `credential` (a call that sets one keeps it).
      */
-    warnings: z.array(z.object({ code: z.enum(['remote_empty', 'branch_missing']), message: z.string() })).optional(),
+    warnings: z
+      .array(z.object({ code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped']), message: z.string() }))
+      .optional(),
   }),
   'A git repository of a project (SPEC §4.2)',
 );

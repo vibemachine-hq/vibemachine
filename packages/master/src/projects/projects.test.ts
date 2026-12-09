@@ -15,6 +15,7 @@ import {
   type GitProvider,
 } from '../git/index.js';
 import { generateDeployKey } from '../git/ssh.js';
+import { remoteOrigin } from './repos.js';
 import { slugify, uniqueSlug } from './slug.js';
 import { templateFiles } from './template.js';
 
@@ -206,7 +207,11 @@ describe('projects API (task 15)', () => {
     const deploy = await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: 'VIBEM_DEPLOY_KEY_X' });
     expect(deploy.status).toBe(400);
     expect(JSON.stringify(deploy.body)).toContain('deploy key');
-    expect((await call('PATCH', `/projects/${project.id}/repos/lib`, { remote: 'ssh://h/x.git' })).status).toBe(400);
+    // An http credential on an ssh remote is refused (without one in the call it is dropped with the old host, VM-1380).
+    expect(
+      (await call('PATCH', `/projects/${project.id}/repos/lib`, { remote: 'ssh://h/x.git', credential: 'GH_BOT' }))
+        .status,
+    ).toBe(400);
     const cleared = await call('PATCH', `/projects/${project.id}/repos/lib`, { credential: null });
     expect(cleared.status).toBe(200);
     expect(cleared.body).toMatchObject({ credential: null });
@@ -225,7 +230,8 @@ describe('projects API (task 15)', () => {
     expect(res.status).toBe(201);
     const project = res.body as unknown as Project;
     expect(mdb.repos.repos.list(project.id).find((r) => r.name === 'code')).toMatchObject({ credential: 'SSH_BOT' });
-    // A key is no http(s) credential, a password no ssh key; switching the remote's kind re-checks the kept one.
+    // A key is no http(s) credential, a password no ssh key; switching the remote's kind with the key given again
+    // re-checks it (without one it is dropped with the old host, VM-1380).
     const https = await call('POST', `/projects/${project.id}/repos`, {
       name: 'lib',
       remote: 'https://git.example.com/o/lib.git',
@@ -235,8 +241,12 @@ describe('projects API (task 15)', () => {
     expect(JSON.stringify(https.body)).toContain('credential of an ssh remote');
     expect((await call('PATCH', `/projects/${project.id}/repos/code`, { credential: 'GH_BOT' })).status).toBe(400);
     expect(
-      (await call('PATCH', `/projects/${project.id}/repos/code`, { remote: 'https://git.example.com/o/code.git' }))
-        .status,
+      (
+        await call('PATCH', `/projects/${project.id}/repos/code`, {
+          remote: 'https://git.example.com/o/code.git',
+          credential: 'SSH_BOT',
+        })
+      ).status,
     ).toBe(400);
     // A pasted key goes to the vault; a passphrase-protected or non-key value is refused before it is stored.
     const pasted = await call('POST', `/projects/${project.id}/repos`, {
@@ -313,6 +323,57 @@ describe('projects API (task 15)', () => {
         })
       ).status,
     ).toBe(200);
+  });
+
+  it("a remote moved to another host drops the old host's credential unless the call sets one (VM-1380)", async () => {
+    expect((await call('POST', '/secrets', { name: 'GITEA_TOKEN', value: 'bot:gitea_x' })).status).toBe(201); // secret-scan: allow (fake)
+    expect((await call('POST', '/secrets', { name: 'GH_BOT', value: 'bot:ghp_x' })).status).toBe(201); // secret-scan: allow (fake)
+    const project = (
+      await call('POST', '/projects', {
+        name: 'Moved',
+        repos: [{ name: 'code', remote: 'https://git.example.com/o/code.git', credential: 'GITEA_TOKEN' }],
+      })
+    ).body as unknown as Project;
+    const code = () => mdb.repos.repos.list(project.id).find((r) => r.name === 'code')!;
+    // Same host (another path, other spelling of the default port): the credential stays, no warning.
+    const same = await call('PATCH', `/projects/${project.id}/repos/code`, {
+      remote: 'https://GIT.example.com:443/o/code2.git',
+    });
+    expect(same.status).toBe(200);
+    expect(same.body).toMatchObject({ credential: 'GITEA_TOKEN' });
+    expect((same.body as unknown as Repo).warnings).toBeUndefined();
+    // Another host: dropped, and the answer says so.
+    const moved = await call('PATCH', `/projects/${project.id}/repos/code`, {
+      remote: 'https://github.com/o/code.git',
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.body).toMatchObject({ remote: 'https://github.com/o/code.git', credential: null });
+    const warnings = (moved.body as unknown as Repo).warnings ?? [];
+    expect(warnings.map((w) => w.code)).toContain('credential_dropped');
+    expect(warnings.find((w) => w.code === 'credential_dropped')!.message).toContain('GITEA_TOKEN');
+    expect(code()).toMatchObject({ credential: null });
+    // Another scheme on the same host counts as another host too.
+    await call('PATCH', `/projects/${project.id}/repos/code`, { credential: 'GH_BOT' });
+    const http = await call('PATCH', `/projects/${project.id}/repos/code`, { remote: 'http://github.com/o/code.git' });
+    expect(http.body).toMatchObject({ credential: null });
+    // A credential given in the same call is the one for the new host: kept, no warning.
+    const rebound = await call('PATCH', `/projects/${project.id}/repos/code`, {
+      remote: 'https://git.example.com/o/code.git',
+      credential: 'GITEA_TOKEN',
+    });
+    expect(rebound.status).toBe(200);
+    expect(rebound.body).toMatchObject({ credential: 'GITEA_TOKEN' });
+    expect(((rebound.body as unknown as Repo).warnings ?? []).map((w) => w.code)).not.toContain('credential_dropped');
+  });
+
+  it('remoteOrigin: scheme, host and port of http(s) and ssh remotes (VM-1380)', () => {
+    expect(remoteOrigin('https://GitHub.com/o/r.git')).toBe('https://github.com:443');
+    expect(remoteOrigin('https://github.com:443/o/r.git')).toBe('https://github.com:443');
+    expect(remoteOrigin('http://git.example.com:3000/o/r.git')).toBe('http://git.example.com:3000');
+    expect(remoteOrigin('git@git.example.com:o/r.git')).toBe('ssh://git.example.com:22');
+    expect(remoteOrigin('ssh://git@git.example.com:2222/o/r.git')).toBe('ssh://git.example.com:2222');
+    expect(remoteOrigin('')).toBeNull();
+    expect(remoteOrigin('gitea:o/r')).toBeNull();
   });
 
   // Security session 40 (task 414): a controller of B that adds a repo pointing at A's provider-hosted repo must not

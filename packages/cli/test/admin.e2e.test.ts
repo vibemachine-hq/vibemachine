@@ -100,6 +100,25 @@ describe('vibem repo', () => {
     expect((await vibem(['repo', 'rm', 'lib', '-p', 'repo-proj'])).out).toEqual(['removed lib']);
   });
 
+  it("set --remote to another host warns that the old host's credential was dropped (VM-1380)", async () => {
+    await vibem(['project', 'new', 'Cred Move']);
+    const p = ['-p', 'cred-move'];
+    expect((await vibem(['secret', 'set', 'OLD_HOST_TOKEN'], { stdin: 'bot:tok\n' })).code).toBe(0); // secret-scan: allow (fake)
+    const add = await vibem(['repo', 'add', 'lib', ...p, '--remote', 'https://old.invalid/o/lib.git']);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect((await vibem(['repo', 'set', 'lib', ...p, '--credential', 'OLD_HOST_TOKEN'])).code).toBe(0);
+    // Same host: kept, no warning.
+    const same = await vibem(['repo', 'set', 'lib', ...p, '--remote', 'https://old.invalid/o/lib2.git']);
+    expect(same.code).toBe(0);
+    expect(same.err.filter((l) => l.includes('credential'))).toEqual([]);
+    expect((await vibem(['repo', 'show', 'lib', ...p])).out.join('\n')).toContain('OLD_HOST_TOKEN');
+    // Another host: dropped, and the CLI says so on stderr.
+    const moved = await vibem(['repo', 'set', 'lib', ...p, '--remote', 'https://new.invalid/o/lib.git']);
+    expect(moved.code).toBe(0);
+    expect(moved.err.join('\n')).toMatch(/^warning: the credential OLD_HOST_TOKEN belonged to https:\/\/old\.invalid/m);
+    expect((await vibem(['repo', 'show', 'lib', ...p])).out.join('\n')).not.toContain('OLD_HOST_TOKEN');
+  });
+
   it('mirror ls/add/set/rm edit one mirror and keep the others (VM-870)', async () => {
     await vibem(['project', 'new', 'Mirror Proj']);
     const p = ['-p', 'mirror-proj'];
