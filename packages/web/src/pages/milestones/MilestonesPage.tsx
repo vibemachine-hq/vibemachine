@@ -100,9 +100,9 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
-        {viewSwitch}
-        {ms.length ? (
-          <label className="relative flex h-9 min-w-0 flex-1 items-center md:max-w-[320px] max-md:h-11">
+        {viewSwitch ? <div className="min-w-0 max-md:w-full">{viewSwitch}</div> : null}
+        {ms.length && !graph ? (
+          <label className="relative flex h-9 min-w-0 flex-1 items-center max-md:h-11 md:max-w-[320px]">
             <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
             <input
               type="search"
@@ -117,8 +117,14 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
         {/* Empty: the button sits in the empty state instead (VM-424, DESIGN §6 "offer the one next action"). */}
         {empty ? null : (
           <span className="ml-auto">
-            <Button kind="primary" onClick={() => setForm({ milestone: null })} title="New milestone">
-              <Plus size={14} aria-hidden="true" /> Milestone
+            <Button
+              kind="primary"
+              onClick={() => setForm({ milestone: null })}
+              title="New milestone"
+              label="New milestone"
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="max-md:hidden">Milestone</span>
             </Button>
           </span>
         )}

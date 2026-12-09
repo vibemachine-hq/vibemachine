@@ -1,6 +1,6 @@
 /**
- * Task VM-1023: each open milestone card shows its pace, tasks left and an expected finish date range; the
- * "Dependency graph" view (`?view=graph`) draws tasks and their depends_on arrows, marks the blocked chain (a blocked
+ * Task VM-1023: each open milestone row shows its pace and an expected finish date range ("Done by", VM-1443); the
+ * "Dependency graph" button (`?graph=1`) draws tasks and their depends_on arrows, marks the blocked chain (a blocked
  * task and what waits on it) and the critical path (the longest chain of unfinished tasks), and a node opens the task
  * on the Board. At 1280 px and 390 px (the graph scrolls inside its own box, never the page).
  */
@@ -26,7 +26,7 @@ async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
 }
 
 test(
-  'milestones: forecast on the cards, dependency graph with blocked chain and critical path (VM-1023)',
+  'milestones: forecast in the rows, dependency graph with blocked chain and critical path (VM-1023)',
   { tag: '@both' },
   async ({ page }, info) => {
     const problems: string[] = [];
@@ -60,13 +60,14 @@ test(
     await setStatus(e, 'blocked');
 
     await page.goto(`${base()}/projects/${project.slug}/milestones`);
-    const forecast = page.getByTestId('milestone-forecast');
-    // One task done today: pace 1/14 per day (the milestone's own), 5 left → about 70 days.
-    await expect(forecast).toHaveText(/^Pace 0\.07\/day \(14 d\) · 5 left · done ≈ \w{3} \d{1,2}/);
+    // One task done today: pace 1/14 per day (the milestone's own), 5 left → about 70 days, a range of dates.
+    const row = page.getByRole('region', { name: 'Milestones' }).locator('article').first();
+    await expect(row.getByTestId('milestone-status-line')).toContainText('pace 0.07/day');
+    await expect(row.getByTestId('milestone-eta')).toHaveText(/^≈ \w{3} \d{1,2}/);
     await shot(page, info, 'milestones1023-forecast');
 
-    await page.getByRole('radio', { name: 'Dependency graph' }).click();
-    await expect(page).toHaveURL(/[?&]view=graph/);
+    await page.getByRole('button', { name: 'Dependency graph' }).click();
+    await expect(page).toHaveURL(/[?&]graph=1/);
     const graph = page.getByRole('region', { name: 'Dependency graph' });
     const node = (t: T) => graph.getByRole('link', { name: new RegExp(`^${t.key} `) });
     // The done task is hidden until "Show done".

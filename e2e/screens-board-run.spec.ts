@@ -1298,7 +1298,7 @@ test(
       );
       expect(Math.max(...ends) - Math.min(...ends), `bars end at ${ends.join(', ')}`).toBeLessThan(1.5);
       await check(page, w, info, `milestones424-cards-${theme}`);
-      await page.getByRole('button', { name: 'Milestone', exact: true }).click();
+      await page.getByRole('button', { name: 'New milestone', exact: true }).click();
       const msCancel = page.getByRole('button', { name: 'Cancel', exact: true });
       await expect(msCancel).toBeVisible();
       expect(await look(msCancel), 'one Cancel look in New milestone and New task').toBe(taskCancel);

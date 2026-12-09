@@ -289,11 +289,12 @@ function ProjectView({
 }
 
 /** The view switch above the Lanes and Milestones views; the Board's own toolbar carries the same one. */
-function BoardViewSwitch({ view }: { view: BoardTabView }) {
+function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: boolean }) {
   const [params, setParams] = useSearchParams();
   return (
     <Segmented<BoardTabView>
       label="View"
+      fill={fill}
       value={view}
       options={BOARD_VIEWS}
       labels={BOARD_VIEW_LABELS}
@@ -337,7 +338,8 @@ function BoardTab({ project }: { project: Project }) {
       </div>
     );
   }
-  if (view === 'milestones') return <MilestonesPage project={project} viewSwitch={<BoardViewSwitch view={view} />} />;
+  if (view === 'milestones')
+    return <MilestonesPage project={project} viewSwitch={<BoardViewSwitch view={view} fill />} />;
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <BoardViewSwitch view={view} />

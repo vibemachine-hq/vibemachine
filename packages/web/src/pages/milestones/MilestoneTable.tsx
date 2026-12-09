@@ -339,24 +339,28 @@ function MilestoneRow({
       aria-label={`${m.key} ${m.title}`}
       data-current={current || undefined}
       data-milestone={m.key}
-      className={`border-b border-bd ${tint} ${current ? 'shadow-[inset_3px_0_0_var(--ac)]' : ''}`}
+      className={`border-b border-bd ${tint} ${current ? 'shadow-[inset_3px_0_0_var(--ac)]' : open ? 'bg-s2' : ''}`}
     >
       <div
         {...(drag ? { 'data-drag-item': m.id, onPointerDown: drag.bind.onPointerDown } : {})}
         tabIndex={drag ? 0 : undefined}
         onKeyDown={drag?.onKeyDown}
+        // The whole line expands the row (the chevron is its keyboard control); its buttons and links keep their own.
+        onClick={(e) => {
+          if (!(e.target as HTMLElement).closest('button, a')) onToggle();
+        }}
         title={drag ? 'Drag or Alt+↑/↓ to reorder' : undefined}
-        className={`${GRID} min-h-11 items-center px-3 py-2 text-[13px] max-md:py-2.5 ${
-          drag ? 'cursor-grab touch-pan-y' : ''
-        } ${open && !current ? 'bg-s2' : ''}`}
+        className={`${GRID} min-h-11 items-center px-3 py-[5px] text-[13px] max-md:py-2.5 ${
+          drag ? 'cursor-grab touch-pan-y' : 'cursor-pointer'
+        }`}
       >
         <span className="font-mono text-[12px] text-tx3">{m.key}</span>
-        <button type="button" onClick={onToggle} aria-expanded={open} className="min-w-0 text-left" title={m.title}>
-          <b className="block truncate font-semibold text-tx">{m.title}</b>
-          <small className="block truncate text-[12px] text-tx3" data-testid="milestone-status-line">
+        <span className="min-w-0" title={m.title}>
+          <b className="block truncate leading-[18px] font-semibold text-tx">{m.title}</b>
+          <small className="block truncate text-[12px] leading-4 text-tx3" data-testid="milestone-status-line">
             {statusLine(m, info)}
           </small>
-        </button>
+        </span>
         <span className="col-start-2 col-end-4 row-start-2 flex min-w-0 items-center gap-2 md:col-start-3 md:col-end-4 md:row-start-1">
           <StackedProgress m={m} breakdown={info.breakdown} />
           <span
@@ -393,7 +397,7 @@ function MilestoneRow({
         </button>
       </div>
       {open ? (
-        <div className="px-3 pb-3 text-[12px] leading-normal text-tx2 md:pl-[68px]" data-testid="milestone-expanded">
+        <div className="px-3 pb-2.5 text-[12px] leading-[18px] text-tx2 md:pl-[68px]" data-testid="milestone-expanded">
           {m.acceptance.length ? (
             <div>
               <b className="text-tx">Acceptance:</b>
