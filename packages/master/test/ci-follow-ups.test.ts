@@ -1,0 +1,235 @@
+// `ci:<workflow>[@<branch>][#<project>]` follow-ups (task VM-1421): the parser, the request-time check (a project with
+// a GitHub repo), and firing once on the next completed run from the webhook and from polling.
+import type { ChatRequest, GitProvider, Project, Run, WorkflowRunInfo } from '@vibem/shared';
+import { followUpConditionText, followUpWhenText, parseFollowUpWhen } from '@vibem/shared';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { MasterDatabase } from '../src/db/index.js';
+import { EventBus } from '../src/events/bus.js';
+import { CiWorkflowRuns } from '../src/git/ci-workflow-runs.js';
+import { ChatFollowUps } from '../src/runs/chat-follow-ups.js';
+import { ChatRequests } from '../src/runs/chat-requests.js';
+import { memoryDb } from './db.js';
+
+let mdb: MasterDatabase;
+let project: Project;
+let bare: Project;
+let clock: number;
+let delivered: string[];
+let hostRuns: WorkflowRunInfo[];
+let polls: { name: string; branch?: string | undefined; since?: string | undefined }[];
+let ci: CiWorkflowRuns;
+let svc: ChatRequests;
+
+/** A GitHub-like provider: completed runs from `hostRuns`, failed jobs per run. */
+function github(): GitProvider {
+  return {
+    name: 'github',
+    async workflowRuns(name: string, opts: { branch?: string; since?: string } = {}) {
+      polls.push({ name, branch: opts.branch, since: opts.since });
+      return hostRuns.filter((r) => (!opts.branch || r.branch === opts.branch) && r.completed_at >= (opts.since ?? ''));
+    },
+    async failedJobs(_name: string, id: string) {
+      return id === '9' ? ['gate', 'e2e (chromium)'] : [];
+    },
+  } as unknown as GitProvider;
+}
+
+beforeEach(() => {
+  mdb = memoryDb(Date.parse('2026-12-09T02:00:00.000Z'));
+  project = mdb.repos.projects.create({ name: 'Shop', slug: 'shop' } as never) as Project;
+  bare = mdb.repos.projects.create({ name: 'Bare', slug: 'bare' } as never) as Project;
+  mdb.repos.repos.create({
+    project_id: project.id,
+    name: 'code',
+    role: 'code',
+    remote: 'https://github.com/octo/code.git',
+    default_branch: 'develop',
+    provider_access: true,
+  });
+  clock = Date.parse('2026-12-09T02:00:00.000Z');
+  delivered = [];
+  hostRuns = [];
+  polls = [];
+  const now = () => clock;
+  const bus = new EventBus({ repos: mdb.repos, now });
+  ci = new CiWorkflowRuns({ repos: mdb.repos, events: bus, gitFor: { forProject: () => github() } });
+  svc = new ChatRequests({
+    repos: mdb.repos,
+    followUps: new ChatFollowUps({ repos: mdb.repos, now, ciProblem: (id) => ci.problem(id) }),
+    now,
+    deliver: async (run, _project, text) => {
+      delivered.push(text);
+      return run;
+    },
+  });
+});
+afterEach(() => mdb.close());
+
+function session(projectId = project.id): Run {
+  return mdb.repos.runs.create({
+    project_id: projectId,
+    mode: 'controller',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: 'running',
+  } as never) as Run;
+}
+
+function followUp(run: Run, when: unknown): ChatRequest {
+  return svc.create(
+    run.id,
+    { kind: 'follow_up', spec: { when, instruction: 'Check the nightly.' } },
+    { kind: 'run', run: run.id, project: run.project_id },
+    `run:${run.id}`,
+  );
+}
+
+const repo = () => mdb.repos.repos.getByName(project.id, 'code')!;
+const at = (min: number) => new Date(Date.parse('2026-12-09T02:00:00.000Z') + min * 60_000).toISOString();
+const completed = (id: string, over: Partial<WorkflowRunInfo> = {}): WorkflowRunInfo => ({
+  id,
+  name: 'Nightly',
+  branch: 'develop',
+  sha: 'a'.repeat(40),
+  conclusion: 'success',
+  url: `https://github.com/octo/code/actions/runs/${id}`,
+  completed_at: at(10),
+  failed_jobs: [],
+  ...over,
+});
+const webhook = (run: WorkflowRunInfo, action = 'completed') => ({
+  action,
+  workflow_run: {
+    id: Number(run.id),
+    name: run.name,
+    conclusion: run.conclusion,
+    head_branch: run.branch,
+    head_sha: run.sha,
+    html_url: run.url,
+    updated_at: run.completed_at,
+  },
+});
+
+describe('--when ci: (VM-1421)', () => {
+  it('parses ci:<workflow>[@<branch>][#<project>] and says it in words', () => {
+    const now = Date.parse('2026-12-09T02:00:00Z');
+    expect(parseFollowUpWhen('ci:Nightly@develop', now)).toEqual({
+      on: 'ci_finished',
+      workflow: 'Nightly',
+      branch: 'develop',
+    });
+    expect(parseFollowUpWhen('ci:Nightly', now)).toEqual({ on: 'ci_finished', workflow: 'Nightly' });
+    expect(parseFollowUpWhen('ci:Release build@main#shop', now)).toEqual({
+      on: 'ci_finished',
+      workflow: 'Release build',
+      branch: 'main',
+      project: 'shop',
+    });
+    expect(() => parseFollowUpWhen('ci:', now)).toThrow('needs a workflow name');
+    expect(() => parseFollowUpWhen('ci:Nightly@', now)).toThrow('needs a branch');
+    expect(() => parseFollowUpWhen('ci:Nightly#', now)).toThrow('needs a project');
+    const w = { on: 'ci_finished' as const, workflow: 'Nightly', branch: 'develop' };
+    expect(followUpWhenText(w)).toBe('CI workflow Nightly on develop finished');
+    expect(followUpConditionText(w)).toBe('when CI workflow Nightly on develop finishes');
+  });
+
+  it('is accepted for a project with a GitHub repo and refused with a reason otherwise', () => {
+    const ok = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', branch: 'develop' });
+    expect(ok.state).toBe('pending');
+    expect(() => followUp(session(bare.id), { on: 'ci_finished', workflow: 'Nightly' })).toThrow(
+      'cannot wait for Nightly in project bare: it has no repo on its git provider',
+    );
+    // Another project's CI: only the global controller may name it; it must name one.
+    expect(() => followUp(session(bare.id), { on: 'ci_finished', workflow: 'Nightly', project: 'shop' })).toThrow(
+      "project shop is not this session's project",
+    );
+    const internal = mdb.repos.projects.create({ name: 'Ctl', slug: 'ctl', internal: true } as never) as Project;
+    expect(() => followUp(session(internal.id), { on: 'ci_finished', workflow: 'Nightly' })).toThrow(
+      'name the project whose CI to watch',
+    );
+    const named = followUp(session(internal.id), { on: 'ci_finished', workflow: 'Nightly', project: 'shop' });
+    expect((named.spec as { when: unknown }).when).toEqual({
+      on: 'ci_finished',
+      workflow: 'Nightly',
+      project: 'shop',
+      project_id: project.id,
+    });
+  });
+
+  it('a provider that reports no workflow runs is refused', () => {
+    const plain = new ChatRequests({
+      repos: mdb.repos,
+      followUps: new ChatFollowUps({
+        repos: mdb.repos,
+        now: () => clock,
+        ciProblem: (id) =>
+          new CiWorkflowRuns({
+            repos: mdb.repos,
+            gitFor: { forProject: () => ({ name: 'gitea' }) as GitProvider },
+          }).problem(id),
+      }),
+      now: () => clock,
+      deliver: async (run) => run,
+    });
+    const run = session();
+    expect(() =>
+      plain.create(
+        run.id,
+        { kind: 'follow_up', spec: { when: { on: 'ci_finished', workflow: 'Nightly' }, instruction: 'x' } },
+        { kind: 'run', run: run.id, project: run.project_id },
+        `run:${run.id}`,
+      ),
+    ).toThrow('does not report workflow runs');
+  });
+
+  it('fires once from the webhook on the next completed run of that workflow and branch, with the failed jobs', async () => {
+    const req = followUp(session(), { on: 'ci_finished', workflow: 'nightly', branch: 'develop' });
+    clock = Date.parse(at(5));
+    // A run that completed before it was set, another workflow, another branch, an unfinished run: no.
+    expect(await ci.fromWebhook(repo(), webhook(completed('1', { completed_at: at(-5) })))).toBe(true);
+    await ci.fromWebhook(repo(), webhook(completed('2', { name: 'CI' })));
+    await ci.fromWebhook(repo(), webhook(completed('3', { branch: 'main' })));
+    expect(await ci.fromWebhook(repo(), webhook(completed('4'), 'in_progress'))).toBe(false);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    // The failed nightly: its failed jobs come from the host.
+    await ci.fromWebhook(repo(), webhook(completed('9', { conclusion: 'failure' })));
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: {
+        met: true,
+        note:
+          'Nightly on develop finished: failure (https://github.com/octo/code/actions/runs/9); ' +
+          'failed jobs: gate, e2e (chromium)',
+      },
+    });
+    expect(delivered).toHaveLength(1);
+    // A later run: the answered follow-up fires no more.
+    await ci.fromWebhook(repo(), webhook(completed('10', { completed_at: at(20) })));
+    await svc.sweepFollowUps();
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('fires from polling without a webhook; a run seen twice is recorded once', async () => {
+    const req = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', branch: 'develop' });
+    expect(await ci.poll()).toBe(0);
+    expect(polls).toEqual([{ name: 'code', branch: 'develop', since: req.created_at }]);
+    hostRuns.push(completed('5', { completed_at: at(12) }));
+    expect(await ci.poll()).toBe(1);
+    expect(await ci.poll()).toBe(0);
+    // The webhook of the same run arrives late: not recorded again.
+    expect(await ci.fromWebhook(repo(), webhook(completed('5', { completed_at: at(12) })))).toBe(false);
+    expect(mdb.repos.events.list({ type: 'git.workflow_run', project_id: project.id })).toHaveLength(1);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: { met: true, note: expect.stringContaining('Nightly on develop finished: success') },
+    });
+    // Nothing waits any more: no host calls.
+    polls = [];
+    await ci.poll();
+    expect(polls).toEqual([]);
+  });
+});

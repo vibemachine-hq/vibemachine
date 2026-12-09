@@ -144,6 +144,7 @@ import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync, remoteName } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
+import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
@@ -586,6 +587,8 @@ export interface AppDeps {
 
 declare module 'fastify' {
   interface FastifyInstance {
+    /** The master's redactor (vault values and secret shapes; VM-1419: bodies of refused owner-only calls). */
+    redactor?: Redactor;
     /** Scheduled tool updates (task 279); absent without a database or node registry. */
     toolUpdates?: ToolUpdateScheduler;
     /** Git provider used to create project repos and scoped credentials (task 14). */
@@ -926,6 +929,7 @@ export async function buildApp({
     });
   }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  app.decorate('redactor', redactor);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
   const permissionService = db ? new PermissionService(db.repos) : undefined;
   app.decorate('permissions', permissionService);
@@ -1181,6 +1185,19 @@ export async function buildApp({
   }
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
+  // CI workflow runs as events for `ci:` follow-ups (VM-1421): from the webhook, else polled while one waits.
+  const ciRuns = db
+    ? new CiWorkflowRuns({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        gitFor: projectGit,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (ciRuns) {
+    app.addHook('onReady', async () => ciRuns.start());
+    app.addHook('onClose', async () => ciRuns.stop());
+  }
   // Agent access to integrations (SPEC §17.44.6, task VM-821): ops and the "MCP for agents" proxy on the master.
   const integrationOps =
     db && integrationService
@@ -3878,6 +3895,7 @@ export async function buildApp({
             vault: secretVault,
             ...(providerSync ? { sync: providerSync } : {}),
             gitFor: projectGit,
+            ...(ciRuns ? { ciRuns } : {}),
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
             ...(integrationPoller ? { delivered: (id: string) => integrationPoller.noteWebhook(id) } : {}),
             ...(bus ? { events: bus } : {}),
@@ -5689,7 +5707,10 @@ export async function buildApp({
           // Progress cards (VM-1001): a job or run of the session's project, answered when it ends.
           progress: new ChatProgress({ repos: db.repos, ...(runLog ? { runLog } : {}) }),
           // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
-          followUps: new ChatFollowUps({ repos: db.repos }),
+          followUps: new ChatFollowUps({
+            repos: db.repos,
+            ...(ciRuns ? { ciProblem: (projectId: string) => ciRuns.problem(projectId) } : {}),
+          }),
           // Tables and charts (VM-1003): datasets read from usage, accounts, node history and run stats when shown.
           data: new ChatData({
             accounts: db.repos.accounts,

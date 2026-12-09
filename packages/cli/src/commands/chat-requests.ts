@@ -295,7 +295,9 @@ export const chatRequestCommands: Command[] = [
       'chat shows a card with the condition and Cancel. --when: in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>] ' +
       '(next match, once), pushed:<run>, ended:<run>, review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, ' +
       'answered:<inbox id>, job:<id>, deployed[:<pipeline>][@<project>] (a succeeded pipeline run of the ' +
-      'project; the global controller names any project, without one its global pipelines). A condition that can no longer hold (task cancelled) fires ' +
+      'project; the global controller names any project, without one its global pipelines), ' +
+      'ci:<workflow>[@<branch>][#<project>] (the next completed GitHub Actions run of that workflow, with its ' +
+      'conclusion, URL and failed jobs; needs a GitHub repo). A condition that can no longer hold (task cancelled) fires ' +
       'as "cannot happen"; unfired it expires after 7 days (or an hour after its time). Report what you did with ' +
       'vibem chat follow-up result <id> "<one line>". List your pending ones with vibem chat follow-up ls [--all], ' +
       'withdraw one with vibem chat follow-up rm <id> -m "<why>"',

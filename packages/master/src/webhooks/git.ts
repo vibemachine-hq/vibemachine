@@ -25,6 +25,7 @@ import type { EventBus } from '../events/index.js';
 import { ciFailureLine, fileCiFailure, noteTask, publishCiFailed, type CiFailure } from '../git/ci-failures.js';
 import { ownMergeShas } from '../git/poll.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
+import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskService } from '../tasks/service.js';
 
@@ -57,6 +58,8 @@ export const GITHUB_WEBHOOK_EVENTS = [
   'pull_request_review_comment',
   'status',
   'workflow_job',
+  // Completed workflow runs for `ci:` follow-ups (VM-1421).
+  'workflow_run',
 ];
 
 /** GitLab hook triggers the installed hooks turn on (the `*_events` flags of the project hook API). */
@@ -133,6 +136,8 @@ export interface GitWebhookOptions {
   sync?: Pick<ProviderSync, 'soon'>;
   /** Branch heads for commit statuses without a branch (Gitea). */
   gitFor?: Pick<ProjectGit, 'forProject'>;
+  /** Records completed GitHub workflow runs (`ci:` follow-ups, VM-1421). */
+  ciRuns?: Pick<CiWorkflowRuns, 'fromWebhook'>;
   tasks: Pick<TaskService, 'create' | 'handoff'>;
   /** An authenticated delivery for a project arrived: webhooks reach the master (integration polling, VM-859). */
   delivered?: (projectId: string) => void;
@@ -511,6 +516,16 @@ export class GitWebhooks {
       return { status: 202, body: { accepted: true, action: 'push' } };
     }
     if (tags.length > 0) return { status: 202, body: { accepted: true, action: 'tag' } };
+    if (kind === 'github' && event === 'workflow_run') {
+      // VM-1421: a completed run for `ci:` follow-ups; its failure is already reported job by job (workflow_job).
+      const recorded = await this.opts.ciRuns?.fromWebhook(repo, payload).catch((err: unknown) => {
+        this.opts.log?.('webhook workflow run handling failed', { project_id: project.id, error: String(err) });
+        return false;
+      });
+      return recorded
+        ? { status: 202, body: { accepted: true, action: 'workflow_run' } }
+        : { status: 202, body: { accepted: false, reason: 'workflow run not recorded' } };
+    }
     const failure =
       kind === 'gitlab'
         ? gitlabCiFailureOf(payload)

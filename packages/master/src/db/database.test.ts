@@ -164,6 +164,40 @@ describe('openDatabase', () => {
     }
   });
 
+  it('migration 0126 records who created existing projects from the activity log, else the owner (task VM-1423)', () => {
+    const migrations = join(dir, 'migrations');
+    cpSync(MIGRATIONS_DIR, migrations, { recursive: true });
+    const journalPath = join(migrations, 'meta', '_journal.json');
+    const journal = JSON.parse(readFileSync(journalPath, 'utf8')) as { entries: { tag: string }[] };
+    const at = journal.entries.findIndex((e) => e.tag === '0126_project_created_by');
+    expect(at).toBeGreaterThan(0);
+    writeFileSync(journalPath, JSON.stringify({ ...journal, entries: journal.entries.slice(0, at) }));
+    const path = join(dir, 'vibemachine.db');
+    const old = openDatabase({ path, migrationsDir: migrations });
+    const byGlobal = rawProject(old.sqlite, '01PROJECT0000000000000000A', 'scratch');
+    const byRun = rawProject(old.sqlite, '01PROJECT0000000000000000B', 'spike');
+    const byOwner = rawProject(old.sqlite, '01PROJECT0000000000000000C', 'shop');
+    const silent = rawProject(old.sqlite, '01PROJECT0000000000000000D', 'old');
+    const event = old.sqlite.prepare(
+      "INSERT INTO events (id, ts, type, project_id, actor, data) VALUES (?, '2026-11-27T00:00:00Z', 'project.created', ?, ?, '{}')",
+    );
+    event.run('E1', byGlobal.id, 'controller:global');
+    event.run('E2', byRun.id, 'run:01RUN000000000000000000001');
+    event.run('E3', byOwner.id, 'owner');
+    old.close();
+    writeFileSync(journalPath, JSON.stringify(journal));
+    const fresh = createMasterDatabase({ path, migrationsDir: migrations });
+    try {
+      const creator = (id: string) => fresh.repos.projects.get(id)?.created_by;
+      expect(creator(byGlobal.id)).toEqual({ kind: 'controller', id: 'global' });
+      expect(creator(byRun.id)).toEqual({ kind: 'run', id: '01RUN000000000000000000001' });
+      expect(creator(byOwner.id)).toEqual({ kind: 'owner', id: null });
+      expect(creator(silent.id)).toEqual({ kind: 'owner', id: null });
+    } finally {
+      fresh.close();
+    }
+  });
+
   it('migration 0075 renames Node.js and uname arch names of nodes to the Docker ones (task VM-304)', () => {
     const migrations = join(dir, 'migrations');
     cpSync(MIGRATIONS_DIR, migrations, { recursive: true });

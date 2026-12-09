@@ -24,10 +24,21 @@ import {
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
+import {
+  matchesWorkflow,
+  WORKFLOW_RUN_EVENT,
+  type WorkflowRunEventData,
+  workflowRunNote,
+} from '../git/ci-workflow-runs.js';
 
 export interface ChatFollowUpDeps {
   repos: Pick<Repositories, 'runs' | 'tasks' | 'inbox' | 'jobs' | 'events' | 'projects'> &
     Partial<Pick<Repositories, 'pipelines' | 'pipelineRuns'>>;
+  /**
+   * Why a project's CI runs cannot be watched (`ci:` follow-ups, VM-1421: no repo on a provider that reports workflow
+   * runs), or null when they can; absent = no project can.
+   */
+  ciProblem?: (projectId: string) => string | null;
   now?: () => number;
 }
 
@@ -63,6 +74,7 @@ export const FOLLOW_UP_TRIGGER_TYPES: ReadonlySet<string> = new Set([
   'inbox.resolved',
   'job.finished',
   'pipeline.succeeded',
+  WORKFLOW_RUN_EVENT,
 ]);
 
 /** The stored type of an event (activity envelopes carry the row). */
@@ -168,6 +180,21 @@ export class ChatFollowUps {
         const run = r.pipelineRuns.succeededSince(scope, createdAt, pipelineId, 'ended');
         return run ? { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
       }
+      case 'ci_finished': {
+        // VM-1421: the next run of the workflow (on the branch) that completed after the follow-up was set.
+        const since = Date.parse(createdAt);
+        const hit = r.events
+          .list({
+            type: WORKFLOW_RUN_EVENT,
+            project_id: w.project_id ?? projectId,
+            since: createdAt,
+            order: 'asc',
+            limit: 500,
+          })
+          .map((e) => e.data as unknown as WorkflowRunEventData | null)
+          .find((d) => d && matchesWorkflow(d, w) && !(Date.parse(d.completed_at) < since));
+        return hit ? { met: true, note: workflowRunNote(hit) } : null;
+      }
     }
   }
 
@@ -250,6 +277,30 @@ export class ChatFollowUps {
         }
         if (w.pipeline && !r.pipelines.getByName(scope, w.pipeline)) throw bad(`no pipeline ${w.pipeline} in ${named}`);
         return scope === session.project_id && !w.project ? w : { ...w, project_id: scope };
+      }
+      case 'ci_finished': {
+        // VM-1421: a named project (the global controller: any; others: their own), else the session's; the global
+        // controller's own project has no repos, so it must name one.
+        let target = project;
+        if (w.project) {
+          const named = r.projects.resolve(w.project);
+          if (!named || !mine(named.id)) throw bad(`project ${w.project} is not this session's project`);
+          target = named;
+        } else if (project.internal === true) {
+          throw bad(`name the project whose CI to watch: ci:${w.workflow}${w.branch ? `@${w.branch}` : ''}#<project>`);
+        }
+        const problem = this.deps.ciProblem
+          ? this.deps.ciProblem(target.id)
+          : 'this master does not watch CI workflow runs';
+        if (problem) throw bad(`cannot wait for ${w.workflow} in project ${target.slug}: ${problem}`);
+        const workflow = w.workflow.trim();
+        if (!workflow) throw bad('ci: needs a workflow name');
+        return {
+          on: 'ci_finished',
+          workflow,
+          ...(w.branch ? { branch: w.branch } : {}),
+          ...(target.id !== session.project_id ? { project: target.slug, project_id: target.id } : {}),
+        };
       }
     }
   }

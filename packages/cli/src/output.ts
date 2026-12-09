@@ -38,3 +38,36 @@ export function detail(fields: [string, unknown][]): string[] {
 export function json(value: unknown): string {
   return JSON.stringify(value, null, 2);
 }
+
+/** The permission check of an integration or git provider test (VM-1420). */
+export interface PermissionCheck {
+  permissions?: { name: string; required: string; granted: string | null; ok: boolean; feature: string }[] | undefined;
+  app_events?: { name: string; subscribed: boolean; feature: string }[] | undefined;
+  permissions_note?: string | null | undefined;
+}
+
+/**
+ * A GitHub App's permissions as a table — `ok`, `MISSING` (none granted) or `LOW` (granted below the required level),
+ * the granted and required level and the feature — then its event subscriptions; a token's scopes in one line.
+ */
+export function permissionLines(r: PermissionCheck): string[] {
+  const out: string[] = [];
+  if (r.permissions?.length) {
+    const width = Math.max(...r.permissions.map((p) => p.name.length));
+    out.push('permissions (granted / required — what needs it):');
+    for (const p of r.permissions) {
+      const mark = p.ok ? 'ok     ' : p.granted ? 'LOW    ' : 'MISSING';
+      out.push(
+        `  ${mark} ${p.name.padEnd(width)}  ${(p.granted ?? 'none').padEnd(5)} / ${p.required.padEnd(5)}  ${p.feature}`,
+      );
+    }
+  }
+  if (r.app_events?.length) {
+    const on = r.app_events.filter((e) => e.subscribed).map((e) => e.name);
+    const off = r.app_events.filter((e) => !e.subscribed);
+    out.push(`App events: ${on.length ? on.join(', ') : 'none subscribed'}`);
+    for (const e of off) out.push(`  not subscribed: ${e.name} (${e.feature}; repo webhooks still deliver it)`);
+  }
+  if (r.permissions_note) out.push(`permissions: ${r.permissions_note}`);
+  return out;
+}

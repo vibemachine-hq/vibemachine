@@ -301,6 +301,8 @@ const CATALOG: Record<string, Record<string, Spec>> = {
     write_other: gc('Change other projects'),
     create: gc('Create projects'),
     manage: ctl('Pause, resume, complete, archive or prune the project; pause points'),
+    // VM-1423: only a workshop (or an archived project) the caller created itself; the owner confirms each one.
+    delete_own: gc('Move a workshop it created itself to the trash (the owner confirms)'),
   },
   system: {
     read: gc('Read the doctor, master history and preview settings', { read: true }),

@@ -1,0 +1,190 @@
+/**
+ * Completed CI workflow runs as events (task VM-1421): `git.workflow_run {repo_id, repo, workflow, branch, sha,
+ * conclusion, url, completed_at, failed_jobs, host_run_id, source}` — what `ci:<workflow>[@<branch>]` follow-ups wait
+ * for. Two sources: the `workflow_run` webhook (completed) and, for follow-ups still waiting, a poll of the host's
+ * Actions API (no webhook needed; every {@link CI_POLL_MS}). One event per host run: a run seen by both is recorded once.
+ */
+import type { ChatRequestFollowUpSpec, Repo, WorkflowRunInfo } from '@vibem/shared';
+import type { Repositories } from '../db/index.js';
+import type { EventBus } from '../events/bus.js';
+import type { ProjectGit } from './providers.js';
+import { remoteName } from './provider-sync.js';
+
+export const WORKFLOW_RUN_EVENT = 'git.workflow_run';
+/** How often waiting `ci:` follow-ups poll the host (the acceptance: within ~5 min without a webhook). */
+export const CI_POLL_MS = 2.5 * 60_000;
+
+export interface CiWorkflowRunsDeps {
+  repos: Pick<Repositories, 'repos' | 'events' | 'chatRequests' | 'runs'>;
+  events?: Pick<EventBus, 'publish'>;
+  gitFor: Pick<ProjectGit, 'forProject'>;
+  log?: (msg: string, data?: Record<string, unknown>) => void;
+}
+
+/** The stored data of a `git.workflow_run` event. */
+export interface WorkflowRunEventData {
+  repo_id: string;
+  repo: string;
+  workflow: string;
+  branch: string;
+  sha: string;
+  conclusion: string;
+  url: string;
+  completed_at: string;
+  failed_jobs: string[];
+  host_run_id: string;
+  source: 'webhook' | 'poll';
+}
+
+/** Whether a stored workflow run is the one a follow-up waits for (name case-insensitive; any branch when unset). */
+export function matchesWorkflow(
+  data: Pick<WorkflowRunEventData, 'workflow' | 'branch'>,
+  want: { workflow: string; branch?: string | undefined },
+): boolean {
+  return (
+    data.workflow.trim().toLowerCase() === want.workflow.trim().toLowerCase() &&
+    (!want.branch || data.branch === want.branch)
+  );
+}
+
+/** `Nightly on develop finished: failure (https://…); failed jobs: gate, e2e`. */
+export function workflowRunNote(d: WorkflowRunEventData): string {
+  const jobs = d.failed_jobs.length ? `; failed jobs: ${d.failed_jobs.slice(0, 10).join(', ')}` : '';
+  return `${d.workflow} on ${d.branch || 'its branch'} finished: ${d.conclusion}${d.url ? ` (${d.url})` : ''}${jobs}`;
+}
+
+/** The completed run a GitHub `workflow_run` webhook delivery reports, or null (not completed, no run). */
+export function workflowRunOf(payload: Record<string, unknown>): Omit<WorkflowRunInfo, 'failed_jobs'> | null {
+  const str = (v: unknown) => (typeof v === 'string' ? v : '');
+  if (str(payload.action) !== 'completed') return null;
+  const run = (payload.workflow_run ?? {}) as Record<string, unknown>;
+  const id = typeof run.id === 'number' || typeof run.id === 'string' ? String(run.id) : '';
+  if (!id || !str(run.conclusion)) return null;
+  return {
+    id,
+    name: str(run.name) || str(run.display_title) || 'workflow',
+    branch: str(run.head_branch),
+    sha: str(run.head_sha),
+    conclusion: str(run.conclusion),
+    url: str(run.html_url),
+    completed_at: str(run.updated_at) || new Date().toISOString(),
+  };
+}
+
+export class CiWorkflowRuns {
+  private timer: ReturnType<typeof setInterval> | undefined;
+  private polling = false;
+
+  constructor(private readonly deps: CiWorkflowRunsDeps) {}
+
+  /** Why the project's CI runs cannot be watched, or null: a repo on a host whose workflow runs can be read. */
+  problem(projectId: string): string | null {
+    const git = this.deps.gitFor.forProject(projectId);
+    const repos = this.deps.repos.repos.list(projectId).filter((r) => r.provider_access && remoteName(r));
+    if (repos.length === 0) return 'it has no repo on its git provider';
+    if (!git.workflowRuns) return `its git provider (${git.name}) does not report workflow runs; GitHub does`;
+    return null;
+  }
+
+  /** Publishes a completed run once (a run already recorded for the project is skipped); returns whether it did. */
+  record(repo: Pick<Repo, 'id' | 'name' | 'project_id'>, run: WorkflowRunInfo, source: 'webhook' | 'poll'): boolean {
+    const seen = this.deps.repos.events
+      .list({ type: WORKFLOW_RUN_EVENT, project_id: repo.project_id, limit: 500 })
+      .some((e) => {
+        const d = e.data as Partial<WorkflowRunEventData> | null;
+        return d?.host_run_id === run.id && d.repo_id === repo.id;
+      });
+    if (seen) return false;
+    const data: WorkflowRunEventData = {
+      repo_id: repo.id,
+      repo: repo.name,
+      workflow: run.name,
+      branch: run.branch,
+      sha: run.sha,
+      conclusion: run.conclusion,
+      url: run.url,
+      completed_at: run.completed_at,
+      failed_jobs: run.failed_jobs,
+      host_run_id: run.id,
+      source,
+    };
+    this.deps.events?.publish({
+      type: WORKFLOW_RUN_EVENT,
+      actor: 'system',
+      project_id: repo.project_id,
+      summary: `${repo.name}: ${workflowRunNote(data)}`,
+      data: data as unknown as Record<string, unknown> as never,
+    });
+    return true;
+  }
+
+  /** A `workflow_run` webhook delivery (completed): recorded with the failed jobs asked of the host. */
+  async fromWebhook(repo: Repo, payload: Record<string, unknown>): Promise<boolean> {
+    const run = workflowRunOf(payload);
+    if (!run) return false;
+    let failed: string[] = [];
+    if (run.conclusion === 'failure') {
+      const git = this.deps.gitFor.forProject(repo.project_id) as {
+        failedJobs?: (r: string, id: string) => Promise<string[]>;
+      };
+      const remote = remoteName(repo);
+      if (git.failedJobs && remote) failed = await git.failedJobs(remote, run.id).catch(() => []);
+    }
+    return this.record(repo, { ...run, failed_jobs: failed }, 'webhook');
+  }
+
+  /**
+   * Polls the host for every waiting `ci:` follow-up (once per project, repo and branch): completed runs since the
+   * follow-up was set are recorded; the follow-ups' own check then fires them. Returns how many runs were recorded.
+   */
+  async poll(): Promise<number> {
+    if (this.polling) return 0;
+    this.polling = true;
+    let recorded = 0;
+    try {
+      const wanted = new Map<string, { projectId: string; branch: string | undefined; since: string }>();
+      for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
+        const w = (req.spec as ChatRequestFollowUpSpec).when;
+        if (w.on !== 'ci_finished') continue;
+        const projectId = w.project_id ?? this.deps.repos.runs.get(req.run_id)?.project_id;
+        if (!projectId) continue;
+        const key = `${projectId} ${w.branch ?? ''}`;
+        const prev = wanted.get(key);
+        if (!prev || req.created_at < prev.since)
+          wanted.set(key, { projectId, branch: w.branch, since: req.created_at });
+      }
+      for (const { projectId, branch, since } of wanted.values()) {
+        const git = this.deps.gitFor.forProject(projectId);
+        if (!git.workflowRuns) continue;
+        for (const repo of this.deps.repos.repos.list(projectId)) {
+          const remote = remoteName(repo);
+          if (!remote || !repo.provider_access) continue;
+          try {
+            const runs = await git.workflowRuns(remote, { ...(branch ? { branch } : {}), since });
+            for (const run of runs) if (this.record(repo, run, 'poll')) recorded++;
+          } catch (err) {
+            this.deps.log?.('CI workflow runs not polled', {
+              project_id: projectId,
+              repo: repo.name,
+              error: err instanceof Error ? err.message : String(err),
+            });
+          }
+        }
+      }
+    } finally {
+      this.polling = false;
+    }
+    return recorded;
+  }
+
+  start(intervalMs = CI_POLL_MS): void {
+    if (this.timer) return;
+    this.timer = setInterval(() => void this.poll(), intervalMs);
+    this.timer.unref?.();
+  }
+
+  stop(): void {
+    if (this.timer) clearInterval(this.timer);
+    this.timer = undefined;
+  }
+}

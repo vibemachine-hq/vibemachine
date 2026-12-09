@@ -59,6 +59,17 @@ export const FollowUpWhen = named(
       /** Set by the master: the project's id, or null for global pipelines (the global controller without `project`). */
       project_id: Ulid.nullable().optional(),
     }),
+    z.strictObject({
+      on: z.literal('ci_finished'),
+      /** The CI workflow's name as the host shows it (GitHub Actions: the workflow's `name:`), matched case-insensitively. */
+      workflow: z.string().trim().min(1).max(200),
+      /** Only runs on this branch; absent = any branch. */
+      branch: z.string().trim().min(1).max(255).optional(),
+      /** The project whose repos run it (id or slug): the global controller names one, others their own. */
+      project: z.string().trim().min(1).max(64).optional(),
+      /** Set by the master: the project's id. */
+      project_id: Ulid.optional(),
+    }),
   ]),
   'When a follow-up fires: a time, a cron match or an event',
 );

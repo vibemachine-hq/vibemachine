@@ -13,6 +13,30 @@ export const PROJECT_KINDS = ['product', 'workshop'] as const;
 export const ProjectKind = named('ProjectKind', z.enum(PROJECT_KINDS));
 export type ProjectKind = z.infer<typeof ProjectKind>;
 
+/**
+ * Who created a project (task VM-1423): the owner, a controller (`id` = its project id, `global` for the global
+ * controller) or a run; projects from before VM-1423 are the owner's unless the activity log names a controller or run.
+ */
+export const ProjectCreator = z.object({
+  kind: z.enum(['owner', 'controller', 'run', 'system']),
+  id: z.string().nullable(),
+});
+export type ProjectCreator = z.infer<typeof ProjectCreator>;
+
+/** The creator an actor string names (`owner`, `controller:global`, `controller:<project>`, `run:<id>`, else system). */
+export function projectCreatorOf(actor: string): ProjectCreator {
+  if (actor === 'owner') return { kind: 'owner', id: null };
+  const [kind, ...rest] = actor.split(':');
+  const id = rest.join(':') || null;
+  if ((kind === 'controller' || kind === 'run') && id) return { kind, id };
+  return { kind: 'system', id: null };
+}
+
+/** The actor string of a creator (the inverse of {@link projectCreatorOf}). */
+export function projectCreatorActor(c: ProjectCreator): string {
+  return c.kind === 'owner' || c.kind === 'system' || !c.id ? c.kind : `${c.kind}:${c.id}`;
+}
+
 export const Project = named(
   'Project',
   z.object({
@@ -49,6 +73,8 @@ export const Project = named(
      * `GET /projects`.
      */
     internal: z.boolean(),
+    /** Read-only (task VM-1423): who created it; a controller may trash a workshop it created itself. */
+    created_by: ProjectCreator,
     /** Read-only (task 452): when the project went to the trash; null otherwise. */
     deleted_at: Timestamp.nullable(),
     /** Read-only (task 452): when the trashed project is purged for good (`trash.retention_days` after deletion). */

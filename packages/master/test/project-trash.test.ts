@@ -187,3 +187,64 @@ describe('delete project with trash (task 452)', () => {
     expect((await call('DELETE', `/projects/${internal.id}`, { confirm: 'global-controller' })).status).toBe(409);
   });
 });
+
+describe('a controller trashes a workshop it created itself (task VM-1423)', () => {
+  type Confirm = Err & { error: { details?: { reason?: string; inbox_item_id?: string; refused_because?: string } } };
+
+  it('records who created a project', async () => {
+    expect((await call<Project>('POST', '/projects', { name: 'Mine' })).body.created_by).toEqual({
+      kind: 'owner',
+      id: null,
+    });
+    const made = await call<Project>('POST', '/projects', { name: 'Scratch', kind: 'workshop' }, globalCtl);
+    expect(made.status).toBe(201);
+    expect(made.body.created_by).toEqual({ kind: 'controller', id: 'global' });
+  });
+
+  it('its own workshop: a 409 confirmation card; once the owner approves, it is in the trash', async () => {
+    await call<Project>('POST', '/projects', { name: 'Scratch', kind: 'workshop' }, globalCtl);
+    // The plan is readable before it asks.
+    expect((await call('GET', '/projects/scratch/deletion-plan', undefined, globalCtl)).status).toBe(200);
+    const asked = await call<Confirm>('DELETE', '/projects/scratch', { confirm: 'scratch' }, globalCtl);
+    expect([asked.status, asked.body.error.code]).toEqual([409, 'confirmation_required']);
+    const item = asked.body.error.details!.inbox_item_id!;
+    expect(mdb.repos.inbox.get(item)?.type).toBe('approval');
+    expect((await call<Project>('GET', '/projects/scratch')).body.status).toBe('active');
+    expect((await call('POST', `/inbox/${item}/answer`, { option: 'approve' })).status).toBe(200);
+    for (let i = 0; i < 100 && (await call<Project>('GET', '/projects/scratch')).body.status !== 'deleted'; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    const trashed = (await call<Project>('GET', '/projects/scratch')).body;
+    expect(trashed.status).toBe('deleted');
+    // Restore stays the owner's.
+    expect((await call('POST', '/projects/scratch/restore', undefined, globalCtl)).status).toBe(403);
+    expect((await call('POST', '/projects/scratch/restore')).status).toBe(200);
+  });
+
+  it('any other project: 403 owner_only, before the owner is asked', async () => {
+    await call<Project>('POST', '/projects', { name: 'Shop' });
+    const other = await call<Confirm>('DELETE', '/projects/shop', { confirm: 'shop' }, globalCtl);
+    expect([other.status, other.body.error.details?.reason]).toEqual([403, 'owner_only']);
+    expect(other.body.error.details?.refused_because).toBe(
+      'shop was not created by this controller: only the owner trashes it',
+    );
+    // A product project it created itself is not disposable either (archived ones are).
+    await call<Project>('POST', '/projects', { name: 'Tool' }, globalCtl);
+    const product = await call<Confirm>('DELETE', '/projects/tool', { confirm: 'tool' }, globalCtl);
+    expect([product.status, product.body.error.details?.reason]).toEqual([403, 'owner_only']);
+    expect(product.body.error.message).toContain('tool is a product project, not archived');
+    expect(mdb.repos.inbox.list({}).filter((i) => i.type === 'approval')).toHaveLength(0);
+    // The owner deletes any of them as before, without a card.
+    expect((await call('DELETE', '/projects/shop', { confirm: 'shop' })).status).toBe(200);
+  });
+
+  it('projects.delete_own is listed with the permissions: the global controller allowed, the others denied', async () => {
+    type View = { roles: { role: string; entries: { capability: string; value: string }[] }[] };
+    const view = (await call<View>('GET', '/permissions')).body;
+    const value = (role: string) =>
+      view.roles.find((r) => r.role === role)?.entries.find((e) => e.capability === 'projects.delete_own')?.value;
+    expect(value('global_controller')).toBe('allow');
+    expect(value('project_controller')).toBe('deny');
+    expect(value('dev')).toBe('deny');
+  });
+});

@@ -4375,3 +4375,27 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   merges exactly that commit (`MergeBranchInput.sha`) on hosts that can (`capabilities.mergeCommit`: GitHub, built-in);
   hosts that merge only branch heads keep refusing when the head moved. Still never an untested commit; this replaces
   VM-1388's "moved since the check merges nothing" for hosts that merge a commit.
+
+- **2026-12-09 — A limited controller moves to a free account at once (task VM-1418, owner request).** VM-645 moved
+  only an idle controller session to another account; a running one, or a turn that failed on the limit, held its
+  messages until the original account's reset even while another account was `ok`. Now every case first asks the
+  runs' account choice for the controller mode (so `limits.accounts`, `reserved_accounts` and `account_strategy`
+  apply) and refreshes the session onto the account it names; the hold until the reset stays only for "no account
+  free". A mid-turn move first persists the turn's messages (nothing lost if the master stops), so a running session is
+  cut off mid-turn here — unlike the automatic token refresh, which waits for idle: the turn has already failed.
+- **2026-12-09 — `ci:` follow-ups read completed workflow runs from the webhook, else poll only while one waits (task
+  VM-1421).** A controller waiting for a nightly had to wake on a timer and query GitHub itself. Completed GitHub
+  Actions runs now become `git.workflow_run` events, recorded once per host run: the `workflow_run` webhook (added to
+  the GitHub hook's events; its failures are still reported job by job through `workflow_job`, so the run adds no
+  second CI-failure task) and, for installs without the webhook or hooks installed before it, a poll of
+  `GET /repos/:o/:r/actions/runs?status=completed` every 2.5 min — only for projects and branches a `ci:` follow-up
+  waits on, so an idle master makes no Actions calls. A run counts when it *completed* after the follow-up was set
+  (the API query looks a day further back so a long run started earlier is found). Gitea/GitLab are refused with a
+  reason for now: their adapters have no workflow-run listing.
+- **2026-12-09 — The global controller trashes the workshops it created, with the owner's confirmation (task
+  VM-1423, owner request).** Decision 65 kept deleting projects owner-only, so throwaway workshops a controller made
+  stayed around. Projects now store `created_by` (backfilled from the `project.created` event's actor, else the
+  owner), and `DELETE /projects/:id` (plus its deletion plan) opens to the global controller only for a workshop or
+  archived project whose creator is that controller; the call is destructive (confirmation card) and the trash rules
+  are unchanged. A project controller never creates projects, so the route stays out of its scope. Anything else is
+  refused with the owner-only 403 before a card is raised, so the owner is never asked about a call that cannot pass.

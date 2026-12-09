@@ -13,7 +13,7 @@ import type {
 import { LIVE_SMOKE_PROVIDER_IDS, LIVE_SMOKE_PROVIDERS } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
-import { detail, line, oneLine } from '../output.js';
+import { detail, line, oneLine, permissionLines } from '../output.js';
 import { projectOpt } from './inbox.js';
 import { loadProjectSlugs } from './slugs.js';
 
@@ -240,6 +240,7 @@ function testLines(r: IntegrationTestResult): string[] {
     ...missing.map(
       (c) => `missing ${c.name}${c.missing_scopes.length ? `: needs ${c.missing_scopes.join(', ')}` : ''}`,
     ),
+    ...permissionLines(r),
   ];
 }
 

@@ -1,10 +1,12 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, PausePoint, Project, Repo, SecretInput } from '@vibem/shared';
+import { DEFAULT_CONFIG, settingSchema } from '@vibem/shared';
 import { ApiError, EXPLICIT_NULL, genericRemoteInfo, integrationAlias, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
+import { closest, didYouMean } from '../suggest.js';
 import { rawValue, type Context } from '../context.js';
-import { detail, line, oneLine } from '../output.js';
+import { detail, line, oneLine, permissionLines } from '../output.js';
 import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
 import { basename, resolve } from 'node:path';
 
@@ -347,6 +349,22 @@ function configLines(doc: ConfigDocument, ctx: Context): string[] {
 }
 
 /** The value at a dotted path of a config object; undefined when a segment is missing. */
+/**
+ * A `config get <path>` the config schema knows (VM-1422): returns the defaults to show for an unset key; an unknown
+ * path is a usage error naming the closest keys at its deepest known parent.
+ */
+function configKeyCheck(path: string, ctx: Context): { defaults: unknown } {
+  if (settingSchema(path)) return { defaults: DEFAULT_CONFIG };
+  const parts = path.split('.');
+  let known = 0;
+  while (known < parts.length && settingSchema(parts.slice(0, known + 1).join('.'))) known++;
+  const parent = parts.slice(0, known).join('.');
+  const siblings = valueAtPath(DEFAULT_CONFIG, parent || '') ?? (parent ? undefined : DEFAULT_CONFIG);
+  const keys = siblings && typeof siblings === 'object' ? Object.keys(siblings) : [];
+  const near = closest(parts[known]!, keys).map((k) => (parent ? `${parent}.${k}` : k));
+  throw new UsageError(`unknown config key ${path}${didYouMean(near)}`, ctx.command);
+}
+
 function valueAtPath(data: unknown, path: string): unknown {
   let cur = data;
   for (const part of path.split('.')) {
@@ -1102,6 +1120,7 @@ export const adminCommands: Command[] = [
         `${r.ok ? 'ok' : 'FAILED'} ${r.kind}${r.url ? ` ${r.url}` : ''}${r.version ? ` (version ${r.version})` : ''}`,
         ...(r.error ? [`error: ${r.error}`] : []),
         `capabilities: ${providerCaps(r.capabilities)}`,
+        ...permissionLines(r),
       ]);
       return r.ok ? undefined : 1;
     },
@@ -1336,6 +1355,8 @@ export const adminCommands: Command[] = [
         ctx.str('field') === 'value' ||
         (ctx.str('fields') ?? '').split(',').some((f) => f.trim() === 'value');
       if (wantsValue && !prefix) throw new UsageError('--raw / --field value need a <path>', ctx.command);
+      // VM-1422: a path the config schema does not know is an error with the closest keys, before any call.
+      const schema = prefix ? configKeyCheck(prefix, ctx) : undefined;
       const query = {
         ...(ctx.flag('effective') ? { effective: true } : {}),
         ...(ctx.flag('explain') ? { explain: true } : {}),
@@ -1363,6 +1384,14 @@ export const adminCommands: Command[] = [
       }
       if (ctx.flag('raw')) {
         ctx.out(rawValue(virtual.value));
+        return;
+      }
+      // VM-1422: an unset key says so (and its default) instead of printing nothing.
+      const shows = !ctx.json && ctx.str('field') === undefined && ctx.str('fields') === undefined;
+      if (prefix && schema && shows && virtual.value === undefined) {
+        const fallback = valueAtPath(schema.defaults, prefix);
+        ctx.out(`${prefix}: not set (${doc.layer})`);
+        if (fallback !== undefined) ctx.out(`  default: ${JSON.stringify(fallback)}`);
         return;
       }
       ctx.print(

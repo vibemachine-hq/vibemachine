@@ -26,6 +26,7 @@ import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { allowedText } from '../integrations/model.js';
+import { PermissionsList } from '../integrations/PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 
@@ -268,6 +269,11 @@ function ProvidersCard() {
                           ? `reachable${t.version ? ` · v${t.version}` : ''}${t.mode ? ` · ${t.mode} token` : ''}`
                           : (t.error ?? 'unreachable')}
                     </span>
+                  ) : null}
+                  {t && typeof t !== 'string' ? (
+                    <div className="col-span-full min-w-0">
+                      <PermissionsList check={t} />
+                    </div>
                   ) : null}
                 </li>
               );

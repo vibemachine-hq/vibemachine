@@ -92,6 +92,7 @@ import { settledByRuns } from './test-continuation.js';
 import { gateSuccessor, gateTakeoverMessage, testRoleFor } from './test-gate.js';
 import {
   accountLimit,
+  limitClock,
   longWait,
   nextCheckIn,
   pendingMessage,
@@ -126,6 +127,9 @@ export function cpusText(n: number): string {
 }
 
 /** A controller/chat session that was refreshed but has not ended yet (its stop is on the way to the node). */
+/** Activity that can make an account usable again (VM-1418): held controller messages are tried at once. */
+const ACCOUNT_FREED_EVENTS: ReadonlySet<string> = new Set(['account.state', 'account.created', 'account.updated']);
+
 export function refreshPending(run: Pick<Run, 'status' | 'reason'>): boolean {
   return !ENDED_RUN_STATUSES.has(run.status) && (run.reason?.startsWith('refreshed (') ?? false);
 }
@@ -341,7 +345,21 @@ export function harnessRefusal(provider: string, protocol: number | undefined): 
   return `node protocol ${protocol} cannot run ${provider} (needs ${needs}: update the node)`;
 }
 
+/**
+ * Who stopped a run, for people (VM-1424): `owner`, `controller` (a project's), `global controller`, `run <id>`,
+ * `the master` (system); anything else as it is.
+ */
+export function stopActorText(actor: string): string {
+  if (actor === 'controller:global') return 'global controller';
+  if (actor.startsWith('controller:')) return 'controller';
+  if (actor.startsWith('run:')) return `run ${actor.slice(4)}`;
+  if (actor === 'system') return 'the master';
+  return actor;
+}
+
 export class RunService {
+  /** Stops asked of a node whose exit has not come yet: run id → the request's reason (VM-1424). */
+  private readonly stopRequests = new Map<string, string>();
   private dispatcher: RunDispatcher | undefined;
   private readonly now: () => number;
   /** The master's own node (its in-process node, server.ts): where danger mode runs by default (task VM-473). */
@@ -373,6 +391,8 @@ export class RunService {
   /** The controller queue's delivery timer (task VM-645); only armed once {@link startPendingDelivery} ran. */
   private pendingTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingArmed = false;
+  /** Stops listening for accounts that become usable (VM-1418), set while the delivery is armed. */
+  private pendingUnsubscribe: (() => void) | null = null;
   /** Adds a note to an inbox item's thread (late binding: the inbox is built after the service). */
   private noteItem: ((itemId: string, text: string) => void) | null = null;
   /** Context for a controller's next owner message (VM-1035: outcomes of approved calls), by controller actor. */
@@ -1053,7 +1073,7 @@ export class RunService {
    */
   async stop(run: Run, actor: string, why?: string, kill = false): Promise<Run> {
     if (ENDED_RUN_STATUSES.has(run.status)) throw HttpError.conflict(`run ${run.id} already ended (${run.status})`);
-    const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${actor}`;
+    const reason = why ?? `${kill ? 'killed' : 'stopped'} by ${stopActorText(actor)}`;
     // An idle session has no container (task 360): it just ends. What it pushed when it went idle is merged now
     // (task 80: chat edits reach merge_to when the chat ends).
     if (run.status === 'queued' || run.status === 'idle' || !this.dispatcher) {
@@ -1076,7 +1096,17 @@ export class RunService {
       return ended;
     }
     if (!delivered) return this.end(now, 'stopped', `${reason} (node unreachable)`, actor);
+    // The node reports the exit later: only this request's reason may name who stopped it (VM-1424).
+    this.stopRequests.set(run.id, reason);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
+  }
+
+  /**
+   * The reason of a stop this master asked the node for and whose exit is still to come (VM-1424), else undefined:
+   * a stored `reason` alone (an idle note, an earlier request) never turns a session's own end into "stopped by …".
+   */
+  stopRequested(runId: string): string | undefined {
+    return this.stopRequests.get(runId);
   }
 
   /**
@@ -1765,16 +1795,22 @@ export class RunService {
   async preflight(
     project: Project,
     opts: { interactive: { mode: 'controller' | 'chat'; message?: string } },
-  ): Promise<void> {
-    await this.start(project, {}, 'system', { ...opts, dryRun: true });
+  ): Promise<RunPreview | undefined> {
+    let out: RunPreview | undefined;
+    await this.start(project, {}, 'system', { ...opts, dryRun: true, onDryRun: (p) => (out = p) });
+    return out;
   }
 
-  /** The project's pinned controller session (task 76): its newest controller run that is not over, or null. */
+  /**
+   * The project's pinned controller session (task 76): its newest controller run that is not over, or null. A session
+   * whose refresh its node has not confirmed yet yields to a fresh one started meanwhile (VM-1418: moved mid-turn).
+   */
   controllerOf(project: Project): Run | null {
     const runs = this.opts.repos.runs
       .list({ project_id: project.id })
       .filter((r) => r.mode === 'controller' && !ENDED_RUN_STATUSES.has(r.status)) as Run[];
-    return runs.sort((a, b) => b.created_at.localeCompare(a.created_at))[0] ?? null;
+    runs.sort((a, b) => b.created_at.localeCompare(a.created_at));
+    return runs.find((r) => !refreshPending(r)) ?? runs[0] ?? null;
   }
 
   /** The master's own node id (server.ts, once its in-process node started; task VM-473). */
@@ -1909,24 +1945,15 @@ export class RunService {
       text === null
         ? []
         : [{ text: withDroppedFiles(text, attachments), actor, item_id: opts.item_id ?? null, created_at: at }];
-    const current = this.controllerOf(project);
+    let current = this.controllerOf(project);
+    // A session whose refresh the node has not confirmed yet is over: the message starts the fresh one (VM-1418).
+    if (current && refreshPending(current)) current = null;
     let limit = current?.account_id
       ? accountLimit(this.opts.repos.accounts?.get(current.account_id), this.now())
       : null;
-    if (limit && current?.status === 'idle') {
-      // Another free account of the provider (the runs' account choice; task VM-645): a fresh session there now.
-      try {
-        await this.preflight(project, { interactive: { mode: 'controller', message: text ?? 'held messages' } });
-        await this.refreshSession(
-          current,
-          'system',
-          `${limit.reason}${limit.until ? ` until ${limit.until}` : ''}; moved to another account`,
-        );
-        limit = null;
-      } catch {
-        // No other account can take it: wait for the reset.
-      }
-    }
+    // Another usable account of the mode's pool (the runs' account choice, VM-645/VM-1418): a fresh session there now,
+    // whatever the session's state (asleep, idle or mid-turn); only with none the messages wait for the reset.
+    if (limit && current && (await this.moveController(project, current, limit, text ?? 'held messages'))) limit = null;
     const held = store.list(project.id);
     if (limit) return this.holdForLimit(project, fresh, limit, current, false);
     if (held.length === 0 && fresh.length === 0) return { run: null, queued: null };
@@ -1963,6 +1990,34 @@ export class RunService {
       : null;
     const until = live?.until ?? items.map((m) => m.limited_until).find((u) => !!u && Date.parse(u) > this.now());
     return { limited_until: until ?? null, items };
+  }
+
+  /**
+   * Moves a controller whose account is limited to another usable account (VM-1418): the start's own account choice
+   * (`limits.accounts[mode]`, `reserved_accounts`, `account_strategy`; never a limited, invalid or disallowed account)
+   * is checked first by a dry run; when it names another account the session is refreshed (its summary carries the
+   * context into the next one), reason `moved to <account>: <old> limited until HH:MM`. False when no account can
+   * take it (the caller holds the messages for the reset) or the session is already being refreshed.
+   */
+  private async moveController(project: Project, current: Run, limit: ControllerLimit, message: string) {
+    let target: RunPreview | undefined;
+    try {
+      target = await this.preflight(project, { interactive: { mode: 'controller', message } });
+    } catch {
+      return false;
+    }
+    if (!target?.account || target.account.id === current.account_id) return false;
+    // A concurrent message may have moved it meanwhile: refresh it once.
+    const now = this.opts.repos.runs.get(current.id) as Run | undefined;
+    if (!now || ENDED_RUN_STATUSES.has(now.status) || refreshPending(now)) return true;
+    const old = current.account_id ? this.opts.repos.accounts?.get(current.account_id) : undefined;
+    const state = limit.until
+      ? `limited until ${limitClock(limit.until, this.now())}`
+      : old?.state === 'exhausted'
+        ? 'out of credits'
+        : 'limited';
+    await this.refreshSession(now, 'system', `moved to ${target.account.name}: ${old?.name ?? 'its account'} ${state}`);
+    return true;
   }
 
   /** Persists messages for the limit, notes their items, tells the chat and arms the delivery. */
@@ -2072,7 +2127,43 @@ export class RunService {
     const reason =
       typeof ev.message === 'string' && ev.message.trim() ? ev.message.trim().slice(0, 300) : 'usage limit';
     const messages = [...turn, ...extra].sort((a, b) => a.created_at.localeCompare(b.created_at));
-    this.holdForLimit(project, messages, { until, reason }, run, true);
+    // Another usable account (VM-1418): the messages are persisted first (nothing is lost if the master stops now),
+    // then the session moves there and gets them at once; only with no free account they wait for the reset.
+    void this.moveOnLimit(project, run, messages, { until, reason });
+  }
+
+  private async moveOnLimit(project: Project, run: Run, messages: TurnMessage[], limit: ControllerLimit) {
+    const store = this.opts.repos.controllerPending!;
+    const kept = messages.map((m) =>
+      store.create({
+        project_id: project.id,
+        text: m.text,
+        actor: m.actor,
+        inbox_item_id: m.item_id,
+        reason: limit.reason,
+        limited_until: limit.until,
+        redelivery: true,
+        created_at: m.created_at,
+      }),
+    );
+    let moved: boolean;
+    try {
+      moved = await this.moveController(project, run, limit, 'held messages');
+      if (moved) moved = !(await this.controllerSend(project, null, 'system')).queued;
+    } catch (err) {
+      moved = false;
+      this.opts.log?.('moving a limited controller to another account failed', {
+        project_id: project.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    if (moved) return;
+    // Still held (none free, or the move failed): announce them as before; held messages are not stored twice.
+    const left = new Set(store.list(project.id).map((m) => m.id));
+    const again = kept.filter((m) => left.has(m.id));
+    store.delete(again.map((m) => m.id));
+    const back = messages.filter((_, i) => left.has(kept[i]!.id));
+    this.holdForLimit(project, back, limit, (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run, true);
   }
 
   /**
@@ -2091,16 +2182,29 @@ export class RunService {
   /** Arms the controller queue's delivery (task VM-645; master start, after a restart too). */
   startPendingDelivery(): void {
     this.pendingArmed = true;
+    // An account that becomes usable (reset early, set back to ok, logged in again, added or switched on; VM-1418):
+    // held messages go out now on it, not only at the original account's reset.
+    this.pendingUnsubscribe ??=
+      this.opts.events?.subscribe((e) => {
+        if (e.type !== 'activity') return;
+        const row = e.data as { type?: string; data?: { account?: { state?: string; enabled?: boolean } } };
+        if (!row.type || !ACCOUNT_FREED_EVENTS.has(row.type)) return;
+        const account = row.data?.account;
+        if (account?.state === 'ok' && account.enabled !== false) this.armPending(0);
+      }) ?? null;
     this.armPending();
   }
 
   stopPendingDelivery(): void {
     this.pendingArmed = false;
+    this.pendingUnsubscribe?.();
+    this.pendingUnsubscribe = null;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = null;
   }
 
-  private armPending(): void {
+  /** Arms the delivery timer: at the next reset of what is held, or after `delayMs` (an account became usable). */
+  private armPending(delayMs?: number): void {
     if (!this.pendingArmed) return;
     if (this.pendingTimer) clearTimeout(this.pendingTimer);
     this.pendingTimer = null;
@@ -2111,7 +2215,7 @@ export class RunService {
         this.pendingTimer = null;
         void this.deliverPending().finally(() => this.armPending());
       },
-      nextCheckIn(held, this.now()),
+      delayMs ?? nextCheckIn(held, this.now()),
     );
     this.pendingTimer.unref?.();
   }
@@ -2409,6 +2513,7 @@ export class RunService {
    * resumable (no end, no merge); published as `run.idle`.
    */
   idle(reported: Run, reason: string, actor: string): Run {
+    this.stopRequests.delete(reported.id);
     // The stored run, not the caller's copy: a refresh may have marked it since (task VM-93).
     const run = (this.opts.repos.runs.get(reported.id) as Run | undefined) ?? reported;
     if (ENDED_RUN_STATUSES.has(run.status)) return run;
@@ -2467,6 +2572,7 @@ export class RunService {
 
   /** Ends a run with `status` and publishes `run.ended`. */
   end(run: Run, status: Run['status'], reason: string, actor: string): Run {
+    this.stopRequests.delete(run.id);
     const lost = this.resumeLost.delete(run.id);
     const pending = this.resumedWith.get(run.id);
     this.resumedWith.delete(run.id);

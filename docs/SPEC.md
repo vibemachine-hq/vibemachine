@@ -539,7 +539,12 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
   and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
   `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
-  rows. Archive stays the non-destructive option; the internal project cannot be deleted.
+  rows. Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
+  a project records who created it (`created_by`: owner, a controller — `global` or its project — or a run; older
+  projects from their `project.created` event, else the owner), and the global controller may trash a project **it
+  created itself** that is a **workshop or archived** — throwaway workshops — as a destructive call the owner confirms
+  on its card (capability `projects.delete_own`); any other project answers 403 `owner_only` before the owner is
+  asked. Restore and purge stay owner-only.
 - **Inbox on archive/delete** (task VM-677): archiving a project or moving it to the trash resolves its open and
   expired inbox items, and global health/node items it caused (a run of the project, or a `dedup_key` naming its id),
   each with the system note "Closed: project <name> was archived/deleted." — they move to the inbox Archive. Linked
@@ -2675,6 +2680,10 @@ event's `data.placement`.
   failed call (e.g. 409 `confirmation_required`, a stale version) is reported, not retried. **Reject** needs a reason
   and sends `{decision: rejected, reason}`. Only the owner answers (the answer route is owner-only); the session's
   token can neither apply nor replay it. Unanswered proposals expire like every request (7 days, `expires_in_s`).
+  **From a refused call** (task VM-1419): the session need not build the proposal by hand — an owner-only call from
+  the CLI in a controller or chat session answers 403 `owner_only` with the exact call (API.md "Owner-only routes"),
+  and the CLI posts it as this card (`what` = the command line, `why` from `--why`) and waits for the answer like an
+  approval; calls the card may not carry name the owner's page instead.
 - **Plans with checkboxes** (owner 2026-12-06, task VM-999): several proposed items in one window — `vibem chat
   request plan '{"title": "…", "items": [{"id": "api", "kind": "task", "title": "…", "details": "…", "fields":
   [{"key": "priority", "value": 1}, {"key": "type", "value": "feature", "options": ["feature", "bug"]},
@@ -2730,9 +2739,17 @@ event's `data.placement`.
   task, or the task is verified or done); `answered:<inbox id>`; `job:<id>` → `job_finished`; `deployed[:<pipeline>][@<project>]` (a
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
-  `project_id`), else the session's, and for the global controller without one its **global** pipelines). What it refers to must
+  `project_id`), else the session's, and for the global controller without one its **global** pipelines);
+  `ci:<workflow>[@<branch>][#<project>]` → `{on: ci_finished, workflow, branch?, project?}` (task VM-1421: the next
+  completed run of that GitHub Actions workflow — name case-insensitive, on that branch when given — that completed
+  after it was registered; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
+  of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
+  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, branch,
+  sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
+  `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
+  every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
-  master checks the stored state on every event that can make one hold (run/task/inbox/job/pipeline events), at
+  master checks the stored state on every event that can make one hold (run/task/inbox/job/pipeline/workflow-run events), at
   start and every 30 s, and a time before the next sweep gets a timer of its own; so a follow-up whose event happened
   while the master was down or the session slept still fires. When the condition holds the master answers the request
   `{fired_at, met: true, note}` — stored first — and delivers `[follow-up <id> fired] <title> → <what happened>`, the
@@ -3837,9 +3854,16 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   `limited`/`exhausted`, or a fresh session cannot start because every usable account is limited) the message is kept
   as **pending** (table `controller_pending`, persisted: a master restart keeps it); when the controller's turn fails on
   the limit (a `limit` event), what the turn got and what waited in the session's queue go back into it (marked
-  "again"). An idle session on a limited account first moves to another free account of the provider (the runs'
-  account choice; a fresh session with the refresh summary), and the message goes in now. Otherwise the master looks
-  again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at most) and
+  "again"). **Another usable account first** (task VM-1418): whenever the controller's account is limited — a new
+  message in any session state (asleep, idle or mid-turn), or a turn that fails on the limit — and the runs' account
+  choice for the mode (`limits.accounts.controller` / `global_controller`, `reserved_accounts`, `account_strategy`;
+  never a limited, exhausted, invalid or disallowed account) finds another account, the session is refreshed at once
+  (`refreshed (moved to claude-b: claude-a limited until 17:50 Z)`, its refresh summary carries the context; the chat
+  shows it as an earlier session) and the messages, the failed turn's marked "again", go to the fresh session there
+  now, with no "queued" note. Held messages also go out as soon as an account becomes usable (an `account.state` to
+  `ok`, an account added or switched on), not only at the original reset. Only with no usable account they wait: the
+  master looks again just after the reset (`resetsAt` of the limit, else the account's `limited_until`; every 15 min at
+  most) and
   sends every pending message of the controller together, oldest first, as one message (its session resumed, or a
   fresh one); a new message after the reset carries the pending ones in front of it. This covers controller requests,
   routed inbox items (design reviews, Discuss) and owner chat messages (their files are not kept while they wait, only

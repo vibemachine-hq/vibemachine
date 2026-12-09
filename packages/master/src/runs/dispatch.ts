@@ -119,7 +119,7 @@ export interface NodeRunDispatcherOptions {
     Partial<Pick<NodeService, 'runControl' | 'runSteer' | 'runInput' | 'runPush' | 'runGitStatus'>>;
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
-  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle'>>;
+  runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested'>>;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
   events?: EventBus;
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
@@ -635,8 +635,14 @@ export class NodeRunDispatcher implements RunDispatcher {
   onExit(nodeId: string, msg: NodeRunExitMessage): void {
     const run = this.opts.repos.runs.get(msg.run_id) as Run | undefined;
     if (!run || run.node_id !== nodeId || ENDED_RUN_STATUSES.has(run.status)) return;
-    // A stop the owner asked for keeps its reason (`stopped by owner`); the node's text is the fallback.
-    const reason = msg.outcome === 'stopped' && run.reason ? run.reason : msg.reason;
+    // A stop this master asked for keeps its reason (`stopped by owner`; the node may say just "interrupted"). Only a
+    // pending request counts (VM-1424): a stored reason from before (an idle note, an earlier request) is no stop.
+    const requested = this.opts.runs.stopRequested?.(run.id);
+    const interactive = run.mode === 'chat' || run.mode === 'controller';
+    const reason =
+      msg.outcome === 'stopped' && requested
+        ? requested
+        : msg.reason || (interactive && msg.outcome === 'succeeded' ? 'the session ended by itself' : msg.reason);
     // What the run used (task VM-441): nodes before it send no peak, the run keeps null. A controller/chat session
     // reports each segment (idle → resumed) on its own exit: it keeps its highest peak and any OOM (task VM-974).
     const prev = run.mode === 'controller' || run.mode === 'chat' ? run.resources_used : null;
