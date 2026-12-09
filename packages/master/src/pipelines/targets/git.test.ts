@@ -1,10 +1,13 @@
-/** The git pipeline target (task VM-1359) on the fake git provider: merge, tag, check_ci, placeholders, dry-run. */
+/**
+ * The git pipeline target (tasks VM-1359, VM-1361) on the fake git provider: merge, tag, check_ci, read_file,
+ * check_tag, placeholders, dry-run.
+ */
 import { PipelineStep as PipelineStepSchema, type PipelineStep } from '@vibem/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { stepContext } from '../../../test/pipeline-step-context.js';
 import { FakeGitProvider } from '../../git/fake.js';
 import { GitProviderError } from '../../git/provider.js';
-import { GitTarget, verdict, type GitTargetOptions } from './git.js';
+import { fileValue, GitTarget, verdict, type GitTargetOptions } from './git.js';
 
 const PROJECT = '01JPROJ0000000000000000000';
 const DEV = 'd'.repeat(40);
@@ -98,6 +101,60 @@ describe('GitTarget', () => {
     expect(git.tags.get('app:v1.2.0')).toBe(MAIN);
     const missing = await target.run(stepContext(step({ action: 'tag', name: 'v2', ref: 'nope' })));
     expect(missing).toEqual({ exit_code: 1, error: 'ref nope not found in app' });
+  });
+
+  it('read_file: one JSON field of a branch (the release version) or a one-line file as output value', async () => {
+    git.files.set('app', new Map([['package.json', '{"name":"vm","version":"0.5.1","engines":{"node":">=22"}}\n']]));
+    const ctx = stepContext(step({ action: 'read_file', ref: 'develop', path: 'package.json', field: 'version' }));
+    const res = await target.run(ctx);
+    expect(res.exit_code).toBe(0);
+    expect(res.output).toMatch(/^value=0\.5\.1\nblob=[0-9a-f]{40}\n$/);
+    expect(ctx.logged()).toContain('package.json version of develop in workspace on github-hq: 0.5.1');
+    const nested = step({ action: 'read_file', ref: 'develop', path: 'package.json', field: 'engines.node' });
+    expect((await target.run(stepContext(nested))).output).toMatch(/^value=>=22\n/);
+    git.files.get('app')!.set('VERSION', '1.2.3\n');
+    expect((await target.run(stepContext(step({ action: 'read_file', ref: 'main', path: 'VERSION' })))).output).toMatch(
+      /^value=1\.2\.3\n/,
+    );
+    const fail = async (path: string, field?: string) =>
+      (await target.run(stepContext(step({ action: 'read_file', ref: 'develop', path, ...(field ? { field } : {}) }))))
+        .error;
+    expect(await fail('gone.json', 'version')).toBe('gone.json not found on develop in workspace');
+    expect(await fail('package.json', 'nope')).toBe('package.json has no nope');
+    expect(await fail('package.json', 'engines')).toBe('engines of package.json is no string, number or boolean');
+    expect(await fail('package.json')).toBeUndefined(); // one line: the whole file
+    git.files.get('app')!.set('two', 'a\nb');
+    expect(await fail('two')).toBe('two is more than one line');
+    expect(await fail('VERSION', 'version')).toBe('VERSION is not valid JSON');
+    expect(fileValue('{"v":""}', { path: 'p', field: 'v' })).toEqual({ error: 'p v is empty' });
+    expect(fileValue('{"v":3}', { path: 'p', field: 'v' })).toEqual({ value: '3' });
+    expect(fileValue('x'.repeat(1001), { path: 'p' })).toEqual({ error: 'p is longer than 1000 characters' });
+  });
+
+  it('check_tag: passes while the tag is free, fails naming the commit once it exists', async () => {
+    const ctx = stepContext(step({ action: 'check_tag', name: 'v{{steps.version.outputs.value}}' }), {
+      outputs: { version: { value: '0.5.1' } },
+    });
+    expect(await target.run(ctx)).toEqual({ exit_code: 0, output: 'tag=v0.5.1\n' });
+    git.tags.set('app:v0.5.1', MAIN);
+    expect(await target.run(ctx)).toEqual({
+      exit_code: 1,
+      error: 'tag v0.5.1 exists already (at aaaaaaaaaaaa) in workspace',
+    });
+    expect((await target.dryRun(step({ action: 'check_tag', name: 'v0.5.1' }), pipeline))[0]).toMatchObject({
+      status: 'error',
+      detail: 'workspace on github-hq: tag v0.5.1 exists already (at aaaaaaaaaaaa)',
+    });
+    expect((await target.dryRun(step({ action: 'check_tag', name: 'v9' }), pipeline))[0]).toMatchObject({
+      status: 'ok',
+      detail: 'tag v9 is free in workspace on github-hq',
+    });
+    git.files.set('app', new Map([['package.json', '{"version":"0.5.1"}']]));
+    const read = step({ action: 'read_file', ref: 'develop', path: 'package.json', field: 'version' });
+    expect((await target.dryRun(read, pipeline))[0]).toMatchObject({
+      status: 'ok',
+      detail: 'package.json version of develop in workspace on github-hq now: 0.5.1',
+    });
   });
 
   it('placeholders are filled from vars and earlier outputs; a filled value that is no ref fails', async () => {
@@ -204,5 +261,14 @@ describe('GitTarget', () => {
     expect(parse({ action: 'tag', name: '{{steps.v.outputs.tag}}', ref: 'main' })).toEqual([]);
     expect(parse({ action: 'tag', name: '-f', ref: 'main' })).toHaveLength(1);
     expect(parse({ action: 'merge', from: 'a..b', into: 'main' })).toHaveLength(1);
+    expect(parse({ action: 'read_file', ref: 'develop', path: 'package.json', field: 'version' })).toEqual([]);
+    expect(parse({ action: 'read_file', ref: 'develop' })).toEqual(['git read_file needs path']);
+    expect(parse({ action: 'read_file', ref: 'd', path: '../etc/passwd' })).toEqual([
+      'expected a repo-relative file path',
+    ]);
+    expect(parse({ action: 'read_file', ref: 'd', path: 'p', field: 'a b' })).toHaveLength(1);
+    expect(parse({ action: 'check_tag', name: 'v1' })).toEqual([]);
+    expect(parse({ action: 'check_tag', name: 'v1', ref: 'main' })).toEqual(['git check_tag takes no ref']);
+    expect(parse({ action: 'merge', from: 'a', into: 'b', path: 'x' })).toEqual(['git merge takes no path']);
   });
 });

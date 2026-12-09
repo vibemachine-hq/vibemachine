@@ -287,6 +287,13 @@ describe('git steps (VM-1359)', () => {
     expect(stepSummary(tag)).toBe('tag v1 at main');
     const ci = { name: 'ci', target: { git: { action: 'check_ci', ref: 'develop' } } } as PipelineStep;
     expect(stepSummary(ci)).toBe('CI of develop');
+    const read = {
+      name: 'version',
+      target: { git: { action: 'read_file', ref: 'develop', path: 'package.json', field: 'version' } },
+    } as PipelineStep;
+    expect(stepSummary(read)).toBe('read package.json version of develop');
+    const free = { name: 'free', target: { git: { action: 'check_tag', name: 'v1' } } } as PipelineStep;
+    expect(stepSummary(free)).toBe('no tag v1 yet');
     expect(defaultTarget('git')).toEqual({ git: { action: 'merge' } });
     const edited = {
       name: 'tag',

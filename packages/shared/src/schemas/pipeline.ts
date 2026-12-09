@@ -182,9 +182,11 @@ export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_
  * `integration`), never a force push: `merge` `from` into `into` with a merge commit (a conflict fails the step with
  * the conflicting paths), `tag` `name` at `ref` (an existing tag fails the step; annotated with `message`), `check_ci`
  * (every check of the commit `ref` names green, else the step fails naming the failing and pending ones). Outputs
- * `sha` (and `tag`, `merged`). Project pipelines only; no `run`.
+ * `sha` (and `tag`, `merged`). VM-1361: `read_file` the file `path` on the branch `ref` (with `field` one value of a
+ * JSON file, e.g. `version` of package.json) as output `value`; `check_tag` fails when the tag `name` exists already
+ * (a release refuses a version tagged before). Project pipelines only; no `run`.
  */
-export const PIPELINE_GIT_ACTIONS = ['merge', 'tag', 'check_ci'] as const;
+export const PIPELINE_GIT_ACTIONS = ['merge', 'tag', 'check_ci', 'read_file', 'check_tag'] as const;
 export type PipelineGitAction = (typeof PIPELINE_GIT_ACTIONS)[number];
 /** A branch, tag or commit; placeholders (`{{steps.version.outputs.tag}}`) are filled and checked at run time. */
 const GitRefName = z
@@ -210,8 +212,25 @@ export const PipelineGitTarget = z
     message: z.string().trim().min(1).max(2000).optional(),
     /** tag: the tag name. */
     name: GitRefName.optional(),
-    /** tag: what is tagged; check_ci: the commit checked (a branch, tag or commit). */
+    /** tag: what is tagged; check_ci: the commit checked (a branch, tag or commit); read_file: the branch read. */
     ref: GitRefName.optional(),
+    /** read_file: the repo-relative file path. */
+    path: z
+      .string()
+      .trim()
+      .min(1)
+      .max(500)
+      .refine((v) => !v.startsWith('/') && !v.split('/').some((p) => p === '' || p === '.' || p === '..'), {
+        message: 'expected a repo-relative file path',
+      })
+      .optional(),
+    /** read_file: a dotted key of a JSON file (`version`, `engines.node`) whose value becomes the output `value`. */
+    field: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9_$-]+(\.[A-Za-z0-9_$-]+)*$/, 'expected a dotted JSON key like version or engines.node')
+      .max(200)
+      .optional(),
   })
   .superRefine((t, ctx) => {
     const need = (keys: (keyof typeof t)[]) => {
@@ -228,13 +247,19 @@ export const PipelineGitTarget = z
     };
     if (t.action === 'merge') {
       need(['from', 'into']);
-      refuse(['name', 'ref']);
+      refuse(['name', 'ref', 'path', 'field']);
     } else if (t.action === 'tag') {
       need(['name', 'ref']);
-      refuse(['from', 'into']);
+      refuse(['from', 'into', 'path', 'field']);
+    } else if (t.action === 'read_file') {
+      need(['ref', 'path']);
+      refuse(['from', 'into', 'name', 'message']);
+    } else if (t.action === 'check_tag') {
+      need(['name']);
+      refuse(['from', 'into', 'ref', 'message', 'path', 'field']);
     } else {
       need(['ref']);
-      refuse(['from', 'into', 'name', 'message']);
+      refuse(['from', 'into', 'name', 'message', 'path', 'field']);
     }
   });
 

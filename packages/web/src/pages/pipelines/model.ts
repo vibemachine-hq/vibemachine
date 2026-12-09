@@ -45,11 +45,15 @@ export const GIT_ACTION_LABELS: Record<string, string> = {
   merge: 'merge — a branch into another with a merge commit',
   tag: 'tag — a new tag at a branch or commit',
   check_ci: 'check_ci — every CI check of a commit green',
+  read_file: 'read_file — a file (or one JSON field) of a branch as output value',
+  check_tag: 'check_tag — fails when a tag exists already',
 };
 export const GIT_ACTION_FIELDS: Record<string, readonly string[]> = {
   merge: ['from', 'into', 'message'],
   tag: ['name', 'ref', 'message'],
   check_ci: ['ref'],
+  read_file: ['ref', 'path', 'field'],
+  check_tag: ['name'],
 };
 
 /** What each `self` action does (VM-1345: the self-update of an install.sh install). */
@@ -423,11 +427,18 @@ export function stepSummary(s: PipelineStep): string {
     case 'self':
       return `this master · ${str('action') || '?'}`;
     case 'git':
-      return str('action') === 'merge'
-        ? `merge ${str('from') || '?'} → ${str('into') || '?'}`
-        : str('action') === 'tag'
-          ? `tag ${str('name') || '?'} at ${str('ref') || '?'}`
-          : `CI of ${str('ref') || '?'}`;
+      switch (str('action')) {
+        case 'merge':
+          return `merge ${str('from') || '?'} → ${str('into') || '?'}`;
+        case 'tag':
+          return `tag ${str('name') || '?'} at ${str('ref') || '?'}`;
+        case 'read_file':
+          return `read ${str('path') || '?'}${str('field') ? ` ${str('field')}` : ''} of ${str('ref') || '?'}`;
+        case 'check_tag':
+          return `no tag ${str('name') || '?'} yet`;
+        default:
+          return `CI of ${str('ref') || '?'}`;
+      }
   }
 }
 

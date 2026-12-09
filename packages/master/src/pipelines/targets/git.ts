@@ -12,6 +12,11 @@
  *   step (never moved). Outputs `tag` and `sha`.
  * - `check_ci {ref}`: every check (check runs and commit statuses) of the commit `ref` names is green, else the step
  *   fails naming the failing and still running ones (retry the step to wait for running ones). Outputs `sha`.
+ * - `read_file {ref, path, field?}` (VM-1361): the file `path` on the branch `ref`; with `field` the value of that
+ *   dotted key of the JSON file (a string, number or boolean), else the whole file, which must be one line. Outputs
+ *   `value` and `blob` (the file's blob sha). A missing file, an invalid JSON or a missing field fails the step.
+ * - `check_tag {name}` (VM-1361): fails when the tag `name` exists already (a release refuses a version that was
+ *   tagged before, before it merges anything). Outputs `tag`.
  *
  * Fields may hold placeholders (`{{steps.version.outputs.tag}}`), filled before the step runs.
  */
@@ -122,6 +127,30 @@ export class GitTarget implements PipelineTargetRunner {
           },
         ];
       }
+      if (t.action === 'read_file') {
+        if (!g.readFile) return [{ check, status: 'error', detail: `${target.integration} cannot read files` }];
+        if (later(t.ref)) return [{ check, status: 'ok', detail: `would read ${t.path} of ${t.ref} in ${where}` }];
+        const file = await g.readFile({ repo: target.repo, path: t.path!, branch: t.ref! });
+        if (!file) return [{ check, status: 'error', detail: `${where}: ${t.path} not found on ${t.ref}` }];
+        const v = fileValue(file.content, t);
+        if ('error' in v) return [{ check, status: 'error', detail: `${where}: ${v.error}` }];
+        return [
+          {
+            check,
+            status: 'ok',
+            detail: `${t.path}${t.field ? ` ${t.field}` : ''} of ${t.ref} in ${where} now: ${v.value}`,
+          },
+        ];
+      }
+      if (t.action === 'check_tag') {
+        if (!g.tagSha) return [{ check, status: 'error', detail: `${target.integration} cannot look up tags` }];
+        if (later(t.name))
+          return [{ check, status: 'ok', detail: `would refuse ${t.name} if it is tagged in ${where}` }];
+        const exists = await g.tagSha(target.repo, t.name!);
+        return exists
+          ? [{ check, status: 'error', detail: `${where}: tag ${t.name} exists already (at ${short(exists)})` }]
+          : [{ check, status: 'ok', detail: `tag ${t.name} is free in ${where}` }];
+      }
       if (!g.commitChecks) return [{ check, status: 'error', detail: `${target.integration} reports no CI checks` }];
       if (later(t.ref)) return [{ check, status: 'ok', detail: `would check CI of ${t.ref} in ${where}` }];
       const checks = await g.commitChecks(target.repo, t.ref!);
@@ -200,6 +229,24 @@ export class GitTarget implements PipelineTargetRunner {
         ctx.log(`tag ${t.name} at ${r.sha}\n`);
         return { exit_code: 0, output: `tag=${t.name}\nsha=${r.sha}\n` };
       }
+      if (t.action === 'read_file') {
+        if (!g.readFile) return { exit_code: 1, error: `${target.integration} cannot read files` };
+        const file = await g.readFile({ repo: target.repo, path: t.path!, branch: t.ref! });
+        if (!file) return { exit_code: 1, error: `${t.path} not found on ${t.ref} in ${target.label}` };
+        const v = fileValue(file.content, t);
+        if ('error' in v) return { exit_code: 1, error: v.error };
+        ctx.log(`${t.path}${t.field ? ` ${t.field}` : ''} of ${t.ref} in ${where}: ${v.value}\n`);
+        return { exit_code: 0, output: `value=${v.value}\nblob=${file.sha}\n` };
+      }
+      if (t.action === 'check_tag') {
+        if (!g.tagSha) return { exit_code: 1, error: `${target.integration} cannot look up tags` };
+        const exists = await g.tagSha(target.repo, t.name!);
+        if (exists) {
+          return { exit_code: 1, error: `tag ${t.name} exists already (at ${short(exists)}) in ${target.label}` };
+        }
+        ctx.log(`tag ${t.name} does not exist yet in ${where}\n`);
+        return { exit_code: 0, output: `tag=${t.name}\n` };
+      }
       if (!g.commitChecks) return { exit_code: 1, error: `${target.integration} reports no CI checks` };
       const checks = await g.commitChecks(target.repo, t.ref!);
       if (!checks) return { exit_code: 1, error: `ref ${t.ref} not found in ${target.label}` };
@@ -246,6 +293,43 @@ function fillAll(t: GitSettings, ctx: PipelineStepContext): GitSettings {
     out[k] = filled;
   }
   return out as GitSettings;
+}
+
+/** Longest value `read_file` gives as an output. */
+const VALUE_MAX = 1000;
+
+/** The output `value` of `read_file`: one JSON field (a string, number or boolean) or the whole one-line file. */
+export function fileValue(
+  content: string,
+  t: { path?: string; field?: string },
+): { value: string } | { error: string } {
+  let value: string;
+  if (t.field) {
+    let doc: unknown;
+    try {
+      doc = JSON.parse(content);
+    } catch {
+      return { error: `${t.path} is not valid JSON` };
+    }
+    let cur: unknown = doc;
+    for (const key of t.field.split('.')) {
+      cur = cur && typeof cur === 'object' && !Array.isArray(cur) ? (cur as Record<string, unknown>)[key] : undefined;
+    }
+    if (typeof cur !== 'string' && typeof cur !== 'number' && typeof cur !== 'boolean') {
+      return {
+        error:
+          cur === undefined ? `${t.path} has no ${t.field}` : `${t.field} of ${t.path} is no string, number or boolean`,
+      };
+    }
+    value = String(cur).trim();
+  } else {
+    value = content.trim();
+  }
+  if (/[\r\n]/.test(value)) return { error: `${t.path}${t.field ? ` ${t.field}` : ''} is more than one line` };
+  if (value.length > VALUE_MAX)
+    return { error: `${t.path}${t.field ? ` ${t.field}` : ''} is longer than ${VALUE_MAX} characters` };
+  if (!value) return { error: `${t.path}${t.field ? ` ${t.field}` : ''} is empty` };
+  return { value };
 }
 
 /** Green when every check succeeded (none reported = green); else the failing and pending ones by name. */

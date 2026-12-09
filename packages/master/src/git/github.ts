@@ -43,6 +43,8 @@ import {
   type ProviderIssue,
   type PullRequestInfo,
   type ListPullRequestsOptions,
+  type ReadFileInput,
+  type RepoFile,
   pullListLimit,
   type RemoteRepo,
   type ScopedToken,
@@ -304,6 +306,28 @@ export class GitHubProvider implements GitProvider {
 
   async commitFiles(input: CommitFilesInput): Promise<CommitFilesResult> {
     return this.commit(input, true);
+  }
+
+  /**
+   * One file of a branch (contents API; task VM-1361 for the release pipeline's version, also config as code);
+   * null when the repo, the branch or the file is missing, or the path is a directory.
+   */
+  async readFile(input: ReadFileInput): Promise<RepoFile | null> {
+    const repo = await this.repoPath(input.repo);
+    const branch = input.branch ?? 'main';
+    const r = await this.request<{ type?: string; content?: string; encoding?: string; sha?: string }>(
+      'GET',
+      `${repo}/contents/${encPath(input.path.replace(/^\/+/, ''))}?ref=${enc(branch)}`,
+      { allow: [404] },
+    );
+    const f = r.body;
+    if (r.status !== 200 || !f || Array.isArray(f) || f.type !== 'file' || !f.sha) return null;
+    // Files over 1 MB come without content (encoding "none"): read the blob instead.
+    if (f.encoding !== 'base64') {
+      const blob = await this.request<{ content?: string }>('GET', `${repo}/git/blobs/${f.sha}`);
+      return { content: Buffer.from(blob.body?.content ?? '', 'base64').toString('utf8'), sha: f.sha };
+    }
+    return { content: Buffer.from(f.content ?? '', 'base64').toString('utf8'), sha: f.sha };
   }
 
   /**

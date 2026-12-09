@@ -707,6 +707,35 @@ describe('GitHubProvider (VM-16)', () => {
       });
     });
 
+    it('readFile: a file of a branch through the contents API; big files through the blob; missing → null (VM-1361)', async () => {
+      const b64 = (t: string) => Buffer.from(t).toString('base64');
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/contents/package.json': (c) =>
+          c.path.endsWith('?ref=develop')
+            ? [200, { type: 'file', encoding: 'base64', content: b64('{"version":"0.5.1"}\n'), sha: 'blob1' }]
+            : [404, { message: 'No commit found for the ref main' }],
+        'GET /repos/octo/app/contents/docs/big.md': () => [
+          200,
+          { type: 'file', encoding: 'none', content: '', sha: 'big1' },
+        ],
+        'GET /repos/octo/app/git/blobs/big1': () => [200, { content: b64('big'), encoding: 'base64' }],
+        'GET /repos/octo/app/contents/docs': () => [200, [{ type: 'file', name: 'big.md' }]],
+      });
+      const gh = provider(s.fetchFn);
+      expect(await gh.readFile({ repo: 'app', path: 'package.json', branch: 'develop' })).toEqual({
+        content: '{"version":"0.5.1"}\n',
+        sha: 'blob1',
+      });
+      expect(s.calls.at(-1)!.path).toBe('/repos/octo/app/contents/package.json?ref=develop');
+      expect(await gh.readFile({ repo: 'app', path: 'package.json' })).toBeNull();
+      expect(await gh.readFile({ repo: 'app', path: 'docs/big.md', branch: 'main' })).toEqual({
+        content: 'big',
+        sha: 'big1',
+      });
+      expect(await gh.readFile({ repo: 'app', path: 'docs', branch: 'main' })).toBeNull();
+    });
+
     it('commitChecks: the checks of the commit a tag or sha names', async () => {
       const s = scripted({
         ...me,

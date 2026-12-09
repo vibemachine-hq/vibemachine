@@ -915,6 +915,8 @@ export function summary(s: PipelineStep): string {
     const on = `${g.repo ?? 'the repo'} on ${g.integration ?? 'repo_host'}`;
     if (g.action === 'merge') return `git merge ${g.from} into ${g.into} (${on}, merge commit, never forced)`;
     if (g.action === 'tag') return `git tag ${g.name} at ${g.ref} (${on})`;
+    if (g.action === 'read_file') return `git read ${g.path}${g.field ? ` ${g.field}` : ''} of ${g.ref} (${on})`;
+    if (g.action === 'check_tag') return `git check_tag: ${g.name} must not exist yet (${on})`;
     return `git check_ci of ${g.ref} (${on})`;
   }
   return 'unknown target';

@@ -1,25 +1,32 @@
-# A release from develop (task VM-1359, SPEC §17.45.2 `git`): CI of develop green, merge develop into main with a
-# merge commit, CI of the merge green, then tag it. Runs on the master through the project's repo host (its
-# repo_host integration, e.g. a GitHub App allowed to bypass main's protection); nothing is force-pushed.
+# The release (tasks VM-1359, VM-1361, SPEC §17.45.2 `git`, docs/RELEASING.md): the version is package.json's on
+# develop; a version tagged before is refused, a red CI of develop stops before anything changes; then develop is
+# merged into main with a merge commit and that commit is tagged v<version>. The tag starts images.yml and
+# release.yml on GitHub. Runs on the master through the project's repo host (its repo_host integration, e.g. the
+# GitHub App allowed to bypass main's protection); nothing is force-pushed. Manual only (the button, or the
+# controller on the owner's request), and the owner approves every run in the inbox.
 #
 #   vibem pipeline add -f docs/pipelines/release.yaml -p <project>
-#   vibem pipeline test release -p <project> --var VERSION=1.2.0
-#   vibem pipeline run release -p <project> --var VERSION=1.2.0 --wait
+#   vibem pipeline test release -p <project>
+#   vibem pipeline run release -p <project> --wait
 name: release
-description: Merge develop into main and tag it vVERSION once CI is green
+description: Merge develop into main and tag it v<package.json version> once CI of develop is green
 approval: true # the owner approves every release
 triggers: [{ type: manual }]
 rules: { concurrency: skip }
-vars:
-  VERSION: '' # --var VERSION=<x.y.z>
 steps:
+  - name: version
+    target: { git: { action: read_file, ref: develop, path: package.json, field: version } }
+  - name: new-version # refused when v<version> exists: bump the version on develop first
+    target: { git: { action: check_tag, name: 'v{{steps.version.outputs.value}}' } }
   - name: develop-green
     target: { git: { action: check_ci, ref: develop } }
   - name: merge
-    target: { git: { action: merge, from: develop, into: main, message: 'Release v{{vars.VERSION}}' } }
-  - name: main-green # CI of the merge commit; running checks are waited for by the retries
-    target: { git: { action: check_ci, ref: '{{steps.merge.outputs.sha}}' } }
-    retries: 10
-    retry_delay_seconds: 120
+    target:
+      git: { action: merge, from: develop, into: main, message: 'Release v{{steps.version.outputs.value}}' }
   - name: tag
-    target: { git: { action: tag, name: 'v{{vars.VERSION}}', ref: '{{steps.merge.outputs.sha}}', message: 'Release v{{vars.VERSION}}' } }
+    target:
+      git:
+        action: tag
+        name: 'v{{steps.version.outputs.value}}'
+        ref: '{{steps.merge.outputs.sha}}'
+        message: 'VibeMachine v{{steps.version.outputs.value}}'

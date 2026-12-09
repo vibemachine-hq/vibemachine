@@ -1307,8 +1307,13 @@ function TargetFields({
       const labels: Record<string, [string, string]> = {
         from: ['From branch', 'develop'],
         into: ['Into branch', 'main'],
-        name: ['Tag', 'v1.2.0 or {{steps.version.outputs.tag}}'],
-        ref: ['Ref', action === 'tag' ? 'main' : 'main, a tag or a commit'],
+        name: ['Tag', 'v1.2.0 or v{{steps.version.outputs.value}}'],
+        ref:
+          action === 'read_file'
+            ? ['Branch', 'develop']
+            : ['Ref', action === 'tag' ? 'main' : 'main, a tag or a commit'],
+        path: ['File', 'package.json'],
+        field: ['JSON field', 'version (empty: the whole one-line file)'],
         message: [action === 'tag' ? 'Message (annotated)' : 'Commit message', ''],
       };
       return (
@@ -1320,7 +1325,9 @@ function TargetFields({
               onChange={(e) => {
                 // Fields the new action does not take go (the save would refuse them).
                 const next = GIT_ACTION_FIELDS[e.target.value] ?? [];
-                const drop = ['from', 'into', 'name', 'ref', 'message'].filter((k) => !next.includes(k));
+                const drop = ['from', 'into', 'name', 'ref', 'message', 'path', 'field'].filter(
+                  (k) => !next.includes(k),
+                );
                 setT({ action: e.target.value, ...Object.fromEntries(drop.map((k) => [k, undefined])) });
               }}
               className={`${SELECT} md:w-96`}

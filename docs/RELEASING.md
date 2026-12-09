@@ -8,6 +8,17 @@ the `stable` update channel offer it in Settings > Updates (the `prerelease` cha
 Pushing a release tag is public and cannot be taken back once images and the release are out. Agents prepare a
 release up to the tag and ask the owner; only the owner (or an agent with the owner's explicit approval) pushes it.
 
+## Branches
+
+- `develop` is where work lands: runs merge into it (the repos' `merge_to`), CI runs on every push and the nightly
+  pre-release is cut from it (below).
+- `main` is the released code. It changes only through the project pipeline `release` (task VM-1361,
+  `docs/pipelines/release.yaml`): one merge commit of `develop` per release, tagged `vX.Y.Z`. Nobody pushes or
+  merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub App update it.
+
+So a release is: prepare it on `develop` (version and changelog, steps 1–4), then start the pipeline and approve it
+(step 5).
+
 ## Versions
 
 - `X.Y.Z`: a stable release. It gets the image tags `vX.Y.Z` and `latest`, and the GitHub Release is marked latest.
@@ -27,8 +38,8 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
 
 ## Steps
 
-1. **Start from a green `main`.** The gate must pass on the release commit (`scripts/gate.sh`, `VIBEM_GATE_E2E=all`),
-   and CI on GitHub must be green for it.
+1. **Start from a green `develop`.** The gate must pass on the release commit (`scripts/gate.sh`,
+   `VIBEM_GATE_E2E=all`), and CI on GitHub must be green for it (the pipeline checks CI again before it merges).
 2. **Bump the version** in the root `package.json`, every `packages/*/package.json` and `VERSION` in
    `packages/shared/src/constants.ts`. They are always equal (`packages/master/src/build-info.test.ts` checks it), and
    `scripts/build-info.mjs` reads the root's.
@@ -63,20 +74,42 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
    git tag -d v$v
    ```
 
-5. **Commit and merge** `chore(release): v$v (VM-<n>)` to `main` through the usual merge (green gate).
-6. **Tag and push** (owner). Tag the merged commit on `main`. The workflows run on GitHub, so the tag must reach
-   the GitHub repo. If your primary remote is your own git server and GitHub is a push mirror
-   (`docs/PUBLISHING.md`), the mirror pushes only `main`, never tags. First wait until the mirror has the commit
-   (approve the mirror push if `push_public` is in the gates), then push the tag to both remotes:
+5. **Commit to `develop`** `chore(release): v$v (VM-<n>)` through the usual run merge (green gate), then **start
+   the release pipeline**: the Run button of `release` on the project's Pipelines page, or `vibem pipeline run release
+   -p vibe-machine --wait` (the controller may start it on the owner's request). The owner approves the card in the
+   inbox; nothing runs before that. The pipeline (`docs/pipelines/release.yaml`) runs on the master through the
+   project's repo host (the GitHub App `github-hq`), never force-pushes, and stops at the first failed step:
+
+   | Step            | What it does                                                                                    |
+   | --------------- | ----------------------------------------------------------------------------------------------- |
+   | `version`       | reads `version` of `package.json` on `develop` (git `read_file`)                                |
+   | `new-version`   | refuses a version whose tag `v<version>` exists already (git `check_tag`): bump it first        |
+   | `develop-green` | every CI check of the `develop` head is green (git `check_ci`); red or still running = stop     |
+   | `merge`         | merges `develop` into `main` with a merge commit `Release v<version>` (also where a fast-forward would do) |
+   | `tag`           | tags that merge commit `v<version>`, annotated `VibeMachine v<version>`                          |
+
+   The tag on GitHub starts images.yml and release.yml (step 7). Before an approval, `vibem pipeline test release
+   -p vibe-machine` shows what a run would do now: the version it reads, whether the tag is free, the CI state of
+   `develop` and the two branch heads. A failed run changes nothing before `merge`. After a failed `tag` (e.g. a
+   ruleset refused it) `main` holds the merge already: fix the cause and rerun the run from `tag`
+   (`vibem pipeline rerun <run>` starts at the failed step), which tags the same merge commit. Merging `develop` and checking its
+   CI are separate calls: a run merged into `develop` in the seconds between them would be released unchecked, so
+   do not start a release while a merge into `develop` is landing.
+
+   Set up once per project (after the GitHub cutover, the App on the bypass list of `main`'s ruleset):
 
    ```sh
-   git fetch origin && git tag -a v$v -m "VibeMachine v$v" origin/main
-   git ls-remote https://github.com/vibemachine-hq/vibemachine.git refs/heads/main   # must show the tagged commit
-   git push origin v$v                                                                # the primary remote
-   git push https://github.com/vibemachine-hq/vibemachine.git v$v                     # starts the workflows
+   vibem pipeline add -f docs/pipelines/release.yaml -p vibe-machine
+   vibem pipeline test release -p vibe-machine
    ```
 
-   If GitHub is the primary remote, `git push origin v$v` is all it takes.
+6. **By hand** (only when the pipeline cannot run, owner). Merge `develop` into `main` with a merge commit and tag it
+   on GitHub:
+
+   ```sh
+   git fetch origin && git checkout main && git merge --no-ff origin/develop -m "Release v$v"
+   git tag -a v$v -m "VibeMachine v$v" && git push origin main v$v
+   ```
 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.

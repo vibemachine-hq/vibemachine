@@ -6910,8 +6910,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci, repo?, integration?, from, into, message?,
-  name, ref}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag, repo?, integration?, from,
+  into, message?, name, ref, path, field?}`, run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -6927,10 +6927,19 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses,
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
-  delay wait for running ones); none reported counts as green; outputs `sha`. The fields take placeholders
+  delay wait for running ones); none reported counts as green; outputs `sha`. `read_file` (VM-1361): the file
+  `path` (repo-relative) on the branch `ref`; with `field` (a dotted key, `version`, `engines.node`) the value of that
+  key of the JSON file, which must be a string, number or boolean, else the whole file, which must be one line (at
+  most 1000 characters); outputs `value` and `blob`; a missing file, invalid JSON or a missing field fails the step.
+  `check_tag` (VM-1361): fails when the tag `name` exists already (naming its commit), so a release refuses a
+  version tagged before it merges anything; outputs `tag`. The release pipeline `docs/pipelines/release.yaml`
+  (version from package.json on develop → tag free → CI of develop green → merge develop into main → tag the merge
+  commit; manual, approval on) is the reference use (docs/RELEASING.md). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
-  would be merged or tagged (branch heads, an existing tag is an error) or the CI state now. Providers:
+  would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`
+  reads now and whether the tag `check_tag` names is free. GitHub reads files through the contents API since
+  VM-1361 (also config as code there); the built-in host reads branches only. Providers:
   `createTag`, `tagSha`, `commitChecks` and `MergeBranchInput.noFastForward` (GitHub, Gitea/Forgejo, built-in; GitLab
   and Bitbucket since VM-1367, where the tagger of an annotated tag is the token's account).
 
