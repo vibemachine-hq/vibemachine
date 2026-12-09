@@ -118,6 +118,9 @@ one project.
   `ghcr.io/vibemachine-hq`). It resets `build` of the master and node services, sets `VIBEM_IMAGE` and
   `VIBEM_RUN_IMAGE` (default `<registry>/vibemachine-run:<tag>`) and adds a one-shot `run-image` service (profiles
   master and node) that pulls the run image and exits, because the node starts run containers from local images only.
+  `VIBEM_IMAGE` (task VM-62) replaces the whole master/node reference (`VIBEM_TAG` is then not needed), typically a
+  release pinned by digest, `<registry>/vibemachine:vX.Y.Z@sha256:<hex>`: the tag stays for display and node updates
+  (`publishedImage` keeps tag and digest, nodes pull the pinned reference), the digest decides what runs.
   Compose project `vibem`. Building from source stays the base file with `--build`. `scripts/release-compose-it.sh`
   checks it (no build section, `up --no-build`, `/version` image, the master's `VIBEM_RUN_IMAGE`, the run image pulled).
 - **One-line installer (task VM-1332):** `install.sh` at the repo root, run as `curl -fsSL
@@ -7206,7 +7209,10 @@ running build on every read, so an updated master stops offering its own version
 Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &
 backups shows it with its notes (`GET /system/update`, Check now = `POST /system/update/check`). **Update now**
 (`POST /system/update/apply`, `vibem system update apply`) starts the enabled global pipeline `self-update` with
-`TAG` = the release's tag: the owner's click is the approval; the global controller's request waits for the owner's
+`TAG` = the release's tag and, when the check found it (VM-62), `DIGEST` = that tag's manifest digest (`sha256:<hex>`,
+the multi-arch index `docker pull` records), so the update deploys exactly the image the owner approved and a tag that
+moved since is refused (`scripts/self-update.sh` pulls `<image>:<tag>@<digest>`; an installation's own update command
+gets `VIBEM_DIGEST`): the owner's click is the approval; the global controller's request waits for the owner's
 approval card; `auto_apply` starts it by itself once per tag under the pipeline's own approval setting. Nothing
 updates by default. Without that pipeline Update now says so (the reason, the install method from
 `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR`).

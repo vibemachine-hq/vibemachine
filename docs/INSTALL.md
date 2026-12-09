@@ -61,6 +61,20 @@ printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.release.yml\nVIBEM_TAG=%s
 `COMPOSE_FILE` in `.env` makes every `docker compose` command in this directory use both files. `VIBEM_REGISTRY`
 points at a mirror of the images instead of `ghcr.io/vibemachine-hq`.
 
+To run exactly the image you checked, pin it by digest: `VIBEM_IMAGE` (and `VIBEM_RUN_IMAGE` for the run image) take
+a whole image reference and replace `VIBEM_TAG`'s, e.g.
+
+```sh
+docker pull ghcr.io/vibemachine-hq/vibemachine:v0.5.0
+docker image inspect ghcr.io/vibemachine-hq/vibemachine:v0.5.0 --format '{{index .RepoDigests 0}}'
+# → ghcr.io/vibemachine-hq/vibemachine@sha256:…; in .env:
+# VIBEM_IMAGE=ghcr.io/vibemachine-hq/vibemachine:v0.5.0@sha256:…
+```
+
+The tag stays readable (Settings › About, node updates), the digest decides what runs. Upgrading means changing the
+references (or `VIBEM_TAG`) and `docker compose up -d`; the previous image stays on the machine until you prune it, so
+going back is the same with the old reference.
+
 **From source**: clone the repo and build the images on this machine, natively for its architecture (also the way to
 run an unreleased commit or your own changes):
 
@@ -212,6 +226,7 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `sha-<short>`), for the run image too. |
 | `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). |
+| `VIBEM_IMAGE` | `<VIBEM_REGISTRY>/vibemachine:<VIBEM_TAG>` | Release overlay only: the whole master/node image reference, e.g. pinned by digest (`…/vibemachine:v0.5.0@sha256:…`). |
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).

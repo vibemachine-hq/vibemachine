@@ -827,7 +827,11 @@ export async function buildApp({
         },
         onRelease: async (release) => {
           if (!masterUpdaterRef?.info().configured) return;
-          const { run } = masterUpdaterRef.apply(release.tag, { kind: 'system', actor: 'system:auto-update' });
+          const { run } = masterUpdaterRef.apply(
+            release.tag,
+            { kind: 'system', actor: 'system:auto-update' },
+            release.digest,
+          );
           app.log.info({ tag: release.tag, run: run.id, status: run.status }, 'master update started (auto_apply)');
         },
         log: (msg, err) => app.log.warn({ err }, msg),
@@ -5455,7 +5459,8 @@ export async function buildApp({
               );
             }
             const kind = principal?.grant.kind === 'owner' ? 'owner' : 'controller';
-            const result = updater().apply(tag, { kind, actor: actorOf(principal) });
+            // The digest the check found for that tag (VM-62): the pipeline deploys exactly that image.
+            const result = updater().apply(tag, { kind, actor: actorOf(principal) }, releaseCheck.digestOf(tag));
             return { tag, ...result };
           });
         }

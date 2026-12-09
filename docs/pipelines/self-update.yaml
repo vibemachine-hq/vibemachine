@@ -13,6 +13,7 @@ triggers: [{ type: manual }]
 rules: { concurrency: skip }
 vars:
   TAG: '' # the image tag to deploy: --var TAG=<tag>
+  DIGEST: '' # the approved image digest (sha256:<hex>; Update now sets the one the check found): the pull is pinned
   SELF_UPDATE_SCRIPT: /opt/vibemachine/scripts/self-update.sh # the script on the host (a checkout of this repo)
   SELF_UPDATE_CONTAINER: vibem-master-1 # the master's container; the compose project and files come from its labels
   SELF_UPDATE_URL: http://127.0.0.1:3100 # the master as the host reaches it (backup)

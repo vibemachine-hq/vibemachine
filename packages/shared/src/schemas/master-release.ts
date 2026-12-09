@@ -44,6 +44,12 @@ export const MasterRelease = named(
     notes: z.string().nullable(),
     /** The release page (or the compare view of a nightly). */
     url: z.string().nullable(),
+    /**
+     * The image's manifest digest (`sha256:<hex>`, task VM-62): Update now passes it to the self-update pipeline as
+     * `DIGEST`, so the update deploys exactly this image. Null when the registry did not say; absent in the state of
+     * older builds.
+     */
+    digest: z.string().nullable().optional(),
   }),
 );
 export type MasterRelease = z.infer<typeof MasterRelease>;

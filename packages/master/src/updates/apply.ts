@@ -80,8 +80,11 @@ export class MasterUpdater {
     };
   }
 
-  /** Starts the self-update pipeline with `TAG`; 409 when it is missing, disabled or already running. */
-  apply(tag: string, caller: UpdateCaller): { run: PipelineRun; approval_needed: boolean } {
+  /**
+   * Starts the self-update pipeline with `TAG` (and `DIGEST`, the image digest the update check found for that tag,
+   * when known: VM-62); 409 when it is missing, disabled or already running.
+   */
+  apply(tag: string, caller: UpdateCaller, digest?: string | null): { run: PipelineRun; approval_needed: boolean } {
     const parsed = MasterImageTag.safeParse(tag);
     if (!parsed.success) throw HttpError.badRequest(`not an image tag: ${tag}`, { field: 'tag' });
     const info = this.info();
@@ -91,7 +94,10 @@ export class MasterUpdater {
     if (active) {
       throw HttpError.conflict(`an update is already under way: run ${active.id} of ${p.name} is ${active.status}`);
     }
-    if (p.secrets.some((s) => s.env === 'TAG')) throw HttpError.conflict(`pipeline ${p.name} uses TAG for a secret`);
+    if (p.secrets.some((s) => s.env === 'TAG' || (digest && s.env === 'DIGEST'))) {
+      throw HttpError.conflict(`pipeline ${p.name} uses TAG or DIGEST for a secret`);
+    }
+    const pin = digest && /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : null;
     // The owner's click is the approval; a controller always waits for the owner; auto_apply follows the pipeline.
     const approval = caller.kind === 'controller' ? true : caller.kind === 'system' ? p.approval : false;
     const run = this.deps.runs.start(p, {
@@ -100,9 +106,9 @@ export class MasterUpdater {
         event_seq: null,
         ref: null,
         sha: null,
-        data: { by: caller.actor, update: tag },
+        data: { by: caller.actor, update: tag, ...(pin ? { digest: pin } : {}) },
       },
-      vars: { TAG: tag },
+      vars: { TAG: tag, ...(pin ? { DIGEST: pin } : {}) },
       from: 0,
       copied: [],
       actor: caller.actor,

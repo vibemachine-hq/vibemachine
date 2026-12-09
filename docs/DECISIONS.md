@@ -4333,3 +4333,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   repo as not hosted. The change now clears it unless the same call sets a credential, and says so in the answer
   (`warnings[credential_dropped]`, printed by `vibem repo set`, shown on the Repos page). Same origin keeps it. An ssh
   remote with a key switched to https on the same host is no longer refused for the kept key: the key is dropped.
+- **2026-12-09 — Installations run published images pinned by digest; an approved update deploys exactly the
+  approved image (task VM-62).** Building on the host was the only way to deploy before the GHCR images (VM-61); now
+  the release overlay takes a whole image reference (`VIBEM_IMAGE`, besides `VIBEM_RUN_IMAGE`), and deploys start
+  `<registry>/vibemachine:<tag>@sha256:<hex>`: the tag stays readable (About, node updates: `publishedImage` keeps
+  tag and digest, nodes pull the pinned reference), the digest decides what runs, so a moved or re-pushed tag never
+  changes a running install behind the owner's back. The update check also records the found tag's manifest digest
+  and Update now passes it to the `self-update` pipeline as `DIGEST`, the owner's approval card covers that run and the
+  pull is pinned to it (a tag that moved since the check is refused rather than deployed). Rollback goes to the
+  previous image reference, which an installation keeps next to the current one. A local build stays the fallback
+  for unreleased code. For an operator's own deploy of a Docker host with a socket proxy (the dev deploy job, task
+  402), pulling replaces the classic-builder workaround: no build runs in the job at all when the commit's image is
+  published.
