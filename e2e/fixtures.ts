@@ -27,14 +27,28 @@ export interface SeededMaster {
   stop(): Promise<void>;
 }
 
+/**
+ * Whether a VibeMachine master answers the health check at `base` (VM-1378): a 200 with the master's health body
+ * (`{ status: 'ok', role }`), not just any 200. Another test's server that took the port between the free-port check and
+ * the master's bind (the master then dies of EADDRINUSE) answered `200 real /api/v1/health`; the seeded master counted
+ * as up, and its login then hit that server: `other side closed`, then `ECONNREFUSED` once the server closed.
+ */
+export async function masterHealthy(base: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${base}/api/v1/health`);
+    if (!res.ok) return false;
+    const body = (await res.json()) as { status?: unknown; role?: unknown } | null;
+    return body?.status === 'ok' && typeof body.role === 'string';
+  } catch {
+    return false;
+  }
+}
+
 async function waitHealthy(base: string, master: ChildProcess, stderr: () => string): Promise<void> {
   const deadline = Date.now() + 30_000;
   for (;;) {
     if (master.exitCode !== null) throw new Error(`master exited: ${stderr()}`);
-    const ok = await fetch(`${base}/api/v1/health`).then(
-      (r) => r.ok,
-      () => false,
-    );
+    const ok = await masterHealthy(base);
     if (ok) return;
     if (Date.now() > deadline) throw new Error(`master did not start: ${stderr()}`);
     await new Promise((r) => setTimeout(r, 300));

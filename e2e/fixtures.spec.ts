@@ -4,8 +4,27 @@
  * (VM-1378).
  */
 import { createServer, type Server } from 'node:http';
-import { freeTestPort } from '../packages/master/test/ports.js';
-import { expect, loginOwner, quiet, test } from './fixtures.js';
+import { expect, loginOwner, masterHealthy, quiet, reservePort, test } from './fixtures.js';
+
+/**
+ * Listens on a test port claimed like a seeded master's (VM-1378): a plain free-port check let these servers take a
+ * port another worker's master was about to bind, answer its health check and drop its login.
+ */
+async function listenReserved(server: Server): Promise<number> {
+  const { port, release } = await reservePort();
+  server.once('close', release);
+  await new Promise<void>((done, fail) => {
+    server.once('error', fail);
+    server.listen(port, '127.0.0.1', () => {
+      server.off('error', fail);
+      done();
+    });
+  }).catch((err: unknown) => {
+    release();
+    throw err;
+  });
+  return port;
+}
 
 test('fixtures: route.fetch in a page.route handler and page.request calls retry a reset connection (VM-626, VM-1377)', async ({
   page,
@@ -21,8 +40,7 @@ test('fixtures: route.fetch in a page.route handler and page.request calls retry
     }
     res.writeHead(200, { 'content-type': 'text/plain' }).end(`real ${req.url}`);
   });
-  const port = await freeTestPort();
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  const port = await listenReserved(server);
   try {
     const origin = `http://127.0.0.1:${port}`;
     await page.route(`${origin}/**`, async (r) => {
@@ -63,8 +81,7 @@ test('fixtures: quiet() that gives up names the request still in flight (VM-756)
     if (req.url === '/hang') return;
     res.writeHead(200, { 'content-type': 'text/html' }).end('<p>page</p>');
   });
-  const port = await freeTestPort();
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  const port = await listenReserved(server);
   try {
     const origin = `http://127.0.0.1:${port}`;
     await page.goto(`${origin}/`);
@@ -96,8 +113,7 @@ test('fixtures: the seeded master login retries a dropped connection, never an a
     }
     res.writeHead(401, { 'content-type': 'application/json' }).end('{"error":"bad_password"}');
   });
-  const port = await freeTestPort();
-  await new Promise<void>((done) => server.listen(port, '127.0.0.1', done));
+  const port = await listenReserved(server);
   try {
     const base = `http://127.0.0.1:${port}`;
     const res = await loginOwner(base, 'pw');
@@ -122,6 +138,26 @@ test('fixtures: the seeded master login retries a dropped connection, never an a
     );
     expect(logins).toBe(1);
     expect(gone).toMatch(/master exited.*crashed/s);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((done) => server.close(done));
+  }
+});
+
+// eslint-disable-next-line no-empty-pattern -- no page: this test needs no seeded master
+test('fixtures: a seeded master counts as up only on a master health answer (VM-1378)', async ({}, info) => {
+  test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  // Another test's server on the port answers 200 to anything: that is not a master.
+  let body = 'real /api/v1/health';
+  const server: Server = createServer((_req, res) => res.writeHead(200).end(body));
+  const port = await listenReserved(server);
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    expect(await masterHealthy(base)).toBe(false);
+    body = '{"status":"ok"}';
+    expect(await masterHealthy(base)).toBe(false);
+    body = '{"status":"ok","role":"master","uptime_s":0}';
+    expect(await masterHealthy(base)).toBe(true);
   } finally {
     server.closeAllConnections();
     await new Promise((done) => server.close(done));
