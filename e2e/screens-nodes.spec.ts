@@ -298,7 +298,7 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
   expect(w.problems).toEqual([]);
 });
 
-test('nodes: list, join tokens, problems, updates and the image build', async ({ page }, info) => {
+test('nodes: list, join tokens, problems, node update, packages and the image build', async ({ page }, info) => {
   test.setTimeout(180_000);
   const w = watch(page);
   await step(

@@ -1,8 +1,9 @@
 /**
- * Task VM-1016: the Milestones page lists open milestones by share of done tasks (highest first), finished ones always
- * last; "Plan order" (`?sort=order`) brings back the move arrows; "Hide finished" hides the finished ones and is
- * remembered in this browser across reloads. VM-1129: the sort row (key, status, …) with the sort in `?sort=`. At
- * 1280 px and 390 px.
+ * The Milestones page (one flow, VM-1432/VM-1435). VM-1016: open milestones by share of done tasks (highest first),
+ * finished ones always last; "Plan order" (`?sort=order`) brings back the move arrows; "Hide finished" is remembered
+ * in this browser across reloads; VM-1129: the sort row with the sort in `?sort=`. VM-1023: each open milestone card
+ * shows its pace, tasks left and an expected finish; the "Dependency graph" view (`?view=graph`) marks the blocked chain
+ * and the critical path, and a node opens the task on the Board.
  */
 import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
@@ -20,19 +21,17 @@ async function shot(page: Page, info: TestInfo, name: string): Promise<void> {
   });
   expect(overflow, `${name}: horizontal scrolling`).toBe(false);
   const text = await page.locator('body').innerText();
-  expect(text, `${name}: raw placeholder`).not.toMatch(/\bundefined\b|\bNaN\b|\[object Object\]/);
+  expect(text, `${name}: raw placeholder`).not.toMatch(/\bundefined\b|\bNaN\b|\bInfinity\b|\[object Object\]/);
   const dir = join(SHOTS, info.project.name);
   mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: join(dir, `${name}.png`), fullPage: false });
 }
 
-test(
-  'milestones: by progress, finished last, plan order with arrows, Hide finished remembered (VM-1016)',
-  { tag: '@both' },
-  async ({ page }, info) => {
-    const problems: string[] = [];
-    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-    const tag = info.project.name;
+test('board: milestones — order, Hide finished, forecast and the dependency graph', async ({ page }, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  const tag = info.project.name;
+  await test.step('milestones: by progress, finished last, plan order with arrows, Hide finished remembered (VM-1016)', async () => {
     const res = await page.request.post(`${base()}/api/v1/projects`, { data: { name: `Milestone order ${tag}` } });
     expect(res.ok(), `create project: ${res.status()}`).toBe(true);
     const project = (await res.json()) as { id: string; slug: string };
@@ -109,6 +108,70 @@ test(
     await expect.poll(order).toEqual(['M3', 'M2', 'M4', 'M1']);
     await expect(hide).toHaveAttribute('aria-checked', 'false');
     expect(await page.evaluate((k) => localStorage.getItem(k), HIDE_KEY)).toBe('0');
-    expect(problems).toEqual([]);
-  },
-);
+  });
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+  await test.step('milestones: forecast on the cards, dependency graph with blocked chain and critical path (VM-1023)', async () => {
+    const post = async <T>(path: string, data: unknown): Promise<T> => {
+      const r = await page.request.post(`${base()}/api/v1${path}`, { data });
+      expect(r.ok(), `POST ${path}: ${r.status()} ${await r.text()}`).toBe(true);
+      return (await r.json()) as T;
+    };
+    type T = { id: string; key: string; version: number };
+    const setStatus = async (t: T, status: string) => {
+      const r = await page.request.patch(`${base()}/api/v1/tasks/${t.id}`, {
+        data: { status, reason: 'set up by the VM-1023 e2e test' },
+        headers: { 'if-match': `"${t.version}"` },
+      });
+      expect(r.ok(), `PATCH ${t.key}: ${r.status()} ${await r.text()}`).toBe(true);
+    };
+    const project = await post<{ id: string; slug: string }>('/projects', { name: `Milestone graph ${tag}` });
+    const m1 = await post<{ id: string }>(`/projects/${project.id}/milestones`, { title: 'Checkout flow' });
+    const add = (title: string, depends_on: string[] = []) =>
+      post<T>(`/projects/${project.id}/tasks`, { title, status: 'ready', milestone_id: m1.id, depends_on });
+    // a (done) → b → c → d: the critical path b → c → d; e (blocked) → f: the blocked chain.
+    const a = await add('Payment provider sandbox');
+    const b = await add('Cart API', [a.id]);
+    const c = await add('Checkout page', [b.id]);
+    const d = await add('Order emails', [c.id]);
+    const e = await add('Tax rules from finance');
+    const f = await add('Invoice PDF', [e.id]);
+    await setStatus(a, 'done');
+    await setStatus(e, 'blocked');
+
+    await page.goto(`${base()}/projects/${project.slug}/milestones`);
+    const forecast = page.getByTestId('milestone-forecast');
+    // One task done today: pace 1/14 per day (the milestone's own), 5 left → about 70 days.
+    await expect(forecast).toHaveText(/^Pace 0\.07\/day \(14 d\) · 5 left · done ≈ \w{3} \d{1,2}/);
+    await shot(page, info, 'milestones1023-forecast');
+
+    await page.getByRole('radio', { name: 'Dependency graph' }).click();
+    await expect(page).toHaveURL(/[?&]view=graph/);
+    const graph = page.getByRole('region', { name: 'Dependency graph' });
+    const node = (t: T) => graph.getByRole('link', { name: new RegExp(`^${t.key} `) });
+    // The done task is hidden until "Show done".
+    await expect(node(b)).toBeVisible();
+    await expect(node(a)).toHaveCount(0);
+    for (const t of [b, c, d]) await expect(node(t)).toHaveAttribute('data-critical', 'true');
+    for (const t of [e, f]) await expect(node(t)).toHaveAttribute('data-blocked', 'true');
+    await expect(node(f)).toHaveAccessibleName(/blocked chain/);
+    // Told apart by shape, not only colour (VM-1185): the blocked chain is dashed, the critical path solid.
+    for (const t of [e, f]) await expect(node(t)).toHaveClass(/border-dashed/);
+    for (const t of [b, c, d]) await expect(node(t)).not.toHaveClass(/border-dashed/);
+    // A straight edge has a zero-height box, which Playwright calls hidden: count the dashed edges instead.
+    await expect(graph.locator('path[data-edge][stroke-dasharray]')).toHaveCount(1);
+    await expect(graph.getByTestId('graph-summary')).toHaveText(
+      '5 tasks · critical path 3 tasks · 2 in blocked chains',
+    );
+    await expect(graph.locator('path[data-edge]')).toHaveCount(3);
+    await shot(page, info, 'milestones1023-graph');
+
+    await graph.getByRole('switch', { name: 'Show done tasks' }).click();
+    await expect(node(a)).toBeVisible();
+    await expect(graph.locator('path[data-edge]')).toHaveCount(4);
+
+    await node(d).click();
+    await expect(page).toHaveURL(new RegExp(`/board\\?task=${d.key}`));
+    await expect(page.locator('[aria-label="Task details"]').first()).toContainText('Order emails');
+  });
+  expect(problems).toEqual([]);
+});
