@@ -288,11 +288,17 @@ test('GitHub and GitLab providers added from Settings › Git: kind picker, defa
   expect(list.items.find((g) => g.name === `gl-${p}`)).toMatchObject({ kind: 'gitlab', owner: 'team/sub' });
 
   // Removing says which server keeps its repos.
-  await page.getByRole('button', { name: `Remove gh-${p}` }).click();
+  await page
+    .getByRole('list', { name: 'Git providers' })
+    .getByRole('button', { name: `Remove gh-${p}` })
+    .click();
   await expect(page.getByRole('dialog')).toContainText('Its repos on the GitHub server are not touched.');
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await page.getByRole('button', { name: `Remove gl-${p}` }).click();
+  await page
+    .getByRole('list', { name: 'Git providers' })
+    .getByRole('button', { name: `Remove gl-${p}` })
+    .click();
   await page.getByRole('dialog').getByRole('button', { name: 'Remove' }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(problems).toEqual([]);
