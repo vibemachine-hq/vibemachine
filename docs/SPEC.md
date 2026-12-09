@@ -1549,7 +1549,7 @@ network:                         # §17.26 run network policy: full | allowlist 
 packages: { nixpkgs: <40-hex commit of nixos-26.05>, channel: nixos-26.05, shared: [], project: [], pins: {}, catalog: [ripgrep, fd, jq, …], agent_policy: catalog }   # §17.32 Nix packages: shared (global) → every node's shared profile, project → the project's profile, pins e.g. { ripgrep: <commit> }; planned (§17.32.1): shared/project derived from tools.*, agent_policy → tools.agent_policy
 tools: { policy: { claude: auto, codex: auto }, check_interval_hours: 24, pins: {}, require: [], preinstall: [], project: [], agent_policy: null, custom: {}, exclude: {}, conformance: on }   # §17.30 tool updates (auto | notify | manual); pins e.g. { claude: "2.1.325" }; require e.g. [playwright]; preinstall (global) chosen at setup; exclude e.g. { pi: [playwright] }; conformance on|off = format-drift check after updates (§17.31); planned (§17.32.1): tools.project per project (require becomes its alias), tools.agent_policy
 mcp: { dev: [context7, gitea], test: [playwright, gitea], merge: [], controller: [vibem], chat: [vibem] }   # catalog names per session mode; `vibem` = the built-in vibem-mcp (§13.1)
-vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message], chat: [create_task, update_task, add_task_attachments, create_memory, create_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854; chats hold a run token: only what it may call, VM-813)
+vibem_mcp: { tools: { dev|test|merge|research: [tasks, memory, inbox, push_run], controller|global_controller: [create_task, update_task, bulk_tasks, add_task_attachments, send_chat_files, create_memory, update_memory, create_inbox_item, answer_inbox_item, add_inbox_message], chat: [create_task, update_task, add_task_attachments, send_chat_files, create_memory, create_inbox_item, add_inbox_message] } }   # §13.1 VIBEM_MCP_TOOLS per mode: tool groups and/or tool names; [] = every tool the session token may call (task 350; controllers: the CLI is primary, task VM-854; chats hold a run token: only what it may call, VM-813)
 preview: { ports: [3000, 4173, 5173, 8000, 8080] }   # ports the owner may open through the tunnel (§17.10)
 gates: [publish, push_public, delete_data, hardware_write]   # (`deploy` left the defaults, VM-991) need owner approval (only the owner answers approvals; gates, packages.agent_policy / tools.agent_policy, network, run_as, docker_in_run are owner-only config — task 306)
 gate_hooks: { publish: { webhook: https://ci.lan/hooks/publish, secret: PUBLISH_HOOK_KEY, timeout_seconds: 30 } }   # task 53: owner approval → master job POSTs the signed approval; owner-only; default {}
@@ -2792,6 +2792,15 @@ event's `data.placement`.
   value, empty values last, the first 50 rows then Show all, scrolling sideways on a phone) or a chart with a
   tooltip of the values under the pointer or finger, a legend for several series, the theme's colours in light and
   dark (accounts in their own), and a Chart/Table switch; a dataset card refreshes every minute.
+- **Files for the owner** (owner 2026-12-09, task VM-1414): a controller or chat session hands files over instead of
+  pasting them — a ruleset JSON to import, a script, an exported report, a binary: `vibem chat file <path>… [-t
+  title] [-m note]` (MCP `send_chat_files` with `{path}` attachments; `POST /runs/:id/chat-files`). The files are
+  validated like a message's attachments (config `attachments`), every text file is checked by the secret redactor
+  (its patterns and the vault's values): one with a secret is refused with the file named and nothing is posted.
+  They are stored as artifacts of the session and shown as one `files` card (a chat request answered at once, like a
+  table): per file the name, size and type, **Download**, and a preview — images inline, text and JSON (pretty-printed)
+  in a collapsible block of the first lines. The built-in skill `chat-files` (default for controllers and chats) says
+  when: more than ~30 lines, a file the owner imports or uploads elsewhere, binaries; never secrets.
 - **Slash commands** (owner 2026-11-29, task VM-80): in the controller chats (project and global) and manual chats,
   `/` at the start of the message opens an autocomplete list above the composer (name, argument hint, one-line
   description), filtered as you type (prefix first, then a skill's own part and substrings); ArrowUp/Down move,
@@ -3444,8 +3453,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   session). A name resolves project > global > built-in. API: API.md "Skills".
 - Defaults (task 146): dev `vibem-protocol`, `ui-testing`; test `vibem-protocol`, `ui-testing`, `test-session`; merge
   `vibem-protocol`, `merge-resolution`; controller `roadmap-planning`, `project-config`, `inbox-triage`,
-  `troubleshoot-runs`, `file-bug`, `pipeline-planning`; chat none. The global controller additionally gets
-  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug` and `pipeline-planning` (the last two kept when the owner's global `skills.controller` list drops it)
+  `troubleshoot-runs`, `file-bug`, `pipeline-planning`, `chat-files`; chat `chat-files` (VM-1414). The global controller additionally gets
+  `project-setup`, `node-and-accounts`, `owner-checks`, `file-bug`, `pipeline-planning` and `chat-files` (the last three kept when the owner's global `skills.controller` list drops them)
   (unless its internal project overrides `skills.controller`). Claude Code reports ≈ 100 tokens always-on per skill.
 
 ## 14. Web UI (screens)

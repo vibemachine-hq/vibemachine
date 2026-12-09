@@ -408,3 +408,52 @@ describe('vibem chat login (VM-1005)', () => {
     expect(wrong.err.join('\n')).toMatch(/signs in Claude subscription/);
   });
 });
+
+describe('vibem chat file (VM-1414)', () => {
+  it('posts one card with all the files; a file with a secret is refused and nothing is posted', async () => {
+    const project = m.db.repos.projects.create({ slug: 'chatfiles', name: 'Chat files' });
+    const run = m.db.repos.runs.create({
+      project_id: project.id,
+      mode: 'controller',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never) as Run;
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `run:${run.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const send = async (argv: string[], files: Record<string, string>) => {
+      const io = fakeIO({ env: { VIBEM_API: m.url, ...env } });
+      for (const [path, content] of Object.entries(files)) io.bytes.set(path, new TextEncoder().encode(content));
+      const code = await main(argv, io);
+      return { code, out: io.stdout, err: io.stderr };
+    };
+    const ok = await send(['chat', 'file', 'out/a.json', 'notes.txt', '-t', 'Rulesets', '-m', 'Import *both*'], {
+      'out/a.json': '{"name":"protect main"}',
+      'notes.txt': 'step 1\nstep 2\n',
+    });
+    expect(ok.code, ok.err.join('\n')).toBe(0);
+    expect(ok.out[0]).toMatch(/^\S{26} shown in the chat \(shown: 2 files \(a\.json, notes\.txt\)\)$/);
+    const [card] = m.db.repos.chatRequests.listByRun(run.id);
+    expect(card).toMatchObject({
+      kind: 'files',
+      state: 'answered',
+      spec: {
+        title: 'Rulesets',
+        text: 'Import *both*',
+        files: [
+          { name: 'a.json', mime: 'application/json', size: 23 },
+          { name: 'notes.txt', mime: 'text/plain', size: 14 },
+        ],
+      },
+    });
+    const leaked = await send(['chat', 'file', 'deploy.env'], {
+      // A fake token, split so the secret scan of this file does not see a real-looking one.
+      'deploy.env': 'TOKEN=ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8\n',
+    });
+    expect(leaked.code).not.toBe(0);
+    expect(leaked.err.join('\n')).toMatch(/deploy\.env contains a secret/);
+    expect(m.db.repos.chatRequests.listByRun(run.id)).toHaveLength(1);
+    const missing = await send(['chat', 'file', 'nope.txt'], {});
+    expect(missing.code).not.toBe(0);
+  });
+});

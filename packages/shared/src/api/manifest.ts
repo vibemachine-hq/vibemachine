@@ -226,6 +226,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   compactGlobalController: { operationId: 'compactGlobalController', method: 'POST', path: '/controller/compact', body: true },
   inputRun: { operationId: 'inputRun', method: 'POST', path: '/runs/:id/input', body: true },
   createChatRequest: { operationId: 'createChatRequest', method: 'POST', path: '/runs/:id/chat-requests', body: true },
+  sendChatFiles: { operationId: 'sendChatFiles', method: 'POST', path: '/runs/:id/chat-files', body: true },
   getRunChatRequests: { operationId: 'getRunChatRequests', method: 'GET', path: '/runs/:id/chat-requests', body: false },
   getRunFollowUps: { operationId: 'getRunFollowUps', method: 'GET', path: '/runs/:id/follow-ups', body: false },
   getChatRequest: { operationId: 'getChatRequest', method: 'GET', path: '/chat-requests/:id', body: false },

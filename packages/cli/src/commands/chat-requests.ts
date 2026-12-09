@@ -4,6 +4,7 @@ import type { ChatRequest, ChatRequestCreate, FollowUpWhenInput, PlanResultStatu
 import { FOLLOW_UP_RESULT_ITEM, parseFollowUpWhen } from '@vibem/shared/light';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
+import { AttachmentError, readAttachments } from '../attachments.js';
 import { line, oneLine } from '../output.js';
 import { textArg } from './inbox.js';
 
@@ -248,6 +249,44 @@ export const chatRequestCommands: Command[] = [
   },
   dataCommand('table'),
   dataCommand('chart'),
+  {
+    path: ['chat', 'file'],
+    summary:
+      'hand files to the owner in your chat (controller and chat sessions): one card with name, size, type, Download ' +
+      'and a preview of text, JSON and images, e.g. a ruleset JSON to import, a script, an exported report or a ' +
+      'binary — use it instead of pasting more than ~30 lines. Stored as artifacts of your session; validated like ' +
+      'message attachments (config attachments); a text file with a secret in it is refused and nothing is posted. ' +
+      'Nothing comes back to you',
+    args: [{ name: 'path', required: true, rest: true }],
+    options: {
+      run: runOpt,
+      title: { type: 'string', short: 't', value: '<text>', description: 'one line (default "Files: <names>")' },
+      note: {
+        type: 'string',
+        short: 'm',
+        value: '<text>',
+        description: 'what they are and what to do with them (markdown; - for stdin, @file)',
+      },
+    },
+    async run(ctx) {
+      const paths = ctx.args.path as string[];
+      if (paths.length === 0) throw new UsageError('give at least one file', ctx.command);
+      let attachments;
+      try {
+        attachments = await readAttachments(ctx.io, paths);
+      } catch (err) {
+        if (err instanceof AttachmentError) throw new UsageError(err.message, ctx.command);
+        throw err;
+      }
+      const title = ctx.str('title');
+      const note = await textArg(ctx, ctx.str('note'));
+      const req = await ctx.call('sendChatFiles', {
+        params: { id: runOf(ctx) },
+        body: { attachments, ...(title ? { title } : {}), ...(note ? { note } : {}) },
+      });
+      ctx.print(req, () => [`${req.id} shown in the chat (${req.summary ?? 'files'})`]);
+    },
+  },
   {
     path: ['chat', 'follow-up'],
     summary:

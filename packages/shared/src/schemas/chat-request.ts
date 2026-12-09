@@ -43,6 +43,8 @@ import {
   followUpTitle,
 } from './chat-request-follow-up.js';
 
+import { ChatRequestFilesSpec, filesSummary, filesTitle } from './chat-request-files.js';
+
 import {
   ChatRequestChartSpec,
   ChatRequestShownAnswer,
@@ -64,6 +66,7 @@ export * from './chat-request-data.js';
 export * from './chat-request-diff.js';
 export * from './chat-request-progress.js';
 export * from './chat-request-follow-up.js';
+export * from './chat-request-files.js';
 
 /**
  * Kinds of request. `text`: a prompt with a free answer and optional quick picks. `secret` (VM-995): the owner creates,
@@ -79,6 +82,8 @@ export * from './chat-request-follow-up.js';
  * sortable table or a line/bar/stacked chart; nobody answers them (stored answered at once, `{shown: true}`).
  * `login` (VM-1005): an account sign-in the owner completes in the chat (Codex device code, Claude setup-token) with
  * the URL, the code and the live status; the session gets the account and node, never a credential.
+ * `files` (VM-1414): files the session hands to the owner (artifacts of the session) as one card with Download and a
+ * preview; nobody answers it (stored answered at once).
  */
 export const CHAT_REQUEST_KINDS = [
   'text',
@@ -93,14 +98,21 @@ export const CHAT_REQUEST_KINDS = [
   'table',
   'chart',
   'login',
+  'files',
 ] as const;
 /**
  * Kinds the owner does not answer: the master answers them (a progress card's outcome, a follow-up that fired; a table
  * or chart is shown, answered at once).
  */
-export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = ['progress', 'follow_up', 'table', 'chart'];
+export const CHAT_REQUEST_UNANSWERABLE: readonly ChatRequestKind[] = [
+  'progress',
+  'follow_up',
+  'table',
+  'chart',
+  'files',
+];
 /** Kinds that only show something (VM-1003): stored answered when sent, nothing delivered to the session. */
-export const CHAT_REQUEST_DISPLAY: readonly ChatRequestKind[] = ['table', 'chart'];
+export const CHAT_REQUEST_DISPLAY: readonly ChatRequestKind[] = ['table', 'chart', 'files'];
 export type ChatRequestKind = (typeof CHAT_REQUEST_KINDS)[number];
 
 export const CHAT_REQUEST_STATES = ['pending', 'answered', 'cancelled', 'expired'] as const;
@@ -304,6 +316,12 @@ export const CHAT_REQUEST_KIND_RULES: Record<
     summary: (a) => loginSummary(a as ChatRequestLoginAnswer),
     title: (s) => loginTitle(s as ChatRequestLoginSpec),
   },
+  files: {
+    spec: ChatRequestFilesSpec,
+    answer: ChatRequestShownAnswer,
+    summary: (_a, s) => filesSummary(s as ChatRequestFilesSpec | undefined),
+    title: (s) => filesTitle(s as ChatRequestFilesSpec),
+  },
 };
 
 export const ChatRequestCreate = named(
@@ -315,7 +333,8 @@ export const ChatRequestCreate = named(
      * ChatRequestSecretSpec, `questions`: ChatRequestQuestionsSpec, `form`: ChatRequestFormSpec, `owner_action`:
      * ChatRequestOwnerActionSpec, `plan`: ChatRequestPlanSpec, `diff`: ChatRequestDiffSpec, `progress`:
      * ChatRequestProgressSpec, `follow_up`: ChatRequestFollowUpSpec, `table`: ChatRequestTableSpec, `chart`:
-     * ChatRequestChartSpec, `login`: ChatRequestLoginSpec).
+     * ChatRequestChartSpec, `login`: ChatRequestLoginSpec, `files`: ChatRequestFilesSpec — or `POST
+     * /runs/:id/chat-files` with the files themselves).
      */
     spec: z.record(z.string(), z.unknown()),
     /** Seconds until it expires unanswered (default 7 days, at most 30). */
