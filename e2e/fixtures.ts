@@ -6,7 +6,7 @@
  * with the worker; a worker that restarts after a failure seeds a fresh one. Specs read the worker's master from
  * `VIBEM_E2E_BASE` and its login state from `VIBEM_E2E_STATE`, both set here in the worker process.
  */
-import { test as base, type Page } from '@playwright/test';
+import { test as base, type APIRequestContext, type Page } from '@playwright/test';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -301,8 +301,11 @@ export const FETCH_RETRIES = 3;
  * Fetches outside the browser retry a reset connection (VM-626): under load the master closes an idle keep-alive
  * socket just as Playwright reuses it, and the call failed with `ECONNRESET` (a route handler's fetch-through left the
  * page on `Loading…`; an `api()` read failed the test). Every handler of `page.route` gets a route whose `fetch`
- * defaults to `maxRetries`, and so do `page.request.get`/`head` (reads; writes are not retried). A spec's own options
- * win. Unrouting by URL works as before (the wrapper keeps the URL).
+ * defaults to `maxRetries`, and so does every `page.request` call. Writes retry too (VM-1377: a spec's `post()` after
+ * a few idle seconds of UI steps hit the same reset): Playwright retries only `ECONNRESET`, which a reused keep-alive
+ * socket gets when the server closed it while idle, before it read the request, so the write never reached the
+ * master (browsers retry such requests the same way). A spec's own options win. Unrouting by URL works as before (the
+ * wrapper keeps the URL).
  */
 export function resilientFetches(page: Page): void {
   const route = page.route.bind(page);
@@ -317,10 +320,10 @@ export function resilientFetches(page: Page): void {
       options,
     )) as Page['route'];
   const api = page.request;
-  const get = api.get.bind(api);
-  const head = api.head.bind(api);
-  api.get = (url, opts) => get(url, { maxRetries: FETCH_RETRIES, ...opts });
-  api.head = (url, opts) => head(url, { maxRetries: FETCH_RETRIES, ...opts });
+  for (const method of ['get', 'head', 'post', 'put', 'patch', 'delete', 'fetch'] as const) {
+    const call = api[method].bind(api) as (url: unknown, opts?: object) => ReturnType<APIRequestContext['get']>;
+    api[method] = ((url: unknown, opts?: object) => call(url, { maxRetries: FETCH_RETRIES, ...opts })) as never;
+  }
 }
 
 export const test = base.extend<{ loadScaledTimeouts: void }, { seededMaster: SeededMaster }>({

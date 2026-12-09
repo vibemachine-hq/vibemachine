@@ -1,12 +1,12 @@
 /**
- * The e2e fixtures themselves (VM-626): a route handler's `route.fetch()` and `page.request` reads survive a reset
+ * The e2e fixtures themselves (VM-626, VM-1377): a route handler's `route.fetch()` and `page.request` calls survive a reset
  * connection; quiet() names what keeps a page busy (VM-756).
  */
 import { createServer, type Server } from 'node:http';
 import { freeTestPort } from '../packages/master/test/ports.js';
 import { expect, quiet, test } from './fixtures.js';
 
-test('fixtures: route.fetch in a page.route handler and page.request reads retry a reset connection (VM-626)', async ({
+test('fixtures: route.fetch in a page.route handler and page.request calls retry a reset connection (VM-626, VM-1377)', async ({
   page,
 }, info) => {
   test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
@@ -47,6 +47,9 @@ test('fixtures: route.fetch in a page.route handler and page.request reads retry
     // Reads through page.request (the specs' api() helper) retry too.
     const read = await page.request.get(`${origin}/c`);
     expect(await read.text()).toBe('real /c');
+    // So do writes (VM-1377): the reset socket never delivered the request, the retry is its only delivery.
+    const write = await page.request.post(`${origin}/d`, { data: { a: 1 } });
+    expect(await write.text()).toBe('real /d');
   } finally {
     await new Promise((done) => server.close(done));
   }
