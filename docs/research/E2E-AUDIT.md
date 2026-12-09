@@ -51,7 +51,31 @@ on the develop head; nightly-promote merges develop into main only when it is gr
 
 **Measured duration (today).**
 
-_Measurement of the full suite with 3 workers is running in run 01M9E01R; reference: test run 01M9DQ13 (steamdeck, 8 workers) e2e step 1334 s; GitHub Nightly 2026-12-09 15.5 min._
+| where | workers | executions | e2e wall time | result | source |
+|---|---:|---:|---:|---|---|
+| steamdeck node (amd64, 8 CPUs, 14 GB), this run | 3 (the board's worker count) | 918 | **1490 s = 24.8 min** (+ 86 s `pnpm build`) | 885 passed, 1 flaky, 32 skipped (`test.skip` per project), 0 failed | run 01M9E01R, 2026-12-09 18:15Z, `VIBEM_TEST_WORKERS=3 VIBEM_E2E_JSON=… pnpm e2e` on 0704b1b5 |
+| steamdeck node, test run gate | 8 | 918 | 1334 s = 22.2 min | e2e step ok | test run 01M9DQ13, gate summary `e2e (1334s)` |
+| GitHub `Nightly gate` (ubuntu-24.04 runner) | runner CPUs | 886 | 15.5 min | 882 passed, 1 failed, 3 flaky | Actions run 48351637120 on 28add047 (VM-1410) |
+
+Eight workers are barely faster than three on the same node (22.2 vs 24.8 min): with 8 workers on 8 CPUs each test
+runs slower (the load factor stretches timeouts ×3, VM-560) and every worker seeds its own master. The suite is CPU
+bound, so cutting test time is what shortens it, not more workers.
+
+Where the time goes (sum of test durations in the 3-worker run: 4162 s, i.e. 2.8 workers busy on average):
+
+| | test time | share |
+|---|---:|---:|
+| desktop project | 2285 s | 55 % |
+| phone project (every test again at 390 px) | 1877 s | 45 % |
+| tests classified KEEP | 580 s | 14 % |
+| tests classified MERGE | 2321 s | 56 % |
+| tests classified MOVE (ssr 501 s + browser 657 s) | 1158 s | 28 % |
+| tests classified DELETE | 103 s | 2 % |
+| by area: A 857 s · B 270 s · C 328 s · D 922 s · E 673 s · F 718 s · G 395 s | | |
+
+The 8 GB arm64 board itself was not measured: every test run of the last days ran on steamdeck, and the board
+measurement an earlier attempt started was lost with that run. The projection below is relative, so it applies to the
+board too (owner question 4).
 
 ## 3. Options
 
@@ -90,13 +114,21 @@ tasks (which tests keep `@both`).
 
 **A2 + B1/B3 now, B2 when the owner allows the dev dependencies, C2 once the areas are done, and D.** Result: **65 e2e
 tests** (one per flow, plus at most 7 interim `layout at both widths` tests until the browser tier exists and splits of
-merged tests that run > 3 min alone: 65–80), **28 `@smoke`**, about **25 tests in the phone project**, **108 checks
+merged tests that run > 3 min alone: 65–80), **28 `@smoke`**, **12 tests in the phone project** (11 `@both`, 1 `@phone`; plus the interim layout tests), **108 checks
 moved to vitest** (59 SSR, 49 browser) and **15 deleted**.
 
 This is below the asked 100–120 on purpose: the count is a proxy and duration is the goal. If the owner prefers the
 count, the four screen sweeps can stay one parametrised test per screen (+61 tests, same run time).
 
-Projected duration: _pending the measurement._
+Projected duration: from the per-test durations of the 3-worker run, the 65 flow tests take 1680–1940 s of test time (the
+lower bound counts the page load a folded test no longer repeats, half the median sweep test of 1.4 s per fold), the
+phone project runs only the 12 `@both`/`@phone` tests, and MOVE/DELETE leave the suite. That is **10–12 min instead of
+24.8 min** on the same node and workers (−53 to −60 %), **15.5 min** while the 49 layout checks still sit in the interim
+`layout at both widths` e2e tests (until VM-1429). Applied to the other measurements: ~9–10.5 min for the 8-worker
+test run gate (today 22.2), ~6–7 min for the GitHub Nightly gate (today 15.5); on the board, 40–47 % of whatever it
+takes today. The `@smoke` tier alone is ~975 s of test time, **~6 min** at 3 workers, which is what a test run's gate
+would pay with C2 (plus the affected tests). The longest merged test is `inbox: grouping, filters, deep links`
+(~205 s over both projects today), under the 3-min-per-project split rule.
 
 ## 5. Phased plan (execution tasks, milestone M12, one session each)
 
