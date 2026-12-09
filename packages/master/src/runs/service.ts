@@ -280,6 +280,15 @@ interface HeldInput {
   created_at: string;
 }
 
+/**
+ * Messages delivered together as one input (task VM-1416): in order, a rule line between them so the agent reads them
+ * as separate messages; one message goes in as it is.
+ */
+export const QUEUED_SEPARATOR = '\n\n---\n\n';
+export function joinQueued(texts: readonly string[]): string {
+  return texts.join(QUEUED_SEPARATOR);
+}
+
 /** Held messages' stored files as message attachments for a fresh session (VM-1297). */
 function heldAsMessageAttachments(held: readonly HeldInput[]): MessageAttachment[] {
   return held.flatMap((m) =>
@@ -1325,6 +1334,9 @@ export class RunService {
       }
     }
     const message = stored ? text : messageWithAttachments(text, prepared.refs);
+    const id = newId();
+    /** Held messages that went in with this one as one input (VM-1297): they share its group (VM-1416). */
+    let group: string | null = null;
     const files = prepared.node.length ? [prepared.node] : [];
     let queued = false;
     /** The node refused it (the session is letting go): only the idle resume delivers it. */
@@ -1358,19 +1370,22 @@ export class RunService {
       try {
         await dispatcher.resume(
           run,
-          [...held.map((m) => m.text), message].join('\n\n'),
+          joinQueued([...held.map((m) => m.text), message]),
           ...(resumeFiles.length ? [resumeFiles] : []),
         );
         this.busy.add(run.id);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
         this.resumedWith.set(run.id, {
-          text: [...held.map((m) => m.text), text].join('\n\n'),
+          text: joinQueued([...held.map((m) => m.text), text]),
           actor,
           attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
         });
         this.resumeLost.delete(run.id);
-        if (held.length) this.delivered(run, held);
+        if (held.length) {
+          group = held[0]!.id;
+          this.delivered(run, held, group);
+        }
       } catch (err) {
         // Back in front of anything that came in meanwhile: the next resume takes them.
         if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
@@ -1393,7 +1408,6 @@ export class RunService {
     // joined text again would show them twice in the chat, with the agent's attachment notes (task 537).
     if (stored) return this.opts.repos.runs.get(run.id) as Run;
     const at = new Date(this.now()).toISOString();
-    const id = newId();
     if (queued) {
       const list = this.queuedInput.get(run.id) ?? [];
       list.push({ id, text: message, actor, attachments: prepared.node, created_at: at });
@@ -1409,6 +1423,7 @@ export class RunService {
         delivered_at: at,
         dropped_at: null,
         drop_reason: null,
+        ...(group ? { group } : {}),
       });
     }
     this.opts.events?.publish({
@@ -1429,6 +1444,7 @@ export class RunService {
         mode: run.mode,
         ...meta,
         ...(queued ? { queued: true } : {}),
+        ...(group ? { group } : {}),
         ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
     });
@@ -1493,7 +1509,7 @@ export class RunService {
     this.busy.add(run.id);
     const files = list.flatMap((m) => m.attachments);
     try {
-      await this.dispatcher.input(run, list.map((m) => m.text).join('\n\n'), ...(files.length ? [files] : []));
+      await this.dispatcher.input(run, joinQueued(list.map((m) => m.text)), ...(files.length ? [files] : []));
       this.delivered(run, list);
     } catch (err) {
       this.busy.delete(run.id);
@@ -1508,11 +1524,15 @@ export class RunService {
     }
   }
 
-  /** `run.input.delivered` for messages that reached the session (task VM-172). */
-  private delivered(run: Run, list: readonly HeldInput[]): void {
+  /**
+   * `run.input.delivered` for messages that reached the session (task VM-172). Several went in as one input: they share
+   * a `group` (the first one's id, task VM-1416), so the chat shows them as one message of several parts.
+   */
+  private delivered(run: Run, list: readonly HeldInput[], shared: string | null = null): void {
     const at = new Date(this.now()).toISOString();
+    const group = shared ?? (list.length > 1 ? list[0]!.id : null);
     for (const m of list) {
-      this.remember({ ...this.record(run.id, m, 'delivered'), delivered_at: at });
+      this.remember({ ...this.record(run.id, m, 'delivered'), delivered_at: at, ...(group ? { group } : {}) });
       this.opts.events?.publish({
         type: 'run.input.delivered',
         actor: 'system',
@@ -1520,7 +1540,12 @@ export class RunService {
         run_id: run.id,
         ...(run.node_id ? { node_id: run.node_id } : {}),
         summary: `${runLabel(run)}: queued message from ${m.actor} delivered`,
-        data: { input_id: m.id, delivered_at: at, together: list.length } as unknown as JsonObject,
+        data: {
+          input_id: m.id,
+          delivered_at: at,
+          together: list.length,
+          ...(group ? { group } : {}),
+        } as unknown as JsonObject,
       });
     }
   }
@@ -2324,7 +2349,7 @@ export class RunService {
     const list = this.queuedInput.get(run.id);
     if (!list?.length) return;
     this.queuedInput.delete(run.id);
-    const text = list.map((m) => m.text).join('\n\n');
+    const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
     void this.input(run, text, list.at(-1)!.actor, [], stored).then(
@@ -2532,7 +2557,7 @@ export class RunService {
     if (held.length) {
       pending = {
         ...pending,
-        text: [pending.text, ...held.map((m) => m.text)].join('\n\n'),
+        text: joinQueued([pending.text, ...held.map((m) => m.text)]),
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
       };
     }

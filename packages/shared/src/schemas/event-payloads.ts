@@ -438,7 +438,15 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Delivery of a message to an interactive session (task VM-172): reached the session, never will, or was edited.
   .define(
-    v1('run.input.delivered', loose({ input_id: z.string(), delivered_at: z.string(), together: z.number().int() })),
+    v1(
+      'run.input.delivered',
+      loose({
+        input_id: z.string(),
+        delivered_at: z.string(),
+        together: z.number().int(),
+        group: z.string().optional(),
+      }),
+    ),
   )
   .define(v1('run.input.dropped', loose({ input_id: z.string(), dropped_at: z.string(), reason: z.string() })))
   .define(v1('run.input.updated', loose({ input_id: z.string(), text: z.string() })))

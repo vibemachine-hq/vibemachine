@@ -38,6 +38,14 @@ export interface OwnerAttachment {
 }
 
 /** Attachment refs of an event or activity payload (`attachments: AttachmentRef[]`); junk is skipped. */
+/** One message of an owner bubble that groups queued messages delivered together (task VM-1416). */
+export interface OwnerPart {
+  key: string;
+  text: string;
+  by: string | null;
+  attachments?: OwnerAttachment[];
+}
+
 export function attachmentsOf(v: unknown): OwnerAttachment[] {
   if (!Array.isArray(v)) return [];
   return v.flatMap((raw) => {
@@ -138,6 +146,11 @@ export type Block =
       dropped?: string;
       /** The message delivers the answer to a chat request (VM-1150): shown as an answer row, not the raw text. */
       answer?: OwnerAnswer;
+      /**
+       * Queued messages the session got together as one input (task VM-1416): one bubble, its parts in order; `text`
+       * then holds them all.
+       */
+      parts?: OwnerPart[];
     }
   | {
       type: 'session';
@@ -793,6 +806,7 @@ export function estimateHeight(b: Block, width = 720): number {
     case 'result':
       return b.summary ? 44 + Math.min(lines(b.summary), 200) * 19 : 36;
     case 'owner':
+      if (b.parts?.length) return 40 + b.parts.reduce((n, p) => n + 12 + Math.min(lines(p.text), 40) * 19, 0);
       return 64 + (b.attachments?.some((a) => a.kind === 'image') ? 330 : 0) + (b.attachments?.length ? 28 : 0);
     case 'limit':
     case 'error':

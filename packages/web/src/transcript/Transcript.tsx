@@ -690,12 +690,31 @@ function OwnerBubble({ block }: { block: OwnerBlock }) {
             </span>
           ) : null}
         </p>
-        {block.text ? (
-          <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap max-md:text-[14px]">
-            <TaskKeyText text={block.text} />
-          </p>
-        ) : null}
-        {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
+        {block.parts?.length ? (
+          // Queued messages the agent got together as one input (task VM-1416): one bubble, a rule between them.
+          <ol data-owner-parts={block.parts.length} className="mt-0.5 flex flex-col divide-y divide-bd">
+            {block.parts.map((p) => (
+              <li key={p.key} data-owner-part className="min-w-0 py-1.5 first:pt-0 last:pb-0">
+                {p.by !== block.by ? <p className="font-mono text-[11px] text-tx3">{p.by ?? 'owner'}</p> : null}
+                {p.text ? (
+                  <p className="text-[13px] break-words whitespace-pre-wrap max-md:text-[14px]">
+                    <TaskKeyText text={p.text} />
+                  </p>
+                ) : null}
+                {p.attachments?.length ? <OwnerAttachments items={p.attachments} /> : null}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <>
+            {block.text ? (
+              <p className="mt-0.5 text-[13px] break-words whitespace-pre-wrap max-md:text-[14px]">
+                <TaskKeyText text={block.text} />
+              </p>
+            ) : null}
+            {block.attachments?.length ? <OwnerAttachments items={block.attachments} /> : null}
+          </>
+        )}
       </article>
     </div>
   );

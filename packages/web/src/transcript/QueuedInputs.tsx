@@ -1,8 +1,8 @@
 /**
  * The Queued block of a controller or chat session (task VM-173, VM-85): messages sent while the agent is busy wait
  * on the master (VM-172) and show here, pinned above the composer — dimmed, with a `queued` badge and the time sent,
- * editable and removable until the turn ends. Then they go into the session together and move into the message list
- * where the agent got them.
+ * editable and removable until the turn ends. Then they go into the session together as one input and move into the
+ * message list as one bubble where the agent got them (task VM-1416: several queued messages are one group here too).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { RunInputRecord } from '@vibem/shared';
@@ -37,7 +37,7 @@ function QueuedItem({ item }: { item: RunInputRecord }) {
   });
   const error = save.error ?? remove.error;
   return (
-    <li className="flex flex-col gap-1 rounded-md border border-dashed border-bd bg-s2 px-3 py-2">
+    <li data-queued-input className="flex flex-col gap-1 px-3 py-2">
       <div className="flex items-center gap-2 text-[11px] text-tx3">
         <span className="rounded-sm bg-s3 px-1.5 py-px font-semibold tracking-wide text-tx2 uppercase">queued</span>
         <time className="shrink-0 whitespace-nowrap" dateTime={item.created_at} title={fullTime(item.created_at)}>
@@ -92,9 +92,14 @@ export function QueuedInputs({ runId, live }: { runId: string; live: boolean }) 
     <section aria-label="Queued messages" className="flex flex-col gap-1.5 px-4 pt-3">
       <p className="text-[12px] text-tx3">
         <b className="font-semibold text-tx2">Queued</b> — the agent is busy;{' '}
-        {queued.length === 1 ? 'it goes in when its turn ends.' : 'they go in together, in order, when its turn ends.'}
+        {queued.length === 1
+          ? 'it goes in when its turn ends.'
+          : `these ${queued.length} go in as one message, in order, when its turn ends.`}
       </p>
-      <ul className="flex max-h-[40vh] flex-col gap-1.5 overflow-y-auto">
+      <ul
+        data-queued-group={queued.length}
+        className="flex max-h-[40vh] flex-col divide-y divide-dashed divide-bd overflow-y-auto rounded-md border border-dashed border-bd bg-s2"
+      >
         {queued.map((i) => (
           <QueuedItem key={i.id} item={i} />
         ))}

@@ -15,9 +15,43 @@ import {
 } from '@vibem/shared';
 import { api } from '../lib/api.js';
 import { useEventListener } from '../lib/events.js';
-import { attachmentsOf, type Block, type OwnerAnswer } from './model.js';
+import { attachmentsOf, type Block, type OwnerAnswer, type OwnerPart } from './model.js';
 
 export const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
+
+/** What the `run.input.*` follow-up events say about each message (by `input_id`), for when the master's in-memory
+ * delivery records are gone (a restart): the latest edit, delivery (with its group) and cancellation. */
+interface InputFacts {
+  text?: string;
+  textAt?: string;
+  deliveredAt?: string;
+  group?: string;
+  cancelled?: boolean;
+}
+
+function factsOf(
+  events: readonly { type?: string; ts: string; data: Readonly<Record<string, unknown>> }[],
+): Map<string, InputFacts> {
+  const out = new Map<string, InputFacts>();
+  for (const e of events) {
+    const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
+    if (!id || e.type === undefined) continue;
+    const f = out.get(id) ?? {};
+    if (e.type === 'run.input' && typeof e.data.group === 'string') f.group = e.data.group;
+    else if (e.type === 'run.input.updated' && typeof e.data.text === 'string') {
+      // The list comes newest first: the latest edit wins whatever the order.
+      if (!f.textAt || e.ts > f.textAt) {
+        f.text = e.data.text;
+        f.textAt = e.ts;
+      }
+    } else if (e.type === 'run.input.delivered') {
+      if (typeof e.data.delivered_at === 'string') f.deliveredAt = e.data.delivered_at;
+      if (typeof e.data.group === 'string') f.group = e.data.group;
+    } else if (e.type === 'run.input.dropped' && e.data.reason === 'cancelled') f.cancelled = true;
+    out.set(id, f);
+  }
+  return out;
+}
 
 /**
  * The owner's messages of a session (`run.input` activity) as transcript blocks, oldest first. With the delivery
@@ -25,35 +59,79 @@ export const inputsKey = (runId: string) => ['runs', runId, 'inputs'] as const;
  * agent got it (delivery time) with its final text, a dropped one keeps its place and is marked.
  * Only `run.input` itself is a message: the activity filter `type=run.input` is a type prefix, so the list also holds
  * `run.input.delivered` / `.dropped` / `.updated` (same `input_id`), which made a queued message show twice once it was
- * delivered (task VM-299).
+ * delivered (task VM-299); they fill in for the records when those are gone.
+ * Task VM-1416: a message its sender cancelled while queued is gone from the chat, and queued messages the session got
+ * together as one input are one bubble of several parts.
  */
 export function ownerBlocks(
   events: readonly (Pick<ActivityEvent, 'id' | 'ts' | 'actor' | 'data'> & { type?: string })[],
   delivery?: readonly RunInputRecord[],
 ): Block[] {
   const byId = new Map((delivery ?? []).map((r) => [r.id, r]));
-  const out: Block[] = [];
+  const facts = factsOf(events);
+  const out: OwnerBlock[] = [];
+  const groups = new Map<string, OwnerBlock[]>();
   for (const e of events) {
     if (e.type !== undefined && e.type !== 'run.input') continue;
     const id = typeof e.data.input_id === 'string' ? e.data.input_id : null;
     const r = id ? byId.get(id) : undefined;
+    const f = (id ? facts.get(id) : undefined) ?? {};
     if (r?.state === 'queued') continue;
-    const text = r ? r.text : typeof e.data.text === 'string' ? e.data.text : '';
+    if (r ? r.state === 'dropped' && r.drop_reason === 'cancelled' : f.cancelled) continue;
+    const text = r ? r.text : (f.text ?? (typeof e.data.text === 'string' ? e.data.text : ''));
     const answer = answerOf(text, e.data);
-    out.push({
+    const deliveredAt = r ? (r.state === 'delivered' ? r.delivered_at : null) : (f.deliveredAt ?? null);
+    const block: OwnerBlock = {
       type: 'owner' as const,
       key: `input-${e.id}`,
       seq: 0,
-      at: r?.state === 'delivered' && r.delivered_at ? r.delivered_at : e.ts,
+      at: deliveredAt ?? e.ts,
       action: 'message',
       text,
       by: e.actor,
       ...(answer ? { answer } : {}),
       ...(r?.state === 'dropped' ? { dropped: r.drop_reason ?? 'not delivered' } : {}),
       ...(Array.isArray(e.data.attachments) ? { attachments: attachmentsOf(e.data.attachments) } : {}),
-    });
+    };
+    const group = r?.group ?? f.group;
+    if (group && !answer && block.by !== 'system') {
+      const list = groups.get(group);
+      if (list) {
+        list.push(block);
+        continue;
+      }
+      groups.set(group, [block]);
+    }
+    out.push(block);
   }
-  return out.sort((a, b) => a.at.localeCompare(b.at));
+  const heads = new Map([...groups.values()].map((g) => [g[0]!, g]));
+  return out
+    .map((b) => {
+      const group = heads.get(b);
+      return group && group.length > 1 ? grouped(group) : b;
+    })
+    .sort((a, b) => a.at.localeCompare(b.at));
+}
+
+type OwnerBlock = Extract<Block, { type: 'owner' }>;
+
+/** One bubble for messages delivered together (task VM-1416): in the order they were sent, at the delivery time. */
+function grouped(list: readonly OwnerBlock[]): OwnerBlock {
+  const first = list[0]!;
+  const parts: OwnerPart[] = list.map((b) => ({
+    key: b.key,
+    text: b.text,
+    by: b.by,
+    ...(b.attachments?.length ? { attachments: b.attachments } : {}),
+  }));
+  const attachments = list.flatMap((b) => b.attachments ?? []);
+  return {
+    ...first,
+    at: list.reduce((at, b) => (b.at > at ? b.at : at), first.at),
+    text: list.map((b) => b.text).join('\n\n'),
+    ...(attachments.length ? { attachments } : {}),
+    parts,
+  };
 }
 
 /**

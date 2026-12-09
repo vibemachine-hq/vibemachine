@@ -537,6 +537,11 @@ export const RunInputRecord = named(
     dropped_at: Timestamp.nullable(),
     /** Why it was dropped: `cancelled` by its sender, or `session ended`. */
     drop_reason: z.string().nullable(),
+    /**
+     * Messages that went into the session together as one input share this id (the first one's; task VM-1416). Absent
+     * for a message that went in alone.
+     */
+    group: z.string().optional(),
   }),
 );
 export type RunInputRecord = z.infer<typeof RunInputRecord>;

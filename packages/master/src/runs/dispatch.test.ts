@@ -1946,7 +1946,7 @@ describe('interactive sessions (task 360)', () => {
       await vi.waitFor(() => expect(sent.length).toBe(before + 1));
       expect(sent.at(-1)!.run).toMatchObject({
         id: codex.id,
-        prompt: 'OK, go ahead\n\nand add a README task',
+        prompt: 'OK, go ahead\n\n---\n\nand add a README task',
         resume_session: 'T1',
       });
       expect(mdb.repos.runs.get(codex.id)!.status).toBe('starting');
@@ -2179,9 +2179,13 @@ describe('turns and held messages (task VM-172)', () => {
     runs.onRunEvents(chat.id, [{ kind: 'tool' }, { kind: 'text' }]);
     expect(inputs).toHaveLength(1);
     runs.onRunEvents(chat.id, [{ kind: 'usage' }, { kind: 'result' }]);
-    await vi.waitFor(() => expect(inputs).toEqual(['first', 'second\n\nthird, edited']));
+    // One input, the messages separated by a rule line (task VM-1416).
+    await vi.waitFor(() => expect(inputs).toEqual(['first', 'second\n\n---\n\nthird, edited']));
     expect(runs.isBusy(chat.id)).toBe(true);
-    expect(types(chat.id, 'run.input.delivered').map((e) => e.input_id)).toEqual([second!.id, third!.id]);
+    expect(types(chat.id, 'run.input.delivered').map((e) => [e.input_id, e.group])).toEqual([
+      [second!.id, second!.id],
+      [third!.id, second!.id],
+    ]);
     expect(types(chat.id, 'run.input.dropped')).toEqual([
       expect.objectContaining({ input_id: fourth!.id, reason: 'cancelled' }),
     ]);
@@ -2193,6 +2197,45 @@ describe('turns and held messages (task VM-172)', () => {
     runs.onRunEvents(chat.id, [{ kind: 'result' }]);
     await runs.input(mdb.repos.runs.get(chat.id)!, 'now', 'owner');
     expect(inputs.at(-1)).toBe('now');
+  });
+
+  it('three messages queued during a turn go in as one input of the next turn, grouped (task VM-1416)', async () => {
+    const chat = withSession({ mode: 'controller', status: 'running' } as never, 'S16');
+    await runs.input(chat, 'start', 'owner');
+    for (const t of ['a', 'b', 'c']) await runs.input(chat, t, 'owner');
+    const queued = runs.inputs(chat).items.filter((i) => i.state === 'queued');
+    expect(queued.map((i) => i.text)).toEqual(['a', 'b', 'c']);
+    runs.onRunEvents(chat.id, [{ kind: 'text' }, { kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs).toEqual(['start', 'a\n\n---\n\nb\n\n---\n\nc']));
+    const group = queued[0]!.id;
+    expect(types(chat.id, 'run.input.delivered')).toEqual(
+      queued.map((q) => expect.objectContaining({ input_id: q.id, together: 3, group })),
+    );
+    expect(
+      runs
+        .inputs(chat)
+        .items.filter((i) => i.group)
+        .map((i) => [i.text, i.state, i.group]),
+    ).toEqual([
+      ['a', 'delivered', group],
+      ['b', 'delivered', group],
+      ['c', 'delivered', group],
+    ]);
+    // A cancelled one never goes in and leaves the queue (its drop says `cancelled`; the chat hides it).
+    await runs.input(chat, 'x', 'owner');
+    await runs.input(chat, 'y', 'owner');
+    const [x] = runs.inputs(chat).items.filter((i) => i.state === 'queued');
+    runs.removeInput(chat, x!.id, 'owner', true);
+    expect(
+      runs
+        .inputs(chat)
+        .items.filter((i) => i.state === 'queued')
+        .map((i) => i.text),
+    ).toEqual(['y']);
+    runs.onRunEvents(chat.id, [{ kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs.at(-1)).toBe('y'));
+    // Alone: no group.
+    expect(types(chat.id, 'run.input.delivered').at(-1)).not.toHaveProperty('group');
   });
 
   it('compaction counts as busy; a session resuming (starting) holds messages too', async () => {
@@ -2223,7 +2266,7 @@ describe('turns and held messages (task VM-172)', () => {
     const before = sent.length;
     dispatcher.onExit(nodeId, { ...exit, run_id: codex.id });
     await vi.waitFor(() => expect(sent.length).toBe(before + 1));
-    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'one\n\ntwo', resume_session: 'T1' });
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'one\n\n---\n\ntwo', resume_session: 'T1' });
     await vi.waitFor(() => expect(types(codex.id, 'run.input.delivered')).toHaveLength(2));
 
     const ended = withSession({ mode: 'chat', status: 'running', provider: 'codex' } as never, 'T2');
