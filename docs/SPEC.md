@@ -2614,7 +2614,12 @@ event's `data.placement`.
   view (controller chat, chats, the Run page) shows such a message — answers, dismissals, fired and expired follow-ups;
   older ones by their `[chat request|follow-up <id> …]` prefix — as a compact answer row: who, what happened, when, the
   title and one line per question, form field or plan item (labelled from the request where the view has it, else by
-  id); the text the agent got, JSON included, opens from the row. A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
+  id); the text the agent got, JSON included, opens from the row. An answer still queued for a busy session reads the
+  same in the Queued block (title, one line per item; the JSON behind "Message for the agent"; no Edit). Text typed in
+  the chat's composer when the owner answers a widget (text, questions, form, owner action, plan, diff — never a secret
+  or login) goes with the answer as the **owner's note** (`note`; the window says so while text is typed): stored in
+  the answer, shown under it in the window and as the last line of the answer row, delivered on the summary line
+  (`· owner's note: …`) and in the JSON; the composer is cleared (task VM-1417). A refreshed controller's request is answered into the project's current controller session; an ended (refreshed,
   stopped, failed, lost) controller session's pending requests are listed by `GET /runs/:id/chat-requests` of the
   project's other controller sessions, and the controller page shows them in a box above the current session ("N
   requests from earlier sessions wait"; without a current session above the composer) and counts them on the collapsed

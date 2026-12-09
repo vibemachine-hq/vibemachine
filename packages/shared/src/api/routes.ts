@@ -2789,7 +2789,9 @@ const coreRoutes = defineRoutes({
     path: '/chat-requests/:id/answer',
     summary:
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
-      'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
+      "current session). `note` (text, questions, form, owner_action, plan, diff): the owner's note with the answer, " +
+      'stored in it as `note` and delivered with it (VM-1417). ' +
+      'A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
       'A started setup-token login card is answered with `{code}`: the token goes into the vault, the code is not ' +
       'stored. ' +

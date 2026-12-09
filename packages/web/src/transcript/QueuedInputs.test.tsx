@@ -1,6 +1,6 @@
 // Queued messages of a session (task VM-173): where owner messages sit with their delivery state; the Queued block.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { RunInputList, RunInputRecord } from '@vibem/shared';
+import { chatRequestMessage, type RunInputList, type RunInputRecord } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { deliveryKey, mergeByTime, ownerBlocks } from './owner.js';
@@ -158,5 +158,38 @@ describe('QueuedInputs (task VM-173)', () => {
     expect(render({ busy: false, items: [rec('I1', 'delivered')] })).toBe('');
     expect(render(data, false)).toBe('');
     expect(queuedOf(data.items).map((i) => i.id)).toEqual(['I2', 'I3']);
+  });
+});
+
+describe('a queued answer to a chat request (task VM-1417)', () => {
+  it('reads as the request title and one line per question plus the note; the JSON only behind the toggle', () => {
+    const id = '01M9841QFTFPR8PNW6DTQHQ0VP';
+    const text = chatRequestMessage(
+      {
+        id,
+        kind: 'questions',
+        spec: {
+          title: 'Rollout',
+          questions: [{ id: 'when', question: 'When?', options: ['Now', 'Later'], multi: false }],
+        },
+      },
+      { answers: { when: { selected: ['Later'] } }, note: 'after the backup' },
+    );
+    const client = new QueryClient();
+    client.setQueryData(deliveryKey('R1'), { busy: true, items: [rec('I1', 'queued', { text })] });
+    const html = renderToString(
+      <QueryClientProvider client={client}>
+        <QueuedInputs runId="R1" live />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain(`data-queued-answer="${id}"`);
+    expect(html).toContain('Rollout');
+    expect(html).toMatch(/when(<!-- -->)? → <\/span><span[^>]*>Later/);
+    expect(html).toMatch(/Note(<!-- -->)? → <\/span><span[^>]*>after the backup/);
+    // The raw message is in the collapsed details only; an answer has no Edit.
+    expect(html).toContain('Message for the agent');
+    expect(html.replace(/<pre[\s\S]*?<\/pre>/g, '')).not.toContain('```json');
+    expect(html).not.toContain('aria-label="Edit queued message"');
+    expect(html).toContain('aria-label="Remove queued message"');
   });
 });

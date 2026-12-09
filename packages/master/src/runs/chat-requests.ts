@@ -14,6 +14,7 @@ import {
   CHAT_REQUEST_EXPIRY_S,
   CHAT_REQUEST_KIND_RULES,
   CHAT_REQUEST_STATES,
+  CHAT_ANSWER_NOTE_KINDS,
   CHAT_REQUEST_UNANSWERABLE,
   CHAT_REQUEST_DISPLAY,
   chatData,
@@ -302,7 +303,8 @@ export class ChatRequests {
     id: string,
     answer: Record<string, unknown>,
     actor: string,
-    opts: { ownerCall?: OwnerCall } = {},
+    /** `note`: the owner's note with the answer (VM-1417), stored in the answer and delivered with it. */
+    opts: { ownerCall?: OwnerCall; note?: string } = {},
   ): Promise<ChatRequest> {
     const { req: stored, run } = this.load(id, { kind: 'owner' });
     const req = this.pending(this.settle(stored, run));
@@ -314,8 +316,9 @@ export class ChatRequests {
     run: Run,
     answer: Record<string, unknown>,
     actor: string,
-    opts: { ownerCall?: OwnerCall },
+    opts: { ownerCall?: OwnerCall; note?: string },
   ): Promise<ChatRequest> {
+    const note = opts.note?.trim() && CHAT_ANSWER_NOTE_KINDS.includes(req.kind) ? opts.note.trim() : null;
     if (CHAT_REQUEST_UNANSWERABLE.includes(req.kind)) {
       throw HttpError.conflict(`a ${req.kind} request is answered by the master when its work ends`, {
         reason: 'not_answerable',
@@ -329,13 +332,13 @@ export class ChatRequests {
     }
     if (req.kind === 'login') return this.finishLogin(req, run, parsed.data as ChatRequestLoginInput, actor);
     if (req.kind === 'owner_action' && (parsed.data as ChatRequestOwnerActionInput).decision === 'apply') {
-      return this.applyOwnerAction(req, run, actor, opts.ownerCall, req.spec as ChatRequestOwnerActionSpec);
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall, req.spec as ChatRequestOwnerActionSpec, note);
     }
     // A diff with its prepared owner-only call applies like an owner action (VM-1000); without one the session makes
     // the change itself after the approval.
     const diffCall = req.kind === 'diff' ? (req.spec as ChatRequestDiffSpec).apply : undefined;
     if (diffCall && (parsed.data as ChatRequestDiffInput).decision === 'apply') {
-      return this.applyOwnerAction(req, run, actor, opts.ownerCall, diffCall);
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall, diffCall, note);
     }
     let value = parsed.data as Record<string, unknown>;
     if (req.kind === 'owner_action' || req.kind === 'diff') {
@@ -379,6 +382,8 @@ export class ChatRequests {
       value = prepared.answer as Record<string, unknown>;
       store = prepared.store;
     }
+    // The owner's note goes with the answer (VM-1417).
+    if (note) value = { ...value, note };
     // Delivered first: an answer the session never got must stay answerable.
     const to = await this.deps.deliver(
       run,
@@ -480,6 +485,7 @@ export class ChatRequests {
     actor: string,
     ownerCall: OwnerCall | undefined,
     spec: ProposedCall,
+    note: string | null = null,
   ): Promise<ChatRequest> {
     if (!ownerCall) throw HttpError.conflict('this call cannot apply actions', { reason: 'not_supported' });
     const actions = this.ownerActions();
@@ -488,7 +494,8 @@ export class ChatRequests {
     }
     this.applying.add(req.id);
     try {
-      const value = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
+      const applied = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
+      const value = note ? { ...applied, note } : applied;
       const summary = oneLine(CHAT_REQUEST_KIND_RULES[req.kind].summary(value, req.spec));
       const done = this.deps.repos.chatRequests.resolve(req.id, {
         state: 'answered',

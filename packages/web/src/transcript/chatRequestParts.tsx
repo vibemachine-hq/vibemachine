@@ -1,6 +1,6 @@
 // Shared parts of the chat request windows (task VM-994, VM-995): the query, the card chrome and the answer/dismiss
 // mutations, used by the text window (ChatRequestCard) and the secret window (SecretRequestCard).
-import type { ChatRequest } from '@vibem/shared';
+import { answerNoteOf, CHAT_ANSWER_NOTE_KINDS, type ChatRequest } from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CircleCheck, CircleSlash, MessageSquareMore } from 'lucide-react';
 import type { ReactNode } from 'react';
@@ -8,6 +8,7 @@ import { api } from '../lib/api.js';
 import { messageFullTime, messageTime } from '../ui/format.js';
 import type { Block } from './model.js';
 import { inputsKey } from './owner.js';
+import { useComposerNote } from './composerNote.js';
 
 /** Under `runs` so every live run event refreshes it (lib/events.tsx domainsOf). */
 export const chatRequestsKey = (runId: string) => ['runs', runId, 'chat-requests'] as const;
@@ -45,17 +46,40 @@ export function senderOf(createdBy: string): string {
  */
 export const isChatRequestsKey = (key: readonly unknown[]) => key[0] === 'runs' && key[2] === 'chat-requests';
 
-/** Answer (any kind's body) and Dismiss of a pending request; both refresh the chat (every chat listing it). */
+/** The composer text that goes with an answer of this kind as the owner's note (task VM-1417), else null. */
+export function answerNote(kind: ChatRequest['kind'], composerText: string | undefined): string | null {
+  const text = composerText?.trim() ?? '';
+  return text && CHAT_ANSWER_NOTE_KINDS.includes(kind) ? text : null;
+}
+
+/** The body of `POST /chat-requests/:id/answer`: the kind's answer and the owner's note, if any (task VM-1417). */
+export function answerBody(answer: Record<string, unknown>, note: string | null) {
+  return { answer, ...(note ? { note } : {}) };
+}
+
+export function useAnswerNote(request: Pick<ChatRequest, 'kind'>): string | null {
+  return answerNote(request.kind, useComposerNote()?.text);
+}
+
+/**
+ * Answer (any kind's body) and Dismiss of a pending request; both refresh the chat (every chat listing it). Text typed
+ * in the chat's composer goes with an answer as the owner's note and the composer is cleared (task VM-1417).
+ */
 export function useRequestActions(request: ChatRequest) {
   const qc = useQueryClient();
+  const composer = useComposerNote();
+  const note = useAnswerNote(request);
   const refresh = () => {
     void qc.invalidateQueries({ predicate: (q) => isChatRequestsKey(q.queryKey) });
     void qc.invalidateQueries({ queryKey: inputsKey(request.run_id) });
   };
   const answer = useMutation({
     mutationFn: (body: Record<string, unknown>) =>
-      api.ops.answerChatRequest({ params: { id: request.id }, body: { answer: body } }),
-    onSuccess: refresh,
+      api.ops.answerChatRequest({ params: { id: request.id }, body: answerBody(body, note) }),
+    onSuccess: () => {
+      if (note) composer?.clear();
+      refresh();
+    },
   });
   const dismiss = useMutation({
     mutationFn: () => api.ops.cancelChatRequest({ params: { id: request.id }, body: {} }),
@@ -103,7 +127,20 @@ export function RequestShell({
         {title}
       </h3>
       {children}
+      {state === 'pending' ? <NoteHint request={request} /> : null}
     </section>
+  );
+}
+
+/** A pending window says that the composer's text goes with its answer (task VM-1417). */
+function NoteHint({ request }: { request: ChatRequest }) {
+  const note = useAnswerNote(request);
+  if (!note) return null;
+  return (
+    <p data-testid="answer-note-hint" className="mt-2 text-[12px] [overflow-wrap:anywhere] text-tx3">
+      Your message in the composer goes with this answer as a note:{' '}
+      <span className="text-tx2">“{note.length > 120 ? `${note.slice(0, 119)}…` : note}”</span>
+    </p>
   );
 }
 
@@ -136,7 +173,20 @@ export function ChatRequestDone({
           <span className="text-tx3">{` — ${request.state}${request.summary ? `: ${request.summary}` : ''}`}</span>
         )}
         {children}
+        <AnswerNote answer={request.answer} />
       </span>
     </div>
+  );
+}
+
+/** The owner's note with an answer (task VM-1417), under the answer. */
+export function AnswerNote({ answer }: { answer: unknown }) {
+  const note = answerNoteOf(answer);
+  if (!note) return null;
+  return (
+    <span data-testid="answer-note" className="mt-0.5 block break-words whitespace-pre-wrap text-tx2">
+      <span className="text-tx3">Note: </span>
+      {note}
+    </span>
   );
 }

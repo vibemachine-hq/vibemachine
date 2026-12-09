@@ -193,6 +193,37 @@ describe('chat requests: answers and their delivery (task VM-994)', () => {
     await expect(svc.answer(req.id, { text: 'again' }, 'owner')).rejects.toMatchObject({ statusCode: 409 });
   });
 
+  it("the owner's note goes with the answer: stored in it and delivered (task VM-1417)", async () => {
+    const chat = session('chat', 'idle');
+    const req = svc.create(chat.id, TEXT, undefined, `run:${chat.id}`);
+    const done = await svc.answer(req.id, { text: 'eu-west' }, 'owner', { note: '  and keep the old bucket  ' });
+    expect(done).toMatchObject({ answer: { text: 'eu-west', note: 'and keep the old bucket' }, summary: 'eu-west' });
+    const text = delivered[0]!.text;
+    expect(text.split('\n')[0]).toBe(
+      `[chat request ${req.id} answered] Which region? → eu-west · owner's note: and keep the old bucket`,
+    );
+    expect(parseChatRequestMessage(text)?.answer).toEqual({ text: 'eu-west', note: 'and keep the old bucket' });
+  });
+
+  it('the answer route takes the note; an empty or too long one is refused (task VM-1417)', async () => {
+    const chat = session('chat', 'idle');
+    const token = tokens.create({ scope: `run:${chat.id}` }).secret;
+    const made = (await call<ChatRequest>('POST', `/runs/${chat.id}/chat-requests`, TEXT, token)).body;
+    expect(
+      (await call('POST', `/chat-requests/${made.id}/answer`, { answer: { text: 'eu' }, note: '' }, owner)).status,
+    ).toBe(400);
+    expect(
+      (
+        await call(
+          'POST',
+          `/chat-requests/${made.id}/answer`,
+          { answer: { text: 'eu' }, note: 'x'.repeat(4001) },
+          owner,
+        )
+      ).status,
+    ).toBe(400);
+  });
+
   it('the owner dismissing a request tells the session', async () => {
     const ctl = session('controller');
     const req = svc.create(ctl.id, TEXT, undefined, 'owner');

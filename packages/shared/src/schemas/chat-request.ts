@@ -324,6 +324,20 @@ export const ChatRequestCreate = named(
 );
 export type ChatRequestCreate = z.input<typeof ChatRequestCreate>;
 
+/** Longest owner's note with a chat request answer (task VM-1417). */
+export const CHAT_ANSWER_NOTE_MAX = 4000;
+/**
+ * Kinds whose owner's answer takes a note (task VM-1417); not a secret or a login (their value or code must not travel
+ * with free text), nor the kinds the master answers itself.
+ */
+export const CHAT_ANSWER_NOTE_KINDS: readonly string[] = ['text', 'questions', 'form', 'owner_action', 'plan', 'diff'];
+
+/** The owner's note stored in an answer (task VM-1417), else null. */
+export function answerNoteOf(answer: unknown): string | null {
+  const note = answer && typeof answer === 'object' ? (answer as { note?: unknown }).note : undefined;
+  return typeof note === 'string' && note.trim() ? note.trim() : null;
+}
+
 export const ChatRequestAnswerBody = named(
   'ChatRequestAnswerBody',
   z.object({
@@ -335,6 +349,11 @@ export const ChatRequestAnswerBody = named(
      * `login` (a started setup-token): `{code}` — it goes to the node, the token into the vault, neither is stored).
      */
     answer: z.record(z.string(), z.unknown()),
+    /**
+     * The owner's note with the answer (task VM-1417): what was typed in the chat's composer when the widget was
+     * answered. Stored in the answer as `note` and delivered with it; ignored for kinds outside CHAT_ANSWER_NOTE_KINDS.
+     */
+    note: z.string().trim().min(1).max(CHAT_ANSWER_NOTE_MAX).optional(),
   }),
 );
 export type ChatRequestAnswerBody = z.input<typeof ChatRequestAnswerBody>;
@@ -389,7 +408,9 @@ export type ChatRequestCancelBody = z.input<typeof ChatRequestCancelBody>;
 export function chatRequestMessage(req: Pick<ChatRequest, 'id' | 'kind' | 'spec'>, answer: unknown): string {
   if (req.kind === 'follow_up') return followUpMessage(req, answer as ChatRequestFollowUpAnswer);
   const rules = CHAT_REQUEST_KIND_RULES[req.kind];
-  const summary = oneLine(rules.summary(answer, req.spec), 300);
+  const note = answerNoteOf(answer);
+  const summary =
+    oneLine(rules.summary(answer, req.spec), 300) + (note ? ` · owner's note: ${oneLine(note, 300)}` : '');
   return (
     `[chat request ${req.id} ${req.kind === 'progress' ? 'finished' : 'answered'}] ${oneLine(rules.title(req.spec), 120)} → ${summary}\n` +
     '```json\n' +
@@ -515,6 +536,18 @@ export function chatRequestAnswerLines(
   answer: unknown,
   spec?: unknown,
   fallback = '',
+): ChatRequestAnswerLine[] {
+  // The owner's note with the answer (task VM-1417) is its last line.
+  const note = answerNoteOf(answer);
+  const lines = answerLinesOf(kind, answer, spec, fallback);
+  return note ? [...lines, { label: 'Note', value: note }] : lines;
+}
+
+function answerLinesOf(
+  kind: ChatRequestKind | null,
+  answer: unknown,
+  spec: unknown,
+  fallback: string,
 ): ChatRequestAnswerLine[] {
   const single = (value: string): ChatRequestAnswerLine[] => (value ? [{ label: '', value }] : []);
   if (!kind || !isObj(answer)) return single(fallback);
