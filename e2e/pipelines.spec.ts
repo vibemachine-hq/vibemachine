@@ -223,3 +223,21 @@ test('pipelines: a list row opens its pipeline from anywhere; phone links are 44
     await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}$`));
   }
 });
+
+test("pipelines: a project pipeline opened by id on the global route moves to its project's page (VM-1370)", async ({
+  page,
+}, info) => {
+  const name = `e2e-by-id-${info.project.name}`;
+  const health = `${base()}/api/v1/health`;
+  const made = await page.request.post(`${base()}/api/v1/pipelines`, {
+    data: { project: 'shop', name, steps: [{ name: 'health', target: { http: { method: 'GET', url: health } } }] },
+  });
+  expect(made.ok(), `POST /pipelines: ${made.status()} ${await made.text()}`).toBe(true);
+  const { id } = (await made.json()) as { id: string };
+  // Not the global editor (which has no project-only targets and would show a git step as 'SSH host').
+  await page.goto(`${base()}/pipelines/${id}`);
+  await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}$`));
+  await page.goto(`${base()}/pipelines/${id}/runs`);
+  await expect(page).toHaveURL(new RegExp(`/projects/shop/pipelines/${name}/runs$`));
+  await shot(page, info, 'vm1370-by-id');
+});

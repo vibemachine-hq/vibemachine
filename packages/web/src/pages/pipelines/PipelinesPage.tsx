@@ -8,13 +8,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Pipeline, PipelinePlan, PipelineRun, Project } from '@vibem/shared';
 import { ArrowLeft, FlaskConical, Play, Plus, Trash2, Workflow } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate } from 'react-router';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
-import { useProjects } from '../../ui/projects.js';
+import { useAllProjects, useProjects } from '../../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
 import { PipelineEditor } from './PipelineEditor.js';
@@ -225,7 +225,29 @@ function PipelineDetail({
     );
   }
   if (name !== null && !q.data) return <Note>Loading…</Note>;
+  // The global route takes any pipeline id: a project's pipeline opens on its project's page, where the editor offers
+  // its project-only targets (git, node) — here its git step read 'SSH host' and a save could rewrite it (VM-1370).
+  if (!project && q.data?.project_id) return <ProjectPipelineRedirect pipeline={q.data} tab={tab} />;
   return <PipelineScreen key={q.data?.id ?? 'new'} project={project} base={base} pipeline={q.data ?? null} tab={tab} />;
+}
+
+function ProjectPipelineRedirect({ pipeline, tab }: { pipeline: Pipeline; tab: 'editor' | 'runs' }) {
+  const all = useAllProjects();
+  const owner = all.data?.find((p) => p.id === pipeline.project_id);
+  if (owner) {
+    const to = `${pipelinesBase(owner.slug)}/${encodeURIComponent(pipeline.name)}${tab === 'runs' ? '/runs' : ''}`;
+    return <Navigate replace to={to} />;
+  }
+  if (all.error) return <Note tone="red">{errorMessage(all.error)}</Note>;
+  if (!all.data) return <Note>Loading…</Note>;
+  return (
+    <EmptyState title="Project pipeline">
+      {`${pipeline.name} belongs to a project that is not listed; open it from its project's Pipelines tab.`}{' '}
+      <Link className="text-blue hover:underline" to="/pipelines">
+        All pipelines
+      </Link>
+    </EmptyState>
+  );
 }
 
 function PipelineScreen({
