@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 const TEST_FILE = /\.test\.(ts|tsx|mjs)$/;
 const FULL_INFRA = [
   'e2e/fixtures.ts',
+  'e2e/helpers.ts',
   'e2e/playwright.config.ts',
   'scripts/test-workers.mjs',
   'e2e/tsconfig.json',
@@ -150,7 +151,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const runs = [];
   if (sel.mode === 'subset') {
     if (sel.specs.length) runs.push(sel.specs.map((s) => s.replace(/^e2e\//, '')));
-    if (sel.grep) runs.push(['screens.spec.ts', '--grep', sel.grep]);
+    if (sel.grep) runs.push(['screens-', '--grep', sel.grep]); // every e2e/screens-<area>.spec.ts (VM-1428);
     // List what will run; a selection that matches no test falls back to the full suite (never a silent skip).
     let total = 0;
     for (const extra of runs) {
