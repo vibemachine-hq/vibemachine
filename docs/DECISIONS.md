@@ -4399,3 +4399,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   archived project whose creator is that controller; the call is destructive (confirmation card) and the trash rules
   are unchanged. A project controller never creates projects, so the route stays out of its scope. Anything else is
   refused with the owner-only 403 before a card is raised, so the owner is never asked about a call that cannot pass.
+- **2026-12-09 — A revisit task only when the default was used, one per item (task VM-1425, owner request).** Any
+  non-default answer to a question with a default filed a P1 "Revisit assumption" chore, even when the asking run was
+  still working and simply read the answer, or the linked work was cancelled (VM-1406). The master cannot see whether
+  a running agent already built on the default, so "used" means: the item auto-resolved, the asking run ended, or a
+  linked task reached `review`/`verified`/`done`. Agent decisions (`vibem assume`) count as used at once. Every path
+  reuses an existing revisit of the item (thread line `Revisit task: <KEY>.`, older ones by their description) and
+  files none when all linked tasks are cancelled (a thread note says so).

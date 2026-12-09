@@ -551,7 +551,12 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
   task are returned by `tasks/next` (`answers`).
 - Non-blocking question with a `default`: the default is recorded as an assumption on the linked tasks, which keep
   their status. Answering with the default option (no text) resolves the item; any other answer creates a follow-up
-  task "Revisit assumption: …" (chore, P1, label `assumption`).
+  task "Revisit assumption: …" (chore, P1, label `assumption`) only when the default was already used (VM-1425): the
+  asking run ended, or a linked task is in `review`/`verified`/`done`. Answered first (the asking run still active, no
+  linked work finished), the answer just reaches the run and the tasks' assumptions (`answered before the default …
+  was used`). Every path (also expired items and agent decisions): at most one revisit task per item (its key goes into
+  the item thread, `Revisit task: <KEY>.`; an existing one is reused), and none when every linked task is cancelled —
+  the thread gets `No revisit task: the linked work is cancelled (<keys>).` instead.
 - Agent decisions (`assumption`, task VM-97): only raised by `POST /tasks/:id/assumptions` (403 on `POST /inbox`);
   urgency `low`, options `ok` (default) / `change`. `ok` without text resolves the item and marks the task's
   assumption `Answered: … (OK by the owner)`; `change` or any text records the answer and creates a "Revisit

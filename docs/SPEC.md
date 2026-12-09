@@ -4423,7 +4423,8 @@ item stays visible as auto-resolved for review. Owner timezone (global setting) 
 digests and auto-resolve clocks (quiet hours pause the countdown if configured).
 The timezone is `schedule.timezone` (IANA name, e.g. `Europe/Lisbon` — set on the dev instance; null = the master host's zone). An auto-resolved item has status
 `expired` and `answer.by = "auto"`; the owner reviews it later (confirm → resolved, another answer → "Revisit
-assumption" task, since the work already continued with the default). Agent decisions (`assumption` items, §4.5,
+assumption" task, since the work already continued with the default — one per item, none when all linked tasks are
+cancelled, VM-1425). Agent decisions (`assumption` items, §4.5,
 task VM-97) use `inbox.auto_resolve_minutes.assumption` (one value, they are always low urgency; default 48 h):
 auto-resolving one confirms it.
 

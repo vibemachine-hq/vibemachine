@@ -239,6 +239,37 @@ describe('expiry', () => {
     expect((await call('POST', `/inbox/${confirm.id}/answer`, { option: 'a' })).status).toBe(409);
   });
 
+  it('review of an auto-resolved question: one revisit naming the linked tasks; cancelled work gets a note (VM-1425)', async () => {
+    const live = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'live work' })).body;
+    const gone = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'gone work' })).body;
+    const mk = async (title: string, task: Task) =>
+      (
+        await call('POST', '/inbox', {
+          type: 'question',
+          title,
+          options,
+          default: 'a',
+          auto_resolve_after: 5,
+          project_id: project.id,
+          task_ids: [task.id],
+        })
+      ).body;
+    const used = await mk('used default', live);
+    const cancelled = await mk('cancelled work', gone);
+    clock += 5 * MIN;
+    expect(sweep()).toBe(2);
+    mdb.repos.tasks.update(gone.id, { status: 'cancelled' });
+
+    await call('POST', `/inbox/${used.id}/answer`, { option: 'b' });
+    const after = await call('POST', `/inbox/${cancelled.id}/answer`, { option: 'b' });
+    const revisits = mdb.repos.tasks.list(project.id).filter((t) => t.title.startsWith('Revisit assumption'));
+    expect(revisits.map((t) => t.title)).toEqual(['Revisit assumption: used default']);
+    expect(revisits[0]!.description).toContain(`Affected tasks: ${live.key}`);
+    expect(after.body.thread.map((m) => m.text)).toContain(
+      `No revisit task: the linked work is cancelled (${gone.key}).`,
+    );
+  });
+
   it('an expired item can be resolved (dismissed) after review', async () => {
     const item = (
       await call('POST', '/inbox', { type: 'question', title: 'q', options, default: 'a', auto_resolve_after: 1 })
