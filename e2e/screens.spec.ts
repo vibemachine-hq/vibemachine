@@ -2860,10 +2860,14 @@ test('tables and charts (VM-1003): a sortable table and dataset charts inline wi
     await expect(stacked.getByTestId('chart-tooltip')).toContainText('max $7.70');
     // The tooltip: the values of the bar under the pointer (the last day).
     const plot = stacked.getByTestId('data-chart');
-    // hover() scrolls the chart into view first; a raw mouse move at an off-screen box hits nothing.
-    const box = (await plot.boundingBox())!;
-    await plot.hover({ position: { x: box.width - 4, y: box.height / 2 } });
-    await expect(stacked.getByTestId('chart-tooltip')).toContainText('$7.50');
+    // hover() scrolls the chart into view first; a raw mouse move at an off-screen box hits nothing. The pointer
+    // moves once: on a loaded node the transcript can still re-render or scroll under it (the chart then sees a
+    // pointerleave), so the hover is repeated until the tooltip follows it (VM-1374).
+    await expect(async () => {
+      const box = (await plot.boundingBox())!;
+      await plot.hover({ position: { x: box.width - 4, y: box.height / 2 } });
+      await expect(stacked.getByTestId('chart-tooltip')).toContainText('$7.50', { timeout: loadMs(2000) });
+    }).toPass({ timeout: loadMs(15_000) });
     await stacked.scrollIntoViewIfNeeded();
     await check(page, w, info, `vm1003-chart-stacked-${theme}`, { keepLayout: true });
     // The chart as a table, sortable too.
@@ -2875,11 +2879,13 @@ test('tables and charts (VM-1003): a sortable table and dataset charts inline wi
     await expect(line.getByTestId('data-chart')).toHaveAttribute('data-type', 'line');
     await expect(line.getByTestId('data-note')).toContainText('Node node-a');
     const lplot = line.getByTestId('data-chart');
-    const lbox = (await lplot.boundingBox())!;
-    // Scrolled into view first (a raw mouse move at an off-screen box hits nothing).
-    await lplot.hover({ position: { x: 2, y: lbox.height / 2 } });
+    // Scrolled into view first (a raw mouse move at an off-screen box hits nothing); repeated like the bar chart's.
+    await expect(async () => {
+      const lbox = (await lplot.boundingBox())!;
+      await lplot.hover({ position: { x: 2, y: lbox.height / 2 } });
+      await expect(line.getByTestId('chart-tooltip')).toContainText('40%', { timeout: loadMs(2000) });
+    }).toPass({ timeout: loadMs(15_000) });
     await expect(line.getByTestId('chart-tooltip')).toContainText('Memory');
-    await expect(line.getByTestId('chart-tooltip')).toContainText('40%');
     await line.scrollIntoViewIfNeeded();
     await check(page, w, info, `vm1003-chart-line-${theme}`, { keepLayout: true });
   }

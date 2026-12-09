@@ -12,6 +12,7 @@ import { Link, useSearchParams } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader } from '../../ui/kit.js';
+import { holdInView } from '../../ui/scroll.js';
 import { Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
 
@@ -153,10 +154,12 @@ export function SettingsGroups({
     if (!target || rows.length === 0) return;
     const el = document.querySelector(`[data-setting="${CSS.escape(target)}"]`);
     if (!el) return;
-    el.scrollIntoView({ block: 'center' });
+    // Held in view while the groups above it still load (VM-1374): a single jump could end off screen.
+    const release = holdInView(el, { block: 'center' });
     el.classList.remove('vm-flash');
     void (el as HTMLElement).offsetWidth; // restart the animation on a repeated jump
     el.classList.add('vm-flash');
+    return release;
   }, [target, rows.length]);
   const setAdvanced = (on: boolean) => {
     const next = new URLSearchParams(params);

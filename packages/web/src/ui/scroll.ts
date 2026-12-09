@@ -54,3 +54,70 @@ export function useActiveInView<T extends HTMLElement>(key: unknown) {
   }, [key]);
   return ref;
 }
+
+/** Events that mean the owner took over the page: a hold (`holdInView`) ends on the first of them. */
+const TAKE_OVER = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
+
+/** Frames and time for `holdInView`; tests pass their own. */
+export interface HoldClock {
+  frame(cb: () => void): number;
+  cancel(id: number): void;
+  now(): number;
+}
+
+const BROWSER_CLOCK: HoldClock = {
+  frame: (cb) => requestAnimationFrame(cb),
+  cancel: (id) => cancelAnimationFrame(id),
+  now: () => performance.now(),
+};
+
+/**
+ * Scrolls `el` into view and keeps it there while the page settles (VM-1374): cards and hints that load above it
+ * after the jump (a `?setting=` link opens a long page whose groups arrive one by one) would push it off screen, and
+ * the jump looked lost. Every frame the element moved, it is brought back; the hold ends once it has stayed put for
+ * `quietMs`, after `maxMs`, when it leaves the page, or as soon as the owner scrolls, clicks, touches or types.
+ * Returns a function that ends it early (an effect's cleanup).
+ */
+export function holdInView(
+  el: Element,
+  {
+    block = 'center',
+    quietMs = 1500,
+    maxMs = 10_000,
+    clock = BROWSER_CLOCK,
+    target = typeof window === 'undefined' ? undefined : window,
+  }: {
+    block?: ScrollLogicalPosition;
+    quietMs?: number;
+    maxMs?: number;
+    clock?: HoldClock;
+    target?: Pick<EventTarget, 'addEventListener' | 'removeEventListener'>;
+  } = {},
+): () => void {
+  el.scrollIntoView?.({ block });
+  const start = clock.now();
+  let top = el.getBoundingClientRect().top;
+  let movedAt = start;
+  let frame = 0;
+  let done = false;
+  const stop = () => {
+    if (done) return;
+    done = true;
+    clock.cancel(frame);
+    for (const e of TAKE_OVER) target?.removeEventListener(e, stop, true);
+  };
+  for (const e of TAKE_OVER) target?.addEventListener(e, stop, { capture: true, passive: true });
+  const tick = () => {
+    if (done) return;
+    const now = clock.now();
+    if (!el.isConnected || now - start >= maxMs || now - movedAt >= quietMs) return stop();
+    if (Math.abs(el.getBoundingClientRect().top - top) > 1) {
+      el.scrollIntoView?.({ block });
+      top = el.getBoundingClientRect().top;
+      movedAt = now;
+    }
+    frame = clock.frame(tick);
+  };
+  frame = clock.frame(tick);
+  return stop;
+}
