@@ -761,6 +761,72 @@ describe('AccountService provider-reported full windows (VM-738)', () => {
   });
 });
 
+describe('AccountService provider reports clear a limit (VM-1459)', () => {
+  const later = '2026-11-25T22:50:00.000Z';
+  const free = [
+    { name: 'five_hour', utilization: 0.03, resetsAt: '2026-11-25T17:00:00.000Z', status: 'allowed' },
+    { name: 'seven_day', utilization: 0, resetsAt: '2026-12-01T09:00:00.000Z', status: 'allowed' },
+  ];
+  const states = () => mdb.repos.events.list({ type: 'account.state', order: 'asc' });
+
+  it('a limits refresh with every window free turns a limited account ok, with an activity entry', () => {
+    const acc = vaultAccount('claude-bio');
+    svc.observe(runOf(acc.id), { kind: 'limit', message: 'usage limit', reason: 'usage', resetAt: later });
+    expect(svc.load(acc.id).state).toBe('limited');
+    svc.recordProviderLimits(acc.id, free);
+    expect(svc.load(acc.id)).toMatchObject({ state: 'ok', limited_until: null, state_reason: null });
+    expect(states().at(-1)).toMatchObject({
+      summary: 'account claude-bio: limited → ok (the provider reports free limit windows)',
+      run_id: null,
+      data: { previous: 'limited', reason: 'the provider reports free limit windows' },
+    });
+    // An ok account publishes nothing more on the next free report.
+    const n = states().length;
+    svc.recordProviderLimits(acc.id, free);
+    expect(states()).toHaveLength(n);
+  });
+
+  it('the same for windows reported by a run event, the entry names the run', () => {
+    const acc = vaultAccount('claude-run');
+    const run = runOf(acc.id);
+    svc.observe(run, { kind: 'limit', message: 'usage limit', reason: 'usage' });
+    expect(svc.load(acc.id).state).toBe('limited');
+    svc.observe(run, { kind: 'rate_windows', windows: free });
+    expect(svc.load(acc.id).state).toBe('ok');
+    expect(states().at(-1)).toMatchObject({
+      summary: 'account claude-run: limited → ok (the provider reports free limit windows)',
+      run_id: run.id,
+    });
+  });
+
+  it('a rejected or full window keeps it limited; a partial report cannot clear a stored full window', () => {
+    const acc = vaultAccount('claude-trofa');
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.1, resetsAt: '2026-11-25T17:00:00.000Z', status: 'allowed' },
+      { name: 'seven_day', utilization: 1, resetsAt: later, status: 'rejected' },
+    ]);
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: later });
+    // Only the 5 h window: the stored weekly one is still used up.
+    svc.recordProviderLimits(acc.id, [{ name: 'five_hour', utilization: 0.2, status: 'allowed' }]);
+    expect(svc.load(acc.id)).toMatchObject({ state: 'limited', limited_until: later });
+    // Rejected below 100 % (overage refused) is no free window either.
+    svc.recordProviderLimits(acc.id, [
+      { name: 'five_hour', utilization: 0.2, status: 'allowed' },
+      { name: 'seven_day', utilization: 0.4, resetsAt: later, status: 'rejected' },
+    ]);
+    expect(svc.load(acc.id).state).toBe('limited');
+    // A model-only window or credits say nothing about the 5 h / weekly limit.
+    const other = vaultAccount('claude-other');
+    svc.observe(runOf(other.id), { kind: 'limit', message: 'usage limit', reason: 'usage', resetAt: later });
+    svc.recordProviderLimits(other.id, [{ name: 'seven_day_opus', utilization: 0.1, status: 'allowed' }]);
+    expect(svc.load(other.id).state).toBe('limited');
+    // Exhausted or invalid accounts are not touched by window reports.
+    mdb.repos.accounts.update(other.id, { state: 'exhausted', limited_until: null });
+    svc.recordProviderLimits(other.id, free);
+    expect(svc.load(other.id).state).toBe('exhausted');
+  });
+});
+
 describe('limits.account_order holds existing accounts only (task VM-120)', () => {
   const order = () => (mdb.repos.config.get()?.data as { limits?: { account_order?: string[] } } | undefined)?.limits;
   const health = () => mdb.repos.inbox.list({ status: 'open', type: 'health' });

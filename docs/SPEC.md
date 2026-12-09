@@ -2396,7 +2396,9 @@ event's `data.placement`.
   `primary`/`secondary`, not model-only windows) at 100 % (or `rejected`) with a future reset makes the account
   `limited` until that reset even without a limit event: selection, the scheduler's explanation and the Accounts
   State column use the later of both, and a successful `result` does not clear the limit while such a window is
-  full (VM-738) —, spend/credits → `exhausted`, a login failure
+  full (VM-738); a provider report (limits refresh or a run's rate windows) that carries every 5 h / weekly window
+  the account has, each below 100 % and not `rejected`, turns a `limited` account `ok` before `limited_until`
+  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
