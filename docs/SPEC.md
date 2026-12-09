@@ -88,23 +88,14 @@ one project.
   `vibem run push` saves committed work early, task VM-154; the run prompt says so and lists the session's repos with role, path, `merge_to` and whether they are merged); one Chromium — the one the node's `playwright` tool
   downloaded, reached through the image's `/usr/local/bin/chromium` wrapper — serves Playwright and both browser MCPs
   (no Google Chrome on arm64).
-- `docker compose` with profiles: `master` (master+node by default), `node`, `gitea` (bundled Gitea),
+- `docker compose` with profiles: `master` (master+node by default), `node`, `ntfy`,
   and the TLS proxy (task VM-13: the override file `docker-compose.proxy.yml` adds Caddy `caddy:2.8.4-alpine` to the
   `master` profile — HTTPS with `tls internal` or Let's Encrypt, HSTS, HTTP → HTTPS, WebSockets and streams passed
   through, 64 MB — at a fixed address on a network of its own that the master trusts via `VIBEM_TRUSTED_PROXIES`, so
-  the session cookie is `Secure` and the client address is the browser's; `scripts/proxy-it.sh`). Bundled Gitea (task VM-10): `--profile master --profile gitea` adds `gitea`
-  (`gitea/gitea:1.22`, sqlite, install locked, registration off, SSH off, Packages on, 512 MB, port
-  `VIBEM_GITEA_PORT` 3120; `VIBEM_GITEA_ROOT_URL` = the address nodes and browsers use for its UI and clone URLs) and
-  the one-shot `gitea-init`: after Gitea is healthy it creates the admin `VIBEM_GITEA_ADMIN` (default `vibem-admin`)
-  with a random password and an all-scopes access token, written to the `vibem-gitea-token` volume (`admin-token`,
-  `admin-password`, owned by `VIBEM_UID`, 0600); it exits at once when the token is there. The master mounts that
-  volume read-only (`VIBEM_GITEA_TOKEN_FILE`) and starts after `gitea-init` (`depends_on … required: false`, so the
-  master alone still starts). When `VIBEM_GITEA_URL` is empty and the token file exists, the master uses
-  `VIBEM_GITEA_BUNDLED_URL` (`http://gitea:3000`) as `VIBEM_GITEA_URL` — on a fresh install Gitea is then the default
-  git provider (an existing install keeps its default; projects keep their provider) — and stores the token in the
-  vault secret `VIBEM_GITEA_TOKEN_SECRET` once, while that secret is missing (never replaced). Repos belong to the
-  admin unless `VIBEM_GITEA_OWNER` names an organisation. Settings › Registry may use the bundled Gitea (kind
-  `gitea`); the built-in registry stays the default (VM-292). Runs from a compose master/node (task 232): the service gets the Docker socket
+  the session cookie is `Secure` and the client address is the browser's; `scripts/proxy-it.sh`). The bundled Gitea profile (task VM-10) is removed (VM-1453): the built-in git server is the
+  bundled git host; an install that ran it keeps the orphaned container and its volumes, and the master turns the env
+  `gitea` provider whose URL went away into an added (external) Gitea with the same URL, owner and token secret
+  (`GitProviderService.seed`; `VIBEM_GITEA_URL` set again hands it back to the env). Migration: docs/INSTALL.md. Runs from a compose master/node (task 232): the service gets the Docker socket
   (`group_add` = the socket's gid `VIBEM_DOCKER_GID`), runs as `VIBEM_UID:VIBEM_GID` (owner of the node data dir, so
   workspaces and run containers share one uid; default 1000; a uid the image does not know gets a `vibem` passwd entry from the entrypoint — ssh refuses a uid without one — in the image's writable `/etc/passwd`/`/etc/group`, with no setuid/setgid binary left in the image, VM-1325) and keeps the node data dir in a **host directory
   bind-mounted at the identical path** (`VIBEM_NODE_DATA_DIR` → `VIBEM_NODE_DATA`), because the Docker daemon resolves
@@ -585,7 +576,7 @@ agent_branch_pattern (default "vibem/run-{run}"), merge_to (default default_bran
   `reference` repos are cloned read-only (e.g. a dependency developed by another project).
 - Example (SyncMusic): `internal` (workspace, "."), `code` (code, "repo", push only to Gitea; GitHub publishing is an
   owner approval).
-- **Git provider** (task 14): Gitea (bundled or the owner's), configured with `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER`
+- **Git provider** (task 14): an external Gitea, configured with `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER`
   (organisation/user owning project repos, default the admin token's user) and an admin token stored in the vault
   (secret `GITEA_ADMIN_TOKEN`, name configurable via `VIBEM_GITEA_TOKEN_SECRET`; read on every call, so it can be set
   after startup). Without a URL there is no provider and repo creation fails with a clear error.

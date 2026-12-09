@@ -14,7 +14,7 @@ export interface GitProviderInput {
   env?: boolean;
 }
 
-export type GitProviderUpdate = Partial<Pick<GitProviderRow, 'url' | 'owner' | 'token_secret'>>;
+export type GitProviderUpdate = Partial<Pick<GitProviderRow, 'url' | 'owner' | 'token_secret' | 'env'>>;
 
 export function gitProviderRepository({ db, now }: RepoContext) {
   return {

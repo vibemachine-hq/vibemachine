@@ -69,12 +69,11 @@ services:
     ports: !reset []
     volumes: !override
       - vibem-data:/data
-      - vibem-gitea-token:/run/vibem-gitea:ro
     mem_limit: 384m
 YAML
 
 # 1. Nothing is built: no service of the release compose keeps a build section.
-config="$(compose --profile master --profile node --profile gitea --profile ntfy config --format json)"
+config="$(compose --profile master --profile node --profile ntfy config --format json)"
 printf '%s' "$config" | node -e '
   const c = JSON.parse(require("fs").readFileSync(0, "utf8"));
   const built = Object.entries(c.services).filter(([, s]) => s.build).map(([n]) => n);

@@ -4406,3 +4406,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   linked task reached `review`/`verified`/`done`. Agent decisions (`vibem assume`) count as used at once. Every path
   reuses an existing revisit of the item (thread line `Revisit task: <KEY>.`, older ones by their description) and
   files none when all linked tasks are cancelled (a thread note says so).
+- **2026-12-09 — The bundled Gitea profile is removed (task VM-1453, owner request).** The master's built-in git
+  server (git + registry) is the bundled git host; shipping a second one (`gitea` + `gitea-init` compose services, the
+  token-file import, `scripts/gitea-bundle-it.sh`) only cost maintenance. Supersedes decision 4's "bundled Gitea" and
+  the 2026-12-03 entry on its provisioning; Gitea stays an external git integration. Existing installs are not
+  broken: the update does not remove the container or volumes (compose leaves the orphan), and the master turns an env
+  `gitea` provider whose URL disappeared into an added provider with the same URL, owner and token secret instead of
+  leaving its projects without a provider. Rejected: keeping a deprecated profile for one release (it would keep the
+  provisioning code alive and new installs could still pick it).

@@ -77,7 +77,7 @@ docker run -d --name raw -p 8000:8000 -v /raw:/raw:ro --memory 64m python:3.12-a
 gw=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
 RAW="http://$gw:8000"
 i=0; until wget -qO /dev/null "$RAW/v-old/install.sh"; do i=$((i + 1)); [ "$i" -lt 30 ] || fail "raw server"; sleep 1; done
-# The install: the master of the release overlay without gitea; the run image is a present one.
+# The install: the master of the release overlay; the run image is a present one.
 export VIBEM_INSTALL_RAW_URL="$RAW" VIBEM_REGISTRY=localhost:5000 VIBEM_RUN_IMAGE=alpine:3.20 VIBEM_INSTALL_PROJECT=vibem-test-selfupd
 sh /tree/install.sh --dir /inst --version v-old --host 127.0.0.1 --port 3100 >/tmp/install.log 2>&1 || { cat /tmp/install.log; fail "install of v-old"; }
 running() { docker inspect "$(cd /inst && docker compose ps -q master)" --format '{{.Config.Image}} {{if .State.Health}}{{.State.Health.Status}}{{end}}'; }

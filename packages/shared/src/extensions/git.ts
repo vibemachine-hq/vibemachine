@@ -1,6 +1,6 @@
 /**
  * Git provider abstraction (SPEC §4.2, §17.4, DECISIONS 4): the master creates project repos in a git server and
- * hands runs repo-scoped credentials. Built-ins (master): Gitea (bundled or the owner's existing one) and `none` (no
+ * hands runs repo-scoped credentials. Built-ins (master): an external Gitea and `none` (no
  * provider configured); `FakeGitProvider` (`@vibem/shared/testing`) for unit tests.
  */
 import type { TaskStatus } from '../schemas/task.js';

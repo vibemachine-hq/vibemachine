@@ -157,8 +157,8 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
 
 1. Enter the setup code and choose the owner password.
 2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
-3. Choose the git hosting for projects: the master's built-in git hosting (default), an existing Gitea, or plain
-   remotes. A bundled Gitea is a compose profile of its own (see the README).
+3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
+   remotes.
 4. Add a provider account (Accounts): sign in with a Claude or Codex subscription in the browser, or paste an API key.
 5. Create the first project (Projects › New project), add its repos and a few tasks, then start a run from the project
    page — or let the scheduler start runs when tasks are ready.
@@ -228,7 +228,6 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards); `VIBEM_SCHEDULER_LOCK=off` keeps it off. |
 | `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). |
 | `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
-| `VIBEM_GITEA_ROOT_URL`, `VIBEM_GITEA_PORT` | `http://localhost:3120/`, `3120` | The bundled Gitea's public URL and port (profile `gitea`). |
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `sha-<short>`), for the run image too. |
 | `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). |
@@ -236,6 +235,26 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
+
+## Upgrading from the bundled Gitea
+
+Releases after 0.5.0 no longer ship the `gitea` compose profile (services `gitea` and `gitea-init`, VM-1453): the
+master's built-in git server is the bundled git host. An install that ran the profile keeps its repos:
+
+- The update leaves the old Gitea alone. `docker compose up -d` (without `--remove-orphans`) keeps its container
+  running as an orphan of the project, and its volumes (`<project>_vibem-gitea-data`, `<project>_vibem-gitea-token`)
+  stay. The admin token is in the vault already (`GITEA_ADMIN_TOKEN`).
+- On its first start without the profile the master turns the `gitea` git provider into an added, external Gitea with
+  the same URL (`http://gitea:3000`), owner and token secret. Projects on it and the default provider stay as they
+  were; Settings › Integrations shows it.
+- Keep Gitea: give it a home of its own, so a `docker compose down` cannot take its network away — stop the orphan
+  (`docker stop <project>-gitea-1`), start Gitea from the same data volume as a container or compose project of your
+  own with a memory limit and a published port, and set the provider's URL to that address in Settings ›
+  Integrations (or `vibem git provider set gitea --url http://<host>:<port>`).
+- Or move to the built-in server: for each project push its repos to the built-in server, point their remotes there
+  (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first);
+  make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the
+  provider, the container (`docker rm -f <project>-gitea-1`) and, after a backup, its volumes.
 
 ## Next steps
 

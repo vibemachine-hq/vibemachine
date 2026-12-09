@@ -99,7 +99,14 @@ export class GitProviderService implements ProjectGit {
       if (!this.repos.get(name)) this.repos.create({ name, kind: 'plugin', env: true });
     }
     for (const kind of BUILTIN_KINDS) {
-      if (!registry.has('git', kind)) continue;
+      if (!registry.has('git', kind)) {
+        // The env Gitea lost its URL (VM-1453: an install that ran the removed bundled Gitea profile, or
+        // VIBEM_GITEA_URL dropped): the row becomes an added provider with the same URL, owner and token secret, so
+        // its projects keep working against that Gitea as an external one instead of losing their provider.
+        const orphan = kind === 'gitea' ? this.repos.get(kind) : undefined;
+        if (orphan?.env && orphan.url) this.repos.update(kind, { env: false });
+        continue;
+      }
       const fromEnv =
         kind === 'gitea'
           ? { url: env.giteaUrl ?? null, owner: env.giteaOwner ?? null, token_secret: env.giteaTokenSecret }
@@ -108,9 +115,13 @@ export class GitProviderService implements ProjectGit {
       if (!row) this.repos.create({ name: kind, kind, env: true, ...fromEnv });
       else if (
         kind === 'gitea' &&
-        (row.url !== fromEnv.url || row.owner !== fromEnv.owner || row.token_secret !== fromEnv.token_secret)
+        (!row.env ||
+          row.url !== fromEnv.url ||
+          row.owner !== fromEnv.owner ||
+          row.token_secret !== fromEnv.token_secret)
       ) {
-        this.repos.update(kind, fromEnv);
+        // VIBEM_GITEA_URL set (again): the env owns the row.
+        this.repos.update(kind, { ...fromEnv, env: true });
       }
     }
     const active = this.repos.get(env.gitProvider) ? env.gitProvider : 'none';

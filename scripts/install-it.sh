@@ -42,7 +42,7 @@ mhost="${project}-master-1"
 cleanup() {
   if [ -f "$ndir/.env" ]; then (cd "$ndir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true; fi
   if [ -f "$dir/.env" ]; then (cd "$dir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true; fi
-  docker volume rm "${project}_vibem-data" "${project}_vibem-node-data" "${project}_vibem-gitea-token" >/dev/null 2>&1 || true
+  docker volume rm "${project}_vibem-data" "${project}_vibem-node-data" >/dev/null 2>&1 || true
   # In a run the run container is attached to the project's network, so `down` cannot remove it.
   docker network rm "${project}_default" "${project}-node_default" >/dev/null 2>&1 || true
   for t in "${tagged[@]}"; do docker rmi "$t" >/dev/null 2>&1 || true; done
@@ -67,7 +67,6 @@ services:
     ports: !reset []
     volumes: !override
       - vibem-data:/data
-      - vibem-gitea-token:/run/vibem-gitea:ro
     mem_limit: 384m
 YAML
 inst() {
