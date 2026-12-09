@@ -2805,7 +2805,9 @@ const coreRoutes = defineRoutes({
     path: '/chat-requests/:id/answer',
     summary:
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
-      'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
+      "current session). `note` (text, questions, form, owner_action, plan, diff): the owner's note with the answer, " +
+      'stored in it as `note` and delivered with it (VM-1417). ' +
+      'A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
       'A started setup-token login card is answered with `{code}`: the token goes into the vault, the code is not ' +
       'stored. ' +
@@ -2932,6 +2934,31 @@ const coreRoutes = defineRoutes({
     tags: ['runs'],
     scopes: [O, C],
     params: RunInputParams,
+    response: RunInputRecord,
+  },
+  stopRunTurn: {
+    method: 'POST',
+    path: '/runs/:id/turn/stop',
+    summary:
+      'Stop the reply in progress of a controller or chat session (task VM-1415): its node interrupts the agent and ' +
+      'keeps the session (idle, resumable); what it wrote stays, marked stopped (`run.turn_stopped`); the next ' +
+      'message resumes it. 409 not_busy when no turn runs',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: Run,
+  },
+  rerunRunInput: {
+    method: 'POST',
+    path: '/runs/:id/inputs/:input_id/rerun',
+    summary:
+      "Edit the owner's last message already sent (task VM-1415): a running turn is stopped first, then the edited " +
+      'text goes in as a new message that replaces it; the answer to the old one is superseded ' +
+      '(`run.input.superseded`). Its sender or the owner; 409 not_last when a later message exists',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: RunInputParams,
+    body: RunInputPatch,
     response: RunInputRecord,
   },
   controlRun: {

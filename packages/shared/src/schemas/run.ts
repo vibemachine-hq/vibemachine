@@ -537,6 +537,11 @@ export const RunInputRecord = named(
     dropped_at: Timestamp.nullable(),
     /** Why it was dropped: `cancelled` by its sender, or `session ended`. */
     drop_reason: z.string().nullable(),
+    /**
+     * Messages that went into the session together as one input share this id (the first one's; task VM-1416). Absent
+     * for a message that went in alone.
+     */
+    group: z.string().optional(),
   }),
 );
 export type RunInputRecord = z.infer<typeof RunInputRecord>;
@@ -585,6 +590,25 @@ export type ControllerPendingList = z.infer<typeof ControllerPendingList>;
 /** `PATCH /runs/:id/inputs/:input_id` (task VM-172): new text of a message that is still queued. */
 export const RunInputPatch = named('RunInputPatch', z.object({ text: z.string().trim().min(1).max(20_000) }));
 export type RunInputPatch = z.infer<typeof RunInputPatch>;
+
+/**
+ * An edited message (task VM-1415): the owner changed their last message after it was sent. The session gets this line
+ * in front of the new text, so it drops its answer to the earlier version; the chat strips it and marks the message
+ * edited.
+ */
+export const EDITED_MESSAGE_PREFIX =
+  '[The owner edited their previous message: disregard your answer to the earlier version and answer this one]\n\n';
+
+export function editedMessage(text: string): string {
+  return `${EDITED_MESSAGE_PREFIX}${text}`;
+}
+
+/** The text of an edited message without the line for the session, and whether it was one (task VM-1415). */
+export function editedMessageOf(text: string): { text: string; edited: boolean } {
+  return text.startsWith(EDITED_MESSAGE_PREFIX)
+    ? { text: text.slice(EDITED_MESSAGE_PREFIX.length), edited: true }
+    : { text, edited: false };
+}
 
 /**
  * `POST /runs/:id/compact` · `/projects/:id/controller/compact` · `/controller/compact` (task VM-79): compact the

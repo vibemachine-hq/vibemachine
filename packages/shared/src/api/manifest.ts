@@ -239,6 +239,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getRunInputs: { operationId: 'getRunInputs', method: 'GET', path: '/runs/:id/inputs', body: false },
   editRunInput: { operationId: 'editRunInput', method: 'PATCH', path: '/runs/:id/inputs/:input_id', body: true },
   removeRunInput: { operationId: 'removeRunInput', method: 'DELETE', path: '/runs/:id/inputs/:input_id', body: false },
+  stopRunTurn: { operationId: 'stopRunTurn', method: 'POST', path: '/runs/:id/turn/stop', body: false },
+  rerunRunInput: { operationId: 'rerunRunInput', method: 'POST', path: '/runs/:id/inputs/:input_id/rerun', body: true },
   controlRun: { operationId: 'controlRun', method: 'POST', path: '/runs/:id/control', body: true },
   raiseRunGuard: { operationId: 'raiseRunGuard', method: 'POST', path: '/runs/:id/guards/raise', body: true },
   pushRun: { operationId: 'pushRun', method: 'POST', path: '/runs/:id/push', body: false },

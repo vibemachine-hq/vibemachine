@@ -1,5 +1,6 @@
 import { boundedSet } from '../bounded-map.js';
 import {
+  editedMessage,
   nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
@@ -278,6 +279,15 @@ interface HeldInput {
   actor: string;
   attachments: NodeAttachment[];
   created_at: string;
+}
+
+/**
+ * Messages delivered together as one input (task VM-1416): in order, a rule line between them so the agent reads them
+ * as separate messages; one message goes in as it is.
+ */
+export const QUEUED_SEPARATOR = '\n\n---\n\n';
+export function joinQueued(texts: readonly string[]): string {
+  return texts.join(QUEUED_SEPARATOR);
 }
 
 /** Held messages' stored files as message attachments for a fresh session (VM-1297). */
@@ -1283,6 +1293,8 @@ export class RunService {
     stored?: PreparedAttachments,
     /** Extra data of its `run.input` event: the chat request it answers (VM-1150). */
     meta?: JsonObject,
+    /** The message's id, given by the caller (an edited message, VM-1415); else a new one. */
+    presetId?: string,
   ): Promise<Run> {
     if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
       throw HttpError.conflict(
@@ -1325,6 +1337,9 @@ export class RunService {
       }
     }
     const message = stored ? text : messageWithAttachments(text, prepared.refs);
+    const id = presetId ?? newId();
+    /** Held messages that went in with this one as one input (VM-1297): they share its group (VM-1416). */
+    let group: string | null = null;
     const files = prepared.node.length ? [prepared.node] : [];
     let queued = false;
     /** The node refused it (the session is letting go): only the idle resume delivers it. */
@@ -1358,19 +1373,22 @@ export class RunService {
       try {
         await dispatcher.resume(
           run,
-          [...held.map((m) => m.text), message].join('\n\n'),
+          joinQueued([...held.map((m) => m.text), message]),
           ...(resumeFiles.length ? [resumeFiles] : []),
         );
         this.busy.add(run.id);
         // Kept until the session's next turn starts: a lost conversation continues in a fresh session (VM-252).
         // Queued messages (`stored`) were stored already; their text carries the notes about their files.
         this.resumedWith.set(run.id, {
-          text: [...held.map((m) => m.text), text].join('\n\n'),
+          text: joinQueued([...held.map((m) => m.text), text]),
           actor,
           attachments: [...heldAsMessageAttachments(held), ...(stored ? [] : attachments)],
         });
         this.resumeLost.delete(run.id);
-        if (held.length) this.delivered(run, held);
+        if (held.length) {
+          group = held[0]!.id;
+          this.delivered(run, held, group);
+        }
       } catch (err) {
         // Back in front of anything that came in meanwhile: the next resume takes them.
         if (held.length) this.queuedInput.set(run.id, [...held, ...(this.queuedInput.get(run.id) ?? [])]);
@@ -1393,7 +1411,6 @@ export class RunService {
     // joined text again would show them twice in the chat, with the agent's attachment notes (task 537).
     if (stored) return this.opts.repos.runs.get(run.id) as Run;
     const at = new Date(this.now()).toISOString();
-    const id = newId();
     if (queued) {
       const list = this.queuedInput.get(run.id) ?? [];
       list.push({ id, text: message, actor, attachments: prepared.node, created_at: at });
@@ -1409,6 +1426,7 @@ export class RunService {
         delivered_at: at,
         dropped_at: null,
         drop_reason: null,
+        ...(group ? { group } : {}),
       });
     }
     this.opts.events?.publish({
@@ -1429,6 +1447,7 @@ export class RunService {
         mode: run.mode,
         ...meta,
         ...(queued ? { queued: true } : {}),
+        ...(group ? { group } : {}),
         ...(prepared.refs.length ? { attachments: prepared.refs } : {}),
       } as unknown as JsonObject,
     });
@@ -1493,7 +1512,7 @@ export class RunService {
     this.busy.add(run.id);
     const files = list.flatMap((m) => m.attachments);
     try {
-      await this.dispatcher.input(run, list.map((m) => m.text).join('\n\n'), ...(files.length ? [files] : []));
+      await this.dispatcher.input(run, joinQueued(list.map((m) => m.text)), ...(files.length ? [files] : []));
       this.delivered(run, list);
     } catch (err) {
       this.busy.delete(run.id);
@@ -1508,11 +1527,15 @@ export class RunService {
     }
   }
 
-  /** `run.input.delivered` for messages that reached the session (task VM-172). */
-  private delivered(run: Run, list: readonly HeldInput[]): void {
+  /**
+   * `run.input.delivered` for messages that reached the session (task VM-172). Several went in as one input: they share
+   * a `group` (the first one's id, task VM-1416), so the chat shows them as one message of several parts.
+   */
+  private delivered(run: Run, list: readonly HeldInput[], shared: string | null = null): void {
     const at = new Date(this.now()).toISOString();
+    const group = shared ?? (list.length > 1 ? list[0]!.id : null);
     for (const m of list) {
-      this.remember({ ...this.record(run.id, m, 'delivered'), delivered_at: at });
+      this.remember({ ...this.record(run.id, m, 'delivered'), delivered_at: at, ...(group ? { group } : {}) });
       this.opts.events?.publish({
         type: 'run.input.delivered',
         actor: 'system',
@@ -1520,7 +1543,12 @@ export class RunService {
         run_id: run.id,
         ...(run.node_id ? { node_id: run.node_id } : {}),
         summary: `${runLabel(run)}: queued message from ${m.actor} delivered`,
-        data: { input_id: m.id, delivered_at: at, together: list.length } as unknown as JsonObject,
+        data: {
+          input_id: m.id,
+          delivered_at: at,
+          together: list.length,
+          ...(group ? { group } : {}),
+        } as unknown as JsonObject,
       });
     }
   }
@@ -1615,6 +1643,84 @@ export class RunService {
     if (list.length === 0) this.queuedInput.delete(run.id);
     this.dropped(run, [m!], 'cancelled', actor);
     return this.inputHistory.get(run.id)!.at(-1)!;
+  }
+
+  /**
+   * `POST /runs/:id/turn/stop` (task VM-1415): stops the reply in progress — the node interrupts the agent but keeps
+   * the session (like a takeover: the run goes `idle`, resumable), so what it wrote stays and the next message resumes
+   * it; messages sent meanwhile are held and resume it. `run.turn_stopped` marks the place in the chat.
+   */
+  async stopTurn(run: Run, actor: string): Promise<Run> {
+    if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only sessions have a reply to stop`, {
+        reason: 'not_interactive',
+      });
+    }
+    if (run.status !== 'running' || !this.busy.has(run.id)) {
+      throw HttpError.conflict(`run ${run.id} has no reply in progress`, { reason: 'not_busy' });
+    }
+    if (!this.dispatcher?.takeover) throw new HttpError(503, 'unavailable', 'this master cannot reach the session');
+    await this.dispatcher.takeover(run, `reply stopped by ${actor}`);
+    const at = new Date(this.now()).toISOString();
+    this.opts.events?.publish({
+      type: 'run.turn_stopped',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: reply stopped by ${actor}`,
+      data: { stopped_at: at, mode: run.mode },
+    });
+    return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /**
+   * `POST /runs/:id/inputs/:input_id/rerun` (task VM-1415): the sender (or the owner) edits their last message after it
+   * was sent. A reply in progress is stopped first; the edited text goes in as a new message (held until the stopped
+   * session is idle, then it resumes it) with a line telling the session to drop its earlier answer;
+   * `run.input.superseded` lets the chat collapse that answer. A message still queued is just edited.
+   */
+  async rerunInput(run: Run, inputId: string, text: string, actor: string, owner: boolean): Promise<RunInputRecord> {
+    if (this.queuedInput.get(run.id)?.some((m) => m.id === inputId)) {
+      return this.editInput(run, inputId, text, actor, owner);
+    }
+    const history = this.inputHistory.get(run.id) ?? [];
+    const old = history.find((r) => r.id === inputId);
+    if (!old) throw HttpError.notFound('no such message for this run (or the master restarted since)');
+    if (!owner && old.actor !== actor) {
+      throw new HttpError(403, 'forbidden', 'only its sender or the owner may edit a message');
+    }
+    if (old.state !== 'delivered') {
+      throw HttpError.conflict(`the message was ${old.state}`, { reason: 'not_delivered', state: old.state });
+    }
+    const later = history.slice(history.indexOf(old) + 1).some((r) => r.state === 'delivered');
+    if (later || this.queuedInput.get(run.id)?.length) {
+      throw HttpError.conflict('only the last message can be edited', { reason: 'not_last' });
+    }
+    const stopping = run.status === 'running' && this.busy.has(run.id);
+    if (stopping) await this.stopTurn(run, actor);
+    const id = newId();
+    await this.input(
+      (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run,
+      editedMessage(text),
+      actor,
+      [],
+      undefined,
+      { supersedes: inputId },
+      id,
+    );
+    this.opts.events?.publish({
+      type: 'run.input.superseded',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: message edited by ${actor}${stopping ? '; the reply in progress was stopped' : ''}`,
+      data: { input_id: inputId, by: id, stopped: stopping },
+    });
+    const made = this.inputs(run).items.find((r) => r.id === id);
+    if (!made) throw HttpError.conflict('the edited message did not reach the session', { reason: 'not_delivered' });
+    return made;
   }
 
   /**
@@ -2324,7 +2430,7 @@ export class RunService {
     const list = this.queuedInput.get(run.id);
     if (!list?.length) return;
     this.queuedInput.delete(run.id);
-    const text = list.map((m) => m.text).join('\n\n');
+    const text = joinQueued(list.map((m) => m.text));
     // Already published and stored when they came in (task 537): resume with what was stored.
     const stored: PreparedAttachments = { refs: [], node: list.flatMap((m) => m.attachments) };
     void this.input(run, text, list.at(-1)!.actor, [], stored).then(
@@ -2532,7 +2638,7 @@ export class RunService {
     if (held.length) {
       pending = {
         ...pending,
-        text: [pending.text, ...held.map((m) => m.text)].join('\n\n'),
+        text: joinQueued([pending.text, ...held.map((m) => m.text)]),
         attachments: [...pending.attachments, ...heldAsMessageAttachments(held)],
       };
     }

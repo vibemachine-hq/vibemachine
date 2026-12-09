@@ -2,7 +2,7 @@
 import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
-import { ExtensionRegistry, Redactor, RUN_MODES } from '@vibem/shared';
+import { editedMessage, editedMessageOf, ExtensionRegistry, Redactor, RUN_MODES } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { IntegrationMcpProxy } from '../integrations/mcp-proxy.js';
 import { IntegrationOpsService } from '../integrations/ops.js';
@@ -64,8 +64,8 @@ beforeEach(() => {
         sent.push({ node, run });
         return Promise.resolve();
       },
-      stopRun: (_node, runId, reason) => {
-        stops.push(`${runId}:${reason}`);
+      stopRun: (_node, runId, reason, _kill, keep) => {
+        stops.push(`${runId}:${reason}${keep ? ' (kept)' : ''}`);
         return Promise.resolve(true);
       },
     },
@@ -1946,7 +1946,7 @@ describe('interactive sessions (task 360)', () => {
       await vi.waitFor(() => expect(sent.length).toBe(before + 1));
       expect(sent.at(-1)!.run).toMatchObject({
         id: codex.id,
-        prompt: 'OK, go ahead\n\nand add a README task',
+        prompt: 'OK, go ahead\n\n---\n\nand add a README task',
         resume_session: 'T1',
       });
       expect(mdb.repos.runs.get(codex.id)!.status).toBe('starting');
@@ -2179,9 +2179,13 @@ describe('turns and held messages (task VM-172)', () => {
     runs.onRunEvents(chat.id, [{ kind: 'tool' }, { kind: 'text' }]);
     expect(inputs).toHaveLength(1);
     runs.onRunEvents(chat.id, [{ kind: 'usage' }, { kind: 'result' }]);
-    await vi.waitFor(() => expect(inputs).toEqual(['first', 'second\n\nthird, edited']));
+    // One input, the messages separated by a rule line (task VM-1416).
+    await vi.waitFor(() => expect(inputs).toEqual(['first', 'second\n\n---\n\nthird, edited']));
     expect(runs.isBusy(chat.id)).toBe(true);
-    expect(types(chat.id, 'run.input.delivered').map((e) => e.input_id)).toEqual([second!.id, third!.id]);
+    expect(types(chat.id, 'run.input.delivered').map((e) => [e.input_id, e.group])).toEqual([
+      [second!.id, second!.id],
+      [third!.id, second!.id],
+    ]);
     expect(types(chat.id, 'run.input.dropped')).toEqual([
       expect.objectContaining({ input_id: fourth!.id, reason: 'cancelled' }),
     ]);
@@ -2193,6 +2197,95 @@ describe('turns and held messages (task VM-172)', () => {
     runs.onRunEvents(chat.id, [{ kind: 'result' }]);
     await runs.input(mdb.repos.runs.get(chat.id)!, 'now', 'owner');
     expect(inputs.at(-1)).toBe('now');
+  });
+
+  it('three messages queued during a turn go in as one input of the next turn, grouped (task VM-1416)', async () => {
+    const chat = withSession({ mode: 'controller', status: 'running' } as never, 'S16');
+    await runs.input(chat, 'start', 'owner');
+    for (const t of ['a', 'b', 'c']) await runs.input(chat, t, 'owner');
+    const queued = runs.inputs(chat).items.filter((i) => i.state === 'queued');
+    expect(queued.map((i) => i.text)).toEqual(['a', 'b', 'c']);
+    runs.onRunEvents(chat.id, [{ kind: 'text' }, { kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs).toEqual(['start', 'a\n\n---\n\nb\n\n---\n\nc']));
+    const group = queued[0]!.id;
+    expect(types(chat.id, 'run.input.delivered')).toEqual(
+      queued.map((q) => expect.objectContaining({ input_id: q.id, together: 3, group })),
+    );
+    expect(
+      runs
+        .inputs(chat)
+        .items.filter((i) => i.group)
+        .map((i) => [i.text, i.state, i.group]),
+    ).toEqual([
+      ['a', 'delivered', group],
+      ['b', 'delivered', group],
+      ['c', 'delivered', group],
+    ]);
+    // A cancelled one never goes in and leaves the queue (its drop says `cancelled`; the chat hides it).
+    await runs.input(chat, 'x', 'owner');
+    await runs.input(chat, 'y', 'owner');
+    const [x] = runs.inputs(chat).items.filter((i) => i.state === 'queued');
+    runs.removeInput(chat, x!.id, 'owner', true);
+    expect(
+      runs
+        .inputs(chat)
+        .items.filter((i) => i.state === 'queued')
+        .map((i) => i.text),
+    ).toEqual(['y']);
+    runs.onRunEvents(chat.id, [{ kind: 'result' }]);
+    await vi.waitFor(() => expect(inputs.at(-1)).toBe('y'));
+    // Alone: no group.
+    expect(types(chat.id, 'run.input.delivered').at(-1)).not.toHaveProperty('group');
+  });
+
+  it('Stop: the reply in progress is interrupted with the session kept; a message meanwhile resumes it (VM-1415)', async () => {
+    const chat = withSession({ mode: 'chat', status: 'running' } as never, 'S15');
+    await expect(runs.stopTurn(chat, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    await runs.input(chat, 'write a long essay', 'owner');
+    await runs.stopTurn(mdb.repos.runs.get(chat.id)!, 'owner');
+    expect(stops).toEqual([`${chat.id}:reply stopped by owner (kept)`]);
+    expect(types(chat.id, 'run.turn_stopped')).toEqual([expect.objectContaining({ mode: 'chat' })]);
+    // Sent right away: held until the node reports the session idle, then it resumes it.
+    await runs.input(mdb.repos.runs.get(chat.id)!, 'shorter please', 'owner');
+    expect(runs.inputs(chat).items.at(-1)).toMatchObject({ text: 'shorter please', state: 'queued' });
+    const before = sent.length;
+    runs.idle(mdb.repos.runs.get(chat.id)!, 'reply stopped by owner', `node:${nodeId}`);
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'shorter please', resume_session: 'S15' });
+    expect(inputs).toEqual(['write a long essay']);
+    // Not a session: refused.
+    const dev = mkRun({ mode: 'dev', status: 'running' } as never);
+    await expect(runs.stopTurn(dev, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('Edit the last sent message: the reply is stopped, the edited text resumes the session; superseded (VM-1415)', async () => {
+    const chat = withSession({ mode: 'controller', status: 'running' } as never, 'S17');
+    await runs.input(chat, 'deploy to prod', 'owner');
+    const [first] = runs.inputs(chat).items;
+    const made = await runs.rerunInput(mdb.repos.runs.get(chat.id)!, first!.id, 'deploy to staging', 'owner', true);
+    expect(stops).toEqual([`${chat.id}:reply stopped by owner (kept)`]);
+    expect(made).toMatchObject({ state: 'queued', text: editedMessage('deploy to staging') });
+    expect(editedMessageOf(made.text)).toEqual({ text: 'deploy to staging', edited: true });
+    expect(types(chat.id, 'run.input.superseded')).toEqual([
+      expect.objectContaining({ input_id: first!.id, by: made.id, stopped: true }),
+    ]);
+    expect(types(chat.id, 'run.input').at(-1)).toMatchObject({ input_id: made.id, supersedes: first!.id });
+    const before = sent.length;
+    runs.idle(mdb.repos.runs.get(chat.id)!, 'reply stopped by owner', `node:${nodeId}`);
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: editedMessage('deploy to staging'), resume_session: 'S17' });
+    // Only the last one, only its sender or the owner; a turn already over: no stop, it goes in at once.
+    await expect(runs.rerunInput(chat, first!.id, 'x', 'owner', true)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(runs.rerunInput(chat, made.id, 'x', 'controller:OTHER', false)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    mdb.repos.runs.update(chat.id, { status: 'running' } as never);
+    runs.onRunEvents(chat.id, [{ kind: 'text' }, { kind: 'result' }]);
+    const again = await runs.rerunInput(mdb.repos.runs.get(chat.id)!, made.id, 'deploy nowhere', 'owner', true);
+    expect(stops).toHaveLength(1);
+    expect(again.state).toBe('delivered');
+    expect(inputs.at(-1)).toBe(editedMessage('deploy nowhere'));
+    expect(types(chat.id, 'run.input.superseded').at(-1)).toMatchObject({ input_id: made.id, stopped: false });
   });
 
   it('compaction counts as busy; a session resuming (starting) holds messages too', async () => {
@@ -2223,7 +2316,7 @@ describe('turns and held messages (task VM-172)', () => {
     const before = sent.length;
     dispatcher.onExit(nodeId, { ...exit, run_id: codex.id });
     await vi.waitFor(() => expect(sent.length).toBe(before + 1));
-    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'one\n\ntwo', resume_session: 'T1' });
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'one\n\n---\n\ntwo', resume_session: 'T1' });
     await vi.waitFor(() => expect(types(codex.id, 'run.input.delivered')).toHaveLength(2));
 
     const ended = withSession({ mode: 'chat', status: 'running', provider: 'codex' } as never, 'T2');

@@ -6,6 +6,8 @@ import { ChatRequestCard, chatRequestBlocks } from './ChatRequestCard.js';
 import { secretAnswerBody } from './SecretRequestCard.js';
 import { mergeByTime } from './owner.js';
 import type { Block } from './model.js';
+import { answerBody, answerNote } from './chatRequestParts.js';
+import { ComposerNoteProvider } from './composerNote.js';
 
 const req = (over: Partial<ChatRequest> = {}): ChatRequest => ({
   id: '01M96Z0000000000000000000A',
@@ -155,5 +157,52 @@ describe('secret window (task VM-995)', () => {
       name: 'SHARED',
     });
     expect(secretAnswerBody('existing', 'X', 'project', null)).toBeNull();
+  });
+});
+
+describe("the composer's text as the owner's note with a widget answer (task VM-1417)", () => {
+  const inChat = (r: ChatRequest, text: string) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <ComposerNoteProvider value={{ text, clear: () => undefined }}>
+          <ChatRequestCard request={r} />
+        </ComposerNoteProvider>
+      </QueryClientProvider>,
+    );
+
+  it('the note goes with the answers of widget kinds, never with a secret or a login', () => {
+    expect(answerNote('questions', '  keep it short  ')).toBe('keep it short');
+    for (const kind of ['text', 'plan', 'diff', 'owner_action', 'form'] as const)
+      expect(answerNote(kind, 'n')).toBe('n');
+    expect(answerNote('secret', 'n')).toBeNull();
+    expect(answerNote('login', 'n')).toBeNull();
+    expect(answerNote('questions', '   ')).toBeNull();
+    expect(answerNote('questions', undefined)).toBeNull();
+    expect(answerBody({ text: 'eu' }, 'n')).toEqual({ answer: { text: 'eu' }, note: 'n' });
+    expect(answerBody({ text: 'eu' }, null)).toEqual({ answer: { text: 'eu' } });
+  });
+
+  it('a pending window says the composer text goes with its answer; empty composer, secret: no hint', () => {
+    const html = inChat(req(), 'and use the cheaper tier');
+    expect(html).toContain('data-testid="answer-note-hint"');
+    expect(html).toContain('and use the cheaper tier');
+    expect(inChat(req(), '  ')).not.toContain('answer-note-hint');
+    expect(render(req())).not.toContain('answer-note-hint');
+    const secret = req({ kind: 'secret', spec: { title: 'Token', name: 'WEB_TOKEN', type: 'token' } });
+    expect(inChat(secret, 'hello')).not.toContain('answer-note-hint');
+  });
+
+  it('an answered window shows the note under its answer', () => {
+    const html = render(
+      req({
+        state: 'answered',
+        answer: { text: 'eu-west', note: 'and keep <the> old bucket' },
+        summary: 'eu-west',
+        resolved_by: 'owner',
+        resolved_at: '2026-12-06T12:05:00.000Z',
+      }),
+    );
+    expect(html).toContain('data-testid="answer-note"');
+    expect(html).toContain('and keep &lt;the&gt; old bucket');
   });
 });

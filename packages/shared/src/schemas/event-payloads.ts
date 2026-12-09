@@ -438,10 +438,20 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   )
   // Delivery of a message to an interactive session (task VM-172): reached the session, never will, or was edited.
   .define(
-    v1('run.input.delivered', loose({ input_id: z.string(), delivered_at: z.string(), together: z.number().int() })),
+    v1(
+      'run.input.delivered',
+      loose({
+        input_id: z.string(),
+        delivered_at: z.string(),
+        together: z.number().int(),
+        group: z.string().optional(),
+      }),
+    ),
   )
   .define(v1('run.input.dropped', loose({ input_id: z.string(), dropped_at: z.string(), reason: z.string() })))
   .define(v1('run.input.updated', loose({ input_id: z.string(), text: z.string() })))
+  .define(v1('run.input.superseded', loose({ input_id: z.string(), by: z.string(), stopped: z.boolean() })))
+  .define(v1('run.turn_stopped', loose({ stopped_at: z.string(), mode: z.string() })))
   // A parallel test session became its pass's gate session (task VM-657): the previous one ended without succeeding.
   .define(v1('run.test_role', loose({ test_role: z.string(), from_run: z.string() })))
   // Messages held for a controller at its usage limit changed (task VM-645): how many wait, and until when.
