@@ -1,6 +1,13 @@
 {
   "_comment": "Which e2e tests a web change affects (task VM-212, scripts/e2e-select.mjs). Each rule: changed paths (exact file or dir prefix ending in /) -> Playwright --grep regex over the test titles. A web file that matches no rule, and any shared UI / infra file, runs the full suite (fail safe).",
   "specs": [
+    "e2e/screens-settings.spec.ts",
+    "e2e/screens-chat.spec.ts",
+    "e2e/screens-nodes.spec.ts",
+    "e2e/screens-shell.spec.ts",
+    "e2e/screens-inbox.spec.ts",
+    "e2e/screens-board-run.spec.ts",
+    "e2e/screens-project.spec.ts",
     "e2e/setup.spec.ts",
     "e2e/setup-git.spec.ts",
     "e2e/inline-secrets.spec.ts",

@@ -45,16 +45,15 @@ describe('selectE2e', () => {
     expect(s.grep).toBe('job|mcp');
     expect(s.specs).toEqual(['e2e/setup.spec.ts']);
   });
-  it('overrides: =all forces full; screens.spec.ts edits are full', () => {
+  it('overrides: =all forces full; helpers.ts edits are full; an area spec runs alone', () => {
     expect(sel(['packages/node/a.ts'], { VIBEM_GATE_E2E: 'all' }).mode).toBe('full');
-    expect(sel(['e2e/screens.spec.ts']).mode).toBe('full');
+    expect(sel(['e2e/helpers.ts']).mode).toBe('full');
+    expect(sel(['e2e/screens-chat.spec.ts']).specs).toEqual(['e2e/screens-chat.spec.ts']);
   });
   // Titles are partly generated (`screen ${name}`), so match against every string literal of the spec; at run time a
   // selection that lists no test falls back to the full suite anyway.
-  it('every rule grep matches some string of screens.spec.ts or a listed spec', () => {
-    const spec = ['e2e/screens.spec.ts', ...map.specs]
-      .map((f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8'))
-      .join('\n');
+  it('every rule grep matches some string of a listed spec (the screens-<area> files)', () => {
+    const spec = map.specs.map((f) => readFileSync(new URL('../' + f, import.meta.url), 'utf8')).join('\n');
     const titles = [...spec.matchAll(/(['"`])((?:\\.|(?!\1).)*)\1/g)].map((m) => m[2]);
     expect(titles.length).toBeGreaterThan(100);
     for (const r of map.rules) {
