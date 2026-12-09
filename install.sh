@@ -18,6 +18,9 @@
 #   --port <port>     the master's port (default 3100)
 #   --host <address>  the address browsers and run containers use to reach the master (default: this machine's
 #                     first LAN address)
+#   --digest <sha256:…>  pin the master/node image to this digest of --version (the update the owner approved, VM-1393):
+#                     refused (exit 3, nothing changed) when the tag points at another image now; a re-run of the same
+#                     version keeps the pin, another version drops it
 #   --from-source     clone the release with git and build the images on this machine instead of pulling them
 #   --no-start        only write the files (edit .env, then run install.sh again or docker compose up -d)
 #   --uninstall       stop and remove the containers; data stays (--purge: also the data volumes and --dir)
@@ -42,6 +45,7 @@ MIN_DISK_GB="${VIBEM_INSTALL_MIN_DISK_GB:-5}"
 
 role=master
 version=""
+digest=""
 dir=""
 master_url=""
 join_token=""
@@ -65,6 +69,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --role) need_value "$@"; role="$2"; shift 2 ;;
     --version) need_value "$@"; version="$2"; shift 2 ;;
+    --digest) need_value "$@"; digest="$2"; shift 2 ;;
     --master) need_value "$@"; master_url="$2"; shift 2 ;;
     --token) need_value "$@"; join_token="$2"; shift 2 ;;
     --ca-sha256) need_value "$@"; ca_sha="$2"; shift 2 ;;
@@ -87,6 +92,10 @@ case "$role" in
   *) die "--role is master or node" ;;
 esac
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
+if [ -n "$digest" ]; then
+  printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || die "--digest is sha256:<64 hex digits>"
+  [ "$from_source" = 0 ] || die "--digest pins a published image: not with --from-source"
+fi
 
 # Root for what needs it (the install directory under /opt), sudo otherwise.
 SUDO=""
@@ -203,6 +212,26 @@ if [ -z "$version" ]; then
 fi
 say "VibeMachine $version"
 
+# ── Digest pin (VM-1393) ─────────────────────────────────────────────────────
+image_name="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine"
+if [ -n "$digest" ]; then
+  # The tag must still be the approved image (VIBEM_INSTALL_VERIFY_DIGEST=0: a rollback to a reference that ran).
+  if [ "${VIBEM_INSTALL_VERIFY_DIGEST:-1}" != 0 ]; then
+    step "Checking that $image_name:$version is $digest"
+    $DOCKER pull -q "$image_name:$version" >/dev/null || die "could not pull $image_name:$version"
+    if ! $DOCKER image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_name:$version" |
+      grep -qx "$image_name@$digest"; then
+      printf 'install.sh: %s now points at another image than %s: refused, nothing changed\n' \
+        "$image_name:$version" "$digest" >&2
+      exit 3
+    fi
+  fi
+elif [ "$installed" = 1 ] && [ "$from_source" = 0 ] &&
+  [ "$version" = "$(sed -n 's/^VIBEM_INSTALL_VERSION=//p' "$dir/.env")" ]; then
+  # A re-run of the same version keeps its pin; another version drops it.
+  digest="$(sed -n 's/^VIBEM_INSTALL_DIGEST=//p' "$dir/.env" | head -n1)"
+fi
+
 # ── Files ────────────────────────────────────────────────────────────────────
 step "Preparing $dir"
 uid="${SUDO_UID:-$(id -u)}"
@@ -268,6 +297,10 @@ keep=""
   say "VIBEM_INSTALL_DIR=$dir"
   say "VIBEM_INSTALL_VERSION=$version"
   say "VIBEM_TAG=$version"
+  if [ -n "$digest" ]; then
+    say "VIBEM_INSTALL_DIGEST=$digest"
+    say "VIBEM_IMAGE=$image_name:$version@$digest"
+  fi
   [ -z "${VIBEM_REGISTRY:-}" ] || say "VIBEM_REGISTRY=$VIBEM_REGISTRY"
   [ -z "$run_image" ] || say "VIBEM_RUN_IMAGE=$run_image"
   say "VIBEM_UID=$uid"

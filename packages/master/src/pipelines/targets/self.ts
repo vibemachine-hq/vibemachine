@@ -5,12 +5,15 @@
  * with the install directory mounted at its host path:
  *
  * - `backup`: the master's own backup (the backup service, no API token), output `backup=<path>`.
- * - `update`: output `previous=<running tag>`, then starts the detached helper `vibem-self-update-<run>` that downloads
- *   the target release's install.sh and runs `install.sh --version $TAG` on the install (compose files, `.env`, pull,
- *   `compose up -d`, health check). An unhealthy start rolls back in the helper: install.sh of the previous version with
- *   `--no-start`, the backup restored (`vibem-master restore --force` in a one-off master container), the previous
- *   version started. The helper survives the master's restart; its exit code is the result (0 updated, 1 rolled back,
- *   2 failed).
+ * - `update`: output `previous=<running tag>` (and `previous_digest` when the running image is pinned), then starts
+ *   the detached helper `vibem-self-update-<run>` that downloads the target release's install.sh and runs
+ *   `install.sh --version $TAG` on the install (compose files, `.env`, pull, `compose up -d`, health check). With
+ *   `DIGEST` (the digest the owner approved, VM-62/VM-1393) it runs `install.sh --digest $DIGEST`: install.sh refuses
+ *   when the tag points at another image now (exit 3, nothing changed) and pins the master image to
+ *   `<image>:<tag>@<digest>`. An unhealthy start rolls back in the helper: install.sh of the previous version with
+ *   `--no-start` (pinned to the previous digest when it was), the backup restored (`vibem-master restore --force` in a
+ *   one-off master container), the previous version started. The helper survives the master's restart; its exit code
+ *   is the result (0 updated, 1 rolled back, 2 failed, 3 refused: the tag's digest is not the approved one).
  * - `wait` (mark it `resume_after_restart`): waits for that helper, logs its output and answers its exit code.
  * - `rollback`: the same rollback in a detached helper (`…-rollback`); returns at once (the master restarts).
  * Global pipelines only.
@@ -38,8 +41,9 @@ const POLL_MS = 2000;
 const LOG_TAIL = 80;
 
 /**
- * The helper (POSIX sh on the docker CLI image: busybox, docker, compose). Env: MODE update|rollback, TAG, PREVIOUS,
- * DIR, METHOD, RAW_URL, BACKUP. Exit 0 = done, 1 = the update failed and was rolled back, 2 = failed.
+ * The helper (POSIX sh on the docker CLI image: busybox, docker, compose). Env: MODE update|rollback, TAG, DIGEST,
+ * PREVIOUS, PREVIOUS_DIGEST, DIR, METHOD, RAW_URL, BACKUP. Exit 0 = done, 1 = the update failed and was rolled back,
+ * 2 = failed, 3 = refused before anything changed (install.sh: the tag is not the approved DIGEST).
  */
 export const SELF_UPDATE_HELPER_SCRIPT = String.raw`
 set -u
@@ -65,11 +69,13 @@ installer() { # installer <tag> [args]: install.sh of that release
   fi
   sh "$tmp/install-$tag.sh" --dir "$DIR" --version "$tag" $src "$@"
 }
+# The rollback goes back to the previous reference: pinned to its digest when it was (no tag check: it ran before).
+prev_pin() { [ -z "\${PREVIOUS_DIGEST:-}" ] || echo "--digest \${PREVIOUS_DIGEST}"; }
 rollback() { # rollback <tag>: the previous version's files, the backup, then start it
   prev=$1
   [ -n "$prev" ] || { say "no previous version recorded"; return 1; }
   say "rolling back to $prev"
-  installer "$prev" --no-start || return 1
+  VIBEM_INSTALL_VERIFY_DIGEST=0 installer "$prev" --no-start $(prev_pin) || return 1
   if [ -n "$BACKUP" ]; then
     say "restoring $BACKUP"
     docker compose stop master || true
@@ -77,14 +83,17 @@ rollback() { # rollback <tag>: the previous version's files, the backup, then st
   else
     say "no backup recorded: only the version goes back"
   fi
-  installer "$prev"
+  VIBEM_INSTALL_VERIFY_DIGEST=0 installer "$prev" $(prev_pin)
 }
 case "$MODE" in
   update)
-    say "updating $DIR from \${PREVIOUS:-?} to $TAG"
+    say "updating $DIR from \${PREVIOUS:-?} to $TAG\${DIGEST:+ pinned to $DIGEST}"
     # A moment for the pipeline to record the update step before the master restarts.
     sleep "\${SELF_UPDATE_APPLY_DELAY:-3}"
-    if installer "$TAG"; then say "healthy on $TAG"; exit 0; fi
+    pin=""; [ -z "\${DIGEST:-}" ] || pin="--digest $DIGEST"
+    installer "$TAG" $pin; rc=$?
+    if [ "$rc" = 0 ]; then say "healthy on $TAG"; exit 0; fi
+    if [ "$rc" = 3 ]; then say "refused: $TAG is not the approved image $DIGEST; nothing changed"; exit 3; fi
     say "the update to $TAG failed"
     if [ "$PREVIOUS" = "$TAG" ]; then exit 2; fi
     if rollback "$PREVIOUS"; then say "rolled back to $PREVIOUS"; exit 1; fi
@@ -114,6 +123,8 @@ export interface SelfTargetOptions {
   backup?: ((log: (line: string) => void) => Promise<string>) | undefined;
   /** The running image's tag (`VIBEM_IMAGE`), the version a rollback goes back to. */
   currentTag: () => string | null;
+  /** The running image's digest when it is pinned (`…:<tag>@sha256:<hex>`, VM-1393): a rollback keeps that pin. */
+  currentDigest?: (() => string | null) | undefined;
   /** This master's container id (its host name in Docker), to find the host path of its Docker socket. */
   selfContainer?: string | undefined;
   helperImage?: string | undefined;
@@ -144,6 +155,7 @@ function helperEnv(c: Inspect): Record<string, string> {
 }
 
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$/;
+const DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
 
 interface Inspect {
   State?: { Status?: string; Running?: boolean; ExitCode?: number };
@@ -208,22 +220,40 @@ export class SelfTarget implements PipelineTargetRunner {
       case 'update': {
         const tag = ctx.env.TAG ?? '';
         if (!TAG_RE.test(tag)) throw new Error(`TAG is not an image tag: "${tag}"`);
+        const digest = ctx.env.DIGEST?.trim() ?? '';
+        if (digest && !DIGEST_RE.test(digest)) throw new Error(`DIGEST is not an image digest: "${digest}"`);
         const previous = this.opts.currentTag() ?? '';
-        await this.startHelper(ctx, 'update', tag, previous);
-        ctx.log(`updating from ${previous || '?'} to ${tag} in ${helperName(ctx.run.id)} (detached)\n`);
-        return { exit_code: 0, output: `previous=${previous}\n` };
+        const previousDigest = this.currentDigest();
+        await this.startHelper(ctx, 'update', { tag, digest, previous, previousDigest });
+        ctx.log(
+          `updating from ${previous || '?'} to ${tag}${digest ? ` pinned to ${digest}` : ''} in ${helperName(ctx.run.id)} (detached)\n`,
+        );
+        return {
+          exit_code: 0,
+          output: `previous=${previous}\n${previousDigest ? `previous_digest=${previousDigest}\n` : ''}`,
+        };
       }
       case 'wait':
         return this.wait(ctx);
       case 'rollback': {
-        const previous = ctx.env.VIBEM_STEP_UPDATE_PREVIOUS ?? this.opts.currentTag() ?? '';
-        await this.startHelper(ctx, 'rollback', previous, previous);
+        const recorded = ctx.env.VIBEM_STEP_UPDATE_PREVIOUS;
+        const previous = recorded ?? this.opts.currentTag() ?? '';
+        // The update step's record, else (no update step ran) the running image's own pin.
+        const pinned =
+          recorded !== undefined ? (ctx.env.VIBEM_STEP_UPDATE_PREVIOUS_DIGEST ?? '') : this.currentDigest();
+        const previousDigest = DIGEST_RE.test(pinned) ? pinned : '';
+        await this.startHelper(ctx, 'rollback', { tag: previous, digest: '', previous, previousDigest });
         ctx.log(`rolling back to ${previous || '?'} in ${helperName(ctx.run.id, true)} (detached)\n`);
         return { exit_code: 0 };
       }
       default:
         throw new Error(`unknown self action ${String(action)}`);
     }
+  }
+
+  private currentDigest(): string {
+    const d = this.opts.currentDigest?.() ?? '';
+    return DIGEST_RE.test(d) ? d : '';
   }
 
   /** The host path of the Docker socket this master uses (its own mount), else the default. */
@@ -243,7 +273,11 @@ export class SelfTarget implements PipelineTargetRunner {
     return '/var/run/docker.sock';
   }
 
-  private async startHelper(ctx: PipelineStepContext, mode: 'update' | 'rollback', tag: string, previous: string) {
+  private async startHelper(
+    ctx: PipelineStepContext,
+    mode: 'update' | 'rollback',
+    ref: { tag: string; digest: string; previous: string; previousDigest: string },
+  ) {
     const name = helperName(ctx.run.id, mode === 'rollback');
     const existing = await this.inspect(name);
     if (existing) {
@@ -259,8 +293,10 @@ export class SelfTarget implements PipelineTargetRunner {
     const dir = this.opts.install!.dir!;
     const env = {
       MODE: mode,
-      TAG: tag,
-      PREVIOUS: previous,
+      TAG: ref.tag,
+      DIGEST: ref.digest,
+      PREVIOUS: ref.previous,
+      PREVIOUS_DIGEST: ref.previousDigest,
       DIR: dir,
       METHOD: this.opts.install!.method,
       RAW_URL: this.opts.rawUrl ?? DEFAULT_INSTALL_RAW_URL,
@@ -326,7 +362,7 @@ export class SelfTarget implements PipelineTargetRunner {
           ? env.BACKUP
             ? { backup: env.BACKUP }
             : {}
-          : { previous: env.PREVIOUS ?? '' };
+          : { previous: env.PREVIOUS ?? '', ...(env.PREVIOUS_DIGEST ? { previous_digest: env.PREVIOUS_DIGEST } : {}) };
     }
     return {
       resume_at: pipeline.steps[at]!.name,
@@ -345,20 +381,22 @@ export class SelfTarget implements PipelineTargetRunner {
         const code = c.State.ExitCode ?? 2;
         const tail = await this.opts.docker.logs(name, { tail: LOG_TAIL }).catch(() => '');
         if (tail) ctx.log(tail.endsWith('\n') ? tail : `${tail}\n`);
-        const { TAG: tag = '', PREVIOUS: previous = '', BACKUP: backup = '' } = helperEnv(c);
+        const { TAG: tag = '', DIGEST: digest = '', PREVIOUS: previous = '', BACKUP: backup = '' } = helperEnv(c);
         const to = tag ? ` to ${tag}` : '';
         const result =
           code === 0
-            ? `updated${to}`
+            ? `updated${to}${digest ? ` (${digest})` : ''}`
             : code === 1
               ? `the update${to} failed and was rolled back${previous ? ` to ${previous}` : ''}` +
                 (backup ? ' with the backup restored' : '')
-              : `the update${to} failed and could not be rolled back: see the step log`;
+              : code === 3
+                ? `the update${to} was refused: the tag no longer points at the approved image ${digest}; nothing changed`
+                : `the update${to} failed and could not be rolled back: see the step log`;
         ctx.log(`${result}\n`);
         await this.opts.docker.json('DELETE', `/containers/${encodeURIComponent(name)}?force=true`).catch(() => {});
         return {
           exit_code: code,
-          output: `result=${code === 0 ? 'updated' : code === 1 ? 'rolled_back' : 'failed'}\n`,
+          output: `result=${code === 0 ? 'updated' : code === 1 ? 'rolled_back' : code === 3 ? 'refused' : 'failed'}\n`,
           ...(code === 0 ? {} : { error: result }),
         };
       }

@@ -7244,7 +7244,15 @@ updated, 1 the update failed and was rolled back, 2 failed — and removes it) a
 detached). The helper's rollback: install.sh of the previous version with `--no-start`, `docker compose stop master`,
 `vibem-master restore <backup> --force` in a one-off master container, install.sh of the previous version. Then an
 `http` health check of the master (5 retries, `on_failure: rollback`) and the rollback step `restore` (`self:
-rollback`). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
+rollback`). *Digest pin (VM-1393):* with `DIGEST` (Update now passes the digest the check found) the helper runs
+`install.sh --digest $DIGEST`: install.sh pulls `<registry>/vibemachine:<tag>`, refuses with exit 3 before writing
+anything when the tag's digest is not `DIGEST` (the helper exits 3, `wait` fails with `… was refused: the tag no longer
+points at the approved image …; nothing changed`, output `result=refused`, no rollback), else writes
+`VIBEM_INSTALL_DIGEST` and `VIBEM_IMAGE=<registry>/vibemachine:<tag>@<digest>` into `.env` (the master/node image runs
+by digest; the run image stays the release's tag: the check knows only the master image's digest). A re-run of the same
+version keeps the pin, another version drops it. `update` also outputs `previous_digest` when the running image is
+pinned (`VIBEM_IMAGE`); the rollback (helper or `rollback` step) installs the previous version pinned to it again
+(`VIBEM_INSTALL_VERIFY_DIGEST=0`: no tag check for a reference that ran). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
 failed and was rolled back to v0.5.1 with the backup restored`; exit 2: `… could not be rolled back: see the step
 log`), which Settings › Updates shows as the run's error. The rollback restores the backup the run's own `backup` step
 took, so the restarted master finds the run rewound to `backup` running (VM-1395): the `self` target's reconcile
