@@ -5,10 +5,13 @@
  * `/runs/:id/inputs/:input_id/rerun`, and the earlier answer is then one collapsed "Earlier answer" row. At 1280 px and
  * 390 px (projects desktop/phone). The session's state is stubbed: the seeded global controller has no live node.
  */
-import { editedMessage } from '@vibem/shared';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, quiet, test, type Page, type TestInfo } from './fixtures.js';
+
+// `editedMessage()` of @vibem/shared (e2e does not import the workspace packages).
+const editedMessage = (text: string) =>
+  `[The owner edited their previous message: disregard your answer to the earlier version and answer this one]\n\n${text}`;
 
 const SHOTS = process.env.VIBEM_E2E_SHOTS ?? '/var/tmp/VibeMachine-shots/e2e';
 const base = () => process.env.VIBEM_E2E_BASE!;
@@ -205,6 +208,9 @@ test('controller chat: Stop the reply in progress, Edit the last sent message, t
   await expect(transcript).toContainText('replaced by an edit');
   await expect(transcript).toContainText('Deploying shop to staging instead');
   await expect(transcript).not.toContainText('[The owner edited');
+  // The edited message is now the last one: it can be edited again (a sleeping session loads its delivery list too).
+  await expect(transcript.getByRole('button', { name: 'Edit message' })).toHaveCount(1);
+  await expect(transcript.locator('[data-superseded]').getByRole('button', { name: 'Edit message' })).toHaveCount(0);
   await shot(page, info, 'vm1415-chat-superseded');
   await earlier.click();
   await expect(transcript).toContainText('Deploying shop to prod');

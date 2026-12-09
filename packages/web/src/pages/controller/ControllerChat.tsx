@@ -240,7 +240,11 @@ export function ControllerChat({
   const [text, setText] = useDraft(draftKey ?? null);
   const att = useComposerAttachments(draftKey ?? null);
   // Messages waiting for the agent's turn (task VM-173): the composer says how many.
-  const delivery = useRunDelivery(run?.id ?? '', !!run && LIVE_STATUSES.has(run.status)).data;
+  // A sleeping session too: its last message may be edited (task VM-1415).
+  const delivery = useRunDelivery(
+    run?.id ?? '',
+    !!run && (LIVE_STATUSES.has(run.status) || run.status === 'idle'),
+  ).data;
   const queuedCount = queuedOf(delivery?.items).length;
   // Transcript blocks shown: opening a chat starts at its end, new messages follow while the owner is at the bottom.
   const [count, setCount] = useState(0);
