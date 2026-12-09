@@ -2920,6 +2920,31 @@ const coreRoutes = defineRoutes({
     params: RunInputParams,
     response: RunInputRecord,
   },
+  stopRunTurn: {
+    method: 'POST',
+    path: '/runs/:id/turn/stop',
+    summary:
+      'Stop the reply in progress of a controller or chat session (task VM-1415): its node interrupts the agent and ' +
+      'keeps the session (idle, resumable); what it wrote stays, marked stopped (`run.turn_stopped`); the next ' +
+      'message resumes it. 409 not_busy when no turn runs',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: Run,
+  },
+  rerunRunInput: {
+    method: 'POST',
+    path: '/runs/:id/inputs/:input_id/rerun',
+    summary:
+      "Edit the owner's last message already sent (task VM-1415): a running turn is stopped first, then the edited " +
+      'text goes in as a new message that replaces it; the answer to the old one is superseded ' +
+      '(`run.input.superseded`). Its sender or the owner; 409 not_last when a later message exists',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: RunInputParams,
+    body: RunInputPatch,
+    response: RunInputRecord,
+  },
   controlRun: {
     method: 'POST',
     path: '/runs/:id/control',

@@ -281,6 +281,18 @@ export function registerRunRoutes(
     registerRoute(api, routes.removeRunInput, deps, ({ params, principal }) =>
       runs.removeInput(runs.load(params.id), params.input_id, actorOf(principal), principal?.grant.kind === 'owner'),
     );
+    registerRoute(api, routes.stopRunTurn, deps, ({ params, principal }) =>
+      runs.stopTurn(runs.load(params.id), actorOf(principal)),
+    );
+    registerRoute(api, routes.rerunRunInput, deps, ({ params, body, principal }) =>
+      runs.rerunInput(
+        runs.load(params.id),
+        params.input_id,
+        body.text,
+        actorOf(principal),
+        principal?.grant.kind === 'owner',
+      ),
+    );
     registerRoute(api, routes.controlRun, deps, ({ params, body, principal }) =>
       runs.control(runs.load(params.id), body, actorOf(principal)),
     );

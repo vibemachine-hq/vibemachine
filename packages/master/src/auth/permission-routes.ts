@@ -80,6 +80,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   steerRun: 'runs.steer',
   editRunInput: 'runs.steer',
   removeRunInput: 'runs.steer',
+  stopRunTurn: 'runs.steer',
+  rerunRunInput: 'runs.steer',
   // Activity
   search: 'activity.search',
   listActivity: 'activity.read',

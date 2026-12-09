@@ -592,6 +592,25 @@ export const RunInputPatch = named('RunInputPatch', z.object({ text: z.string().
 export type RunInputPatch = z.infer<typeof RunInputPatch>;
 
 /**
+ * An edited message (task VM-1415): the owner changed their last message after it was sent. The session gets this line
+ * in front of the new text, so it drops its answer to the earlier version; the chat strips it and marks the message
+ * edited.
+ */
+export const EDITED_MESSAGE_PREFIX =
+  '[The owner edited their previous message: disregard your answer to the earlier version and answer this one]\n\n';
+
+export function editedMessage(text: string): string {
+  return `${EDITED_MESSAGE_PREFIX}${text}`;
+}
+
+/** The text of an edited message without the line for the session, and whether it was one (task VM-1415). */
+export function editedMessageOf(text: string): { text: string; edited: boolean } {
+  return text.startsWith(EDITED_MESSAGE_PREFIX)
+    ? { text: text.slice(EDITED_MESSAGE_PREFIX.length), edited: true }
+    : { text, edited: false };
+}
+
+/**
  * `POST /runs/:id/compact` · `/projects/:id/controller/compact` · `/controller/compact` (task VM-79): compact the
  * session's context in place; `instructions` = what the summary should keep (`/compact <instructions>`).
  */

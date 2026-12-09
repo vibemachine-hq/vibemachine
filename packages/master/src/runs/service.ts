@@ -1,5 +1,6 @@
 import { boundedSet } from '../bounded-map.js';
 import {
+  editedMessage,
   nodeSetting,
   OOM_CHILD_NOTE,
   parseProviderRef,
@@ -1292,6 +1293,8 @@ export class RunService {
     stored?: PreparedAttachments,
     /** Extra data of its `run.input` event: the chat request it answers (VM-1150). */
     meta?: JsonObject,
+    /** The message's id, given by the caller (an edited message, VM-1415); else a new one. */
+    presetId?: string,
   ): Promise<Run> {
     if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
       throw HttpError.conflict(
@@ -1334,7 +1337,7 @@ export class RunService {
       }
     }
     const message = stored ? text : messageWithAttachments(text, prepared.refs);
-    const id = newId();
+    const id = presetId ?? newId();
     /** Held messages that went in with this one as one input (VM-1297): they share its group (VM-1416). */
     let group: string | null = null;
     const files = prepared.node.length ? [prepared.node] : [];
@@ -1640,6 +1643,84 @@ export class RunService {
     if (list.length === 0) this.queuedInput.delete(run.id);
     this.dropped(run, [m!], 'cancelled', actor);
     return this.inputHistory.get(run.id)!.at(-1)!;
+  }
+
+  /**
+   * `POST /runs/:id/turn/stop` (task VM-1415): stops the reply in progress — the node interrupts the agent but keeps
+   * the session (like a takeover: the run goes `idle`, resumable), so what it wrote stays and the next message resumes
+   * it; messages sent meanwhile are held and resume it. `run.turn_stopped` marks the place in the chat.
+   */
+  async stopTurn(run: Run, actor: string): Promise<Run> {
+    if (run.mode !== 'controller' && run.mode !== 'chat' && !run.takeover) {
+      throw HttpError.conflict(`run ${run.id} is a ${run.mode} run; only sessions have a reply to stop`, {
+        reason: 'not_interactive',
+      });
+    }
+    if (run.status !== 'running' || !this.busy.has(run.id)) {
+      throw HttpError.conflict(`run ${run.id} has no reply in progress`, { reason: 'not_busy' });
+    }
+    if (!this.dispatcher?.takeover) throw new HttpError(503, 'unavailable', 'this master cannot reach the session');
+    await this.dispatcher.takeover(run, `reply stopped by ${actor}`);
+    const at = new Date(this.now()).toISOString();
+    this.opts.events?.publish({
+      type: 'run.turn_stopped',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: reply stopped by ${actor}`,
+      data: { stopped_at: at, mode: run.mode },
+    });
+    return this.opts.repos.runs.get(run.id) as Run;
+  }
+
+  /**
+   * `POST /runs/:id/inputs/:input_id/rerun` (task VM-1415): the sender (or the owner) edits their last message after it
+   * was sent. A reply in progress is stopped first; the edited text goes in as a new message (held until the stopped
+   * session is idle, then it resumes it) with a line telling the session to drop its earlier answer;
+   * `run.input.superseded` lets the chat collapse that answer. A message still queued is just edited.
+   */
+  async rerunInput(run: Run, inputId: string, text: string, actor: string, owner: boolean): Promise<RunInputRecord> {
+    if (this.queuedInput.get(run.id)?.some((m) => m.id === inputId)) {
+      return this.editInput(run, inputId, text, actor, owner);
+    }
+    const history = this.inputHistory.get(run.id) ?? [];
+    const old = history.find((r) => r.id === inputId);
+    if (!old) throw HttpError.notFound('no such message for this run (or the master restarted since)');
+    if (!owner && old.actor !== actor) {
+      throw new HttpError(403, 'forbidden', 'only its sender or the owner may edit a message');
+    }
+    if (old.state !== 'delivered') {
+      throw HttpError.conflict(`the message was ${old.state}`, { reason: 'not_delivered', state: old.state });
+    }
+    const later = history.slice(history.indexOf(old) + 1).some((r) => r.state === 'delivered');
+    if (later || this.queuedInput.get(run.id)?.length) {
+      throw HttpError.conflict('only the last message can be edited', { reason: 'not_last' });
+    }
+    const stopping = run.status === 'running' && this.busy.has(run.id);
+    if (stopping) await this.stopTurn(run, actor);
+    const id = newId();
+    await this.input(
+      (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run,
+      editedMessage(text),
+      actor,
+      [],
+      undefined,
+      { supersedes: inputId },
+      id,
+    );
+    this.opts.events?.publish({
+      type: 'run.input.superseded',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: message edited by ${actor}${stopping ? '; the reply in progress was stopped' : ''}`,
+      data: { input_id: inputId, by: id, stopped: stopping },
+    });
+    const made = this.inputs(run).items.find((r) => r.id === id);
+    if (!made) throw HttpError.conflict('the edited message did not reach the session', { reason: 'not_delivered' });
+    return made;
   }
 
   /**

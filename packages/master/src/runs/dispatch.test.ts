@@ -2,7 +2,7 @@
 import { PromptService } from '../prompts/service.js';
 import { GitReadProxy, READ_PROXY_USER } from '../git/read-proxy.js';
 import type { NodeRunStartMessage, Project, Run } from '@vibem/shared';
-import { ExtensionRegistry, Redactor, RUN_MODES } from '@vibem/shared';
+import { editedMessage, editedMessageOf, ExtensionRegistry, Redactor, RUN_MODES } from '@vibem/shared';
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
 import { IntegrationMcpProxy } from '../integrations/mcp-proxy.js';
 import { IntegrationOpsService } from '../integrations/ops.js';
@@ -64,8 +64,8 @@ beforeEach(() => {
         sent.push({ node, run });
         return Promise.resolve();
       },
-      stopRun: (_node, runId, reason) => {
-        stops.push(`${runId}:${reason}`);
+      stopRun: (_node, runId, reason, _kill, keep) => {
+        stops.push(`${runId}:${reason}${keep ? ' (kept)' : ''}`);
         return Promise.resolve(true);
       },
     },
@@ -2236,6 +2236,56 @@ describe('turns and held messages (task VM-172)', () => {
     await vi.waitFor(() => expect(inputs.at(-1)).toBe('y'));
     // Alone: no group.
     expect(types(chat.id, 'run.input.delivered').at(-1)).not.toHaveProperty('group');
+  });
+
+  it('Stop: the reply in progress is interrupted with the session kept; a message meanwhile resumes it (VM-1415)', async () => {
+    const chat = withSession({ mode: 'chat', status: 'running' } as never, 'S15');
+    await expect(runs.stopTurn(chat, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    await runs.input(chat, 'write a long essay', 'owner');
+    await runs.stopTurn(mdb.repos.runs.get(chat.id)!, 'owner');
+    expect(stops).toEqual([`${chat.id}:reply stopped by owner (kept)`]);
+    expect(types(chat.id, 'run.turn_stopped')).toEqual([expect.objectContaining({ mode: 'chat' })]);
+    // Sent right away: held until the node reports the session idle, then it resumes it.
+    await runs.input(mdb.repos.runs.get(chat.id)!, 'shorter please', 'owner');
+    expect(runs.inputs(chat).items.at(-1)).toMatchObject({ text: 'shorter please', state: 'queued' });
+    const before = sent.length;
+    runs.idle(mdb.repos.runs.get(chat.id)!, 'reply stopped by owner', `node:${nodeId}`);
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: 'shorter please', resume_session: 'S15' });
+    expect(inputs).toEqual(['write a long essay']);
+    // Not a session: refused.
+    const dev = mkRun({ mode: 'dev', status: 'running' } as never);
+    await expect(runs.stopTurn(dev, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+  });
+
+  it('Edit the last sent message: the reply is stopped, the edited text resumes the session; superseded (VM-1415)', async () => {
+    const chat = withSession({ mode: 'controller', status: 'running' } as never, 'S17');
+    await runs.input(chat, 'deploy to prod', 'owner');
+    const [first] = runs.inputs(chat).items;
+    const made = await runs.rerunInput(mdb.repos.runs.get(chat.id)!, first!.id, 'deploy to staging', 'owner', true);
+    expect(stops).toEqual([`${chat.id}:reply stopped by owner (kept)`]);
+    expect(made).toMatchObject({ state: 'queued', text: editedMessage('deploy to staging') });
+    expect(editedMessageOf(made.text)).toEqual({ text: 'deploy to staging', edited: true });
+    expect(types(chat.id, 'run.input.superseded')).toEqual([
+      expect.objectContaining({ input_id: first!.id, by: made.id, stopped: true }),
+    ]);
+    expect(types(chat.id, 'run.input').at(-1)).toMatchObject({ input_id: made.id, supersedes: first!.id });
+    const before = sent.length;
+    runs.idle(mdb.repos.runs.get(chat.id)!, 'reply stopped by owner', `node:${nodeId}`);
+    await vi.waitFor(() => expect(sent.length).toBe(before + 1));
+    expect(sent.at(-1)!.run).toMatchObject({ prompt: editedMessage('deploy to staging'), resume_session: 'S17' });
+    // Only the last one, only its sender or the owner; a turn already over: no stop, it goes in at once.
+    await expect(runs.rerunInput(chat, first!.id, 'x', 'owner', true)).rejects.toMatchObject({ statusCode: 409 });
+    await expect(runs.rerunInput(chat, made.id, 'x', 'controller:OTHER', false)).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    mdb.repos.runs.update(chat.id, { status: 'running' } as never);
+    runs.onRunEvents(chat.id, [{ kind: 'text' }, { kind: 'result' }]);
+    const again = await runs.rerunInput(mdb.repos.runs.get(chat.id)!, made.id, 'deploy nowhere', 'owner', true);
+    expect(stops).toHaveLength(1);
+    expect(again.state).toBe('delivered');
+    expect(inputs.at(-1)).toBe(editedMessage('deploy nowhere'));
+    expect(types(chat.id, 'run.input.superseded').at(-1)).toMatchObject({ input_id: made.id, stopped: false });
   });
 
   it('compaction counts as busy; a session resuming (starting) holds messages too', async () => {
