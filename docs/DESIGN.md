@@ -63,7 +63,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 - **Nav items**: Dashboard, Inbox (badge = open items, orange), Activity, Projects, Nodes, Accounts,
   Settings. Global search in the top bar (Ctrl K opens a command palette).
 - **Project page**: header (name, status pill, meta in mono, Pause, "Run now ▾" split button with mode choice) +
-  tab bar: Controller (default) · Board · Milestones · Runs (live count) · Chats · Memory · Repos · Settings.
+  tab bar: Controller (default) · Board · Runs (live count) · Workbench · Memory · Automation · Settings (VM-1440).
   Active tab = 2 px orange underline.
 - **Wide screens** (task VM-386): every page's content is one centred column of at most **1240 px** (`mx-auto
   max-w-[1240px]`) — work surfaces (Board, Lanes, Runs, Activity, Usage, tables) and reading pages (Inbox, Search,
@@ -112,13 +112,13 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `Segmented` | on_limit policy (wait/fallback/ask), view toggles, small enums in forms and dialogs. **As wide as its options, never wider** (VM-249): inline, left-aligned with the field's other controls; a flex column or grid parent never stretches it with empty space after the last option (the component is `w-fit max-w-full`; do not give it or its wrapper `w-full`/`flex-1`). Height matches the controls beside it: 32 px on desktop (26 px segments), 48 px on phones (44 px touch segments). On phones it may span the full width only when its options split it evenly; labels that do not fit wrap inside their segment (or the field uses a select); one-line strips (`nowrap`) sit in a horizontally scrolling wrapper. Checked on every screen by the sweeps in `e2e/screens-shell.spec.ts` |
 | `CommandPalette` | Ctrl K: modal over a scrim; groups "Actions" (verb + object, e.g. "Run now · SyncMusic · test") and "Jump to"; ↑↓/↵/Tab hints in the footer |
 | `ProjectTabs` | **VM-1440 (design VM-1426, supersedes the VM-1144 More row):** compact project header — name, rename, pin, status pill, meta on one row; **Needs you · N** (`NeedsYouButton`: inbox icon + this project's open inbox count → `/inbox?project=<slug>`, hidden at 0), Pause, Run now ▾; one status line (`ProjectSchedulerLine`) — then seven tabs Controller · Board · Runs · Workbench · Memory · Automation · Settings, no More. Phone: one sticky row (name, a non-active state pill, Needs you icon + count, Pause icon, Run ▾, ⋮ `ProjectMenu` with Rename / Pin / Copy slug), the status line on one row scrolling sideways, the tabs: ≤ 130 px below the banner. Old tab URLs redirect to the new homes (Board › Lanes / Milestones views, Controller › Chats, Workbench › Containers, Settings › Repos, Automation sections, the global Inbox) and show a one-time `MovedToast`. Until VM-1442…1447 redraw them, the new homes show the earlier pages (below). Earlier: tabs Controller · Board · Milestones · Lanes · Runs · Inbox · Chats · Workbench · Memory · Settings, then More ▾ with Containers · Repos · Automations · Runbooks (VM-1144) (Lanes, task VM-1014: every lane setting the CLI has — name, owned paths, preferred model and node with Save, strict order with its policy, wait for merge, the task order with drag and drop, add/remove tasks, Close lane… — the owner-set `parallel.max_lanes` with a link to Settings → Models, + Lane and the closed lanes on demand; the Board's "N of M parallel lanes (owner-set)" counter opens it, and an expanded lane on the Board collapses on a click outside the Lanes panel; Inbox, task VM-1027: the inbox page fixed to the items this project's runs, controller and jobs sent, an orange open count on the tab; workshops keep it behind More; Runbooks: runbooks are per project, SPEC §17, task VM-429; RunbookCards on s1 sized to their content, the ask|auto policy only on a runbook with a schedule). Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of the page's scroll area, the tab content scrolls beneath it (no second scroller; chat composers stay pinned at the bottom). Phone: the sticky part is one row — name (truncated), status pill, Pause/Resume icon button, Run now ▾ — plus the tab row; the meta line, rename/pin and the scheduler line sit below the tabs and scroll away |
-| `SortHeader` | sortable table headers (task VM-1015, `ui/sort.tsx`): a click on a header sorts by it, a second click reverses; an arrow beside the label (dim ↕ when the column is not the sort); `aria-sort` on table headers. The sort is in the URL (`?sort=status`, `?sort=-cost`; tables sharing a page take their own parameter: `asort` artifacts, `csort` containers). Default everywhere: time, newest first (no parameter). Status columns sort by meaning, not alphabet: running/starting/waiting/in progress → queued/ready/backlog → review → failed/stopped/cancelled → succeeded/done. Lists paged from the server sort the loaded rows. Project tables with it: Runs, the Board list, Containers, run Artifacts, Jobs (VM-1129). Card lists without a header row use `SortBar` (VM-1129): a small "Sort" row of the same buttons (`role=group` "Sort by", `data-sort` on each field, 44 px tall on phones) — Memory (created newest first; a search keeps its best-match order until a field is picked), History versions (time, actor, change), Jobs cards on phones, Milestones (progress stays the default of VM-1016, plus plan order, key, title, status, tasks; finished ones last except by status). The Inbox keeps its sort select (most urgent first, VM-928) with By status / By type / By title added |
+| `SortHeader` | sortable table headers (task VM-1015, `ui/sort.tsx`): a click on a header sorts by it, a second click reverses; an arrow beside the label (dim ↕ when the column is not the sort); `aria-sort` on table headers. The sort is in the URL (`?sort=status`, `?sort=-cost`; tables sharing a page take their own parameter: `asort` artifacts, `csort` containers). Default everywhere: time, newest first (no parameter). Status columns sort by meaning, not alphabet: running/starting/waiting/in progress → queued/ready/backlog → review → failed/stopped/cancelled → succeeded/done. Lists paged from the server sort the loaded rows. Project tables with it: Runs, the Board list, Containers, run Artifacts, Jobs (VM-1129). Card lists without a header row use `SortBar` (VM-1129): a small "Sort" row of the same buttons (`role=group` "Sort by", `data-sort` on each field, 44 px tall on phones) — Memory (created newest first; a search keeps its best-match order until a field is picked), History versions (time, actor, change), Jobs cards on phones (Milestones had one until VM-1443: its table sorts by plan order, progress or done by inside its groups). The Inbox keeps its sort select (most urgent first, VM-928) with By status / By type / By title added |
 | `SubTabs` | small pill tabs inside a page (Workbench Browser/Files/Terminal, prompt-builder modes dev/test/merge) |
 | `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
 | `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |
 | `Drawer` | 380 px right panel on s1 for edit forms and logs (MCP edit, job logs, task drawer) |
 | `TemplatePicker` | 3-column grid of template buttons (name + one-line stack); selected = orange border |
-| `MilestoneCard` | key, title, status pill, done/total, segmented progress bar (done green, review yellow, in progress blue, blocked orange), acceptance line, meta |
+| `MilestoneTable` / `MilestoneRow` | VM-1443 (replaces `MilestoneCard`): grouped dense table (Current → Open, work left → Nothing left, check acceptance → Done) of 44 px rows — key, name + status line, `StackedProgress` (6 px, done green, verified teal, review yellow, in progress blue, blocked orange) with done/total, done by, status or **Check…**, chevron — expanding in place to acceptance + Tasks / Details / Check acceptance…; see **Board › Milestones** |
 | `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |
 | `ChatList` / `ChatItem` | 300 px list of manual chats (title, provider · model · age); "New chat" popover with provider segmented, model, effort, node |
 | `MemoryItem` / `MarkdownViewer` | list rows (key, title, superseded pill) + rendered markdown (h1/h2, code, pre, lists) with tags/tasks and export line |
@@ -292,15 +292,29 @@ palette still jumps to Activity, Jobs and History by name.
   global controller instead, Create project.
 - **Projects phone** (`ProjectsPhone`): status chips, one card per project (name, status, tokens, current task,
   milestone bar), "+ New" in the header, bottom tab bar ("More" leads to Jobs/Settings).
-- **Milestones** (`Milestones`): legend + "+ Milestone"; `MilestoneCard` per milestone, current one with orange
-  border; acceptance and "checked by test run #…" meta; "tasks →" links to the Board filtered by milestone.
-  VM-1016: a `Segmented` "By progress" (default: open milestones by share of done tasks, highest first) · "Plan
-  order" (`?sort=order`, the only view with the move up/down arrows) and a "Hide finished (n)" switch remembered per
-  browser; finished milestones are always listed last, and hidden ones leave a "n finished hidden · Show" line.
-  VM-1023: each open card has a forecast line "Pace 0.5/day (14 d) · 7 left · done ≈ Dec 21 (Dec 20 – Dec 29)" (the
-  milestone's own pace over 14 days, else the project's, marked "project"; the range from the 7- and 28-day paces;
-  "no forecast yet" without a task done in 14 days). A `Segmented` "Milestones · Dependency graph" (`?view=graph`)
-  swaps the cards for `DependencyGraph`: tasks with dependencies in columns by depth, arrows dependency → dependent,
+- **Board › Milestones** (`Milestones`; VM-1443, design VM-1426 artboard 05; no Milestones tab, `/milestones`
+  redirects here, an old `?view=graph` to `?graph=1`): one toolbar row — the Board's view switch (full width on
+  phones), "Search milestones" (key or title), **+ Milestone** (icon only on phones); below it Sort `Segmented` **Plan
+  order** (default) · Progress · Done by (`?msort=progress|due`) and the **Dependency graph** button (`?graph=1`, "Back
+  to the table" there). `MilestoneTable`: one s1 card with a header row (Key · Milestone · Progress · Done by · Status,
+  desktop only) and s2 group rows with a count — **Current** (the first open milestone in plan order with work left;
+  orange 6 % tint and a 3 px orange left edge) → **Open, work left** ("plan order · drag to reorder": pointer drag
+  or Alt+↑/↓ within the group, renumbering the plan; off while sorted otherwise or searching) → **Nothing left —
+  check acceptance** (open, every counted task done; the first three, "show n more") → **Done** (collapsed; the header
+  toggles it). `MilestoneRow` (44 px on desktop; key · name over one status line, e.g. "2 review · 1 in progress · 10
+  to do · pace 21/day", "nothing left · acceptance not checked", "no tasks yet", "done · checked 2 h ago" · a 6 px
+  `StackedProgress` bar with done/total · the "done by" range "≈ Dec 10–12" from the forecast below, "—" without one ·
+  status: the `current` pill, **Check…** on a nothing-left row, else the status pill · a chevron). Phones: key · name ·
+  chevron, the bar on a second line; Done by and Status hidden. A click on the line (or the chevron) expands the row
+  in place: the acceptance criteria (✓ once checked), the check meta, **Tasks · n open** (the Board filtered by the
+  milestone), **Details** (the milestone drawer `?m=M1`: progress, Pause after this, acceptance with Check acceptance…,
+  tasks, edit, delete) and **Check acceptance…**. The current row starts expanded. `CheckDialog` "Check M2
+  acceptance": the criteria, an optional note, Cancel · Record failure (clears the check) · Record pass (sets it; the
+  milestone is done once its tasks are). A line under the table counts tasks without a milestone (→ the Board).
+  Earlier (VM-1016/1129, replaced): cards sorted by progress with finished ones last, a sort row, move arrows in plan
+  order and a "Hide finished" switch. VM-1023: the forecast — the milestone's own pace over 14 days, else the
+  project's; the range from the 7- and 28-day paces — now feeds the Done by cell and the status line's pace. The
+  dependency graph (`DependencyGraph`): tasks with dependencies in columns by depth, arrows dependency → dependent,
   critical path (longest chain of unfinished tasks) with orange borders and thick arrows, blocked chains (a blocked or
   waiting task and what waits on it) red; milestone select, "Show done" switch, a node opens the task drawer; the
   graph scrolls sideways in its own box on phones.

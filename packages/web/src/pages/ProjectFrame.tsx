@@ -50,7 +50,11 @@ export function movedTab(kind: Project['kind'], slug: string, rest: string, sear
     case 'milestones':
       return {
         key: 'milestones',
-        to: query(`${base}/board`, { view: 'milestones' }),
+        // The old `?view=graph` (VM-1023) is the table's Dependency graph button now (VM-1443).
+        to: query(`${base}/board`, {
+          view: 'milestones',
+          ...(new URLSearchParams(search).get('view') === 'graph' ? { graph: '1' } : {}),
+        }),
         text: 'Milestones moved to Board › Milestones.',
       };
     case 'inbox':

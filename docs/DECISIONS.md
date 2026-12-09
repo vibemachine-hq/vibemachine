@@ -4437,3 +4437,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   controls (limit, + Lane, closed lanes) sit above the swimlanes; `/projects/<slug>/lanes` keeps redirecting to
   `board?view=lanes` (VM-1440). Every VM-1014 setting stays editable. Why: the tab stacked an open form per lane over
   full task lists (3,928 px for 3 lanes at 1280); Board › Lanes with 3 lanes is now ~1,130 px.
+
+- **2026-12-09 — Board › Milestones as a grouped table (task VM-1443, design VM-1426).** The Milestones cards
+  (VM-1016/1129: sorted by progress with finished ones last, a sort row, move arrows, Hide finished) become one dense
+  table grouped Current → Open, work left → Nothing left, check acceptance → Done (collapsed), in plan order by default
+  (`?msort=progress|due` sorts inside the groups); rows expand in place, the drawer (`?m=`) stays behind Details, a
+  milestone with nothing left gets **Check…** on its row (one dialog records pass or failure), and the open group is
+  reordered by drag or Alt+↑/↓ instead of arrows. The dependency graph moves from `?view=graph` (which the Board's
+  `view` now owns) to `?graph=1`; the old URL redirects. Why: 19 milestones took 4,102 px at 1280 with five finished ones
+  first and the current one tenth, and finished-but-unchecked milestones offered no action; the table of the same 19
+  is ~1,060 px with the current one first.

@@ -133,6 +133,7 @@ describe('ProjectPage frame (task 62)', () => {
       movedTab(kind, 'shop', rest, search)?.to ?? null;
     expect(moved('lanes')).toBe('/projects/shop/board?view=lanes');
     expect(moved('milestones', '?m=M1')).toBe('/projects/shop/board?m=M1&view=milestones');
+    expect(moved('milestones', '?view=graph')).toBe('/projects/shop/board?view=milestones&graph=1');
     expect(moved('inbox')).toBe('/inbox?project=shop');
     expect(moved('chats/R1')).toBe('/projects/shop/controller?chat=R1');
     expect(moved('chats')).toBe('/projects/shop/controller?view=chats');
