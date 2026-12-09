@@ -3153,7 +3153,7 @@ test(
       await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
       await page.goto(`${base()}/projects/kvartyrna-bukhhalteriia/lanes`);
       await settle(page);
-      const tab = page.getByRole('region', { name: 'Lanes tab' });
+      const tab = page.getByRole('region', { name: 'Lane controls' });
       await expect(tab.getByTestId('lanes-limit')).toContainText('Lanes off');
       await expect(tab.getByTestId('lanes-limit')).not.toContainText('0 of 1');
       await expect(tab.getByRole('button', { name: /\+ Lane/ })).toHaveCount(0);
@@ -3163,7 +3163,7 @@ test(
       );
       await check(page, w, info, `vm1259-lanes-off-${theme}`);
     }
-    await page.getByRole('region', { name: 'Lanes tab' }).getByRole('link', { name: 'Allow lanes…' }).click();
+    await page.getByRole('region', { name: 'Lane controls' }).getByRole('link', { name: 'Allow lanes…' }).click();
     await expect(page).toHaveURL(/\/projects\/kvartyrna-bukhhalteriia\/settings\?section=models$/);
     expect(w.problems).toEqual([]);
   },
@@ -3838,13 +3838,19 @@ test(
     // The counter opens Board › Lanes, with every lane setting (VM-1440).
     await panel.getByRole('link', { name: /parallel lanes/ }).click();
     await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
-    const tab = page.getByRole('region', { name: 'Lanes tab' });
+    const tab = page.getByRole('region', { name: 'Lane controls' });
     await expect(tab.getByTestId('lanes-limit')).toContainText('(owner-set)');
     await expect(tab.getByRole('link', { name: 'Settings → Models' })).toBeVisible();
-    const a = tab.getByRole('article', { name: 'Lane A settings' });
-    await expect(a).toBeVisible();
     await settle(page);
     await check(page, w, info, 'vm1014-lanes-tab');
+    // Each swimlane's Settings opens the LaneDrawer with every setting of that lane (VM-1442).
+    await page.getByRole('link', { name: 'Settings of lane A' }).click();
+    await expect(page).toHaveURL(/[?&]lane_settings=A$/);
+    const drawer = page.getByRole('dialog', { name: 'Lane A' });
+    const a = drawer.getByRole('article', { name: 'Lane A settings' });
+    await expect(a).toBeVisible();
+    await settle(page);
+    await check(page, w, info, 'vm1442-lane-drawer');
     const now = async () => api<L>(page, '/projects/sync-music/lanes/A');
     try {
       // Name, owned paths, preferred model and node, saved together.
@@ -3879,6 +3885,10 @@ test(
       await expect(dialog).toBeVisible();
       await dialog.getByRole('button', { name: 'Cancel' }).click();
       await expect(a).toBeVisible();
+      // Escape closes the drawer and drops it from the URL.
+      await page.keyboard.press('Escape');
+      await expect(drawer).toHaveCount(0);
+      await expect(page).toHaveURL(/\/projects\/sync-music\/board\?view=lanes$/);
     } finally {
       // The seeded lane back for the other tests of this worker's master.
       const l = await now();

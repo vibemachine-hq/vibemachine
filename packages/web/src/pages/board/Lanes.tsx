@@ -870,11 +870,14 @@ export function SwimlaneBoard({
   onOpen,
   only = null,
   allHref,
+  settingsHref,
 }: {
   lanes: readonly LaneView[];
   tasks: readonly Task[];
   runs: readonly Run[];
   onOpen: (t: Task) => void;
+  /** Where a lane's Settings link goes (VM-1442: the LaneDrawer, `?lane_settings=<key>`); none: no link. */
+  settingsHref?: (lane: LaneView) => string;
   /** Show only this lane's row (`?lane=<key>`, VM-481: a lane's "its tasks" link); unknown keys show every row. */
   only?: string | null;
   /** The view without the lane filter. */
@@ -919,7 +922,14 @@ export function SwimlaneBoard({
           </div>
         ))}
         {rows.map((row) => (
-          <SwimRow key={row.lane?.id ?? 'main'} lane={row.lane} tasks={row.tasks} live={live} onOpen={onOpen} />
+          <SwimRow
+            key={row.lane?.id ?? 'main'}
+            lane={row.lane}
+            tasks={row.tasks}
+            live={live}
+            onOpen={onOpen}
+            settingsHref={row.lane && settingsHref ? settingsHref(row.lane) : undefined}
+          />
         ))}
       </div>
     </Card>
@@ -931,11 +941,13 @@ function SwimRow({
   tasks,
   live,
   onOpen,
+  settingsHref,
 }: {
   lane: LaneView | null;
   tasks: readonly Task[];
   live: ReadonlySet<string>;
   onOpen: (t: Task) => void;
+  settingsHref?: string | undefined;
 }) {
   return (
     <>
@@ -950,6 +962,18 @@ function SwimRow({
           <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
             {lane.stuck ? 'paused · stuck' : 'paused'}
           </Pill>
+        ) : null}
+        {lane ? (
+          <span className="font-mono text-[11px] text-tx3">{`${lane.progress.done}/${lane.progress.total} done`}</span>
+        ) : null}
+        {lane && settingsHref ? (
+          <Link
+            to={settingsHref}
+            aria-label={`Settings of lane ${lane.key}`}
+            className="text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+          >
+            Settings
+          </Link>
         ) : null}
       </div>
       {SWIM_COLUMNS.map((c) => {

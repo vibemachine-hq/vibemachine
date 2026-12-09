@@ -222,7 +222,14 @@ function useBoardPrefs(): [BoardPrefs, (p: BoardPrefs) => void] {
   return [prefs, save];
 }
 
-export function BoardPage({ project }: { project: Project }) {
+export function BoardPage({
+  project,
+  lanesBar,
+}: {
+  project: Project;
+  /** Board › Lanes: the lane controls (+ Lane, max lanes, closed lanes) in place of the lanes chip (VM-1442). */
+  lanesBar?: ReactNode;
+}) {
   const [params, setParams] = useSearchParams();
   const lanes = useLanes(project.id);
   const maxLanes = useMaxLanes(project.id);
@@ -321,15 +328,25 @@ export function BoardPage({ project }: { project: Project }) {
                     setPrefs={setPrefs}
                     onNew={() => setForm({ task: null })}
                   />
-                  <LanesPanel
-                    project={project}
-                    lanes={openLanes}
-                    maxLanes={maxLanes}
-                    runs={runs.data ?? []}
-                    tasks={all}
-                    milestones={ms}
-                    chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
-                  />
+                  {view === 'lanes' ? (
+                    // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
+                    <>
+                      {lanesBar}
+                      <div className="flex flex-wrap items-center gap-2 empty:hidden">
+                        <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                      </div>
+                    </>
+                  ) : (
+                    <LanesPanel
+                      project={project}
+                      lanes={openLanes}
+                      maxLanes={maxLanes}
+                      runs={runs.data ?? []}
+                      tasks={all}
+                      milestones={ms}
+                      chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
+                    />
+                  )}
                   {refusal ? (
                     <p role="alert" className="text-[13px] text-red">
                       {refusal}
@@ -365,6 +382,11 @@ export function BoardPage({ project }: { project: Project }) {
                             p.delete('lane');
                             return `?${p.toString()}`;
                           })()}
+                          settingsHref={(l) => {
+                            const p = new URLSearchParams(params);
+                            p.set('lane_settings', l.key);
+                            return `?${p.toString()}`;
+                          }}
                         />
                       )}
                       <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />

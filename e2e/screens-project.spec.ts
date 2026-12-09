@@ -1023,8 +1023,8 @@ test(
         ).toBeVisible();
         await expect(page.locator('main').getByText('idle', { exact: true })).toHaveCount(0);
       }
-      // Lanes tab: the stuck lane's merge task is a link, stuck in red.
-      await page.goto(`${base()}/projects/sync-music/lanes`);
+      // The lane settings (VM-1442: Board › Lanes, the LaneDrawer): the stuck lane's merge task is a link, stuck in red.
+      await page.goto(`${base()}/projects/sync-music/board?view=lanes&lane_settings=B`);
       await settle(page);
       const paused = page.getByTestId('lane-paused').first();
       await expect(paused.getByRole('link', { name: /^SM-\d+$/ })).toBeVisible();

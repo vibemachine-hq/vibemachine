@@ -278,6 +278,15 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('>all<');
   });
 
+  it('swimlane rows: progress and a Settings link to the LaneDrawer (VM-1442)', () => {
+    const html = render('/projects/shop/board?view=lanes', { lanes, max: 2 });
+    expect(html).toMatch(
+      /aria-label="Settings of lane A"[^>]*href="\/projects\/shop\/board\?view=lanes&amp;lane_settings=A"/,
+    );
+    expect(html).toContain('aria-label="Settings of lane B"');
+    expect(html).toContain('0/2 done');
+  });
+
   it('swimlane view filtered to one lane (?lane=A): only its row, Show all lanes (VM-481)', () => {
     const html = render('/projects/shop/board?view=lanes&lane=A', { lanes, max: 2 });
     expect(html).toContain('Web: cart badge');

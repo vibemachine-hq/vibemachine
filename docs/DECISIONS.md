@@ -4431,3 +4431,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Board and + Task are icon buttons and the column switch replaces the column headers. Why: on a project of real size
   the toolbar and lane strip took ~180 px at 1280 and the first card started at 700 px on a phone; Done listed 1,263
   cards. Every filter stays reachable and in the URL.
+
+- **2026-12-09 — Lane settings in a LaneDrawer on Board › Lanes (task VM-1442, design VM-1426).** The per-lane forms of
+  the Lanes tab (VM-1014) move into a drawer opened from each swimlane's Settings (`?lane_settings=<key>`); the lane
+  controls (limit, + Lane, closed lanes) sit above the swimlanes; `/projects/<slug>/lanes` keeps redirecting to
+  `board?view=lanes` (VM-1440). Every VM-1014 setting stays editable. Why: the tab stacked an open form per lane over
+  full task lists (3,928 px for 3 lanes at 1280); Board › Lanes with 3 lanes is now ~1,130 px.

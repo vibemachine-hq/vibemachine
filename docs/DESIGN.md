@@ -625,6 +625,14 @@ platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctr
   Files); the right column starts with the chat list; with no chat open the main column is a composer (first message
   starts a chat, Options… = New chat) under the strip; an attached repo's fetch line is the newest chat's start
   (no per-repo fetch time). Phones: composer, then the column; an open chat alone.
+- **Board › Lanes** (VM-1442, design VM-1426 artboards 03/04; the Lanes tab is gone, `/lanes` redirects here): the
+  lane controls on top (`Lane controls`: the "N of M parallel lanes (owner-set)" limit, where to change
+  `parallel.max_lanes`, Show closed lanes, + Lane / Allow lanes…), then the swimlane board; each lane's row header
+  shows its badge, name, paused · stuck, "n/m done" and **Settings**, which opens the **LaneDrawer**
+  (`?lane_settings=<key>`; 420 px side drawer at 1280, a full-screen sheet on phones; ✕ or Escape closes it) with
+  every setting of the old Lanes tab: name, preferred model and node, owned paths (Save / Discard), the paused line,
+  the task order (Ordered / Unordered, policy, wait for merge, drag, add/remove), why it is independent, Close lane….
+  Not yet as drawn: per-lane Kanban columns with done folded and the ordered list inline in the swimlane.
 - **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
   disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
   board's chip row, with a yellow/red (paused/stuck) and a blue (running) dot, that opens the panel; it starts collapsed

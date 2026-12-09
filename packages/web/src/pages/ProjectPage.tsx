@@ -34,7 +34,7 @@ import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
-import { LanesTab } from './board/LanesTab.js';
+import { LaneDrawer, LanesTab } from './board/LanesTab.js';
 import { useLanes } from './board/Lanes.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
@@ -313,17 +313,27 @@ function BoardViewSwitch({ view }: { view: BoardTabView }) {
  * Milestones today's Milestones page, until VM-1442 / VM-1443 redraw them as Board views.
  */
 function BoardTab({ project }: { project: Project }) {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const lanes = useLanes(project.id);
   const view = params.get('view');
   if (view !== 'lanes' && view !== 'milestones') return <BoardPage project={project} />;
   if (view === 'lanes' && (lanes.data ?? []).length > 0) {
+    // Swimlanes under the lane controls; a lane's Settings opens the LaneDrawer (VM-1442).
+    const laneSettings = params.get('lane_settings');
     return (
-      <div className="flex min-w-0 flex-col gap-6">
-        <BoardPage project={project} />
-        <section aria-label="Lane settings" className="flex min-w-0 flex-col gap-3">
-          <LanesTab project={project} />
-        </section>
+      <div className="flex min-w-0 flex-col gap-3">
+        <BoardPage project={project} lanesBar={<LanesTab project={project} />} />
+        {laneSettings ? (
+          <LaneDrawer
+            project={project}
+            laneKey={laneSettings}
+            onClose={() => {
+              const next = new URLSearchParams(params);
+              next.delete('lane_settings');
+              setParams(next, { replace: true });
+            }}
+          />
+        ) : null}
       </div>
     );
   }
