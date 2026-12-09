@@ -818,7 +818,7 @@ test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ pa
       );
       await expect(row('milestone M1 done: Checkout').getByRole('link', { name: 'milestone →' })).toHaveAttribute(
         'href',
-        '/projects/shop/milestones?m=MSVM381',
+        '/projects/shop/board?view=milestones&m=MSVM381',
       );
       await expect(row('project Shop created (shop)').getByRole('link', { name: 'project →' })).toHaveAttribute(
         'href',
