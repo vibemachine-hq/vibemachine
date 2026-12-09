@@ -26,6 +26,7 @@ import {
   ChevronsRight,
   Clock,
   EllipsisVertical,
+  Filter,
   TriangleAlert,
   Inbox,
   Paperclip,
@@ -33,6 +34,7 @@ import {
   Plus,
   Search,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import {
   createContext,
@@ -81,13 +83,15 @@ import {
   useProjectRuns,
 } from './Lanes.js';
 import {
+  activeFilters,
   allLabels,
   boardColumns,
   boardKey,
   clearedFilters,
   columnOfStatus,
   columnViews,
-  DONE_LIMIT,
+  DONE_DAYS,
+  doneSince,
   dropFor,
   isFiltered,
   loadBoard,
@@ -291,6 +295,7 @@ export function BoardPage({ project }: { project: Project }) {
     else move.mutate({ task, to: zone.target });
   };
 
+  const clearFilters = () => setParams(clearedFilters(params), { replace: true });
   const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
   const liveRuns = liveRunIndex(runs.data ?? [], runNames.node, runNames.nodeDown);
 
@@ -302,19 +307,11 @@ export function BoardPage({ project }: { project: Project }) {
             <AttachmentCounts.Provider value={attachmentCounts}>
               <StartRunContext.Provider value={startRun}>
                 <div className="flex flex-col gap-3">
-                  <LanesPanel
-                    project={project}
-                    lanes={openLanes}
-                    maxLanes={maxLanes}
-                    runs={runs.data ?? []}
-                    tasks={all}
-                    milestones={ms}
-                  />
                   <Toolbar
                     view={view}
                     filter={filter}
                     set={set}
-                    clear={() => setParams(clearedFilters(params), { replace: true })}
+                    clear={clearFilters}
                     milestones={ms}
                     labels={allLabels(all)}
                     count={shown.length}
@@ -323,6 +320,15 @@ export function BoardPage({ project }: { project: Project }) {
                     prefs={prefs}
                     setPrefs={setPrefs}
                     onNew={() => setForm({ task: null })}
+                  />
+                  <LanesPanel
+                    project={project}
+                    lanes={openLanes}
+                    maxLanes={maxLanes}
+                    runs={runs.data ?? []}
+                    tasks={all}
+                    milestones={ms}
+                    chips={<FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />}
                   />
                   {refusal ? (
                     <p role="alert" className="text-[13px] text-red">
@@ -441,6 +447,30 @@ export function BoardPage({ project }: { project: Project }) {
   );
 }
 
+/** Closes a popover on Escape and on a pointer down outside `root` (dialogs opened from it are not "outside"). */
+function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (!open) return;
+    const onEvent = (e: Event) => {
+      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
+      if (e.type === 'pointerdown' && root.current?.contains(e.target as Node)) return;
+      close();
+    };
+    window.addEventListener('pointerdown', onEvent);
+    window.addEventListener('keydown', onEvent);
+    return () => {
+      window.removeEventListener('pointerdown', onEvent);
+      window.removeEventListener('keydown', onEvent);
+    };
+    // `close` is recreated every render; the listeners only follow `open`.
+  }, [open]);
+}
+
+/**
+ * The board toolbar, one row (VM-1441): view switch · search · Filters (with the count of active ones) · task count ·
+ * Board settings · + Task. The filter selects and toggles live in the Filters popover; the active ones show as
+ * removable chips under the row (`FilterChips`). Phones: a full-width view switch, then search with icon buttons.
+ */
 function Toolbar({
   view,
   filter,
@@ -469,67 +499,136 @@ function Toolbar({
   setPrefs: (p: BoardPrefs) => void;
   onNew: () => void;
 }) {
-  const select = 'h-8 min-w-0 max-w-[180px] rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
-  // Phones fold the filter row behind a button (task VM-73): the board keeps the screen height for its columns.
-  const [filtersOpen, setFiltersOpen] = useState(false);
-  const active = [
-    filter.milestone,
-    filter.source,
-    filter.label,
-    filter.mode,
-    filter.stuck,
-    filter.showCancelled,
-  ].filter(Boolean).length;
   const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="max-md:basis-full">
         <Segmented<BoardTabView>
           label="View"
           value={view}
           options={BOARD_VIEWS}
           labels={BOARD_VIEW_LABELS}
           onChange={(v) => set('view', v === 'kanban' ? null : v)}
+          fill
         />
-        <label className="relative flex min-w-0 flex-1 items-center max-md:order-last max-md:basis-full sm:max-w-[280px]">
-          <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
-          <input
-            type="search"
-            aria-label="Search tasks"
-            placeholder="Search key, title, text"
-            value={filter.q}
-            onChange={(e) => set('q', e.target.value)}
-            className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
-          />
-          {/* Phones: the count sits inside the search row, so the first row (views, Filters, + Task) never wraps
-              (VM-424: with three views "+ Task" fell onto a row of its own). */}
-          <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
-            {countText}
-          </span>
-        </label>
-        <span className="text-[12px] text-tx3 max-md:sr-only">{countText}</span>
-        <button
-          type="button"
-          aria-expanded={filtersOpen}
-          aria-controls="board-filters"
-          onClick={() => setFiltersOpen(!filtersOpen)}
-          className={`ml-auto inline-flex h-10 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] md:hidden ${
-            active ? 'border-ac text-tx' : 'border-bd text-tx2'
+      </div>
+      <label className="relative flex min-w-0 flex-1 items-center sm:max-w-[280px]">
+        <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+        <input
+          type="search"
+          aria-label="Search tasks"
+          placeholder="Search key, title, text"
+          value={filter.q}
+          onChange={(e) => set('q', e.target.value)}
+          className="h-8 w-full rounded-md border border-bd bg-s1 pr-2 pl-8 text-[12px] text-tx placeholder:text-tx3 max-md:h-10 max-md:pr-20"
+        />
+        {/* Phones: the count sits inside the search box, so the row keeps its icon buttons (VM-424, VM-1441). */}
+        <span className="pointer-events-none absolute right-2.5 text-[12px] text-tx3 md:hidden" aria-hidden="true">
+          {countText}
+        </span>
+      </label>
+      <FiltersButton filter={filter} set={set} clear={clear} milestones={milestones} labels={labels} stuck={stuck} />
+      <span className="text-[12px] whitespace-nowrap text-tx3 max-md:sr-only">{countText}</span>
+      <span className="grow max-md:hidden" />
+      {view === 'kanban' ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
+      <button
+        type="button"
+        onClick={onNew}
+        title="New task"
+        className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:size-10 max-md:px-0"
+      >
+        <Plus size={14} aria-hidden="true" />
+        <span className="max-md:sr-only">Task</span>
+      </button>
+    </div>
+  );
+}
+
+/** Filters: a button with the active count and a popover with every filter of the board (a sheet on phones). */
+function FiltersButton({
+  filter,
+  set,
+  clear,
+  milestones,
+  labels,
+  stuck,
+}: {
+  filter: BoardFilter;
+  set: (key: string, value: string | null) => void;
+  clear: () => void;
+  milestones: MilestoneView[];
+  labels: string[];
+  stuck: number;
+}) {
+  const [open, setOpen] = useState(false);
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  const sheet = usePhoneSheetStyle(isPhone && open);
+  const root = useRef<HTMLDivElement>(null);
+  useDismiss(open, () => setOpen(false), root);
+  const active = activeFilters(filter, new Map()).length;
+  return (
+    <div ref={root} className="relative">
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls="board-filters"
+        onClick={() => setOpen(!open)}
+        title="Filters"
+        className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border px-2.5 text-[12px] hover:bg-s2 max-md:h-10 ${
+          active ? 'border-ac text-tx' : 'border-bd text-tx2'
+        }`}
+      >
+        <Filter size={14} aria-hidden="true" />
+        <span className="max-md:sr-only">Filters</span>
+        {active ? <span className="font-mono text-tx3">{active}</span> : null}
+      </button>
+      {open ? (
+        <div
+          id="board-filters"
+          role="dialog"
+          aria-label="Filters"
+          style={sheet}
+          className={`z-30 flex flex-col gap-3 rounded-lg border border-bd bg-s1 p-3 shadow-xl ${
+            isPhone ? 'fixed inset-x-3 overflow-y-auto overscroll-contain' : 'absolute left-0 mt-1 w-72'
           }`}
         >
-          <SlidersHorizontal size={14} aria-hidden="true" />
-          Filters
-          {active ? <span className="font-mono text-tx3">{active}</span> : null}
-        </button>
-        <button
-          type="button"
-          onClick={onNew}
-          className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold text-ac-tx hover:bg-ac2 max-md:h-10 md:ml-auto"
-        >
-          <Plus size={14} aria-hidden="true" /> Task
-        </button>
-      </div>
-      <div id="board-filters" className={`flex flex-wrap items-center gap-2 ${filtersOpen ? '' : 'max-md:hidden'}`}>
+          <FiltersPanel filter={filter} set={set} clear={clear} milestones={milestones} labels={labels} stuck={stuck} />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+/** The Filters popover's body: every filter select and toggle of the board, then Clear filters. */
+export function FiltersPanel({
+  filter,
+  set,
+  clear,
+  milestones,
+  labels,
+  stuck,
+}: {
+  filter: BoardFilter;
+  set: (key: string, value: string | null) => void;
+  clear: () => void;
+  milestones: MilestoneView[];
+  labels: string[];
+  stuck: number;
+}) {
+  const select = 'h-8 w-full min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-10';
+  const field = (label: string, control: ReactNode) => (
+    <div className="flex flex-col gap-1">
+      <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase" aria-hidden="true">
+        {label}
+      </span>
+      {control}
+    </div>
+  );
+  return (
+    <>
+      {field(
+        'Milestone',
         <select
           aria-label="Milestone"
           value={filter.milestone ?? ''}
@@ -543,80 +642,137 @@ function Toolbar({
             </option>
           ))}
           <option value="none">No milestone</option>
-        </select>
-        <select
-          aria-label="Source"
-          value={filter.source ?? ''}
-          onChange={(e) => set('source', e.target.value)}
-          className={select}
-        >
-          <option value="">All sources</option>
-          {SOURCE_KINDS.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        {/* No task carries a label: a select with nothing to pick is hidden (VM-424); a label from the URL keeps it. */}
-        {labels.length || filter.label ? (
+        </select>,
+      )}
+      <div className="grid grid-cols-2 gap-2">
+        {field(
+          'Source',
           <select
-            aria-label="Label"
-            value={filter.label ?? ''}
-            onChange={(e) => set('label', e.target.value)}
+            aria-label="Source"
+            value={filter.source ?? ''}
+            onChange={(e) => set('source', e.target.value)}
             className={select}
           >
-            <option value="">All labels</option>
-            {[...new Set([...labels, ...(filter.label ? [filter.label] : [])])].map((l) => (
-              <option key={l} value={l}>
-                {l}
+            <option value="">All sources</option>
+            {SOURCE_KINDS.map((s) => (
+              <option key={s} value={s}>
+                {s}
               </option>
             ))}
-          </select>
-        ) : null}
-        <select
-          aria-label="Mode"
-          value={filter.mode ?? ''}
-          onChange={(e) => set('mode', e.target.value)}
-          className={select}
-        >
-          <option value="">All modes</option>
-          {TASK_MODES.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Type"
-          value={filter.type ?? ''}
-          onChange={(e) => set('type', e.target.value)}
-          className={select}
-        >
-          <option value="">All types</option>
-          {TASK_TYPES.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
+          </select>,
+        )}
+        {field(
+          'Mode',
+          <select
+            aria-label="Mode"
+            value={filter.mode ?? ''}
+            onChange={(e) => set('mode', e.target.value)}
+            className={select}
+          >
+            <option value="">All modes</option>
+            {TASK_MODES.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>,
+        )}
+        {field(
+          'Type',
+          <select
+            aria-label="Type"
+            value={filter.type ?? ''}
+            onChange={(e) => set('type', e.target.value)}
+            className={select}
+          >
+            <option value="">All types</option>
+            {TASK_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>,
+        )}
+        {/* No task carries a label: a select with nothing to pick is hidden (VM-424); a label from the URL keeps it. */}
+        {labels.length || filter.label
+          ? field(
+              'Label',
+              <select
+                aria-label="Label"
+                value={filter.label ?? ''}
+                onChange={(e) => set('label', e.target.value)}
+                className={select}
+              >
+                <option value="">All labels</option>
+                {[...new Set([...labels, ...(filter.label ? [filter.label] : [])])].map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>,
+            )
+          : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
         <Chip active={filter.stuck} count={stuck} onClick={() => set('stuck', filter.stuck ? null : '1')}>
           Blocked / waiting
         </Chip>
         <Chip active={filter.showCancelled} onClick={() => set('cancelled', filter.showCancelled ? null : '1')}>
           Cancelled
         </Chip>
-        {isFiltered(filter) ? (
-          <button
-            type="button"
-            onClick={clear}
-            className="h-8 rounded-md px-2 text-[12px] text-blue hover:underline max-md:h-10"
-          >
-            Clear filters
-          </button>
-        ) : null}
-        {view === 'kanban' ? <BoardSettings prefs={prefs} setPrefs={setPrefs} /> : null}
       </div>
-    </div>
+      {isFiltered(filter) ? (
+        <button
+          type="button"
+          onClick={clear}
+          className="h-8 self-start rounded-md px-1 text-[12px] text-blue hover:underline max-md:h-10"
+        >
+          Clear filters
+        </button>
+      ) : null}
+    </>
+  );
+}
+
+/** The active filters as removable chips (VM-1441), then Clear filters; nothing without a filter. */
+export function FilterChips({
+  filter,
+  msKey,
+  set,
+  clear,
+}: {
+  filter: BoardFilter;
+  msKey: ReadonlyMap<string, string>;
+  set: (key: string, value: string | null) => void;
+  clear: () => void;
+}) {
+  const chips = activeFilters(filter, msKey);
+  if (chips.length === 0 && !isFiltered(filter)) return null;
+  return (
+    <>
+      {chips.map((c) => (
+        <button
+          key={c.key}
+          type="button"
+          onClick={() => set(c.key, null)}
+          aria-label={`Remove filter ${c.text}`}
+          title={`Remove filter ${c.text}`}
+          className="inline-flex h-7 max-w-full shrink-0 items-center gap-1 rounded-full border border-tx3 bg-s3 pr-1.5 pl-2.5 text-[12px] font-semibold text-tx hover:bg-s2 max-md:h-9"
+        >
+          <span className="truncate">{c.text}</span>
+          <X size={12} aria-hidden="true" className="text-tx3" />
+        </button>
+      ))}
+      {isFiltered(filter) ? (
+        <button
+          type="button"
+          onClick={clear}
+          className="h-7 rounded-md px-1 text-[12px] text-blue hover:underline max-md:h-9"
+        >
+          Clear filters
+        </button>
+      ) : null}
+    </>
   );
 }
 
@@ -654,31 +810,19 @@ function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: B
   const isPhone = useMediaQuery(PHONE_QUERY);
   const sheet = usePhoneSheetStyle(isPhone && open);
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => {
-      if (e.type === 'keydown' && (e as globalThis.KeyboardEvent).key !== 'Escape') return;
-      if (e.type === 'pointerdown' && root.current?.contains(e.target as Node)) return;
-      setOpen(false);
-    };
-    window.addEventListener('pointerdown', close);
-    window.addEventListener('keydown', close);
-    return () => {
-      window.removeEventListener('pointerdown', close);
-      window.removeEventListener('keydown', close);
-    };
-  }, [open]);
+  useDismiss(open, () => setOpen(false), root);
   return (
-    <div ref={root} className="relative ml-auto">
+    <div ref={root} className="relative">
       <button
         type="button"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:h-10"
+        title="Board settings"
+        className="inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-bd px-2.5 text-[12px] text-tx2 hover:bg-s2 max-md:size-10 max-md:px-0"
       >
         <SlidersHorizontal size={14} aria-hidden="true" />
-        Board
+        <span className="max-md:sr-only">Board</span>
       </button>
       {open ? (
         <div
@@ -758,7 +902,9 @@ function Kanban({
   const columns = boardColumns(prefs.columns, filter.showCancelled);
   const [showAllDone, setShowAllDone] = useState(false);
   const waits = useContext(OwnerWaits);
-  const views = columnViews(tasks, columns, { showAllDone, ownerWait: (t) => waits.has(t.id) });
+  // Done keeps the last seven days (VM-1441: 1,263 cards on a real project); "Show all" lifts it.
+  const [since] = useState(() => doneSince(Date.now()));
+  const views = columnViews(tasks, columns, { showAllDone, since, ownerWait: (t) => waits.has(t.id) });
   const [chosen, setChosen] = useState<string | null>(null);
   const active = phoneColumn(views, chosen);
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
@@ -991,7 +1137,8 @@ function Column({
         phoneHidden ? 'max-md:hidden' : ''
       } ${over ? 'border-ac' : 'border-bd'}`}
     >
-      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3">
+      {/* Phones show one column under the column switch, whose tab carries its name and count (VM-1441). */}
+      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 max-md:hidden">
         {dot}
         <h3 className="min-w-0 truncate text-[13px] font-semibold">{column.label}</h3>
         <span className="font-mono text-[12px] text-tx3">{count}</span>
@@ -1066,13 +1213,24 @@ function Column({
           </>
         ) : null}
         {column.target === 'done' && (view.hidden > 0 || showAllDone) ? (
-          <button
-            type="button"
-            onClick={() => setShowAllDone(!showAllDone)}
-            className="h-8 shrink-0 rounded-md text-[12px] text-blue hover:underline"
+          <p
+            className="flex flex-wrap items-center justify-center gap-x-1.5 text-[12px] text-tx3"
+            data-testid="done-window"
           >
-            {showAllDone ? `Show latest ${DONE_LIMIT}` : `Show all ${count}`}
-          </button>
+            <span>
+              {showAllDone
+                ? `All ${count} done`
+                : `Done in the last ${DONE_DAYS} days · ${count - view.hidden} of ${count}`}
+            </span>
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              onClick={() => setShowAllDone(!showAllDone)}
+              className="h-8 shrink-0 rounded-md text-blue hover:underline"
+            >
+              {showAllDone ? `Show the last ${DONE_DAYS} days` : `Show all ${count}`}
+            </button>
+          </p>
         ) : null}
       </div>
     </section>

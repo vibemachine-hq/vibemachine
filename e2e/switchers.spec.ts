@@ -146,8 +146,7 @@ test(
   async ({ page }, info) => {
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
-    // Phones fold the filter row (and the board settings in it) behind "Filters".
-    if (info.project.name === 'phone') await page.getByRole('button', { name: /^Filters/ }).click();
+    // Board settings sit on the toolbar row at every width (VM-1441; an icon button on phones).
     await page.getByRole('button', { name: 'Board', exact: true }).click();
     await check(page, info, 'board-settings', 2);
     await page.keyboard.press('Escape');

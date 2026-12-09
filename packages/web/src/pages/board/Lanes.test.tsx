@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { LaneView, Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import {
@@ -81,7 +81,17 @@ const lanes = [
 const run = (id: string, over: Partial<Run>) =>
   ({ id, mode: 'dev', status: 'running', lane_id: null, task_ids: [], started_at: now, ...over }) as unknown as Run;
 
-function render(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[] } = {}) {
+function render(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[]; open?: boolean } = {}) {
+  // The lanes chip opens its panel from the stored choice (VM-1441: collapsed by default).
+  if (opts.open) vi.stubGlobal('localStorage', { getItem: () => 'open', setItem: () => {} });
+  try {
+    return renderBoard(path, opts);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+function renderBoard(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[] }) {
   const c = new QueryClient();
   c.setQueryData(boardKey(P), tasks);
   c.setQueryData(milestonesKey(P), []);
@@ -119,7 +129,7 @@ describe('lanes on the board (task 476)', () => {
   });
 
   it('lanes allowed but none open: the limit chip, + Lane and a hint', () => {
-    const html = render('/projects/shop/board', { max: 2 });
+    const html = render('/projects/shop/board', { max: 2, open: true });
     expect(html).toContain('0 of 2');
     expect(html).toContain('(owner-set)');
     expect(html).toContain('+ Lane</button>');
@@ -128,7 +138,7 @@ describe('lanes on the board (task 476)', () => {
   });
 
   it('lanes off with a lane still open (max_lanes lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
-    const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1 });
+    const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1, open: true });
     expect(html).toContain('1 open · lanes off');
     expect(html).not.toContain('1 of 1');
     expect(html).not.toContain('+ Lane');
@@ -140,11 +150,12 @@ describe('lanes on the board (task 476)', () => {
       lanes,
       max: 2,
       runs: [run('01JRUN00000000000000000001', { lane_id: lanes[0]!.id, task_ids: [tasks[1]!.id] })],
+      open: true,
     });
     expect(html).toContain('2 of 2');
     expect(html).toContain('+ Lane (limit reached)');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>\+ Lane \(limit reached\)/);
-    // The panel is open (desktop default) with its toggle; one item per lane.
+    // The panel is open (the stored choice) with its chip; one item per lane.
     expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="lanes-panel-body"/);
     expect(html).toContain('aria-label="Open lanes"');
     expect(html).toContain('aria-label="Lane A: Web"');
@@ -160,6 +171,16 @@ describe('lanes on the board (task 476)', () => {
     // Task cards carry their lane badge; the Lanes view is offered.
     expect(html).toContain('lane A');
     expect(html).toContain('>Lanes<');
+  });
+
+  it('collapsed by default (VM-1441): one "Lanes: N open" chip in the filter chip row, no lane list', () => {
+    const html = render('/projects/shop/board?milestone=nope', { lanes, max: 2 });
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="lanes-panel-body"[^>]*>Lanes: 2 open/);
+    expect(html).not.toContain('aria-label="Open lanes"');
+    expect(html).not.toContain('+ Lane');
+    // The board's active filters share the row.
+    expect(html).toContain('aria-label="Remove filter Milestone: ?"');
+    expect(html).toContain('2 of 2');
   });
 
   it('lane details: owned paths, why, the paused reason linking its merge task, its tasks link, Close lane… (VM-481)', () => {
@@ -215,7 +236,7 @@ describe('lanes on the board (task 476)', () => {
     expect(details).toContain('data-testid="lane-stuck"');
     expect(details).toMatch(/stuck<\/span>: <!-- -->its run was lost \(SH-9 in review\)/);
     expect(pausedText(stuck)).toBe('paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)');
-    const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [] });
+    const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [], open: true });
     expect(html).toContain('(stuck)');
     expect(html).toContain('title="paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)"');
     // Not stuck: no stuck text.
@@ -231,12 +252,11 @@ describe('lanes on the board (task 476)', () => {
     expect(pausedTaskKey({ paused: null }, [])).toBeNull();
   });
 
-  it('panel open state: the stored choice wins, else open on desktop and collapsed on phones', () => {
-    expect(lanesPanelOpen(null, false)).toBe(true);
-    expect(lanesPanelOpen(null, true)).toBe(false);
-    expect(lanesPanelOpen('closed', false)).toBe(false);
-    expect(lanesPanelOpen('open', true)).toBe(true);
-    expect(lanesPanelOpen('garbage', true)).toBe(false);
+  it('panel open state: the stored choice wins, else collapsed to its chip (VM-1441)', () => {
+    expect(lanesPanelOpen(null)).toBe(false);
+    expect(lanesPanelOpen('closed')).toBe(false);
+    expect(lanesPanelOpen('open')).toBe(true);
+    expect(lanesPanelOpen('garbage')).toBe(false);
     expect(LANES_PANEL_KEY).toBe('vm-lanes-panel');
   });
 

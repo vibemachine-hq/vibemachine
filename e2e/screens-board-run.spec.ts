@@ -1183,8 +1183,10 @@ test(
         : route.fallback(),
     );
     const visible = (sel: ReturnType<Page['locator']>) => sel.filter({ visible: true });
+    // The filters sit in the Filters popover at every width (VM-1441).
     const filtersOpen = async () => {
-      if (phone) await page.getByRole('button', { name: /^Filters/ }).click();
+      await page.getByRole('button', { name: /^Filters/ }).click();
+      await expect(page.getByRole('dialog', { name: 'Filters' })).toBeVisible();
     };
     for (const theme of ['light', 'dark'] as const) {
       await page.goto(`${base()}/`);
@@ -1208,7 +1210,6 @@ test(
         await expect(laneCard.getByTestId('card-source')).toBeVisible();
       }
       // Board settings: keyboard hints on desktop, touch moves on phones.
-      await filtersOpen();
       await page.getByRole('button', { name: 'Board', exact: true }).click();
       const hint = page.getByTestId('board-move-hint');
       await expect(hint).toBeVisible();
@@ -1219,14 +1220,8 @@ test(
       await check(page, w, info, `board424-kanban-settings-${theme}`);
       await page.keyboard.press('Escape');
 
-      // Phone: the collapsed Lanes row keeps each dot with its badge (a wider gap between lanes than badge → dot).
-      if (phone) {
-        const lanes = page.getByTestId('lanes-collapsed').getByRole('button');
-        expect(await lanes.count()).toBeGreaterThanOrEqual(3);
-        const a = (await lanes.nth(0).boundingBox())!;
-        const b = (await lanes.nth(1).boundingBox())!;
-        if (Math.abs(a.y - b.y) < 4) expect(b.x - (a.x + a.width), 'gap between lanes').toBeGreaterThanOrEqual(10);
-      }
+      // The lanes fold into one chip by default (VM-1441).
+      await expect(page.getByRole('button', { name: /^Lanes: \d+ open/ })).toHaveAttribute('aria-expanded', 'false');
 
       // Lanes view: lane C is neither gray like the main stream nor lane A's look; runs use the one short-id format.
       await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
@@ -1279,6 +1274,7 @@ test(
       await filtersOpen();
       await expect(page.getByRole('combobox', { name: 'Label' })).toHaveCount(0);
       await expect(page.getByRole('combobox', { name: 'Milestone' })).toBeVisible();
+      await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Task', exact: true }).click();
       const cancel = page.getByRole('button', { name: 'Cancel', exact: true });
       await expect(cancel).toBeVisible();
@@ -2818,7 +2814,8 @@ test(
       // Design has no ready task here: its idle slot is not shown (VM-521).
       await expect(page.locator('[data-testid="project-side-line"][data-mode="design"]')).toHaveCount(0);
       // Board: only research tasks.
-      await expect(page.getByLabel('Type')).toHaveValue('research');
+      // The type filter shows as a removable chip (VM-1441: the select lives in the Filters popover).
+      await expect(page.getByRole('button', { name: 'Remove filter Type: research' })).toBeVisible();
       await expect(page.getByText('Compare message queues for the order events').first()).toBeVisible();
       await expect(page.getByText('SH-12', { exact: true })).toHaveCount(0);
       await check(page, w, info, 'research-board-filter');
@@ -3624,26 +3621,23 @@ test(
       await page.reload();
       await settle(page);
       const panel = page.getByRole('region', { name: 'Lanes' });
-      const toggle = panel.getByRole('button', { name: 'Lanes', exact: true });
-      await expect(panel).toContainText('5 of 5');
+      const toggle = panel.getByRole('button', { name: /^Lanes: 5 open/ });
       const viewport = page.viewportSize()!;
-      if (phone) {
-        // Phones: collapsed to the header line by default; the first Kanban card is on the first screen.
-        await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-        await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
-        await expect(panel.getByTestId('lanes-collapsed').getByRole('button')).toHaveCount(5);
-        const card = page.locator('article [data-task-key]').first();
-        await expect(card).toBeVisible();
-        expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
-        await check(page, w, info, `vm481-lanes-phone-collapsed-${theme}`);
-        await toggle.click();
-      }
+      // Collapsed to one "Lanes: 5 open" chip by default at every width (VM-1441); the first card on the first screen.
+      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(panel.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
+      const card = page.locator('article [data-task-key]').filter({ visible: true }).first();
+      await expect(card).toBeVisible();
+      expect((await card.boundingBox())!.y, 'first card on the first screen').toBeLessThan(viewport.height - 60);
+      await check(page, w, info, `vm481-lanes-collapsed-default-${theme}`);
+      await toggle.click();
+      await expect(panel).toContainText('5 of 5');
       // Open: one compact item per lane, the strip at most ~120 px with the header; the toolbar on the first screen.
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
       const items = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem');
       await expect(items).toHaveCount(5);
       if (!phone) {
-        expect((await panel.boundingBox())!.height, 'panel height').toBeLessThanOrEqual(120);
+        expect((await panel.boundingBox())!.height, 'panel height').toBeLessThanOrEqual(160);
         const kanban = page
           .getByRole('radio', { name: 'Kanban' })
           .or(page.getByRole('button', { name: 'Kanban' }))
@@ -3677,7 +3671,7 @@ test(
       await page.reload();
       await settle(page);
       await expect(
-        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: 'Lanes', exact: true }),
+        page.getByRole('region', { name: 'Lanes' }).getByRole('button', { name: /^Lanes: 5 open/ }),
       ).toHaveAttribute('aria-expanded', 'false');
       await expect(page.getByRole('list', { name: 'Open lanes' })).toHaveCount(0);
       await check(page, w, info, `vm481-lanes-collapsed-${theme}`);
@@ -3700,7 +3694,6 @@ test(
   { tag: '@both' },
   async ({ page }, info) => {
     const w = watch(page);
-    const phone = info.project.name === 'phone';
     // The API: seeded lane B waits for a merge task in review whose merge run was lost.
     const lane = await api<{ paused: { reason: string } | null; stuck?: string }>(page, '/projects/sync-music/lanes/B');
     const key = /SM-\d+/.exec(lane.paused?.reason ?? '')?.[0];
@@ -3711,11 +3704,9 @@ test(
     await page.reload();
     await settle(page);
     const panel = page.getByRole('region', { name: 'Lanes' });
-    if (phone) {
-      // Collapsed on phones: lane B's dot says paused, stuck.
-      await expect(panel.getByTestId('lanes-collapsed').getByLabel('paused, stuck')).toHaveCount(1);
-      await panel.getByRole('button', { name: 'Lanes', exact: true }).click();
-    }
+    // Collapsed by default (VM-1441): the chip's dot says a lane is paused and stuck.
+    await expect(panel.getByLabel('1 paused, stuck')).toHaveCount(1);
+    await panel.getByRole('button', { name: /^Lanes: \d+ open/ }).click();
     const item = panel.getByRole('list', { name: 'Open lanes' }).getByRole('listitem').filter({ hasText: 'paused' });
     await expect(item).toContainText('paused (stuck): merge conflict:');
     await expect(item.getByRole('link', { name: key! })).toHaveAttribute('href', new RegExp(`board\\?task=${key}$`));

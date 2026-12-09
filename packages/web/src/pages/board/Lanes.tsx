@@ -9,11 +9,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { createContext, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
@@ -184,15 +183,15 @@ function runLabel(run: Run): string {
 /** Whether the Lanes panel shows its lanes (VM-481), remembered per browser (localStorage `vm-lanes-panel`). */
 export const LANES_PANEL_KEY = 'vm-lanes-panel';
 
-/** Stored choice wins; without one the panel is open on desktop and collapsed to its header line on phones. */
-export function lanesPanelOpen(stored: string | null | undefined, phone: boolean): boolean {
-  if (stored === 'open') return true;
-  if (stored === 'closed') return false;
-  return !phone;
+/**
+ * Stored choice wins; without one the panel is collapsed to its chip (VM-1441: the board's first cards come first;
+ * it was open on desktop before).
+ */
+export function lanesPanelOpen(stored: string | null | undefined): boolean {
+  return stored === 'open';
 }
 
 function useLanesPanelOpen(): [boolean, (open: boolean) => void] {
-  const phone = useMediaQuery(PHONE_QUERY);
   const [stored, setStored] = useState<string | null>(() => {
     try {
       return globalThis.localStorage?.getItem(LANES_PANEL_KEY) ?? null;
@@ -209,7 +208,7 @@ function useLanesPanelOpen(): [boolean, (open: boolean) => void] {
       // Storage full or disabled: the choice lasts for this visit.
     }
   };
-  return [lanesPanelOpen(stored, phone), set];
+  return [lanesPanelOpen(stored), set];
 }
 
 /** A task key named in a pause reason ("merge conflict: VM-476"), for its link when the pause has no task id. */
@@ -254,8 +253,10 @@ export function lanesChipStyle(maxLanes: number): { className: string; style?: {
 export const maxLanesHref = (project: Pick<Project, 'slug'>) => `/projects/${project.slug}/settings?section=models`;
 
 /**
- * Limit chip, one compact item per open lane (details of one lane on click), + Lane and the dialogs; nothing while
- * lanes are off and none is open. The panel collapses to its header line (VM-481).
+ * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per
+ * open lane, details of one lane on click, Change max lanes…, + Lane and the dialogs), the board's active filter
+ * `chips`, then the limit ("3 of 4 parallel lanes") linked to Board › Lanes. Without lanes (off and none open) only
+ * the chips. It was a strip of its own above the toolbar (VM-481).
  */
 export function LanesPanel({
   project,
@@ -264,6 +265,7 @@ export function LanesPanel({
   runs,
   tasks,
   milestones,
+  chips,
 }: {
   project: Project;
   lanes: readonly LaneView[];
@@ -271,6 +273,8 @@ export function LanesPanel({
   runs: readonly Run[];
   tasks: readonly Task[];
   milestones: readonly MilestoneView[];
+  /** The board's active filters (removable chips), in the same row. */
+  chips?: ReactNode;
 }) {
   const [opening, setOpening] = useState(false);
   const [closing, setClosing] = useState<LaneView | null>(null);
@@ -290,7 +294,9 @@ export function LanesPanel({
     document.addEventListener('pointerdown', onDown);
     return () => document.removeEventListener('pointerdown', onDown);
   }, [selectedKey]);
-  if (maxLanes <= 1 && lanes.length === 0) return null;
+  if (maxLanes <= 1 && lanes.length === 0) {
+    return chips ? <div className="flex flex-wrap items-center gap-2">{chips}</div> : null;
+  }
   const full = lanes.length >= maxLanes;
   const chip = lanesChipStyle(maxLanes);
   const live = (lane: LaneView) => runs.find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
@@ -299,73 +305,67 @@ export function LanesPanel({
     setOpen(true);
     setSelectedKey((k) => (k === key ? null : key));
   };
+  const paused = lanes.filter((l) => l.paused);
+  const stuck = paused.some((l) => l.stuck);
+  const limit = (
+    <Link
+      to={`/projects/${project.slug}/board?view=lanes`}
+      title="Manage the lanes in Board › Lanes"
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-9 ${chip.className}`}
+      style={chip.style}
+    >
+      <LanesChip open={lanes.length} maxLanes={maxLanes} />
+    </Link>
+  );
   return (
     <section ref={sectionRef} aria-label="Lanes" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+      <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
           aria-expanded={open}
           aria-controls="lanes-panel-body"
           onClick={() => setOpen(!open)}
           title={open ? 'Collapse the lanes' : 'Show the lanes'}
-          className="-ml-1 inline-flex h-8 items-center gap-1 rounded-md px-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase hover:bg-s2 hover:text-tx max-md:h-11"
+          className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-full border pr-1.5 pl-2.5 text-[12px] font-semibold hover:bg-s2 max-md:h-9 ${
+            open ? 'border-tx3 bg-s3 text-tx' : 'border-bd text-tx2'
+          }`}
         >
+          {`Lanes: ${lanes.length} open`}
+          {paused.length ? (
+            <span
+              className={`size-1.5 rounded-full ${stuck ? 'bg-red' : 'bg-yellow'}`}
+              aria-label={stuck ? `${paused.length} paused, stuck` : `${paused.length} paused`}
+            />
+          ) : null}
+          {lanes.some((l) => live(l)) ? <span className="size-1.5 rounded-full bg-blue" aria-label="running" /> : null}
           {open ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
-          Lanes
         </button>
-        {/* The counter opens Board › Lanes with every lane setting (VM-1014, VM-1440). */}
-        <Link
-          to={`/projects/${project.slug}/board?view=lanes`}
-          title="Manage the lanes in Board › Lanes"
-          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] text-tx hover:bg-s2 max-md:min-h-11 ${chip.className}`}
-          style={chip.style}
-        >
-          <LanesChip open={lanes.length} maxLanes={maxLanes} />
-        </Link>
-        {/* Collapsed: the lanes as badges in the header line; a click opens the panel on that lane. */}
-        {!open && lanes.length > 0 ? (
-          <span className="flex flex-wrap items-center gap-x-3 gap-y-1" data-testid="lanes-collapsed">
-            {lanes.map((l) => (
-              <button
-                key={l.id}
-                type="button"
-                onClick={() => pick(l.key)}
-                aria-label={`Show lane ${l.key}: ${l.name}`}
-                title={`${l.name}${l.paused ? ` · ${pausedText(l)}` : ''}`}
-                className="inline-flex items-center gap-0.5 rounded hover:opacity-80 max-md:min-h-11"
-              >
-                <LaneBadge lane={l} />
-                {l.paused ? (
-                  <span
-                    className={`size-1.5 rounded-full ${l.stuck ? 'bg-red' : 'bg-yellow'}`}
-                    aria-label={l.stuck ? 'paused, stuck' : 'paused'}
-                  />
-                ) : null}
-                {live(l) ? <span className="size-1.5 rounded-full bg-blue" aria-label="running" /> : null}
-              </button>
-            ))}
-          </span>
-        ) : (
-          <span className="text-[12px] text-tx3 max-md:hidden">
-            merges are serialized · test sessions run exclusively
-          </span>
-        )}
-        <span className="grow" />
-        <Link
-          to={maxLanesHref(project)}
-          className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
-        >
-          Change max lanes…
-        </Link>
-        {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none, so no + Lane; Change max lanes… is the way. */}
-        {maxLanes > 1 ? (
-          <Button onClick={() => setOpening(true)} disabled={full}>
-            {full ? '+ Lane (limit reached)' : '+ Lane'}
-          </Button>
-        ) : null}
+        {chips}
+        <span className="grow max-md:hidden" />
+        {/* The limit opens Board › Lanes with every lane setting (VM-1014, VM-1440); phones show it in the open panel. */}
+        <span className="max-md:hidden">{limit}</span>
       </div>
       {open ? (
         <div id="lanes-panel-body" className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="md:hidden">{limit}</span>
+            <span className="text-[12px] text-tx3 max-md:hidden">
+              merges are serialized · test sessions run exclusively
+            </span>
+            <span className="grow" />
+            <Link
+              to={maxLanesHref(project)}
+              className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+            >
+              Change max lanes…
+            </Link>
+            {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none, so no + Lane; Change max lanes… is the way. */}
+            {maxLanes > 1 ? (
+              <Button onClick={() => setOpening(true)} disabled={full}>
+                {full ? '+ Lane (limit reached)' : '+ Lane'}
+              </Button>
+            ) : null}
+          </div>
           {lanes.length === 0 ? (
             <Note>
               No lanes open: the project works in one stream. Its controller (or you) may open up to {maxLanes} lanes

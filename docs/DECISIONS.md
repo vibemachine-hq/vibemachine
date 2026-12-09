@@ -4422,3 +4422,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Workbench › Containers VM-1447); until each lands, its home shows the earlier page so no function is lost (owner OK
   on the assumption 2026-12-09). Settings › Repos is `?section=repos` (Settings sections are query parameters), not
   the design's `settings/repos`.
+
+- **2026-12-09 — Board toolbar in one row; Done shows the last 7 days (task VM-1441, design VM-1426).** The Board's
+  filter selects and toggles move into a Filters popover at every width (the count of active ones on the button), the
+  active filters show as removable chips, and the lane strip above the toolbar becomes one "Lanes: N open" chip in the
+  same chip row, collapsed by default everywhere (it was open on desktop, VM-481). Kanban's Done shows the tasks done
+  in the last 7 days with "Show all N" (it was the latest 10). On phones the view switch is full width, Filters,
+  Board and + Task are icon buttons and the column switch replaces the column headers. Why: on a project of real size
+  the toolbar and lane strip took ~180 px at 1280 and the first card started at 700 px on a phone; Done listed 1,263
+  cards. Every filter stays reachable and in the URL.

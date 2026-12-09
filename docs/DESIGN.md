@@ -215,16 +215,22 @@ No emoji in UI.
   own below the bar on cards narrower than 36 rem (a pill in the bar on wider ones), and state chips of the composer
   ("2 queued") never shrink — the model chip gives way (VM-286); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
-- **Project · Board** (`Board`): toolbar (Kanban/Lanes/List, milestone, source, labels, mode filters, chips
-  "Blocked / waiting ·N" and "Cancelled", **Board** settings popover, + Task); drawer open on SM-312. Kanban since
+- **Project · Board** (`Board`): `BoardToolbar`, one row (VM-1441, design VM-1426): view switch Kanban · List ·
+  Lanes · Milestones, search, **Filters ·N** (`FiltersButton`: a popover — a sheet above the tab bar on phones — with
+  the milestone, source, mode, type and label selects and the chips "Blocked / waiting ·N" and "Cancelled", Clear
+  filters), the task count, **Board** settings popover, + Task; under it one chip row: the lanes as one "Lanes: N open
+  ▾" chip (below), the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear filters) and the "N of M
+  parallel lanes" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
+  Board, +; the column switch replaces the column headers; the first card at ~440 px with the scheduler banner.
+  Earlier: the filter selects on a second row (behind a Filters toggle on phones). Drawer open on SM-312. Kanban since
   task 535 (supersedes the artboard's seven columns with horizontal scroll):
   - **Columns** (default set): **To do** = ready cards, then a "Not ready yet (backlog) ·N" divider (tooltip "Agents
     only take Ready tasks") with the backlog cards below it, dimmed until hovered · **In progress** (blocked/waiting
     cards stay here with their badge; the "Blocked / waiting" chip narrows the board to them; cards **waiting for the
     owner** — `waiting` on an open inbox item, e.g. a `wait-owner` "Owner check" — go below the working cards under a
     yellow "Waiting for you ·N" divider, task VM-339) · **Review** (verified
-    cards stay here with a green `verified` badge) · **Done** (latest 10 by done time, "Show all N" / "Show latest
-    10"). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
+    cards stay here with a green `verified` badge) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
+    1263 · Show all 1263" / "Show the last 7 days"; earlier the latest 10). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
     one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
   - **Waiting for you** (task VM-339): a card waiting for the owner has a yellow tint and left border (`--yellow`
     at 10 % over the card, readable in both themes; not the backlog's dimming) and a note line under its meta: inbox
@@ -620,10 +626,10 @@ platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctr
   starts a chat, Options… = New chat) under the strip; an attached repo's fetch line is the newest chat's start
   (no per-repo fetch time). Phones: composer, then the column; an open chat alone.
 - **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
-  disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481): a header line (chevron toggle "Lanes", the limit
-  chip, Change max lanes…, + Lane) that collapses the panel to itself — collapsed it shows the lane badges with a
-  yellow (paused) / blue (running) dot, a click opens the panel on that lane; the choice is remembered per browser
-  (`vm-lanes-panel`), phones start collapsed. Open, a wrapping strip of compact `LaneItem`s (lane-colour left border,
+  disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
+  board's chip row, with a yellow/red (paused/stuck) and a blue (running) dot, that opens the panel; it starts collapsed
+  at every width, the choice is remembered per browser (`vm-lanes-panel`). Open: Change max lanes… and + Lane, then a
+  wrapping strip of compact `LaneItem`s (lane-colour left border,
   badge + name as the expand button, state: "paused: <reason>" with its task key as a link to the merge task, the live
   run "dev · running 9 min" as a link, idle or open, progress n/m in mono); a click shows one lane's `LaneDetails` in
   place below the strip (colour top border, owned-path chips, idle reason, justification, "Its n tasks in the Lanes
