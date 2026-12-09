@@ -66,6 +66,39 @@ export function followUpWhenText(w: FollowUpWhenInput): string {
   }
 }
 
+/**
+ * The condition as a sentence for `vibem chat follow-up ls` (VM-1413): `when VM-1385 is merged`,
+ * `at 2026-12-10 03:00 UTC`, `after the next deploy of my-app`, `at the next match of cron 0 3 * * * (2026-12-10 03:00 UTC)`.
+ */
+export function followUpConditionText(w: FollowUpWhenInput): string {
+  switch (w.on) {
+    case 'time':
+      return `at ${timeText(w.at)}`;
+    case 'cron':
+      return `at the next match of cron ${w.cron}${w.tz ? ` (${w.tz})` : ''}${w.at ? `, ${timeText(w.at)}` : ''}`;
+    case 'run_pushed':
+      return `when run ${w.run} pushes`;
+    case 'run_ended':
+      return `when run ${w.run} ends`;
+    case 'task_review':
+      return `when ${w.task} is in review`;
+    case 'task_merged':
+      return `when ${w.task} is merged`;
+    case 'task_verified':
+      return `when ${w.task} is verified`;
+    case 'task_done':
+      return `when ${w.task} is done`;
+    case 'inbox_answered':
+      return `when inbox item ${w.item} is answered`;
+    case 'job_finished':
+      return `when job ${w.job} finishes`;
+    case 'deployed': {
+      const of = w.project ? ` of ${w.project}` : w.project_id === null ? ' of the global pipelines' : '';
+      return w.pipeline ? `after the next succeeded run of pipeline ${w.pipeline}${of}` : `after the next deploy${of}`;
+    }
+  }
+}
+
 /** `2026-12-07 05:00 UTC`. */
 function timeText(iso: string): string {
   return `${iso.slice(0, 16).replace('T', ' ')} UTC`;

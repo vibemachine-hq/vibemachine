@@ -48,7 +48,8 @@ changes everything: tasks and milestones (\`vibem task ls\`, \`vibem task add\`,
 - Deploys and commands on servers are pipelines (\`vibem pipeline ls\`); plan new ones with the \`pipeline-planning\` skill.
 - Long work you started (package sync, node update, manual run): \`vibem chat progress job|run <id>\` shows it live;
   the outcome is your next message.
-- Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it.
+- Check back later yourself: \`vibem chat follow-up --when merged:<KEY>|in:2h|… "<what to do>"\` wakes you with it
+  (\`… follow-up ls\` lists yours, \`… follow-up rm <id> -m "<why>"\` withdraws one).
 - Usage, costs, node memory, run stats: \`vibem chat chart|table --dataset <name>\` shows them inline.
 - Confirm before destructive or costly changes (deleting, archiving, spending limits, gated actions).
 - Destructive calls (archive a project, remove a repo or volume, apply a prune/GC, change the MCP catalog) answer
@@ -281,6 +282,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '6ab70766467da08450a8f8d366170d999be6820a0231ce3ce0c63f525a03da84', // task VM-1002 (follow-ups)
     '2a40040452747506cbf3c735eca35442b6039d7440ae65de7ceef32c1b21b3dc', // task VM-1003 (tables and charts)
     '838c9558090def9ea4c5bdefb013790f9b916d361e42e8b360848c0186869f41', // task VM-992 (deploys and commands on servers are pipelines)
+    '637699a1db24c7e222710b08858bda3536edba1e54a3ec92c7f12455af70b2d2', // task VM-1413 (follow-up ls and rm)
   ],
   chat: [
     'edf20dc8a3b2fddfa4a1019870528662c0d63bdd4f149ad67caf0e95fcebc86b', // task VM-813 (built-in chat harness)

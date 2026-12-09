@@ -2740,7 +2740,13 @@ event's `data.placement`.
   the condition, the instruction and **Cancel follow-up** while it waits (the session is told), then what fired and
   the result; a collapsed strip above the transcript lists every waiting follow-up of the chat with Cancel — for a
   controller also those of its project's earlier controller sessions, which `GET /runs/:id/chat-requests` of a
-  controller session includes (they fire into it; it may read, cancel and report on them).
+  controller session includes (they fire into it; it may read, cancel and report on them). The session sees its own
+  without JSON (task VM-1413): `vibem chat follow-up ls [--all]` (`GET /runs/:id/follow-ups`) lists the waiting ones
+  with the condition in words (`when VM-1385 is merged`, `at 2026-12-10 03:00 UTC`, `after the next deploy`), title,
+  the instruction's first line, created and expiry; `--all` adds every controller session's the caller may see (the
+  owner and the global controller: every project's, which the global controller may also withdraw; a project
+  controller: its project's). `vibem chat follow-up rm <id> [-m why]` withdraws one through the cancel route; its card
+  then reads `cancelled: withdrawn by the session: <why>`.
 - **Login cards** (owner 2026-12-06, task VM-1005): a controller or chat session that needs an account signed in posts
   a card instead of telling the owner to open the Accounts page: `vibem chat login device <codex account>` or `vibem
   chat login setup-token <claude account> | --create <name> [--priority n] [--projects a,b]`, both `[--node n] [-m

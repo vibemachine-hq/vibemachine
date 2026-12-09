@@ -99,6 +99,8 @@ describe('route capabilities (VM-898)', () => {
       // VM-994: a session's own chat requests; the handlers limit run tokens to their own run.
       'createChatRequest',
       'getRunChatRequests',
+      // VM-1413: the pending follow-ups the caller may see (the handler checks the session and the controller).
+      'getRunFollowUps',
       'getChatRequest',
       'cancelChatRequest',
       // VM-999: results of the session's own answered plan.

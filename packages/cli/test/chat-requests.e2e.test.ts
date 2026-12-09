@@ -223,6 +223,93 @@ describe('vibem chat follow-up (VM-1002)', () => {
   });
 });
 
+describe('vibem chat follow-up ls|rm (VM-1413)', () => {
+  it('lists pending follow-ups in words and withdraws one with a reason shown on the card', async () => {
+    const project = m.db.repos.projects.create({ slug: 'followls', name: 'Follow ls' });
+    const other = m.db.repos.projects.create({ slug: 'followls-b', name: 'Follow ls B' });
+    const internal = m.db.repos.projects.create({ slug: 'followls-g', name: 'Global', internal: true } as never);
+    const controller = (projectId: string) =>
+      m.db.repos.runs.create({
+        project_id: projectId,
+        mode: 'controller',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+      } as never) as Run;
+    const run = controller(project.id);
+    const runB = controller(other.id);
+    const global = controller(internal.id);
+    const task = m.db.repos.tasks.create({ project_id: project.id, title: 'Merge me' } as never);
+    const taskB = m.db.repos.tasks.create({ project_id: other.id, title: 'Review me' } as never);
+    const env = { VIBEM_TOKEN: m.tokens.create({ scope: `controller:${project.id}` }).secret, VIBEM_RUN_ID: run.id };
+    const envB = { VIBEM_TOKEN: m.tokens.create({ scope: `controller:${other.id}` }).secret, VIBEM_RUN_ID: runB.id };
+    const envG = { VIBEM_TOKEN: m.tokens.create({ scope: 'controller:global' }).secret, VIBEM_RUN_ID: global.id };
+
+    expect((await vibem(['chat', 'follow-up', 'ls'], env)).out).toEqual(['no pending follow-ups']);
+    const merged = await vibem(
+      ['chat', 'follow-up', '--when', `merged:${task.key}`, 'Verify it on main.\nThen tell the owner.'],
+      env,
+    );
+    expect(merged.code, merged.err.join('\n')).toBe(0);
+    const timed = await vibem(
+      ['chat', 'follow-up', '--when', 'at:2026-12-31T03:00Z', 'Check the nightly.', '--title', 'Nightly'],
+      env,
+    );
+    expect(timed.code, timed.err.join('\n')).toBe(0);
+    const inB = await vibem(['chat', 'follow-up', '--when', `review:${taskB.key}`, 'Review it.'], envB);
+    expect(inB.code, inB.err.join('\n')).toBe(0);
+    const [mergedId, timedId] = [merged.out[0]!.split(' ')[0]!, timed.out[0]!.split(' ')[0]!];
+    const bId = inB.out[0]!.split(' ')[0]!;
+
+    const ls = await vibem(['chat', 'follow-up', 'ls'], env);
+    expect(ls.code, ls.err.join('\n')).toBe(0);
+    expect(ls.out).toHaveLength(4);
+    expect(ls.out[0]).toBe(`${mergedId}  when ${task.key} is merged  Follow-up: ${task.key} merged`);
+    expect(ls.out[1]).toMatch(
+      /^ {2}then: Verify it on main\. … {2}· created \d{4}-\d\d-\d\d \d\d:\d\d UTC {2}· expires \d{4}-\d\d-\d\d \d\d:\d\d UTC$/,
+    );
+    expect(ls.out[2]).toBe(`${timedId}  at 2026-12-31 03:00 UTC  Nightly`);
+    expect(ls.out[3]).toContain('then: Check the nightly.');
+    expect(ls.out[3]).toContain('· expires 2026-12-31 04:00 UTC');
+
+    // --all: the global controller sees both projects' controllers, with project and session.
+    const all = await vibem(['chat', 'follow-up', 'ls', '--all'], envG);
+    expect(all.code, all.err.join('\n')).toBe(0);
+    expect(all.out.filter((l) => !l.startsWith(' ')).map((l) => l.split(' ')[0])).toEqual([mergedId, timedId, bId]);
+    expect(all.out[5]).toContain(`· followls-b session ${runB.id}`);
+    // Without --all only its own chat's (none).
+    expect((await vibem(['chat', 'follow-up', 'ls'], envG)).out).toEqual(['no pending follow-ups']);
+
+    // rm: withdrawn with the reason on the card; gone from ls. The global controller withdraws another project's.
+    const rm = await vibem(['chat', 'follow-up', 'rm', mergedId, '-m', `${task.key} was cancelled`], env);
+    expect(rm.code, rm.err.join('\n')).toBe(0);
+    expect(rm.out[0]).toBe(`${mergedId}  withdrawn  → withdrawn by the session: ${task.key} was cancelled`);
+    expect(m.db.repos.chatRequests.get(mergedId)).toMatchObject({
+      state: 'cancelled',
+      summary: `withdrawn by the session: ${task.key} was cancelled`,
+    });
+    expect((await vibem(['chat', 'follow-up', 'rm', bId], envB)).code).toBe(0);
+    expect((await vibem(['chat', 'follow-up', 'ls', '--all'], envG)).out[0]).toMatch(new RegExp(`^${timedId} `));
+    // Again: not pending. Not a follow-up: refused with the generic command named.
+    expect((await vibem(['chat', 'follow-up', 'rm', mergedId], env)).code).toBe(1);
+    const text = await vibem(['chat', 'request', 'text', '{"title":"Which?"}'], env);
+    const notFollowUp = await vibem(['chat', 'follow-up', 'rm', text.out[0]!.split(' ')[0]!], env);
+    expect(notFollowUp.code).toBe(2);
+    expect(notFollowUp.err.join('\n')).toMatch(/is a text request, not a follow-up \(vibem chat cancel/);
+  });
+
+  it('--help of the follow-up commands names ls and rm', async () => {
+    const help = await vibem(['chat', 'follow-up', '--help'], {});
+    expect(help.out.join('\n')).toMatch(/vibem chat follow-up ls \[--all\]/);
+    expect(help.out.join('\n')).toMatch(/vibem chat follow-up rm <id> -m/);
+    const ls = await vibem(['chat', 'follow-up', 'ls', '--help'], {});
+    expect(ls.out.join('\n')).toMatch(/--all/);
+    const rm = await vibem(['chat', 'follow-up', 'rm', '--help'], {});
+    expect(rm.out.join('\n')).toMatch(/withdrawn with the reason/);
+  });
+});
+
 describe('vibem chat table|chart (VM-1003)', () => {
   it('shows CSV or JSON rows as a table and a dataset as a chart; refuses neither or both', async () => {
     const project = m.db.repos.projects.create({ slug: 'chatdata', name: 'Chat data' });

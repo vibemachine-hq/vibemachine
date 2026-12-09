@@ -25,7 +25,11 @@ import {
   type ChatRequestFollowUpAnswer,
   type ChatRequestFollowUpSpec,
   FOLLOW_UP_RESULT_ITEM,
+  followUpConditionText,
   followUpExpiredMessage,
+  followUpTitle,
+  instructionHead,
+  type FollowUpListItem,
   type ChatRequest,
   type ChatRequestKind,
   type ChatRequestCreate,
@@ -250,6 +254,65 @@ export class ChatRequests {
       (a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
     );
     return { items: wanted ? items.filter((r) => wanted.includes(r.state)) : items };
+  }
+
+  /**
+   * `GET /runs/:id/follow-ups` (VM-1413): the pending follow-ups of a session's chat (a controller's has its project's
+   * other controller sessions' too, like {@link list}) with the condition in words, oldest first. `all`: also every
+   * controller session's the caller may see — the owner and the global controller every project's, a project
+   * controller its project's.
+   */
+  listFollowUps(runId: string, grant: Grant | undefined, all = false): { items: FollowUpListItem[] } {
+    const items = this.list(runId, grant, 'pending').items.filter((r) => r.kind === 'follow_up');
+    if (all) {
+      const seen = new Set(items.map((r) => r.id));
+      for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
+        if (seen.has(req.id)) continue;
+        const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+        if (!from || !this.seesFollowUpsOf(from, grant)) continue;
+        const settled = this.settle(req, from);
+        if (settled.state === 'pending') items.push(settled);
+      }
+      items.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    }
+    const slugs = new Map<string, string>();
+    const slugOf = (id: string): string => {
+      if (!slugs.has(id)) slugs.set(id, (this.deps.repos.projects.get(id) as Project | undefined)?.slug ?? id);
+      return slugs.get(id)!;
+    };
+    return {
+      items: items.map((req) => {
+        const spec = req.spec as ChatRequestFollowUpSpec;
+        return {
+          id: req.id,
+          run_id: req.run_id,
+          project_id: req.project_id,
+          project: slugOf(req.project_id),
+          title: followUpTitle(spec),
+          condition: followUpConditionText(spec.when),
+          when: spec.when,
+          instruction_head: instructionHead(spec.instruction),
+          instruction: spec.instruction,
+          created_at: req.created_at,
+          expires_at: req.expires_at,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Whether a caller sees (and may withdraw) the follow-ups of a controller session that is not its own (VM-1002,
+   * VM-1413): the owner and the global controller every project's, a project controller its own project's.
+   */
+  private seesFollowUpsOf(from: Run, grant: Grant | undefined): boolean {
+    if (from.mode !== 'controller') return false;
+    if (!grant || grant.kind === 'owner') return true;
+    if (grant.kind === 'controller') return grant.project === null || grant.project === from.project_id;
+    if (grant.kind === 'run') {
+      const own = this.deps.repos.runs.get(grant.run) as Run | undefined;
+      return own?.mode === 'controller' && own.project_id === from.project_id;
+    }
+    return false;
   }
 
   /**
@@ -980,7 +1043,10 @@ export class ChatRequests {
     const done = this.deps.repos.chatRequests.resolve(req.id, {
       state: 'cancelled',
       answer: null,
-      summary: reason?.trim() || (byOwner ? 'dismissed by the owner' : 'withdrawn by the session'),
+      // The card shows who withdrew it and why (VM-1413: `vibem chat follow-up rm <id> -m <why>`).
+      summary: byOwner
+        ? reason?.trim() || 'dismissed by the owner'
+        : `withdrawn by the session${reason?.trim() ? `: ${reason.trim()}` : ''}`,
       resolved_by: actor,
       delivered_to: deliveredTo,
     });
@@ -1105,11 +1171,9 @@ export class ChatRequests {
     const run = this.run(req.run_id);
     // The session an answer went to (a refreshed controller's current one) may read it and report its result.
     if (grant?.kind === 'run' && req.delivered_to === grant.run) return { req, run };
-    // A controller session may see and cancel the waiting follow-ups of its project's earlier controller sessions.
-    if (grant?.kind === 'run' && req.kind === 'follow_up' && run.mode === 'controller') {
-      const own = this.deps.repos.runs.get(grant.run) as Run | undefined;
-      if (own?.mode === 'controller' && own.project_id === run.project_id) return { req, run };
-    }
+    // A controller session may see and cancel the waiting follow-ups of its project's earlier controller sessions,
+    // the global controller those of every project's controller sessions (VM-1413: `vibem chat follow-up ls --all`).
+    if (req.kind === 'follow_up' && this.seesFollowUpsOf(run, grant)) return { req, run };
     this.checkAccess(run, grant);
     return { req, run };
   }

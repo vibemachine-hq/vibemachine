@@ -57,6 +57,8 @@ import {
   ChatData,
   ChatRequestCreate,
   ChatRequestListQuery,
+  FollowUpListItem,
+  FollowUpListQuery,
 } from '../schemas/chat-request.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
 import { Confirmation, ConfirmationQuery } from '../schemas/confirmation.js';
@@ -2774,6 +2776,20 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     query: ChatRequestListQuery,
     response: z.object({ items: z.array(ChatRequest) }),
+  },
+  getRunFollowUps: {
+    method: 'GET',
+    path: '/runs/:id/follow-ups',
+    summary:
+      "List the pending follow-ups of a session's chat with the condition in words, title, instruction head, " +
+      "created and expiry (a controller's also has its project's other controller sessions'); all: every " +
+      'controller session the caller may see (the owner and the global controller: every project). Withdraw one ' +
+      'with POST /chat-requests/:id/cancel {reason}',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    query: FollowUpListQuery,
+    response: z.object({ items: z.array(FollowUpListItem) }),
   },
   getChatRequest: {
     method: 'GET',

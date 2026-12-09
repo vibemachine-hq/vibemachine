@@ -43,6 +43,9 @@ async function jsonArg(ctx: Context, name: string, raw: string | undefined): Pro
   return value as Record<string, unknown>;
 }
 
+/** `2026-12-10 03:00 UTC`. */
+const utc = (iso: string) => `${iso.slice(0, 16).replace('T', ' ')} UTC`;
+
 const requestLine = (r: ChatRequest) =>
   line(
     r.id,
@@ -255,7 +258,8 @@ export const chatRequestCommands: Command[] = [
       'answered:<inbox id>, job:<id>, deployed[:<pipeline>][@<project>] (a succeeded pipeline run of the ' +
       'project; the global controller names any project, without one its global pipelines). A condition that can no longer hold (task cancelled) fires ' +
       'as "cannot happen"; unfired it expires after 7 days (or an hour after its time). Report what you did with ' +
-      'vibem chat follow-up result <id> "<one line>"',
+      'vibem chat follow-up result <id> "<one line>". List your pending ones with vibem chat follow-up ls [--all], ' +
+      'withdraw one with vibem chat follow-up rm <id> -m "<why>"',
     args: [{ name: 'instruction', required: true }],
     options: {
       run: runOpt,
@@ -314,6 +318,60 @@ export const chatRequestCommands: Command[] = [
         body: { results: [{ item: FOLLOW_UP_RESULT_ITEM, status, note }] },
       });
       ctx.print(r, () => [requestLine(r)]);
+    },
+  },
+  {
+    path: ['chat', 'follow-up', 'ls'],
+    summary:
+      'your pending follow-ups (a controller: also those of its earlier sessions, which fire into it): id, condition ' +
+      "in words, title, the instruction's first line, created and expiry; --all: every controller session's you may " +
+      'see (the global controller: every project). Withdraw one with vibem chat follow-up rm <id> -m "<why>"',
+    options: {
+      run: runOpt,
+      all: { type: 'boolean', description: "also every controller session's you may see, with project and session" },
+    },
+    async run(ctx) {
+      const all = ctx.flag('all');
+      const r = await ctx.call('getRunFollowUps', {
+        params: { id: runOf(ctx) },
+        ...(all ? { query: { all: 'true' } } : {}),
+      });
+      ctx.print(r, () =>
+        r.items.length
+          ? r.items.flatMap((f) => [
+              line(f.id, oneLine(f.condition), oneLine(f.title)),
+              `  ${line(
+                `then: ${oneLine(f.instruction_head, 200)}`,
+                `· created ${utc(f.created_at)}`,
+                `· expires ${utc(f.expires_at)}`,
+                all && `· ${oneLine(f.project)} session ${f.run_id}`,
+              )}`,
+            ])
+          : ['no pending follow-ups'],
+      );
+    },
+  },
+  {
+    path: ['chat', 'follow-up', 'rm'],
+    summary:
+      'withdraw a pending follow-up (yours, an earlier session of your controller, or with the global controller any ' +
+      "controller's): it never fires and its card in the chat shows it withdrawn with the reason",
+    args: [{ name: 'id', required: true }],
+    options: { reason: { type: 'string', short: 'm', value: '<text>', description: 'why, shown on the card' } },
+    async run(ctx) {
+      const id = ctx.arg('id') as string;
+      const req = await ctx.call('getChatRequest', { params: { id } });
+      if (req.kind !== 'follow_up') {
+        throw new UsageError(
+          `${id} is a ${req.kind} request, not a follow-up (vibem chat cancel withdraws it)`,
+          ctx.command,
+        );
+      }
+      const reason = ctx.str('reason');
+      const r = await ctx.call('cancelChatRequest', { params: { id }, body: reason ? { reason } : {} });
+      ctx.print(r, () => [
+        line(r.id, r.state === 'cancelled' ? 'withdrawn' : r.state, r.summary && `→ ${oneLine(r.summary)}`),
+      ]);
     },
   },
   {

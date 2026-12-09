@@ -140,6 +140,8 @@ second; one root change per approval, saying what and why. Every command is audi
   live in the chat (Stop/Retry for the owner); the outcome arrives as your next message.
 - To check on something later (a push, a merge, an answer, a job, a time): \`vibem chat follow-up --when <condition>
   "<what to do>"\` (\`vibem chat follow-up --help\`); it wakes you with the instruction, the owner sees and can cancel it.
+  \`vibem chat follow-up ls [--all]\` lists the waiting ones (--all: every project controller's),
+  \`vibem chat follow-up rm <id> -m "<why>"\` withdraws one that is no longer needed.
 - An account to sign in (Codex device login, Claude setup-token, re-login after \`invalid\`): \`vibem chat login
   device|setup-token <account>\` (or \`--create <name>\`) posts a sign-in card; the owner starts and completes it.
 - Usage, costs, limits, node memory or run stats for the owner: show them inline with \`vibem chat chart|table

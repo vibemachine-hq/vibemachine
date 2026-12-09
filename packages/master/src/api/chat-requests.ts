@@ -49,6 +49,9 @@ export function registerChatRequestRoutes(api: FastifyInstance, deps: RegisterDe
   registerRoute(api, routes.getRunChatRequests, deps, ({ params, query, principal }) =>
     requests.list(params.id, principal?.grant, query.state),
   );
+  registerRoute(api, routes.getRunFollowUps, deps, ({ params, query, principal }) =>
+    requests.listFollowUps(params.id, principal?.grant, query.all === true),
+  );
   registerRoute(api, routes.getChatRequest, deps, ({ params, principal }) => requests.get(params.id, principal?.grant));
   registerRoute(api, routes.answerChatRequest, deps, ({ params, body, principal, request }) =>
     requests.answer(params.id, body.answer, actorOf(principal), { ownerCall: ownerCallFor(api, request) }),
