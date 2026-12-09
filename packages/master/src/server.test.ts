@@ -55,9 +55,13 @@ describe('startMaster', () => {
     expect(await res.json()).toMatchObject({ status: 'ok', role: 'master+node' });
 
     const exit = vi.fn();
-    installShutdown(master, 5_000, exit as unknown as typeof process.exit);
+    const budgetMs = 5_000;
+    installShutdown(master, budgetMs, exit as unknown as typeof process.exit);
     process.emit('SIGTERM', 'SIGTERM');
-    await vi.waitFor(() => expect(exit).toHaveBeenCalledWith(0));
+    // Wait as long as the shutdown budget (plus slack), not vi.waitFor's default 1 s: under the full suite's load
+    // the graceful close takes longer (VM-1376). Wait for any exit, then check it was the graceful one.
+    await vi.waitFor(() => expect(exit).toHaveBeenCalled(), { timeout: budgetMs + 1_000, interval: 50 });
+    expect(exit).toHaveBeenCalledWith(0);
     // Its server is closed. (Not "the port refuses": another vitest worker may bind the freed port at once, VM-725.)
     expect(master.app.server.listening).toBe(false);
   });
