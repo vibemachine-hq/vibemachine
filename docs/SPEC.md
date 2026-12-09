@@ -4176,7 +4176,11 @@ branch (not a tag; check `pipeline` or the pipeline's name, the failed jobs not 
 the head branch of an open pull request
 VibeMachine opened add a `## CI failed on pull request #n` note to its tasks; on `merge_to`/the default branch they file
 one open bug task per repo, branch and check (`CI failed: <check> on <branch> (<repo>)`, priority 1, label `ci`; a
-repeat adds a note; `source` `external:<kind>`); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+repeat adds a note; `source` `external:<kind>`); other branches are ignored. Closed CI tasks (VM-1402): a failure at a
+commit a cancelled or done CI task of that check already names is the same failure again and files nothing (webhook
+action `ignored`); when a run cancelled that task as a duplicate of a task that is still open (its duplicate notice,
+VM-885), later failures of the check are notes on that task (once per commit); a failure at a new commit files as
+before. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 **CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
 (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
 `merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the

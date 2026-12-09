@@ -569,8 +569,10 @@ export class GitWebhooks {
       return 'noted';
     }
     if (f.branch !== repo.merge_to && f.branch !== repo.default_branch) return 'ignored';
-    const { action } = fileCiFailure(this.opts, repo, f, `external:${kind}`);
-    return action === 'seen' ? 'task_noted' : action;
+    const { action, task } = fileCiFailure(this.opts, repo, f, `external:${kind}`);
+    // `seen`: noted before on an open task, or the same failure of a closed CI task again (VM-1402: ignored).
+    if (action === 'seen') return task.status === 'cancelled' || task.status === 'done' ? 'ignored' : 'task_noted';
+    return action;
   }
 
   /** Publishes `repo.pushed` unless the push is one of VibeMachine's own recent merge commits. */

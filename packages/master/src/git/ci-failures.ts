@@ -4,10 +4,16 @@
  * check is a note on it. Webhook deliveries (`webhooks/git.ts`) and the provider sync's polling of the branch head's
  * checks (`provider-sync.ts`, for masters webhooks cannot reach) share these rules, so either path finds the task the
  * other filed. The poller also closes the task once the check passes again on the branch.
+ *
+ * Closed CI tasks (VM-1402): a failure at a commit a cancelled or done CI task of that check already names is the same
+ * failure delivered again (a webhook retry, the next poll) and files nothing; when that task was cancelled by a run as a
+ * duplicate of a task that is still open, later failures of the check are notes on that task instead. A failure at a
+ * new commit files a task as before.
  */
-import type { JsonObject, Repo, Task } from '@vibem/shared';
+import type { JsonObject, Repo, Task, TaskStatus } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
+import { DUPLICATE_NOTICE_PREFIX } from '../tasks/duplicate-notice.js';
 import type { TaskActor, TaskService } from '../tasks/service.js';
 
 /** What a CI failure is about. */
@@ -25,12 +31,16 @@ export const ciTaskTitle = (f: Pick<CiFailure, 'context' | 'branch'>, repo: stri
   `CI failed: ${f.context} on ${f.branch} (${repo})`.slice(0, 200);
 
 /** Statuses of a CI task that is still open (a new failure notes it instead of filing another). */
-const OPEN = ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'] as const;
+const OPEN: readonly TaskStatus[] = ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'waiting'];
+const CLOSED: readonly TaskStatus[] = ['cancelled', 'done'];
+/** The statuses a run cancels a duplicate from (the duplicate notice's key names it, VM-885). */
+const DUPLICATE_FROM: readonly TaskStatus[] = ['backlog', 'ready'];
 const SYSTEM: TaskActor = { kind: 'controller', actor: 'system' };
 const HANDOFF_MAX = 60_000;
 
 export interface CiTaskDeps {
-  repos: Pick<Repositories, 'tasks'>;
+  /** `inbox`: the duplicate notices, which name the task a cancelled CI task duplicates (VM-1402). */
+  repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'inbox'>>;
   tasks: Pick<TaskService, 'create' | 'handoff'>;
   events?: EventBus | undefined;
 }
@@ -52,6 +62,20 @@ export function openCiTask(
 ): Task | undefined {
   const title = ciTaskTitle(f, repo.name);
   return repos.tasks.list(projectId, { status: [...OPEN] }).find((t) => t.title === title);
+}
+
+/** Does the task's text name a failure at this commit (`at <sha12>`, the failure line)? */
+const namesSha = (t: Task, sha: string) => Boolean(sha) && `${t.description}\n${t.handoff ?? ''}`.includes(`at ${sha}`);
+
+/** The task a run cancelled `task` as a duplicate of (its duplicate notice, VM-885), if any. */
+function duplicateOriginal(repos: CiTaskDeps['repos'], task: Task): Task | undefined {
+  if (!repos.inbox || task.status !== 'cancelled') return undefined;
+  for (const from of DUPLICATE_FROM) {
+    const notice = repos.inbox.byDedupKey(`${DUPLICATE_NOTICE_PREFIX}${from}:${task.id}`);
+    const id = notice?.task_ids.find((t) => t !== task.id);
+    if (id) return repos.tasks.get(id);
+  }
+  return undefined;
 }
 
 /** Appends a section to a task's handoff (capped). */
@@ -82,6 +106,22 @@ export function fileCiFailure(
     publishCiFailed(deps, repo, f, [open.id], `CI ${f.context} failed again on ${f.branch} (${open.key})`);
     return { action: 'task_noted', task: open };
   }
+  // Closed CI tasks of this check, newest first (VM-1402).
+  const title = ciTaskTitle(f, repo.name);
+  const closed = deps.repos.tasks.list(repo.project_id, { status: [...CLOSED] }).filter((t) => t.title === title);
+  const sha = f.sha.slice(0, 12);
+  for (const t of closed) {
+    const original = duplicateOriginal(deps.repos, t);
+    if (!original || !OPEN.includes(original.status)) continue;
+    // Cancelled as a duplicate of a task that is still open: that task gets the failure (once per commit).
+    if (namesSha(original, sha)) return { action: 'seen', task: original };
+    noteTask(deps, original, `## CI failed again (${t.key} was cancelled as a duplicate of this task)\n- ${line}`);
+    publishCiFailed(deps, repo, f, [original.id], `CI ${f.context} failed again on ${f.branch} (${original.key})`);
+    return { action: 'task_noted', task: original };
+  }
+  const filed = closed.find((t) => namesSha(t, sha));
+  // The same failure again after its task was closed: nothing new.
+  if (filed) return { action: 'seen', task: filed };
   const task = deps.tasks.create(
     repo.project_id,
     {
