@@ -313,23 +313,39 @@ export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, 
 export const PUBLISHED_IMAGE_REGISTRY = 'ghcr.io/vibemachine-hq';
 
 /**
+ * The tag of an image reference (task VM-62): `ghcr.io/vibemachine-hq/vibemachine:v0.5.0` and the same pinned by
+ * digest (`…:v0.5.0@sha256:<hex>`) → `v0.5.0`; `localhost:5000/vibemachine:dev` → `dev`. Null without a tag
+ * (`vibemachine`, `…@sha256:<hex>` alone).
+ */
+export function imageTag(image: string | null | undefined): string | null {
+  const ref = image?.trim().replace(/@.*$/, '');
+  if (!ref) return null;
+  const at = ref.lastIndexOf(':');
+  return at > ref.lastIndexOf('/') ? ref.slice(at + 1) || null : null;
+}
+
+/**
  * A published image (task VM-1333): `<host>/<path>/<name>:<tag>` whose first segment is a registry host (a dot or a
  * port, or `localhost`), e.g. `ghcr.io/vibemachine-hq/vibemachine:v0.5.0` — pullable by any node without the
- * master's platform registry. Null for a local name (`vibemachine:dev`, `vibemachine-run:prod-<sha>`), an image
- * without a tag or pinned by digest only.
+ * master's platform registry. A release pinned by digest (`…:v0.5.0@sha256:<hex>`, task VM-62) keeps its tag and its
+ * digest (`ref` is the whole reference, so a pull gets exactly that image). Null for a local name (`vibemachine:dev`,
+ * `vibemachine-run:prod-<sha>`), an image without a tag or pinned by digest only.
  */
 export function publishedImage(
   image: string | null | undefined,
-): { registry: string; name: string; tag: string; ref: string } | null {
+): { registry: string; name: string; tag: string; ref: string; digest: string | null } | null {
   const ref = image?.trim();
-  if (!ref || ref.includes('@')) return null;
-  const slash = ref.indexOf('/');
+  if (!ref) return null;
+  const pin = /^([^@]+)@(sha256:[0-9a-f]{64})$/.exec(ref);
+  if (ref.includes('@') && !pin) return null;
+  const named = pin ? pin[1]! : ref;
+  const slash = named.indexOf('/');
   if (slash <= 0) return null;
-  const host = ref.slice(0, slash);
+  const host = named.slice(0, slash);
   if (!host.includes('.') && !host.includes(':') && host !== 'localhost') return null;
-  const m = /^(.*\/([^/:]+)):([^/:]+)$/.exec(ref);
+  const m = /^(.*\/([^/:]+)):([^/:]+)$/.exec(named);
   if (!m) return null;
-  return { registry: host, name: m[2]!, tag: m[3]!, ref };
+  return { registry: host, name: m[2]!, tag: m[3]!, ref, digest: pin ? pin[2]! : null };
 }
 
 /** Versions of each image the registry cleanup keeps (task VM-317): current + previous. */

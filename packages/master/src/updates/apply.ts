@@ -8,6 +8,7 @@
  * `approval` setting.
  */
 import {
+  imageTag,
   MasterImageTag,
   masterUpdateChannel,
   PIPELINE_RUN_TERMINAL,
@@ -122,7 +123,6 @@ export function masterUpdateStatus(input: {
   const channel = masterUpdateChannel(input.config.channel);
   const latest: MasterRelease | null = s.channel === channel ? s.latest : null;
   const image = input.build.image;
-  const at = image ? image.lastIndexOf(':') : -1;
   return {
     check: input.config.check,
     channel,
@@ -132,7 +132,7 @@ export function masterUpdateStatus(input: {
       version: input.build.version,
       commit: input.build.commit,
       image,
-      tag: image && at > image.lastIndexOf('/') ? image.slice(at + 1) : null,
+      tag: imageTag(image),
     },
     latest,
     available: isNewer(latest, s.ahead, input.build),

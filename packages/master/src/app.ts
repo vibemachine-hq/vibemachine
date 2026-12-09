@@ -48,6 +48,7 @@ import {
   type ConfigRefKind,
   nodeSetting,
   isSideMode,
+  imageTag,
 } from '@vibem/shared';
 import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
 import {
@@ -4506,11 +4507,7 @@ export async function buildApp({
           install: env.install ?? null,
           docker: new DockerEngine(),
           backup: backups ? (log) => backups.backupNow('self-update', log) : undefined,
-          currentTag: () => {
-            const image = masterBuildInfo.image;
-            const at = image ? image.lastIndexOf(':') : -1;
-            return image && at > image.lastIndexOf('/') ? image.slice(at + 1) : null;
-          },
+          currentTag: () => imageTag(masterBuildInfo.image),
           selfContainer: process.env.HOSTNAME,
           helperImage: process.env.VIBEM_SELF_UPDATE_HELPER_IMAGE?.trim() || undefined,
           rawUrl: process.env.VIBEM_SELF_UPDATE_RAW_URL?.trim() || undefined,

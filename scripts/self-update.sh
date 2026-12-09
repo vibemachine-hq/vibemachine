@@ -67,6 +67,7 @@ deploy() {
   if [ -n "${SELF_UPDATE_PULL_IMAGE:-}" ]; then
     local ref=${SELF_UPDATE_PULL_IMAGE//\{tag\}/$tag} name
     name=$(image_of)
+    name=${name%%@*}
     name=${name%:*}
     docker pull "$ref"
     docker tag "$ref" "$name:$tag"
@@ -88,7 +89,8 @@ healthy() {
   return 1
 }
 
-tag_of() { local i; i=$(image_of); echo "${i##*:}"; }
+# The running image's tag; a reference pinned by digest (`name:tag@sha256:<hex>`, VM-62) keeps its tag.
+tag_of() { local i; i=$(image_of); i=${i%%@*}; echo "${i##*:}"; }
 
 # Rolling back to <tag> after a failed update: the new version may have migrated the database, which an older one
 # does not read, so the backup taken before the update goes back first (`vibem-master restore --force` keeps the

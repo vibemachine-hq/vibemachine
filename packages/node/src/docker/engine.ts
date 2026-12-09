@@ -390,8 +390,17 @@ export class DockerEngine {
    * failure inside its progress stream, so the stream's last `error` rejects too. Waits up to `timeoutMs` (15 min).
    */
   async imagePull(ref: string, auth?: string, timeoutMs = 15 * 60_000): Promise<void> {
-    const at = ref.lastIndexOf(':');
-    const [repo, tag] = at > ref.lastIndexOf('/') ? [ref.slice(0, at), ref.slice(at + 1)] : [ref, 'latest'];
+    // A reference pinned by digest (`name[:tag]@sha256:<hex>`, VM-62) pulls that digest: the Engine takes it as `tag`.
+    const pin = ref.indexOf('@');
+    const named = pin >= 0 ? ref.slice(0, pin) : ref;
+    const at = named.lastIndexOf(':');
+    const name = at > named.lastIndexOf('/') ? named.slice(0, at) : named;
+    const [repo, tag] =
+      pin >= 0
+        ? [name, ref.slice(pin + 1)]
+        : at > named.lastIndexOf('/')
+          ? [name, named.slice(at + 1)]
+          : [named, 'latest'];
     const q = `fromImage=${encodeURIComponent(repo)}&tag=${encodeURIComponent(tag)}`;
     const res = await this.raw('POST', `/images/create?${q}`, '', auth ? { 'x-registry-auth': auth } : {}, timeoutMs);
     const text = await readAll(res);
