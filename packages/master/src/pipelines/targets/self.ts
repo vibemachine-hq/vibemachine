@@ -14,10 +14,17 @@
  * - `wait` (mark it `resume_after_restart`): waits for that helper, logs its output and answers its exit code.
  * - `rollback`: the same rollback in a detached helper (`…-rollback`); returns at once (the master restarts).
  * Global pipelines only.
+ *
+ * A rollback restores the backup the run's own `backup` step took, so the restarted master finds the run rewound to
+ * "backup running" (VM-1395). `reconcile` puts it back on track from what lives outside the database, the update
+ * helper (its env: TAG, PREVIOUS, BACKUP): the backup and update steps succeeded with those outputs, the run resumes
+ * at `wait`, which records the helper's result and removes it.
  */
 import { DockerApiError, type DockerEngine } from '@vibem/node';
-import type { PipelineCheck, PipelineStep } from '@vibem/shared';
+import type { PipelineCheck, PipelineRun, PipelineStep } from '@vibem/shared';
+import type { PipelineDefinition } from '../executor.js';
 import type {
+  PipelineReconcile,
   PipelineStepContext,
   PipelineStepResult,
   PipelineTargetPipeline,
@@ -126,10 +133,21 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(t), resolve()), { once: true });
   });
 
+/** The helper's env (`KEY=value` list of its inspect). */
+function helperEnv(c: Inspect): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const kv of c.Config?.Env ?? []) {
+    const i = kv.indexOf('=');
+    if (i > 0) out[kv.slice(0, i)] = kv.slice(i + 1);
+  }
+  return out;
+}
+
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9_.+-]{0,63}$/;
 
 interface Inspect {
   State?: { Status?: string; Running?: boolean; ExitCode?: number };
+  Config?: { Env?: string[] | null };
   Mounts?: { Source?: string; Destination?: string }[];
 }
 
@@ -286,6 +304,37 @@ export class SelfTarget implements PipelineTargetRunner {
     }
   }
 
+  /**
+   * A lost run of a pipeline with a `wait` step whose update helper exists (VM-1395): the helper started, so the
+   * backup and update steps ran; their outputs come from the helper's env. Only when every main step before `wait` is
+   * a `self` backup or update step (else nothing is known of the others).
+   */
+  async reconcile(run: PipelineRun, pipeline: PipelineDefinition): Promise<PipelineReconcile | null> {
+    if (this.unavailable()) return null;
+    const at = pipeline.steps.findIndex((s) => s.target.self?.action === 'wait');
+    if (at < 1) return null;
+    const before = pipeline.steps.slice(0, at);
+    if (!before.every((s) => s.target.self?.action === 'backup' || s.target.self?.action === 'update')) return null;
+    if (!before.some((s) => s.target.self?.action === 'update')) return null;
+    const c = await this.inspect(helperName(run.id)).catch(() => null);
+    if (!c) return null;
+    const env = helperEnv(c);
+    const outputs: Record<string, Record<string, string>> = {};
+    for (const s of before) {
+      outputs[s.name] =
+        s.target.self?.action === 'backup'
+          ? env.BACKUP
+            ? { backup: env.BACKUP }
+            : {}
+          : { previous: env.PREVIOUS ?? '' };
+    }
+    return {
+      resume_at: pipeline.steps[at]!.name,
+      outputs,
+      note: `recorded from ${helperName(run.id)} after a restart (a restored backup had rewound this run)`,
+    };
+  }
+
   /** Waits for the update helper; its log goes into the step log, its exit code is the step's. */
   private async wait(ctx: PipelineStepContext): Promise<PipelineStepResult> {
     const name = helperName(ctx.run.id);
@@ -296,17 +345,21 @@ export class SelfTarget implements PipelineTargetRunner {
         const code = c.State.ExitCode ?? 2;
         const tail = await this.opts.docker.logs(name, { tail: LOG_TAIL }).catch(() => '');
         if (tail) ctx.log(tail.endsWith('\n') ? tail : `${tail}\n`);
-        ctx.log(
+        const { TAG: tag = '', PREVIOUS: previous = '', BACKUP: backup = '' } = helperEnv(c);
+        const to = tag ? ` to ${tag}` : '';
+        const result =
           code === 0
-            ? 'updated\n'
+            ? `updated${to}`
             : code === 1
-              ? 'the update failed and was rolled back\n'
-              : 'the update failed and could not be rolled back\n',
-        );
+              ? `the update${to} failed and was rolled back${previous ? ` to ${previous}` : ''}` +
+                (backup ? ' with the backup restored' : '')
+              : `the update${to} failed and could not be rolled back: see the step log`;
+        ctx.log(`${result}\n`);
         await this.opts.docker.json('DELETE', `/containers/${encodeURIComponent(name)}?force=true`).catch(() => {});
         return {
           exit_code: code,
           output: `result=${code === 0 ? 'updated' : code === 1 ? 'rolled_back' : 'failed'}\n`,
+          ...(code === 0 ? {} : { error: result }),
         };
       }
       if (ctx.signal.aborted) throw new Error(`stopped waiting for ${name} (${String(ctx.signal.reason ?? 'abort')})`);

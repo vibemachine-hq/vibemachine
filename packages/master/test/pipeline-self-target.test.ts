@@ -27,6 +27,8 @@ const step = (action: 'backup' | 'update' | 'wait' | 'rollback'): PipelineStep =
 const RUN = '01JRUN00000000000000000000';
 const GLOBAL = { id: null, project_id: null, name: 'self-update' };
 
+type Body = { Env?: string[] } | undefined;
+
 function fakeDocker() {
   const calls: string[] = [];
   const containers = new Map<string, { status: string; exit: number; body?: unknown }>();
@@ -57,7 +59,7 @@ function fakeDocker() {
           const c = containers.get(name);
           if (!c) throw new DockerApiError(404, `no such container: ${name}`);
           if (c.status === 'running' && ++polls >= docker.finishAfter) c.status = 'exited';
-          return { State: { Status: c.status, ExitCode: c.exit } } as T;
+          return { State: { Status: c.status, ExitCode: c.exit }, Config: { Env: (c.body as Body)?.Env ?? [] } } as T;
         }
         if (method === 'DELETE') {
           containers.delete(decodeURIComponent(path.split('/')[2]!.split('?')[0]!));
@@ -164,8 +166,39 @@ describe('self target (VM-1345)', () => {
     await t.run(stepContext(step('update'), { env: { TAG: 'v0.6.0' } }));
     docker.containers.get(helperName(RUN))!.exit = 1;
     const failed = stepContext(step('wait'));
-    expect(await t.run(failed)).toEqual({ exit_code: 1, output: 'result=rolled_back\n' });
+    expect(await t.run(failed)).toEqual({
+      exit_code: 1,
+      output: 'result=rolled_back\n',
+      error: 'the update to v0.6.0 failed and was rolled back to v0.4.0',
+    });
     expect(failed.logged()).toContain('rolled back');
+
+    await t.run(stepContext(step('update'), { env: { TAG: 'v0.7.0', VIBEM_STEP_BACKUP_BACKUP: '/data/b' } }));
+    docker.containers.get(helperName(RUN))!.exit = 2;
+    expect((await t.run(stepContext(step('wait')))).error).toBe(
+      'the update to v0.7.0 failed and could not be rolled back: see the step log',
+    );
+  });
+
+  it('reconcile (VM-1395): a rewound run resumes at wait with the outputs from the helper’s env', async () => {
+    const { t, docker } = target();
+    const def = { ...installSelfUpdateDefinition(3100), id: 'p', version: 1, project_id: null } as never;
+    const run = stepContext(step('wait')).run;
+    expect(await t.reconcile(run, def)).toBeNull(); // no helper: nothing known
+    await t.run(
+      stepContext(step('update'), { env: { TAG: 'v0.5.0', VIBEM_STEP_BACKUP_BACKUP: '/data/backups/vibem-backup-1' } }),
+    );
+    expect(await t.reconcile(run, def)).toEqual({
+      resume_at: 'wait',
+      outputs: { backup: { backup: '/data/backups/vibem-backup-1' }, update: { previous: 'v0.4.0' } },
+      note: expect.stringContaining(helperName(RUN)),
+    });
+    // Another step before wait: its result is unknown, so no plan.
+    const other = installSelfUpdateDefinition(3100);
+    other.steps!.splice(1, 0, { name: 'note', target: { http: { url: 'http://x/' } } } as never);
+    expect(await t.reconcile(run, { ...other, id: 'p', version: 1, project_id: null } as never)).toBeNull();
+    expect(await target({ install: null }).t.reconcile(run, def)).toBeNull();
+    expect(docker.containers.has(helperName(RUN))).toBe(true);
   });
 
   it('wait without a helper fails clearly', async () => {

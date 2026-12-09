@@ -7127,7 +7127,11 @@ behind other master jobs; at most `pipelines.max_parallel` (2) run at once on th
 - **Resume after a restart** (VM-1025): a run that a master shutdown or crash interrupts in a step marked
   `resume_after_restart` (a wait or a check, safe to repeat), with every earlier main step succeeded or skipped and no
   rollback started, goes back to `queued` at that step (event `pipeline.resumed`) and continues on the restarted
-  master with the earlier results and outputs; any other step still fails the run.
+  master with the earlier results and outputs; any other step still fails the run. Before it fails, a lost run is
+  offered to its step targets' `reconcile` (VM-1395): a target that knows from outside the database where the run
+  really is (a self-update rollback restored the run's own backup, rewinding its record) names a
+  `resume_after_restart` step to continue at and the outputs of the earlier steps, which are then marked `succeeded`
+  with a note saying where their result came from.
 
 *Implemented (VM-988):* `packages/master/src/pipelines/executor.ts`. The pipelines' job queue is a second
 `JobService` that takes only `pipeline_run` jobs (`kinds.only`; the main queue leaves them out and hands their cancel
@@ -7240,8 +7244,13 @@ updated, 1 the update failed and was rolled back, 2 failed — and removes it) a
 detached). The helper's rollback: install.sh of the previous version with `--no-start`, `docker compose stop master`,
 `vibem-master restore <backup> --force` in a one-off master container, install.sh of the previous version. Then an
 `http` health check of the master (5 retries, `on_failure: rollback`) and the rollback step `restore` (`self:
-rollback`). A retried `update` never starts a second helper. Scenario: `packages/master/test/master-update.test.ts`,
-`pipeline-self-target.test.ts` (the helper's flow with stubs, `VIBEM_IT_SELF_UPDATE_DOCKER=1` in the real image); real
+rollback`). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
+failed and was rolled back to v0.5.1 with the backup restored`; exit 2: `… could not be rolled back: see the step
+log`), which Settings › Updates shows as the run's error. The rollback restores the backup the run's own `backup` step
+took, so the restarted master finds the run rewound to `backup` running (VM-1395): the `self` target's reconcile
+finds the update helper of that run, takes `backup` and `previous` from its env and the run continues at `wait`, which
+records the helper's exit code and removes it; without the helper the run fails as interrupted. Scenario: `packages/master/test/master-update.test.ts`,
+`pipeline-self-reconcile.test.ts` (the rewound run), `pipeline-self-target.test.ts` (the helper's flow with stubs, `VIBEM_IT_SELF_UPDATE_DOCKER=1` in the real image); real
 Docker: `scripts/self-update-install-it.sh` (a dind on a test machine: a real install, an update, a failed update
 rolled back).
 

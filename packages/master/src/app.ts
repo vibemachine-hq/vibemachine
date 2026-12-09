@@ -4627,7 +4627,7 @@ export async function buildApp({
         if (pipelineRuns && pipelineJobs && pipelineTriggers) {
           app.addHook('onReady', async () => {
             pipelineJobs.start();
-            pipelineRuns.recover();
+            await pipelineRuns.recover();
             pipelineTriggers.start();
           });
           app.addHook('onClose', async () => {
