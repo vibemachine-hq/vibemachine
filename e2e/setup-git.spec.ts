@@ -104,63 +104,65 @@ async function finish(page: Page, cont: ReturnType<Page['getByRole']>) {
 const providers = async (page: Page) =>
   (await (await page.request.get(`${base}/api/v1/git/providers`)).json()).items as GitProviderEntry[];
 
-test('wizard adds Gitea by pasted token: Test passes, it becomes the default, a new project is created there', async ({
-  page,
-}, info) => {
-  const problems: string[] = [];
-  page.on('pageerror', (e) => problems.push(e.message));
-  const { cont, shot } = await toGitStep(page, info);
-  await expect(page.getByRole('radio', { name: /^Built-in git server/ })).toBeChecked();
-  await expect(page.getByRole('radio', { name: /^Generic remote host/ })).toBeVisible();
-  await expect(page.getByRole('radio', { name: /^Decide later/ })).toBeVisible();
-  await shot('setup-git-choices');
+test(
+  'wizard adds Gitea by pasted token: Test passes, it becomes the default, a new project is created there',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(e.message));
+    const { cont, shot } = await toGitStep(page, info);
+    await expect(page.getByRole('radio', { name: /^Built-in git server/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: /^Generic remote host/ })).toBeVisible();
+    await expect(page.getByRole('radio', { name: /^Decide later/ })).toBeVisible();
+    await shot('setup-git-choices');
 
-  await page.getByRole('radio', { name: /^Gitea/ }).check();
-  // Nothing to send yet: Finish waits for the URL and token.
-  await expect(cont).toBeDisabled();
-  await page.getByRole('textbox', { name: 'Gitea URL' }).fill(gitea!.url);
-  await page.getByLabel('Admin token value').fill('not-the-token');
-  await page.getByRole('button', { name: 'Test connection' }).click();
-  await expect(page.getByRole('alert')).toContainText('Test failed');
-  await shot('setup-git-gitea-failed');
+    await page.getByRole('radio', { name: /^Gitea/ }).check();
+    // Nothing to send yet: Finish waits for the URL and token.
+    await expect(cont).toBeDisabled();
+    await page.getByRole('textbox', { name: 'Gitea URL' }).fill(gitea!.url);
+    await page.getByLabel('Admin token value').fill('not-the-token');
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await expect(page.getByRole('alert')).toContainText('Test failed');
+    await shot('setup-git-gitea-failed');
 
-  await page.getByLabel('Admin token value').fill(TOKEN);
-  await page.getByRole('button', { name: 'Test connection' }).click();
-  await expect(page.getByRole('status')).toContainText('Connected · Gitea 1.22.6 · owner vibem-admin');
-  await expect(page.getByRole('list', { name: 'Capabilities' })).toContainText('Repo creation');
-  await shot('setup-git-gitea-ok');
-  await finish(page, cont);
+    await page.getByLabel('Admin token value').fill(TOKEN);
+    await page.getByRole('button', { name: 'Test connection' }).click();
+    await expect(page.getByRole('status')).toContainText('Connected · Gitea 1.22.6 · owner vibem-admin');
+    await expect(page.getByRole('list', { name: 'Capabilities' })).toContainText('Repo creation');
+    await shot('setup-git-gitea-ok');
+    await finish(page, cont);
 
-  const name = 'gitea-127-0-0-1';
-  const list = await providers(page);
-  expect(list.find((p) => p.is_default)).toMatchObject({ name, kind: 'gitea', url: gitea!.url });
-  const secrets = (await (await page.request.get(`${base}/api/v1/secrets`)).json()).items as Secret[];
-  const secret = secrets.find((s) => s.name === list.find((p) => p.name === name)!.token_secret);
-  expect(secret?.used_by?.map((u) => u.label)).toEqual([`git provider ${name}`]);
-  expect(JSON.stringify(secrets)).not.toContain(TOKEN);
+    const name = 'gitea-127-0-0-1';
+    const list = await providers(page);
+    expect(list.find((p) => p.is_default)).toMatchObject({ name, kind: 'gitea', url: gitea!.url });
+    const secrets = (await (await page.request.get(`${base}/api/v1/secrets`)).json()).items as Secret[];
+    const secret = secrets.find((s) => s.name === list.find((p) => p.name === name)!.token_secret);
+    expect(secret?.used_by?.map((u) => u.label)).toEqual([`git provider ${name}`]);
+    expect(JSON.stringify(secrets)).not.toContain(TOKEN);
 
-  const project = await page.request.post(`${base}/api/v1/projects`, {
-    data: { slug: 'wizard-demo', name: 'Wizard demo', repos: [{ name: 'app' }] },
-  });
-  expect(project.status(), await project.text()).toBe(201);
-  expect((await project.json()).git_provider).toBe(name);
-  expect([...gitea!.repos.keys()].some((r) => r.startsWith('wizard-demo'))).toBe(true);
+    const project = await page.request.post(`${base}/api/v1/projects`, {
+      data: { slug: 'wizard-demo', name: 'Wizard demo', repos: [{ name: 'app' }] },
+    });
+    expect(project.status(), await project.text()).toBe(201);
+    expect((await project.json()).git_provider).toBe(name);
+    expect([...gitea!.repos.keys()].some((r) => r.startsWith('wizard-demo'))).toBe(true);
 
-  // Settings › Git lists it as the default.
-  await page.goto(`${base}/settings/git`);
-  await expect(page.getByText(name).first()).toBeVisible();
-  await shot('setup-git-settings-after');
-  expect(problems).toEqual([]);
-});
+    // Settings › Git lists it as the default.
+    await page.goto(`${base}/settings/git`);
+    await expect(page.getByText(name).first()).toBeVisible();
+    await shot('setup-git-settings-after');
+    expect(problems).toEqual([]);
+  },
+);
 
-test('the built-in choice finishes setup and stays the default', async ({ page }, info) => {
+test('the built-in choice finishes setup and stays the default', { tag: '@both' }, async ({ page }, info) => {
   const { cont } = await toGitStep(page, info);
   await page.getByRole('radio', { name: /^Built-in git server/ }).check();
   await finish(page, cont);
   expect((await providers(page)).find((p) => p.is_default)?.name).toBe('builtin');
 });
 
-test('"Decide later" skips the choice and keeps the deploy-time provider', async ({ page }, info) => {
+test('"Decide later" skips the choice and keeps the deploy-time provider', { tag: '@both' }, async ({ page }, info) => {
   const { cont, shot } = await toGitStep(page, info);
   await page.getByRole('radio', { name: /^Gitea/ }).check();
   await page.getByRole('radio', { name: /^Decide later/ }).check();

@@ -30,55 +30,57 @@ async function post<T>(page: Page, path: string, data: object = {}): Promise<T> 
   return (await res.json()) as T;
 }
 
-test('pause after cycle: Pause dropdown, draining line with what still runs and Cancel (VM-945)', async ({
-  page,
-}, info) => {
-  const problems: string[] = [];
-  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-  page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
-  const { slug } = await post<{ slug: string }>(page, '/projects', {
-    name: `Drain ${info.project.name} ${Date.now() % 100000} — Цикл`,
-  });
-  // A task in review is the cycle's work: the drain waits for its test run.
-  const task = await post<{ key: string }>(page, `/projects/${slug}/tasks`, {
-    title: 'Ship the drain — длинное название задачи, чтобы проверить перенос строки',
-    allow_duplicate: true,
-  });
-  await post(page, `/tasks/${task.key}/start`);
-  await post(page, `/tasks/${task.key}/review`);
+test(
+  'pause after cycle: Pause dropdown, draining line with what still runs and Cancel (VM-945)',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('console', (m) => m.type() === 'error' && problems.push(`console: ${m.text()}`));
+    const { slug } = await post<{ slug: string }>(page, '/projects', {
+      name: `Drain ${info.project.name} ${Date.now() % 100000} — Цикл`,
+    });
+    // A task in review is the cycle's work: the drain waits for its test run.
+    const task = await post<{ key: string }>(page, `/projects/${slug}/tasks`, {
+      title: 'Ship the drain — длинное название задачи, чтобы проверить перенос строки',
+      allow_duplicate: true,
+    });
+    await post(page, `/tasks/${task.key}/start`);
+    await post(page, `/tasks/${task.key}/review`);
 
-  await page.goto(`${base()}/projects/${slug}`);
-  const head = page.getByTestId('project-head');
-  await head.getByRole('button', { name: 'Pause' }).click();
-  const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem', { name: /Pause now/ })).toBeVisible();
-  await expect(menu.getByRole('menuitem', { name: /Pause after cycle/ })).toBeVisible();
-  await shot(page, info, 'vm945-pause-menu');
+    await page.goto(`${base()}/projects/${slug}`);
+    const head = page.getByTestId('project-head');
+    await head.getByRole('button', { name: 'Pause' }).click();
+    const menu = page.getByRole('menu');
+    await expect(menu.getByRole('menuitem', { name: /Pause now/ })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /Pause after cycle/ })).toBeVisible();
+    await shot(page, info, 'vm945-pause-menu');
 
-  await menu.getByRole('menuitem', { name: /Pause after cycle/ }).click();
-  const line = page.getByTestId('draining');
-  await expect(line).toContainText('Draining');
-  await expect(line).toContainText(`${task.key} in review, waits for a test run`);
-  await expect(head).toContainText('draining');
-  await shot(page, info, 'vm945-draining');
+    await menu.getByRole('menuitem', { name: /Pause after cycle/ }).click();
+    const line = page.getByTestId('draining');
+    await expect(line).toContainText('Draining');
+    await expect(line).toContainText(`${task.key} in review, waits for a test run`);
+    await expect(head).toContainText('draining');
+    await shot(page, info, 'vm945-draining');
 
-  // Pause after cycle is not offered twice.
-  await head.getByRole('button', { name: 'Pause' }).click();
-  await expect(page.getByRole('menuitem', { name: /Pause after cycle/ })).toBeDisabled();
-  await page.keyboard.press('Escape');
+    // Pause after cycle is not offered twice.
+    await head.getByRole('button', { name: 'Pause' }).click();
+    await expect(page.getByRole('menuitem', { name: /Pause after cycle/ })).toBeDisabled();
+    await page.keyboard.press('Escape');
 
-  // Cancel: normal operation again.
-  await line.getByRole('button', { name: 'Cancel' }).click();
-  await expect(line).toHaveCount(0);
-  await expect(head).not.toContainText('draining');
-  await expect(head).toContainText('active');
+    // Cancel: normal operation again.
+    await line.getByRole('button', { name: 'Cancel' }).click();
+    await expect(line).toHaveCount(0);
+    await expect(head).not.toContainText('draining');
+    await expect(head).toContainText('active');
 
-  // Nothing in flight: Pause after cycle pauses at once.
-  await post(page, `/tasks/${task.key}/verify`);
-  await head.getByRole('button', { name: 'Pause' }).click();
-  await page.getByRole('menuitem', { name: /Pause after cycle/ }).click();
-  await expect(head.getByRole('button', { name: 'Resume' })).toBeVisible();
-  await expect(head).toContainText('paused');
-  await shot(page, info, 'vm945-paused-at-once');
-  expect(problems).toEqual([]);
-});
+    // Nothing in flight: Pause after cycle pauses at once.
+    await post(page, `/tasks/${task.key}/verify`);
+    await head.getByRole('button', { name: 'Pause' }).click();
+    await page.getByRole('menuitem', { name: /Pause after cycle/ }).click();
+    await expect(head.getByRole('button', { name: 'Resume' })).toBeVisible();
+    await expect(head).toContainText('paused');
+    await shot(page, info, 'vm945-paused-at-once');
+    expect(problems).toEqual([]);
+  },
+);

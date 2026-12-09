@@ -73,45 +73,47 @@ async function shot(page: Page, info: TestInfo, name: string, problems: string[]
   expect(problems, `${name}: errors`).toEqual([]);
 }
 
-test('fresh install: first self-test reads "first start" on Activity, Dashboard and Diagnostics (VM-415)', async ({
-  page,
-}, info) => {
-  const problems: string[] = [];
-  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-  page.on('response', (r) => {
-    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
-  });
-  const login = await page.request.post(`${base}/api/v1/auth/login`, { data: { password: PASSWORD } });
-  expect(login.ok(), 'login').toBe(true);
-  // The start-up self-test runs at once (VIBEM_DOCTOR_DELAY_S=0): wait for its report.
-  await expect
-    .poll(
-      async () =>
-        ((await (await page.request.get(`${base}/api/v1/doctor`)).json()) as { report: { trigger: string } | null })
-          .report?.trigger ?? null,
-      { timeout: loadMs(30_000) },
-    )
-    .toBe('first');
+test(
+  'fresh install: first self-test reads "first start" on Activity, Dashboard and Diagnostics (VM-415)',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('response', (r) => {
+      if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+    });
+    const login = await page.request.post(`${base}/api/v1/auth/login`, { data: { password: PASSWORD } });
+    expect(login.ok(), 'login').toBe(true);
+    // The start-up self-test runs at once (VIBEM_DOCTOR_DELAY_S=0): wait for its report.
+    await expect
+      .poll(
+        async () =>
+          ((await (await page.request.get(`${base}/api/v1/doctor`)).json()) as { report: { trigger: string } | null })
+            .report?.trigger ?? null,
+        { timeout: loadMs(30_000) },
+      )
+      .toBe('first');
 
-  for (const theme of ['light', 'dark'] as const) {
-    await page.goto(`${base}/`);
-    await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+    for (const theme of ['light', 'dark'] as const) {
+      await page.goto(`${base}/`);
+      await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
 
-    await page.goto(`${base}/activity`);
-    await expect(page.getByText(/self-test \(first start\): 0 failing, \d+ warnings?, \d+ ok/).first()).toBeVisible();
-    await shot(page, info, `vm415-activity-${theme}`, problems);
+      await page.goto(`${base}/activity`);
+      await expect(page.getByText(/self-test \(first start\): 0 failing, \d+ warnings?, \d+ ok/).first()).toBeVisible();
+      await shot(page, info, `vm415-activity-${theme}`, problems);
 
-    await page.goto(`${base}/`);
-    await expect(page.getByText(/self-test \(first start\)/).first()).toBeVisible();
-    await shot(page, info, `vm415-dashboard-${theme}`, problems);
+      await page.goto(`${base}/`);
+      await expect(page.getByText(/self-test \(first start\)/).first()).toBeVisible();
+      await shot(page, info, `vm415-dashboard-${theme}`, problems);
 
-    await page.goto(`${base}/settings?section=diagnostics`);
-    await expect(page.getByText(/Last self-test .*\(first start, version /)).toBeVisible();
-    await expect(page.getByText(/\d+ failing · \d+ warnings? · \d+ ok/).first()).toBeVisible();
-    await expect(page.getByText(/valid until \d{1,2} [A-Z][a-z]{2} \d{4}/).first()).toBeVisible();
-    const outbox = page.getByText('Event outbox lag', { exact: true });
-    if (await outbox.count()) await expect(page.getByText('no lag', { exact: true })).toBeVisible();
-    await expect(page.getByText(/largest lag: —/)).toHaveCount(0);
-    await shot(page, info, `vm415-diagnostics-${theme}`, problems);
-  }
-});
+      await page.goto(`${base}/settings?section=diagnostics`);
+      await expect(page.getByText(/Last self-test .*\(first start, version /)).toBeVisible();
+      await expect(page.getByText(/\d+ failing · \d+ warnings? · \d+ ok/).first()).toBeVisible();
+      await expect(page.getByText(/valid until \d{1,2} [A-Z][a-z]{2} \d{4}/).first()).toBeVisible();
+      const outbox = page.getByText('Event outbox lag', { exact: true });
+      if (await outbox.count()) await expect(page.getByText('no lag', { exact: true })).toBeVisible();
+      await expect(page.getByText(/largest lag: —/)).toHaveCount(0);
+      await shot(page, info, `vm415-diagnostics-${theme}`, problems);
+    }
+  },
+);

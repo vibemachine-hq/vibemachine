@@ -34,60 +34,66 @@ async function post<T>(page: Page, path: string, data?: object): Promise<T> {
 const get = async (page: Page, id: string) =>
   (await (await page.request.get(`${base()}/api/v1/inbox/${id}`)).json()) as Item;
 
-test('project inbox tab: only this project, badge, answers, history, links (VM-1027)', async ({ page }, info) => {
-  const problems: string[] = [];
-  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-  page.on('response', (r) => {
-    if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
-  });
-  const tag = info.project.name;
-  const mine = await post<{ id: string; slug: string; name: string }>(page, '/projects', { name: `Own inbox ${tag}` });
-  const other = await post<{ id: string; slug: string }>(page, '/projects', { name: `Other inbox ${tag}` });
-  const ask = (project_id: string | null, title: string) =>
-    post<Item>(page, '/inbox', {
-      ...(project_id ? { project_id } : {}),
-      type: 'question',
-      title,
-      options: [
-        { key: 'a', label: 'Card' },
-        { key: 'b', label: 'Invoice' },
-      ],
-      default: 'a',
+test(
+  'project inbox tab: only this project, badge, answers, history, links (VM-1027)',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('response', (r) => {
+      if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
     });
-  const q = await ask(mine.id, `Card or invoice first? (${tag})`);
-  await ask(mine.id, `Ship the receipts page? (${tag})`);
-  await ask(other.id, `Other project question (${tag})`);
-  await ask(null, `Platform question (${tag})`);
+    const tag = info.project.name;
+    const mine = await post<{ id: string; slug: string; name: string }>(page, '/projects', {
+      name: `Own inbox ${tag}`,
+    });
+    const other = await post<{ id: string; slug: string }>(page, '/projects', { name: `Other inbox ${tag}` });
+    const ask = (project_id: string | null, title: string) =>
+      post<Item>(page, '/inbox', {
+        ...(project_id ? { project_id } : {}),
+        type: 'question',
+        title,
+        options: [
+          { key: 'a', label: 'Card' },
+          { key: 'b', label: 'Invoice' },
+        ],
+        default: 'a',
+      });
+    const q = await ask(mine.id, `Card or invoice first? (${tag})`);
+    await ask(mine.id, `Ship the receipts page? (${tag})`);
+    await ask(other.id, `Other project question (${tag})`);
+    await ask(null, `Platform question (${tag})`);
 
-  // The deep link: this project's cards only, the open count on the tab.
-  await page.goto(`${base()}/projects/${mine.slug}/inbox`);
-  const tabs = page.getByRole('navigation', { name: /Project sections|More project sections/ });
-  const card = (title: string) => page.locator('article').filter({ hasText: title });
-  await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
-  await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
-  await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
-  await expect(page.getByText(`Platform question (${tag})`)).toHaveCount(0);
-  await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
-  await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toHaveAttribute('aria-current', 'page');
-  await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toContainText('2');
-  await shot(page, info, 'vm1027-project-inbox');
+    // The deep link: this project's cards only, the open count on the tab.
+    await page.goto(`${base()}/projects/${mine.slug}/inbox`);
+    const tabs = page.getByRole('navigation', { name: /Project sections|More project sections/ });
+    const card = (title: string) => page.locator('article').filter({ hasText: title });
+    await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
+    await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
+    await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
+    await expect(page.getByText(`Platform question (${tag})`)).toHaveCount(0);
+    await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+    await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toHaveAttribute('aria-current', 'page');
+    await expect(tabs.getByRole('link', { name: /^Inbox/ }).first()).toContainText('2');
+    await shot(page, info, 'vm1027-project-inbox');
 
-  // The same one-click answers: B, held for Undo, then sent. Not the default: an answer that confirms the default
-  // resolves the item at once (Archive), and the Answered history below would not list it.
-  await card(`Card or invoice first? (${tag})`).locator('[data-answer-key="b"]').click();
-  await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('b');
+    // The same one-click answers: B, held for Undo, then sent. Not the default: an answer that confirms the default
+    // resolves the item at once (Archive), and the Answered history below would not list it.
+    await card(`Card or invoice first? (${tag})`).locator('[data-answer-key="b"]').click();
+    await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('b');
 
-  // Resolved history of the project: the Answered status lists it, still without other projects.
-  await page.getByRole('combobox', { name: 'Status' }).selectOption('answered');
-  await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
-  await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
-  await shot(page, info, 'vm1027-project-inbox-answered');
+    // Resolved history of the project: the Answered status lists it, still without other projects.
+    await page.getByRole('combobox', { name: 'Status' }).selectOption('answered');
+    await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
+    await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
+    await shot(page, info, 'vm1027-project-inbox-answered');
 
-  // The main inbox links the project's group to the project inbox.
-  await page.goto(`${base()}/inbox`);
-  const group = page.getByRole('region', { name: `Project ${mine.name}` });
-  await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
-  await expect(page).toHaveURL(new RegExp(`/projects/${mine.slug}/inbox$`));
-  await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
-  expect(problems).toEqual([]);
-});
+    // The main inbox links the project's group to the project inbox.
+    await page.goto(`${base()}/inbox`);
+    const group = page.getByRole('region', { name: `Project ${mine.name}` });
+    await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${mine.slug}/inbox$`));
+    await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
+    expect(problems).toEqual([]);
+  },
+);

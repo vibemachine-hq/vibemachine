@@ -45,7 +45,7 @@ test.afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-test('setup wizard: code → password → tools → git provider', async ({ page }, info) => {
+test('setup wizard: code → password → tools → git provider', { tag: '@both' }, async ({ page }, info) => {
   const shots = join(SHOTS, info.project.name);
   mkdirSync(shots, { recursive: true });
   const problems: string[] = [];

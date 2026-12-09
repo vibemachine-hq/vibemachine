@@ -34,7 +34,7 @@ async function post<T>(page: Page, path: string, data?: object): Promise<T> {
 const get = async (page: Page, id: string) =>
   (await (await page.request.get(`${base()}/api/v1/inbox/${id}`)).json()) as Item;
 
-test('inbox: stale items are marked and cleared with one click (VM-934)', async ({ page }, info) => {
+test('inbox: stale items are marked and cleared with one click (VM-934)', { tag: '@both' }, async ({ page }, info) => {
   // The sweep runs every minute.
   test.setTimeout(240_000);
   const problems: string[] = [];

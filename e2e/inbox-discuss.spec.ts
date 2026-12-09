@@ -55,115 +55,119 @@ async function get(page: Page, id: string): Promise<Item> {
   return (await (await page.request.get(`${base()}/api/v1/inbox/${id}`)).json()) as Item;
 }
 
-test('inbox: Discuss opens the controller chat beside the list; its suggestion is applied with one click (VM-932)', async ({
-  page,
-}, info) => {
-  test.setTimeout(180_000);
-  const desktop = info.project.name !== 'phone';
-  const problems: string[] = [];
-  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
-  page.on('response', (r) => {
-    if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
-  });
-  const tag = info.project.name;
-  const project = await post<{ id: string; slug: string; name: string }>(page, '/projects', {
-    name: `Discuss shop ${tag}`,
-  });
-  const ctl = (
-    await post<{ secret: string }>(page, '/tokens', { scope: `controller:${project.id}`, name: `vm932 ${tag}` })
-  ).secret;
-  const q = await post<Item>(page, '/inbox', {
-    project_id: project.id,
-    type: 'question',
-    title: `Which webhook signing secret should checkout use in prod? (${tag})`,
-    options: [
-      { key: 'a', label: 'Vault secret per environment' },
-      { key: 'b', label: 'One shared secret for all environments' },
-    ],
-    default: 'a',
-  });
-  const other = await post<Item>(page, '/inbox', {
-    project_id: project.id,
-    type: 'question',
-    title: `Retry failed deliveries with backoff? (${tag})`,
-    options: [
-      { key: 'a', label: 'Exponential backoff' },
-      { key: 'b', label: 'Fixed retry' },
-    ],
-  });
-  let discussed = 0;
-  await page.route('**/api/v1/inbox/*/discuss', async (r) => {
-    discussed++;
-    await r.fulfill({ json: { ok: true, run_id: null } });
-  });
+test(
+  'inbox: Discuss opens the controller chat beside the list; its suggestion is applied with one click (VM-932)',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    test.setTimeout(180_000);
+    const desktop = info.project.name !== 'phone';
+    const problems: string[] = [];
+    page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+    page.on('response', (r) => {
+      if (r.status() >= 400 && r.url().includes('/api/v1/inbox')) problems.push(`HTTP ${r.status()} ${r.url()}`);
+    });
+    const tag = info.project.name;
+    const project = await post<{ id: string; slug: string; name: string }>(page, '/projects', {
+      name: `Discuss shop ${tag}`,
+    });
+    const ctl = (
+      await post<{ secret: string }>(page, '/tokens', { scope: `controller:${project.id}`, name: `vm932 ${tag}` })
+    ).secret;
+    const q = await post<Item>(page, '/inbox', {
+      project_id: project.id,
+      type: 'question',
+      title: `Which webhook signing secret should checkout use in prod? (${tag})`,
+      options: [
+        { key: 'a', label: 'Vault secret per environment' },
+        { key: 'b', label: 'One shared secret for all environments' },
+      ],
+      default: 'a',
+    });
+    const other = await post<Item>(page, '/inbox', {
+      project_id: project.id,
+      type: 'question',
+      title: `Retry failed deliveries with backoff? (${tag})`,
+      options: [
+        { key: 'a', label: 'Exponential backoff' },
+        { key: 'b', label: 'Fixed retry' },
+      ],
+    });
+    let discussed = 0;
+    await page.route('**/api/v1/inbox/*/discuss', async (r) => {
+      discussed++;
+      await r.fulfill({ json: { ok: true, run_id: null } });
+    });
 
-  await page.goto(`${base()}/inbox?project=${project.id}`);
-  const card = page.locator('article').filter({ hasText: 'Which webhook signing secret' });
-  await card.getByRole('button', { name: 'Discuss this card' }).click();
-  const panel = page.getByTestId('discuss-panel');
-  await expect(panel).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/inbox\\?.*discuss=${q.id}`));
-  await expect.poll(() => discussed).toBe(1);
-  await expect(panel).toContainText(`${project.name} controller`);
-  await expect(panel.getByTestId('pinned-card')).toContainText('Which webhook signing secret');
-  await expect(panel.getByRole('link', { name: `Open the ${project.name} controller tab` })).toHaveAttribute(
-    'href',
-    `/projects/${project.slug}/controller`,
-  );
-
-  // The owner asks; the controller replies in the thread and suggests an answer.
-  const composer = panel.getByRole('textbox', { name: 'Message to the controller' });
-  await composer.fill('Why not one shared secret? Rotating one value is simpler.');
-  await composer.press('Enter');
-  await expect(panel.getByTestId('thread-you')).toContainText('Why not one shared secret?');
-  await expect(composer).toHaveValue('');
-  await post(page, `/inbox/${q.id}/messages`, { text: 'A leaked dev key would also verify prod events.' }, ctl);
-  await post(page, `/inbox/${q.id}/suggestion`, { option: 'a', text: 'Name them STRIPE_WH_<ENV>' }, ctl);
-  await expect(panel.getByTestId('thread-controller')).toContainText('A leaked dev key', { timeout: loadMs(20_000) });
-  const suggested = panel.getByTestId('suggested-answer');
-  await expect(suggested).toContainText('Vault secret per environment', { timeout: loadMs(20_000) });
-  await expect(suggested).toContainText('With the note: “Name them STRIPE_WH_<ENV>”');
-  await shot(page, info, 'vm932-discuss-panel');
-
-  // Ignore clears it.
-  await suggested.getByRole('button', { name: 'Ignore' }).click();
-  await expect(suggested).toHaveCount(0);
-  await expect.poll(async () => (await get(page, q.id)).suggestion ?? null).toBeNull();
-
-  // Close; a new suggestion shows on the card, Apply answers it.
-  await panel.getByRole('button', { name: 'Close the discussion' }).click();
-  await expect(panel).toHaveCount(0);
-  await post(page, `/inbox/${q.id}/suggestion`, { option: 'a', text: 'Name them STRIPE_WH_<ENV>' }, ctl);
-  await page.reload();
-  const strip = card.getByTestId('suggestion-strip');
-  await expect(strip).toContainText(`${project.name} controller suggests A`);
-  await expect(strip).toContainText('“Name them STRIPE_WH_<ENV>”');
-  await shot(page, info, 'vm932-suggestion-strip');
-  await strip.getByRole('button', { name: 'Apply A' }).click();
-  await expect(page.getByTestId('answered-row').filter({ hasText: 'A · Vault secret per environment' })).toBeVisible();
-  await expect
-    .poll(async () => (await get(page, q.id)).answer, { timeout: loadMs(20_000) })
-    .toMatchObject({ option: 'a', text: 'Name them STRIPE_WH_<ENV>' });
-
-  const otherCard = page.locator('article').filter({ hasText: 'Retry failed deliveries' });
-  if (desktop) {
-    // `c` on the focused card opens it; Esc closes.
-    await otherCard.locator('[data-row-link]').first().focus();
-    await page.keyboard.press('c');
+    await page.goto(`${base()}/inbox?project=${project.id}`);
+    const card = page.locator('article').filter({ hasText: 'Which webhook signing secret' });
+    await card.getByRole('button', { name: 'Discuss this card' }).click();
+    const panel = page.getByTestId('discuss-panel');
     await expect(panel).toBeVisible();
-    await expect(panel.getByTestId('pinned-card')).toContainText('Retry failed deliveries');
-    await page.keyboard.press('Escape');
-    await expect(panel).toHaveCount(0);
-  } else {
-    // Phone: a full-screen sheet.
-    await otherCard.getByRole('button', { name: 'Discuss this card' }).click();
-    await expect(panel).toBeVisible();
-    const box = (await panel.boundingBox())!;
-    expect(box.width).toBeGreaterThanOrEqual(page.viewportSize()!.width - 1);
-    await shot(page, info, 'vm932-discuss-sheet');
+    await expect(page).toHaveURL(new RegExp(`/inbox\\?.*discuss=${q.id}`));
+    await expect.poll(() => discussed).toBe(1);
+    await expect(panel).toContainText(`${project.name} controller`);
+    await expect(panel.getByTestId('pinned-card')).toContainText('Which webhook signing secret');
+    await expect(panel.getByRole('link', { name: `Open the ${project.name} controller tab` })).toHaveAttribute(
+      'href',
+      `/projects/${project.slug}/controller`,
+    );
+
+    // The owner asks; the controller replies in the thread and suggests an answer.
+    const composer = panel.getByRole('textbox', { name: 'Message to the controller' });
+    await composer.fill('Why not one shared secret? Rotating one value is simpler.');
+    await composer.press('Enter');
+    await expect(panel.getByTestId('thread-you')).toContainText('Why not one shared secret?');
+    await expect(composer).toHaveValue('');
+    await post(page, `/inbox/${q.id}/messages`, { text: 'A leaked dev key would also verify prod events.' }, ctl);
+    await post(page, `/inbox/${q.id}/suggestion`, { option: 'a', text: 'Name them STRIPE_WH_<ENV>' }, ctl);
+    await expect(panel.getByTestId('thread-controller')).toContainText('A leaked dev key', { timeout: loadMs(20_000) });
+    const suggested = panel.getByTestId('suggested-answer');
+    await expect(suggested).toContainText('Vault secret per environment', { timeout: loadMs(20_000) });
+    await expect(suggested).toContainText('With the note: “Name them STRIPE_WH_<ENV>”');
+    await shot(page, info, 'vm932-discuss-panel');
+
+    // Ignore clears it.
+    await suggested.getByRole('button', { name: 'Ignore' }).click();
+    await expect(suggested).toHaveCount(0);
+    await expect.poll(async () => (await get(page, q.id)).suggestion ?? null).toBeNull();
+
+    // Close; a new suggestion shows on the card, Apply answers it.
     await panel.getByRole('button', { name: 'Close the discussion' }).click();
     await expect(panel).toHaveCount(0);
-  }
-  expect((await get(page, other.id)).status).toBe('open');
-  expect(problems).toEqual([]);
-});
+    await post(page, `/inbox/${q.id}/suggestion`, { option: 'a', text: 'Name them STRIPE_WH_<ENV>' }, ctl);
+    await page.reload();
+    const strip = card.getByTestId('suggestion-strip');
+    await expect(strip).toContainText(`${project.name} controller suggests A`);
+    await expect(strip).toContainText('“Name them STRIPE_WH_<ENV>”');
+    await shot(page, info, 'vm932-suggestion-strip');
+    await strip.getByRole('button', { name: 'Apply A' }).click();
+    await expect(
+      page.getByTestId('answered-row').filter({ hasText: 'A · Vault secret per environment' }),
+    ).toBeVisible();
+    await expect
+      .poll(async () => (await get(page, q.id)).answer, { timeout: loadMs(20_000) })
+      .toMatchObject({ option: 'a', text: 'Name them STRIPE_WH_<ENV>' });
+
+    const otherCard = page.locator('article').filter({ hasText: 'Retry failed deliveries' });
+    if (desktop) {
+      // `c` on the focused card opens it; Esc closes.
+      await otherCard.locator('[data-row-link]').first().focus();
+      await page.keyboard.press('c');
+      await expect(panel).toBeVisible();
+      await expect(panel.getByTestId('pinned-card')).toContainText('Retry failed deliveries');
+      await page.keyboard.press('Escape');
+      await expect(panel).toHaveCount(0);
+    } else {
+      // Phone: a full-screen sheet.
+      await otherCard.getByRole('button', { name: 'Discuss this card' }).click();
+      await expect(panel).toBeVisible();
+      const box = (await panel.boundingBox())!;
+      expect(box.width).toBeGreaterThanOrEqual(page.viewportSize()!.width - 1);
+      await shot(page, info, 'vm932-discuss-sheet');
+      await panel.getByRole('button', { name: 'Close the discussion' }).click();
+      await expect(panel).toHaveCount(0);
+    }
+    expect((await get(page, other.id)).status).toBe('open');
+    expect(problems).toEqual([]);
+  },
+);
