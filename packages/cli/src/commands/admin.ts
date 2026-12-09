@@ -1,5 +1,6 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, PausePoint, Project, Repo, SecretInput } from '@vibem/shared';
+import { DEFAULT_CONFIG, settingSchema } from '@vibem/shared';
 import { ApiError, EXPLICIT_NULL, genericRemoteInfo, integrationAlias, overrideAtPath } from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
@@ -352,8 +353,7 @@ function configLines(doc: ConfigDocument, ctx: Context): string[] {
  * A `config get <path>` the config schema knows (VM-1422): returns the defaults to show for an unset key; an unknown
  * path is a usage error naming the closest keys at its deepest known parent.
  */
-async function configKeyCheck(path: string, ctx: Context): Promise<{ defaults: unknown }> {
-  const { DEFAULT_CONFIG, settingSchema } = await import('@vibem/shared');
+function configKeyCheck(path: string, ctx: Context): { defaults: unknown } {
   if (settingSchema(path)) return { defaults: DEFAULT_CONFIG };
   const parts = path.split('.');
   let known = 0;
@@ -1356,7 +1356,7 @@ export const adminCommands: Command[] = [
         (ctx.str('fields') ?? '').split(',').some((f) => f.trim() === 'value');
       if (wantsValue && !prefix) throw new UsageError('--raw / --field value need a <path>', ctx.command);
       // VM-1422: a path the config schema does not know is an error with the closest keys, before any call.
-      const schema = prefix ? await configKeyCheck(prefix, ctx) : undefined;
+      const schema = prefix ? configKeyCheck(prefix, ctx) : undefined;
       const query = {
         ...(ctx.flag('effective') ? { effective: true } : {}),
         ...(ctx.flag('explain') ? { explain: true } : {}),
