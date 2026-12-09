@@ -149,6 +149,29 @@ describe('self target (VM-1345)', () => {
     expect(again.logged()).toContain('exists already');
   });
 
+  it('update with DIGEST (VM-1393): the helper gets it and the running pin; previous_digest as output', async () => {
+    const D_NEW = `sha256:${'a'.repeat(64)}`;
+    const D_OLD = `sha256:${'b'.repeat(64)}`;
+    const { t, docker } = target({ currentDigest: () => D_OLD });
+    const ctx = stepContext(step('update'), { env: { TAG: 'v0.5.0', DIGEST: D_NEW } });
+    expect(await t.run(ctx)).toEqual({ exit_code: 0, output: `previous=v0.4.0\nprevious_digest=${D_OLD}\n` });
+    expect(ctx.logged()).toContain(`pinned to ${D_NEW}`);
+    const env = (docker.containers.get(helperName(RUN))!.body as { Env: string[] }).Env;
+    expect(env).toEqual(expect.arrayContaining([`DIGEST=${D_NEW}`, `PREVIOUS_DIGEST=${D_OLD}`]));
+    // Unpinned running image, no DIGEST: empty values, no previous_digest output.
+    const plain = target();
+    expect(await plain.t.run(stepContext(step('update'), { env: { TAG: 'v0.5.0' } }))).toEqual({
+      exit_code: 0,
+      output: 'previous=v0.4.0\n',
+    });
+    expect((plain.docker.containers.get(helperName(RUN))!.body as { Env: string[] }).Env).toEqual(
+      expect.arrayContaining(['DIGEST=', 'PREVIOUS_DIGEST=']),
+    );
+    await expect(
+      target().t.run(stepContext(step('update'), { env: { TAG: 'v0.5.0', DIGEST: 'sha256:abc;reboot' } })),
+    ).rejects.toThrow('DIGEST is not an image digest');
+  });
+
   it('update refuses a TAG that is no image tag', async () => {
     await expect(target().t.run(stepContext(step('update'), { env: { TAG: 'v1;reboot' } }))).rejects.toThrow(
       'TAG is not an image tag',
@@ -178,6 +201,16 @@ describe('self target (VM-1345)', () => {
     expect((await t.run(stepContext(step('wait')))).error).toBe(
       'the update to v0.7.0 failed and could not be rolled back: see the step log',
     );
+
+    // Exit 3 (VM-1393): install.sh refused the tag (not the approved digest); nothing changed, nothing rolled back.
+    const d = `sha256:${'c'.repeat(64)}`;
+    await t.run(stepContext(step('update'), { env: { TAG: 'v0.8.0', DIGEST: d } }));
+    docker.containers.get(helperName(RUN))!.exit = 3;
+    expect(await t.run(stepContext(step('wait')))).toEqual({
+      exit_code: 3,
+      output: 'result=refused\n',
+      error: `the update to v0.8.0 was refused: the tag no longer points at the approved image ${d}; nothing changed`,
+    });
   });
 
   it('reconcile (VM-1395): a rewound run resumes at wait with the outputs from the helper’s env', async () => {
@@ -192,6 +225,13 @@ describe('self target (VM-1345)', () => {
       resume_at: 'wait',
       outputs: { backup: { backup: '/data/backups/vibem-backup-1' }, update: { previous: 'v0.4.0' } },
       note: expect.stringContaining(helperName(RUN)),
+    });
+    // A pinned previous image: previous_digest comes back too (VM-1393).
+    const D = `sha256:${'f'.repeat(64)}`;
+    const pinned = target({ currentDigest: () => D });
+    await pinned.t.run(stepContext(step('update'), { env: { TAG: 'v0.5.0' } }));
+    expect(await pinned.t.reconcile(run, def)).toMatchObject({
+      outputs: { update: { previous: 'v0.4.0', previous_digest: D } },
     });
     // Another step before wait: its result is unknown, so no plan.
     const other = installSelfUpdateDefinition(3100);
@@ -208,11 +248,41 @@ describe('self target (VM-1345)', () => {
   it('rollback: a detached rollback helper to the recorded previous version', async () => {
     const { t, docker } = target();
     const ctx = stepContext(step('rollback'), {
-      env: { VIBEM_STEP_UPDATE_PREVIOUS: 'v0.4.0', VIBEM_STEP_BACKUP_BACKUP: '/data/backups/b' },
+      env: {
+        TAG: 'v0.5.0',
+        VIBEM_FAILED_STEP: 'health',
+        VIBEM_STEP_UPDATE_PREVIOUS: 'v0.4.0',
+        VIBEM_STEP_BACKUP_BACKUP: '/data/backups/b',
+      },
     });
     expect((await t.run(ctx)).exit_code).toBe(0);
     const body = docker.containers.get(helperName(RUN, true))!.body as { Env: string[] };
-    expect(body.Env).toEqual(expect.arrayContaining(['MODE=rollback', 'PREVIOUS=v0.4.0', 'BACKUP=/data/backups/b']));
+    expect(body.Env).toEqual(
+      expect.arrayContaining([
+        'MODE=rollback',
+        'PREVIOUS=v0.4.0',
+        'BACKUP=/data/backups/b',
+        'PREVIOUS_DIGEST=',
+        'UPDATE=v0.5.0',
+        'FAILED_STEP=health',
+      ]),
+    );
+  });
+
+  it('rollback keeps the previous pin (VM-1393): the update step’s previous_digest, else the running image’s', async () => {
+    const D = `sha256:${'d'.repeat(64)}`;
+    const recorded = target({ currentDigest: () => `sha256:${'e'.repeat(64)}` });
+    await recorded.t.run(
+      stepContext(step('rollback'), {
+        env: { VIBEM_STEP_UPDATE_PREVIOUS: 'v0.4.0', VIBEM_STEP_UPDATE_PREVIOUS_DIGEST: D },
+      }),
+    );
+    const env = (recorded.docker.containers.get(helperName(RUN, true))!.body as { Env: string[] }).Env;
+    expect(env).toEqual(expect.arrayContaining(['PREVIOUS=v0.4.0', `PREVIOUS_DIGEST=${D}`]));
+    const running = target({ currentDigest: () => D });
+    await running.t.run(stepContext(step('rollback')));
+    const env2 = (running.docker.containers.get(helperName(RUN, true))!.body as { Env: string[] }).Env;
+    expect(env2).toEqual(expect.arrayContaining(['PREVIOUS=v0.4.0', `PREVIOUS_DIGEST=${D}`]));
   });
 });
 
@@ -263,6 +333,11 @@ for t in v-old v-new; do
   printf '#!/bin/sh\necho "install %s $* uid=$SUDO_UID:$SUDO_GID project=$VIBEM_INSTALL_PROJECT extra=$VIBEM_INSTALL_EXTRA_COMPOSE raw=$VIBEM_INSTALL_RAW_URL" >>"$CALLS"\n' "$t" >"$S/raw/$t/install.sh"
 done
 printf '#!/bin/sh\necho "install v-bad $*" >>"$CALLS"\nexit 1\n' >"$S/raw/v-bad/install.sh"
+mkdir -p "$S/raw/v-moved"
+printf '#!/bin/sh\necho "install v-moved $*" >>"$CALLS"\nexit 3\n' >"$S/raw/v-moved/install.sh"
+for t in v-old v-new; do
+  printf '#!/bin/sh\necho "verify=$VIBEM_INSTALL_VERIFY_DIGEST" >>"$CALLS"\n' >>"$S/raw/$t/install.sh"
+done
 chmod +x "$S/bin/wget" "$S/bin/docker"
 printf 'COMPOSE_PROJECT_NAME=vibem-x\nCOMPOSE_FILE=docker-compose.yml:docker-compose.release.yml:/x/override.yml\nVIBEM_UID=1001\nVIBEM_GID=1002\n' >"$S/inst/.env"
 export PATH="$S/bin:$PATH" CALLS="$S/calls" RAW="$S/raw" DIR="$S/inst" RAW_URL=http://raw.test METHOD=install.sh SELF_UPDATE_APPLY_DELAY=0
@@ -315,6 +390,32 @@ describe('the self-update helper script (VM-1345)', () => {
 
   it('a failed update: the previous release’s files, the backup restored, the previous release started', () => {
     expectRolledBack(runLocal(BAD));
+  });
+
+  it('DIGEST (VM-1393): install.sh --digest; refused (3) = nothing changed; the rollback keeps the previous pin', () => {
+    const dn = `sha256:${'1'.repeat(64)}`;
+    const dp = `sha256:${'2'.repeat(64)}`;
+    const good = runLocal(`${GOOD} DIGEST=${dn}`);
+    expect(good).toContain('exit=0');
+    expect(good).toMatch(new RegExp(`install v-new --dir \\S+ --version v-new --digest ${dn} uid=`));
+    expect(good).toContain('verify=\n');
+
+    const refused = runLocal(`MODE=update TAG=v-moved PREVIOUS=v-old DIGEST=${dn} BACKUP=/data/backups/b`);
+    expect(refused).toContain('exit=3');
+    expect(refused).toContain('nothing changed');
+    expect(refused).not.toContain('install v-old');
+    expect(refused).not.toContain('docker compose');
+
+    const back = runLocal(`${BAD} DIGEST=${dn} PREVIOUS_DIGEST=${dp}`);
+    expect(back).toContain('exit=1');
+    const calls = back.split('\n').filter((l) => l.startsWith('install ') || l.startsWith('verify='));
+    expect(calls.map((l) => l.replace(/ uid=.*$/, '').replace(/--dir \S+ /, ''))).toEqual([
+      `install v-bad --version v-bad --digest ${dn}`,
+      `install v-old --version v-old --no-start --digest ${dp}`,
+      'verify=0',
+      `install v-old --version v-old --digest ${dp}`,
+      'verify=0',
+    ]);
   });
 
   it('a failed rollback exits 2', () => {

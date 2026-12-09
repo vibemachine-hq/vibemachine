@@ -110,14 +110,14 @@ describe('HostInspector (task VM-136)', () => {
       error: 'took longer than 5 s',
     });
     expect(calls.some((c) => c.path === '/containers/c1/kill')).toBe(true);
-    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/containers/c1?force=1' });
+    expect(calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/containers/c1?force=1&v=1' });
   });
 
   it('a command that cannot start or a container that cannot be created is an error result', async () => {
     const s = fakeDocker({ startError: 'exec: "nosuch": executable file not found in $PATH' });
     const r = await new HostInspector({ docker: s.docker, image: 'img' }).run({ argv: ['nosuch'] }, 5);
     expect(r).toMatchObject({ ok: false, exit_code: null, error: expect.stringMatching(/did not start: .*nosuch/) });
-    expect(s.calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/containers/c1?force=1' });
+    expect(s.calls.at(-1)).toMatchObject({ method: 'DELETE', path: '/containers/c1?force=1&v=1' });
     const c = fakeDocker({ createError: 'No such image: img' });
     const r2 = await new HostInspector({ docker: c.docker, image: 'img' }).run({ argv: ['id'] }, 5);
     expect(r2).toMatchObject({ ok: false, error: 'the inspection container was not created: No such image: img' });

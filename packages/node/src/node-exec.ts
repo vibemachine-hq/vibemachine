@@ -408,7 +408,7 @@ export class NodeExecutor {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
       await docker
-        .json('DELETE', `/containers/${id}?force=1`)
+        .json('DELETE', `/containers/${id}?force=1&v=1`)
         .catch((err: unknown) => this.opts.log?.(`node exec: helper ${name} not removed (${message(err)})`));
     }
   }

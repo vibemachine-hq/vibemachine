@@ -18,6 +18,9 @@
 #   --port <port>     the master's port (default 3100)
 #   --host <address>  the address browsers and run containers use to reach the master (default: this machine's
 #                     first LAN address)
+#   --digest <sha256:…>  pin the master/node image to this digest of --version (the update the owner approved, VM-1393):
+#                     refused (exit 3, nothing changed) when the tag points at another image now; a re-run of the same
+#                     version keeps the pin, another version drops it
 #   --from-source     clone the release with git and build the images on this machine instead of pulling them
 #   --no-start        only write the files (edit .env, then run install.sh again or docker compose up -d)
 #   --uninstall       stop and remove the containers; data stays (--purge: also the data volumes and --dir)
@@ -42,6 +45,7 @@ MIN_DISK_GB="${VIBEM_INSTALL_MIN_DISK_GB:-5}"
 
 role=master
 version=""
+digest=""
 dir=""
 master_url=""
 join_token=""
@@ -65,6 +69,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --role) need_value "$@"; role="$2"; shift 2 ;;
     --version) need_value "$@"; version="$2"; shift 2 ;;
+    --digest) need_value "$@"; digest="$2"; shift 2 ;;
     --master) need_value "$@"; master_url="$2"; shift 2 ;;
     --token) need_value "$@"; join_token="$2"; shift 2 ;;
     --ca-sha256) need_value "$@"; ca_sha="$2"; shift 2 ;;
@@ -87,6 +92,10 @@ case "$role" in
   *) die "--role is master or node" ;;
 esac
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
+if [ -n "$digest" ]; then
+  printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || die "--digest is sha256:<64 hex digits>"
+  [ "$from_source" = 0 ] || die "--digest pins a published image: not with --from-source"
+fi
 
 # Root for what needs it (the install directory under /opt), sudo otherwise.
 SUDO=""
@@ -202,6 +211,30 @@ if [ -z "$version" ]; then
   [ -n "$version" ] || die "could not find the latest release on GitHub; pass --version vX.Y.Z (or main)"
 fi
 say "VibeMachine $version"
+# The image tag of the version (VM-1403): a branch like feature/x is no Docker tag; [A-Za-z0-9_.-] only, at most 128,
+# not starting with . or -. The version itself stays as given (git, the raw URL, VIBEM_INSTALL_VERSION).
+tag="$(printf '%s' "$version" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
+case "$tag" in [.-]*) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;; esac
+
+# ── Digest pin (VM-1393) ─────────────────────────────────────────────────────
+image_name="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine"
+if [ -n "$digest" ]; then
+  # The tag must still be the approved image (VIBEM_INSTALL_VERIFY_DIGEST=0: a rollback to a reference that ran).
+  if [ "${VIBEM_INSTALL_VERIFY_DIGEST:-1}" != 0 ]; then
+    step "Checking that $image_name:$tag is $digest"
+    $DOCKER pull -q "$image_name:$tag" >/dev/null || die "could not pull $image_name:$tag"
+    if ! $DOCKER image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_name:$tag" |
+      grep -qx "$image_name@$digest"; then
+      printf 'install.sh: %s now points at another image than %s: refused, nothing changed\n' \
+        "$image_name:$tag" "$digest" >&2
+      exit 3
+    fi
+  fi
+elif [ "$installed" = 1 ] && [ "$from_source" = 0 ] &&
+  [ "$version" = "$(sed -n 's/^VIBEM_INSTALL_VERSION=//p' "$dir/.env")" ]; then
+  # A re-run of the same version keeps its pin; another version drops it.
+  digest="$(sed -n 's/^VIBEM_INSTALL_DIGEST=//p' "$dir/.env" | head -n1)"
+fi
 
 # ── Files ────────────────────────────────────────────────────────────────────
 step "Preparing $dir"
@@ -225,7 +258,7 @@ if [ "$from_source" = 1 ]; then
     git clone -q --depth 1 --branch "$version" "$GIT_URL" "$dir/src"
   fi
   compose_file="src/docker-compose.yml"
-  run_image="vibemachine-run:$version"
+  run_image="vibemachine-run:$tag"
 else
   for f in docker-compose.yml docker-compose.release.yml; do
     fetch "$RAW_URL/$version/$f" "$dir/$f.tmp" || die "could not download $f of $version"
@@ -250,9 +283,21 @@ if [ "$role" = node ]; then
 fi
 if [ -z "$host" ]; then host="$(old VIBEM_PUBLIC_HOSTS)"; fi
 if [ "$role" = master ] && [ -z "$host" ]; then
-  host="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  [ -n "$host" ] || host="$(ip route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p')"
+  # The source address of the default route (VM-1396), else the first of `hostname -I` that is no container bridge's
+  # (docker0, br-*, veth*, …: its order is not guaranteed).
+  host="$(ip -4 route get 192.0.2.1 2>/dev/null | sed -n 's/.* src \([^ ]*\).*/\1/p' | head -n1)"
+  if [ -z "$host" ]; then
+    bridges="$(ip -4 -o addr show 2>/dev/null |
+      awk '$2 ~ /^(docker|br-|veth|virbr|cni|flannel|podman|lxcbr|lxdbr)/ { sub(/\/.*/, "", $4); print $4 }')"
+    for a in $(hostname -I 2>/dev/null); do
+      case "$a" in *:* | 172.17.0.1) continue ;; esac
+      printf '%s\n' "$bridges" | grep -qxF "$a" && continue
+      host="$a"
+      break
+    done
+  fi
   [ -n "$host" ] || die "could not find this machine's LAN address: pass --host <address>"
+  say "Master address: $host (pass --host <address> for another one)"
 fi
 
 # .env: everything compose needs, rewritten on every run from the values above (settings of the running master live
@@ -267,7 +312,11 @@ keep=""
   say "VIBEM_INSTALL_METHOD=$([ "$from_source" = 1 ] && echo install.sh-source || echo install.sh)"
   say "VIBEM_INSTALL_DIR=$dir"
   say "VIBEM_INSTALL_VERSION=$version"
-  say "VIBEM_TAG=$version"
+  say "VIBEM_TAG=$tag"
+  if [ -n "$digest" ]; then
+    say "VIBEM_INSTALL_DIGEST=$digest"
+    say "VIBEM_IMAGE=$image_name:$tag@$digest"
+  fi
   [ -z "${VIBEM_REGISTRY:-}" ] || say "VIBEM_REGISTRY=$VIBEM_REGISTRY"
   [ -z "$run_image" ] || say "VIBEM_RUN_IMAGE=$run_image"
   say "VIBEM_UID=$uid"

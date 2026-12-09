@@ -31,7 +31,7 @@ describe('registryTrust (VM-292)', () => {
       'POST /containers/create',
       'POST /containers/c1/start',
       'POST /containers/c1/wait',
-      'DELETE /containers/c1?force=1',
+      'DELETE /containers/c1?force=1&v=1', // its anonymous /data volume too (VM-1397)
     ];
     // Again on the second call: a removed certs.d directory comes back (the script keeps an unchanged file).
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual([...once, ...once]);

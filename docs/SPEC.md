@@ -4176,7 +4176,11 @@ branch (not a tag; check `pipeline` or the pipeline's name, the failed jobs not 
 the head branch of an open pull request
 VibeMachine opened add a `## CI failed on pull request #n` note to its tasks; on `merge_to`/the default branch they file
 one open bug task per repo, branch and check (`CI failed: <check> on <branch> (<repo>)`, priority 1, label `ci`; a
-repeat adds a note; `source` `external:<kind>`); other branches are ignored. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
+repeat adds a note; `source` `external:<kind>`); other branches are ignored. Closed CI tasks (VM-1402): a failure at a
+commit a cancelled or done CI task of that check already names is the same failure again and files nothing (webhook
+action `ignored`); when a run cancelled that task as a duplicate of a task that is still open (its duplicate notice,
+VM-885), later failures of the check are notes on that task (once per commit); a failure at a new commit files as
+before. Event `git.ci_failed {repo, branch, sha, context, url, task_ids}`.
 **CI polling** (task VM-1356; a master in a LAN that the git server's webhooks cannot reach): the provider sync
 (`ProviderSync`, every `git.poll_minutes` and `POST /projects/:id/git/sync`) also reads the CI checks of the head of
 `merge_to` and the default branch of every provider repo whose provider implements `branchChecks` (GitHub: the
@@ -7248,12 +7252,27 @@ updated, 1 the update failed and was rolled back, 2 failed — and removes it) a
 detached). The helper's rollback: install.sh of the previous version with `--no-start`, `docker compose stop master`,
 `vibem-master restore <backup> --force` in a one-off master container, install.sh of the previous version. Then an
 `http` health check of the master (5 retries, `on_failure: rollback`) and the rollback step `restore` (`self:
-rollback`). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
+rollback`). *Digest pin (VM-1393):* with `DIGEST` (Update now passes the digest the check found) the helper runs
+`install.sh --digest $DIGEST`: install.sh pulls `<registry>/vibemachine:<tag>`, refuses with exit 3 before writing
+anything when the tag's digest is not `DIGEST` (the helper exits 3, `wait` fails with `… was refused: the tag no longer
+points at the approved image …; nothing changed`, output `result=refused`, no rollback), else writes
+`VIBEM_INSTALL_DIGEST` and `VIBEM_IMAGE=<registry>/vibemachine:<tag>@<digest>` into `.env` (the master/node image runs
+by digest; the run image stays the release's tag: the check knows only the master image's digest). A re-run of the same
+version keeps the pin, another version drops it. `update` also outputs `previous_digest` when the running image is
+pinned (`VIBEM_IMAGE`); the rollback (helper or `rollback` step) installs the previous version pinned to it again
+(`VIBEM_INSTALL_VERIFY_DIGEST=0`: no tag check for a reference that ran). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
 failed and was rolled back to v0.5.1 with the backup restored`; exit 2: `… could not be rolled back: see the step
 log`), which Settings › Updates shows as the run's error. The rollback restores the backup the run's own `backup` step
 took, so the restarted master finds the run rewound to `backup` running (VM-1395): the `self` target's reconcile
 finds the update helper of that run, takes `backup` and `previous` from its env and the run continues at `wait`, which
-records the helper's exit code and removes it; without the helper the run fails as interrupted. Scenario: `packages/master/test/master-update.test.ts`,
+records the helper's exit code and removes it; without the helper the run fails as interrupted. The rollback step's helper
+(`…-rollback`, after a failed health check) restores that backup too (VM-1400): it gets `UPDATE` (the TAG) and
+`FAILED_STEP` in its env, and the reconcile then ends the rewound run as it had ended — a target's reconcile may answer
+an *end* plan instead of a resume step (`PipelineReconcileEnd`): main steps before `FAILED_STEP` succeeded (self steps
+with their outputs), that one failed, later ones skipped, the rollback step succeeded with the helper's log, error `step
+health failed: rolled back to <previous> with the backup restored` (`… and the rollback … failed` when the helper exited
+non-zero). After the restart recovery the target's `recovered()` hook waits for every `vibem-self-update-*-rollback`
+helper in the background (up to 30 min) and removes it once it exited, whether or not its run was rewound. Scenario: `packages/master/test/master-update.test.ts`,
 `pipeline-self-reconcile.test.ts` (the rewound run), `pipeline-self-target.test.ts` (the helper's flow with stubs, `VIBEM_IT_SELF_UPDATE_DOCKER=1` in the real image); real
 Docker: `scripts/self-update-install-it.sh` (a dind on a test machine: a real install, an update, a failed update
 rolled back).

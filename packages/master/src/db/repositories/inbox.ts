@@ -127,6 +127,17 @@ export function inboxRepository({ db, newId, now }: RepoContext) {
         .get();
     },
 
+    /** The newest item with this dedup key (any status), if any. */
+    byDedupKey(key: string): InboxItem | undefined {
+      return db
+        .select()
+        .from(inboxItems)
+        .where(eq(inboxItems.dedup_key, key))
+        .orderBy(desc(inboxItems.created_at), desc(inboxItems.id))
+        .limit(1)
+        .get();
+    },
+
     get(id: string): InboxItem | undefined {
       return db.select().from(inboxItems).where(eq(inboxItems.id, id)).get();
     },

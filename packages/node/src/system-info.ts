@@ -153,10 +153,15 @@ export async function collectSystemInfo(src: SystemInfoSources): Promise<NodeSys
         addresses.push({ iface, address: a.address });
     }
   }
+  // A node in a container (VM-1394) sees the image's os-release and the container id as its host name; the Docker it
+  // runs on knows the host's (`Name`, `OperatingSystem`). The container's values stay the fallback.
+  const inContainer = os.inContainer();
+  const hostName = (inContainer ? str(docker?.Name) : null) ?? os.hostname();
+  const osName = (inContainer ? str(docker?.OperatingSystem) : null) ?? prettyName;
   return {
     collected_at: new Date((src.now ?? Date.now)()).toISOString(),
-    hostname: os.hostname(),
-    os: { name: prettyName, kernel: os.release(), arch: os.arch() },
+    hostname: hostName,
+    os: { name: osName, kernel: os.release(), arch: os.arch() },
     uptime_s: Math.round(os.uptime()),
     cpu: { model: os.cpus()[0]?.model?.trim() || null, cores: os.cpus().length },
     swap:
@@ -178,7 +183,7 @@ export async function collectSystemInfo(src: SystemInfoSources): Promise<NodeSys
     host: {
       systemd: systemctl?.split('\n')[0]?.trim() || null,
       host_runtime: src.hostRuntime ?? null,
-      in_container: os.inContainer(),
+      in_container: inContainer,
     },
     network: { addresses, master_url: safeUrl(src.masterUrl) },
     vibem: { version: VERSION, protocol: PROTOCOL_VERSION, data_dir: src.dataDir ?? null },
