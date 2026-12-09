@@ -4345,3 +4345,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   for unreleased code. For an operator's own deploy of a Docker host with a socket proxy (the dev deploy job, task
   402), pulling replaces the classic-builder workaround: no build runs in the job at all when the commit's image is
   published.
+- **2026-12-09 — GitHub CI: no runs on develop pushes, a nightly full gate on develop, pre-release images from main
+  (task VM-1386, owner decision "develop → nightly-tested main → release tag").** VibeMachine's own test runs gate
+  every change on develop, so a GitHub CI run per develop push only repeated them. Instead the nightly workflow runs
+  the full gate with the whole e2e suite on GitHub's runners once per develop head (the commit check `Nightly gate`;
+  a commit that has it is not tested again unless forced), the `nightly-promote` pipeline merges a green develop into
+  main, and a push to main publishes the pre-release images and moves the `nightly` git tags — the same tags and
+  versions as the VM-1360 nightlies, so masters on the prerelease channel and install.sh keep working. The pre-release
+  version is computed in one place (`nightlyVersion`), and a main push no longer depends on the repository's default
+  branch (it is develop since the GitHub move, so main pushes had stopped getting their tags).

@@ -1,12 +1,10 @@
-// scripts/nightly.mjs (VM-1360): the nightly of develop is published once a day, only when develop changed since the
-// last nightly and CI passed on it; its version sorts between the release before and the next one.
+// scripts/nightly.mjs (VM-1360, VM-1386): the nightly gate tests the develop head once (a `Nightly gate` check on the
+// commit), and the pre-release version of a main push sorts between the release before and the next one.
 import { describe, expect, it } from 'vitest';
-import { ciState, decideNightly, nightlyVersion } from './nightly.mjs';
+import { decideGate, GATE_CHECK, gateState, nightlyVersion } from './nightly.mjs';
 
-const A = 'a'.repeat(40);
 const B = 'b'.repeat(40);
 const date = new Date('2026-12-09T02:00:07Z');
-const base = { head: B, last: A, ci: 'success', version: '0.5.0', date };
 
 describe('nightly version', () => {
   it('the next patch between releases, the rc core during an rc phase, the UTC date', () => {
@@ -18,40 +16,58 @@ describe('nightly version', () => {
   });
 });
 
-describe('changed since the last nightly and green', () => {
-  it('publishes a changed, green develop with the nightly, version and sha tags', () => {
-    expect(decideNightly(base)).toEqual({
-      publish: true,
-      reason: 'develop bbbbbbbb (last nightly aaaaaaaa) passed CI',
+describe('the nightly gate (VM-1386)', () => {
+  it('runs on a develop head without a Nightly gate check', () => {
+    expect(GATE_CHECK).toBe('Nightly gate');
+    expect(decideGate({ head: B, tested: null })).toEqual({
+      run: true,
+      reason: 'develop bbbbbbbb has no Nightly gate yet',
       sha: B,
       short: 'bbbbbbbb',
-      version: '0.5.1-nightly.20261209',
-      tags: ['nightly', '0.5.1-nightly.20261209', 'sha-bbbbbbbb'],
     });
-    expect(decideNightly({ ...base, last: null }).reason).toContain('first nightly');
   });
 
-  it('nothing on a day without changes (unless forced), with red, running or missing CI', () => {
-    const unchanged = decideNightly({ ...base, last: B });
-    expect(unchanged).toMatchObject({ publish: false, version: null, tags: [] });
-    expect(unchanged.reason).toBe('develop (bbbbbbbb) is unchanged since the last nightly');
-    expect(decideNightly({ ...base, last: B, force: true }).publish).toBe(true);
-    expect(decideNightly({ ...base, ci: 'failure' }).reason).toBe('CI (ci.yml) on develop bbbbbbbb ended failure');
-    expect(decideNightly({ ...base, ci: 'failure', force: true }).publish).toBe(false);
-    expect(decideNightly({ ...base, ci: 'pending' }).reason).toContain('has not finished');
-    expect(decideNightly({ ...base, ci: null }).reason).toContain('no CI run');
-    expect(() => decideNightly({ ...base, head: 'develop' })).toThrow(/full commit sha/);
+  it('skips a tested develop unless forced, never runs twice at once, tests develop only', () => {
+    expect(decideGate({ head: B, tested: 'success' })).toMatchObject({
+      run: false,
+      reason: 'develop bbbbbbbb was tested already (Nightly gate: success)',
+    });
+    expect(decideGate({ head: B, tested: 'failure' }).run).toBe(false);
+    expect(decideGate({ head: B, tested: 'failure', force: true })).toMatchObject({
+      run: true,
+      reason: 'forced: develop bbbbbbbb again (last Nightly gate: failure)',
+    });
+    expect(decideGate({ head: B, tested: 'pending', force: true }).reason).toContain('still running');
+    expect(decideGate({ head: B, ref: 'refs/heads/main', tested: null })).toMatchObject({
+      run: false,
+      reason: 'the nightly gate tests develop, not refs/heads/main',
+    });
+    expect(() => decideGate({ head: 'develop', tested: null })).toThrow(/full commit sha/);
   });
 
-  it("CI's state is its newest run on the commit", () => {
-    expect(ciState([])).toBeNull();
-    expect(ciState(undefined)).toBeNull();
+  it("the commit's state is its newest Nightly gate run; skipped and cancelled ones tested nothing", () => {
+    expect(gateState([])).toBeNull();
+    expect(gateState(undefined)).toBeNull();
     expect(
-      ciState([
-        { status: 'completed', conclusion: 'failure', created_at: '2026-12-08T10:00:00Z' },
-        { status: 'completed', conclusion: 'success', created_at: '2026-12-08T11:00:00Z' },
+      gateState([
+        { status: 'completed', conclusion: 'failure', started_at: '2026-12-08T01:00:00Z' },
+        { status: 'completed', conclusion: 'success', started_at: '2026-12-09T01:00:00Z' },
       ]),
     ).toBe('success');
-    expect(ciState([{ status: 'in_progress', conclusion: null, created_at: '2026-12-08T11:00:00Z' }])).toBe('pending');
+    expect(gateState([{ status: 'in_progress', conclusion: null, started_at: '2026-12-09T01:00:00Z' }])).toBe(
+      'pending',
+    );
+    expect(
+      gateState([
+        { status: 'completed', conclusion: 'skipped', started_at: '2026-12-09T01:00:00Z' },
+        { status: 'completed', conclusion: 'cancelled', started_at: '2026-12-09T02:00:00Z' },
+      ]),
+    ).toBeNull();
+    expect(
+      gateState([
+        { status: 'completed', conclusion: 'failure', started_at: '2026-12-08T01:00:00Z' },
+        { status: 'completed', conclusion: 'skipped', started_at: '2026-12-09T01:00:00Z' },
+      ]),
+    ).toBe('failure');
   });
 });

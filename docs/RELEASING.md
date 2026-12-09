@@ -10,11 +10,20 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
 
 ## Branches
 
-- `develop` is where work lands: runs merge into it (the repos' `merge_to`), CI runs on every push and the nightly
-  pre-release is cut from it (below).
-- `main` is the released code. It changes only through the project pipeline `release` (task VM-1361,
-  `docs/pipelines/release.yaml`): one merge commit of `develop` per release, tagged `vX.Y.Z`. Nobody pushes or
-  merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub App update it.
+The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested main → release tag**.
+
+- `develop` is where work lands: runs merge into it (the repos' `merge_to`) and VibeMachine's own test runs gate every
+  change (the full gate with e2e). GitHub runs no CI on develop pushes.
+- Every night `.github/workflows/nightly.yml` (01:00 UTC; by hand: Actions › Nightly › Run workflow, `force` to test
+  a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
+  perf off) as the commit check **`Nightly gate`**. A head that already has that check is not tested again; the job
+  summary says why (`scripts/nightly.mjs`).
+- `main` is the tested code. The VibeMachine pipeline `nightly-promote` (VM-1388) merges `develop` into `main` once the
+  `Nightly gate` check of the develop head is green. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets
+  only the repo host's GitHub App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release
+  images (`images.yml`, below).
+- A release tags `main` `vX.Y.Z` (the project pipeline `release`, `docs/pipelines/release.yaml`); the tag builds the
+  release images (`vX.Y.Z`, `latest`) and the GitHub Release.
 
 So a release is: prepare it on `develop` (version and changelog, steps 1–4), then start the pipeline and approve it
 (step 5).
@@ -24,22 +33,22 @@ So a release is: prepare it on `develop` (version and changelog, steps 1–4), t
 - `X.Y.Z`: a stable release. It gets the image tags `vX.Y.Z` and `latest`, and the GitHub Release is marked latest.
 - `X.Y.Z-rc.N`: a release candidate. It gets the image tag `vX.Y.Z-rc.N` (no `latest`) and a GitHub pre-release.
   install.sh and the `stable` update channel ignore it; the `prerelease` channel offers it.
-- `X.Y.Z-nightly.YYYYMMDD`: the nightly of develop (task VM-1360), published by `.github/workflows/nightly.yml` at
-  02:00 UTC (and by hand: Actions › Nightly › Run workflow, `force` to publish an unchanged develop) only when develop
-  changed since the last nightly and CI passed on that commit; the job summary says why when nothing is published
-  (`scripts/nightly.mjs`). `X.Y.Z` is the next patch of `package.json`'s version (`0.5.0` → `0.5.1-nightly.…`, newer than
-  `v0.5.0`, older than `v0.5.1`), or the rc's core during an rc phase. Image tags `nightly`, the version and
-  `sha-<short>`, no git release; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once the images are out the
-  git tag `nightly` moves to its commit and the git tag `X.Y.Z-nightly.YYYYMMDD` is added (install.sh `--version` and
-  the self-update of install.sh installs read the compose files and install.sh by that name). Masters on the
-  `prerelease` channel offer it.
+- `X.Y.Z-nightly.YYYYMMDD`: the pre-release of a push to `main` (tasks VM-1360, VM-1386), published by
+  `.github/workflows/images.yml` (`scripts/image-release.mjs` with `nightlyVersion` of `scripts/nightly.mjs`).
+  `X.Y.Z` is the next patch of `package.json`'s version (`0.5.0` → `0.5.1-nightly.…`, newer than `v0.5.0`, older than
+  `v0.5.1`), or the rc's core during an rc phase; the date is the build's (UTC). Image tags `main`, `nightly`, the
+  version and `sha-<short>`, no GitHub release; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both
+  images are out the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD` move to that commit (install.sh `--version` and
+  the self-update of install.sh installs read the compose files and install.sh by that name; a second push on the same
+  day moves them again). Masters on the `prerelease` channel offer it.
 - Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
   `docs/COMPATIBILITY.md`.
 
 ## Steps
 
 1. **Start from a green `develop`.** The gate must pass on the release commit (`scripts/gate.sh`,
-   `VIBEM_GATE_E2E=all`), and CI on GitHub must be green for it (the pipeline checks CI again before it merges).
+   `VIBEM_GATE_E2E=all`), and its `Nightly gate` check on GitHub must be green (the pipeline checks it again before it
+   merges).
 2. **Bump the version** in the root `package.json`, every `packages/*/package.json` and `VERSION` in
    `packages/shared/src/constants.ts`. They are always equal (`packages/master/src/build-info.test.ts` checks it), and
    `scripts/build-info.mjs` reads the root's.

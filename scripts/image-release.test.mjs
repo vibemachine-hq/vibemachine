@@ -1,4 +1,4 @@
-// scripts/image-release.mjs (VM-61): GHCR tags and build stamp per git ref.
+// scripts/image-release.mjs (VM-61, VM-1386): GHCR tags and build stamp per git ref.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,17 +12,34 @@ const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'image-release.m
 const now = new Date('2026-12-05T12:00:00Z');
 
 describe('image release metadata (VM-61)', () => {
-  it('a main push publishes sha-<short> and main', () => {
-    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.4.0', now });
+  it('a main push is the pre-release (VM-1386): main, nightly and the nightly version, stamped with it', () => {
+    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', now });
     expect(r).toEqual({
       commit: SHA,
       short: '01234567',
-      tags: ['sha-01234567', 'main'],
+      tags: ['sha-01234567', 'main', 'nightly', '0.5.1-nightly.20261205'],
       push: true,
       release: false,
-      version: '0.4.0',
-      ident: '0.4.0+01234567',
+      version: '0.5.1-nightly.20261205',
+      ident: '0.5.1-nightly.20261205+01234567',
       built_at: '2026-12-05T12:00:00.000Z',
+      nightly: '0.5.1-nightly.20261205',
+    });
+    // During an rc phase: the rc's core.
+    expect(imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.6.0-rc.1', now }).nightly).toBe(
+      '0.6.0-nightly.20261205',
+    );
+    expect(imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', event: 'workflow_dispatch' }).push).toBe(
+      true,
+    );
+  });
+
+  it('develop pushes and other branches publish nothing (develop is tested by the nightly gate)', () => {
+    expect(imageRelease({ ref: 'refs/heads/develop', sha: SHA, version: '0.5.0', now })).toMatchObject({
+      tags: ['sha-01234567'],
+      push: false,
+      nightly: '',
+      version: '0.5.0',
     });
   });
 
@@ -31,6 +48,8 @@ describe('image release metadata (VM-61)', () => {
     expect(r.tags).toEqual(['sha-01234567', 'v0.4.0', 'latest']);
     expect(r.release).toBe(true);
     expect(r.push).toBe(true);
+    expect(r.nightly).toBe('');
+    expect(r.version).toBe('0.4.0');
   });
 
   it('a pre-release tag never moves latest', () => {
@@ -50,51 +69,6 @@ describe('image release metadata (VM-61)', () => {
     expect(imageRelease({ ref: 'refs/heads/feature', sha: SHA, version: '0.4.0' }).push).toBe(false);
   });
 
-  it('a nightly (VM-1360) publishes nightly, its version and sha-<short>, stamped with its version', () => {
-    const r = imageRelease({
-      ref: 'refs/heads/main',
-      sha: SHA,
-      version: '0.5.0',
-      event: 'schedule',
-      nightly: '0.5.1-nightly.20261209',
-      now,
-    });
-    expect(r).toMatchObject({
-      tags: ['sha-01234567', 'nightly', '0.5.1-nightly.20261209'],
-      push: true,
-      release: false,
-      version: '0.5.1-nightly.20261209',
-      ident: '0.5.1-nightly.20261209+01234567',
-    });
-    expect(
-      imageRelease({
-        ref: 'refs/heads/x',
-        sha: SHA,
-        version: '0.5.0',
-        event: 'workflow_dispatch',
-        nightly: '0.5.1-nightly.20261209',
-      }).push,
-    ).toBe(true);
-    expect(
-      imageRelease({
-        ref: 'refs/pull/1/merge',
-        sha: SHA,
-        version: '0.5.0',
-        event: 'pull_request',
-        nightly: '0.5.1-nightly.20261209',
-      }).push,
-    ).toBe(false);
-    expect(() =>
-      imageRelease({
-        ref: 'refs/heads/main',
-        sha: SHA,
-        version: '0.5.0',
-        event: 'schedule',
-        nightly: 'v0.5.1-nightly',
-      }),
-    ).toThrow(/not X.Y.Z-nightly/);
-  });
-
   it('refuses a short or missing sha', () => {
     expect(() => imageRelease({ ref: 'refs/heads/main', sha: 'abc', version: '0.4.0' })).toThrow(/full commit sha/);
   });
@@ -107,9 +81,11 @@ describe('image release metadata (VM-61)', () => {
       const env = { ...process.env, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: SHA, GITHUB_OUTPUT: out };
       execFileSync('node', [SCRIPT], { env, encoding: 'utf8' });
       const text = readFileSync(out, 'utf8');
-      expect(text).toContain('tags=sha-01234567 main\n');
+      expect(text).toMatch(/^tags=sha-01234567 main nightly \d+\.\d+\.\d+-nightly\.\d{8}$/m);
       expect(text).toContain('push=true\n');
-      expect(text).toContain(`ident=${version}+01234567\n`);
+      expect(text).toMatch(/^ident=\d+\.\d+\.\d+-nightly\.\d{8}\+01234567$/m);
+      expect(text).toMatch(/^nightly=\d+\.\d+\.\d+-nightly\.\d{8}$/m);
+      expect(version).toMatch(/^\d+\.\d+\.\d+/);
       expect(() =>
         execFileSync('node', [SCRIPT], { env: { ...env, GITHUB_REF: 'refs/tags/v999.0.0' }, stdio: 'pipe' }),
       ).toThrow();
