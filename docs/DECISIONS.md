@@ -4392,3 +4392,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   waits on, so an idle master makes no Actions calls. A run counts when it *completed* after the follow-up was set
   (the API query looks a day further back so a long run started earlier is found). Gitea/GitLab are refused with a
   reason for now: their adapters have no workflow-run listing.
+- **2026-12-09 — The global controller trashes the workshops it created, with the owner's confirmation (task
+  VM-1423, owner request).** Decision 65 kept deleting projects owner-only, so throwaway workshops a controller made
+  stayed around. Projects now store `created_by` (backfilled from the `project.created` event's actor, else the
+  owner), and `DELETE /projects/:id` (plus its deletion plan) opens to the global controller only for a workshop or
+  archived project whose creator is that controller; the call is destructive (confirmation card) and the trash rules
+  are unchanged. A project controller never creates projects, so the route stays out of its scope. Anything else is
+  refused with the owner-only 403 before a card is raised, so the owner is never asked about a call that cannot pass.

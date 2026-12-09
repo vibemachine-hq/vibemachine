@@ -1,6 +1,7 @@
-import { filtersOf, routes, type Project, type ProjectAction } from '@vibem/shared';
+import { filtersOf, projectCreatorActor, routes, type Project, type ProjectAction } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
-import { ownerOrAllowAll } from '../auth/allow-all.js';
+import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
+import { ownerOnlyDetails } from '../auth/owner-only-call.js';
 import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
 import { resolveRepoSecrets, slugify, type ProjectService } from '../projects/index.js';
@@ -102,8 +103,38 @@ export function registerProjectRoutes(
           .filter(Boolean),
       ),
     );
-    registerRoute(api, routes.deleteProject, deps, ({ params, body, principal, expectVersion }) =>
-      trash.delete(expectVersion(load(params.id)), body, actorOf(principal)),
+    registerRoute(
+      api,
+      routes.deleteProject,
+      deps,
+      ({ params, body, principal, expectVersion }) =>
+        trash.delete(expectVersion(load(params.id)), body, actorOf(principal)),
+      {
+        // VM-1423: besides the owner (and a controller under allow_all) only the creator of a workshop or an archived
+        // project; checked before the owner is asked to confirm. Anything else is owner-only, like the scope's 403.
+        validate: ({ params, request }) => {
+          const grant = request.principal?.grant;
+          if (!grant || grant.kind === 'owner' || controllerUnderAllowAll(request)) return;
+          const project = load(params.id);
+          const own = projectCreatorActor(project.created_by) === actorOf(request.principal);
+          const disposable = project.kind === 'workshop' || project.status === 'archived';
+          if (own && disposable) return;
+          const why = own
+            ? `${project.slug} is a ${project.kind} project, not archived: only the owner trashes it`
+            : `${project.slug} was not created by this ${grant.kind}: only the owner trashes it`;
+          throw new HttpError(403, 'forbidden', `${why} (owner only)`, {
+            ...ownerOnlyDetails(
+              routes.deleteProject.operationId,
+              request.method,
+              request.url,
+              request.body,
+              request.server.redactor,
+            ),
+            actor: actorOf(request.principal),
+            refused_because: why,
+          });
+        },
+      },
     );
     registerRoute(api, routes.restoreProject, deps, ({ params, principal, expectVersion }) =>
       trash.restore(expectVersion(load(params.id)), actorOf(principal)),

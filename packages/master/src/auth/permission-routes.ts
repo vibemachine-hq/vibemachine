@@ -298,6 +298,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   resumeProject: 'projects.manage',
   completeProject: 'projects.manage',
   archiveProject: 'projects.manage',
+  deleteProject: 'projects.delete_own',
+  getDeletionPlan: 'projects.delete_own',
   pruneProject: 'projects.manage',
   listPausePoints: 'projects.manage',
   createPausePoint: 'projects.manage',

@@ -93,6 +93,7 @@ import type {
   NodeHeartbeat,
   NodeCordonReason,
   NodeStatus,
+  ProjectCreator,
   ProjectKind,
   ProjectStatus,
   ProbeInventory,
@@ -152,6 +153,8 @@ export const projects = sqliteTable('projects', {
    * owner's projects. At most one.
    */
   internal: bool('internal').notNull().default(false),
+  /** Who created it (task VM-1423); projects from before are backfilled from the activity log, else the owner. */
+  created_by: json<ProjectCreator>('created_by').notNull().default({ kind: 'owner', id: null }),
   /** In the trash since (decision 65, task 452); null = not deleted. */
   deleted_at: text('deleted_at'),
   /** When the trashed project is purged. */

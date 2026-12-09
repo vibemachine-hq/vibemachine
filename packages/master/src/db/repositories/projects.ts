@@ -1,4 +1,4 @@
-import type { JsonObject, Project, ProjectKind, ProjectStatus } from '@vibem/shared';
+import type { JsonObject, Project, ProjectCreator, ProjectKind, ProjectStatus } from '@vibem/shared';
 import { asc, eq, or, sql } from 'drizzle-orm';
 import { deriveKeyPrefix, KEY_PREFIX_PATTERN, uniqueKeyPrefix } from '../keys.js';
 import { projects, type ProjectDeletionRecord } from '../schema.js';
@@ -23,6 +23,8 @@ export interface ProjectInput {
   git_provider?: string | null;
   /** The master's internal project (task 77). */
   internal?: boolean;
+  /** Who creates it (task VM-1423); default the owner. */
+  created_by?: ProjectCreator;
 }
 
 /** The slug and key prefix are immutable. */
@@ -54,16 +56,21 @@ function toRecord(row: typeof projects.$inferSelect): ProjectRecord {
 
 export function projectRepository({ db, newId, now, history }: RepoContext) {
   // Per-request lookups (path params, controller tokens) as prepared statements (task 340, like tasks in 295).
-  const byId = db
-    .select()
-    .from(projects)
-    .where(eq(projects.id, sql.placeholder('id')))
-    .prepare();
-  const byRef = db
-    .select()
-    .from(projects)
-    .where(or(eq(projects.id, sql.placeholder('ref')), eq(projects.slug, sql.placeholder('ref'))))
-    .prepare();
+  // Prepared on first use: a database still at an older schema (migration tests) can open the repositories.
+  const prepareById = () =>
+    db
+      .select()
+      .from(projects)
+      .where(eq(projects.id, sql.placeholder('id')))
+      .prepare();
+  const prepareByRef = () =>
+    db
+      .select()
+      .from(projects)
+      .where(or(eq(projects.id, sql.placeholder('ref')), eq(projects.slug, sql.placeholder('ref'))))
+      .prepare();
+  let byIdStmt: ReturnType<typeof prepareById> | undefined;
+  let byRefStmt: ReturnType<typeof prepareByRef> | undefined;
   const record = (p: ProjectRecord, op: 'create' | 'update' | 'delete', version = p.version) =>
     history?.({ entity: 'project', entity_id: p.id, project_id: p.id, version, op, data: p });
   return {
@@ -99,6 +106,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
             definition_of_done: input.definition_of_done ?? '',
             git_provider: input.git_provider ?? null,
             internal: input.internal ?? false,
+            created_by: input.created_by ?? { kind: 'owner', id: null },
           })
           .returning()
           .get();
@@ -109,7 +117,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
     },
 
     get(id: string): ProjectRecord | undefined {
-      const row = byId.get({ id });
+      const row = (byIdStmt ??= prepareById()).get({ id });
       return row && toRecord(row);
     },
 
@@ -120,7 +128,7 @@ export function projectRepository({ db, newId, now, history }: RepoContext) {
 
     /** Path parameter lookup: ULID or slug (API.md conventions). */
     resolve(ref: string): ProjectRecord | undefined {
-      const row = byRef.get({ ref });
+      const row = (byRefStmt ??= prepareByRef()).get({ ref });
       return row && toRecord(row);
     },
 

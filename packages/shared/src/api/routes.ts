@@ -727,7 +727,7 @@ const coreRoutes = defineRoutes({
     summary:
       'What deleting the project removes (decision 65): repos VibeMachine created (deleted unless kept) vs external remotes (unlinked), DB rows, secrets, node data',
     tags: ['projects'],
-    scopes: [O],
+    scopes: [O, CG],
     params: ProjectParams,
     query: z.object({ keep_repos: z.string().max(2000).optional() }),
     response: DeletionPlan,
@@ -736,9 +736,10 @@ const coreRoutes = defineRoutes({
     method: 'DELETE',
     path: '/projects/:id',
     summary:
-      'Move a project to the trash (owner only; `confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged',
+      "Move a project to the trash (`confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged. The owner; the global controller only a workshop (or archived project) it created itself, with the owner's confirmation (VM-1423)",
     tags: ['projects'],
-    scopes: [O],
+    scopes: [O, CG],
+    destructive: true,
     params: ProjectParams,
     body: ProjectDelete,
     response: Project,

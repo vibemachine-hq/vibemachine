@@ -539,7 +539,12 @@ Renaming changes `name` only (CLI session stores are keyed by path, so the slug/
   DB rows, project-only secrets, node data). The project goes to the **trash** (`deleted`: hidden, frozen, no runs)
   and can be restored to its previous status until `purge_at` (`trash.retention_days`, default 7); then the
   `project_purge` job removes provider repos, node data (`project.purge`, protocol 20), master files, secrets and DB
-  rows. Archive stays the non-destructive option; the internal project cannot be deleted.
+  rows. Archive stays the non-destructive option; the internal project cannot be deleted. Exception (task VM-1423):
+  a project records who created it (`created_by`: owner, a controller — `global` or its project — or a run; older
+  projects from their `project.created` event, else the owner), and the global controller may trash a project **it
+  created itself** that is a **workshop or archived** — throwaway workshops — as a destructive call the owner confirms
+  on its card (capability `projects.delete_own`); any other project answers 403 `owner_only` before the owner is
+  asked. Restore and purge stay owner-only.
 - **Inbox on archive/delete** (task VM-677): archiving a project or moving it to the trash resolves its open and
   expired inbox items, and global health/node items it caused (a run of the project, or a `dedup_key` naming its id),
   each with the system note "Closed: project <name> was archived/deleted." — they move to the inbox Archive. Linked
