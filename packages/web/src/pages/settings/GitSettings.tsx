@@ -7,6 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type {
+  Integration,
   GitProviderEntry,
   GitProviderInfo,
   GitRemoteTestResult,
@@ -22,6 +23,10 @@ import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from './GlobalSettings.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
+import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
+import { useProjects } from '../../ui/projects.js';
+import { allowedText } from '../integrations/model.js';
+import { INTEGRATIONS_KEY, useIntegrations } from '../integrations/query.js';
 import { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders } from '../../ui/git.js';
 
 export { GIT_PROVIDER_KEY, GIT_PROVIDERS_KEY, PROVIDER_KIND, useGitProvider, useGitProviders };
@@ -56,6 +61,19 @@ export const PROVIDER_LABEL: Record<string, string> = {
   none: 'No git provider',
   plugin: 'Plugin',
 };
+
+/**
+ * The integration a git provider record is mirrored to (VM-819): its allowed projects live there (VM-1358), the record
+ * has none. Null while the list loads or for a provider without one (env, none).
+ */
+export function mirrorOf<I extends Pick<Integration, 'migrated_from'>>(
+  integrations: readonly I[] | undefined,
+  name: string,
+): I | null {
+  return integrations?.find((i) => i.migrated_from?.table === 'git_providers' && i.migrated_from.key === name) ?? null;
+}
+
+const sameIds = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 export function GitSettings() {
   return (
@@ -106,6 +124,13 @@ function ProvidersCard() {
   // The removed provider's token secret, when a pasted value created it and nothing else uses it (task VM-66).
   const orphan = removing ? ownedSecret(removing, secrets.data) : null;
   const list = q.data;
+  const integrations = useIntegrations().data;
+  const projects = useProjects().data ?? [];
+  // A provider limited to some projects says which (VM-1358); all projects is the default and says nothing.
+  const limited = (name: string) => {
+    const ids = mirrorOf(integrations, name)?.allowed_projects ?? [];
+    return ids.length ? ids : null;
+  };
   return (
     <Card>
       <CardHeader
@@ -224,6 +249,11 @@ function ProvidersCard() {
                       </>
                     )}
                   </span>
+                  {limited(g.name) ? (
+                    <span className="col-span-full text-[12px] [overflow-wrap:anywhere] text-tx2">
+                      {`Only for ${allowedText(limited(g.name)!, projects)}`}
+                    </span>
+                  ) : null}
                   {g.error ? (
                     <span className="col-span-full text-[12px] [overflow-wrap:break-word] text-red">{g.error}</span>
                   ) : null}
@@ -402,9 +432,22 @@ function ProviderDialog({
   // Pasted value or picked secret (task VM-66); null = unchanged (edit) / not given yet (add).
   const [token, setToken] = useState<SecretInput | null>(null);
   const [makeDefault, setMakeDefault] = useState(false);
+  // Projects (VM-1358): kept on the mirrored integration; an edit before the list loaded starts from "all projects"
+  // and must not overwrite a stored limit, so the field waits for it.
+  const integrations = useIntegrations();
+  const projects = useProjects().data ?? [];
+  const mirror = entry ? mirrorOf(integrations.data, entry.name) : null;
+  const [allowed, setAllowed] = useState<string[] | null>(entry ? null : []);
+  const shownAllowed = allowed ?? mirror?.allowed_projects ?? [];
+  const projectsReady = !entry || !integrations.isPending;
   const save = useMutation({
     mutationFn: async () => {
       if (entry) {
+        // The projects first: a refused list leaves the provider unchanged (and says so), never half-saved.
+        if (allowed !== null && !sameIds(allowed, mirror?.allowed_projects ?? [])) {
+          if (!mirror) throw new Error(`${entry.name} has no integration to keep its projects in; nothing was saved.`);
+          await api.ops.patchIntegration({ params: { ref: mirror.id }, body: { allowed_projects: allowed } });
+        }
         return api.ops.patchGitProvider(
           {
             params: { name: entry.name },
@@ -427,9 +470,25 @@ function ProviderDialog({
           ...(owner.trim() ? { owner: owner.trim() } : {}),
         },
       });
+      if (allowed?.length) {
+        // The new record's integration exists once it is added (the mirror runs on every write).
+        try {
+          const list = (await api.ops.listIntegrations({ query: { limit: 200 } as never })).items as Integration[];
+          const row = mirrorOf(list, name);
+          if (!row) throw new Error('no integration mirrors it');
+          await api.ops.patchIntegration({ params: { ref: row.id }, body: { allowed_projects: allowed } });
+        } catch (err) {
+          void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
+          throw new Error(
+            `${name} was added for all projects; limiting it failed: ${errorMessage(err)}. Edit it to try again.`,
+            { cause: err },
+          );
+        }
+      }
       return makeDefault ? api.ops.setDefaultGitProvider({ params: { name } }) : created;
     },
     onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: INTEGRATIONS_KEY });
       void qc.invalidateQueries({ queryKey: GIT_PROVIDERS_KEY });
       void qc.invalidateQueries({ queryKey: GIT_PROVIDER_KEY });
       void qc.invalidateQueries({ queryKey: SECRETS_KEY }); // a pasted token created or rotated a vault secret
@@ -446,7 +505,8 @@ function ProviderDialog({
   const reserved = !taken && name !== entry?.name && RESERVED_PROVIDER_NAMES.includes(name);
   const urlProblem = providerUrlProblem(url.trim());
   const validUrl = urlProblem === null;
-  const ok = PROVIDER_NAME.test(name) && !taken && !reserved && validUrl && (entry !== null || token !== null);
+  const ok =
+    PROVIDER_NAME.test(name) && !taken && !reserved && validUrl && (entry !== null || token !== null) && projectsReady;
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
     if (ok && !save.isPending) save.mutate();
@@ -530,6 +590,11 @@ function ProviderDialog({
           placeholder={form.tokenPlaceholder}
           hint={form.hint}
         />
+        {projectsReady ? (
+          <AllowedProjectsField projects={projects} allowed={shownAllowed} onChange={setAllowed} />
+        ) : (
+          <p className="text-[12px] text-tx3">Loading projects…</p>
+        )}
         {entry ? null : (
           <label className="flex items-center gap-2 text-[13px]">
             <input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} />

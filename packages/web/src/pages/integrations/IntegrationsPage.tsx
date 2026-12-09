@@ -29,6 +29,7 @@ import { Link, Navigate, useLocation, useParams } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, clock, fullTime } from '../../ui/format.js';
 import { Card, EmptyState, Note, Pill, SCROLL_FADE } from '../../ui/kit.js';
+import { AllowedProjectsField } from '../../ui/AllowedProjectsField.js';
 import { useProjects } from '../../ui/projects.js';
 import { SecretField } from '../../ui/SecretField.js';
 import { Button, Dialog } from '../controls.js';
@@ -976,32 +977,7 @@ function IntegrationDialog({
               ) : null}
             </fieldset>
           ) : null}
-          {/* min-w-0: a fieldset is min-content wide by default, so long names would not truncate (VM-1088). */}
-          <fieldset className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
-            <legend className="mb-1">Projects</legend>
-            <label className="flex items-center gap-2 text-[13px] text-tx max-md:min-h-11">
-              <input type="checkbox" checked={allowed.length === 0} onChange={() => setAllowed([])} />
-              All projects
-            </label>
-            {projects.length > 0 ? (
-              <div className="flex max-h-40 min-w-0 flex-col gap-1 overflow-y-auto">
-                {projects.map((p) => (
-                  <label key={p.id} className="flex min-w-0 items-center gap-2 text-[13px] text-tx max-md:min-h-11">
-                    <input
-                      type="checkbox"
-                      checked={allowed.includes(p.id)}
-                      onChange={(e) =>
-                        setAllowed((a) => (e.target.checked ? [...a, p.id] : a.filter((x) => x !== p.id)))
-                      }
-                    />
-                    <span className="min-w-0 truncate" title={p.name}>
-                      {p.name}
-                    </span>
-                  </label>
-                ))}
-              </div>
-            ) : null}
-          </fieldset>
+          <AllowedProjectsField projects={projects} allowed={allowed} onChange={setAllowed} />
           {saveRest ? (
             <p data-save-error className="text-[13px] [overflow-wrap:anywhere] text-red">
               {saveRest}

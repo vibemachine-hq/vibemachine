@@ -314,3 +314,53 @@ test('MCP for agents: switch on with a server, generated read-only entry in the 
   await expect(remove).toHaveCount(0);
   expect(problems).toEqual([]);
 });
+
+test('git providers: Projects in the provider dialog limit the integration, kept after a reload (VM-1358)', async ({
+  page,
+}, info) => {
+  const problems: string[] = [];
+  page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+  page.on('response', (r) => {
+    if (r.status() >= 500) problems.push(`HTTP ${r.status()} ${r.url()}`);
+  });
+  const name = `gitea-limited-${info.project.name}`;
+  await page.goto(`${base()}/integrations/git`);
+  // Add a Gitea for Shop only (the record has no projects: they live on its mirrored integration).
+  await page.getByRole('button', { name: 'Provider', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: 'Gitea' }).click();
+  await dialog.getByLabel('Name').fill(name);
+  await dialog.getByLabel('URL').fill('http://gitea.invalid:3000');
+  await dialog.getByLabel(/token value/i).fill('fake-gitea-token-0123456789abcdef'); // secret-scan: allow (fake)
+  await dialog.getByRole('checkbox', { name: 'Shop', exact: true }).check();
+  await shot(page, info, 'git-provider-projects');
+  await dialog.getByRole('button', { name: 'Add provider' }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  const row = page.getByRole('list', { name: 'Git providers' }).getByRole('listitem').filter({ hasText: name });
+  await expect(row).toContainText('Only for shop');
+  const integration = async () =>
+    (
+      (await (await page.request.get(`${base()}/api/v1/integrations?limit=200`)).json()) as {
+        items: { name: string; allowed_projects: string[] }[];
+      }
+    ).items.find((i) => i.name === name);
+  const shop = (await (await page.request.get(`${base()}/api/v1/projects/shop`)).json()) as { id: string };
+  expect((await integration())?.allowed_projects).toEqual([shop.id]);
+  await shot(page, info, 'git-provider-limited');
+  // Edit: the stored choice is checked; back to all projects.
+  await row.getByRole('button', { name: `Edit ${name}` }).click();
+  await expect(dialog.getByRole('checkbox', { name: 'Shop', exact: true })).toBeChecked();
+  await dialog.getByRole('checkbox', { name: 'All projects' }).check();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect(row).not.toContainText('Only for');
+  expect((await integration())?.allowed_projects).toEqual([]);
+  // Clean up for the other viewport.
+  await row.getByRole('button', { name: `Remove ${name}` }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect(problems).toEqual([]);
+});
