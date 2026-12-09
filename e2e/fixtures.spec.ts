@@ -1,7 +1,7 @@
 /**
  * The e2e fixtures themselves (VM-626, VM-1377): a route handler's `route.fetch()` and `page.request` calls survive a reset
  * connection; quiet() names what keeps a page busy (VM-756); the seeded master's login retries a dropped connection
- * (VM-1378).
+ * (VM-1378). One test, desktop only (VM-1433).
  */
 import { createServer, type Server } from 'node:http';
 import { expect, loginOwner, masterHealthy, quiet, reservePort, test } from './fixtures.js';
@@ -26,11 +26,8 @@ async function listenReserved(server: Server): Promise<number> {
   return port;
 }
 
-test(
-  'fixtures: route.fetch in a page.route handler and page.request calls retry a reset connection (VM-626, VM-1377)',
-  { tag: '@both' },
-  async ({ page }, info) => {
-    test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+test('fixtures: harness self-test', async ({ page }) => {
+  await test.step('route.fetch in a page.route handler and page.request calls retry a reset connection (VM-626, VM-1377)', async () => {
     // A server that resets the first connection of every path, the way a keep-alive socket closed under load does.
     const seen = new Set<string>();
     const server: Server = createServer((req, res) => {
@@ -71,16 +68,12 @@ test(
       const write = await page.request.post(`${origin}/d`, { data: { a: 1 } });
       expect(await write.text()).toBe('real /d');
     } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
       await new Promise((done) => server.close(done));
     }
-  },
-);
+  });
 
-test(
-  'fixtures: quiet() that gives up names the request still in flight (VM-756)',
-  { tag: '@both' },
-  async ({ page }, info) => {
-    test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  await test.step('quiet() that gives up names the request still in flight (VM-756)', async () => {
     // A server that never answers /hang.
     const server: Server = createServer((req, res) => {
       if (req.url === '/hang') return;
@@ -101,15 +94,9 @@ test(
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
     }
-  },
-);
+  });
 
-test(
-  'fixtures: the seeded master login retries a dropped connection, never an answer (VM-1378)',
-  { tag: '@both' },
-  // eslint-disable-next-line no-empty-pattern -- no page: this test needs no seeded master
-  async ({}, info) => {
-    test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  await test.step('the seeded master login retries a dropped connection, never an answer (VM-1378)', async () => {
     // A master stand-in that closes the first two login connections before answering, like the flake.
     let drops = 2;
     let logins = 0;
@@ -151,15 +138,9 @@ test(
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
     }
-  },
-);
+  });
 
-test(
-  'fixtures: a seeded master counts as up only on a master health answer (VM-1378)',
-  { tag: '@both' },
-  // eslint-disable-next-line no-empty-pattern -- no page: this test needs no seeded master
-  async ({}, info) => {
-    test.skip(info.project.name !== 'desktop', 'fixture behaviour, not a screen: once is enough');
+  await test.step('a seeded master counts as up only on a master health answer (VM-1378)', async () => {
     // Another test's server on the port answers 200 to anything: that is not a master.
     let body = 'real /api/v1/health';
     const server: Server = createServer((_req, res) => res.writeHead(200).end(body));
@@ -175,5 +156,5 @@ test(
       server.closeAllConnections();
       await new Promise((done) => server.close(done));
     }
-  },
-);
+  });
+});
