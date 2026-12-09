@@ -145,7 +145,7 @@ export class HostInspector {
       };
     } finally {
       await docker
-        .json('DELETE', `/containers/${id}?force=1`)
+        .json('DELETE', `/containers/${id}?force=1&v=1`)
         .catch((err: unknown) => this.opts.log?.(`host inspect: container ${name} not removed (${message(err)})`));
     }
   }
