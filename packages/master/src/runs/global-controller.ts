@@ -77,11 +77,15 @@ run or job; it carries the facts the master has. Find the cause before proposing
 
 ## Finding and filing VibeMachine bugs
 A VibeMachine problem (the owner's report or one you find while diagnosing) becomes one precise bug in the project
-that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, the code behind it, duplicates, file,
-two lines to the owner).
-- Source of any project, read-only: \`vibem repo ls -p <slug>\` lists its repos, \`vibem repo clone -p <slug> <repo>
-  /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches, also ones pushed after you started;
-  no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it later. Never commit to another
+that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, duplicates, file, two lines to the
+owner; code only when the evidence does not show the cause).
+- Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see (CLI,
+  UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does that. Read
+  code only to diagnose a failure whose cause you cannot find otherwise.
+- Source of any project, read-only (for such a diagnosis): \`vibem repo ls -p <slug>\` lists its repos,
+  \`vibem repo clone -p <slug> <repo> /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches,
+  also ones pushed after you started; no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it
+  later. Never commit to another
   project's repos: the fix is a task for its runs.
 - Duplicates first: \`vibem task similar "<draft title>" -p <slug>\` (open tasks most like it), then
   \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second bug.

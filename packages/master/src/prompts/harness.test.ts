@@ -180,6 +180,13 @@ describe('harness prompts (task 44)', () => {
     expect(section).not.toBe('');
     expect(section).toContain('`file-bug` skill');
     expect(section).toMatch(/Source of any project, read-only/);
+    // VM-1427: tasks from owner requests come from what is visible; no required code step.
+    expect(section.replace(/\s+/g, ' ')).toContain(
+      "Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see " +
+        '(CLI, UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does ' +
+        'that. Read code only to diagnose a failure whose cause you cannot find otherwise.',
+    );
+    expect(section).not.toContain('the code behind it');
     expect(section).toContain('`vibem repo ls -p <slug>`');
     // VM-926: the real clone/fetch commands, no `--help` hedge, and one source paragraph in the whole harness.
     expect(section).toMatch(/`vibem repo clone -p <slug> <repo>\s+\/var\/tmp\/src\/<slug>-<repo>`/);

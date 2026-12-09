@@ -3444,8 +3444,8 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
 - **Built-in skills** shipped and versioned with VibeMachine: controller skills — `project-setup` (skill
   phases: proposal → owner OK → setup), `roadmap-planning`, `project-config` (layers, explain, prompt builder),
   `inbox-triage`, `node-and-accounts` (global), `troubleshoot-runs` (stalls, limits, failures from transcripts),
-  `file-bug` (task VM-890: reproduce, evidence with ids, the code behind it, duplicate search, file, two lines to the
-  owner; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
+  `file-bug` (task VM-890: reproduce, evidence with ids, duplicate search, file, two lines to the owner; code only
+  when the evidence does not show the cause, VM-1427; the global controller harness section "Finding and filing VibeMachine bugs" points at it),
   `pipeline-planning` (task VM-992, §17.45: read what exists, ask only the missing target, trigger and secrets in one
   window, draft the §17.45.1 YAML with command steps, add it disabled and dry-run it, show the plan as a `diff` window,
   enable it after the owner's OK, offer a first manual run);

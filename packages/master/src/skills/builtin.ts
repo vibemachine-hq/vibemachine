@@ -482,11 +482,12 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 /**
  * Task VM-890 (proposal VM-802 §4.1): one precise, deduplicated bug instead of the same investigation by hand. It
  * names only commands this CLI has (VM-926: the source through `vibem repo clone`/`fetch`, VM-804). VM-891: the
- * duplicate step uses `task similar` and `search --open --any`.
+ * duplicate step uses `task similar` and `search --open --any`. VM-1427: reading the code is optional (only when the
+ * evidence does not show the cause); the run on the bug finds the code.
  */
 const FILE_BUG = `---
 name: file-bug
-description: Turn a VibeMachine problem into one precise, deduplicated bug - reproduce, collect evidence, read the code, search for duplicates, file it in the right project and tell the owner in two lines. Use when the owner reports a problem, when you find one while diagnosing, or before filing any bug.
+description: Turn a VibeMachine problem into one precise, deduplicated bug - reproduce, collect evidence, search for duplicates, file it in the right project and tell the owner in two lines. Use when the owner reports a problem, when you find one while diagnosing, or before filing any bug.
 ---
 
 # Filing a bug
@@ -504,12 +505,11 @@ description: Turn a VibeMachine problem into one precise, deduplicated bug - rep
 - Machine: \`vibem diag inspect --node <n> -- <reading command>\`, \`vibem node exec <n> -- <command>\`.
 - Copy only the lines that matter; never secrets or tokens.
 
-## 3. Read the code
-- Find the function behind the symptom and name it as file:line. Read it in a read-only clone of the project's repos:
-  \`vibem repo ls -p <project>\` lists them, \`vibem repo clone -p <project> <repo> /var/tmp/src/<project>-<repo>\`
-  clones one (a run its own project's repos, the global controller every project's), \`vibem repo fetch --dir <dir>\`
-  updates it later. A refused clone: say so in the bug instead of guessing paths.
-- Say what the code does, not only what the UI shows; give the likely cause as a hypothesis.
+## 3. Code (only when the evidence does not show the cause)
+- Usually skip this: the run on the bug finds the code. Do not clone or read code just to name a file:line.
+- Read it only to diagnose a failure whose cause the logs, ids and transcripts do not show: a read-only clone
+  (\`vibem repo ls -p <project>\`, \`vibem repo clone -p <project> <repo> /var/tmp/src/<project>-<repo>\`,
+  \`vibem repo fetch --dir <dir>\`). Give the likely cause as a hypothesis.
 
 ## 4. Duplicates
 - \`vibem task similar "<draft title>" -p <project>\` (add \`-d @<file>\` with the draft body; \`--all\` also shows done
@@ -519,7 +519,7 @@ description: Turn a VibeMachine problem into one precise, deduplicated bug - rep
 
 ## 5. File
 - Write the body to a file, then \`vibem task add "<symptom in one line>" -p <project> --type bug --priority <0-3>
-  -d @<file> --acc "<observable fix>"\`. Sections: Symptom, Repro, Evidence (ids, lines), Likely cause (file:line),
+  -d @<file> --acc "<observable fix>"\`. Sections: Symptom, Repro, Evidence (ids, lines), Likely cause (if known),
   Acceptance. Give it the milestone of the area (\`vibem milestone ls -p <project>\`).
 - Priority: 0 = data loss, security or everything stuck; 1 = a main flow broken; 2 = a workaround exists;
   3 = cosmetic.
