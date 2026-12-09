@@ -17,6 +17,10 @@
  * token scope, non-fast-forward, branch protection, push protection). A mirror push that fails for good raises a
  * `health` item at once (key `mirror:<repo id>:<mirror>`); the mirror's next successful push resolves it.
  *
+ * Refs pipelines write (VM-1389): a pipeline `git` step that merges into a branch or creates a tag reports it
+ * ({@link MirrorTriggers.afterPipelineRef}); auto mirrors get that branch or tag the same way (a tag is the job's
+ * `branch` param `refs/tags/<name>`), so a backup mirror also has `main` of the nightly promotion and the release tags.
+ *
  * Pre-push scan (task VM-869, `mirror-scan.ts`): every push first scans the commits the mirror lacks (gitleaks, blob
  * size, denied paths). Findings fail the job at once and open a "mirror push blocked" item (gate `mirror_scan`, owner
  * only) with fix-and-retry / allow-once / false-positive actions. Under `push_public` an auto push is a scan-only job
@@ -58,6 +62,11 @@ import { sshRemote } from './ssh.js';
 export const MIRROR_PUSH_JOB = 'mirror_push';
 /** The gate mirror pushes go through. */
 export const MIRROR_GATE = 'push_public';
+/** A mirror push of a tag names it `refs/tags/<name>` where others name a branch (VM-1389). */
+export const TAG_REF = 'refs/tags/';
+
+/** `refs/tags/v1.0.0` → `tag v1.0.0`, a branch stays as it is (messages and summaries). */
+export const refLabel = (ref: string) => (ref.startsWith(TAG_REF) ? `tag ${ref.slice(TAG_REF.length)}` : ref);
 
 const mirrorTitle = (repo: string, branch: string, mirror: string) => `Push ${repo} ${branch} to mirror ${mirror}`;
 const MIRROR_TITLE = /^Push (\S+) (\S+) to mirror (\S+)$/;
@@ -233,7 +242,8 @@ class ScanBlocked extends Error {
 }
 
 /**
- * The `mirror_push` job: params `{repo_id, mirror, branch, await_approval?, allow?}`. It fetches the branch, scans the
+ * The `mirror_push` job: params `{repo_id, mirror, branch, await_approval?, allow?}` (`branch` `refs/tags/<name>` = a
+ * tag, VM-1389; never moved on the mirror: an existing different tag fails the push). It fetches the branch, scans the
  * commits the mirror lacks (task VM-869) and pushes; result `{status: pushed, repo, mirror, branch, sha, scan}`.
  * With `await_approval` (an auto push under `push_public`) a clean scan stops before the push with `status:
  * awaiting_approval` — the trigger then asks the owner. Findings fail the job at once (result `status: blocked` with
@@ -277,8 +287,10 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     const cache = join(opts.cacheDir, `${repo.id}.git`);
     await exec(['init', '--quiet', '--bare', cache]).catch(() => '');
     const src = credentialArgs(source);
-    log(`fetch ${branch} from ${repo.remote}`);
-    const refspec = `+refs/heads/${branch}:refs/heads/${branch}`;
+    // A tag (VM-1389) travels as itself: `refs/tags/<name>` in the cache and on the mirror.
+    const ref = branch.startsWith(TAG_REF) ? branch : `refs/heads/${branch}`;
+    log(`fetch ${refLabel(branch)} from ${repo.remote}`);
+    const refspec = `+${ref}:${ref}`;
     await step(`fetch of ${branch} from ${repo.remote} failed`, branch, () =>
       viaSsh
         ? withSshGit(opts.ssh!, opts.sshSource!(repo), ({ env, transport }) =>
@@ -286,7 +298,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
           )
         : exec([...src.args, '-C', cache, 'fetch', '--quiet', repo.remote, refspec], src.env),
     );
-    const sha = (await exec(['-C', cache, 'rev-parse', `refs/heads/${branch}`])).trim();
+    const sha = (await exec(['-C', cache, 'rev-parse', `${ref}^{commit}`])).trim();
     const dst = credentialArgs(target);
     const base = { repo: repo.name, mirror: mirror.name, branch, sha };
 
@@ -342,18 +354,15 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       log(`clean: waiting for the owner's approval (${MIRROR_GATE})`);
       return { status: 'awaiting_approval', ...base, scan: scanJson };
     }
-    log(`push ${branch} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
-    await step(`push of ${branch} to mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
-      exec(
-        [...dst.args, '-C', cache, 'push', '--quiet', mirror.url, `refs/heads/${branch}:refs/heads/${branch}`],
-        dst.env,
-      ),
+    log(`push ${refLabel(branch)} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
+    await step(`push of ${refLabel(branch)} to mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
+      exec([...dst.args, '-C', cache, 'push', '--quiet', mirror.url, `${ref}:${ref}`], dst.env),
     );
     opts.events?.publish({
       type: 'repo.mirrored',
       actor: 'system',
       project_id: repo.project_id,
-      summary: `${repo.name} ${branch} pushed to mirror ${mirror.name} (${sha.slice(0, 12)}; ${scanSummary(scan)})`,
+      summary: `${repo.name} ${refLabel(branch)} pushed to mirror ${mirror.name} (${sha.slice(0, 12)}; ${scanSummary(scan)})`,
       data: { repo_id: repo.id, repo: repo.name, mirror: mirror.name, branch, sha, scan: scanJson },
     });
     return { status: 'pushed', ...base, scan: scanJson };
@@ -476,16 +485,34 @@ export class MirrorTriggers {
     if (!data?.repo || (status !== 'merged' && status !== 'fast_forward')) return;
     const repo = this.opts.repos.repos.getByName(projectId, data.repo);
     if (!repo || data.base !== repo.merge_to) return;
+    this.pushAuto(repo, repo.merge_to);
+  }
+
+  /**
+   * A pipeline `git` step wrote a ref of a project repo (VM-1389): merged into `branch` or created `tag`. Auto mirrors
+   * get it like a run merge into `merge_to` (same scan, same `push_public` rule: private mirrors without asking).
+   */
+  afterPipelineRef(projectId: string, repoName: string, ref: { branch: string } | { tag: string }): void {
+    try {
+      const repo = this.opts.repos.repos.getByName(projectId, repoName);
+      if (!repo) return;
+      this.pushAuto(repo, 'tag' in ref ? `${TAG_REF}${ref.tag}` : ref.branch);
+    } catch (err) {
+      this.opts.log?.(`mirror trigger failed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+
+  private pushAuto(repo: Repo, branch: string): void {
     const gated = this.gated(repo.project_id);
     for (const mirror of repo.mirrors.filter((m) => m.auto)) {
       // A private mirror (VM-1365) is no publication: pushed without the gate, still scanned.
       if (!gated || mirror.public === false) {
-        enqueueMirrorPush(this.opts.jobs, repo, mirror, repo.merge_to, 'system');
+        enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'system');
         continue;
       }
       // An open approval already pushes the branch as it is when approved; the scan runs again then.
-      if (this.openItem(repo.project_id, mirrorTitle(repo.name, repo.merge_to, mirror.name))) continue;
-      enqueueMirrorPush(this.opts.jobs, repo, mirror, repo.merge_to, 'system', { await_approval: true });
+      if (this.openItem(repo.project_id, mirrorTitle(repo.name, branch, mirror.name))) continue;
+      enqueueMirrorPush(this.opts.jobs, repo, mirror, branch, 'system', { await_approval: true });
     }
   }
 
@@ -503,7 +530,9 @@ export class MirrorTriggers {
       title,
       context:
         (scan ? `**${scanSummary(scan)}** at \`${(result.sha ?? '').slice(0, 12)}\` (job ${job.id}).\n\n` : '') +
-        `VibeMachine merged into \`${branch}\` of repo \`${repo.name}\`. Approve to push \`${branch}\` ` +
+        (branch.startsWith(TAG_REF)
+          ? `A pipeline tagged \`${branch.slice(TAG_REF.length)}\` in repo \`${repo.name}\`. Approve to push the tag `
+          : `VibeMachine merged into \`${branch}\` of repo \`${repo.name}\`. Approve to push \`${branch}\` `) +
         `(as it is when you approve; new commits are scanned again) to the mirror \`${mirror.name}\` ` +
         `(${mirror.url}); reject to skip this time. Mirror pushes need approval because \`${MIRROR_GATE}\` is in ` +
         "the project's gates.",

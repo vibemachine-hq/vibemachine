@@ -21,6 +21,9 @@
  * - `check_tag {name}` (VM-1361): fails when the tag `name` exists already (a release refuses a version that was
  *   tagged before, before it merges anything). Outputs `tag`.
  *
+ * A merge that moved `into` and a created tag are reported to `onRefWritten` (VM-1389: auto mirrors of the repo get
+ * them, e.g. the private backup gets `main` of the nightly promotion and the release tags).
+ *
  * Fields may hold placeholders (`{{steps.version.outputs.tag}}`), filled before the step runs.
  */
 import type {
@@ -55,6 +58,8 @@ export interface GitTargetOptions {
   resolve(projectId: string, opts: { integration?: string; repo?: string }): Promise<GitStepTarget>;
   /** The project's commit identity (`git.identity`, VM-1337) for merge commits and annotated tags. */
   identity?(projectId: string): GitIdentity | undefined;
+  /** A step moved a branch or created a tag of the project repo `repo` (VM-1389: auto mirror pushes); never throws. */
+  onRefWritten?(projectId: string, repo: string, ref: { branch: string } | { tag: string }): void;
 }
 
 type GitSettings = NonNullable<PipelineStep['target']['git']>;
@@ -224,6 +229,7 @@ export class GitTarget implements PipelineTargetRunner {
         }
         const sha = r.sha ?? (await this.sha(g, target.repo, t.into!)) ?? '';
         ctx.log(`${r.status === 'merged' ? 'merge commit' : 'fast-forward'} ${sha} on ${t.into}\n`);
+        this.written(projectId, target, { branch: t.into! });
         return { exit_code: 0, output: `sha=${sha}\nmerged=true\n` };
       }
       if (t.action === 'tag') {
@@ -244,6 +250,7 @@ export class GitTarget implements PipelineTargetRunner {
           };
         }
         ctx.log(`tag ${t.name} at ${r.sha}\n`);
+        this.written(projectId, target, { tag: t.name! });
         return { exit_code: 0, output: `tag=${t.name}\nsha=${r.sha}\n` };
       }
       if (t.action === 'read_file') {
@@ -278,6 +285,14 @@ export class GitTarget implements PipelineTargetRunner {
       return { exit_code: 0, output: `sha=${checks.sha}\n` };
     } catch (err) {
       return { exit_code: 1, error: target.scrub(message(err)) };
+    }
+  }
+
+  private written(projectId: string, target: GitStepTarget, ref: { branch: string } | { tag: string }): void {
+    try {
+      this.opts.onRefWritten?.(projectId, target.label, ref);
+    } catch {
+      // A mirror trigger never fails the step that already changed the repo.
     }
   }
 

@@ -24,6 +24,7 @@ import {
   mirrorPushHint,
   mirrorPushRunner,
   MirrorTriggers,
+  refLabel,
 } from './mirrors.js';
 
 /** gitleaks stand-in (task VM-869): flags `leak.txt` in any commit of the range. */
@@ -243,6 +244,20 @@ describe('mirror_push job (task 335)', () => {
         new RegExp(`^code main pushed to mirror gh \\(${head.slice(0, 12)}; scan: clean \\(1 commit, `),
       );
       expect(logs.join('\n')).not.toContain('pw');
+      // VM-1389: an annotated tag (a release) travels as itself, scanned at its commit.
+      git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'tag', '-a', 'v0.5.0', '-m', 'Release 0.5.0');
+      git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'v0.5.0');
+      const tagObject = git('-C', work, 'rev-parse', 'v0.5.0');
+      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'refs/tags/v0.5.0' }))).toMatchObject({
+        status: 'pushed',
+        branch: 'refs/tags/v0.5.0',
+        sha: head,
+        scan: { status: 'clean', commits: 0 },
+      });
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'refs/tags/v0.5.0')).toBe(tagObject);
+      expect(mdb.repos.events.list({ type: 'repo.mirrored' })[0]?.summary).toMatch(
+        /^code tag v0\.5\.0 pushed to mirror gh /,
+      );
       // Task VM-59: failures name the step, keep git's message and hint at the cause; no secret in the error.
       const other = join(tmp, 'o');
       git('clone', '--quiet', join(dstRoot, 'mirror.git'), other);
@@ -376,6 +391,44 @@ describe('MirrorTriggers (task 335)', () => {
       { repo_id: repo.id, mirror: 'backup', branch: 'main' },
     ]);
     expect(asked).toEqual([]);
+  });
+
+  it('a branch or tag a pipeline wrote goes to the auto mirrors: private at once, public after approval (VM-1389)', () => {
+    const { queued, asked, triggers, repo } = setup();
+    const backup = { name: 'backup', url: 'https://gitea.example.com/o/code.git', auto: true, public: false };
+    mdb.repos.repos.update(repo.id, { mirrors: [...repo.mirrors, backup] });
+    triggers.afterPipelineRef(projectId, 'code', { branch: 'main' });
+    triggers.afterPipelineRef(projectId, 'code', { tag: 'v0.5.0' });
+    triggers.afterPipelineRef(projectId, 'nope', { tag: 'v0.5.0' }); // not a repo of the project
+    expect(queued).toEqual([
+      { repo_id: repo.id, mirror: 'gh', branch: 'main', await_approval: true },
+      { repo_id: repo.id, mirror: 'backup', branch: 'main' },
+      { repo_id: repo.id, mirror: 'gh', branch: 'refs/tags/v0.5.0', await_approval: true },
+      { repo_id: repo.id, mirror: 'backup', branch: 'refs/tags/v0.5.0' },
+    ]);
+    // The public mirror's clean scan asks the owner; approving pushes the tag.
+    triggers.onEvent({
+      type: 'job.finished',
+      data: {
+        job: {
+          id: '01JOBCCCCCCCCCCCCCCCCCCCCC',
+          kind: MIRROR_PUSH_JOB,
+          status: 'succeeded',
+          params: queued[2],
+          result: { status: 'awaiting_approval', sha: 'b'.repeat(40) },
+        },
+      },
+    } as never);
+    expect(asked.map((a) => a.title)).toEqual(['Push code refs/tags/v0.5.0 to mirror gh']);
+    expect(asked[0]!.context).toContain('A pipeline tagged `v0.5.0` in repo `code`. Approve to push the tag');
+    const item = mdb.repos.inbox.list({ status: 'open' })[0]!;
+    triggers.onEvent({
+      type: 'inbox.answered',
+      data: { ...item, answer: { option: 'approve', by: 'owner', text: null, at: '2026-12-09T10:00:00Z' } },
+    } as never);
+    expect(queued[4]).toEqual({ repo_id: repo.id, mirror: 'gh', branch: 'refs/tags/v0.5.0' });
+    expect(refLabel('refs/tags/v0.5.0')).toBe('tag v0.5.0');
+    expect(refLabel('main')).toBe('main');
   });
 
   it('without the gate: auto mirrors are pushed after every merge', () => {
