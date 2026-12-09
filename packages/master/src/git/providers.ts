@@ -494,6 +494,9 @@ export class GitProviderService implements ProjectGit {
       capabilities: entry.capabilities,
       ...(status.mode ? { mode: status.mode } : {}),
       ...(status.mode || status.degraded?.length ? { degraded: status.degraded ?? [] } : {}),
+      ...(status.permissions ? { permissions: status.permissions } : {}),
+      ...(status.app_events ? { app_events: status.app_events } : {}),
+      ...(status.permissions_note ? { permissions_note: status.permissions_note } : {}),
     };
   }
 

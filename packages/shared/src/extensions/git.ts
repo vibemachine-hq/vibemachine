@@ -353,6 +353,21 @@ export interface GitProviderStatus {
   mode?: 'admin' | 'regular';
   /** What does not work in this mode, in plain words (empty or absent = nothing). */
   degraded?: string[];
+  /** GitHub App (VM-1420): each permission with its required and granted level and the feature it serves. */
+  permissions?: GitProviderPermission[];
+  /** GitHub App (VM-1420): the events VibeMachine reacts to and whether the App subscribes to them. */
+  app_events?: { name: string; subscribed: boolean; feature: string }[];
+  /** A personal token (VM-1420): its classic scopes, or that a fine-grained token's permissions cannot be listed. */
+  permissions_note?: string;
+}
+
+/** One permission of a provider's permission check (VM-1420; the shape of `IntegrationPermission`). */
+export interface GitProviderPermission {
+  name: string;
+  required: string;
+  granted: string | null;
+  ok: boolean;
+  feature: string;
 }
 
 export type GitProviderErrorCode =

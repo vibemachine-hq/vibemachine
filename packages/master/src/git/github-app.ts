@@ -63,6 +63,8 @@ export interface GitHubInstallation {
   id: string;
   account: string | null;
   permissions: Record<string, string>;
+  /** The events the App subscribes to (VM-1420; empty when GitHub does not say). */
+  events?: string[];
 }
 
 const b64url = (b: Buffer | string) => Buffer.from(b).toString('base64url');
@@ -150,7 +152,8 @@ export class GitHubAppTokens implements RunTokenMinter {
     if (res.status !== 200) {
       throw new Error(`GitHub answered ${res.status} for the installation${res.message ? `: ${res.message}` : ''}`);
     }
-    const body = res.body as { account?: { login?: unknown }; permissions?: Record<string, unknown> } | undefined;
+    const body = res.body as
+      { account?: { login?: unknown }; permissions?: Record<string, unknown>; events?: unknown } | undefined;
     const permissions: Record<string, string> = {};
     for (const [k, v] of Object.entries(body?.permissions ?? {})) if (typeof v === 'string') permissions[k] = v;
     const slug = (app.body as { slug?: unknown } | undefined)?.slug;
@@ -158,6 +161,7 @@ export class GitHubAppTokens implements RunTokenMinter {
       id,
       account: typeof body?.account?.login === 'string' ? body.account.login : null,
       permissions,
+      events: Array.isArray(body?.events) ? body.events.filter((e): e is string => typeof e === 'string') : [],
       app: typeof slug === 'string' ? slug : null,
     };
   }

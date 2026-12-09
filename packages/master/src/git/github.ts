@@ -8,6 +8,7 @@
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
  * never enters the run container; runs fetch through the master's read proxy.
  */
+import { githubAppEvents, githubAppPermissions, scopesOf, tokenPermissionsNote } from './github-permissions.js';
 import type { FetchLike } from './fetch.js';
 import {
   blobSha,
@@ -65,6 +66,8 @@ export interface GitHubProviderOptions {
    * has no user (`/user` is refused), clones as `x-access-token` and creates repos only in an organisation.
    */
   app?: () => boolean;
+  /** A GitHub App's installation as GitHub describes it (VM-1420: `check()` compares its permissions). */
+  describeApp?: () => Promise<{ permissions: Record<string, string>; events?: string[] }>;
   /** Organisation or user that owns project repos; default: the token's user. */
   owner?: string;
   fetch?: FetchLike;
@@ -212,10 +215,17 @@ export class GitHubProvider implements GitProvider {
         // An installation token: no user; it reads the repositories the App may see.
         await this.request('GET', '/installation/repositories?per_page=1');
         this.identity = Promise.resolve(APP_LOGIN);
+        // Its permissions against what VibeMachine uses (VM-1420); a failed lookup leaves them out.
+        const inst = await this.opts.describeApp?.().catch(() => undefined);
+        if (inst) {
+          status.permissions = githubAppPermissions(inst.permissions, ['git']);
+          status.app_events = githubAppEvents(inst.events ?? []);
+        }
       } else {
         const me = await this.request<{ login?: string }>('GET', '/user');
         if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
         this.identity = Promise.resolve(me.body.login);
+        status.permissions_note = tokenPermissionsNote(scopesOf(me.headers));
       }
       // GitHub Enterprise Server reports its version in /meta; github.com has none.
       const meta = await this.request<{ installed_version?: string }>('GET', '/meta', { allow: [404] });

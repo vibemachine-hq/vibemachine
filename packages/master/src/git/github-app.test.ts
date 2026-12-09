@@ -21,7 +21,16 @@ interface Call {
 }
 
 function scriptedGitHub(
-  opts: { installedOn?: 'org' | 'user' | 'none'; refuse?: number; badKey?: boolean; expires?: string } = {},
+  opts: {
+    installedOn?: 'org' | 'user' | 'none';
+    refuse?: number;
+    badKey?: boolean;
+    expires?: string;
+    /** The installation's permissions and events (VM-1420); default: the VM-1159 set, no events. */
+    installation?: { permissions: Record<string, string>; events?: string[] };
+    /** `X-OAuth-Scopes` of a personal token's `/user` (absent = a fine-grained token). */
+    scopes?: string;
+  } = {},
 ) {
   const calls: Call[] = [];
   const fetch = async (url: string, init: RequestInit): Promise<Response> => {
@@ -56,16 +65,23 @@ function scriptedGitHub(
       return json(200, {
         id: 77,
         account: { login: 'acme' },
-        permissions: {
+        permissions: opts.installation?.permissions ?? {
           contents: 'write',
           metadata: 'read',
           pull_requests: 'write',
           issues: 'read',
           administration: 'write',
         },
+        ...(opts.installation?.events ? { events: opts.installation.events } : {}),
       });
     }
     if (h.authorization === 'Bearer pat-from-record' && path === '/user') return json(200, { login: 'vibem-bot' });
+    if (h.authorization === 'Bearer pat' && path === '/user') {
+      return new Response(JSON.stringify({ login: 'vibem-bot' }), {
+        status: 200,
+        headers: opts.scopes !== undefined ? { 'x-oauth-scopes': opts.scopes } : {},
+      });
+    }
     if (h.authorization === 'Bearer ghs_minted') {
       if (path === '/users/acme') return json(200, { login: 'acme', type: 'Organization' });
       if (path === '/installation/repositories?per_page=1') return json(200, { total_count: 1, repositories: [] });
@@ -297,5 +313,95 @@ describe('GitHub App as the auth method (VM-1159)', () => {
     expect(await git.gitCredential?.()).toMatchObject({ password: 'pat-from-record' });
     live.row = appCfg();
     expect(await git.gitCredential?.()).toEqual({ username: 'x-access-token', password: 'ghs_minted' });
+  });
+});
+
+describe('GitHub App permissions against what VibeMachine uses (VM-1420)', () => {
+  const ALL = {
+    metadata: 'read',
+    contents: 'write',
+    pull_requests: 'write',
+    administration: 'write',
+    repository_hooks: 'write',
+    issues: 'write',
+    checks: 'read',
+    statuses: 'read',
+    actions: 'read',
+    workflows: 'write',
+  };
+  const EVENTS = ['push', 'pull_request', 'issues', 'status', 'workflow_job', 'workflow_run'];
+  const byName = (r: { permissions?: readonly { name: string }[] }) =>
+    new Map((r.permissions ?? []).map((p) => [p.name, p]));
+
+  it('all granted: every row ok with its level and feature; the App events subscribed', async () => {
+    const g = scriptedGitHub({ installation: { permissions: { ...ALL, contents: 'admin' }, events: EVENTS } });
+    const r = await new GitHubIntegrationAdapter({ fetch: g.fetch }).test(appCfg());
+    expect(r.permissions?.map((p) => p.name)).toEqual([
+      'metadata',
+      'contents',
+      'pull_requests',
+      'administration',
+      'repository_hooks',
+      'issues',
+      'checks',
+      'statuses',
+      'actions',
+      'workflows',
+    ]);
+    expect(r.permissions?.every((p) => p.ok)).toBe(true);
+    expect(byName(r).get('contents')).toEqual({
+      name: 'contents',
+      required: 'write',
+      granted: 'admin',
+      ok: true,
+      feature: 'clone, push, merge branches, tags and releases',
+    });
+    expect(byName(r).get('actions')).toMatchObject({ required: 'read', feature: expect.stringMatching(/CI logs/) });
+    expect(r.app_events?.every((e) => e.subscribed)).toBe(true);
+    expect(r.permissions_note).toBeUndefined();
+  });
+
+  it('actions missing: marked with no grant; the unsubscribed events are listed', async () => {
+    const { actions: _gone, ...rest } = ALL;
+    const g = scriptedGitHub({ installation: { permissions: rest, events: ['push', 'status'] } });
+    const r = await new GitHubIntegrationAdapter({ fetch: g.fetch }).test(appCfg());
+    expect(byName(r).get('actions')).toMatchObject({ granted: null, required: 'read', ok: false });
+    expect(r.permissions?.filter((p) => !p.ok).map((p) => p.name)).toEqual(['actions']);
+    expect(r.app_events?.filter((e) => !e.subscribed).map((e) => e.name)).toEqual([
+      'pull_request',
+      'issues',
+      'workflow_job',
+      'workflow_run',
+    ]);
+  });
+
+  it('contents read-only where write is needed: too low; the git provider test reports the same table', async () => {
+    const g = scriptedGitHub({ installation: { permissions: { ...ALL, contents: 'read' } } });
+    const adapter = new GitHubIntegrationAdapter({ fetch: g.fetch });
+    const r = await adapter.test(appCfg());
+    expect(byName(r).get('contents')).toMatchObject({ granted: 'read', required: 'write', ok: false });
+    // The provider test (vibem git provider test) uses the same table, git rows only.
+    const status = await (adapter.facets.git(appCfg()) as GitHubProvider).check();
+    expect(status.ok).toBe(true);
+    expect(status.permissions).toEqual(r.permissions);
+    expect(status.app_events?.map((e) => e.name)).toEqual(EVENTS);
+  });
+
+  it('a tracker-only App skips the git rows; a personal token names its scopes or says it cannot', async () => {
+    const g = scriptedGitHub({ installation: { permissions: ALL } });
+    const adapter = new GitHubIntegrationAdapter({ fetch: g.fetch });
+    const tracker = await adapter.test({ ...appCfg(), kinds: ['tracker'] } as IntegrationConfig);
+    expect(tracker.permissions?.map((p) => p.name)).toEqual(['repository_hooks', 'issues']);
+    const classic = await new GitHubIntegrationAdapter({
+      fetch: scriptedGitHub({ scopes: 'repo, workflow' }).fetch,
+    }).test(cfg());
+    expect(classic).toMatchObject({ permissions_note: 'classic token scopes: repo, workflow' });
+    expect(classic.permissions).toBeUndefined();
+    const fine = await new GitHubIntegrationAdapter({ fetch: scriptedGitHub().fetch }).test(cfg());
+    expect(fine.permissions_note).toMatch(/^fine-grained token: GitHub does not list/);
+    const checked = await new GitHubIntegrationAdapter({ fetch: scriptedGitHub({ scopes: 'repo' }).fetch }).facets
+      .git({ ...appCfg(), auth: { method: 'token', username: null, secret: 'pat', extra: {} } } as IntegrationConfig)
+      .check();
+    expect(checked.permissions_note).toBe('classic token scopes: repo');
   });
 });

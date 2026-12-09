@@ -4,7 +4,7 @@ import { ApiError, EXPLICIT_NULL, genericRemoteInfo, integrationAlias, overrideA
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { rawValue, type Context } from '../context.js';
-import { detail, line, oneLine } from '../output.js';
+import { detail, line, oneLine, permissionLines } from '../output.js';
 import { loadProjectSlugs, scopeLabel, scopeProject } from './slugs.js';
 import { basename, resolve } from 'node:path';
 
@@ -1102,6 +1102,7 @@ export const adminCommands: Command[] = [
         `${r.ok ? 'ok' : 'FAILED'} ${r.kind}${r.url ? ` ${r.url}` : ''}${r.version ? ` (version ${r.version})` : ''}`,
         ...(r.error ? [`error: ${r.error}`] : []),
         `capabilities: ${providerCaps(r.capabilities)}`,
+        ...permissionLines(r),
       ]);
       return r.ok ? undefined : 1;
     },

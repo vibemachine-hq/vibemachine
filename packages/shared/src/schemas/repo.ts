@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
+import { IntegrationPermissionCheck } from './integration.js';
 import { SecretInput, SecretName } from './misc.js';
 
 /** SPEC §4.2 */
@@ -446,6 +447,8 @@ export const GitProviderInfo = named(
     mode: z.enum(['admin', 'regular']).optional(),
     /** What does not work in this mode, in plain words. */
     degraded: z.array(z.string()).optional(),
+    /** The credential's permissions (VM-1420: a GitHub App's table, a token's scopes in words). */
+    ...IntegrationPermissionCheck,
     /** Generic remotes are polled every this many minutes (0 = off). */
     poll_minutes: z.number(),
   }),
