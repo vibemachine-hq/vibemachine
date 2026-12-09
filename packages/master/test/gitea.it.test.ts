@@ -30,7 +30,7 @@ import { ProviderSync } from '../src/git/provider-sync.js';
 import Fastify from 'fastify';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
 import { freeTestPort } from './ports.js';
-import { releaseMaster, stepStatus } from './release-pipeline.js';
+import { PROMOTE_YAML, releaseMaster, stepStatus } from './release-pipeline.js';
 import { gitCredentials, readProxyUrl, REMOTE_CREDS_ENV, remoteCredentials } from '../../node/src/runs.js';
 import {
   credentialHelperScript,
@@ -406,7 +406,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await git.deleteRepo('it-rel');
   }, 120_000);
 
-  it('release pipeline (VM-1361): merges develop into main and tags it; the same version is refused; red CI stops', async () => {
+  it('release pipelines (VM-1361, VM-1388): nightly-promote fast-forwards the tested develop; release tags main', async () => {
     await git.createRepo({ name: 'it-release' });
     const pkg = (v: string) => `{\n  "name": "it-release",\n  "version": "${v}"\n}\n`;
     await git.seedFiles({
@@ -424,49 +424,59 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       return (r.status === 204 ? {} : await r.json()) as Record<string, unknown>;
     };
     const head = async (b: string) => ((await api('GET', `/branches/${b}`)).commit as { id: string }).id;
+    const status = async (ref: string, context: string, state: string) =>
+      api('POST', `/statuses/${await head(ref)}`, { state, context });
     await api('POST', '/branches', { new_branch_name: 'develop', old_branch_name: 'main' });
     const develop = (files: { path: string; content: string }[], message: string) =>
       git.commitFiles({ repo: 'it-release', files, message, branch: 'develop' });
     await develop([{ path: 'package.json', content: pkg('0.5.0') }], 'chore(release): v0.5.0');
-    await api('POST', `/statuses/${await head('develop')}`, { state: 'success', context: 'ci/gate' });
 
     const m = await releaseMaster({ git, repo: 'it-release' });
     try {
-      const id = await m.addRelease();
-      const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
-      expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+      const promote = await m.addRelease(PROMOTE_YAML);
+      const release = await m.addRelease();
 
-      // A release: develop merged into main with a merge commit (both parents), tagged v0.5.0.
+      // No Nightly gate on develop yet: nothing promoted; another green check does not count.
+      await status('develop', 'ci/other', 'success');
       const before = await head('main');
-      const dev = await head('develop');
-      const first = await m.release(id);
-      expect(first.status, JSON.stringify(first.steps)).toBe('succeeded');
-      const main = await head('main');
-      const commit = (await api('GET', `/git/commits/${main}`)) as { parents: { sha: string }[] };
-      expect(commit.parents.map((p) => p.sha).sort()).toEqual([before, dev].sort());
-      expect(await git.tagSha!('it-release', 'v0.5.0')).toBe(main);
-      expect(((await api('GET', '/tags/v0.5.0')) as { message?: string }).message?.trim()).toBe('VibeMachine v0.5.0');
-      expect(await git.readFile!({ repo: 'it-release', path: 'package.json', branch: 'main' })).toMatchObject({
-        content: pkg('0.5.0'),
-      });
+      const none = await m.promote(promote);
+      expect(none.status).toBe('failed');
+      expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no check named Nightly gate');
+      expect(await head('main')).toBe(before);
 
-      // develop moves on without a version bump: refused before the merge, main and the tag unchanged.
-      await develop([{ path: 'b.txt', content: 'b\n' }], 'feat: b');
-      await api('POST', `/statuses/${await head('develop')}`, { state: 'success', context: 'ci/gate' });
-      const second = await m.release(id);
+      // A green gate: main fast-forwards to the tested develop head (no merge commit).
+      await status('develop', 'Nightly gate', 'success');
+      const dev = await head('develop');
+      const promoted = await m.promote(promote);
+      expect(promoted.status, JSON.stringify(promoted.steps)).toBe('succeeded');
+      expect(await head('main')).toBe(dev);
+      expect(await m.promote(promote)).toMatchObject({ status: 'succeeded' }); // contained already: nothing to do
+
+      // The release tags that main commit once CI of main is green; nothing is merged.
+      await status('main', 'ci/gate', 'success');
+      const plan = await m.call('POST', `/pipelines/${release}/test`, m.owner, {});
+      expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+      const first = await m.release(release);
+      expect(first.status, JSON.stringify(first.steps)).toBe('succeeded');
+      expect(await head('main')).toBe(dev);
+      expect(await git.tagSha!('it-release', 'v0.5.0')).toBe(dev);
+      expect(((await api('GET', '/tags/v0.5.0')) as { message?: string }).message?.trim()).toBe('VibeMachine v0.5.0');
+
+      // The same version again: refused before the tag.
+      const second = await m.release(release);
       expect(second.status).toBe('failed');
       expect(stepStatus(second)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
       expect(second.steps.find((s) => s.name === 'new-version')!.error).toContain('tag v0.5.0 exists already');
-      expect(await head('main')).toBe(main);
 
-      // The next version with a red CI: stopped before the merge.
+      // A red gate on the next develop head leaves main alone.
       await develop([{ path: 'package.json', content: pkg('0.5.1') }], 'chore(release): v0.5.1');
-      await api('POST', `/statuses/${await head('develop')}`, { state: 'failure', context: 'ci/gate' });
-      const red = await m.release(id);
-      expect(red.status).toBe('failed');
-      expect(stepStatus(red)).toMatchObject({ 'new-version': 'succeeded', 'develop-green': 'failed' });
-      expect(red.steps.find((s) => s.name === 'develop-green')!.error).toContain('failing: ci/gate');
-      expect(await head('main')).toBe(main);
+      await status('develop', 'Nightly gate', 'failure');
+      const red = await m.promote(promote);
+      expect(stepStatus(red)).toMatchObject({ gate: 'failed' });
+      expect(await head('main')).toBe(dev);
+      // So the release still reads 0.5.0 from main (develop's 0.5.1 is untested) and refuses it.
+      const early = await m.release(release);
+      expect(stepStatus(early)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
       expect(await git.tagSha!('it-release', 'v0.5.1')).toBeNull();
     } finally {
       await m.close();

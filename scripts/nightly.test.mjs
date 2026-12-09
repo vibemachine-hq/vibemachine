@@ -24,19 +24,26 @@ describe('the nightly gate (VM-1386)', () => {
       reason: 'develop bbbbbbbb has no Nightly gate yet',
       sha: B,
       short: 'bbbbbbbb',
+      tested: '',
     });
   });
 
-  it('skips a tested develop unless forced, never runs twice at once, tests develop only', () => {
+  it('skips a green develop unless forced, retests a red one, never runs twice at once, tests develop only', () => {
     expect(decideGate({ head: B, tested: 'success' })).toMatchObject({
       run: false,
-      reason: 'develop bbbbbbbb was tested already (Nightly gate: success)',
+      reason: 'develop bbbbbbbb passed the Nightly gate already',
+      tested: 'success',
     });
-    expect(decideGate({ head: B, tested: 'failure' }).run).toBe(false);
-    expect(decideGate({ head: B, tested: 'failure', force: true })).toMatchObject({
+    expect(decideGate({ head: B, tested: 'success', force: true })).toMatchObject({
       run: true,
-      reason: 'forced: develop bbbbbbbb again (last Nightly gate: failure)',
+      reason: 'forced: develop bbbbbbbb again',
     });
+    // A red head (or a failed decision the gate job reported as red) is tested again the next night (VM-1388).
+    expect(decideGate({ head: B, tested: 'failure' })).toMatchObject({
+      run: true,
+      reason: 'develop bbbbbbbb again (last Nightly gate: failure)',
+    });
+    expect(decideGate({ head: B, tested: 'pending' })).toMatchObject({ run: false, tested: 'pending' });
     expect(decideGate({ head: B, tested: 'pending', force: true }).reason).toContain('still running');
     expect(decideGate({ head: B, ref: 'refs/heads/main', tested: null })).toMatchObject({
       run: false,

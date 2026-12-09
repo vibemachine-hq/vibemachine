@@ -4354,3 +4354,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   versions as the VM-1360 nightlies, so masters on the prerelease channel and install.sh keep working. The pre-release
   version is computed in one place (`nightlyVersion`), and a main push no longer depends on the repository's default
   branch (it is develop since the GitHub move, so main pushes had stopped getting their tags).
+- **2026-12-09 — The nightly flow's pipelines: nightly-promote merges exactly the gated develop commit, the release
+  only tags main; the nightly gate job is never skipped (task VM-1388).** `nightly-promote` (schedule, no approval)
+  reads the newest `Nightly gate` check of the develop head (the git target's new `check_ci check`: only that name
+  counts and it must exist), then merges develop into main with `expect` pinned to the checked sha — a develop that
+  moved since the check merges nothing rather than shipping untested commits — and `fast_forward`, so main mostly
+  equals a tested develop commit instead of collecting a merge commit per night. The release pipeline no longer merges:
+  it reads the version on main, requires main's CI green and tags exactly that checked commit (v0.5.0 was the last
+  release cut by the merging pipeline of VM-1361). GitHub reports a skipped job's check as green, so a skipped
+  `Nightly gate` (no gate that night, or a failed decision) would have read as a pass: the gate job now always runs and,
+  without a gate, only repeats the earlier result (green only after a green gate). For the same reason only a green
+  gate counts as tested; a red develop head is tested again the next night (this changes VM-1386's "any result",
+  which a failed decision would otherwise have made permanent).

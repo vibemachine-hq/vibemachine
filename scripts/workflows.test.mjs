@@ -44,6 +44,17 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(text).toContain(`name: ${GATE_CHECK}\n`);
     expect(text).toMatch(/VIBEM_GATE_E2E: all/);
     expect(text).toMatch(/VIBEM_GATE_PERF: '0'/);
+    // Never skipped (GitHub counts a skipped check as green, VM-1388): it always runs and, without a gate tonight,
+    // passes only after an earlier green gate.
+    const gate = text.slice(text.indexOf(`name: ${GATE_CHECK}\n`));
+    expect(gate).toMatch(/^\s+if: always\(\) && github\.repository == 'vibemachine-hq\/vibemachine'$/m);
+    expect(gate).toMatch(
+      /if: needs\.decide\.outputs\.run != 'true'\n[^]*?if \[ "\$TESTED" = success \]; then [^\n]*exit 0; fi\n[^]*?exit 1\n/,
+    );
+    const steps = gate.split(/\n {6}- name: /).slice(1);
+    expect(steps.length).toBeGreaterThan(5);
+    for (const step of steps.slice(1))
+      expect(step).toMatch(/\n {8}if: [^\n]*needs\.decide\.outputs\.run == 'true'/);
     // No images and no tags any more: those follow main pushes (images.yml).
     const code = text
       .split('\n')

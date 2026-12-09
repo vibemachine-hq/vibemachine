@@ -1,0 +1,31 @@
+# The nightly promotion (task VM-1388, owner decision 2026-12-09 "develop → nightly-tested main → release tag",
+# docs/RELEASING.md "Branches"): every morning, once the develop head passed the `Nightly gate` check
+# (.github/workflows/nightly.yml, 01:00 UTC), develop goes into main — a fast-forward where main has nothing of its own,
+# else a merge commit; nothing is force-pushed. Exactly the tested commit is merged: when develop moved on since the
+# check, nothing happens (the next night tests the new head). The push to main publishes the pre-release images
+# (images.yml: tags main, nightly, X.Y.Z-nightly.YYYYMMDD). A red, missing or still running gate fails the step and
+# leaves main alone; a develop that main contains already is a success without a commit. Runs on the master through
+# the project's repo host (its repo_host integration, e.g. the GitHub App allowed to bypass main's protection). No
+# approval: the gate is the check. The cron is in the owner's time zone (`schedule.timezone`): late enough after
+# 01:00 UTC for the gate (at most 150 min) to have finished.
+#
+#   vibem pipeline add -f docs/pipelines/nightly-promote.yaml -p <project>
+#   vibem pipeline test nightly-promote -p <project>
+#   vibem pipeline run nightly-promote -p <project> --wait   # by hand, e.g. after a forced gate
+name: nightly-promote
+description: Merge develop into main once its head passed the Nightly gate (pre-release images follow)
+approval: false
+triggers: [{ type: schedule, cron: '0 7 * * *' }, { type: manual }]
+rules: { concurrency: skip }
+steps:
+  - name: gate # the develop head's newest `Nightly gate` check must be green; its sha is what gets merged
+    target: { git: { action: check_ci, ref: develop, check: Nightly gate } }
+  - name: promote
+    target:
+      git:
+        action: merge
+        from: develop
+        into: main
+        fast_forward: true
+        expect: '{{steps.gate.outputs.sha}}'
+        message: 'Merge nightly-tested develop into main'

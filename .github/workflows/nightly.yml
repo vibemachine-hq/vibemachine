@@ -2,9 +2,11 @@
 # at 01:00 UTC (03:00 Kyiv) and on manual dispatch, the full quality gate (scripts/gate.sh in CI mode with the whole
 # UI e2e suite, perf off) runs on the develop head as the job — and so the commit check — `Nightly gate`. The VibeMachine
 # pipeline nightly-promote (VM-1388) merges develop into main once that check is green; a push to main publishes the
-# pre-release images (images.yml). scripts/nightly.mjs decides first: a develop head that already has a `Nightly gate`
-# check (any result; skipped and cancelled ones do not count) is not tested again unless `force`; the job summary
-# says why. Nothing is built or tagged here.
+# pre-release images (images.yml). scripts/nightly.mjs decides first: a develop head that passed the `Nightly gate`
+# already (or has one running) is not tested again unless `force`; a red one is tested again; the job summary says why.
+# The gate job runs every night anyway (VM-1388): GitHub reports a skipped job's check as green and nightly-promote
+# reads the newest check, so on a night without a gate it only repeats the earlier result — green after a green gate,
+# red otherwise (also when the decision failed). Nothing is built or tagged here.
 # Actions are pinned by commit SHA (tag in the comment); no secrets are used.
 name: Nightly
 
@@ -40,6 +42,7 @@ jobs:
     outputs:
       run: ${{ steps.decide.outputs.run }}
       sha: ${{ steps.decide.outputs.sha }}
+      tested: ${{ steps.decide.outputs.tested }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,14 +64,27 @@ jobs:
           FORCE: ${{ inputs.force && 'true' || 'false' }}
 
   gate:
-    # The check name nightly-promote waits for (scripts/nightly.mjs GATE_CHECK): keep it.
+    # The check name nightly-promote waits for (scripts/nightly.mjs GATE_CHECK): keep it. Never skipped (a skipped
+    # check counts as green): without a gate tonight the first step repeats the earlier result.
     name: Nightly gate
     needs: decide
-    if: needs.decide.outputs.run == 'true'
+    if: always() && github.repository == 'vibemachine-hq/vibemachine'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     steps:
+      - name: Earlier result (no gate tonight)
+        if: needs.decide.outputs.run != 'true'
+        env:
+          DECIDED: ${{ needs.decide.result }}
+          TESTED: ${{ needs.decide.outputs.tested }}
+        run: |
+          if [ "$DECIDED" != success ]; then echo "::error::the decision failed ($DECIDED): nothing tested"; exit 1; fi
+          if [ "$TESTED" = success ]; then echo "this commit passed the Nightly gate already"; exit 0; fi
+          echo "::error::no gate tonight and no green one before (${TESTED:-none})"
+          exit 1
+
       - name: Checkout
+        if: needs.decide.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.decide.outputs.sha }}
@@ -77,18 +93,21 @@ jobs:
           persist-credentials: false
 
       - name: Node
+        if: needs.decide.outputs.run == 'true'
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
 
       - name: pnpm (corepack, version from package.json)
+        if: needs.decide.outputs.run == 'true'
         run: |
           corepack enable
           pnpm --version
           echo "PNPM_STORE=$(pnpm store path --silent)" >>"$GITHUB_ENV"
 
       - name: pnpm store cache
+        if: needs.decide.outputs.run == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ env.PNPM_STORE }}
@@ -97,11 +116,13 @@ jobs:
 
       # The e2e suite's pinned Chromium (the @playwright/test version of the lockfile) and its system libraries.
       - name: Chromium for the e2e suite
+        if: needs.decide.outputs.run == 'true'
         run: |
           pnpm install --frozen-lockfile --prefer-offline
           pnpm exec playwright install --with-deps chromium
 
       - name: Gate (e2e all, perf off)
+        if: needs.decide.outputs.run == 'true'
         run: scripts/gate.sh
         env:
           VIBEM_GATE_CI: '1'
@@ -109,7 +130,7 @@ jobs:
           VIBEM_GATE_PERF: '0'
 
       - name: e2e screenshots and reports
-        if: failure()
+        if: failure() && needs.decide.outputs.run == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: nightly-e2e-${{ needs.decide.outputs.sha }}

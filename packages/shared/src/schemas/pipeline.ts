@@ -181,8 +181,10 @@ export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_
  * `git` (VM-1359): a git operation on the master through the project's repo host (its `repo_host` role, or
  * `integration`), never a force push: `merge` `from` into `into` with a merge commit (a conflict fails the step with
  * the conflicting paths), `tag` `name` at `ref` (an existing tag fails the step; annotated with `message`), `check_ci`
- * (every check of the commit `ref` names green, else the step fails naming the failing and pending ones). Outputs
- * `sha` (and `tag`, `merged`). VM-1361: `read_file` the file `path` on the branch `ref` (with `field` one value of a
+ * (every check of the commit `ref` names green, else the step fails naming the failing and pending ones; with `check`
+ * only the checks of that name count and one must exist, VM-1388). `merge` with `fast_forward` moves `into` to `from`
+ * where that is a fast-forward, and with `expect` refuses when `from` no longer points at that commit (merge exactly
+ * what a `check_ci` step checked, VM-1388). Outputs `sha` (and `tag`, `merged`). VM-1361: `read_file` the file `path` on the branch `ref` (with `field` one value of a
  * JSON file, e.g. `version` of package.json) as output `value`; `check_tag` fails when the tag `name` exists already
  * (a release refuses a version tagged before). Project pipelines only; no `run`.
  */
@@ -208,6 +210,12 @@ export const PipelineGitTarget = z
     from: GitRefName.optional(),
     /** merge: the branch merged into. */
     into: GitRefName.optional(),
+    /** merge (VM-1388): fast-forward `into` where possible instead of always writing a merge commit. */
+    fast_forward: z.boolean().optional(),
+    /** merge (VM-1388): the commit `from` must point at (e.g. `{{steps.gate.outputs.sha}}`), else nothing is merged. */
+    expect: GitRefName.optional(),
+    /** check_ci (VM-1388): only the checks with this name count (e.g. `Nightly gate`); missing = not green. */
+    check: z.string().trim().min(1).max(200).optional(),
     /** merge: the merge commit's subject; tag: makes it an annotated tag. */
     message: z.string().trim().min(1).max(2000).optional(),
     /** tag: the tag name. */
@@ -247,19 +255,19 @@ export const PipelineGitTarget = z
     };
     if (t.action === 'merge') {
       need(['from', 'into']);
-      refuse(['name', 'ref', 'path', 'field']);
+      refuse(['name', 'ref', 'path', 'field', 'check']);
     } else if (t.action === 'tag') {
       need(['name', 'ref']);
-      refuse(['from', 'into', 'path', 'field']);
+      refuse(['from', 'into', 'path', 'field', 'fast_forward', 'expect', 'check']);
     } else if (t.action === 'read_file') {
       need(['ref', 'path']);
-      refuse(['from', 'into', 'name', 'message']);
+      refuse(['from', 'into', 'name', 'message', 'fast_forward', 'expect', 'check']);
     } else if (t.action === 'check_tag') {
       need(['name']);
-      refuse(['from', 'into', 'ref', 'message', 'path', 'field']);
+      refuse(['from', 'into', 'ref', 'message', 'path', 'field', 'fast_forward', 'expect', 'check']);
     } else {
       need(['ref']);
-      refuse(['from', 'into', 'name', 'message', 'path', 'field']);
+      refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect']);
     }
   });
 

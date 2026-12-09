@@ -2,7 +2,9 @@
 // The nightly flow (task VM-1386, owner decision 2026-12-09 "develop → nightly-tested main → release tag"):
 //   1. runs merge into develop; GitHub runs no CI on develop pushes (our own test runs gate every change);
 //   2. every night .github/workflows/nightly.yml runs the full gate (e2e all, perf off) on the develop head as the check
-//      `Nightly gate` on that commit — only when that commit has no such check yet (or `force`);
+//      `Nightly gate` on that commit — unless that commit passed it already (or `force`); on a night without a gate the
+//      job still runs and only repeats the earlier result (green only after a green gate), because GitHub reports a
+//      skipped job's check as green and the newest check is the one nightly-promote reads;
 //   3. the VibeMachine pipeline nightly-promote (VM-1388) merges develop into main once that check is green;
 //   4. a push to main publishes the pre-release images (.github/workflows/images.yml, scripts/image-release.mjs) under
 //      the version {@link nightlyVersion} gives and moves the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD`.
@@ -46,23 +48,28 @@ export const GATE_CHECK = 'Nightly gate';
 export const GATE_BRANCH = 'develop';
 
 /**
- * Whether tonight's gate runs (pure).
+ * Whether tonight's gate runs (pure). Only a green or still running gate counts as tested: a red head is tested again
+ * the next night (a flaky failure gets its second chance; a fix lands as a new head anyway).
  * @param {{head: string, ref?: string, tested: string | null, force?: boolean}} input `tested`: the state of the
  *   newest `Nightly gate` check on `head` ({@link gateState}: a conclusion, `pending` while one runs, null for none).
- * @returns {{run: boolean, reason: string, sha: string, short: string}}
+ * @returns {{run: boolean, reason: string, sha: string, short: string, tested: string}} `tested` ('' for none): what
+ *   the gate job reports on a night it does not test (nightly.yml: green only for `success`, since GitHub counts a
+ *   skipped job's check as green).
  */
 export function decideGate({ head, ref = `refs/heads/${GATE_BRANCH}`, tested, force = false }) {
   if (!/^[0-9a-f]{40}$/.test(head ?? '')) throw new Error(`not a full commit sha: ${head}`);
   const short = head.slice(0, 8);
-  const out = (run, reason) => ({ run, reason, sha: head, short });
+  const out = (run, reason) => ({ run, reason, sha: head, short, tested: tested ?? '' });
   if (ref !== `refs/heads/${GATE_BRANCH}`) return out(false, `the nightly gate tests ${GATE_BRANCH}, not ${ref}`);
   if (tested === 'pending') return out(false, `a ${GATE_CHECK} on ${GATE_BRANCH} ${short} is still running`);
-  if (tested && !force) return out(false, `${GATE_BRANCH} ${short} was tested already (${GATE_CHECK}: ${tested})`);
+  if (tested === 'success' && !force) return out(false, `${GATE_BRANCH} ${short} passed the ${GATE_CHECK} already`);
   return out(
     true,
-    tested
-      ? `forced: ${GATE_BRANCH} ${short} again (last ${GATE_CHECK}: ${tested})`
-      : `${GATE_BRANCH} ${short} has no ${GATE_CHECK} yet`,
+    tested === 'success'
+      ? `forced: ${GATE_BRANCH} ${short} again`
+      : tested
+        ? `${GATE_BRANCH} ${short} again (last ${GATE_CHECK}: ${tested})`
+        : `${GATE_BRANCH} ${short} has no ${GATE_CHECK} yet`,
   );
 }
 

@@ -16,17 +16,21 @@ The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested
   change (the full gate with e2e). GitHub runs no CI on develop pushes.
 - Every night `.github/workflows/nightly.yml` (01:00 UTC; by hand: Actions › Nightly › Run workflow, `force` to test
   a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
-  perf off) as the commit check **`Nightly gate`**. A head that already has that check is not tested again; the job
-  summary says why (`scripts/nightly.mjs`).
-- `main` is the tested code. The VibeMachine pipeline `nightly-promote` (VM-1388) merges `develop` into `main` once the
-  `Nightly gate` check of the develop head is green. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets
-  only the repo host's GitHub App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release
-  images (`images.yml`, below).
-- A release tags `main` `vX.Y.Z` (the project pipeline `release`, `docs/pipelines/release.yaml`); the tag builds the
-  release images (`vX.Y.Z`, `latest`) and the GitHub Release.
+  perf off) as the commit check **`Nightly gate`**. A head that passed it already is not tested again, a red one is
+  (a flaky failure gets its second night); the job summary says why (`scripts/nightly.mjs`). On a night without a gate
+  the job still runs and only repeats the earlier result, because GitHub reports a skipped job's check as green: the
+  newest `Nightly gate` check of a commit is green only after a green gate.
+- `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
+  `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges `develop` into `main`
+  once the newest `Nightly gate` check of the develop head is green: a fast-forward where `main` has nothing of its
+  own, else a merge commit; exactly the checked commit (a develop that moved since the check merges nothing and waits
+  for the next night). Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
+  App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
+- A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
+  merged); the tag builds the release images (`vX.Y.Z`, `latest`) and the GitHub Release.
 
-So a release is: prepare it on `develop` (version and changelog, steps 1–4), then start the pipeline and approve it
-(step 5).
+So a release is: prepare it on `develop` (version and changelog, steps 1–4), let the nightly flow carry it to `main`,
+then start the release pipeline and approve it (step 5).
 
 ## Versions
 
@@ -47,8 +51,7 @@ So a release is: prepare it on `develop` (version and changelog, steps 1–4), t
 ## Steps
 
 1. **Start from a green `develop`.** The gate must pass on the release commit (`scripts/gate.sh`,
-   `VIBEM_GATE_E2E=all`), and its `Nightly gate` check on GitHub must be green (the pipeline checks it again before it
-   merges).
+   `VIBEM_GATE_E2E=all`); its `Nightly gate` check decides whether it reaches `main` (step 5).
 2. **Bump the version** in the root `package.json`, every `packages/*/package.json` and `VERSION` in
    `packages/shared/src/constants.ts`. They are always equal (`packages/master/src/build-info.test.ts` checks it), and
    `scripts/build-info.mjs` reads the root's.
@@ -83,41 +86,47 @@ So a release is: prepare it on `develop` (version and changelog, steps 1–4), t
    git tag -d v$v
    ```
 
-5. **Commit to `develop`** `chore(release): v$v (VM-<n>)` through the usual run merge (green gate), then **start
-   the release pipeline**: the Run button of `release` on the project's Pipelines page, or `vibem pipeline run release
-   -p vibe-machine --wait` (the controller may start it on the owner's request). The owner approves the card in the
+5. **Commit to `develop`** `chore(release): v$v (VM-<n>)` through the usual run merge (green gate). The next
+   `Nightly gate` tests it and `nightly-promote` carries it to `main` the morning after (by hand: Actions › Nightly ›
+   Run workflow, then `vibem pipeline run nightly-promote -p vibe-machine --wait`). Its pre-release images on GHCR
+   (`X.Y.Z-nightly.YYYYMMDD`) are what the release will be. Once `main` has the version, **start the release
+   pipeline**: the Run button of `release` on the project's Pipelines page, or `vibem pipeline run release -p
+   vibe-machine --wait` (the controller may start it on the owner's request). The owner approves the card in the
    inbox; nothing runs before that. The pipeline (`docs/pipelines/release.yaml`) runs on the master through the
-   project's repo host (the GitHub App `github-hq`), never force-pushes, and stops at the first failed step:
+   project's repo host (the GitHub App `github-hq`), pushes no branch, and stops at the first failed step:
 
-   | Step            | What it does                                                                                    |
-   | --------------- | ----------------------------------------------------------------------------------------------- |
-   | `version`       | reads `version` of `package.json` on `develop` (git `read_file`)                                |
-   | `new-version`   | refuses a version whose tag `v<version>` exists already (git `check_tag`): bump it first        |
-   | `develop-green` | every CI check of the `develop` head is green (git `check_ci`); red or still running = stop     |
-   | `merge`         | merges `develop` into `main` with a merge commit `Release v<version>` (also where a fast-forward would do) |
-   | `tag`           | tags that merge commit `v<version>`, annotated `VibeMachine v<version>`                          |
+   | Step          | What it does                                                                                       |
+   | ------------- | -------------------------------------------------------------------------------------------------- |
+   | `version`     | reads `version` of `package.json` on `main` (git `read_file`)                                      |
+   | `new-version` | refuses a version whose tag `v<version>` exists already (git `check_tag`): bump it on develop first |
+   | `main-green`  | every CI check of the `main` head is green (git `check_ci`); red or still running = stop           |
+   | `tag`         | tags exactly that checked `main` commit `v<version>`, annotated `VibeMachine v<version>`           |
 
    The tag on GitHub starts images.yml and release.yml (step 7). Before an approval, `vibem pipeline test release
-   -p vibe-machine` shows what a run would do now: the version it reads, whether the tag is free, the CI state of
-   `develop` and the two branch heads. A failed run changes nothing before `merge`. After a failed `tag` (e.g. a
-   ruleset refused it) `main` holds the merge already: fix the cause and rerun the run from `tag`
-   (`vibem pipeline rerun <run>` starts at the failed step), which tags the same merge commit. Merging `develop` and checking its
-   CI are separate calls: a run merged into `develop` in the seconds between them would be released unchecked, so
-   do not start a release while a merge into `develop` is landing.
+   -p vibe-machine` shows what a run would do now: the version it reads, whether the tag is free and the CI state of
+   `main`. A failed run changes nothing; after a failed `tag` (e.g. a ruleset refused it) fix the cause and rerun the
+   run from `tag` (`vibem pipeline rerun <run>` starts at the failed step), which tags the same checked commit even
+   when `main` moved meanwhile.
 
-   Set up once per project (after the GitHub cutover, the App on the bypass list of `main`'s ruleset):
+   Set up once per project (after the GitHub cutover, the App on the bypass list of `main`'s ruleset and allowed to
+   create `v*` tags):
 
    ```sh
+   vibem pipeline add -f docs/pipelines/nightly-promote.yaml -p vibe-machine
    vibem pipeline add -f docs/pipelines/release.yaml -p vibe-machine
+   vibem pipeline test nightly-promote -p vibe-machine
    vibem pipeline test release -p vibe-machine
    ```
 
-6. **By hand** (only when the pipeline cannot run, owner). GitHub is the repo itself (`origin` =
-   `https://github.com/vibemachine-hq/vibemachine.git`), not a mirror: merge `develop` into `main` with a merge commit
+   Up to v0.5.0 the release pipeline merged `develop` into `main` itself and tagged the merge commit (VM-1361);
+   v0.5.0 was cut that way.
+
+6. **By hand** (only when the pipelines cannot run, owner). GitHub is the repo itself (`origin` =
+   `https://github.com/vibemachine-hq/vibemachine.git`), not a mirror: bring `main` to the nightly-tested develop commit
    and push the branch and the tag there directly, with the owner's own GitHub login:
 
    ```sh
-   git fetch origin && git checkout main && git merge --no-ff origin/develop -m "Release v$v"
+   git fetch origin && git checkout main && git merge --ff origin/develop   # a develop head with a green Nightly gate
    git tag -a v$v -m "VibeMachine v$v" && git push origin main v$v
    ```
 

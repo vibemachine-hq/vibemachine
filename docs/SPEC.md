@@ -6919,7 +6919,7 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
 - **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag, repo?, integration?, from,
-  into, message?, name, ref, path, field?}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+  into, message?, fast_forward?, expect?, name, ref, check?, path, field?}`, run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -6930,19 +6930,26 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   follows the project's merge method: the default merge commit, a fast-forward under "fast-forward only"), title
   `message` (default `Merge <from> into <into>`), the project's `git.identity` where the host writes the commit
   itself; `from` already in `into` succeeds without a commit (`merged=false`); a conflict changes nothing and fails
-  the step naming the paths `from` changes; outputs `sha`, `merged`. `tag`: `name` at the commit `ref` (a branch, tag
+  the step naming the paths `from` changes; outputs `sha`, `merged`. With `fast_forward: true` (VM-1388) the host
+  fast-forwards `into` where it can (else the same merge commit); with `expect` (a commit, usually
+  `{{steps.<check_ci step>.outputs.sha}}`) the step fails and merges nothing when `from` no longer points at that
+  commit (a full sha or a prefix of at least 7), so exactly the checked commit is merged. `tag`: `name` at the commit `ref` (a branch, tag
   or commit) names, annotated with `message`; an existing tag fails the step and is never moved; outputs `tag`, `sha`.
   `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses,
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
-  delay wait for running ones); none reported counts as green; outputs `sha`. `read_file` (VM-1361): the file
+  delay wait for running ones); none reported counts as green; outputs `sha`. With `check` (VM-1388) only the checks
+  of that name count, and a commit without one fails the step (`no check named …`); GitHub reads the newest check run
+  of each name, and reports a skipped one as green, which is why the nightly gate job is never skipped (§17.45.9). `read_file` (VM-1361): the file
   `path` (repo-relative) on the branch `ref`; with `field` (a dotted key, `version`, `engines.node`) the value of that
   key of the JSON file, which must be a string, number or boolean, else the whole file, which must be one line (at
   most 1000 characters); outputs `value` and `blob`; a missing file, invalid JSON or a missing field fails the step.
   `check_tag` (VM-1361): fails when the tag `name` exists already (naming its commit), so a release refuses a
-  version tagged before it merges anything; outputs `tag`. The release pipeline `docs/pipelines/release.yaml`
-  (version from package.json on develop → tag free → CI of develop green → merge develop into main → tag the merge
-  commit; manual, approval on) is the reference use (docs/RELEASING.md). The fields take placeholders
+  version tagged before it tags anything; outputs `tag`. The reference uses (docs/RELEASING.md, VM-1388):
+  `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
+  main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
+  package.json on main → tag free → CI of main green → tag that checked commit; manual, approval on; up to v0.5.0 it
+  merged develop into main itself). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`
@@ -7202,8 +7209,10 @@ release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of d
 release (a nightly's commit = the git tag `nightly`, its notes = the commit subjects since the running build; the
 Updates item and Settings name the nightly's date). Nightly flow (VM-1386, `docs/RELEASING.md`): no GitHub CI on
 develop pushes; `.github/workflows/nightly.yml` (01:00 UTC and by hand) runs the full gate (e2e all, perf off) on the
-develop head as the commit check `Nightly gate`, once per commit; the `nightly-promote` pipeline (VM-1388) merges
-develop into main when it is green; a push to main (CI runs there) publishes the pre-release images: version = the next
+develop head as the commit check `Nightly gate` until a head passed it (a red head is tested again the next night; on
+a night without a gate the job only repeats the earlier result, never skipped, since GitHub reports a skipped check as
+green); the `nightly-promote` pipeline (VM-1388, 07:00 owner time) merges exactly that develop commit into main when
+its newest `Nightly gate` is green (fast-forward where possible); a release only tags main (`release.yaml`); a push to main (CI runs there) publishes the pre-release images: version = the next
 patch of package.json's version (an rc phase: the rc's core) and the date, tagged `main`, `nightly`, the version and
 `sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the git tags `nightly` and the version move to that commit. The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the

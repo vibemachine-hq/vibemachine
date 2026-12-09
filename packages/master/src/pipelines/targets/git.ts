@@ -5,13 +5,16 @@
  * integration's account (a GitHub App allowed to bypass `main`'s protection merges there; one that is not fails with
  * the host's message).
  *
- * - `merge {from, into, message?}`: a merge commit of `from` into `into` (also where a fast-forward would do); `from`
+ * - `merge {from, into, message?, fast_forward?, expect?}`: a merge commit of `from` into `into` (also where a
+ *   fast-forward would do, unless `fast_forward`: then `into` just moves to `from` when it can, VM-1388); `from`
  *   already in `into` succeeds without a commit (`merged=false`); a conflict changes nothing and fails the step with
- *   the paths `from` changes. Outputs `sha` (the head of `into` afterwards) and `merged`.
+ *   the paths `from` changes; with `expect` (a commit, e.g. the sha a `check_ci` step output) a `from` that moved
+ *   since changes nothing and fails the step. Outputs `sha` (the head of `into` afterwards) and `merged`.
  * - `tag {name, ref, message?}`: `name` at the commit `ref` names, annotated with `message`; an existing tag fails the
  *   step (never moved). Outputs `tag` and `sha`.
- * - `check_ci {ref}`: every check (check runs and commit statuses) of the commit `ref` names is green, else the step
- *   fails naming the failing and still running ones (retry the step to wait for running ones). Outputs `sha`.
+ * - `check_ci {ref, check?}`: every check (check runs and commit statuses) of the commit `ref` names is green, else the
+ *   step fails naming the failing and still running ones (retry the step to wait for running ones); with `check` only
+ *   the checks of that name count and there must be one (VM-1388: the `Nightly gate` of develop). Outputs `sha`.
  * - `read_file {ref, path, field?}` (VM-1361): the file `path` on the branch `ref`; with `field` the value of that
  *   dotted key of the JSON file (a string, number or boolean), else the whole file, which must be one line. Outputs
  *   `value` and `blob` (the file's blob sha). A missing file, an invalid JSON or a missing field fails the step.
@@ -103,11 +106,13 @@ export class GitTarget implements PipelineTargetRunner {
           ...(into === null ? [`branch ${t.into} not found`] : []),
         ];
         if (missing.length) return [{ check, status: 'error', detail: `${where}: ${missing.join(', ')}` }];
+        const how = t.fast_forward ? ', fast-forward where possible, else a merge commit' : ' with a merge commit';
+        const pinned = t.expect ? ` only while ${t.from} is ${t.expect}` : '';
         return [
           {
             check,
             status: 'ok',
-            detail: `would merge ${t.from} (${short(from)}) into ${t.into} (${short(into)}) in ${where} with a merge commit, never forced`,
+            detail: `would merge ${t.from} (${short(from)}) into ${t.into} (${short(into)}) in ${where}${pinned}${how}, never forced`,
           },
         ];
       }
@@ -155,7 +160,7 @@ export class GitTarget implements PipelineTargetRunner {
       if (later(t.ref)) return [{ check, status: 'ok', detail: `would check CI of ${t.ref} in ${where}` }];
       const checks = await g.commitChecks(target.repo, t.ref!);
       if (!checks) return [{ check, status: 'error', detail: `${where}: ref ${t.ref} not found` }];
-      const v = verdict(checks.checks);
+      const v = verdict(checks.checks, t.check);
       return [
         {
           check,
@@ -181,13 +186,25 @@ export class GitTarget implements PipelineTargetRunner {
       if (t.action === 'merge') {
         if (!g.mergeBranch) return { exit_code: 1, error: `${target.integration} cannot merge branches` };
         const title = t.message ?? `Merge ${t.from} into ${t.into}`;
-        ctx.log(`merging ${t.from} into ${t.into} in ${where}\n`);
+        if (t.expect) {
+          // Merge exactly what was checked: a branch that moved since (new commits, untested) changes nothing.
+          const now = await this.sha(g, target.repo, t.from!);
+          if (!now || !(now === t.expect || (t.expect.length >= 7 && now.startsWith(t.expect)))) {
+            return {
+              exit_code: 1,
+              error: `${t.from} is ${short(now)} now, not the expected ${short(t.expect)}: nothing merged`,
+            };
+          }
+        }
+        ctx.log(
+          `merging ${t.from} into ${t.into} in ${where}${t.fast_forward ? ' (fast-forward where possible)' : ''}\n`,
+        );
         const r: MergeBranchResult = await g.mergeBranch({
           repo: target.repo,
           head: t.from!,
           base: t.into!,
           title,
-          noFastForward: true,
+          noFastForward: !t.fast_forward,
           ...(identity ? { identity } : {}),
         });
         if (r.status === 'missing') return { exit_code: 1, error: r.message };
@@ -255,8 +272,8 @@ export class GitTarget implements PipelineTargetRunner {
           `${c.state.padEnd(7)} ${c.name}${c.description ? ` — ${c.description}` : ''}${c.url ? ` ${c.url}` : ''}\n`,
         );
       }
-      const v = verdict(checks.checks);
-      ctx.log(`CI of ${t.ref} (${checks.sha}): ${v.text}\n`);
+      const v = verdict(checks.checks, t.check);
+      ctx.log(`CI of ${t.ref} (${checks.sha})${t.check ? ` [${t.check}]` : ''}: ${v.text}\n`);
       if (!v.ok) return { exit_code: 1, error: `CI of ${t.ref} (${short(checks.sha)}) is not green: ${v.text}` };
       return { exit_code: 0, output: `sha=${checks.sha}\n` };
     } catch (err) {
@@ -282,7 +299,7 @@ const short = (sha: string | null) => (sha && /^[0-9a-f]{12,}$/.test(sha) ? sha.
 /** The settings with placeholders filled; a filled ref that is no valid ref fails the step. */
 function fillAll(t: GitSettings, ctx: PipelineStepContext): GitSettings {
   const out: Record<string, unknown> = { ...t };
-  for (const k of ['from', 'into', 'name', 'ref', 'message'] as const) {
+  for (const k of ['from', 'into', 'name', 'ref', 'message', 'expect'] as const) {
     const v = t[k];
     if (v === undefined) continue;
     const filled = fill(v, ctx, (x) => x).trim();
@@ -333,7 +350,10 @@ export function fileValue(
 }
 
 /** Green when every check succeeded (none reported = green); else the failing and pending ones by name. */
-export function verdict(checks: readonly { name: string; state: string }[]): { ok: boolean; text: string } {
+export function verdict(all: readonly { name: string; state: string }[], only?: string): { ok: boolean; text: string } {
+  // `check` (VM-1388): only that check counts, and a commit without it is not green.
+  const checks = only === undefined ? all : all.filter((c) => c.name === only);
+  if (only !== undefined && !checks.length) return { ok: false, text: `no check named ${only}` };
   const failing = checks.filter((c) => c.state === 'failure').map((c) => c.name);
   const pending = checks.filter((c) => c.state === 'pending').map((c) => c.name);
   if (!failing.length && !pending.length) {
