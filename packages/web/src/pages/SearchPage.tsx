@@ -17,10 +17,11 @@ import {
 } from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, type Tone } from '../ui/kit.js';
 import { useProjectMap, useProjects } from '../ui/projects.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 import { reposKey } from './repos/ReposPage.js';
 
 // ── Pure helpers (unit-tested) ────────────────────────────────────────────────────────────────────────────────────
@@ -287,7 +288,8 @@ export function SearchResultRow({ hit, href, project }: { hit: SearchHit; href: 
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function SearchPage() {
-  const [params, setParams] = useSearchParams();
+  // Live: two filter changes in a row both stay in the URL (VM-1449).
+  const [params, setParams] = useLiveSearchParams();
   const q = (params.get('q') ?? '').trim();
   const types = parseTypes(params.get('types'));
   const project = params.get('project') || null;

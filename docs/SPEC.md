@@ -2396,7 +2396,9 @@ event's `data.placement`.
   `primary`/`secondary`, not model-only windows) at 100 % (or `rejected`) with a future reset makes the account
   `limited` until that reset even without a limit event: selection, the scheduler's explanation and the Accounts
   State column use the later of both, and a successful `result` does not clear the limit while such a window is
-  full (VM-738) —, spend/credits → `exhausted`, a login failure
+  full (VM-738); a provider report (limits refresh or a run's rate windows) that carries every 5 h / weekly window
+  the account has, each below 100 % and not `rejected`, turns a `limited` account `ok` before `limited_until`
+  (`account.state` `limited → ok (the provider reports free limit windows)`, VM-1459) —, spend/credits → `exhausted`, a login failure
   (adapter error `reason: auth`, e.g. "refresh token was already used") → `invalid` + an urgent inbox item; the owner
   sets the account back to `ok` (`vibem account set <a> --state ok`) after a re-login.
 - On/off switch (VM-739): the owner switches an account off (`enabled: false`, Accounts page switch, `vibem account
@@ -6986,9 +6988,10 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   fast-forwards `into` where it can (else the same merge commit); with `expect` (a commit, usually
   `{{steps.<check_ci step>.outputs.sha}}`; a full sha or a prefix of at least 7) exactly that commit of `from` is
   merged: when `from` moved on since (VM-1405), hosts that merge a given commit (`capabilities.mergeCommit`: GitHub —
-  the merges API and the ref move take the sha —, built-in) merge it if it is one of `from`'s last 100 commits, else
-  the step fails and merges nothing; hosts that merge only branch heads (Gitea, GitLab, Bitbucket) fail the step and
-  merge nothing, never the untested head. `tag`: `name` at the commit `ref` (a branch, tag
+  the merges API and the ref move take the sha —, GitLab and Bitbucket — through a temporary branch
+  `vibem-merge-<sha12>` at the commit, merged by a merge/pull request and removed again (VM-1438) —, built-in) merge it
+  if it is one of `from`'s last 100 commits, else the step fails and merges nothing; hosts that merge only branch heads
+  (Gitea) fail the step and merge nothing, never the untested head. `tag`: `name` at the commit `ref` (a branch, tag
   or commit) names, annotated with `message`; an existing tag fails the step and is never moved; outputs `tag`, `sha`.
   `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses,
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
@@ -6997,7 +7000,7 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   of that name count, and a commit without one fails the step (`no check named …`); GitHub reads the newest check run
   of each name, and reports a skipped one as green, which is why the nightly gate job is never skipped (§17.45.9).
   With `search: N` (1–100, needs `check`; VM-1405) the step looks at the last N commits of the branch `ref`, newest
-  first (GitHub's commit list, built-in first parents), and takes the newest whose `check` is green, logging each one
+  first (GitHub's, Gitea's, GitLab's and Bitbucket's commit lists, built-in first parents), and takes the newest whose `check` is green, logging each one
   it passes over (red, running or missing); none green fails the step (`no green <check> on the last N commits …:
   nothing to promote`); outputs `sha` (the green commit), `head` and `behind` (how many commits newer the head is). `read_file` (VM-1361): the file
   `path` (repo-relative) on the branch `ref`; with `field` (a dotted key, `version`, `engines.node`) the value of that

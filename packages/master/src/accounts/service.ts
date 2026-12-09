@@ -3,6 +3,7 @@ import {
   aiRunModes,
   planLabel,
   accountLimitedUntil,
+  BLOCKING_PROVIDER_WINDOWS,
   providerLimitUntil,
   providerWindowStart,
   USAGE_WINDOWS,
@@ -60,6 +61,22 @@ export interface ProviderCredits {
   remaining: number | null;
   usage: number;
   resetsAt: string | null;
+}
+
+/**
+ * A provider report that shows the account free (VM-1459): it carries every 5 h / weekly window the account has (the
+ * stored ones after merging it in, so a report of the 5 h window alone cannot clear a used-up weekly one), and each is
+ * below 100 % and not rejected. A report without such a window says nothing about the limit.
+ */
+export function reportsFreeWindows(
+  report: readonly { name: string; utilization: number; status?: string }[],
+  stored: Account['provider_limits'],
+): boolean {
+  const reported = new Set(report.filter((w) => BLOCKING_PROVIDER_WINDOWS.includes(w.name)).map((w) => w.name));
+  if (reported.size === 0) return false;
+  return (stored?.windows ?? [])
+    .filter((w) => BLOCKING_PROVIDER_WINDOWS.includes(w.name))
+    .every((w) => reported.has(w.name) && w.utilization < 1 && w.status !== 'rejected');
 }
 
 /** Providers with node logins (a CLI login dir on the node): Claude and Codex; gemini is an API key only (VM-1155). */
@@ -1111,7 +1128,7 @@ export class AccountService {
       return;
     }
     if (ev.kind === 'rate_windows') {
-      this.recordProviderLimits(run.account_id, ev.windows);
+      this.recordProviderLimits(run.account_id, ev.windows, run);
       return;
     }
     if (ev.kind === 'error' && ev.reason === 'auth' && run.node_id) {
@@ -1141,7 +1158,8 @@ export class AccountService {
 
   /**
    * Provider-reported windows (task 528): the account-wide truth for the limit bars. Windows the report omits keep their
-   * last value (a report may carry only some windows); the newest report's time is `updated_at`.
+   * last value (a report may carry only some windows); the newest report's time is `updated_at`. A used-up window limits
+   * the account (VM-738); a report that shows every 5 h / weekly window free clears a `limited` state (VM-1459).
    */
   recordProviderLimits(
     accountId: string,
@@ -1152,6 +1170,7 @@ export class AccountService {
       status?: string;
       windowMinutes?: number;
     }[],
+    run?: Pick<Run, 'id' | 'project_id'>,
   ): void {
     const account = this.opts.repos.accounts.get(accountId);
     if (!account || windows.length === 0) return;
@@ -1175,7 +1194,15 @@ export class AccountService {
     // A used-up 5 h / weekly window is a limit even without a limit event (VM-738): limited until its reset.
     const until = updated ? providerLimitUntil(updated.provider_limits, this.now()) : null;
     if (until && (updated!.state === 'ok' || updated!.state === 'limited')) {
-      this.setState({ account_id: accountId }, 'limited', until, 'the provider reports a used-up limit window');
+      this.setState(
+        { account_id: accountId, ...(run ? { id: run.id, project_id: run.project_id } : {}) },
+        'limited',
+        until,
+        'the provider reports a used-up limit window',
+      );
+    } else if (updated?.state === 'limited' && reportsFreeWindows(windows, updated.provider_limits)) {
+      // The provider is the account-wide truth (VM-1459): limits renewed early, or a +1 h guess that was too long.
+      this.clearLimit(updated, 'the provider reports free limit windows', run);
     }
   }
 

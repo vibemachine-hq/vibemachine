@@ -410,6 +410,61 @@ describe('BitbucketProvider (VM-1160)', () => {
       expect(await p.mergeBranch({ ...input, head: 'gone' })).toMatchObject({ status: 'missing' });
     });
 
+    it('with sha merges the tested commit through a temporary branch; recentCommits lists the branch (VM-1438)', async () => {
+      const TESTED = '3'.repeat(40);
+      const TEMP = `vibem-merge-${TESTED.slice(0, 12)}`;
+      let temp = false;
+      const s = merging(BASE, {
+        [`GET ${R}/refs/branches/vibem/run-1`]: () => [200, { target: { hash: 'tip9' } }],
+        [`GET ${R}/refs/branches/${TEMP}`]: () => (temp ? [200, { target: { hash: TESTED } }] : [404]),
+        [`GET ${R}/commit/${TESTED.slice(0, 12)}`]: () => [200, { hash: TESTED }],
+        [`POST ${R}/refs/branches`]: () => {
+          temp = true;
+          return [201, {}];
+        },
+        [`DELETE ${R}/refs/branches/${TEMP}`]: () => {
+          const had = temp;
+          temp = false;
+          return had ? [204] : [404];
+        },
+        [`DELETE ${R}/refs/branches/vibem/run-1`]: () => [204],
+        [`GET ${R}/merge-base/${BASE}..${TESTED}`]: () => [200, { hash: BASE }],
+        [`POST ${R}/pullrequests/12/merge`]: () => [200, { id: 12, title: 'T', state: 'MERGED' }],
+        [`GET ${R}/commits/vibem/run-1`]: () => [200, { values: [{ hash: 'tip9' }, { hash: TESTED }] }],
+      });
+      const bb = provider(s.fetchFn);
+      expect(bb.capabilities.mergeCommit).toBe(true);
+      expect(await bb.mergeBranch({ ...input, sha: TESTED.slice(0, 12) })).toEqual({
+        status: 'fast_forward',
+        sha: TESTED,
+      });
+      expect(json(s.calls.find((c) => c.method === 'POST' && c.path === `${R}/refs/branches`)!.body)).toEqual({
+        name: TEMP,
+        target: { hash: TESTED },
+      });
+      expect(json(s.calls.find((c) => c.path === `${R}/pullrequests`)!.body)).toMatchObject({
+        source: { branch: { name: TEMP } },
+        destination: { branch: { name: 'main' } },
+      });
+      expect(merges(s)).toEqual([
+        expect.objectContaining({ close_source_branch: false, merge_strategy: 'fast_forward' }),
+      ]);
+      // The temporary branch is gone again; the run's branch is deleted as asked.
+      expect(temp).toBe(false);
+      expect(s.calls.some((c) => c.method === 'DELETE' && c.path === `${R}/refs/branches/vibem/run-1`)).toBe(true);
+      // An unknown commit is missing, nothing is created.
+      const before = s.calls.length;
+      expect(await bb.mergeBranch({ ...input, sha: 'f'.repeat(40) })).toEqual({
+        status: 'missing',
+        message: `commit ${'f'.repeat(40)} not found in app`,
+      });
+      expect(s.calls.slice(before).some((c) => c.method !== 'GET')).toBe(false);
+
+      expect(await bb.recentCommits('app', 'vibem/run-1', 50)).toEqual(['tip9', TESTED]);
+      expect(s.calls.at(-1)!.path).toBe(`${R}/commits/vibem/run-1?pagelen=50`);
+      expect(await bb.recentCommits('app', 'gone', 50)).toBeNull();
+    });
+
     it('deleteMergedBranch keeps a branch with commits of its own', async () => {
       let mergeBase = 'c'.repeat(40);
       const s = scripted({
