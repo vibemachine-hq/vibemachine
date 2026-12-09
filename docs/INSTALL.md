@@ -36,6 +36,11 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
   `export DOCKER_BUILDKIT=1` before building, else the build stops with "the --mount option requires BuildKit".
 - About 2 GB of free memory for the master and one run, more for parallel runs; 15 GB of free disk for the two images
   (`df -h /`).
+- Building from source (`install.sh --from-source` or `docker compose build`) needs about 3 GB of free memory: the
+  master's TypeScript build alone peaks near 1.7 GB. With less than 6 GB `install.sh --from-source` builds one package
+  at a time with a fixed Node heap (`VIBEM_BUILD_CONCURRENCY=1`, `VIBEM_BUILD_NODE_OPTIONS=--max-old-space-size=1792`;
+  set them yourself for `docker compose build`); a build the kernel kills for memory says so. Below 3 GB install the
+  published images or add swap.
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
   install; credentials stay on the node's data directory and are never put into images.
 - Your user in the `docker` group (or `sudo` for the docker commands below).

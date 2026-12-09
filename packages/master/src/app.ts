@@ -1698,6 +1698,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  /** Auto mirror pushes after merges and pipeline-written refs (VM-1389: the pipeline git target reports to it). */
+  let mirrorTriggersRef: MirrorTriggers | undefined;
   // The Telegram channel (task VM-842): the inbox asks it whether a chat turn from Telegram runs.
   let telegramRef: TelegramChannel | undefined;
   // Tasks filed by the mirror scan's "Fix and retry" (task VM-869); set once the task service exists below.
@@ -1839,7 +1841,7 @@ export async function buildApp({
       }),
     );
     if (bus) {
-      const mirrors = new MirrorTriggers({
+      const mirrors = (mirrorTriggersRef = new MirrorTriggers({
         repos: db.repos,
         jobs,
         ask: ({ project_id, title, context }) =>
@@ -1898,7 +1900,7 @@ export async function buildApp({
         events: bus,
         health: new HealthItems({ repos: db.repos, events: bus, now }),
         log: (msg) => app.log.warn(msg),
-      });
+      }));
       const off = bus.subscribe((event) => mirrors.onEvent(event));
       app.addHook('onClose', async () => void off());
     }
@@ -4522,6 +4524,8 @@ export async function buildApp({
               git: new GitTarget({
                 resolve: (projectId, o) => integrationOps.gitTarget(projectId, o),
                 identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+                // Auto mirrors get what a pipeline merged or tagged (VM-1389), like a run merge.
+                onRefWritten: (projectId, repo, ref) => mirrorTriggersRef?.afterPipelineRef(projectId, repo, ref),
               }),
             }
           : {};

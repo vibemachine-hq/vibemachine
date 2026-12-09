@@ -16,6 +16,10 @@ x-vibem-image: &vibem-image
       VIBEM_BUILD_TIME: ${VIBEM_BUILD_TIME:-}
       # `<version>+<short sha>` for the image label (task VM-533): `node scripts/build-info.mjs --ident`.
       VIBEM_BUILD_VERSION: ${VIBEM_BUILD_VERSION:-}
+      # Packages built at once and the build's Node options (VM-1392): install.sh --from-source lowers them on small
+      # machines; images/vibemachine/Dockerfile's defaults otherwise.
+      VIBEM_BUILD_CONCURRENCY: ${VIBEM_BUILD_CONCURRENCY:-2}
+      VIBEM_BUILD_NODE_OPTIONS: ${VIBEM_BUILD_NODE_OPTIONS:-}
   init: false # tini is the entrypoint
   restart: unless-stopped
 

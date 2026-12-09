@@ -125,6 +125,31 @@ describe('GitTarget', () => {
     expect(missing).toEqual({ exit_code: 1, error: 'ref nope not found in app' });
   });
 
+  it('reports a moved branch and a new tag of the project repo for its auto mirrors, nothing else (VM-1389)', async () => {
+    const written: unknown[] = [];
+    target = new GitTarget(
+      options({
+        onRefWritten: (...args) => {
+          written.push(args);
+          throw new Error('a failing listener never fails the step');
+        },
+      }),
+    );
+    const merge = step({ action: 'merge', from: 'develop', into: 'main', fast_forward: true });
+    expect((await target.run(stepContext(merge))).exit_code).toBe(0);
+    git.mergeOutcomes.set('app:develop', { status: 'up_to_date' });
+    expect((await target.run(stepContext(merge))).exit_code).toBe(0);
+    git.mergeOutcomes.set('app:develop', { status: 'conflict', files: ['a.ts'] });
+    expect((await target.run(stepContext(merge))).exit_code).toBe(1);
+    expect((await target.run(stepContext(step({ action: 'tag', name: 'v1.2.0', ref: 'main' })))).exit_code).toBe(0);
+    expect((await target.run(stepContext(step({ action: 'tag', name: 'v1.2.0', ref: 'main' })))).exit_code).toBe(1);
+    expect((await target.run(stepContext(step({ action: 'check_tag', name: 'v9' })))).exit_code).toBe(0);
+    expect(written).toEqual([
+      [PROJECT, 'workspace', { branch: 'main' }],
+      [PROJECT, 'workspace', { tag: 'v1.2.0' }],
+    ]);
+  });
+
   it('read_file: one JSON field of a branch (the release version) or a one-line file as output value', async () => {
     git.files.set('app', new Map([['package.json', '{"name":"vm","version":"0.5.1","engines":{"node":">=22"}}\n']]));
     const ctx = stepContext(step({ action: 'read_file', ref: 'develop', path: 'package.json', field: 'version' }));
