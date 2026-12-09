@@ -441,7 +441,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       const before = await head('main');
       const none = await m.promote(promote);
       expect(none.status).toBe('failed');
-      expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no check named Nightly gate');
+      expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no green Nightly gate on the last 3 commits');
       expect(await head('main')).toBe(before);
 
       // A green gate: main fast-forwards to the tested develop head (no merge commit).
@@ -468,16 +468,28 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       expect(stepStatus(second)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
       expect(second.steps.find((s) => s.name === 'new-version')!.error).toContain('tag v0.5.0 exists already');
 
-      // A red gate on the next develop head leaves main alone.
+      // A red gate on the next develop head leaves main alone: the newest green one is the commit main has already.
       await develop([{ path: 'package.json', content: pkg('0.5.1') }], 'chore(release): v0.5.1');
       await status('develop', 'Nightly gate', 'failure');
       const red = await m.promote(promote);
-      expect(stepStatus(red)).toMatchObject({ gate: 'failed' });
+      expect(stepStatus(red)).toMatchObject({ gate: 'succeeded', promote: 'succeeded' });
+      expect(red.steps.find((s) => s.name === 'gate')!.outputs.sha).toBe(dev);
       expect(await head('main')).toBe(dev);
       // So the release still reads 0.5.0 from main (develop's 0.5.1 is untested) and refuses it.
       const early = await m.release(release);
       expect(stepStatus(early)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
       expect(await git.tagSha!('it-release', 'v0.5.1')).toBeNull();
+
+      // VM-1405: green gate on a commit, then develop moves on. Gitea merges only branch heads, so the promotion
+      // refuses instead of merging the untested head.
+      await status('develop', 'Nightly gate', 'success');
+      const tested = await head('develop');
+      await develop([{ path: 'b.txt', content: 'b\n' }], 'feat: untested');
+      const moved = await m.promote(promote);
+      expect(stepStatus(moved)).toMatchObject({ gate: 'succeeded', promote: 'failed' });
+      expect(moved.steps.find((s) => s.name === 'gate')!.outputs.sha).toBe(tested);
+      expect(moved.steps.find((s) => s.name === 'promote')!.error).toContain('merges only branch heads');
+      expect(await head('main')).toBe(dev);
     } finally {
       await m.close();
       await git.deleteRepo('it-release');

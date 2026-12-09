@@ -8,13 +8,18 @@
  * - `merge {from, into, message?, fast_forward?, expect?}`: a merge commit of `from` into `into` (also where a
  *   fast-forward would do, unless `fast_forward`: then `into` just moves to `from` when it can, VM-1388); `from`
  *   already in `into` succeeds without a commit (`merged=false`); a conflict changes nothing and fails the step with
- *   the paths `from` changes; with `expect` (a commit, e.g. the sha a `check_ci` step output) a `from` that moved
- *   since changes nothing and fails the step. Outputs `sha` (the head of `into` afterwards) and `merged`.
+ *   the paths `from` changes; with `expect` (a commit, e.g. the sha a `check_ci` step output) exactly that commit of
+ *   `from` is merged, also when `from` moved on since (VM-1405: hosts with `capabilities.mergeCommit`; it must be one
+ *   of `from`'s last 100 commits); a host that merges only branch heads then changes nothing and fails the step.
+ *   Outputs `sha` (the head of `into` afterwards) and `merged`.
  * - `tag {name, ref, message?}`: `name` at the commit `ref` names, annotated with `message`; an existing tag fails the
  *   step (never moved). Outputs `tag` and `sha`.
  * - `check_ci {ref, check?}`: every check (check runs and commit statuses) of the commit `ref` names is green, else the
  *   step fails naming the failing and still running ones (retry the step to wait for running ones); with `check` only
- *   the checks of that name count and there must be one (VM-1388: the `Nightly gate` of develop). Outputs `sha`.
+ *   the checks of that name count and there must be one (VM-1388: the `Nightly gate` of develop). With `search`
+ *   (VM-1405) the newest of the last `search` commits of `ref` whose `check` is green counts: develop moves on all
+ *   day, the gate tested one commit at night; none green fails the step. Outputs `sha` (and with `search` `head`, the
+ *   tip of `ref`, and `behind`, how many commits newer it is).
  * - `read_file {ref, path, field?}` (VM-1361): the file `path` on the branch `ref`; with `field` the value of that
  *   dotted key of the JSON file (a string, number or boolean), else the whole file, which must be one line. Outputs
  *   `value` and `blob` (the file's blob sha). A missing file, an invalid JSON or a missing field fails the step.
@@ -66,6 +71,8 @@ type GitSettings = NonNullable<PipelineStep['target']['git']>;
 
 /** Paths of a conflict listed in the error; the rest are counted. */
 const CONFLICT_PATHS = 20;
+/** How far back `expect` may lie on `from` (VM-1405; `check_ci` `search` is at most 100 too). */
+const EXPECT_SEARCH = 100;
 const REF = /^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,255}$/;
 
 function settings(step: PipelineStep): GitSettings {
@@ -112,7 +119,7 @@ export class GitTarget implements PipelineTargetRunner {
         ];
         if (missing.length) return [{ check, status: 'error', detail: `${where}: ${missing.join(', ')}` }];
         const how = t.fast_forward ? ', fast-forward where possible, else a merge commit' : ' with a merge commit';
-        const pinned = t.expect ? ` only while ${t.from} is ${t.expect}` : '';
+        const pinned = t.expect ? ` exactly at ${t.expect}` : '';
         return [
           {
             check,
@@ -163,6 +170,18 @@ export class GitTarget implements PipelineTargetRunner {
       }
       if (!g.commitChecks) return [{ check, status: 'error', detail: `${target.integration} reports no CI checks` }];
       if (later(t.ref)) return [{ check, status: 'ok', detail: `would check CI of ${t.ref} in ${where}` }];
+      if (t.search) {
+        if (!g.recentCommits) return [{ check, status: 'error', detail: `${target.integration} cannot list commits` }];
+        const found = await this.newestGreen(g, target.repo, t.ref!, t.search, t.check!);
+        if ('error' in found) return [{ check, status: 'warn', detail: `${where}: ${found.error}` }];
+        return [
+          {
+            check,
+            status: 'ok',
+            detail: `newest green ${t.check} of ${t.ref} in ${where} now: ${short(found.sha)}${found.behind ? ` (${found.behind} commits behind the head)` : ' (the head)'}`,
+          },
+        ];
+      }
       const checks = await g.commitChecks(target.repo, t.ref!);
       if (!checks) return [{ check, status: 'error', detail: `${where}: ref ${t.ref} not found` }];
       const v = verdict(checks.checks, t.check);
@@ -191,14 +210,35 @@ export class GitTarget implements PipelineTargetRunner {
       if (t.action === 'merge') {
         if (!g.mergeBranch) return { exit_code: 1, error: `${target.integration} cannot merge branches` };
         const title = t.message ?? `Merge ${t.from} into ${t.into}`;
+        // Merge exactly what was checked (VM-1388); a branch that moved on since gets merged as it was then (VM-1405).
+        let at: string | undefined;
         if (t.expect) {
-          // Merge exactly what was checked: a branch that moved since (new commits, untested) changes nothing.
+          const expect = t.expect;
+          const is = (sha: string) => sha === expect || (expect.length >= 7 && sha.startsWith(expect));
           const now = await this.sha(g, target.repo, t.from!);
-          if (!now || !(now === t.expect || (t.expect.length >= 7 && now.startsWith(t.expect)))) {
-            return {
-              exit_code: 1,
-              error: `${t.from} is ${short(now)} now, not the expected ${short(t.expect)}: nothing merged`,
-            };
+          if (!now) return { exit_code: 1, error: `branch ${t.from} not found in ${target.label}` };
+          if (!is(now)) {
+            // The checked commit is where `into` is already (promoted the night before): nothing to do on any host.
+            const into = await this.sha(g, target.repo, t.into!);
+            if (into && is(into)) {
+              ctx.log(`${t.into} is at the checked commit ${into} already: nothing merged\n`);
+              return { exit_code: 0, output: `sha=${into}\nmerged=false\n` };
+            }
+            if (!g.capabilities.mergeCommit) {
+              return {
+                exit_code: 1,
+                error: `${t.from} is ${short(now)} now, not the expected ${short(expect)}, and ${target.integration} merges only branch heads: nothing merged`,
+              };
+            }
+            const recent = g.recentCommits ? await g.recentCommits(target.repo, t.from!, EXPECT_SEARCH) : null;
+            at = recent?.find(is);
+            if (!at) {
+              return {
+                exit_code: 1,
+                error: `${short(expect)} is not one of the last ${EXPECT_SEARCH} commits of ${t.from}: nothing merged`,
+              };
+            }
+            ctx.log(`${t.from} moved on to ${short(now)}; merging the checked commit ${at}\n`);
           }
         }
         ctx.log(
@@ -210,6 +250,7 @@ export class GitTarget implements PipelineTargetRunner {
           base: t.into!,
           title,
           noFastForward: !t.fast_forward,
+          ...(at ? { sha: at } : {}),
           ...(identity ? { identity } : {}),
         });
         if (r.status === 'missing') return { exit_code: 1, error: r.message };
@@ -272,6 +313,17 @@ export class GitTarget implements PipelineTargetRunner {
         return { exit_code: 0, output: `tag=${t.name}\n` };
       }
       if (!g.commitChecks) return { exit_code: 1, error: `${target.integration} reports no CI checks` };
+      if (t.search) {
+        if (!g.recentCommits) return { exit_code: 1, error: `${target.integration} cannot list commits` };
+        const found = await this.newestGreen(g, target.repo, t.ref!, t.search, t.check!, (l) => ctx.log(`${l}\n`));
+        if ('error' in found) return { exit_code: 1, error: found.error };
+        ctx.log(
+          found.behind
+            ? `${t.ref} moved on by ${found.behind} commits since; the newest green ${t.check} is ${found.sha}\n`
+            : `the head of ${t.ref} (${found.sha}) has a green ${t.check}\n`,
+        );
+        return { exit_code: 0, output: `sha=${found.sha}\nhead=${found.head}\nbehind=${found.behind}\n` };
+      }
       const checks = await g.commitChecks(target.repo, t.ref!);
       if (!checks) return { exit_code: 1, error: `ref ${t.ref} not found in ${target.label}` };
       for (const c of checks.checks) {
@@ -294,6 +346,31 @@ export class GitTarget implements PipelineTargetRunner {
     } catch {
       // A mirror trigger never fails the step that already changed the repo.
     }
+  }
+
+  /**
+   * `check_ci` with `search` (VM-1405): the newest of the last `search` commits of `ref` whose `check` is green; a
+   * red, running or missing check on a newer commit is passed over (logged).
+   */
+  private async newestGreen(
+    g: GitProvider,
+    repo: string,
+    ref: string,
+    search: number,
+    check: string,
+    log: (line: string) => void = () => {},
+  ): Promise<{ sha: string; head: string; behind: number } | { error: string }> {
+    const shas = await g.recentCommits!(repo, ref, search);
+    if (!shas?.length) return { error: `branch ${ref} not found` };
+    for (const [i, sha] of shas.entries()) {
+      const checks = await g.commitChecks!(repo, sha);
+      const v = verdict(checks?.checks ?? [], check);
+      log(`${short(sha)}${i === 0 ? ` (head of ${ref})` : ''}: ${v.text}`);
+      if (v.ok) return { sha, head: shas[0]!, behind: i };
+    }
+    return {
+      error: `no green ${check} on the last ${shas.length} commits of ${ref} (newest ${short(shas[0]!)}): nothing to promote`,
+    };
   }
 
   /** The commit a branch names (a branch head needs no CI read access), else a tag or commit through the checks. */

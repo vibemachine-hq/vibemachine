@@ -134,6 +134,7 @@ export class BuiltinGitProvider implements GitProvider {
     pullRequests: false,
     branchProtection: true,
     merge: true,
+    mergeCommit: true,
   };
   private tokensCache: TokenRecord[] | undefined;
   private queue: Promise<unknown> = Promise.resolve();
@@ -361,15 +362,18 @@ export class BuiltinGitProvider implements GitProvider {
               () => null,
             )
           : Promise.resolve(null);
-      const head = await resolve(input.head);
+      const tip = await resolve(input.head);
       const base = await resolve(input.base);
-      if (!head) return { status: 'missing', message: `branch ${input.head} does not exist` };
+      if (!tip) return { status: 'missing', message: `branch ${input.head} does not exist` };
+      // VM-1405: a given commit of `head` (what a gate tested) instead of its tip.
+      const head = input.sha ? await this.commitOf(dir, input.sha) : tip;
+      if (!head) return { status: 'missing', message: `commit ${input.sha} does not exist` };
       if (!base) {
         // The base branch does not exist yet (an empty repo, task VM-69): the merge creates it at the head.
         if (!BRANCH.test(input.base)) return { status: 'missing', message: `invalid branch ${input.base}` };
         await git(['-C', dir, 'update-ref', `refs/heads/${input.base}`, head, '']);
         if (input.deleteHead)
-          await git(['-C', dir, 'update-ref', '-d', `refs/heads/${input.head}`, head]).catch(() => '');
+          await git(['-C', dir, 'update-ref', '-d', `refs/heads/${input.head}`, tip]).catch(() => '');
         return { status: 'fast_forward', sha: head };
       }
       const isAncestor = (a: string, b: string) =>
@@ -379,7 +383,7 @@ export class BuiltinGitProvider implements GitProvider {
         );
       const dropHead = async () => {
         if (input.deleteHead)
-          await git(['-C', dir, 'update-ref', '-d', `refs/heads/${input.head}`, head]).catch(() => '');
+          await git(['-C', dir, 'update-ref', '-d', `refs/heads/${input.head}`, tip]).catch(() => '');
       };
       if (await isAncestor(head, base)) {
         await dropHead();
@@ -418,6 +422,21 @@ export class BuiltinGitProvider implements GitProvider {
       await dropHead();
       return { status, sha };
     });
+  }
+
+  /** The newest first-parent commits of a branch, newest first (VM-1405). */
+  async recentCommits(repo: string, ref: string, limit: number): Promise<string[] | null> {
+    const dir = this.repoDir(repo);
+    if (!existsSync(dir) || !BRANCH.test(ref)) return null;
+    const n = String(Math.max(1, Math.min(100, limit)));
+    return git(['-C', dir, 'rev-list', '--first-parent', '-n', n, `refs/heads/${ref}`]).then(
+      (o) =>
+        o
+          .split('\n')
+          .map((l) => l.trim())
+          .filter(Boolean),
+      () => null,
+    );
   }
 
   /** The commit a branch, tag or commit names; null when it does not exist (task VM-1359). */

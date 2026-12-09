@@ -21,10 +21,11 @@ The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested
   the job still runs and only repeats the earlier result, because GitHub reports a skipped job's check as green: the
   newest `Nightly gate` check of a commit is green only after a green gate.
 - `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
-  `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges `develop` into `main`
-  once the newest `Nightly gate` check of the develop head is green: a fast-forward where `main` has nothing of its
-  own, else a merge commit; exactly the checked commit (a develop that moved since the check merges nothing and waits
-  for the next night). Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
+  `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges into `main` the newest
+  of the last 50 `develop` commits whose `Nightly gate` check is green: a fast-forward where `main` has nothing of its
+  own, else a merge commit; exactly the checked commit, also when `develop` moved on since the gate (VM-1405: runs
+  merge into `develop` all day; the newer commits wait for the next night). No green gate among them leaves `main`
+  alone and the step says why. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
   App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
 - A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
   merged); the tag builds the release images (`vX.Y.Z`, `latest`) and the GitHub Release.

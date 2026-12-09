@@ -1,8 +1,8 @@
 /**
  * The release pipelines (tasks VM-1361, VM-1388: docs/pipelines/release.yaml and nightly-promote.yaml) through the
- * app on the fake git provider. nightly-promote: saves as shipped (schedule + manual, no approval); merges develop
- * into main only once develop's head passed the `Nightly gate` check, letting the host fast-forward; a red, missing
- * or running gate and a develop that moved since the check leave main alone. release: tags main v<version> (no
+ * app on the fake git provider. nightly-promote: saves as shipped (schedule + manual, no approval); merges into main
+ * the newest develop commit that passed the `Nightly gate` check, letting the host fast-forward — also when develop
+ * moved on since the gate (VM-1405); no green gate among the last 50 commits leaves main alone. release: tags main v<version> (no
  * merge) once CI of main is green; a version tagged before and a red main are refused before the tag. The same flow
  * against a real Gitea is in gitea.it.test.ts.
  */
@@ -30,7 +30,7 @@ beforeEach(async () => {
   git.mergeBranch = async (input: MergeBranchInput) => {
     const r = await merge(input);
     if (r.status !== 'merged') return r;
-    const head = git.heads.get(`vibemachine:${input.head}`)!;
+    const head = input.sha ?? git.heads.get(`vibemachine:${input.head}`)!;
     git.heads.set(`vibemachine:${input.base}`, head);
     return { status: 'fast_forward', sha: head };
   };
@@ -54,7 +54,11 @@ describe('nightly-promote pipeline (VM-1388)', () => {
     const steps = plan.body.steps as { name: string; checks: { check: string; status: string; detail: string }[] }[];
     expect(steps.map((s) => s.name)).toEqual(['gate', 'promote']);
     const check = (name: string) => steps.find((s) => s.name === name)!.checks.find((c) => c.check === 'git')!;
-    expect(check('gate')).toMatchObject({ status: 'ok', detail: expect.stringContaining('1 checks green') });
+    expect(check('gate')).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining(`newest green Nightly gate of develop in workspace on `),
+    });
+    expect(check('gate').detail).toContain(`${DEV.slice(0, 12)} (the head)`);
     expect(check('promote').detail).toContain('fast-forward where possible');
     expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
   });
@@ -77,6 +81,7 @@ describe('nightly-promote pipeline (VM-1388)', () => {
     // The next develop head: other checks do not count, a red gate stops, no gate at all stops.
     const next = 'b'.repeat(40);
     git.heads.set('vibemachine:develop', next);
+    git.history.set('vibemachine:develop', [next]);
     git.checks.set(`vibemachine:${next}`, [
       { name: 'CI', state: 'success', url: null, description: '' },
       { name: 'Nightly gate', state: 'failure', url: null, description: '' },
@@ -84,31 +89,65 @@ describe('nightly-promote pipeline (VM-1388)', () => {
     const red = await m.promote(id);
     expect(status(red)).toMatchObject({ gate: 'failed' });
     expect(red.steps.find((s) => s.name === 'gate')!.error).toBe(
-      `CI of develop (${next.slice(0, 12)}) is not green: failing: Nightly gate`,
+      `no green Nightly gate on the last 1 commits of develop (newest ${next.slice(0, 12)}): nothing to promote`,
     );
     git.checks.set(`vibemachine:${next}`, [{ name: 'CI', state: 'success', url: null, description: '' }]);
     const none = await m.promote(id);
-    expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no check named Nightly gate');
+    expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no green Nightly gate on the last 1 commits');
     expect(git.merges).toHaveLength(1);
     expect(git.heads.get('vibemachine:main')).toBe(DEV);
   });
 
-  it('merges exactly the checked commit: a develop that moved after the check merges nothing', async () => {
+  it('develop moved on after the gate: the tested commit is merged, not the untested head (VM-1405)', async () => {
     const id = await m.addRelease(PROMOTE_YAML);
-    // develop moves between the check and the merge (a run merging into develop meanwhile).
-    const check = git.commitChecks.bind(git);
-    git.commitChecks = async (repo: string, ref: string) => {
-      const r = await check(repo, ref);
-      git.heads.set('vibemachine:develop', 'c'.repeat(40));
-      return r;
-    };
+    // Runs merged three commits into develop after the night's gate; the newest has a running gate of its own.
+    const newer = ['c'.repeat(40), 'e'.repeat(40), 'f'.repeat(40)];
+    git.heads.set('vibemachine:develop', newer[0]!);
+    git.history.set('vibemachine:develop', [...newer, DEV, MAIN]);
+    git.checks.set(`vibemachine:${newer[0]}`, [{ name: 'Nightly gate', state: 'pending', url: null, description: '' }]);
     const run = await m.promote(id);
-    expect(run.status).toBe('failed');
+    expect(run.status, JSON.stringify(run.steps)).toBe('succeeded');
+    expect(git.merges).toEqual([
+      {
+        repo: 'vibemachine',
+        head: 'develop',
+        base: 'main',
+        title: 'Merge nightly-tested develop into main',
+        noFastForward: false,
+        sha: DEV,
+      },
+    ]);
+    expect(git.heads.get('vibemachine:main')).toBe(DEV);
+    expect(git.heads.get('vibemachine:develop')).toBe(newer[0]);
+
+    // develop moves again between the gate step and the merge: still exactly the tested commit.
+    const later = 'b'.repeat(40);
+    git.checks.set(`vibemachine:${newer[1]}`, [{ name: 'Nightly gate', state: 'success', url: null, description: '' }]);
+    const recent = git.recentCommits.bind(git);
+    let calls = 0;
+    git.recentCommits = async (repo: string, ref: string, limit: number) => {
+      if (++calls === 2) {
+        git.heads.set('vibemachine:develop', later);
+        git.history.set('vibemachine:develop', [later, ...newer, DEV, MAIN]);
+      }
+      return recent(repo, ref, limit);
+    };
+    const again = await m.promote(id);
+    expect(again.status, JSON.stringify(again.steps)).toBe('succeeded');
+    expect(git.merges[1]).toMatchObject({ sha: newer[1] });
+    expect(git.heads.get('vibemachine:main')).toBe(newer[1]);
+  });
+
+  it('a host that merges only branch heads leaves main alone when develop moved on', async () => {
+    const id = await m.addRelease(PROMOTE_YAML);
+    git.capabilities.mergeCommit = false;
+    git.heads.set('vibemachine:develop', 'c'.repeat(40));
+    git.history.set('vibemachine:develop', ['c'.repeat(40), DEV]);
+    const run = await m.promote(id);
     expect(status(run)).toMatchObject({ gate: 'succeeded', promote: 'failed' });
-    expect(run.steps.find((s) => s.name === 'promote')!.error).toBe(
-      `develop is cccccccccccc now, not the expected ${DEV.slice(0, 12)}: nothing merged`,
-    );
+    expect(run.steps.find((s) => s.name === 'promote')!.error).toContain('merges only branch heads: nothing merged');
     expect(git.merges).toEqual([]);
+    expect(git.heads.get('vibemachine:main')).toBe(MAIN);
   });
 });
 

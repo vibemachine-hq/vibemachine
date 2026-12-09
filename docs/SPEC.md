@@ -6933,7 +6933,7 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
 - **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag, repo?, integration?, from,
-  into, message?, fast_forward?, expect?, name, ref, check?, path, field?}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+  into, message?, fast_forward?, expect?, name, ref, check?, search?, path, field?}`, run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -6946,15 +6946,22 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   itself; `from` already in `into` succeeds without a commit (`merged=false`); a conflict changes nothing and fails
   the step naming the paths `from` changes; outputs `sha`, `merged`. With `fast_forward: true` (VM-1388) the host
   fast-forwards `into` where it can (else the same merge commit); with `expect` (a commit, usually
-  `{{steps.<check_ci step>.outputs.sha}}`) the step fails and merges nothing when `from` no longer points at that
-  commit (a full sha or a prefix of at least 7), so exactly the checked commit is merged. `tag`: `name` at the commit `ref` (a branch, tag
+  `{{steps.<check_ci step>.outputs.sha}}`; a full sha or a prefix of at least 7) exactly that commit of `from` is
+  merged: when `from` moved on since (VM-1405), hosts that merge a given commit (`capabilities.mergeCommit`: GitHub —
+  the merges API and the ref move take the sha —, built-in) merge it if it is one of `from`'s last 100 commits, else
+  the step fails and merges nothing; hosts that merge only branch heads (Gitea, GitLab, Bitbucket) fail the step and
+  merge nothing, never the untested head. `tag`: `name` at the commit `ref` (a branch, tag
   or commit) names, annotated with `message`; an existing tag fails the step and is never moved; outputs `tag`, `sha`.
   `check_ci`: every check of the commit `ref` names (GitHub check runs and commit statuses, Gitea commit statuses,
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
   delay wait for running ones); none reported counts as green; outputs `sha`. With `check` (VM-1388) only the checks
   of that name count, and a commit without one fails the step (`no check named …`); GitHub reads the newest check run
-  of each name, and reports a skipped one as green, which is why the nightly gate job is never skipped (§17.45.9). `read_file` (VM-1361): the file
+  of each name, and reports a skipped one as green, which is why the nightly gate job is never skipped (§17.45.9).
+  With `search: N` (1–100, needs `check`; VM-1405) the step looks at the last N commits of the branch `ref`, newest
+  first (GitHub's commit list, built-in first parents), and takes the newest whose `check` is green, logging each one
+  it passes over (red, running or missing); none green fails the step (`no green <check> on the last N commits …:
+  nothing to promote`); outputs `sha` (the green commit), `head` and `behind` (how many commits newer the head is). `read_file` (VM-1361): the file
   `path` (repo-relative) on the branch `ref`; with `field` (a dotted key, `version`, `engines.node`) the value of that
   key of the JSON file, which must be a string, number or boolean, else the whole file, which must be one line (at
   most 1000 characters); outputs `value` and `blob`; a missing file, invalid JSON or a missing field fails the step.

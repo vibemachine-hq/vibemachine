@@ -646,6 +646,59 @@ describe('GitHubProvider (VM-16)', () => {
       });
     });
 
+    it('mergeBranch with sha merges the tested commit, not the moved tip; recentCommits lists the branch (VM-1405)', async () => {
+      const TESTED = '3333333333333333333333333333333333333333';
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: MAIN } }],
+        'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
+        [`GET /repos/octo/app/commits/${TESTED.slice(0, 12)}`]: () => [200, { sha: TESTED }],
+        [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'ahead', ahead_by: 2, files: [] }],
+        'PATCH /repos/octo/app/git/refs/heads/main': () => [200, { object: { sha: TESTED } }],
+        'GET /repos/octo/app/commits': () => [200, [{ sha: 'tip9' }, { sha: TESTED }]],
+      });
+      const gh = provider(s.fetchFn);
+      expect(gh.capabilities.mergeCommit).toBe(true);
+      const ff = await gh.mergeBranch({
+        repo: 'app',
+        head: 'develop',
+        base: 'main',
+        title: 'x',
+        sha: TESTED.slice(0, 12),
+      });
+      expect(ff).toEqual({ status: 'fast_forward', sha: TESTED });
+      expect(s.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ sha: TESTED, force: false });
+      // A merge commit names the commit, not the branch.
+      const merged = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: MAIN } }],
+        'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
+        [`GET /repos/octo/app/commits/${TESTED}`]: () => [200, { sha: TESTED }],
+        [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'diverged', ahead_by: 2, files: [] }],
+        'POST /repos/octo/app/merges': () => [201, { sha: 'merge9' }],
+      });
+      expect(
+        await provider(merged.fetchFn).mergeBranch({
+          repo: 'app',
+          head: 'develop',
+          base: 'main',
+          title: 'N',
+          sha: TESTED,
+        }),
+      ).toEqual({ status: 'merged', sha: 'merge9' });
+      expect(merged.calls.find((c) => c.path.endsWith('/merges'))!.body).toEqual({
+        base: 'main',
+        head: TESTED,
+        commit_message: 'N',
+      });
+      expect(await gh.recentCommits('app', 'develop', 50)).toEqual(['tip9', TESTED]);
+      expect(s.calls.at(-1)!.path).toBe('/repos/octo/app/commits?sha=develop&per_page=50');
+      expect(await gh.recentCommits('app', 'gone', 50)).toBeNull();
+      expect(
+        await gh.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: 'f'.repeat(40) }),
+      ).toEqual({ status: 'missing', message: `commit ${'f'.repeat(40)} not found in app` });
+    });
+
     it('createTag: an annotated tag object, then the ref; lightweight without a message; never moved', async () => {
       let tagRef: { object: { sha: string; type: string } } | null = null;
       const s = scripted({

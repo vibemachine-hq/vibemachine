@@ -21,6 +21,11 @@ export interface GitProviderCapabilities {
   branchProtection?: boolean;
   /** Can merge a branch into another on the server (post-run merge, SPEC §6.5, task 52). */
   merge?: boolean;
+  /**
+   * `mergeBranch` honours `sha` (VM-1405): it merges that commit of `head`, also after `head` moved on. Hosts without
+   * it merge only a branch head.
+   */
+  mergeCommit?: boolean;
 }
 
 export { DEFAULT_GIT_IDENTITY, gitIdentityEnv, type GitIdentity } from '../git-identity.js';
@@ -46,6 +51,11 @@ export interface MergeBranchInput {
    * result says which.
    */
   noFastForward?: boolean;
+  /**
+   * Merge this commit instead of `head`'s tip (VM-1405: the commit a nightly gate tested, while `head` moved on);
+   * `head` names the branch for messages. Only with `capabilities.mergeCommit`.
+   */
+  sha?: string;
 }
 
 /** `createTag` (task VM-1359): a tag `name` at `ref` (a branch, tag or commit); annotated when `message` is set. */
@@ -472,6 +482,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * `check_ci`); null when the ref does not exist.
    */
   commitChecks?(repo: string, ref: string): Promise<BranchChecks | null>;
+  /**
+   * The newest commits of a branch (VM-1405), newest first, at most `limit` (≤ 100): first parents where the host can
+   * tell (built-in git), else its commit list. Null when the branch does not exist.
+   */
+  recentCommits?(repo: string, ref: string, limit: number): Promise<string[] | null>;
   /** Creates a tag (task VM-1359); an existing tag is never moved (`exists`). */
   createTag?(input: CreateTagInput): Promise<CreateTagResult>;
   /** The commit a tag points at (annotated tags dereferenced); null when it does not exist (task VM-1359). */

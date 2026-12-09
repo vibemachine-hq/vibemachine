@@ -600,6 +600,20 @@ export class GiteaProvider implements GitProvider {
     return r.status === 404 ? null : (r.body?.commit?.id ?? null);
   }
 
+  /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */
+  async recentCommits(name: string, branch: string, limit: number): Promise<string[] | null> {
+    if ((await this.branchHead(name, branch)) === null) return null;
+    const repo = await this.repoPath(name);
+    const n = Math.max(1, Math.min(100, limit));
+    const r = await this.request<{ sha?: string }[]>(
+      'GET',
+      `${repo}/commits?sha=${encodeURIComponent(branch)}&limit=${n}&stat=false&verification=false&files=false`,
+      { allow: [404, 409] },
+    );
+    if (r.status !== 200 || !Array.isArray(r.body)) return null;
+    return r.body.map((c) => c.sha ?? '').filter(Boolean);
+  }
+
   private async repoPath(name: string): Promise<string> {
     const owner = await this.owner();
     return `/repos/${enc(owner.login)}/${enc(name)}`;

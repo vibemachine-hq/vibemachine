@@ -178,6 +178,7 @@ export class GitHubProvider implements GitProvider {
     pullRequests: true,
     branchProtection: true,
     merge: true,
+    mergeCommit: true,
   };
   /** The web URL (`https://github.com`). */
   readonly url: string;
@@ -501,8 +502,12 @@ export class GitHubProvider implements GitProvider {
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const repo = await this.repoPath(input.repo);
-    const headSha = await this.branchHead(input.repo, input.head);
-    if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    const tip = await this.branchHead(input.repo, input.head);
+    if (tip === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    // VM-1405: a given commit of `head` (what a gate tested) instead of its tip; the ref moves and merges use the sha.
+    const headSha = input.sha ? await this.commitSha(input.repo, input.sha) : tip;
+    if (headSha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+    const headRef = input.sha ? headSha : input.head;
     const baseSha = await this.branchHead(input.repo, input.base);
     const drop = async () => {
       if (input.deleteHead)
@@ -514,7 +519,7 @@ export class GitHubProvider implements GitProvider {
       return { status: 'fast_forward', sha: headSha };
     }
     if (baseSha === headSha) return { status: 'up_to_date' };
-    const cmp = await this.compare(repo, input.base, input.head);
+    const cmp = await this.compare(repo, input.base, headRef);
     if (cmp?.status === 'identical' || cmp?.status === 'behind') return { status: 'up_to_date' };
     // The merges API always writes a merge commit: `noFastForward` (VM-1359) only skips the ref move.
     if (cmp?.status === 'ahead' && !input.noFastForward) {
@@ -529,12 +534,12 @@ export class GitHubProvider implements GitProvider {
       // `base` moved since the compare: a merge commit then.
     }
     const merged = await this.request<{ sha?: string }>('POST', `${repo}/merges`, {
-      body: { base: input.base, head: input.head, commit_message: input.title },
+      body: { base: input.base, head: headRef, commit_message: input.title },
       allow: [204, 409],
     });
     if (merged.status === 204) return { status: 'up_to_date' };
     if (merged.status === 409) {
-      const files = (await this.compare(repo, input.base, input.head))?.files ?? [];
+      const files = (await this.compare(repo, input.base, headRef))?.files ?? [];
       return { status: 'conflict', files };
     }
     await drop();
@@ -723,6 +728,22 @@ export class GitHubProvider implements GitProvider {
   async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     return sha ? this.checksOf(name, sha, ref) : null;
+  }
+
+  /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */
+  async recentCommits(name: string, ref: string, limit: number): Promise<string[] | null> {
+    const repo = await this.repoPath(name);
+    if ((await this.branchHead(name, ref)) === null) return null;
+    const per = Math.max(1, Math.min(100, limit));
+    const r = await this.request<{ sha?: string }[]>(
+      'GET',
+      `${repo}/commits?sha=${encodeURIComponent(ref)}&per_page=${per}`,
+      {
+        allow: [404, 409],
+      },
+    );
+    if (r.status !== 200 || !Array.isArray(r.body)) return null;
+    return r.body.map((c) => c.sha ?? '').filter(Boolean);
   }
 
   /** The commit a branch, tag or (short) sha names; null when none does. */

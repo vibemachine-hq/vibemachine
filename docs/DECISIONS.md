@@ -4366,3 +4366,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   without a gate, only repeats the earlier result (green only after a green gate). For the same reason only a green
   gate counts as tested; a red develop head is tested again the next night (this changes VM-1386's "any result",
   which a failed decision would otherwise have made permanent).
+
+- **2026-12-09 — nightly-promote merges the newest gated develop commit even after develop moved on (task VM-1405,
+  global controller review).** Runs merge into develop around the clock (20–50 merges a day), so by the 07:00
+  promotion the head has almost always moved past the commit the 01:00 `Nightly gate` tested, and VM-1388's "a
+  develop that moved since the check merges nothing" would rarely advance main. The gate step now searches
+  (`check_ci` `search: 50`) for the newest develop commit with a green `Nightly gate`, and `merge` with `expect`
+  merges exactly that commit (`MergeBranchInput.sha`) on hosts that can (`capabilities.mergeCommit`: GitHub, built-in);
+  hosts that merge only branch heads keep refusing when the head moved. Still never an untested commit; this replaces
+  VM-1388's "moved since the check merges nothing" for hosts that merge a commit.

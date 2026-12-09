@@ -43,6 +43,8 @@ export class FakeGitProvider implements GitProvider {
     pullRequests: false,
     branchProtection: true,
     merge: true,
+    /** VM-1405: `mergeBranch` honours `sha`; a test sets it false for a host that merges only branch heads. */
+    mergeCommit: true as boolean,
   };
   /**
    * Outcome of `mergeBranch` per `repo:head` (default `merged`); a test sets `conflict` etc. Merged heads are recorded
@@ -72,6 +74,8 @@ export class FakeGitProvider implements GitProvider {
   readonly issues = new Map<string, ProviderIssue[]>();
   /** Branch heads by `repo:branch` (task VM-14). */
   readonly heads = new Map<string, string>();
+  /** The newest commits of a branch by `repo:branch`, newest first (VM-1405, `recentCommits`). */
+  readonly history = new Map<string, string[]>();
   /** CI checks of a commit by `repo:sha` (task VM-1356; read by `branchChecks` once {@link withChecks} turned it on). */
   readonly checks = new Map<string, ProviderCheck[]>();
   /** Absent until a test calls {@link withChecks}: providers without it are not polled for CI. */
@@ -343,11 +347,20 @@ export class FakeGitProvider implements GitProvider {
     return this.heads.get(`${repo}:${branch}`) ?? null;
   }
 
-  /** A branch (`heads`), a tag (`tags`) or a commit sha seen in either → the commit; else null (task VM-1359). */
+  /** The newest commits of a branch (VM-1405): its `history` (newest first), else just its head. */
+  async recentCommits(repo: string, ref: string, limit: number): Promise<string[] | null> {
+    this.guard(`recentCommits:${repo}:${ref}`);
+    const head = this.heads.get(`${repo}:${ref}`);
+    if (!head) return null;
+    return (this.history.get(`${repo}:${ref}`) ?? [head]).slice(0, limit);
+  }
+
+  /** A branch (`heads`), a tag (`tags`) or a commit sha seen in either or a `history` → the commit; else null (task VM-1359). */
   private commitOf(repo: string, ref: string): string | null {
-    const known = [...this.heads.entries(), ...this.tags.entries()]
-      .filter(([k]) => k.startsWith(`${repo}:`))
-      .map(([, v]) => v);
+    const known = [
+      ...[...this.heads.entries(), ...this.tags.entries()].filter(([k]) => k.startsWith(`${repo}:`)).map(([, v]) => v),
+      ...[...this.history.entries()].filter(([k]) => k.startsWith(`${repo}:`)).flatMap(([, v]) => v),
+    ];
     return (
       this.heads.get(`${repo}:${ref}`) ??
       this.tags.get(`${repo}:${ref}`) ??
