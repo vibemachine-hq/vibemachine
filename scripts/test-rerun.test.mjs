@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { errorLine, flakyFailures, flakyTests } from './e2e-select.mjs';
+import { errorLine, failedTests, flakyFailures, flakyTests, githubReport } from './e2e-select.mjs';
 import { classify, failedFiles, rerunOptions } from './test-rerun.mjs';
 
 const report = (files, success = false) => ({
@@ -100,11 +100,56 @@ describe('e2e flaky tests from the Playwright JSON report', () => {
     expect(flakyFailures(rep)).toEqual([
       {
         test: '[phone] setup.spec.ts:48 › wizard',
+        file: 'setup.spec.ts',
+        line: 48,
         status: 'timedOut',
         error: 'Error: expect(locator).toBeVisible() failed (at e2e/setup.spec.ts:112)',
       },
     ]);
     expect(errorLine(undefined)).toBe('no error recorded');
     expect(errorLine({ value: 'boom' })).toBe('boom');
+  });
+
+  it('failed tests carry the error of their last attempt; GitHub gets annotations and a summary (VM-1466)', () => {
+    const attempt = (message) => ({ status: 'failed', error: { message } });
+    const rep = {
+      suites: [
+        {
+          title: 'inbox.spec.ts',
+          specs: [
+            {
+              title: 'filters, 100%',
+              file: 'inbox.spec.ts',
+              line: 7,
+              tests: [
+                { projectName: 'desktop', status: 'unexpected', results: [attempt('first'), attempt('second\nmore')] },
+                { projectName: 'phone', status: 'expected', results: [{ status: 'passed' }] },
+                { projectName: 'phone', status: 'flaky', results: [attempt('a|b'), { status: 'passed' }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const failed = failedTests(rep);
+    expect(failed).toEqual([
+      {
+        test: '[desktop] inbox.spec.ts:7 › filters, 100%',
+        file: 'inbox.spec.ts',
+        line: 7,
+        status: 'failed',
+        error: 'second',
+      },
+    ]);
+    const gh = githubReport({ failed, flaky: flakyFailures(rep), outside: ['worker crashed'] });
+    expect(gh.annotations).toEqual([
+      '::error file=e2e/inbox.spec.ts,line=7,title=e2e failed%3A [desktop] inbox.spec.ts%3A7 › filters%2C 100%25::second',
+      '::error title=e2e error outside any test::worker crashed',
+      '::warning file=e2e/inbox.spec.ts,line=7,title=e2e flaky%3A [phone] inbox.spec.ts%3A7 › filters%2C 100%25::a|b',
+    ]);
+    expect(gh.summary).toContain('### Failed (1)');
+    expect(gh.summary).toContain('| [desktop] inbox.spec.ts:7 › filters, 100% | second |');
+    expect(gh.summary).toContain('| [phone] inbox.spec.ts:7 › filters, 100% | a\\|b |');
+    expect(githubReport({ failed: [], flaky: [], outside: [] }).summary).toContain('All e2e tests passed.');
   });
 });

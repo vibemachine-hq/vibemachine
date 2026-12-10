@@ -99,14 +99,25 @@ export function errorLine(error) {
  * the retry, so without it the gate summary named the test but not why it failed.
  */
 export function flakyFailures(report) {
+  return testsWithStatus(report, 'flaky');
+}
+
+/** The tests that failed on every attempt (`unexpected`), with the error of their last failed attempt (VM-1466). */
+export function failedTests(report) {
+  return testsWithStatus(report, 'unexpected');
+}
+
+function testsWithStatus(report, status) {
   const out = [];
   const walk = (suite, titles) => {
     for (const spec of suite.specs ?? []) {
       for (const t of spec.tests ?? []) {
-        if (t.status === 'flaky') {
-          const failed = (t.results ?? []).find((r) => r.status !== 'passed' && r.status !== 'skipped');
+        if (t.status === status) {
+          const failed = (t.results ?? []).findLast((r) => r.status !== 'passed' && r.status !== 'skipped');
           out.push({
             test: `[${t.projectName}] ${spec.file}:${spec.line} › ${[...titles, spec.title].join(' › ')}`,
+            file: spec.file,
+            line: spec.line,
             error: errorLine(failed?.error ?? failed?.errors?.[0]),
             status: failed?.status ?? 'unknown',
           });
@@ -118,6 +129,51 @@ export function flakyFailures(report) {
   };
   for (const suite of report?.suites ?? []) walk(suite, []);
   return out;
+}
+
+// GitHub workflow commands need %, CR and LF escaped (and in properties also : and ,).
+const ghData = (s) => String(s).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+const ghProp = (s) => ghData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
+
+/**
+ * GitHub Actions output for the e2e results (VM-1466): one annotation per failed (error) and flaky (warning) test and
+ * a Markdown job summary. Annotations and the summary are readable without repo admin rights (the job log is not), so
+ * a CI-failure task can name the failing tests. GitHub keeps at most 10 annotations of a kind per step: the summary
+ * lists every test.
+ */
+export function githubReport({ failed, flaky, outside }) {
+  const annotations = [
+    ...failed.map(
+      (f) =>
+        `::error file=e2e/${ghProp(f.file)},line=${f.line},title=${ghProp(`e2e failed: ${f.test}`)}::${ghData(f.error)}`,
+    ),
+    ...outside.map((e) => `::error title=e2e error outside any test::${ghData(e)}`),
+    ...flaky.map(
+      (f) =>
+        `::warning file=e2e/${ghProp(f.file)},line=${f.line},title=${ghProp(`e2e flaky: ${f.test}`)}::${ghData(f.error)}`,
+    ),
+  ];
+  const md = (s) => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const section = (title, rows) =>
+    rows.length ? [`### ${title} (${rows.length})`, '', '| Test | Error |', '| --- | --- |', ...rows, ''] : [];
+  const summary = [
+    '## e2e',
+    '',
+    ...(failed.length || flaky.length || outside.length ? [] : ['All e2e tests passed.', '']),
+    ...section(
+      'Failed',
+      failed.map((f) => `| ${md(f.test)} | ${md(f.error)} |`),
+    ),
+    ...section(
+      'Errors outside any test',
+      outside.map((e) => `| — | ${md(e)} |`),
+    ),
+    ...section(
+      'Flaky (passed on the retry)',
+      flaky.map((f) => `| ${md(f.test)} | ${md(f.error)} |`),
+    ),
+  ].join('\n');
+  return { annotations, summary };
 }
 
 const git = (...a) => spawnSync('git', a, { encoding: 'utf8' });
@@ -177,6 +233,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${note}\n`);
   let status = 0;
   const flaky = [];
+  const failed = [];
   const outside = [];
   const tmp = mkdtempSync(join(tmpdir(), 'vibem-e2e-select-'));
   for (const [i, extra] of runs.entries()) {
@@ -189,6 +246,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     try {
       const report = JSON.parse(readFileSync(json, 'utf8'));
       flaky.push(...flakyFailures(report));
+      failed.push(...failedTests(report));
       // Errors outside any test (a worker fixture, an unhandled rejection): Playwright only counts them at the end.
       outside.push(...(report.errors ?? []).map(errorLine));
     } catch {
@@ -214,6 +272,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (process.env.VIBEM_GATE_NOTE_FILE) {
       appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `e2e errors outside any test: ${outside.join('; ')}\n`);
     }
+  }
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const gh = githubReport({ failed, flaky, outside });
+    for (const a of gh.annotations) console.log(a);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${gh.summary}\n`);
   }
   process.exit(status);
 }
