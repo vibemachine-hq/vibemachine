@@ -12,6 +12,9 @@
 # a setup code and writes .env (install method, run image); a re-run keeps the user's .env lines; after the owner
 # setup a re-run says so; --uninstall keeps the data (a new install is still set up); --uninstall --purge removes
 # volume and dir; --from-source --no-start clones the tag (a local bare repo) and points compose at its build.
+# --update (VM-1485): a node never goes ahead of its master (refused, exit 3); the master moves to another release
+# (backup, pinned image, healthy, data kept), the same release again is a no-op, and a release whose master does not
+# start is rolled back (exit 1: the previous version runs with the backup restored).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # shellcheck source=it-docker.sh
@@ -55,7 +58,7 @@ fail() {
   exit 1
 }
 mkdir -p "$work/raw/$version" "$work/bin"
-cp docker-compose.yml docker-compose.release.yml "$work/raw/$version/"
+cp docker-compose.yml docker-compose.release.yml install.sh "$work/raw/$version/"
 cat >"$work/override.yml" <<'YAML'
 services:
   master:
@@ -186,8 +189,69 @@ for _ in $(seq 60); do
   sleep 2
 done
 [ "$joined" = yes ] || { (cd "$ndir" && docker compose logs --tail 30 node >&2); fail "the node did not join the master"; }
+# 3c. --update of the node to a release newer than its master: refused before anything changes (VM-1485). The master's
+# name resolves only on the project network (inside runs the run container is on it).
+nupd() {
+  env VIBEM_INSTALL_RAW_URL="file://$work/raw" sh ./install.sh --update --dir "$ndir" "$@"
+}
+before="$(cat "$ndir/.env")"
+rc=0
+out="$(nupd --version v9.9.9 2>&1)" || rc=$?
+if it_in_run; then
+  if [ "$rc" != 3 ] || ! printf '%s' "$out" | grep -q "never goes ahead of its master"; then
+    fail "node --update past its master: exit $rc $out"
+  fi
+else
+  [ "$rc" != 0 ] || fail "node --update past its master went ahead: $out"
+fi
+[ "$(cat "$ndir/.env")" = "$before" ] || fail "a refused node --update changed .env"
 (cd "$ndir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true
 rm -rf "$ndir"
+
+# 3d. --update of the master (VM-1485): another release (the same image under a new tag), then the same one again, then
+# one whose master exits at start.
+repo_img="${registry:-ghcr.io/vibemachine-hq}/vibemachine"
+v2="$version-it.2"
+bad="$version-it.3-broken"
+for v in "$v2" "$bad"; do
+  mkdir -p "$work/raw/$v"
+  cp docker-compose.yml docker-compose.release.yml install.sh "$work/raw/$v/"
+  if [ -z "${VIBEM_IT_INSTALL_RUN_IMAGE:-}" ]; then
+    docker tag "$want_run" "${want_run%:*}:$v"
+    tagged+=("${want_run%:*}:$v")
+  fi
+done
+docker tag "$repo_img:$version" "$repo_img:$v2"
+tagged+=("$repo_img:$v2")
+# The classic builder (a run's Docker proxy allows no BuildKit session and no commit), a context of nothing but the
+# Dockerfile on stdin.
+printf 'FROM %s\nENTRYPOINT ["sh", "-c", "echo broken release >&2; exit 3"]\nCMD []\n' "$repo_img:$version" |
+  DOCKER_BUILDKIT=0 docker build -q -t "$repo_img:$bad" - >/dev/null 2>&1 || fail "could not build the broken image"
+tagged+=("$repo_img:$bad")
+setup_done() { # the owner setup is still there (data kept)
+  local m
+  m="$(cd "$dir" && docker compose ps -q master)"
+  [ -n "$m" ] && [ "$(docker exec "$m" node -e "fetch('http://127.0.0.1:3100/api/v1/auth/me').then((r) => r.json()).then((b) => console.log(b.setup_required))")" = false ]
+}
+rc=0
+out="$(inst --update --version "$v2" 2>&1)" || rc=$?
+[ "$rc" = 0 ] || fail "master --update to $v2: exit $rc $out"
+printf '%s' "$out" | grep -q "Updated: $version → $v2" || fail "no 'Updated' line: $out"
+printf '%s' "$out" | grep -q "^Backup: /" || fail "no backup before the update: $out"
+grep -qx "VIBEM_INSTALL_VERSION=$v2" "$dir/.env" || fail ".env does not name $v2 after the update"
+grep -qx "VIBEM_PORT=$port" "$dir/.env" || fail "the update lost the master's port"
+grep -qx "VIBEM_LOG_LEVEL=debug" "$dir/.env" || fail "the update dropped the user's .env line"
+setup_done || fail "data lost in the update"
+out="$(inst --update --version "$v2" 2>&1)" || fail "--update to the running version failed: $out"
+printf '%s' "$out" | grep -q "Already on $v2: nothing to do" || fail "--update to the running version did something: $out"
+rc=0
+out="$(inst --update --version "$bad" 2>&1)" || rc=$?
+[ "$rc" = 1 ] || fail "a broken release was not rolled back (exit $rc): $out"
+printf '%s' "$out" | grep -q "Restoring /" || fail "the rollback restored no backup: $out"
+printf '%s' "$out" | grep -q "Rolled back: $v2 runs again" || fail "no rollback line: $out"
+grep -qx "VIBEM_INSTALL_VERSION=$v2" "$dir/.env" || fail ".env does not name $v2 after the rollback"
+setup_done || fail "data lost in the rollback"
+echo "install-it: --update: a node never past its master, the master updated (backup, data kept), no-op, a broken release rolled back" >&2
 
 # 4. --uninstall keeps the data; a new install is still set up.
 inst --uninstall >/dev/null 2>&1 || fail "--uninstall failed"
@@ -223,5 +287,5 @@ grep -qx "VIBEM_TAG=feature-x-1" "$dir/.env" || fail ".env has no valid image ta
 grep -qx "VIBEM_RUN_IMAGE=vibemachine-run:feature-x-1" "$dir/.env" || fail ".env has no valid run image tag"
 img="$(cd "$dir" && docker compose config --format json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).services.master.image')"
 [ "$img" = vibemachine:feature-x-1 ] || fail "master image is $img, expected vibemachine:feature-x-1"
-echo "install-it: ok — errors, master address, install with URL + setup code, re-run, a node joins, uninstall keeps data, purge, from-source (also a slashed branch)" >&2
+echo "install-it: ok — errors, master address, install with URL + setup code, re-run, a node joins, --update (+ rollback), uninstall keeps data, purge, from-source (also a slashed branch)" >&2
 echo "install-it: done in ${SECONDS} s" >&2

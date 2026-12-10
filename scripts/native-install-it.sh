@@ -14,6 +14,8 @@
 #      from a file (healthy = an agent started after the restart connected to the master); without --to (task VM-590)
 #      the master from its bundle directory, then up to date, and the node from the master's
 #      GET /api/v1/native-bundles with its node token;
+#   4b. `install.sh --update` (VM-1485) on both: the master updated, a no-op, a broken release rolled back with the
+#      backup restored; the node refused past its master's version, then updated;
 #   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them and the system user
 #      install.sh created, never a user that existed before (VM-670).
 # Real systemd enable/start needs a systemd machine (`vibem test-machine` or the owner): the shim stands in for it.
@@ -333,6 +335,54 @@ self_update "$b"
 [ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.4-it ] || fail "node: current is not 1.0.4-it"
 grep -q "bundle $latest from the master at http://$a:3100" "$work/err.log" || fail "node: bundle not fetched from the master"
 echo "native-install-it: self-update without --to: the master from its bundle dir, the node from the master (node token)" >&2
+
+# ── 4b. install.sh --update (VM-1485) ──
+# The one-liner on both machines from a file:// release dir: the master to another release (bundle checked, then
+# vibem self-update), the same release again a no-op, a release whose master dies rolled back with the backup
+# restored; the node refused past its master's version (the tree's package version), then updated.
+pv="$(node -p 'require("./package.json").version')"
+up="$pv-it.1"
+upbad="$pv-it.2-broken"
+variant "$up"
+variant "$upbad" broken
+docker cp "$work/curl" "$a:/usr/local/bin/curl"
+docker cp install.sh "$a:/tmp/oneliner.sh"
+for m in "$a" "$b"; do
+  for v in "$up" "$upbad"; do
+    inside "$m" "mkdir -p /srv/rel/download/v$v"
+    docker cp "$work/srv/vibemachine-$v-linux-$arch.tar.gz" "$m:/srv/rel/download/v$v/"
+    docker cp "$work/srv/vibemachine-$v-linux-$arch.tar.gz.sha256" "$m:/srv/rel/download/v$v/"
+  done
+done
+# update <machine> <args…>: output in $out, exit code in $rc.
+update() {
+  local m="$1"
+  shift
+  rc=0
+  out="$(inside "$m" "VIBEM_INSTALL_RELEASES_URL=file:///srv/rel VIBEM_INSTALL_HEALTH_TIMEOUT=20 sh /tmp/oneliner.sh --update $*" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | sed "s/^/  $(printf '%s' "${m#vibem-test-native-}" | cut -c1): /" >&2
+}
+update "$a" --version "v$up"
+[ "$rc" = 0 ] && grep -q "Updated: 1.0.4-it → $up" <<<"$out" || fail "install.sh --update of the master: exit $rc"
+grep -q "backup: /var/lib/vibemachine/master/backups/" <<<"$out" || fail "install.sh --update took no backup"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = "releases/$up" ] || fail "master: current is not $up"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after install.sh --update"
+inside "$a" "! ls -d /opt/.vibemachine-install.* 2>/dev/null" || fail "install.sh --update left its download dir"
+update "$a" --version "v$up"
+[ "$rc" = 0 ] && grep -q "Already on $up: nothing to do" <<<"$out" || fail "--update to the running release did something: exit $rc"
+update "$a" --version "v$upbad"
+[ "$rc" = 1 ] && grep -q "restoring the backup /var/lib/vibemachine/master/backups/" <<<"$out" || fail "broken release: exit $rc, no restore"
+grep -q "rolled back: $up runs again" <<<"$out" || fail "install.sh --update did not roll the broken release back"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = "releases/$up" ] || fail "the rollback did not restore current"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after the rolled-back update"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rolled-back update"
+update "$b" --version v9.9.9
+[ "$rc" = 3 ] && grep -q "runs $pv: a node never goes ahead of its master" <<<"$out" || fail "node --update past its master: exit $rc"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.4-it ] || fail "a refused node update changed current"
+update "$b" --version "v$up"
+[ "$rc" = 0 ] && grep -q "Updated: 1.0.4-it → $up" <<<"$out" || fail "install.sh --update of the node: exit $rc"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = "releases/$up" ] || fail "node: current is not $up"
+echo "native-install-it: install.sh --update: master updated (backup), no-op, broken release rolled back with the backup; node refused past its master, then updated" >&2
 
 # ── 5. uninstall ──
 stop_unit "$a" vibemachine-master
