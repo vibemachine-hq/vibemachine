@@ -649,8 +649,8 @@ test('workshop: automations and schedules', async ({ page }, info) => {
     await page.goto(`${base()}/projects/tcl-tv-cleanup/runbooks`);
     await settle(page);
     await page
-      .getByRole('article', { name: 'Runbook Re-apply debloat' })
-      .getByRole('button', { name: 'Run now' })
+      .getByRole('listitem', { name: 'Runbook Re-apply debloat' })
+      .getByRole('button', { name: 'Run Re-apply debloat now' })
       .click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('button', { name: 'Run now' })).toBeDisabled();
@@ -686,7 +686,7 @@ test('workshop: automations and schedules', async ({ page }, info) => {
 
   await step(
     page,
-    'workshop runbooks: cards size to content, the policy switch only with a schedule (VM-429)',
+    'workshop runbooks: one row each, the policy switch only with a schedule or trigger (VM-429, VM-1445)',
     async () => {
       const w = watch(page);
       // One theme since VM-1436: the screen sweeps render both.
@@ -696,19 +696,21 @@ test('workshop: automations and schedules', async ({ page }, info) => {
         await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
         await page.reload();
         await settle(page);
-        const debloat = page.getByRole('article', { name: 'Runbook Re-apply debloat' });
-        const firmware = page.getByRole('article', { name: 'Runbook Firmware check' });
+        // VM-1445: AutomationRow rows (listitems); Edit/Schedule/Delete in the row's ⋮ menu.
+        const debloat = page.getByRole('listitem', { name: 'Runbook Re-apply debloat' });
+        const firmware = page.getByRole('listitem', { name: 'Runbook Firmware check' });
         await expect(firmware).toContainText('on demand only');
         await expect(firmware.getByRole('radiogroup')).toHaveCount(0);
         await expect(firmware).not.toContainText('When scheduled');
         await expect(debloat).toContainText('When scheduled');
-        // A device trigger (VM-31): shown on the card, and its runs follow the ask | auto switch.
-        const reconnect = page.getByRole('article', { name: 'Runbook Check ads after reconnect' });
+        // A device trigger (VM-31): shown on the row, and its runs follow the ask | auto switch.
+        const reconnect = page.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
         await expect(reconnect).toContainText('when TCL TV comes online');
         await expect(reconnect).toContainText('When triggered');
         await expect(reconnect.getByRole('radiogroup')).toBeVisible();
         if (theme === 'light') {
-          await reconnect.getByRole('button', { name: 'Edit Check ads after reconnect' }).click();
+          await reconnect.getByRole('button', { name: 'Check ads after reconnect: edit, schedule, delete' }).click();
+          await reconnect.getByRole('menuitem', { name: 'Edit Check ads after reconnect' }).click();
           const dialog = page.getByRole('dialog');
           const device = dialog.getByRole('textbox', { name: /Run when this device comes online/ });
           await expect(device).toHaveValue('TCL TV');
@@ -721,18 +723,14 @@ test('workshop: automations and schedules', async ({ page }, info) => {
           await check(page, w, info, 'workshop-runbook-trigger-dialog');
           await dialog.getByRole('button', { name: 'Cancel' }).click();
         }
-        // Side by side on desktop: the short card keeps its own height.
-        const [a, b] = [await debloat.boundingBox(), await firmware.boundingBox()];
-        if (info.project.name === 'desktop') expect(b!.height).toBeLessThan(a!.height - 20);
         await check(page, w, info, `workshop-runbooks-${theme}`);
       }
-      // A product's empty Runbooks tab uses product copy (the example of the TV workshop belongs there only).
+      // A product's empty Runbooks section (Automation tab, VM-1445) uses product copy (the example of the TV workshop
+      // belongs there only).
       await page.goto(`${base()}/projects/shop/runbooks`);
       await settle(page);
-      const empty = page
-        .locator('section')
-        .filter({ has: page.getByRole('heading', { name: 'No runbooks yet' }) })
-        .last();
+      const empty = page.getByRole('region', { name: 'Runbooks', exact: true });
+      await expect(empty).toContainText('No runbooks yet.');
       await expect(empty).toContainText('Ask the controller');
       await expect(empty).not.toContainText(/TV|in a chat/);
     },
@@ -835,7 +833,8 @@ test('workshop: automations and schedules', async ({ page }, info) => {
         .toMatch(/^Live smoke: \d+ providers need test-account tokens$/);
       await check(page, w, info, 'schedule-live-smoke-row');
       // Clean up (other screens list global schedules).
-      await row.getByRole('button', { name: `Delete ${name}` }).click();
+      await row.getByRole('button', { name: `${name}: edit, delete` }).click();
+      await row.getByRole('menuitem', { name: `Delete ${name}` }).click();
       await page
         .getByRole('dialog')
         .getByRole('button', { name: /^Delete/ })
