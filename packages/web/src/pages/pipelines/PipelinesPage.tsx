@@ -15,8 +15,8 @@ import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
-import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
+import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { PipelineEditor } from './PipelineEditor.js';
 import { PipelineRunView, PipelineRunsList, RunStatus } from './PipelineRuns.js';
 import {
@@ -82,19 +82,26 @@ function PipelineList({ project, base }: { project: Project | null; base: string
   const projects = useProjects();
   const navigate = useNavigate();
   const items = list.data ?? [];
-  const projectOf = (id: string | null) => (id ? projects.data?.find((p) => p.id === id) : undefined);
+  // On a project's page its pipelines are its own: no lookup in the project list needed.
+  const projectOf = (id: string | null) =>
+    id ? (project?.id === id ? project : projects.data?.find((p) => p.id === id)) : undefined;
   return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Pipelines">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold">Pipelines</h2>
-        <span className="text-[12px] text-tx3">{items.length || ''}</span>
-        <span className="ml-auto">
-          <Button kind="primary" onClick={() => navigate(`${base}/${NEW_SEGMENT}`)} label="New pipeline">
-            <Plus size={14} aria-hidden="true" />
-            <span>Pipeline</span>
-          </Button>
-        </span>
-      </div>
+    <AutomationSection
+      id="Pipelines"
+      title="Pipelines"
+      count={items.length}
+      actions={
+        // One primary per view: the global page's; on the Automation tab every add button is secondary (VM-1445).
+        <Button
+          kind={project ? 'secondary' : 'primary'}
+          onClick={() => navigate(`${base}/${NEW_SEGMENT}`)}
+          label="New pipeline"
+        >
+          <Plus size={14} aria-hidden="true" />
+          <span>Pipeline</span>
+        </Button>
+      }
+    >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
       ) : list.isPending ? (
@@ -108,10 +115,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
             : 'Global pipelines have no repos; project pipelines live on their project’s page.'}
         </EmptyState>
       ) : (
-        <ul
-          className="flex min-w-0 flex-col divide-y divide-bd rounded-lg border border-bd bg-s1"
-          aria-label="Pipeline list"
-        >
+        <AutomationRows label="Pipeline list">
           {items.map((p) => {
             const owner = projectOf(p.project_id);
             const href = p.project_id
@@ -120,48 +124,90 @@ function PipelineList({ project, base }: { project: Project | null; base: string
                 : null
               : `${pipelinesBase(null)}/${p.name}`;
             return (
-              // The whole row opens the pipeline (task 534 pattern); on phones its links are 44 px tall (VM-1253).
-              <li
-                key={p.id}
-                {...(href ? rowProps() : {})}
-                className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 max-md:px-3 ${href ? ROW : ''}`}
-              >
-                <Workflow size={15} className="shrink-0 text-tx3" aria-hidden="true" />
-                <div className="flex min-w-0 flex-1 flex-col">
-                  <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    {href ? (
-                      <RowLink
-                        to={href}
-                        className="font-mono text-[13px] font-semibold break-all text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
-                      >
-                        {p.name}
-                      </RowLink>
-                    ) : (
-                      <span className="font-mono text-[13px] font-semibold">{p.name}</span>
-                    )}
-                    {!project ? (
-                      <Pill tone={p.project_id ? 'tx2' : 'ac'}>
-                        {p.project_id ? (owner?.name ?? 'project') : 'global'}
-                      </Pill>
-                    ) : null}
-                    {p.enabled ? null : <Pill tone="gray">disabled</Pill>}
-                    {p.approval ? <Pill tone="yellow">approval</Pill> : null}
-                  </div>
-                  {p.description ? (
-                    <p className="line-clamp-2 text-[12px] break-words text-tx2">{p.description}</p>
-                  ) : null}
-                  <p className="text-[12px] break-words text-tx3">
-                    {p.triggers.length ? p.triggers.map(triggerText).join(' · ') : 'no trigger'} · {p.steps.length} step
-                    {p.steps.length === 1 ? '' : 's'}
-                  </p>
-                </div>
-                <LastRun pipeline={p} href={href} />
-              </li>
+              <PipelineRow key={p.id} pipeline={p} href={href} owner={project ? undefined : (owner?.name ?? null)} />
             );
           })}
-        </ul>
+        </AutomationRows>
       )}
-    </section>
+    </AutomationSection>
+  );
+}
+
+/** One pipeline as an Automation row (VM-1445): name (opens it), triggers, last run, Run…, ⋮ Edit / Test / Runs / Delete. */
+function PipelineRow({
+  pipeline: p,
+  href,
+  owner,
+}: {
+  pipeline: Pipeline;
+  /** Its page; null when its project is not listed. */
+  href: string | null;
+  /** The global list: its project's name (null = a project not listed); undefined on a project's page. */
+  owner?: string | null | undefined;
+}) {
+  const navigate = useNavigate();
+  const [dialog, setDialog] = useState<'test' | 'run' | 'delete' | null>(null);
+  const base = href ? href.slice(0, href.lastIndexOf('/')) : '';
+  const trigger = `${p.triggers.length ? p.triggers.map(triggerText).join(' · ') : 'no trigger'} · ${p.steps.length} step${
+    p.steps.length === 1 ? '' : 's'
+  }${p.approval ? ' · approval' : ''}`;
+  return (
+    <AutomationRow
+      label={`Pipeline ${p.name}`}
+      off={!p.enabled}
+      icon={<Workflow size={14} aria-hidden="true" />}
+      name={
+        <span className="flex min-w-0 flex-wrap items-center gap-2">
+          {href ? (
+            <Link
+              to={href}
+              className="font-mono break-all text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+            >
+              {p.name}
+            </Link>
+          ) : (
+            <span className="font-mono">{p.name}</span>
+          )}
+          {owner !== undefined ? (
+            <Pill tone={p.project_id ? 'tx2' : 'ac'}>{p.project_id ? (owner ?? 'project') : 'global'}</Pill>
+          ) : null}
+          {p.enabled ? null : <Pill tone="gray">disabled</Pill>}
+        </span>
+      }
+      summary={p.description ? <span title={p.description}>{p.description}</span> : undefined}
+      trigger={trigger}
+      last={<LastRun pipeline={p} href={href} />}
+      actions={
+        href ? (
+          <button
+            type="button"
+            className={ROW_BUTTON}
+            onClick={() => setDialog('run')}
+            disabled={!p.enabled}
+            title={p.enabled ? undefined : 'The pipeline is disabled'}
+            aria-label={`Run ${p.name}…`}
+          >
+            <Play size={12} aria-hidden="true" />
+            <span className="max-md:sr-only">Run…</span>
+          </button>
+        ) : null
+      }
+      menuLabel={`${p.name}: edit, test, runs, delete`}
+      menu={
+        href
+          ? [
+              { label: 'Edit', aria: `Edit ${p.name}`, onSelect: () => navigate(href) },
+              { label: 'Test…', aria: `Test ${p.name}`, onSelect: () => setDialog('test') },
+              { label: 'Runs', aria: `Runs of ${p.name}`, onSelect: () => navigate(`${href}/runs`) },
+              { label: 'Delete…', aria: `Delete ${p.name}`, danger: true, onSelect: () => setDialog('delete') },
+            ]
+          : []
+      }
+    >
+      {dialog === 'test' ? <TestDialog pipeline={p} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'run' ? <RunDialog pipeline={p} base={base} onClose={() => setDialog(null)} /> : null}
+      {dialog === 'delete' ? <DeleteDialog pipeline={p} base="" onClose={() => setDialog(null)} /> : null}
+    </AutomationRow>
   );
 }
 
@@ -565,7 +611,9 @@ function DeleteDialog({ pipeline, base, onClose }: { pipeline: Pipeline; base: s
     mutationFn: () => api.ops.deletePipeline({ params: { id: pipeline.id } }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ['pipelines', 'list'] });
-      navigate(base, { replace: true });
+      // From its page: back to the list; from a list row (no base): the row goes away.
+      if (base) navigate(base, { replace: true });
+      else onClose();
     },
   });
   return (

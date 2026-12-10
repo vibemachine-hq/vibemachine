@@ -9,12 +9,13 @@
 import type { Project } from '@vibem/shared';
 import { Copy, Inbox, Info, MoreVertical, Pencil, Pin, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { Link, useLocation } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import { usePins } from '../ui/pins.js';
-import { AutomationsPanel } from './automations/AutomationsPanel.js';
+import { AutomationsPanel, ExecutionLogLine, useRules } from './automations/AutomationsPanel.js';
 import { SchedulesSection } from './automations/SchedulesSection.js';
-import { PipelinesPage } from './pipelines/PipelinesPage.js';
-import { RunbooksPage } from './workshop/RunbooksPage.js';
+import { PipelinesPage, usePipelineList } from './pipelines/PipelinesPage.js';
+import { RunbooksPage, useProjectSchedules, useRunbookList } from './workshop/RunbooksPage.js';
+import { Segmented } from './controls.js';
 
 /** Where an old project URL moved: `to` (absolute, with its query) and the toast's text; `key` = the old tab. */
 export interface MovedTab {
@@ -256,14 +257,30 @@ export function ProjectMenu({ project, onRename }: { project: Project; onRename:
   );
 }
 
+/** The Automation tab's sections, in page order; `rules` is also the old Automations tab's anchor. */
+export const AUTOMATION_SECTIONS = ['pipelines', 'rules', 'schedules', 'runbooks'] as const;
+export type AutomationSectionId = (typeof AUTOMATION_SECTIONS)[number];
+
+/** `?section=` → the one shown at 1280 (null = All); unknown values show all. */
+export function automationSection(raw: string | null): AutomationSectionId | null {
+  return (AUTOMATION_SECTIONS as readonly string[]).includes(raw ?? '') ? (raw as AutomationSectionId) : null;
+}
+
 /**
- * The Automation tab (design VM-1426): pipelines, rules with their schedules, and runbooks of the project on one page,
- * each a section with its anchor (`#pipelines`, `#rules`, `#runbooks`). A pipeline's own pages live below it
- * (`automation/pipelines/<name>…`). Until VM-1445 redraws them as compact rows, the sections are today's pages.
+ * The Automation tab (VM-1445, design VM-1426 artboard 07): Pipelines, Rules, Schedules and Runbooks of the project on
+ * one page as `AutomationSection`s of one-line `AutomationRow`s, then the execution log line. At 1280 a section switch
+ * (All · Pipelines n · Rules n · Schedules n · Runbooks n, `?section=`) shows one; phones list them all. Each section
+ * keeps its anchor (`#pipelines`, `#rules`, `#schedules`, `#runbooks`: the old tabs redirect there). A pipeline's own
+ * pages live below it (`automation/pipelines/<name>…`).
  */
 export function AutomationTab({ project, sub }: { project: Project; sub: string }) {
   const location = useLocation();
+  const [params, setParams] = useSearchParams();
   const [head, ...rest] = sub.split('/');
+  const pipelines = usePipelineList(project);
+  const { rules } = useRules(project);
+  const schedules = useProjectSchedules(project.id);
+  const runbooks = useRunbookList(project.id);
   useEffect(() => {
     const id = location.hash.slice(1);
     if (!id) return;
@@ -272,38 +289,63 @@ export function AutomationTab({ project, sub }: { project: Project; sub: string 
   if (head === 'pipelines' && rest.length > 0) {
     return <PipelinesPage project={project} sub={rest.join('/')} />;
   }
-  // Anchors only: each page below names its own region and heading ("Pipelines", "Automations", "Runbooks").
-  const section = (id: string, body: React.ReactNode) => (
-    <div id={`automation-${id}`} className="flex min-w-0 scroll-mt-[var(--vm-head,0px)] flex-col gap-3">
+  const only = automationSection(params.get('section'));
+  const counts: Record<AutomationSectionId, number | undefined> = {
+    pipelines: pipelines.data?.length,
+    rules: rules.length,
+    schedules: schedules.data?.length,
+    runbooks: runbooks.data?.length,
+  };
+  const labels: Record<AutomationSectionId, string> = {
+    pipelines: 'Pipelines',
+    rules: 'Rules',
+    schedules: 'Schedules',
+    runbooks: 'Runbooks',
+  };
+  const pick = (v: 'all' | AutomationSectionId) => {
+    const next = new URLSearchParams(params);
+    if (v === 'all') next.delete('section');
+    else next.set('section', v);
+    setParams(next, { replace: true });
+  };
+  // Anchors only: each section names its own region and heading. Not the chosen one: hidden at 1280, listed on phones.
+  const section = (id: AutomationSectionId, body: React.ReactNode) => (
+    <div
+      id={`automation-${id}`}
+      className={`flex min-w-0 scroll-mt-[var(--vm-head,0px)] flex-col ${only && only !== id ? 'md:hidden' : ''}`}
+    >
       {body}
     </div>
   );
   return (
-    <div className="flex min-w-0 flex-col gap-8">
-      <nav aria-label="Automation sections" className="flex gap-1.5">
-        {[
-          ['pipelines', 'Pipelines'],
-          ['rules', 'Rules'],
-          ['runbooks', 'Runbooks'],
-        ].map(([id, label]) => (
-          <a
-            key={id}
-            href={`#${id}`}
-            className="inline-flex h-8 items-center rounded-full border border-bd px-3 text-[12px] text-tx2 hover:bg-s2 max-md:h-10"
-          >
-            {label}
-          </a>
-        ))}
-      </nav>
+    <div className="flex min-w-0 flex-col gap-6">
+      <div className="max-md:hidden">
+        <Segmented
+          label="Section"
+          value={only ?? 'all'}
+          options={['all', ...AUTOMATION_SECTIONS] as const}
+          labels={{
+            all: 'All',
+            ...Object.fromEntries(
+              AUTOMATION_SECTIONS.map((id) => [
+                id,
+                <span key={id}>
+                  {labels[id]}
+                  {counts[id] === undefined ? null : (
+                    <span className="ml-1.5 font-mono text-[11px] text-tx3">{counts[id]}</span>
+                  )}
+                </span>,
+              ]),
+            ),
+          }}
+          onChange={pick}
+        />
+      </div>
       {section('pipelines', <PipelinesPage project={project} sub="" />)}
-      {section(
-        'rules',
-        <div className="flex min-w-0 flex-col gap-6">
-          <AutomationsPanel project={project} />
-          <SchedulesSection project={project} />
-        </div>,
-      )}
-      {section('runbooks', <RunbooksPage project={project} />)}
+      {section('rules', <AutomationsPanel project={project} log={false} />)}
+      {section('schedules', <SchedulesSection project={project} />)}
+      {section('runbooks', <RunbooksPage project={project} primary={false} />)}
+      <ExecutionLogLine project={project} />
     </div>
   );
 }
