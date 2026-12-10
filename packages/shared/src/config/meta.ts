@@ -10,6 +10,7 @@
 import { z } from 'zod';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { PROVIDERS } from '../schemas/common.js';
+import { BACKUP_PARTS } from './enums.js';
 import {
   ConfigSchema,
   DEFAULT_CONFIG,
@@ -2257,6 +2258,24 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         "Include the built-in container registry's images. They are large and can be rebuilt, so this is off.",
       control: sw,
       effect: 'immediate',
+    },
+    'backups.parts': {
+      label: 'Parts of scheduled backups',
+      description:
+        'What scheduled backups (and Back up now without a choice) hold. Empty = everything, transcripts and the ' +
+        'registry by their switches. A backup with the vault key opens every secret in it.',
+      control: chips(BACKUP_PARTS, {
+        database: 'Database',
+        vault_key: 'Vault key',
+        tls: 'Internal TLS',
+        git: 'Built-in git repos',
+        artifacts: 'Artifacts',
+        transcripts: 'Transcripts',
+        registry: 'Registry images',
+        node: 'Node settings',
+      }),
+      effect: 'immediate',
+      nullLabel: 'everything',
     },
     'whats_new.smoke_check': {
       label: 'Smoke check after an update',

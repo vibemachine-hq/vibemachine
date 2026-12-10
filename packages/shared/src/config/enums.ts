@@ -14,3 +14,19 @@ export type Effort = (typeof EFFORTS)[number];
 /** Where built images live (task VM-206; `builtin` = the master's own registry, the default since VM-292). */
 export const REGISTRY_KINDS = ['builtin', 'none', 'gitea', 'external'] as const;
 export type RegistryKind = (typeof REGISTRY_KINDS)[number];
+
+/**
+ * Parts a backup may hold (VM-1530): the database (with the doctor's state), the vault key (`master.key`, only when it
+ * lives in the data dir), the internal TLS CA, built-in git repos, artifacts, run transcripts, the built-in container
+ * registry's images and the in-process node's identity and settings.
+ */
+export const BACKUP_PARTS = [
+  'database',
+  'vault_key',
+  'tls',
+  'git',
+  'artifacts',
+  'transcripts',
+  'registry',
+  'node',
+] as const;

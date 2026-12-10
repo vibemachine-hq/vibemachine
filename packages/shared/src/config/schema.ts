@@ -5,7 +5,7 @@ import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
-import { EFFORTS, REGISTRY_KINDS } from './enums.js';
+import { BACKUP_PARTS, EFFORTS, REGISTRY_KINDS } from './enums.js';
 import { PermissionRoleDoc, PermissionUntilDoc } from '../permissions.js';
 import { PERMISSION_ROLES } from '../permissions-catalog.js';
 
@@ -1284,6 +1284,15 @@ function build() {
       transcripts: z.boolean(),
       /** Include the built-in container registry's images (large; they can be rebuilt). */
       registry: z.boolean(),
+      /**
+       * Parts of scheduled backups and of `POST /backup` without `parts` (VM-1530); null = every part, transcripts and
+       * the registry by the two switches above.
+       */
+      parts: z
+        .array(z.enum(BACKUP_PARTS))
+        .min(1)
+        .refine((a) => new Set(a).size === a.length, 'parts must be unique')
+        .nullable(),
     }),
     /**
      * "What's new" after a master update (task VM-1132): `smoke_check` = after each update, GET the key pages (`/`,
@@ -1906,7 +1915,7 @@ export const DEFAULT_CONFIG: Config = {
   activity: { retention_days: 180 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
-  backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
+  backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
   whats_new: { smoke_check: false },
   updates: { check: true, channel: 'stable', interval_hours: 6, auto_apply: false },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },

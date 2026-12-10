@@ -14,6 +14,15 @@ export interface CliIO {
   /** Binary files (artifacts, task 155). */
   readBytes?(path: string): Promise<Uint8Array>;
   writeBytes?(path: string, data: Uint8Array, opts?: { overwrite?: boolean }): Promise<void>;
+  /**
+   * Streams a body into a file without holding it in memory (`vibem backup download`, VM-1530); returns the bytes
+   * written. A failed or cut-off stream removes the file.
+   */
+  writeStream?(
+    path: string,
+    body: ReadableStream<Uint8Array>,
+    opts?: { overwrite?: boolean; mode?: number },
+  ): Promise<number>;
   /** Writes raw bytes to stdout (`vibem artifact get <id> -o -`). */
   writeStdout?(data: Uint8Array): Promise<void>;
   /** WHATWG fetch for binary bodies (default: the global fetch). */
@@ -55,6 +64,26 @@ export async function processIO(): Promise<CliIO> {
     writeBytes: async (p, data, opts) => {
       await fs.mkdir(path.dirname(p), { recursive: true });
       await fs.writeFile(p, data, { mode: 0o644, flag: opts?.overwrite ? 'w' : 'wx' });
+    },
+    writeStream: async (p, body, opts) => {
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      const file = await fs.open(p, opts?.overwrite ? 'w' : 'wx', opts?.mode ?? 0o644);
+      let written = 0;
+      try {
+        const reader = body.getReader();
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await file.write(value);
+          written += value.byteLength;
+        }
+        await file.close();
+        return written;
+      } catch (err) {
+        await file.close().catch(() => undefined);
+        await fs.rm(p, { force: true });
+        throw err;
+      }
     },
     writeStdout: (data) =>
       new Promise<void>((resolve, reject) => process.stdout.write(data, (err) => (err ? reject(err) : resolve()))),

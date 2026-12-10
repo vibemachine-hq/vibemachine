@@ -31,6 +31,12 @@ export function fakeIO(opts: { env?: Record<string, string>; stdin?: string; fet
       bytes.set(path, data);
       return Promise.resolve();
     },
+    writeStream: async (path, body, o) => {
+      if (bytes.has(path) && !o?.overwrite) throw new Error(`EEXIST: ${path}`);
+      const data = new Uint8Array(await new Response(body).arrayBuffer());
+      bytes.set(path, data);
+      return data.byteLength;
+    },
     writeStdout: (data) => {
       io.stdoutBytes.push(data);
       return Promise.resolve();

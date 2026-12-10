@@ -10,7 +10,7 @@ import { loadEnv } from './env.js';
 import { runLocalDoctor } from './doctor/local.js';
 import { HttpError } from './errors.js';
 import { BackupService } from './backups/service.js';
-import { restoreBackup } from './backups/snapshot.js';
+import { manifestParts, restoreBackup } from './backups/snapshot.js';
 import { MasterLock } from './lock.js';
 import Database from 'better-sqlite3';
 import {
@@ -135,7 +135,7 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
       });
       const result = await service.runner(values.to ? { dir: values.to } : {})({
         job: undefined as never,
-        params: { trigger: 'admin' },
+        params: { trigger: 'admin', full: true },
         attempt: 1,
         signal: new AbortController().signal,
         progress: () => undefined,
@@ -167,6 +167,7 @@ export async function runAdmin(argv: string[], io: AdminIo, deps: AdminDeps = {}
         });
         if (result.manifest.vault_key === 'external' && !env.masterKey && !env.masterKeyFile)
           io.err('warning: VIBEM_MASTER_KEY / VIBEM_MASTER_KEY_FILE is not set here; secrets need the original key');
+        if (result.missing.length > 0) io.err(`the backup holds only: ${manifestParts(result.manifest).join(', ')}`);
         io.out(
           `restored ${result.manifest.name} (${result.restored.join(', ')}) into ${env.dataDir}; start the master now`,
         );

@@ -209,6 +209,8 @@ import {
   GcRequest,
   BackupRequest,
   BackupList,
+  BackupEstimate,
+  BackupNameParams,
   Job,
   JobAccepted,
   JobListQuery,
@@ -4008,7 +4010,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/backup',
     summary:
-      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15)',
+      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15); `parts`/`repos` pick a subset (VM-1530)',
     tags: ['jobs'],
     scopes: [O],
     body: BackupRequest,
@@ -4022,6 +4024,33 @@ const coreRoutes = defineRoutes({
     tags: ['jobs'],
     scopes: [O],
     response: BackupList,
+  },
+  getBackupEstimate: {
+    method: 'GET',
+    path: '/backups/estimate',
+    summary: 'What each backup part would take now, and the built-in git repos with their size (VM-1530)',
+    tags: ['jobs'],
+    scopes: [O],
+    response: BackupEstimate,
+  },
+  downloadBackup: {
+    method: 'GET',
+    path: '/backups/:name/download',
+    summary:
+      'A complete backup as a tar archive (`<name>.tar`; owner only: one with the vault key opens every secret, VM-1530)',
+    tags: ['jobs'],
+    scopes: [O],
+    params: BackupNameParams,
+    response: z.string().describe('binary content (application/x-tar)'),
+  },
+  deleteBackup: {
+    method: 'DELETE',
+    path: '/backups/:name',
+    summary: 'Deletes a complete backup from the backup directory (VM-1530)',
+    tags: ['jobs'],
+    scopes: [O],
+    params: BackupNameParams,
+    response: OkResponse,
   },
 
   // ── Database maintenance (task VM-461; owner, danger mode; never allow_all) ─

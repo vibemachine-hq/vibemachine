@@ -29,7 +29,7 @@ const doc = {
   ],
 } as unknown as ConfigDocument;
 
-const item = (o: Partial<BackupList['items'][number]>) => ({
+const item = (o: Partial<BackupList['items'][number]>): BackupList['items'][number] => ({
   name: 'vibem-backup-20261203T120000Z',
   path: '/data/backups/vibem-backup-20261203T120000Z',
   created_at: now,
@@ -38,7 +38,10 @@ const item = (o: Partial<BackupList['items'][number]>) => ({
   vibem_version: '0.9.0',
   trigger: 'scheduled',
   vault_key: 'included' as const,
-  parts: ['tls', 'git'],
+  parts: ['database', 'vault_key', 'tls', 'git'],
+  sizes: [],
+  repos: null,
+  sensitive: true,
   ...o,
 });
 
