@@ -57,6 +57,8 @@ describe('route capabilities (VM-898)', () => {
       'putPrompt',
       'getPermissions',
       'getProject',
+      // Names of what the project lacks, like the project itself (VM-1517).
+      'getProjectSecretNeeds',
       'listProjects',
       'getProjectHarness',
       'getHarness',
