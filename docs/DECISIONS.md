@@ -4502,3 +4502,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `set-version` pipeline (approval) sets a higher version on develop. The files that carry the version are listed in
   the pipelines (eight today) rather than discovered, so a new package must be added there. The one-line installer
   uses the latest release's install.sh (`releases/latest/download/install.sh`), never main's; nightlies install by tag.
+- **2026-12-10 — Postgres plan approved; only the quick wins start now (task VM-1066, VM-1520).** Owner decision (global
+  controller chat, inbox item of VM-1066, option a): SQLite stays the default and only database for now. Phase 0a
+  starts now: the `events` indexes (VM-1504) and a 180-day default retention of the activity log, deleted by the daily
+  gc (VM-1505). The async data layer (0b, milestone M24, VM-1506..1510), Postgres for one master (phase 1, M25,
+  VM-1511..1514) and master failover (phase 2, M26, VM-1515) stay in the backlog and start only when a trigger of
+  `docs/proposals/VM-1066-postgres.md` §10 fires: the owner wants a second server, write p95 > 20 ms for a day, lock
+  failures on 3 days, or a database above 5 GB.

@@ -3,6 +3,9 @@
 Research run `01M9GCAEXZJWCHRGD9HQQY0FT3`, 2026-12-10. Task: VM-1066 (M9, research, depends on VM-1065).
 Tree: `develop` at `6e156013`. No product code was changed.
 
+**Status: approved 2026-12-10** (owner, option a; DECISIONS.md): phase 0a now (VM-1504, VM-1505); phases 0b, 1 and 2
+as milestones M24–M26, started when a trigger of §10 fires.
+
 Evidence files (each row has a `file:line`):
 
 - [`docs/research/vm-1066/sqlite-inventory.md`](../research/vm-1066/sqlite-inventory.md): every SQLite-specific spot
