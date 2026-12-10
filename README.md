@@ -43,7 +43,7 @@ Requirements: Linux (`amd64` or `arm64`) with Docker (Compose v2), 2 GB free mem
 subscription or API key for the agents. Install the master with one line:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 ```
 
 The script is short and commented: read it first if you like

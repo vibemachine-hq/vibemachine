@@ -33,8 +33,9 @@ The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested
   commit carries the tag `v<package.json version>` skips, and the runs of one commit are serialised, so only the tag's
   run writes the commit's `sha-<short>` last (VM-1474).
 
-So a release is: prepare it on `develop` (version and changelog, steps 1–4), let the nightly flow carry it to `main`,
-then start the release pipeline and approve it (step 5).
+So a release is: let the nightly flow carry `develop` to `main` (its version is set already, step 2; notes are
+optional, step 3), then start the release pipeline and approve it (step 5). The pipeline tags `main` and moves
+`develop` to the next patch.
 
 ## Versions
 
@@ -43,8 +44,9 @@ then start the release pipeline and approve it (step 5).
   install.sh and the `stable` update channel ignore it; the `prerelease` channel offers it.
 - `X.Y.Z-nightly.YYYYMMDD`: the pre-release of a push to `main` (tasks VM-1360, VM-1386), published by
   `.github/workflows/images.yml` (`scripts/image-release.mjs` with `nightlyVersion` of `scripts/nightly.mjs`).
-  `X.Y.Z` is the next patch of `package.json`'s version (`0.5.0` → `0.5.1-nightly.…`, newer than `v0.5.0`, older than
-  `v0.5.1`), or the rc's core during an rc phase; the date is the build's (UTC). Image tags `main`, `nightly`, the
+  `X.Y.Z` is `package.json`'s version (VM-1479: `0.5.1` → `0.5.1-nightly.…`, newer than `v0.5.0`, older than
+  `v0.5.1`; if `main` still carries a version that is tagged already, its next patch), or the rc's core during an rc
+  phase; the date is the build's (UTC). Image tags `main`, `nightly`, the
   version and `sha-<short>`; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both images are out the
   job *Nightly pre-release* (VM-1476) tags the commit `X.Y.Z-nightly.YYYYMMDD` (install.sh `--version` and the
   self-update of install.sh installs read the compose files and install.sh by that name) and publishes a GitHub
@@ -55,24 +57,33 @@ then start the release pipeline and approve it (step 5).
   their git tags, and older nightly tags without a pre-release (`VIBEM_NIGHTLY_KEEP`, `DRY_RUN=1` to see what it
   would delete); releases, rcs and the images on GHCR stay. The moving git tag `nightly` of earlier builds is gone
   (the image tag `nightly` stays).
+- **Version flow (VM-1479):** `develop`'s `package.json` always carries the version the next release gets. The
+  release pipeline tags `main` `vX.Y.Z` and then moves `develop` to `X.Y.(Z+1)` (step `next-version`), so after
+  `v0.5.0` develop is `0.5.1`, its nightlies are `0.5.1-nightly.…` and the next release is `v0.5.1`. Nobody bumps a
+  patch by hand. A minor or major version is the owner's choice: the pipeline **`set-version`**
+  (`docs/pipelines/set-version.yaml`, owner approval) sets `develop` to the given version, refused unless it is a
+  valid version higher than `develop`'s (so never behind the last release); a later release then leaves `develop`
+  alone when it is ahead already.
+
+  ```sh
+  vibem pipeline run set-version -p vibe-machine --var VERSION=0.6.0 --wait
+  ```
+
 - Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
   `docs/COMPATIBILITY.md`.
+- install.sh's one line installs the latest release
+  (`https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh`, every release carries
+  install.sh), never `main`; a nightly or rc installs by its tag (`--version X.Y.Z-nightly.YYYYMMDD`, `--version
+  nightly` = the newest nightly pre-release).
 
 ## Steps
 
 1. **Start from a green `develop`.** The gate must pass on the release commit (`scripts/gate.sh`,
    `VIBEM_GATE_E2E=all`); its `Nightly gate` check decides whether it reaches `main` (step 5).
-2. **Bump the version** in the root `package.json`, every `packages/*/package.json` and `VERSION` in
-   `packages/shared/src/constants.ts`. They are always equal (`packages/master/src/build-info.test.ts` checks it), and
-   `scripts/build-info.mjs` reads the root's.
-
-   ```sh
-   v=0.5.1
-   for f in package.json packages/*/package.json; do
-     sed -i "0,/\"version\": \"[^\"]*\"/s//\"version\": \"$v\"/" "$f"
-   done
-   sed -i "s/^export const VERSION = '[^']*';/export const VERSION = '$v';/" packages/shared/src/constants.ts
-   ```
+2. **The version** is `develop`'s already ([Version flow](#versions)): the root `package.json`, every
+   `packages/*/package.json` and `VERSION` in `packages/shared/src/constants.ts`, always equal
+   (`packages/master/src/build-info.test.ts` checks it; `scripts/build-info.mjs` reads the root's). For a minor or
+   major release run `set-version` first; `v=$(node -p "require('./package.json').version")` below.
 
 3. **Release notes (optional).** Without a CHANGELOG.md section for the version the Release workflow generates the
    notes since the previous release ([Release notes](#release-notes)) and commits that section to develop. Write
@@ -98,14 +109,14 @@ then start the release pipeline and approve it (step 5).
    git tag -d v$v
    ```
 
-5. **Commit to `develop`** `chore(release): v$v (VM-<n>)` through the usual run merge (green gate). The next
-   `Nightly gate` tests it and `nightly-promote` carries it to `main` the morning after (by hand: Actions › Nightly ›
-   Run workflow, then `vibem pipeline run nightly-promote -p vibe-machine --wait`). Its pre-release images on GHCR
+5. **Let `develop` reach `main`.** The next `Nightly gate` tests the `develop` head and `nightly-promote` carries it to
+   `main` the morning after (by hand: Actions › Nightly › Run workflow, then `vibem pipeline run nightly-promote -p
+   vibe-machine --wait`). Its pre-release images on GHCR
    (`X.Y.Z-nightly.YYYYMMDD`) are what the release will be. Once `main` has the version, **start the release
    pipeline**: the Run button of `release` on the project's Pipelines page, or `vibem pipeline run release -p
    vibe-machine --wait` (the controller may start it on the owner's request). The owner approves the card in the
    inbox; nothing runs before that. The pipeline (`docs/pipelines/release.yaml`) runs on the master through the
-   project's repo host (the GitHub App `github-hq`), pushes no branch, and stops at the first failed step:
+   project's repo host (the GitHub App `github-hq`), never pushes `main`, and stops at the first failed step:
 
    | Step          | What it does                                                                                       |
    | ------------- | -------------------------------------------------------------------------------------------------- |
@@ -113,12 +124,14 @@ then start the release pipeline and approve it (step 5).
    | `new-version` | refuses a version whose tag `v<version>` exists already (git `check_tag`): bump it on develop first |
    | `main-green`  | every CI check of the `main` head is green (git `check_ci`); red or still running = stop           |
    | `tag`         | tags exactly that checked `main` commit `v<version>`, annotated `VibeMachine v<version>`           |
+   | `next-version` | moves `develop` to the next patch in every version file, one commit (git `set_version`, VM-1479); nothing when `develop` is there or beyond |
 
    The tag on GitHub starts images.yml and release.yml (step 7). Before an approval, `vibem pipeline test release
    -p vibe-machine` shows what a run would do now: the version it reads, whether the tag is free and the CI state of
    `main`. A failed run changes nothing; after a failed `tag` (e.g. a ruleset refused it) fix the cause and rerun the
    run from `tag` (`vibem pipeline rerun <run>` starts at the failed step), which tags the same checked commit even
-   when `main` moved meanwhile.
+   when `main` moved meanwhile. A failed `next-version` (the tag is out) is rerun the same way, or `develop` is set
+   with `set-version`; until then a nightly of the released version is numbered as the next patch anyway.
 
    Set up once per project (after the GitHub cutover, the App on the bypass list of `main`'s ruleset and allowed to
    create `v*` tags):
@@ -126,9 +139,13 @@ then start the release pipeline and approve it (step 5).
    ```sh
    vibem pipeline add -f docs/pipelines/nightly-promote.yaml -p vibe-machine
    vibem pipeline add -f docs/pipelines/release.yaml -p vibe-machine
+   vibem pipeline add -f docs/pipelines/set-version.yaml -p vibe-machine
    vibem pipeline test nightly-promote -p vibe-machine
    vibem pipeline test release -p vibe-machine
    ```
+
+   After a change of the files, update the saved pipelines (`vibem pipeline set <name> -f <file> -p vibe-machine`): release.yaml got
+   `next-version` with VM-1479.
 
    Up to v0.5.0 the release pipeline merged `develop` into `main` itself and tagged the merge commit (VM-1361);
    v0.5.0 was cut that way.

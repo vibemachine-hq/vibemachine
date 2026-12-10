@@ -4494,3 +4494,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   nightly's notes and commit from its pre-release (the image tag `nightly` stays). The newest 14 nightlies are kept;
   older ones lose pre-release and git tag together (their GHCR images stay). A second main push on one day moves
   that day's tag and replaces its pre-release rather than inventing a second version of the day.
+- **2026-12-10 — Versions move by themselves (task VM-1479).** Owner decisions: develop's package.json always carries
+  the version the next release gets. The release pipeline tags main and then moves develop to the next patch (git
+  `set_version`, one commit through the repo host; nothing when develop is ahead already), so nightlies take
+  package.json's version as it is (no next-patch arithmetic, except when main still carries a tagged version) and
+  pressing release again after a nightly releases the next patch. Minor and major versions are the owner's: the
+  `set-version` pipeline (approval) sets a higher version on develop. The files that carry the version are listed in
+  the pipelines (eight today) rather than discovered, so a new package must be added there. The one-line installer
+  uses the latest release's install.sh (`releases/latest/download/install.sh`), never main's; nightlies install by tag.

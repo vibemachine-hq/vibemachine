@@ -2,14 +2,14 @@
 # VibeMachine installer (tasks VM-1332, VM-1333): installs a master, or a node that joins one, with Docker Compose
 # from the published images.
 #
-#   curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+#   curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 #   curl -fsSL …/install.sh | sh -s -- --version v0.5.0 --port 3100
 #   curl -fsSL …/install.sh | sh -s -- --role node --version v0.5.0 --master https://<master>:3100 --token <join token>
 #
 # Options:
 #   --role master|node  what to install (default master); the master's Nodes › Add node prints the node line
 #   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), vX.Y.Z-rc.N, a nightly
-#                     X.Y.Z-nightly.YYYYMMDD or nightly (the newest), or main / sha-<short>;
+#                     X.Y.Z-nightly.YYYYMMDD or nightly (the newest nightly pre-release), or main / sha-<short>;
 #                     a node takes its master's (the Add node line pins it)
 #   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node): compose files,
 #                     .env, the node's data dir
@@ -209,6 +209,14 @@ if [ -z "$version" ]; then
   version="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$tmp" | head -n1)"
   rm -f "$tmp"
   [ -n "$version" ] || die "could not find the latest release on GitHub; pass --version vX.Y.Z (or main)"
+fi
+if [ "$version" = nightly ]; then
+  # The newest nightly pre-release (VM-1476: no moving `nightly` git tag); GitHub lists releases newest first.
+  tmp="$(mktemp)"
+  fetch "$API_URL/releases" "$tmp" 2>/dev/null || true
+  version="$(sed -n 's/.*"tag_name": *"\([0-9][0-9.]*-nightly\.[0-9]\{8\}\)".*/\1/p' "$tmp" | head -n1)"
+  rm -f "$tmp"
+  [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD"
 fi
 say "VibeMachine $version"
 # The image tag of the version (VM-1403): a branch like feature/x is no Docker tag; [A-Za-z0-9_.-] only, at most 128,

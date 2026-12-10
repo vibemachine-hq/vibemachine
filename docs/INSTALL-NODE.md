@@ -18,7 +18,7 @@ published release (installed with `install.sh` or the release compose, `ghcr.io/
 that is one line with the master's own version:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | \
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | \
   sh -s -- --role node --version v0.5.0 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
 ```
 

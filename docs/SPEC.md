@@ -115,7 +115,7 @@ one project.
   Compose project `vibem`. Building from source stays the base file with `--build`. `scripts/release-compose-it.sh`
   checks it (no build section, `up --no-build`, `/version` image, the master's `VIBEM_RUN_IMAGE`, the run image pulled).
 - **One-line installer (task VM-1332):** `install.sh` at the repo root, run as `curl -fsSL
-  https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh` (POSIX sh, shellcheck clean): checks
+  https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh` (POSIX sh, shellcheck clean): checks
   Linux, amd64/arm64, Docker 23+ and Compose 2.24+ (missing: prints how to install, never installs), the port, ≥ 5 GB
   free; writes the release's two compose files (from its tag; `--version`, default the latest GitHub release) and a
   `.env` (0600: `COMPOSE_PROJECT_NAME=vibem`, `COMPOSE_FILE`, `COMPOSE_PROFILES=master`, uid/gid, docker gid, node data
@@ -6992,8 +6992,9 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag, repo?, integration?, from,
-  into, message?, fast_forward?, expect?, name, ref, check?, search?, path, field?}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version, repo?,
+  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, path, field?, version, bump?,
+  files}`, run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -7027,11 +7028,18 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   key of the JSON file, which must be a string, number or boolean, else the whole file, which must be one line (at
   most 1000 characters); outputs `value` and `blob`; a missing file, invalid JSON or a missing field fails the step.
   `check_tag` (VM-1361): fails when the tag `name` exists already (naming its commit), so a release refuses a
-  version tagged before it tags anything; outputs `tag`. The reference uses (docs/RELEASING.md, VM-1388):
+  version tagged before it tags anything; outputs `tag`. `set_version {ref, version, bump?, files, message?}`
+  (VM-1479): the branch's version is the first file's (a package.json) `version`; every file gets the new one in one
+  commit through the repo host (`commitFiles`, never forced; a JSON file its first `"version"`, another file its first
+  `VERSION = '…'`, each must hold the current version there, else nothing is written); `bump: patch` = the next patch
+  of `version` (a pre-release: its X.Y.Z), nothing written when the branch is there or beyond already; without `bump`
+  exactly `version`, refused unless higher than the branch's; outputs `version`, `previous`, `sha`, `changed`. The
+  reference uses (docs/RELEASING.md, VM-1388, VM-1479):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
-  package.json on main → tag free → CI of main green → tag that checked commit; manual, approval on; up to v0.5.0 it
-  merged develop into main itself). The fields take placeholders
+  package.json on main → tag free → CI of main green → tag that checked commit → develop to the next patch; manual,
+  approval on; up to v0.5.0 it merged develop into main itself) and `docs/pipelines/set-version.yaml` (`VERSION` on
+  develop, a minor or major bump; manual, approval on). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`

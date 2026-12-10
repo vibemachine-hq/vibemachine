@@ -1,7 +1,7 @@
 # Installing the master
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 ```
 
 The one line installs the latest release on a Linux machine with Docker (amd64 or arm64): it checks the machine

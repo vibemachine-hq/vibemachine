@@ -1,7 +1,7 @@
 // The one-line Docker node install (task VM-1333). Zod-free: part of `@vibem/shared/light` for the CLI.
 
-/** The one-line installer (task VM-1332), always from the default branch; `--version` pins the release. */
-export const INSTALL_SCRIPT_URL = 'https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh';
+/** The one-line installer (tasks VM-1332, VM-1479): install.sh of the latest release, never main; `--version` pins the release. */
+export const INSTALL_SCRIPT_URL = 'https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh';
 
 /**
  * The one line that installs a Docker node of the master's release and joins it (task VM-1333): install.sh in the

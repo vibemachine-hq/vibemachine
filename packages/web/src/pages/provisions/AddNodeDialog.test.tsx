@@ -71,7 +71,7 @@ describe('Add node dialog (task 422)', () => {
       release_tag: 'v0.5.0',
     });
     expect(cmd).toBe(
-      'curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh -s -- --role node ' +
+      'curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh -s -- --role node ' +
         '--version v0.5.0 --master https://10.0.1.140:3100 --token vbm_join --ca-sha256 sha256:ab',
     );
     // A local build (release_tag null): the checkout command as before.
