@@ -125,6 +125,15 @@ one project.
   the image health check and prints the URL and the setup code (or that setup was done). The master receives
   `VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR` for the update feature. `--from-source` clones the tag and builds,
   `--no-start`, `--uninstall [--purge]`. `scripts/install-it.sh` checks it in a throwaway project.
+- **Standalone one line (task VM-1484):** `install.sh --native` (root) installs the release's native bundle instead
+  of containers: `vibemachine-<version>-linux-<arch>.tar.gz` and its `.sha256` from the GitHub release (every release
+  and nightly pre-release carries both arches, cut from the published image by `scripts/release-bundles.sh` in
+  images.yml's *Native bundles* job; github-release.sh adds them from the Images run, also to `SHA256SUMS`), refused on
+  a checksum mismatch, then the bundle's installer (§3.4): `--role master` → `master+node`, `node` joins with
+  `--master/--token/--ca-sha256/--name`; `--port`, `--user`, `--memory-max`, `--no-start` passed on; `--uninstall
+  [--purge]` runs the installed release's. Docker Engine for the runs is installed (apt `docker.io`) unless present or
+  `--no-docker`; without it runs use the host runtime, and the installer says which. Recommended for new installs
+  (owner request 2026-12-10); the Compose install stays.
 - **Nodes on published images (task VM-1333):** a master that runs a published image (`publishedImage`: a
   registry-qualified ref such as `ghcr.io/vibemachine-hq/vibemachine:<tag>`) reports its tag as `release_tag` with a
   new join token; the Add node dialog, `vibem node token create` and the owner's inbox item then give the one line

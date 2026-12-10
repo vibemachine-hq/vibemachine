@@ -166,7 +166,9 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.
    - **Release** checks the tag, writes the notes, waits for that Images run (up to 120 min), then creates the GitHub
-     Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml` and `SHA256SUMS`. If the images
+     Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, the native bundles
+     `vibemachine-<version>-linux-{amd64,arm64}.tar.gz` + `.sha256` (job *Native bundles* of that Images run, VM-1484;
+     nightlies get them too) and `SHA256SUMS` over all of them. If the images
      fail, no release is created. Fix the problem and rerun the failed jobs. A rerun replaces the notes and assets of
      an existing release. Generated notes then go into develop's CHANGELOG.md (step *CHANGELOG.md on develop*, a
      commit `docs(changelog): vX.Y.Z release notes` by `github-actions[bot]`); if that push is refused, rerun the job

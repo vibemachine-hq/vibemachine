@@ -39,16 +39,24 @@ milestones.
 
 ## Quick start
 
-Requirements: Linux (`amd64` or `arm64`) with Docker (Compose v2), 2 GB free memory, and a Claude or Codex
-subscription or API key for the agents. Install the master with one line:
+Requirements: Linux (`amd64` or `arm64`), 2 GB free memory, and a Claude or Codex subscription or API key for the
+agents. Install the master with one line, standalone as systemd services (runs in Docker containers, which it
+installs on Debian and Ubuntu):
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --native
+```
+
+or with Docker Compose (Docker with Compose v2 installed):
 
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 ```
 
 The script is short and commented: read it first if you like
-([`install.sh`](https://github.com/vibemachine-hq/vibemachine/blob/main/install.sh)). It pulls the images of the
-latest release from GHCR, starts the master on port 3100 and prints its URL and a setup code. Open the URL, enter the
+([`install.sh`](https://github.com/vibemachine-hq/vibemachine/blob/main/install.sh)). It installs the latest release
+(its checksummed bundle, or its images from GHCR), starts the master on port 3100 and prints its URL and a setup code
+(standalone: in `journalctl -u vibemachine-master`). Open the URL, enter the
 setup code, choose the owner password and follow the setup (provider accounts, git hosting, first project).
 
 - Installing step by step, from source and every environment variable: [`docs/INSTALL.md`](docs/INSTALL.md)

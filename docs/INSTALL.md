@@ -1,5 +1,22 @@
 # Installing the master
 
+Two ways, both one line on Linux (amd64 or arm64):
+
+**Standalone (recommended, VM-1484):** the master as systemd services, runs in Docker containers.
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --native
+```
+
+It downloads the release's bundle for this machine (`vibemachine-<version>-linux-<arch>.tar.gz`, its own Node.js
+inside), checks its `.sha256`, installs Docker Engine for the run containers (Debian/Ubuntu `docker.io`; `--no-docker`
+skips it: runs then use the host runtime, systemd units with weaker isolation) and installs and starts
+`vibemachine-master` (the master with its in-process node, port 3100). The setup code is in
+`journalctl -u vibemachine-master`. Options, paths, upgrades and `vibem self-update`:
+[`INSTALL-NATIVE.md`](INSTALL-NATIVE.md). Releases carry bundles since v0.5.1.
+
+**With Docker Compose:** the master and its node as containers.
+
 ```sh
 curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 ```
