@@ -2,7 +2,7 @@
 // the mock CLI — with the argv the adapters build — gives the same normalised transcript. The mock's own output
 // conforms to the output schema the conformance check applies to real CLIs.
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ProviderAdapter } from '@vibem/shared';
@@ -48,6 +48,7 @@ function replay(
   provider: 'claude' | 'codex',
   scenario: string,
   cwd: string,
+  extraEnv: Record<string, string> = {},
 ): Promise<{ lines: string[]; code: number | null }> {
   const cmd = adapters[provider].command({ runId: 'R1', prompt: 'Do the task.', model: 'haiku', effort: 'low', cwd });
   const env = {
@@ -60,6 +61,7 @@ function replay(
     GIT_COMMITTER_NAME: 'Mock',
     GIT_COMMITTER_EMAIL: 'mock@example.invalid',
     ...cmd.env,
+    ...extraEnv,
   };
   return new Promise((resolve, reject) => {
     const child = spawn(cmd.argv[0]!, cmd.argv.slice(1), { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -262,6 +264,16 @@ describe('vibem-mock record (CLI)', () => {
 });
 
 describe('the mock output conforms to the output schema', () => {
+  // One `git init` for all scenarios: each copies it (VM-1495).
+  let seed: string | undefined;
+  const seedRepo = () => {
+    if (seed) return seed;
+    seed = join(root, 'seed-repo');
+    mkdirSync(seed, { recursive: true });
+    execFileSync('git', ['init', '-q'], { cwd: seed });
+    writeFileSync(join(seed, 'README.md'), 'x\n');
+    return seed;
+  };
   const scenarios = readdirSync(SCENARIO_DIR)
     .filter((f) => f.endsWith('.yaml') && !['hang', 'stall', 'crash'].includes(f.replace(/\.yaml$/, '')))
     .map((f) => f.replace(/\.yaml$/, ''))
@@ -270,9 +282,9 @@ describe('the mock output conforms to the output schema', () => {
     for (const name of scenarios) {
       it(`${provider}: ${name}`, async () => {
         const cwd = workdir();
-        execFileSync('git', ['init', '-q'], { cwd });
-        writeFileSync(join(cwd, 'README.md'), 'x\n');
-        const r = await replay(provider, join(SCENARIO_DIR, `${name}.yaml`), cwd);
+        cpSync(seedRepo(), cwd, { recursive: true });
+        // Output shape, not timing: delay steps (loop-runaway's 3 s) run at 1 % (VM-1495).
+        const r = await replay(provider, join(SCENARIO_DIR, `${name}.yaml`), cwd, { VIBEM_MOCK_TIME_SCALE: '0.01' });
         // `noisy` prints a malformed line on purpose; everything else must be clean.
         const report = checkConformance(provider, r.lines);
         const drift = formatDrift(report.drift.filter((d) => d.kind !== 'malformed'));
