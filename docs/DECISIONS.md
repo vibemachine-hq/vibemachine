@@ -4479,3 +4479,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in the handoff, so runs and the controller see which tests failed without the owner pasting the log. The tail and
   highlights are cut on the master (timestamps and colours removed, at most five jobs and 96 KiB each) rather than
   handing over whole logs, which run to megabytes; the download redirect is followed without the token.
+- **2026-12-10 — Release notes since the previous release (task VM-1477).** Owner request: every release and
+  pre-release says what changed — a release since the previous release (all nightlies together), a nightly since the
+  previous pre-release. One generator (`scripts/release.mjs changes`) groups the commits between two refs by task key
+  into Security, Features, Fixes and Other and folds tests/CI/release chores into a count. A release no longer needs a
+  hand-written CHANGELOG.md section (one written by hand still wins): the Release workflow generates it, with the
+  `## Unreleased` notes on top, and commits it to develop afterwards, because the tag's commit on main cannot change
+  and the version bump is automatic (VM-1479). Task titles are only used where the task list is at hand (`--tasks`);
+  in GitHub Actions the commit subjects name the entries.

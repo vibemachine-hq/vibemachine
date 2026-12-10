@@ -1,8 +1,8 @@
 # Releasing VibeMachine
 
 A release is a git tag `vX.Y.Z` on `main` that equals the version in `package.json`. Pushing the tag publishes the
-multi-arch images to GHCR (`.github/workflows/images.yml`) and then a GitHub Release with the changelog section as
-notes (`.github/workflows/release.yml`). install.sh installs the latest GitHub Release by default, and masters on
+multi-arch images to GHCR (`.github/workflows/images.yml`) and then a GitHub Release whose notes say what changed
+since the previous release (`.github/workflows/release.yml`, [Release notes](#release-notes)). install.sh installs the latest GitHub Release by default, and masters on
 the `stable` update channel offer it in Settings > Updates (the `prerelease` channel offers it too).
 
 Pushing a release tag is public and cannot be taken back once images and the release are out. Agents prepare a
@@ -68,19 +68,21 @@ then start the release pipeline and approve it (step 5).
    sed -i "s/^export const VERSION = '[^']*';/export const VERSION = '$v';/" packages/shared/src/constants.ts
    ```
 
-3. **Write the changelog section.** Generate it from the commits since the last tag, using the done tasks for titles
-   and groups, then edit it by hand: merge related entries, drop internal ones, add upgrade notes.
+3. **Release notes (optional).** Without a CHANGELOG.md section for the version the Release workflow generates the
+   notes since the previous release ([Release notes](#release-notes)) and commits that section to develop. Write
+   upgrade notes (removals, breaking changes, manual steps) under `## Unreleased` any time; they go on top of the
+   generated notes. To curate the whole section instead, generate it with the done tasks' titles and edit it:
 
    ```sh
    vibem task ls --status done --all --json > /tmp/done-tasks.json
-   node scripts/release.mjs changelog --tasks /tmp/done-tasks.json --write   # section for package.json's version
+   node scripts/release.mjs changelog --tasks /tmp/done-tasks.json --to origin/main --write   # package.json's version
    $EDITOR CHANGELOG.md
    node scripts/release.mjs notes                                           # what the release notes will say
    ```
 
-   Without a previous tag, pass `--since <ref>`.
-4. **Check the release files locally.** This fails on a tag that is not the package version or on a missing
-   changelog section, exactly as the workflow does:
+   A hand-written section is used as it is.
+4. **Check the release files locally.** This fails on a tag that is not the package version, exactly as the
+   workflow does, and shows the notes it would publish:
 
    ```sh
    git tag v$v                    # local only, not pushed
@@ -140,16 +142,49 @@ then start the release pipeline and approve it (step 5).
 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.
-   - **Release** checks the tag and the changelog, waits for that Images run (up to 120 min), then creates the GitHub
+   - **Release** checks the tag, writes the notes, waits for that Images run (up to 120 min), then creates the GitHub
      Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml` and `SHA256SUMS`. If the images
      fail, no release is created. Fix the problem and rerun the failed jobs. A rerun replaces the notes and assets of
-     an existing release.
+     an existing release. Generated notes then go into develop's CHANGELOG.md (step *CHANGELOG.md on develop*, a
+     commit `docs(changelog): vX.Y.Z release notes` by `github-actions[bot]`); if that push is refused, rerun the job
+     or add the section by hand from the release body.
 8. **Check the result.**
    - `curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/v$v/install.sh | sh -s -- --version v$v`
      on a clean machine, or `scripts/install-it.sh` (it installs the GHCR images of `v<package.json version>`).
    - `docker pull ghcr.io/vibemachine-hq/vibemachine:v$v` works anonymously on amd64 and arm64.
    - A master on the previous release shows the update in Settings > Updates (Check now). Update now finishes
      healthy.
+
+## Release notes
+
+Every release and pre-release says what changed (task VM-1477): a release since the previous release (all nightlies
+in between together), a nightly since the previous pre-release. One generator makes them, `scripts/release.mjs`:
+
+```sh
+node scripts/release.mjs changes --to v0.5.1                  # since v0.5.0
+node scripts/release.mjs changes --to 0.5.2-nightly.20261214  # since the nightly (or release) before it
+node scripts/release.mjs changes --from v0.5.0 --to origin/main [--tasks /tmp/done-tasks.json]   # any two refs
+```
+
+- **What goes in:** the commits of `from..to` without merges. A task key is one entry, named by its first commit of
+  the highest group (or by the task's title with `--tasks`); commits without a key are one entry each.
+- **Groups:** Security (`security` type or scope, or a task labelled `security`), Features (`feat`, or a `feature`
+  task), Fixes (`fix`, `perf`, or a `bug` task), Other (docs, refactors, chores and non-conventional subjects).
+  Internal work — `test`, `ci` and `style` commits, and commits whose scopes are only `ci`, `e2e`, `test`, `gate`,
+  `lint`, `release` or `changelog` — is not listed, only counted in a closing line ("Also 15 internal changes").
+- **Previous tag:** without `--from`, a release `vX.Y.Z` starts at the newest older `vX.Y.Z`; a pre-release
+  (`X.Y.Z-nightly.YYYYMMDD` or `vX.Y.Z-rc.N`) at the newest older tag of any of these kinds, so the first nightly
+  after a release lists what came since the release. Without `--to`: `HEAD`, since the newest release tag.
+- **Where they appear:**
+  - the GitHub Release body (`release.mjs assets` in `release.yml`): the version's hand-written CHANGELOG.md section
+    if there is one, else the generated notes with the `## Unreleased` notes on top;
+  - CHANGELOG.md: the generated section is committed to develop after the release (`scripts/changelog-develop.sh`);
+    the Unreleased notes it carried leave `## Unreleased`, notes added there later stay;
+  - a nightly pre-release body: `release.mjs assets --tag X.Y.Z-nightly.YYYYMMDD` writes the notes since the previous
+    pre-release (GitHub pre-releases of nightlies: task VM-1476);
+  - the master: Settings › Updates & backups and `vibem system update check` show the offered version's notes (its
+    GitHub release body; a nightly without a pre-release: the commit subjects since the running build), and the
+    Updates inbox item shows their first 12 lines.
 
 ## Dry run
 
