@@ -190,8 +190,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   dirs), which the run's Docker proxy refuses, and the probe boots systemd as PID 1.
 - Test machines (task VM-534): where the owner allowed them (node `runtime.allow_test_machines`, project
   `test_machines.enabled`), a run gets a throwaway privileged machine with systemd and its own dockerd from a node:
-  `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine rm <id>`
-  (scripts up to 8 MiB are sent on stdin; the machine is removed at run end anyway). Use it for install/join checks
+  `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine cp <local-file> <id>:/path` (or reverse), `vibem test-machine rm <id>`
+  (file copies stream; scripts up to 8 MiB are sent on stdin; the machine is removed at run end anyway). Use it for install/join checks
   (a fresh machine joining the master, VM-270);
   `probe-it.sh` and `compose-smoke.sh` may later run through one.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file). Dev runs never run e2e, the

@@ -31,6 +31,24 @@ export function fakeIO(opts: { env?: Record<string, string>; stdin?: string; fet
       bytes.set(path, data);
       return Promise.resolve();
     },
+    openRead: async (path) => {
+      const data = bytes.get(path);
+      if (!data) throw new Error(`ENOENT: ${path}`);
+      return (async function* () {
+        for (let at = 0; at < data.length; at += 64 * 1024) yield data.subarray(at, at + 64 * 1024);
+      })();
+    },
+    writeStream: async (path, source, o) => {
+      if (bytes.has(path) && !o?.overwrite) throw new Error(`EEXIST: ${path}`);
+      const parts: Uint8Array[] = [];
+      for await (const part of source) parts.push(part);
+      bytes.set(path, Buffer.concat(parts));
+    },
+    fileSize: async (path) => {
+      const data = bytes.get(path);
+      if (!data) throw new Error(`ENOENT: ${path}`);
+      return data.byteLength;
+    },
     writeStdout: (data) => {
       io.stdoutBytes.push(data);
       return Promise.resolve();

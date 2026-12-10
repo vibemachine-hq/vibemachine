@@ -15,15 +15,22 @@ afterAll(async () => {
   await m.close();
 });
 
-async function vibem(argv: string[], env: Record<string, string>, stdin?: string) {
+async function vibem(
+  argv: string[],
+  env: Record<string, string>,
+  stdin?: string,
+  prepare?: (io: ReturnType<typeof fakeIO>) => void,
+) {
   const io = fakeIO({ env: { VIBEM_API: m.url, ...env }, ...(stdin !== undefined ? { stdin } : {}) });
+  prepare?.(io);
   const code = await main(argv, io);
-  return { code, out: io.stdout, err: io.stderr };
+  return { code, out: io.stdout, err: io.stderr, io };
 }
 
 class Machines implements TestMachineHandler {
   machines: NodeTestMachine[] = [];
   scripts: string[] = [];
+  archive = Buffer.alloc(0);
   async create(input: { id: string; run_id: string; memory_mb: number; expires_at: string }) {
     const tm: NodeTestMachine = {
       id: input.id,
@@ -43,11 +50,13 @@ class Machines implements TestMachineHandler {
   async list(runId?: string) {
     return this.machines.filter((t) => !runId || t.run_id === runId);
   }
-  async copyIn() {
-    return;
+  async copyIn(_input: { run_id: string; id: string; path: string }, tar: AsyncIterable<Uint8Array>) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of tar) chunks.push(Buffer.from(chunk));
+    this.archive = Buffer.concat(chunks);
   }
   async copyOut() {
-    return (await import('node:stream')).Readable.from([]);
+    return (await import('node:stream')).Readable.from([this.archive]);
   }
   async exec(input: { script: string }, out: (s: 'stdout' | 'stderr', l: string[]) => void): Promise<NodeExecResult> {
     this.scripts.push(input.script);
@@ -77,7 +86,10 @@ class Machines implements TestMachineHandler {
 }
 
 describe('vibem test-machine (task VM-534)', () => {
-  it('create, ls, exec (words and stdin), rm with the run token', async () => {
+  it('create, ls, exec, copy files and rm with the run token', async () => {
+    const help = await vibem(['test-machine', '--help'], { VIBEM_TOKEN: m.owner });
+    expect(help.out.join('\n')).toMatch(/test-machine cp/);
+    expect(help.out.join('\n')).toMatch(/8 MiB/);
     const owner = { VIBEM_TOKEN: m.owner };
     const created = await vibem(['node', 'token', 'create', '--name', 'deck'], owner);
     const joined = await joinMaster({
@@ -141,6 +153,34 @@ describe('vibem test-machine (task VM-534)', () => {
       expect(machines.scripts.at(-1)).toBe(largeScript);
       expect((await vibem(['test-machine', 'exec', id], env, '  \n')).code).toBe(2);
 
+      const file = Buffer.alloc(50 * 1024 * 1024, 0x6d);
+      const uploaded = await vibem(
+        ['test-machine', 'cp', 'large file.bin', `${id}:/tmp/large file.bin`],
+        env,
+        undefined,
+        (io) => io.bytes.set('large file.bin', file),
+      );
+      expect(uploaded.code, uploaded.err.join('\n')).toBe(0);
+      expect(machines.archive.length).toBeGreaterThan(file.length);
+      const downloaded = await vibem(['test-machine', 'cp', `${id}:/tmp/large file.bin`, 'downloaded file.bin'], env);
+      expect(downloaded.code, downloaded.err.join('\n')).toBe(0);
+      expect(downloaded.io.bytes.get('downloaded file.bin')).toEqual(file);
+
+      const sibling = m.db.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        status: 'running',
+      });
+      const denied = await vibem(
+        ['test-machine', 'cp', `${id}:/tmp/large file.bin`, 'denied.bin', '--run', sibling.id],
+        env,
+      );
+      expect(denied.code).not.toBe(0);
+      expect(denied.err.join('\n')).toMatch(/own run|own test machines/i);
+
       const rm = await vibem(['test-machine', 'rm', id], env);
       expect(rm.code, rm.err.join('\n')).toBe(0);
       expect(rm.out[0]).toBe(`${id} removed from deck (vibem-test-machine-${id}, vibem-test-machine-${id}-docker)`);
@@ -150,5 +190,5 @@ describe('vibem test-machine (task VM-534)', () => {
     } finally {
       agent.stop();
     }
-  });
+  }, 120_000);
 });

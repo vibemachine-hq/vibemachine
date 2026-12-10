@@ -3,9 +3,14 @@ import { API_PREFIX, ApiError } from '@vibem/shared/light';
 import type { Context } from './context.js';
 
 /** A raw request with the CLI's credentials; API errors become `ApiError` like the JSON client's. */
-export async function raw(ctx: Context, method: string, path: string, init: { body?: Uint8Array; type?: string } = {}) {
+export async function raw(
+  ctx: Context,
+  method: string,
+  path: string,
+  init: { body?: Uint8Array | AsyncIterable<Uint8Array>; type?: string } = {},
+) {
   const f = ctx.io.rawFetch ?? fetch;
-  const res = await f(`${ctx.settings.api.replace(/\/+$/, '')}${API_PREFIX}${path}`, {
+  const request: RequestInit & { duplex?: 'half' } = {
     method,
     headers: {
       ...(ctx.settings.token ? { authorization: `Bearer ${ctx.settings.token}` } : {}),
@@ -13,7 +18,11 @@ export async function raw(ctx: Context, method: string, path: string, init: { bo
       'user-agent': 'vibem-cli',
       'x-request-id': ctx.invocation,
     },
-    ...(init.body ? { body: init.body } : {}),
+    ...(init.body ? { body: init.body as RequestInit['body'] } : {}),
+  } as RequestInit & { duplex?: 'half' };
+  if (init.body && typeof init.body === 'object' && Symbol.asyncIterator in init.body) request.duplex = 'half';
+  const res = await f(`${ctx.settings.api.replace(/\/+$/, '')}${API_PREFIX}${path}`, {
+    ...request,
   }).catch((err: unknown) => {
     throw new ApiError(0, 'network_error', `cannot reach ${ctx.settings.api}: ${(err as Error).message}`);
   });

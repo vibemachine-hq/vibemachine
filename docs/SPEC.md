@@ -6141,7 +6141,7 @@ only privileged containers a run can obtain.
   `POST /runs/:id/test-machines {node, memory_mb (512–4096, default 3072), ttl_min (1–240, default the run's time
   left)}` → 201 `TestMachine {id, run_id, node_id, node, arch, status, container, volume, image, memory_mb,
   created_at, expires_at}`; `GET /runs/:id/test-machines` → `{items, errors}` (asked from every connected node);
-  `PUT /runs/:id/test-machines/:tm/files?path=<container path>` streams a Docker tar archive into the machine; `GET` streams the archive out as `application/x-tar` (node protocol 46, chunk acknowledgements/backpressure). Both require an active run and a machine owned by it; run tokens are limited to their own run.
+  `PUT /runs/:id/test-machines/:tm/files?path=<container path>` streams a Docker tar archive into the machine; `GET` streams the archive out as `application/x-tar` (node protocol 46, chunk acknowledgements/backpressure). Both require an active run and a machine owned by it; run tokens are limited to their own run. CLI `vibem test-machine cp <local-file> <id>:/absolute/path` (or reverse) packs/unpacks one regular file as a streamed Docker archive.
   `POST /runs/:id/test-machines/:tm/exec {script, timeout_s (≤ 3600, default 600)}` → 202 `JobAccepted` of a
   `test_machine.exec` job whose log is the output (`out| ` / `err| ` lines, redacted like `node.exec`, §17.41);
   `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>` → `{job, lines, more}` (a run token cannot read jobs

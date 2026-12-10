@@ -4518,3 +4518,5 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   unmodified `agy`, its token never leaves its own storage, the accounts are the owner's own.
 
 - **2026-12-10 — Test-machine file transfer uses streamed Docker archives (VM-1534).** The run-scoped API transfers Docker tar archives over protocol 46 in bounded chunks with acknowledgements, enforcing run ownership before node access. This keeps large files out of exec arguments and avoids buffering the archive in the master.
+
+- **2026-12-10 — Test-machine CLI file copy streams one file at a time (VM-1535).** `vibem test-machine cp <local> <id>:/path` and its reverse use the streamed run-scoped archive API; local files are packed/unpacked as a single USTAR entry without buffering the payload.

@@ -1,10 +1,13 @@
 // Test machine commands (task VM-534, SPEC §17.43): `vibem test-machine create|ls|exec|rm` — a run's throwaway
 // privileged machines (systemd + their own dockerd) that a node creates and owns.
 import type { TestMachine, TestMachineExecLog } from '@vibem/shared';
+import { basename, posix } from 'node:path';
 import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { line, oneLine } from '../output.js';
+import { raw } from '../raw.js';
 import { shellLine } from './nodes.js';
+import { packFile, unpackFile } from '../tar-stream.js';
 
 /** Prefixes of a script's output lines in its job log (`NODE_EXEC_LOG_PREFIX`; the CLI keeps zod out). */
 const PREFIX = { stdout: 'out| ', stderr: 'err| ' } as const;
@@ -27,6 +30,52 @@ function tmLine(t: TestMachine): string {
     t.container,
     t.probe_id ? `probe ${t.probe_id}` : '',
   );
+}
+
+function machinePath(value: string): { id: string; path: string } | null {
+  const match = /^([a-z0-9]{4,16}-\d{1,4}):(.*)$/s.exec(value);
+  if (!match) return null;
+  const path = match[2]!;
+  if (!path.startsWith('/') || path === '/' || path.endsWith('/')) {
+    throw new UsageError('test-machine paths must name an absolute file path, e.g. <id>:/tmp/input.bin');
+  }
+  return { id: match[1]!, path };
+}
+
+async function copy(ctx: Context, runId: string, source: string, destination: string): Promise<void> {
+  const fromMachine = machinePath(source);
+  const toMachine = machinePath(destination);
+  if (!!fromMachine === !!toMachine) {
+    throw new UsageError('one side must be a local file and the other <test-machine-id>:/absolute/path');
+  }
+  const query = (path: string) => new URLSearchParams({ path }).toString();
+  const endpoint = (id: string, path: string) =>
+    `/runs/${encodeURIComponent(runId)}/test-machines/${encodeURIComponent(id)}/files?${query(path)}`;
+  if (toMachine) {
+    if (!ctx.io.openRead || !ctx.io.fileSize) throw new UsageError('this CLI build cannot stream local files');
+    const size = await ctx.io.fileSize(source);
+    const name = basename(source);
+    const data = await ctx.io.openRead(source);
+    const directory = posix.dirname(toMachine.path);
+    ctx.io.err(`copying ${source} to ${toMachine.id}:${toMachine.path} (${size} bytes)`);
+    await raw(ctx, 'PUT', endpoint(toMachine.id, directory), {
+      body: packFile(name, size, data),
+      type: 'application/x-tar',
+    });
+    ctx.print({ copied: true, bytes: size, source, destination }, () => [
+      `copied ${size} bytes to ${toMachine.id}:${toMachine.path}`,
+    ]);
+    return;
+  }
+  if (!ctx.io.writeStream) throw new UsageError('this CLI build cannot stream files to disk');
+  const remote = fromMachine!;
+  const name = posix.basename(remote.path);
+  ctx.io.err(`copying ${remote.id}:${remote.path} to ${destination}`);
+  const res = await raw(ctx, 'GET', endpoint(remote.id, remote.path));
+  if (!res.body) throw new Error('the master returned an empty file stream');
+  const body = res.body as unknown as AsyncIterable<Uint8Array>;
+  await ctx.io.writeStream(destination, unpackFile(body, name), { overwrite: ctx.flag('overwrite') });
+  ctx.print({ copied: true, source, destination }, () => [`copied ${remote.id}:${remote.path} to ${destination}`]);
 }
 
 /**
@@ -136,6 +185,21 @@ export const testMachineCommands: readonly Command[] = [
         return 0;
       }
       return follow(ctx, runId, tm, accepted.job_id, (timeout ?? 600) + 180);
+    },
+  },
+  {
+    path: ['test-machine', 'cp'],
+    summary: 'stream one file between this run and its test machine',
+    args: [
+      { name: 'source', required: true },
+      { name: 'destination', required: true },
+    ],
+    options: {
+      run: runOpt,
+      overwrite: { type: 'boolean', description: 'replace an existing local destination file' },
+    },
+    async run(ctx) {
+      await copy(ctx, runOf(ctx), ctx.arg('source') as string, ctx.arg('destination') as string);
     },
   },
   {
