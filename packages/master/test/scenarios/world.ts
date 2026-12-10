@@ -249,7 +249,7 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     cleanups.push(() => processRuntime.killAll());
 
     // Real clock: run times come from the node's reports, and progress detection compares them with event times.
-    const db = createMasterDatabase({ path: ':memory:' });
+    const db = createMasterDatabase({ path: ':memory:', template: true });
     const tokens = new TokenService({ repos: db.repos });
     const app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', ...(real ? { VIBEM_NODE_SECRETS_INSECURE: '1' } : {}) }),
