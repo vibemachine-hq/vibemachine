@@ -375,7 +375,7 @@ function RepoRow({
   const mirrors = `${r.mirrors.length ? r.mirrors.length : 'no'} mirror${r.mirrors.length === 1 ? '' : 's'}`;
   return (
     <li className="flex min-w-0 flex-col" aria-label={`Repo ${r.name}`}>
-      <div className="grid min-w-0 grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,1.2fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:px-3">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1.1fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:px-3">
         {/* A long name wraps and the pills follow it, never cutting it (VM-711). */}
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 font-semibold [overflow-wrap:anywhere]" title={r.name}>
@@ -389,7 +389,7 @@ function RepoRow({
         </span>
         <span className="min-w-0 max-md:col-start-1 max-md:row-start-2">
           {r.remote ? (
-            <span className={`${mono} block truncate text-tx`} title={r.remote}>
+            <span className={`${mono} block text-tx [overflow-wrap:anywhere]`} title={r.remote}>
               <UrlText url={r.remote} />
             </span>
           ) : (

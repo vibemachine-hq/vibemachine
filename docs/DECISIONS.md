@@ -4455,3 +4455,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Schedule… move into each row's ⋮ menu; the switch and Run stay on the row. Settings › Automations, `/pipelines` and a
   workshop's Runbooks tab share the rows. Why: the four former tabs held one or two items each and the schedules sat
   below the fold of Automations; one page of rows shows all of a project's automation in one screen.
+- **2026-12-10 — Settings › Repos & Git (task VM-1446, design VM-1426 artboard 08).** A project's repos and its
+  commit identity share one Settings section, "Repos & Git"; the Git section is gone (`?section=git` opens Repos &
+  Git, the old Repos tab URL redirects there since VM-1440). The repo cards become one row each (name with role and
+  hosting pills, remote, branches · path, integration · mirror count, Edit, Remove) that open in place to the run
+  branches, credential, push rules, integration, issue sync and mirrors; `?repo=<name>` opens one from a link.
+  Why: both edited the same git setup on two pages, and two 500 px cards per repo pushed the commit identity off screen.
