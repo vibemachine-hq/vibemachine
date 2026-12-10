@@ -6,12 +6,16 @@ import { line } from '../output.js';
 import { readConfigFile, writeConfigFile } from '../settings.js';
 
 /** Set by the CLI bundle (`build.mjs`, task VM-533): the build stamp it was bundled from; absent from sources. */
-declare const __VIBEM_CLI_BUILD__: { commit: string | null; dirty: boolean | null } | undefined;
+declare const __VIBEM_CLI_BUILD__:
+  { version?: string | null; commit: string | null; dirty: boolean | null } | undefined;
 
-/** The CLI's build identity (task VM-533): `0.4.0+3ecb144f`, `0.4.0+unknown` from sources. */
+/**
+ * The CLI's build identity (task VM-533): `0.4.0+3ecb144f`, `0.4.0+unknown` from sources; a nightly bundle carries its
+ * stamped version (`0.5.1-nightly.20261209+3ecb144f`, VM-1385).
+ */
 export function cliBuild(): string {
   const stamp = typeof __VIBEM_CLI_BUILD__ === 'undefined' ? null : __VIBEM_CLI_BUILD__;
-  return buildIdent({ version: VERSION, commit: stamp?.commit ?? null, dirty: stamp?.dirty ?? null });
+  return buildIdent({ version: stamp?.version || VERSION, commit: stamp?.commit ?? null, dirty: stamp?.dirty ?? null });
 }
 
 const describeAuth = (me: AuthMe) =>

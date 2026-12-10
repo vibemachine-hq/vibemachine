@@ -7,9 +7,9 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { PROJECTS_KEY } from '../../ui/projects.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { BoardPage, modeNowhereIndex } from './BoardPage.js';
+import { BoardPage, FilterChips, FiltersPanel, modeNowhereIndex } from './BoardPage.js';
 import { SCHEDULER_KEY } from '../../ui/scheduler.js';
-import { boardKey, taskKey } from './model.js';
+import { activeFilters, boardKey, NO_FILTER, parseFilter, taskKey } from './model.js';
 import {
   clampDrawerWidth,
   DRAWER_DEFAULT_WIDTH,
@@ -127,11 +127,11 @@ function render(path: string, c = client(), node: ReactNode = <BoardPage project
 describe('task board (task 63)', () => {
   it('Kanban: toolbar, the four default columns with counts, cards with key, priority, source, flags', () => {
     const html = render('/projects/shop/board');
-    for (const s of ['Kanban', 'List', 'All milestones', 'M1 Payments', 'All sources', 'All labels']) {
-      expect(html).toContain(s);
-    }
-    expect(html).toContain('<option value="payments">payments</option>');
-    expect(html).toContain('Task</button>');
+    for (const s of ['Kanban', 'List', 'Lanes', 'Milestones']) expect(html).toContain(s);
+    // VM-1441: the filters sit in the Filters popover (closed), not in a row of selects.
+    expect(html).not.toContain('All milestones');
+    expect(html).toMatch(/aria-expanded="false" aria-controls="board-filters"[^>]*>.*Filters<\/span><\/button>/);
+    expect(html).toContain('Task</span></button>');
     // Task 535: To do · In progress · Review · Done, nothing else (blocked / waiting / verified are card badges).
     const cols = [...html.matchAll(/data-column="([^"]+)"/g)].map((m) => m[1]);
     expect(cols).toEqual(['todo', 'in_progress', 'review', 'done']);
@@ -153,9 +153,43 @@ describe('task board (task 63)', () => {
     expect(html).toContain(`data-drag-item="${tasks[1]!.id}"`);
     expect(html).toContain('aria-label="Move SH-2 to…"');
     expect(html).toContain('aria-keyshortcuts="Enter Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown"');
-    // Blocked / waiting chip with its count; board settings.
-    expect(html).toMatch(/Blocked \/ waiting(<!-- -->)?<span class="font-mono text-tx3">2<\/span>/);
-    expect(html).toContain('aria-haspopup="dialog"');
+    // Board settings.
+    expect(html).toContain('title="Board settings"');
+  });
+
+  it('VM-1441: the Filters panel holds every filter; active filters are removable chips with Clear filters', () => {
+    const ms = [{ id: 'M1ID', key: 'M1', title: 'Payments' }] as unknown as MilestoneView[];
+    const panel = renderToString(
+      <FiltersPanel
+        filter={NO_FILTER}
+        set={() => {}}
+        clear={() => {}}
+        milestones={ms}
+        labels={['payments']}
+        stuck={2}
+      />,
+    );
+    for (const s of ['All milestones', 'M1 Payments', 'All sources', 'All modes', 'All types', 'All labels'])
+      expect(panel).toContain(s);
+    expect(panel).toContain('<option value="payments">payments</option>');
+    expect(panel).toMatch(/Blocked \/ waiting(<!-- -->)?<span class="font-mono text-tx3">2<\/span>/);
+    expect(panel).not.toContain('Clear filters');
+    const filter = parseFilter(new URLSearchParams('milestone=M1ID&type=bug&stuck=1&cancelled=1&q=vat'));
+    expect(activeFilters(filter, new Map([['M1ID', 'M1']])).map((f) => f.text)).toEqual([
+      'Milestone: M1',
+      'Type: bug',
+      'Blocked / waiting',
+      'Cancelled shown',
+    ]);
+    const chips = renderToString(
+      <FilterChips filter={filter} msKey={new Map([['M1ID', 'M1']])} set={() => {}} clear={() => {}} />,
+    );
+    expect(chips).toContain('aria-label="Remove filter Milestone: M1"');
+    expect(chips).toContain('aria-label="Remove filter Cancelled shown"');
+    expect(chips).toContain('Clear filters');
+    expect(renderToString(<FilterChips filter={NO_FILTER} msKey={new Map()} set={() => {}} clear={() => {}} />)).toBe(
+      '',
+    );
   });
 
   it('task 535: To do holds ready, then backlog below the "Not ready yet" divider (dimmed, with the agents hint)', () => {
@@ -201,11 +235,11 @@ describe('task board (task 63)', () => {
     };
     expect(tag('In progress (3)')).toContain('max-md:hidden');
     expect(tag('To do (1)')).not.toContain('max-md:hidden');
-    // + Task matches the search input height (h-8, h-10 on phones).
-    expect(html).toMatch(/inline-flex h-8 [^"]*max-md:h-10 md:ml-auto/);
-    // VM-73: phones fold the filters behind a Filters button (the board keeps the screen height).
+    // + Task matches the search input height (h-8; a 40 px icon button on phones, VM-1441).
+    expect(html).toMatch(/inline-flex h-8 [^"]*max-md:size-10 max-md:px-0"><svg[^]*?Task<\/span><\/button>/);
+    // VM-73, VM-1441: the filters fold behind a Filters button at every width (the board keeps the screen height).
     expect(html).toContain('aria-expanded="false" aria-controls="board-filters"');
-    expect(html).toContain('id="board-filters" class="flex flex-wrap items-center gap-2 max-md:hidden"');
+    expect(html).not.toContain('id="board-filters"');
   });
 
   it('task 535: Classic column set, compact cards and collapsed columns come from the stored board settings', () => {
@@ -246,20 +280,23 @@ describe('task board (task 63)', () => {
     expect(render('/projects/shop/board?q=gift')).not.toContain('Cart badge stale');
   });
 
-  it('task 535: Done shows the latest ten, newest first, with Show all', () => {
+  it('task 535, VM-1441: Done shows the last seven days, newest first, with Show all', () => {
+    // Shipped 11 an hour ago, each one a day earlier: 0…5 are older than seven days.
     const many = Array.from({ length: 12 }, (_, i) =>
       task(100 + i, {
         title: `Shipped ${i}`,
         status: 'done',
-        done_at: new Date(Date.UTC(2026, 10, 1 + i)).toISOString(),
+        done_at: new Date(Date.now() - 3_600_000 - (11 - i) * 86_400_000).toISOString(),
       }),
     );
-    const c = client((q) => q.setQueryData(boardKey(P), [...tasks, ...many]));
+    const c = client((q) => q.setQueryData(boardKey(P), [...tasks.filter((t) => t.status !== 'done'), ...many]));
     const html = render('/projects/shop/board', c);
-    expect(html).toContain('aria-label="Done (13)"');
-    expect(html).toContain('Show all 13');
+    expect(html).toContain('aria-label="Done (12)"');
+    expect(html).toContain('Done in the last 7 days · 7 of 12');
+    expect(html).toContain('Show all 12');
     expect(html).toContain('Shipped 11');
-    expect(html).not.toContain('Shipped 1<');
+    expect(html).toContain('Shipped 5<');
+    expect(html).not.toContain('Shipped 4<');
     expect(html.indexOf('Shipped 11')).toBeLessThan(html.indexOf('Shipped 10'));
   });
 

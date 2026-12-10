@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import { lanesKey } from './Lanes.js';
-import { LanesTab, settingsPatch } from './LanesTab.js';
+import { ClosedLanes, LaneDrawer, LanesTab, settingsPatch } from './LanesTab.js';
 import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -77,15 +77,20 @@ const render = (el: React.ReactElement, lanes: LaneView[], max = 3, path = '/pro
   );
 
 describe('Lanes tab (VM-1014)', () => {
-  it('shows the owner-set limit with where to change it, + Lane, and every setting of each open lane', () => {
-    const html = render(<LanesTab project={project} />, [lane('A', 'Web'), lane('B', 'Node', { ordered: false })]);
-    expect(html).toContain('2 of 3');
-    expect(html).toContain('(owner-set)');
-    expect(html).toContain('parallel.max_lanes');
-    expect(html).toContain('href="/projects/shop/settings?section=models"');
-    expect(html).toContain('+ Lane</button>');
+  it('the lane controls: the owner-set limit with where to change it and + Lane; the settings live in the drawer (VM-1442)', () => {
+    const both = [lane('A', 'Web'), lane('B', 'Node', { ordered: false })];
+    const bar = render(<LanesTab project={project} />, both);
+    expect(bar).toContain('2 of 3');
+    expect(bar).toContain('(owner-set)');
+    expect(bar).toContain('parallel.max_lanes');
+    expect(bar).toContain('href="/projects/shop/settings?section=models"');
+    expect(bar).toContain('+ Lane</button>');
+    expect(bar).not.toContain('aria-label="Lane A settings"');
+    const html = render(<LaneDrawer project={project} laneKey="A" onClose={() => {}} />, both);
+    expect(html).toMatch(/role="dialog" aria-label="Lane A"/);
     expect(html).toContain('aria-label="Lane A settings"');
-    expect(html).toContain('aria-label="Lane B settings"');
+    expect(html).not.toContain('aria-label="Lane B settings"');
+    expect(html).toContain('aria-label="Close the lane settings"');
     // Name, paths, model, node as inputs with the lane's values.
     expect(html).toMatch(/aria-label="Lane A name"[^>]*value="Web"|value="Web"[^>]*aria-label="Lane A name"/);
     expect(html).toContain('packages/web/**\ndocs/DESIGN.md');
@@ -107,7 +112,7 @@ describe('Lanes tab (VM-1014)', () => {
 
   it('a stuck lane: the paused line links the merge task and says stuck in red, as the Board does (VM-1260)', () => {
     const html = render(
-      <LanesTab project={project} />,
+      <LaneDrawer project={project} laneKey="B" onClose={() => {}} />,
       [
         lane('B', 'Node', {
           paused: { reason: 'merge conflict: SH-3', task_id: tasks[2]!.id, at: now },
@@ -119,6 +124,12 @@ describe('Lanes tab (VM-1014)', () => {
     expect(html).toContain('data-testid="lane-paused"');
     expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?task=SH-3"[^>]*>SH-3<\/a>/);
     expect(html).toMatch(/data-testid="lane-stuck"[^>]*class="text-red"|class="text-red"[^>]*data-testid="lane-stuck"/);
+  });
+
+  it('the drawer of a lane that is no longer open says so (VM-1442)', () => {
+    expect(render(<LaneDrawer project={project} laneKey="Z" onClose={() => {}} />, [lane('A', 'Web')])).toContain(
+      'Lane Z is not open any more.',
+    );
   });
 
   it('lanes off (max_lanes 1, VM-1259): no + Lane the master would refuse, a link to the setting, no "0 of 1"', () => {
@@ -133,9 +144,36 @@ describe('Lanes tab (VM-1014)', () => {
     expect(on).not.toContain('Allow lanes…');
   });
 
-  it('the Board lane counter opens the Lanes tab', () => {
+  it('the Board lane counter opens Board › Lanes (VM-1440)', () => {
     const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
-    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/lanes"[^>]*>.*1 of 2/);
+    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes"[^>]*>.*1 of 2/);
+  });
+});
+
+describe('closed lanes (VM-1458)', () => {
+  it('folded into one line: count and keys newest first; nothing without closed lanes', () => {
+    const closed = (key: string, at: string) =>
+      lane(key, `Lane ${key}`, { status: 'closed', closed_at: at } as Partial<LaneView>);
+    const html = (items: LaneView[]) => {
+      const c = client([], 3);
+      c.setQueryData([...lanesKey(P), 'closed'], items);
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location="/projects/shop/board?view=lanes">
+            <ClosedLanes project={project} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const line = html([
+      closed('W', '2026-12-01T00:00:00Z'),
+      closed('Y', '2026-12-03T00:00:00Z'),
+      closed('X', '2026-12-02T00:00:00Z'),
+    ]);
+    expect(line).toContain('Closed lanes · 3');
+    expect(line).toContain('Y, X, W newest first');
+    expect(line).toContain('aria-expanded="false"');
+    expect(html([])).toBe('');
   });
 });
 

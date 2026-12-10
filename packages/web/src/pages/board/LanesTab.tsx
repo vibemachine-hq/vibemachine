@@ -1,16 +1,19 @@
 /**
- * The project's Lanes tab (task VM-1014, SPEC §17.35): every lane setting the CLI has, in one place — name, owned
- * paths, preferred model and node per lane (Save), strict order with its policy, wait-for-merge, the task order with
- * drag and drop, adding and removing tasks (`LaneOrder`), Close lane; the owner-set `parallel.max_lanes` with where to
- * change it, + Lane, and the closed lanes on demand. The Board's lane counter opens it.
+ * Lanes on Board › Lanes (task VM-1014, SPEC §17.35; VM-1442 moved them from the Lanes tab): `LanesTab` is the bar on
+ * top — the owner-set `parallel.max_lanes` with where to change it, + Lane — `ClosedLanes` the folded line under the
+ * swimlanes (VM-1458), and
+ * `LaneDrawer` holds every lane setting the CLI has: name, owned paths, preferred model and node (Save), strict order
+ * with its policy, wait-for-merge, the task order with drag and drop, adding and removing tasks (`LaneOrder`), Close
+ * lane…. Each swimlane's Settings opens it (`?lane_settings=<key>`).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task } from '@vibem/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ChevronDown, ChevronRight, X } from 'lucide-react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
+import { Note, Pill } from '../../ui/kit.js';
 import { Button } from '../controls.js';
 import { LaneOrder } from './LaneOrder.js';
 import {
@@ -59,39 +62,26 @@ export function settingsPatch(
   return Object.keys(patch).length ? patch : null;
 }
 
-export function LanesTab({ project }: { project: Project }) {
-  const lanes = useLanes(project.id);
-  const maxLanes = useMaxLanes(project.id);
-  const runs = useProjectRuns(project.id);
-  const tasks = useBoardTasks(project.id);
-  const milestones = useMilestones(project.id);
-  const [opening, setOpening] = useState(false);
-  const [closing, setClosing] = useState<LaneView | null>(null);
-  const [showClosed, setShowClosed] = useState(false);
-  const nodes = useQuery({
+const useNodeNames = () =>
+  useQuery({
     queryKey: ['nodes', 'names'],
     queryFn: async () => (await api.ops.listNodes({ query: { limit: 100 } })).items as Node[],
     staleTime: 60_000,
   });
-  const closed = useQuery({
-    queryKey: [...lanesKey(project.id), 'closed'],
-    enabled: showClosed,
-    queryFn: async () =>
-      (
-        (await api.ops.listLanes({
-          params: { id: project.id },
-          query: { 'filter[status]': 'closed', limit: 50 } as never,
-        })) as { items: LaneView[] }
-      ).items,
-  });
+
+export function LanesTab({ project }: { project: Project }) {
+  const lanes = useLanes(project.id);
+  const maxLanes = useMaxLanes(project.id);
+  const tasks = useBoardTasks(project.id);
+  const milestones = useMilestones(project.id);
+  const [opening, setOpening] = useState(false);
   const open = lanes.data ?? [];
   const allTasks = (tasks.data ?? []) as Task[];
   const ms = [...((milestones.data ?? []) as MilestoneView[])].sort((a, b) => a.order - b.order);
   const full = open.length >= maxLanes;
   const chip = lanesChipStyle(maxLanes);
-  const live = (lane: LaneView) => (runs.data ?? []).find((r) => r.lane_id === lane.id && ACTIVE.has(r.status));
   return (
-    <div className="flex min-w-0 flex-col gap-3" aria-label="Lanes tab" role="region">
+    <div className="flex min-w-0 flex-col gap-3" aria-label="Lane controls" role="region">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span
           className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-mono text-[12px] ${chip.className}`}
@@ -108,10 +98,6 @@ export function LanesTab({ project }: { project: Project }) {
           ; merges are serialized and test sessions run exclusively.
         </span>
         <span className="grow" />
-        <label className="inline-flex items-center gap-1.5 text-[12px] text-tx2 max-md:min-h-11">
-          <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />
-          Show closed lanes
-        </label>
         {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none — a link to the setting instead of + Lane. */}
         {maxLanes > 1 ? (
           <Button onClick={() => setOpening(true)} disabled={full}>
@@ -135,41 +121,6 @@ export function LanesTab({ project }: { project: Project }) {
             ? `Its controller (or you) may open up to ${maxLanes} lanes for independent work.`
             : 'Raise parallel.max_lanes above 1 in Settings to allow lanes.'}
         </Note>
-      ) : (
-        open.map((lane) => (
-          <LaneSettings
-            key={lane.id}
-            project={project}
-            lane={lane}
-            run={live(lane)}
-            nodes={nodes.data ?? []}
-            addable={freeTasks(allTasks, open)}
-            pausedKey={pausedTaskKey(lane, allTasks)}
-            onClose={() => setClosing(lane)}
-          />
-        ))
-      )}
-      {showClosed ? (
-        <Card>
-          <CardHeader title="Closed lanes" />
-          {(closed.data ?? []).length === 0 ? (
-            <p className="px-4 py-3 text-[12px] text-tx3">{closed.isPending ? 'Loading…' : 'No closed lanes.'}</p>
-          ) : (
-            <ul aria-label="Closed lanes">
-              {(closed.data ?? []).map((l) => (
-                <li
-                  key={l.id}
-                  className="flex min-w-0 flex-wrap items-center gap-2 border-b border-s3 px-4 py-2 text-[12px] last:border-0"
-                >
-                  <LaneBadge lane={l} />
-                  <b className="min-w-0 truncate font-semibold">{l.name}</b>
-                  <span className="text-tx3">{l.closed_at ? `closed ${ago(l.closed_at)}` : 'closed'}</span>
-                  {l.closed_reason ? <span className="min-w-0 break-words text-tx2">{l.closed_reason}</span> : null}
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
       ) : null}
       {opening ? (
         <OpenLaneDialog
@@ -180,7 +131,133 @@ export function LanesTab({ project }: { project: Project }) {
           onClose={() => setOpening(false)}
         />
       ) : null}
-      {closing ? <CloseLaneDialog project={project} lane={closing} onClose={() => setClosing(null)} /> : null}
+    </div>
+  );
+}
+
+/**
+ * The closed lanes folded into one line under the swimlanes (VM-1458, design VM-1426 artboard 03): "Closed lanes · 9
+ * W, X, Y … newest first"; a click unfolds them with when and why each closed. Nothing when none is closed.
+ */
+export function ClosedLanes({ project }: { project: Project }) {
+  const [open, setOpen] = useState(false);
+  const closed = useQuery({
+    queryKey: [...lanesKey(project.id), 'closed'],
+    queryFn: async () =>
+      (
+        (await api.ops.listLanes({
+          params: { id: project.id },
+          query: { 'filter[status]': 'closed', limit: 50 } as never,
+        })) as { items: LaneView[] }
+      ).items,
+  });
+  const list = [...(closed.data ?? [])].sort((a, b) => (b.closed_at ?? '').localeCompare(a.closed_at ?? ''));
+  if (list.length === 0) return null;
+  const count = list.length >= 50 ? '50+' : String(list.length);
+  const preview = list.slice(0, 8).map((l) => l.key);
+  return (
+    <section aria-label="Closed lanes" className="min-w-0 rounded-lg border border-dashed border-bd">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-[12px] text-tx2 hover:bg-s2 max-md:min-h-11"
+      >
+        {open ? (
+          <ChevronDown size={14} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight size={14} className="shrink-0" aria-hidden="true" />
+        )}
+        <span className="shrink-0 font-semibold">{`Closed lanes · ${count}`}</span>
+        <span className="min-w-0 truncate text-tx3">
+          {`${preview.join(', ')}${list.length > preview.length ? ' …' : ''} newest first`}
+        </span>
+      </button>
+      {open ? (
+        <ul aria-label="Closed lanes list" className="border-t border-bd">
+          {list.map((l) => (
+            <li
+              key={l.id}
+              className="flex min-w-0 flex-wrap items-center gap-2 border-b border-s3 px-3 py-2 text-[12px] last:border-0"
+            >
+              <LaneBadge lane={l} />
+              <b className="min-w-0 truncate font-semibold">{l.name}</b>
+              <span className="text-tx3">{l.closed_at ? `closed ${ago(l.closed_at)}` : 'closed'}</span>
+              {l.closed_reason ? <span className="min-w-0 break-words text-tx2">{l.closed_reason}</span> : null}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+/**
+ * Every setting of one lane (VM-1442, design VM-1426 artboard 04): a 420 px side drawer at 1280, a full-screen sheet on
+ * phones; Escape or ✕ closes it. An unknown key (a closed lane) says so.
+ */
+export function LaneDrawer({ project, laneKey, onClose }: { project: Project; laneKey: string; onClose: () => void }) {
+  const lanes = useLanes(project.id);
+  const runs = useProjectRuns(project.id);
+  const tasks = useBoardTasks(project.id);
+  const nodes = useNodeNames();
+  const [closing, setClosing] = useState<LaneView | null>(null);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('[aria-modal="true"]')) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+  const open = lanes.data ?? [];
+  const lane = open.find((l) => l.key === laneKey);
+  const allTasks = (tasks.data ?? []) as Task[];
+  const run = lane ? (runs.data ?? []).find((r) => r.lane_id === lane.id && ACTIVE.has(r.status)) : undefined;
+  return (
+    <div
+      role="dialog"
+      aria-label={`Lane ${laneKey}`}
+      className="fixed inset-y-0 right-0 z-40 flex w-[420px] max-w-full flex-col border-l border-bd bg-s1 shadow-2xl max-md:inset-0 max-md:w-full max-md:border-0"
+    >
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
+        <b className="min-w-0 flex-1 truncate text-[14px] font-semibold">{`Lane ${laneKey} settings`}</b>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close the lane settings"
+          className="inline-flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 max-md:size-11"
+        >
+          <X size={16} aria-hidden="true" />
+        </button>
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-3">
+        {lanes.isPending ? (
+          <Note>Loading lanes…</Note>
+        ) : !lane ? (
+          <Note>{`Lane ${laneKey} is not open any more.`}</Note>
+        ) : (
+          <LaneSettings
+            project={project}
+            lane={lane}
+            run={run}
+            nodes={nodes.data ?? []}
+            addable={freeTasks(allTasks, open)}
+            pausedKey={pausedTaskKey(lane, allTasks)}
+            onClose={() => setClosing(lane)}
+          />
+        )}
+      </div>
+      {closing ? (
+        <CloseLaneDialog
+          project={project}
+          lane={closing}
+          onClose={() => {
+            setClosing(null);
+            // A closed lane leaves the list: the drawer goes with it.
+            if (!(lanes.data ?? []).some((l) => l.key === laneKey)) onClose();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
@@ -282,7 +359,7 @@ function LaneSettings({
       {!run && !lane.paused && lane.idle_reason ? (
         <p className="text-[12px] break-words text-tx2">{lane.idle_reason}</p>
       ) : null}
-      <form onSubmit={submit} className="grid grid-cols-2 gap-x-3 gap-y-2 max-md:grid-cols-1">
+      <form onSubmit={submit} className="grid grid-cols-1 gap-y-2">
         <label className="flex flex-col gap-1">
           <span className="text-[12px] text-tx3">Name</span>
           <input className={input} value={form.name} onChange={set('name')} aria-label={`Lane ${lane.key} name`} />

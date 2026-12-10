@@ -41,6 +41,8 @@ describe('GitProviderService (task 411)', () => {
     const registry = new ExtensionRegistry();
     registry.registerBuiltin('git', new NoGitProvider());
     registry.registerBuiltin('git', builtin);
+    // The env Gitea is registered only with its URL (extensions.ts).
+    if (env.giteaUrl) registry.registerBuiltin('git', new NamedFake('gitea'));
     providers = new GitProviderService({
       repos: db.repos,
       registry,
@@ -77,6 +79,37 @@ describe('GitProviderService (task 411)', () => {
     // A restart with another env keeps the stored default (the env only seeds it).
     setup({ ...ENV, gitProvider: 'none' });
     expect(providers.defaultName()).toBe('builtin');
+  });
+
+  it('an env Gitea that loses its URL (the removed bundled profile) stays as an added Gitea with its projects (VM-1453)', async () => {
+    const bundled = { ...ENV, gitProvider: 'gitea', giteaUrl: 'http://gitea:3000' } as typeof ENV & {
+      giteaUrl: string;
+    };
+    setup(bundled);
+    expect(providers.defaultName()).toBe('gitea');
+    expect(db.repos.gitProviders.get('gitea')).toMatchObject({ env: true, url: 'http://gitea:3000' });
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    await projects.create({ name: 'On gitea' }, 'owner');
+    const id = db.repos.projects.getBySlug('on-gitea')!.id;
+    expect(db.repos.projects.get(id)?.git_provider).toBe('gitea');
+
+    // The update: no VIBEM_GITEA_URL any more (the master falls back to builtin for its env default).
+    setup();
+    expect(db.repos.gitProviders.get('gitea')).toMatchObject({
+      env: false,
+      url: 'http://gitea:3000',
+      token_secret: 'GITEA_ADMIN_TOKEN',
+      is_default: true,
+    });
+    expect(providers.defaultName()).toBe('gitea');
+    // Built from its row now, like a Gitea the owner added: the project keeps its provider.
+    expect(providers.forProject(id)).toBe(added.get('http://gitea:3000'));
+    expect(providers.list().find((p) => p.name === 'gitea')).toMatchObject({ env: false, error: null });
+    // A second start changes nothing; VIBEM_GITEA_URL set again hands the row back to the env.
+    setup();
+    expect(db.repos.gitProviders.get('gitea')?.env).toBe(false);
+    setup(bundled);
+    expect(db.repos.gitProviders.get('gitea')?.env).toBe(true);
   });
 
   it('a Gitea added and made default hosts new projects; older ones keep builtin; an explicit choice wins', async () => {

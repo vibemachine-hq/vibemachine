@@ -1,24 +1,66 @@
 /**
  * The Queued block of a controller or chat session (task VM-173, VM-85): messages sent while the agent is busy wait
  * on the master (VM-172) and show here, pinned above the composer — dimmed, with a `queued` badge and the time sent,
- * editable and removable until the turn ends. Then they go into the session together and move into the message list
- * where the agent got them.
+ * editable and removable until the turn ends. Then they go into the session together as one input and move into the
+ * message list as one bubble where the agent got them (task VM-1416: several queued messages are one group here too).
  */
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { RunInputRecord } from '@vibem/shared';
+import { chatRequestAnswerLines, editedMessageOf, type ChatRequest, type RunInputRecord } from '@vibem/shared';
 import { Pencil, X } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Button } from '../pages/controls.js';
-import { deliveryKey, useRunDelivery } from './owner.js';
+import { useChatRequests } from './chatRequestParts.js';
+import type { OwnerAnswer } from './model.js';
+import { answerOf, deliveryKey, useRunDelivery } from './owner.js';
 
 /** The queued messages of a run (oldest first). */
 export function queuedOf(items: readonly RunInputRecord[] | undefined): RunInputRecord[] {
   return (items ?? []).filter((i) => i.state === 'queued');
 }
 
-function QueuedItem({ item }: { item: RunInputRecord }) {
+/**
+ * A queued answer to a chat request (task VM-1417): the request's title and one readable line per question, field or
+ * item (and the owner's note) — the JSON the session gets only behind "Message for the agent".
+ */
+function QueuedAnswer({ answer, text }: { answer: OwnerAnswer; text: string }) {
+  const lines = chatRequestAnswerLines(answer.kind, answer.answer, answer.request?.spec, answer.summary);
+  return (
+    <div
+      data-queued-answer={answer.requestId}
+      className="flex min-w-0 flex-col gap-0.5 text-[13px] text-tx2 opacity-80"
+    >
+      <p className="truncate text-[12px]" title={answer.title}>
+        <span className="text-tx3">{`${answer.verb} · `}</span>
+        {answer.title}
+      </p>
+      {lines.length ? (
+        <ul className="flex flex-col gap-0.5">
+          {lines.map((l, i) => (
+            <li key={i} className="min-w-0 break-words">
+              {l.label ? <span className="text-tx3">{l.label} → </span> : null}
+              <span className="font-medium">{l.value}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <details className="text-[11px] text-tx3">
+        <summary className="cursor-pointer select-none">Message for the agent</summary>
+        <pre className="mt-1 max-h-48 overflow-auto rounded bg-s1 p-2 font-mono text-[11px] break-words whitespace-pre-wrap">
+          {text}
+        </pre>
+      </details>
+    </div>
+  );
+}
+
+function QueuedItem({ item, requests }: { item: RunInputRecord; requests: readonly ChatRequest[] }) {
+  // An edited message waiting for its stopped turn (task VM-1415) shows without the line for the session.
+  const shown = editedMessageOf(item.text);
+  const parsed = answerOf(item.text, {});
+  const request = parsed ? requests.find((r) => r.id === parsed.requestId) : undefined;
+  const answer: OwnerAnswer | null = parsed ? { ...parsed, ...(request ? { request } : {}) } : null;
   const qc = useQueryClient();
   const [editing, setEditing] = useState<string | null>(null);
   const done = () => void qc.invalidateQueries({ queryKey: deliveryKey(item.run_id) });
@@ -37,7 +79,7 @@ function QueuedItem({ item }: { item: RunInputRecord }) {
   });
   const error = save.error ?? remove.error;
   return (
-    <li className="flex flex-col gap-1 rounded-md border border-dashed border-bd bg-s2 px-3 py-2">
+    <li data-queued-input className="flex flex-col gap-1 px-3 py-2">
       <div className="flex items-center gap-2 text-[11px] text-tx3">
         <span className="rounded-sm bg-s3 px-1.5 py-px font-semibold tracking-wide text-tx2 uppercase">queued</span>
         <time className="shrink-0 whitespace-nowrap" dateTime={item.created_at} title={fullTime(item.created_at)}>
@@ -46,17 +88,25 @@ function QueuedItem({ item }: { item: RunInputRecord }) {
         {item.actor !== 'owner' ? <span className="min-w-0 truncate font-mono">{item.actor}</span> : null}
         {editing === null ? (
           <span className="ml-auto flex shrink-0 gap-1">
-            <Button square label="Edit queued message" onClick={() => setEditing(item.text)}>
-              <Pencil size={13} aria-hidden="true" />
-            </Button>
+            {/* An answer is the window's to change, not free text. */}
+            {answer ? null : (
+              <Button square label="Edit queued message" onClick={() => setEditing(shown.text)}>
+                <Pencil size={13} aria-hidden="true" />
+              </Button>
+            )}
             <Button square label="Remove queued message" disabled={remove.isPending} onClick={() => remove.mutate()}>
               <X size={14} aria-hidden="true" />
             </Button>
           </span>
         ) : null}
       </div>
-      {editing === null ? (
-        <p className="text-[13px] break-words whitespace-pre-wrap text-tx2 opacity-80">{item.text}</p>
+      {answer && editing === null ? (
+        <QueuedAnswer answer={answer} text={item.text} />
+      ) : editing === null ? (
+        <p className="text-[13px] break-words whitespace-pre-wrap text-tx2 opacity-80">
+          {shown.text}
+          {shown.edited ? <span className="ml-1.5 text-[11px] text-tx3">(edited)</span> : null}
+        </p>
       ) : (
         <div className="flex flex-col gap-1.5">
           <textarea
@@ -87,16 +137,23 @@ function QueuedItem({ item }: { item: RunInputRecord }) {
 export function QueuedInputs({ runId, live }: { runId: string; live: boolean }) {
   const delivery = useRunDelivery(runId, live);
   const queued = queuedOf(delivery.data?.items);
+  // Labels of queued answers come from the requests (VM-1417); the chat loads them anyway.
+  const requests = useChatRequests(live && queued.some((q) => answerOf(q.text, {})) ? runId : null).data ?? [];
   if (!live || queued.length === 0) return null;
   return (
     <section aria-label="Queued messages" className="flex flex-col gap-1.5 px-4 pt-3">
       <p className="text-[12px] text-tx3">
         <b className="font-semibold text-tx2">Queued</b> — the agent is busy;{' '}
-        {queued.length === 1 ? 'it goes in when its turn ends.' : 'they go in together, in order, when its turn ends.'}
+        {queued.length === 1
+          ? 'it goes in when its turn ends.'
+          : `these ${queued.length} go in as one message, in order, when its turn ends.`}
       </p>
-      <ul className="flex max-h-[40vh] flex-col gap-1.5 overflow-y-auto">
+      <ul
+        data-queued-group={queued.length}
+        className="flex max-h-[40vh] flex-col divide-y divide-dashed divide-bd overflow-y-auto rounded-md border border-dashed border-bd bg-s2"
+      >
         {queued.map((i) => (
-          <QueuedItem key={i.id} item={i} />
+          <QueuedItem key={i.id} item={i} requests={requests} />
         ))}
       </ul>
     </section>

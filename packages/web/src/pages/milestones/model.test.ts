@@ -13,13 +13,15 @@ import {
   editMilestone,
   EMPTY_MILESTONE_FORM,
   findMilestone,
-  listMilestones,
   loadMilestones,
   milestoneFormOf,
   milestonePatchBody,
-  moveMilestone,
+  dropMilestone,
+  dropPlan,
+  groupMilestones,
+  nothingLeft,
+  tableSortOf,
   progressOf,
-  reorderPlan,
   segmentsFor,
   sortMilestones,
   tasksOf,
@@ -57,27 +59,36 @@ function task(n: number, status: TaskStatus, milestone_id: string | null, priori
 }
 
 describe('milestone list model (task 64)', () => {
-  it('lists open ones by share done (highest first, ties in plan order), finished ones last (VM-1016)', () => {
+  it('groups Current → Open, work left → Nothing left → Done; sorts inside the groups (VM-1443)', () => {
     const p = (total: number, done: number, cancelled = 0) => ({ total, done, cancelled, open: total - done });
     const list = [
       ms(1, { status: 'done', progress: p(2, 2) }),
-      ms(2, { progress: p(4, 1) }),
-      ms(3, { progress: p(3, 2, 1) }),
+      ms(2, { progress: p(3, 3) }),
+      ms(3, { progress: p(4, 1) }),
       ms(4, { progress: p(0, 0) }),
-      ms(5, { progress: p(8, 2) }),
-      ms(6, { status: 'done', order: 0, progress: p(1, 1) }),
+      ms(5, { progress: p(8, 6) }),
+      ms(6, { progress: p(3, 2, 1) }),
+      ms(7, { progress: p(4, 3) }),
     ];
-    // M3: 2 of 2 counted = 100 %; M2 and M5 25 % (plan order); M4 none.
-    expect(listMilestones(list, 'progress').map((m) => m.key)).toEqual(['M3', 'M2', 'M5', 'M4', 'M6', 'M1']);
-    expect(listMilestones(list, 'order').map((m) => m.key)).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M1']);
-    // VM-1129: the same with the sort row's values, and the other fields; finished last except by status.
-    const keys = (key: string, dir: 'asc' | 'desc') => listMilestones(list, { key, dir }).map((m) => m.key);
-    expect(keys('progress', 'desc')).toEqual(['M3', 'M2', 'M5', 'M4', 'M6', 'M1']);
-    expect(keys('order', 'desc')).toEqual(['M5', 'M4', 'M3', 'M2', 'M1', 'M6']);
-    expect(keys('key', 'desc')).toEqual(['M5', 'M4', 'M3', 'M2', 'M6', 'M1']);
-    expect(keys('tasks', 'desc')).toEqual(['M5', 'M2', 'M3', 'M4', 'M1', 'M6']);
-    expect(keys('status', 'asc')).toEqual(['M2', 'M3', 'M4', 'M5', 'M6', 'M1']);
-    expect(keys('status', 'desc')).toEqual(['M6', 'M1', 'M2', 'M3', 'M4', 'M5']);
+    const keys = (l: readonly MilestoneView[]) => l.map((m) => m.key);
+    // M2 has nothing left (it waits for its check), so the current one is M3; M6 (2 of 2 counted) has nothing left too.
+    const g = groupMilestones(list);
+    expect(g.current?.key).toBe('M3');
+    expect(keys(g.open)).toEqual(['M4', 'M5', 'M7']);
+    expect(keys(g.check)).toEqual(['M2', 'M6']);
+    expect(keys(g.done)).toEqual(['M1']);
+    expect(nothingLeft(list[3]!)).toBe(false);
+    // Progress: share done, highest first (M5 75 % = M7 75 % keep plan order, M4 none last).
+    expect(keys(groupMilestones(list, 'progress').open)).toEqual(['M5', 'M7', 'M4']);
+    // Done by: earliest finish first, none last.
+    const due = (m: MilestoneView) => ({ M5: 30, M7: 10 })[m.key as 'M5' | 'M7'];
+    expect(keys(groupMilestones(list, 'due', due).open)).toEqual(['M7', 'M5', 'M4']);
+    // Only nothing-left ones open: the first is current.
+    expect(groupMilestones([ms(1, { progress: p(1, 1) }), ms(2, { progress: p(1, 1) })]).current?.key).toBe('M1');
+    expect(groupMilestones([ms(1, { status: 'done' })]).current).toBeUndefined();
+    expect(tableSortOf(null)).toBe('order');
+    expect(tableSortOf('due')).toBe('due');
+    expect(tableSortOf('-key')).toBe('order');
   });
 
   it('sorts by order then key number; the current milestone is the first not done', () => {
@@ -158,28 +169,30 @@ describe('milestone list model (task 64)', () => {
     expect(validateMilestoneForm({ key: '', title: 'Мілстоун', acceptance: '' })).toBeNull();
   });
 
-  it('reorder swaps distinct orders and renumbers ties; edges do nothing', () => {
-    const list = [ms(1), ms(2), ms(3)];
-    expect(reorderPlan(list, list[1]!.id, -1).map((x) => [x.milestone.key, x.order])).toEqual([
+  it('a drop reorders the group in its plan slots and renumbers only what changes (VM-1443)', () => {
+    // Plan: M1 (current) M2 M3 (nothing left) M4 M5; the open group is M2, M4, M5.
+    const list = [ms(1), ms(2), ms(3), ms(4), ms(5)];
+    const group = [list[1]!.id, list[3]!.id, list[4]!.id];
+    const plan = (id: string, index: number) => dropPlan(list, group, id, index).map((x) => [x.milestone.key, x.order]);
+    // M5 to the top of the group: it takes M2's slot, M2 M4 move down; M1 and M3 keep theirs.
+    expect(plan(list[4]!.id, 0)).toEqual([
+      ['M5', 2],
+      ['M2', 4],
+      ['M4', 5],
+    ]);
+    expect(plan(list[1]!.id, 1)).toEqual([
+      ['M4', 2],
+      ['M2', 4],
+    ]);
+    expect(plan(list[1]!.id, 0)).toEqual([]);
+    expect(plan(list[4]!.id, 9)).toEqual([]);
+    expect(dropPlan(list, group, list[0]!.id, 1)).toEqual([]);
+    // Ties are renumbered 1…n.
+    const ties = [ms(1, { order: 0 }), ms(2, { order: 0 })];
+    expect(dropPlan(ties, [ties[0]!.id, ties[1]!.id], ties[0]!.id, 1).map((x) => [x.milestone.key, x.order])).toEqual([
       ['M2', 1],
       ['M1', 2],
     ]);
-    expect(reorderPlan(list, list[0]!.id, -1)).toEqual([]);
-    expect(reorderPlan(list, list[2]!.id, 1)).toEqual([]);
-    const ties = [ms(1, { order: 0 }), ms(2, { order: 0 }), ms(3, { order: 0 })];
-    expect(reorderPlan(ties, ties[0]!.id, 1).map((x) => [x.milestone.key, x.order])).toEqual([
-      ['M2', 1],
-      ['M1', 2],
-      ['M3', 3],
-    ]);
-    // An open milestone never swaps with a finished one (finished ones are listed last, VM-1016).
-    const mixed = [ms(1), ms(2, { status: 'done' }), ms(3)];
-    expect(reorderPlan(mixed, mixed[2]!.id, -1).map((x) => [x.milestone.key, x.order])).toEqual([
-      ['M3', 1],
-      ['M1', 3],
-    ]);
-    expect(reorderPlan(mixed, mixed[2]!.id, 1)).toEqual([]);
-    expect(reorderPlan(mixed, mixed[1]!.id, -1)).toEqual([]);
     expect(upsertMilestones([ms(1), ms(2)], [ms(2, { title: 'x' }), ms(3)]).map((m) => m.title)).toEqual([
       'Milestone 1',
       'x',
@@ -303,7 +316,7 @@ describe('milestone flows against a fake master (task 64)', () => {
 
     const all = await loadMilestones(P, client);
     expect(all.map((m) => m.key)).toEqual(['M1', 'M2']);
-    const moved = await moveMilestone(all, m2.id, -1, client);
+    const moved = await dropMilestone(all, [m1.id, m2.id], m2.id, 0, client);
     expect(moved.map((m) => [m.key, m.order])).toEqual([
       ['M2', 1],
       ['M1', 2],

@@ -4,6 +4,17 @@ All notable changes of VibeMachine, newest first. Versions follow `vX.Y.Z` tags;
 its GitHub Release. Sections are generated with `node scripts/release.mjs changelog` and edited by hand before a
 release (docs/RELEASING.md).
 
+## Unreleased
+
+### Removed
+
+- **Bundled Gitea compose profile** (`gitea`, `gitea-init`, `VIBEM_GITEA_BUNDLED_URL`, `VIBEM_GITEA_TOKEN_FILE`,
+  `VIBEM_GITEA_ROOT_URL`, `VIBEM_GITEA_PORT`, `VIBEM_GITEA_ADMIN`; VM-1453): the master's built-in git server is the
+  bundled git host. Gitea stays supported as an external git integration. Installs that ran the profile keep their
+  repos: the update leaves the Gitea container and volumes alone and the master keeps using it as an external Gitea;
+  to keep it for good or move the repos to the built-in server see "Upgrading from the bundled Gitea" in
+  docs/INSTALL.md.
+
 ## 0.5.0 — 2026-12-08
 
 First public release. VibeMachine is pre-1.0: APIs, the database schema and the configuration can still change between

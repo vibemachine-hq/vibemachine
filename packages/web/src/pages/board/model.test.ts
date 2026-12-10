@@ -9,6 +9,7 @@ import {
   boardColumns,
   columnOfStatus,
   columnViews,
+  doneSince,
   DEFAULT_PREFS,
   laneSaved,
   lanesKey,
@@ -510,6 +511,13 @@ describe('board columns (task 535)', () => {
     expect(done.count).toBe(3);
     expect(done.hidden).toBe(1);
     expect(columnViews(list, simple, { doneLimit: 2, showAllDone: true })[3]!.tasks).toHaveLength(3);
+    // VM-1441: a window by done time instead of a count; Show all still lifts it.
+    const since = doneSince(Date.parse('2026-11-30T00:00:00.000Z'));
+    expect(since).toBe('2026-11-23T00:00:00.000Z');
+    const windowed = columnViews(list, simple, { since })[3]!;
+    expect(windowed.tasks.map((x) => x.key)).toEqual(['SH-8']);
+    expect(windowed.hidden).toBe(2);
+    expect(columnViews(list, simple, { since, showAllDone: true })[3]!.tasks).toHaveLength(3);
   });
 
   it('waiting for the owner (VM-339): open inbox item → below the divider in In progress, with note and age', () => {

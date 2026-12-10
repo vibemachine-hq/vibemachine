@@ -2268,9 +2268,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'updates.channel': {
       label: 'Update channel',
       description:
-        'stable: only releases (vX.Y.Z). prerelease: also release candidates (vX.Y.Z-rc.N) and the nightly build of ' +
-        'develop (published at 02:00 UTC on days it changed and passed CI); never older than the newest release. ' +
-        'main is the old name of prerelease.',
+        'stable: only releases (vX.Y.Z). prerelease: also release candidates (vX.Y.Z-rc.N) and the nightly ' +
+        'pre-release (develop once its nightly full test run passed and it reached main); never older than the ' +
+        'newest release. main is the old name of prerelease.',
       // Short names: the switcher keeps one 32 px line (VM-249); the description says what each channel offers.
       control: sel(['stable', 'prerelease'], { stable: 'Stable', prerelease: 'Pre-release' }),
       effect: 'immediate',

@@ -4318,3 +4318,164 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   UTC only when develop changed and its CI passed, as `X.Y.Z-nightly.YYYYMMDD` (the next patch: semver puts it after
   the current release and before the next) and gets a git tag of the same name, because install.sh and the
   install.sh self-update read compose files and install.sh by the image tag's name. CI now runs on pushes to develop.
+- **2026-12-09 — GitHub is the primary host of the code repo; the Gitea keeps a backup mirror (task VM-1379, after
+  the VM-1355 cutover).** The owner's move to GitHub (decision log 2026-12-08) was carried out: the code repo lives at
+  `github.com/vibemachine-hq/vibemachine`, runs merge into `develop` there through the GitHub App, `main` changes only
+  through the `release` pipeline, and the former primary Gitea gets a private auto backup mirror after every merge.
+  This replaces the "push mirror of the primary Gitea's `main`" in decision 68; the public/private split itself
+  stays. Release tags are pushed to GitHub directly (`docs/RELEASING.md` step 6). The live cutover showed that
+  `PATCH` of a repo's `remote` kept its `credential`: a repo moved to the new provider had to have it cleared
+  (`vibem repo set <repo> --no-credential`) before `vibem project move-git`, or the move counts it as not hosted and
+  gives it no provider access.
+- **2026-12-09 — A remote moved to another host drops the old host's credential (task VM-1380).** A repo credential
+  is bound to a host: kept across a remote change to another scheme, host or port it is sent to the new host on every
+  fetch and push (the mirror fetch prefers it over the provider's access) and it makes the provider move treat the
+  repo as not hosted. The change now clears it unless the same call sets a credential, and says so in the answer
+  (`warnings[credential_dropped]`, printed by `vibem repo set`, shown on the Repos page). Same origin keeps it. An ssh
+  remote with a key switched to https on the same host is no longer refused for the kept key: the key is dropped.
+- **2026-12-09 — Installations run published images pinned by digest; an approved update deploys exactly the
+  approved image (task VM-62).** Building on the host was the only way to deploy before the GHCR images (VM-61); now
+  the release overlay takes a whole image reference (`VIBEM_IMAGE`, besides `VIBEM_RUN_IMAGE`), and deploys start
+  `<registry>/vibemachine:<tag>@sha256:<hex>`: the tag stays readable (About, node updates: `publishedImage` keeps
+  tag and digest, nodes pull the pinned reference), the digest decides what runs, so a moved or re-pushed tag never
+  changes a running install behind the owner's back. The update check also records the found tag's manifest digest
+  and Update now passes it to the `self-update` pipeline as `DIGEST`, the owner's approval card covers that run and the
+  pull is pinned to it (a tag that moved since the check is refused rather than deployed). Rollback goes to the
+  previous image reference, which an installation keeps next to the current one. A local build stays the fallback
+  for unreleased code. For an operator's own deploy of a Docker host with a socket proxy (the dev deploy job, task
+  402), pulling replaces the classic-builder workaround: no build runs in the job at all when the commit's image is
+  published.
+- **2026-12-09 — GitHub CI: no runs on develop pushes, a nightly full gate on develop, pre-release images from main
+  (task VM-1386, owner decision "develop → nightly-tested main → release tag").** VibeMachine's own test runs gate
+  every change on develop, so a GitHub CI run per develop push only repeated them. Instead the nightly workflow runs
+  the full gate with the whole e2e suite on GitHub's runners once per develop head (the commit check `Nightly gate`;
+  a commit that has it is not tested again unless forced), the `nightly-promote` pipeline merges a green develop into
+  main, and a push to main publishes the pre-release images and moves the `nightly` git tags — the same tags and
+  versions as the VM-1360 nightlies, so masters on the prerelease channel and install.sh keep working. The pre-release
+  version is computed in one place (`nightlyVersion`), and a main push no longer depends on the repository's default
+  branch (it is develop since the GitHub move, so main pushes had stopped getting their tags).
+- **2026-12-09 — The nightly flow's pipelines: nightly-promote merges exactly the gated develop commit, the release
+  only tags main; the nightly gate job is never skipped (task VM-1388).** `nightly-promote` (schedule, no approval)
+  reads the newest `Nightly gate` check of the develop head (the git target's new `check_ci check`: only that name
+  counts and it must exist), then merges develop into main with `expect` pinned to the checked sha — a develop that
+  moved since the check merges nothing rather than shipping untested commits — and `fast_forward`, so main mostly
+  equals a tested develop commit instead of collecting a merge commit per night. The release pipeline no longer merges:
+  it reads the version on main, requires main's CI green and tags exactly that checked commit (v0.5.0 was the last
+  release cut by the merging pipeline of VM-1361). GitHub reports a skipped job's check as green, so a skipped
+  `Nightly gate` (no gate that night, or a failed decision) would have read as a pass: the gate job now always runs and,
+  without a gate, only repeats the earlier result (green only after a green gate). For the same reason only a green
+  gate counts as tested; a red develop head is tested again the next night (this changes VM-1386's "any result",
+  which a failed decision would otherwise have made permanent).
+
+- **2026-12-09 — nightly-promote merges the newest gated develop commit even after develop moved on (task VM-1405,
+  global controller review).** Runs merge into develop around the clock (20–50 merges a day), so by the 07:00
+  promotion the head has almost always moved past the commit the 01:00 `Nightly gate` tested, and VM-1388's "a
+  develop that moved since the check merges nothing" would rarely advance main. The gate step now searches
+  (`check_ci` `search: 50`) for the newest develop commit with a green `Nightly gate`, and `merge` with `expect`
+  merges exactly that commit (`MergeBranchInput.sha`) on hosts that can (`capabilities.mergeCommit`: GitHub, built-in);
+  hosts that merge only branch heads keep refusing when the head moved. Still never an untested commit; this replaces
+  VM-1388's "moved since the check merges nothing" for hosts that merge a commit.
+
+- **2026-12-09 — A limited controller moves to a free account at once (task VM-1418, owner request).** VM-645 moved
+  only an idle controller session to another account; a running one, or a turn that failed on the limit, held its
+  messages until the original account's reset even while another account was `ok`. Now every case first asks the
+  runs' account choice for the controller mode (so `limits.accounts`, `reserved_accounts` and `account_strategy`
+  apply) and refreshes the session onto the account it names; the hold until the reset stays only for "no account
+  free". A mid-turn move first persists the turn's messages (nothing lost if the master stops), so a running session is
+  cut off mid-turn here — unlike the automatic token refresh, which waits for idle: the turn has already failed.
+- **2026-12-09 — `ci:` follow-ups read completed workflow runs from the webhook, else poll only while one waits (task
+  VM-1421).** A controller waiting for a nightly had to wake on a timer and query GitHub itself. Completed GitHub
+  Actions runs now become `git.workflow_run` events, recorded once per host run: the `workflow_run` webhook (added to
+  the GitHub hook's events; its failures are still reported job by job through `workflow_job`, so the run adds no
+  second CI-failure task) and, for installs without the webhook or hooks installed before it, a poll of
+  `GET /repos/:o/:r/actions/runs?status=completed` every 2.5 min — only for projects and branches a `ci:` follow-up
+  waits on, so an idle master makes no Actions calls. A run counts when it *completed* after the follow-up was set
+  (the API query looks a day further back so a long run started earlier is found). Gitea/GitLab are refused with a
+  reason for now: their adapters have no workflow-run listing.
+- **2026-12-09 — The global controller trashes the workshops it created, with the owner's confirmation (task
+  VM-1423, owner request).** Decision 65 kept deleting projects owner-only, so throwaway workshops a controller made
+  stayed around. Projects now store `created_by` (backfilled from the `project.created` event's actor, else the
+  owner), and `DELETE /projects/:id` (plus its deletion plan) opens to the global controller only for a workshop or
+  archived project whose creator is that controller; the call is destructive (confirmation card) and the trash rules
+  are unchanged. A project controller never creates projects, so the route stays out of its scope. Anything else is
+  refused with the owner-only 403 before a card is raised, so the owner is never asked about a call that cannot pass.
+- **2026-12-09 — A revisit task only when the default was used, one per item (task VM-1425, owner request).** Any
+  non-default answer to a question with a default filed a P1 "Revisit assumption" chore, even when the asking run was
+  still working and simply read the answer, or the linked work was cancelled (VM-1406). The master cannot see whether
+  a running agent already built on the default, so "used" means: the item auto-resolved, the asking run ended, or a
+  linked task reached `review`/`verified`/`done`. Agent decisions (`vibem assume`) count as used at once. Every path
+  reuses an existing revisit of the item (thread line `Revisit task: <KEY>.`, older ones by their description) and
+  files none when all linked tasks are cancelled (a thread note says so).
+- **2026-12-09 — The bundled Gitea profile is removed (task VM-1453, owner request).** The master's built-in git
+  server (git + registry) is the bundled git host; shipping a second one (`gitea` + `gitea-init` compose services, the
+  token-file import, `scripts/gitea-bundle-it.sh`) only cost maintenance. Supersedes decision 4's "bundled Gitea" and
+  the 2026-12-03 entry on its provisioning; Gitea stays an external git integration. Existing installs are not
+  broken: the update does not remove the container or volumes (compose leaves the orphan), and the master turns an env
+  `gitea` provider whose URL disappeared into an added provider with the same URL, owner and token secret instead of
+  leaving its projects without a provider. Rejected: keeping a deprecated profile for one release (it would keep the
+  provisioning code alive and new installs could still pick it).
+- **2026-12-09 — Seven project tabs, no "More" (task VM-1440, design VM-1426, owner answer a).** Supersedes VM-1144's
+  More row. A product project's tabs are Controller · Board · Runs · Workbench · Memory · Automation · Settings; the
+  project Inbox tab became the header's **Needs you · N** button (the global Inbox filtered to the project). Old tab
+  URLs redirect to the new homes with a one-time note. The follow-ups redraw the new homes (Board › Lanes VM-1442,
+  Board › Milestones VM-1443, Controller chats VM-1444, Automation VM-1445, Settings › Repos & Git VM-1446,
+  Workbench › Containers VM-1447); until each lands, its home shows the earlier page so no function is lost (owner OK
+  on the assumption 2026-12-09). Settings › Repos is `?section=repos` (Settings sections are query parameters), not
+  the design's `settings/repos`.
+
+- **2026-12-09 — Board toolbar in one row; Done shows the last 7 days (task VM-1441, design VM-1426).** The Board's
+  filter selects and toggles move into a Filters popover at every width (the count of active ones on the button), the
+  active filters show as removable chips, and the lane strip above the toolbar becomes one "Lanes: N open" chip in the
+  same chip row, collapsed by default everywhere (it was open on desktop, VM-481). Kanban's Done shows the tasks done
+  in the last 7 days with "Show all N" (it was the latest 10). On phones the view switch is full width, Filters,
+  Board and + Task are icon buttons and the column switch replaces the column headers. Why: on a project of real size
+  the toolbar and lane strip took ~180 px at 1280 and the first card started at 700 px on a phone; Done listed 1,263
+  cards. Every filter stays reachable and in the URL.
+
+- **2026-12-09 — Lane settings in a LaneDrawer on Board › Lanes (task VM-1442, design VM-1426).** The per-lane forms of
+  the Lanes tab (VM-1014) move into a drawer opened from each swimlane's Settings (`?lane_settings=<key>`); the lane
+  controls (limit, + Lane, closed lanes) sit above the swimlanes; `/projects/<slug>/lanes` keeps redirecting to
+  `board?view=lanes` (VM-1440). Every VM-1014 setting stays editable. Why: the tab stacked an open form per lane over
+  full task lists (3,928 px for 3 lanes at 1280); Board › Lanes with 3 lanes is now ~1,130 px.
+
+- **2026-12-09 — Board › Milestones as a grouped table (task VM-1443, design VM-1426).** The Milestones cards
+  (VM-1016/1129: sorted by progress with finished ones last, a sort row, move arrows, Hide finished) become one dense
+  table grouped Current → Open, work left → Nothing left, check acceptance → Done (collapsed), in plan order by default
+  (`?msort=progress|due` sorts inside the groups); rows expand in place, the drawer (`?m=`) stays behind Details, a
+  milestone with nothing left gets **Check…** on its row (one dialog records pass or failure), and the open group is
+  reordered by drag or Alt+↑/↓ instead of arrows. The dependency graph moves from `?view=graph` (which the Board's
+  `view` now owns) to `?graph=1`; the old URL redirects. Why: 19 milestones took 4,102 px at 1280 with five finished ones
+  first and the current one tenth, and finished-but-unchecked milestones offered no action; the table of the same 19
+  is ~1,060 px with the current one first.
+- **2026-12-10 — Automation tab of compact rows (task VM-1445, design VM-1426 artboard 07).** Pipelines, rules,
+  schedules and runbooks become one-line `AutomationRow`s under `AutomationSection` headers, with a section switch
+  (`?section=`) at 1280 and the rule execution log as one line linking to Activity. Supersedes VM-426's `RuleCard`
+  clause chips and VM-429's runbook cards sized to their content: the clauses become the row's trigger text, a
+  runbook's inputs, needs, expectation and ask | auto switch a small line under its row. Edit, Delete, Test…, Runs and
+  Schedule… move into each row's ⋮ menu; the switch and Run stay on the row. Settings › Automations, `/pipelines` and a
+  workshop's Runbooks tab share the rows. Why: the four former tabs held one or two items each and the schedules sat
+  below the fold of Automations; one page of rows shows all of a project's automation in one screen.
+- **2026-12-10 — Settings › Repos & Git (task VM-1446, design VM-1426 artboard 08).** A project's repos and its
+  commit identity share one Settings section, "Repos & Git"; the Git section is gone (`?section=git` opens Repos &
+  Git, the old Repos tab URL redirects there since VM-1440). The repo cards become one row each (name with role and
+  hosting pills, remote, branches · path, integration · mirror count, Edit, Remove) that open in place to the run
+  branches, credential, push rules, integration, issue sync and mirrors; `?repo=<name>` opens one from a link.
+  Why: both edited the same git setup on two pages, and two 500 px cards per repo pushed the commit identity off screen.
+- **2026-12-10 — Controller and chats in one list (task VM-1444, design VM-1426 artboard 06).** A product project's
+  Controller tab lists its manual chats beside the controller: a 248 px list with the controller pinned first, then
+  the chats with New; `?chat=<id>` opens a chat, no id the controller. Phones get a switcher (a select of the same
+  list) and a New button. The Controller · Chats switch and the empty "Pick a chat" pane are gone; `?view=chats` is
+  no longer a state (the old `chats` / `chats/<id>` URLs redirect to `controller` / `controller?chat=<id>`).
+  Workshops keep their Chat tab. Why: two tabs with two chat UIs, and a chats page that opened on 900 px of nothing.
+- **2026-12-10 — CI runs from VibeMachine: `vibem ci ls|run|wait` (task VM-1470).** The controller starts the GitHub
+  Nightly itself and follows it instead of the owner clicking Actions › Run workflow. Built as generic git ops of the
+  repo host (`ci.runs`, `ci.run` read; `ci.dispatch` write) rather than new routes, so the API, MCP (`callIntegrationOp`)
+  and the rights (`integrations.ops_read|ops_write`: dispatch by default controllers only, no owner approval — it
+  changes no code and costs only CI minutes) come from the op catalog. GitHub names the started run
+  (`return_run_details`); a server that does not gets a plain dispatch and one lookup of the newest manual run. The
+  GitHub App permission `actions` is now required at write (Actions: Read and write); a refused call names it.
+- **2026-12-10 — CI logs for agents (task VM-1382).** `vibem ci logs` (op `ci.logs`) reads a run's failed or named
+  jobs' logs, and every CI-failure task of an Actions job gets that job's last 200 lines attached plus its highlights
+  in the handoff, so runs and the controller see which tests failed without the owner pasting the log. The tail and
+  highlights are cut on the master (timestamps and colours removed, at most five jobs and 96 KiB each) rather than
+  handing over whole logs, which run to megabytes; the download redirect is followed without the token.

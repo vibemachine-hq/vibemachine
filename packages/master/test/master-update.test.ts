@@ -30,6 +30,7 @@ let dir: string;
 let target: ShellTarget;
 let tags: string[];
 
+const DIGEST = `sha256:${'5'.repeat(64)}`;
 const source: ReleaseSource = {
   tags: async () => tags,
   release: async (tag) => ({
@@ -40,6 +41,8 @@ const source: ReleaseSource = {
   }),
   commit: async () => null,
   compare: async () => null,
+  // The manifest digest of the found release (VM-62); other tags are not known.
+  digest: async (tag) => (tag === 'v0.5.0' ? DIGEST : null),
 };
 
 /** A master; `install` = installed with install.sh (its self-update pipeline is created at start, VM-1345). */
@@ -182,9 +185,14 @@ describe('master update check (VM-1334)', () => {
     const started = await call('POST', '/system/update/apply', owner, {});
     expect(started.status, JSON.stringify(started.body)).toBe(202);
     const r = started.body as unknown as MasterUpdateApplyResult;
-    expect(r).toMatchObject({ tag: 'v0.5.0', approval_needed: false, run: { vars: { TAG: 'v0.5.0' } } });
+    // The digest the check found goes with the tag (VM-62): the pipeline deploys exactly that image.
+    expect(r).toMatchObject({
+      tag: 'v0.5.0',
+      approval_needed: false,
+      run: { vars: { TAG: 'v0.5.0', DIGEST } },
+    });
     const done = await settled(r.run.id);
-    expect(target.calls.map((c) => [c.step, c.env.TAG])).toEqual([['update', 'v0.5.0']]);
+    expect(target.calls.map((c) => [c.step, c.env.TAG, c.env.DIGEST])).toEqual([['update', 'v0.5.0', DIGEST]]);
     expect(done.created_by).toBe('owner');
     const status = (await call('GET', '/system/update', owner)).body as unknown as MasterUpdateStatus;
     expect(status.apply).toMatchObject({ configured: true, run: { id: r.run.id, tag: 'v0.5.0' } });
@@ -193,6 +201,7 @@ describe('master update check (VM-1334)', () => {
     expect(asked.status, JSON.stringify(asked.body)).toBe(202);
     const a = asked.body as unknown as MasterUpdateApplyResult;
     expect(a.approval_needed).toBe(true);
+    expect(a.run.vars).toEqual({ TAG: 'v0.5.0', DIGEST });
     expect(a.run.status).toBe('waiting_approval');
     expect(db.repos.inbox.list({ status: 'open', type: 'approval' }).map((i) => i.title)).toContain(
       'Run pipeline self-update?',

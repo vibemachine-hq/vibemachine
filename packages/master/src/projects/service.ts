@@ -9,6 +9,7 @@ import type {
   ProjectStatus,
   RepoCreate,
 } from '@vibem/shared';
+import { projectCreatorOf } from '@vibem/shared';
 import type { ResolvedRepoInput } from './repo-secrets.js';
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
@@ -253,6 +254,7 @@ export class ProjectService {
         git_provider: provider.name,
         ...(input.kind ? { kind: input.kind } : {}),
         ...(opts.internal ? { internal: true } : {}),
+        created_by: projectCreatorOf(actor),
       });
       for (const r of planned) {
         const { provision: _provision, ...rest } = r;

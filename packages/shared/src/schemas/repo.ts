@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { LINE_CONTROL_CHARS, NonEmptyString, Ulid, Version } from './common.js';
 import { named } from './registry.js';
+import { IntegrationPermissionCheck } from './integration.js';
 import { SecretInput, SecretName } from './misc.js';
 
 /** SPEC §4.2 */
@@ -170,9 +171,12 @@ export const Repo = named(
     /**
      * Only in the answer of an add or change (task VM-69): what the remote lacks — `remote_empty` (no branches yet:
      * the first run starts without history and its merge creates the branch) or `branch_missing` (the default or merge
-     * branch does not exist there). Never stored.
+     * branch does not exist there). Never stored. `credential_dropped` (VM-1380): the change moved the remote to
+     * another host (scheme, host or port) and removed the old host's `credential` (a call that sets one keeps it).
      */
-    warnings: z.array(z.object({ code: z.enum(['remote_empty', 'branch_missing']), message: z.string() })).optional(),
+    warnings: z
+      .array(z.object({ code: z.enum(['remote_empty', 'branch_missing', 'credential_dropped']), message: z.string() }))
+      .optional(),
   }),
   'A git repository of a project (SPEC §4.2)',
 );
@@ -443,6 +447,8 @@ export const GitProviderInfo = named(
     mode: z.enum(['admin', 'regular']).optional(),
     /** What does not work in this mode, in plain words. */
     degraded: z.array(z.string()).optional(),
+    /** The credential's permissions (VM-1420: a GitHub App's table, a token's scopes in words). */
+    ...IntegrationPermissionCheck,
     /** Generic remotes are polled every this many minutes (0 = off). */
     poll_minutes: z.number(),
   }),

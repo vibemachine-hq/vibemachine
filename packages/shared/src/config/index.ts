@@ -6,6 +6,7 @@ export * from './danger.js';
 export * from './cron.js';
 export * from './meta.js';
 export * from './controls.js';
+export * from './shape.js';
 export * from './refs.js';
 export * from './full-access.js';
 export * from './reference.js';

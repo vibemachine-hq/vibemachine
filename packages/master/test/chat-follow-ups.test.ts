@@ -4,7 +4,7 @@
 // expiry with a notice, the session's result, owner cancel, survival across a master restart (a new service over the
 // same database), the list a refreshed controller sees. Real delivery and waking: scenarios-chat-requests.e2e.
 import type { ChatRequest, InboxItem, Job, Project, Run, Task } from '@vibem/shared';
-import { parseFollowUpWhen } from '@vibem/shared';
+import { followUpConditionText, instructionHead, parseFollowUpWhen } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../src/db/index.js';
 import { ChatFollowUps } from '../src/runs/chat-follow-ups.js';
@@ -382,6 +382,94 @@ describe('vibem chat follow-up --when (VM-1002)', () => {
     expect(() => parseFollowUpWhen('soon', now)).toThrow(/one of in:/);
     expect(() => parseFollowUpWhen('in:soon', now)).toThrow(/a duration/);
     expect(() => parseFollowUpWhen('merged:', now)).toThrow(/needs task/);
+  });
+});
+
+describe('follow-ups: ls and rm (VM-1413)', () => {
+  it('lists the pending follow-ups of the chat with the condition in words, title and instruction head', async () => {
+    const svc = service();
+    const ctl = session('controller');
+    const t = task();
+    const merged = followUp(svc, ctl, { on: 'task_merged', task: t.key }, 'Verify it on main.\nThen tell the owner.');
+    const timed = svc.create(
+      ctl.id,
+      {
+        kind: 'follow_up',
+        spec: {
+          when: { on: 'time', at: '2026-12-10T03:00:00.000Z' },
+          instruction: 'Check the nightly.',
+          title: 'Nightly',
+        },
+      },
+      grantOf(ctl),
+      'x',
+    );
+    // An answered text request and a fired follow-up are not listed.
+    svc.create(ctl.id, { kind: 'text', spec: { title: 'Which?' } }, grantOf(ctl), 'x');
+    const items = svc.listFollowUps(ctl.id, grantOf(ctl)).items;
+    expect(items.map((i) => i.id)).toEqual([merged.id, timed.id]);
+    expect(items[0]).toMatchObject({
+      run_id: ctl.id,
+      project: 'follow',
+      title: `Follow-up: ${t.key} merged`,
+      condition: `when ${t.key} is merged`,
+      instruction_head: 'Verify it on main. …',
+      instruction: 'Verify it on main.\nThen tell the owner.',
+      created_at: merged.created_at,
+      expires_at: merged.expires_at,
+    });
+    expect(items[1]).toMatchObject({ title: 'Nightly', condition: 'at 2026-12-10 03:00 UTC' });
+  });
+
+  it("--all: the global controller sees every project controller's follow-ups and withdraws one with a reason", async () => {
+    const internal = mdb.repos.projects.create({ name: 'Internal', slug: 'internal-ctl', internal: true } as never);
+    const svc = service();
+    const global = session('controller', 'running', internal.id);
+    const ctlA = session('controller');
+    const ctlB = session('controller', 'running', other.id);
+    const chat = session('chat');
+    const gGrant = { kind: 'controller' as const, project: null };
+    const own = followUp(svc, global, { on: 'deployed' });
+    const a = followUp(svc, ctlA, { on: 'task_done', task: task().key });
+    const b = followUp(svc, ctlB, { on: 'task_review', task: task(other.id).key });
+    followUp(svc, chat, { on: 'task_done', task: task().key });
+    expect(svc.listFollowUps(global.id, gGrant).items.map((i) => i.id)).toEqual([own.id]);
+    expect(svc.listFollowUps(global.id, gGrant, true).items.map((i) => [i.id, i.project])).toEqual([
+      [own.id, 'internal-ctl'],
+      [a.id, 'follow'],
+      [b.id, 'other'],
+    ]);
+    // A project controller with --all: its own project's controller sessions only.
+    const pGrant = { kind: 'controller' as const, project: project.id };
+    expect(svc.listFollowUps(ctlA.id, pGrant, true).items.map((i) => i.id)).toEqual([a.id]);
+    // A chat session: its own (none here besides the chat's own), never the controllers'.
+    expect(svc.listFollowUps(chat.id, grantOf(chat), true).items.map((i) => i.run_id)).toEqual([chat.id]);
+    // Another project's controller may not touch it.
+    await expect(svc.cancel(b.id, 'no', pGrant, 'controller')).rejects.toMatchObject({ statusCode: 403 });
+
+    const done = await svc.cancel(b.id, 'VM-9 was cancelled', gGrant, 'controller:global');
+    expect(done).toMatchObject({ state: 'cancelled', summary: 'withdrawn by the session: VM-9 was cancelled' });
+    // The session withdrew it: no message to itself.
+    expect(delivered).toEqual([]);
+    expect(svc.listFollowUps(global.id, gGrant, true).items.map((i) => i.id)).toEqual([own.id, a.id]);
+  });
+
+  it('the condition and instruction head in words', () => {
+    expect(followUpConditionText({ on: 'task_merged', task: 'VM-1385' })).toBe('when VM-1385 is merged');
+    expect(followUpConditionText({ on: 'deployed' })).toBe('after the next deploy');
+    expect(followUpConditionText({ on: 'deployed', pipeline: 'prod', project: 'shop' })).toBe(
+      'after the next succeeded run of pipeline prod of shop',
+    );
+    expect(followUpConditionText({ on: 'deployed', project_id: null })).toBe(
+      'after the next deploy of the global pipelines',
+    );
+    expect(followUpConditionText({ on: 'cron', cron: '0 3 * * *', at: '2026-12-10T03:00:00.000Z' })).toBe(
+      'at the next match of cron 0 3 * * *, 2026-12-10 03:00 UTC',
+    );
+    expect(followUpConditionText({ on: 'run_ended', run: 'R' })).toBe('when run R ends');
+    expect(followUpConditionText({ on: 'inbox_answered', item: 'I' })).toBe('when inbox item I is answered');
+    expect(instructionHead('\n  one line  ')).toBe('one line');
+    expect(instructionHead('x'.repeat(300))).toHaveLength(200);
   });
 });
 

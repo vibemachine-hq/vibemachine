@@ -55,8 +55,11 @@ import {
   ChatRequestResultsBody,
   ChatProgressStatus,
   ChatData,
+  ChatFilesRequest,
   ChatRequestCreate,
   ChatRequestListQuery,
+  FollowUpListItem,
+  FollowUpListQuery,
 } from '../schemas/chat-request.js';
 import { NodeExecRequest } from '../schemas/node-exec.js';
 import { Confirmation, ConfirmationQuery } from '../schemas/confirmation.js';
@@ -725,7 +728,7 @@ const coreRoutes = defineRoutes({
     summary:
       'What deleting the project removes (decision 65): repos VibeMachine created (deleted unless kept) vs external remotes (unlinked), DB rows, secrets, node data',
     tags: ['projects'],
-    scopes: [O],
+    scopes: [O, CG],
     params: ProjectParams,
     query: z.object({ keep_repos: z.string().max(2000).optional() }),
     response: DeletionPlan,
@@ -734,9 +737,10 @@ const coreRoutes = defineRoutes({
     method: 'DELETE',
     path: '/projects/:id',
     summary:
-      'Move a project to the trash (owner only; `confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged',
+      "Move a project to the trash (`confirm` = its slug or name): hidden and frozen, restorable for trash.retention_days, then purged. The owner; the global controller only a workshop (or archived project) it created itself, with the owner's confirmation (VM-1423)",
     tags: ['projects'],
-    scopes: [O],
+    scopes: [O, CG],
+    destructive: true,
     params: ProjectParams,
     body: ProjectDelete,
     response: Project,
@@ -2127,6 +2131,15 @@ const coreRoutes = defineRoutes({
     response: Memory,
     status: 201,
   },
+  getMemory: {
+    method: 'GET',
+    path: '/memory/:id',
+    summary: 'Get a memory entry (task VM-1422)',
+    tags: ['memory'],
+    scopes: [O, C, R],
+    params: IdParams,
+    response: Memory,
+  },
   updateMemory: {
     method: 'PATCH',
     path: '/memory/:id',
@@ -2762,6 +2775,24 @@ const coreRoutes = defineRoutes({
     response: ChatRequest,
     status: 201,
   },
+  sendChatFiles: {
+    method: 'POST',
+    path: '/runs/:id/chat-files',
+    summary:
+      'Hand files to the owner in your chat (task VM-1414; agents: `{path}` of a local file): a ruleset JSON to import, a ' +
+      'script, an exported report, a binary — instead of pasting more than ~30 lines. Validated like message ' +
+      'attachments (config `attachments`: count, sizes, types), stored as artifacts of the session and shown as one ' +
+      'card (name, size, type, Download, a preview of text, JSON and images); answered at once, nothing comes back. ' +
+      'A text file with a secret in it is refused: 400 secret_found names it, nothing is stored. Controller and chat ' +
+      'sessions only; run tokens: their own run',
+    tags: ['runs', 'artifacts'],
+    scopes: [O, C, R],
+    params: IdParams,
+    body: ChatFilesRequest,
+    response: ChatRequest,
+    status: 201,
+    bodyLimit: ATTACHMENT_BODY_LIMIT,
+  },
   getRunChatRequests: {
     method: 'GET',
     path: '/runs/:id/chat-requests',
@@ -2774,6 +2805,20 @@ const coreRoutes = defineRoutes({
     params: IdParams,
     query: ChatRequestListQuery,
     response: z.object({ items: z.array(ChatRequest) }),
+  },
+  getRunFollowUps: {
+    method: 'GET',
+    path: '/runs/:id/follow-ups',
+    summary:
+      "List the pending follow-ups of a session's chat with the condition in words, title, instruction head, " +
+      "created and expiry (a controller's also has its project's other controller sessions'); all: every " +
+      'controller session the caller may see (the owner and the global controller: every project). Withdraw one ' +
+      'with POST /chat-requests/:id/cancel {reason}',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: IdParams,
+    query: FollowUpListQuery,
+    response: z.object({ items: z.array(FollowUpListItem) }),
   },
   getChatRequest: {
     method: 'GET',
@@ -2789,7 +2834,9 @@ const coreRoutes = defineRoutes({
     path: '/chat-requests/:id/answer',
     summary:
       "Answer a pending chat request: the answer goes to the session as a message (a refreshed controller's to its " +
-      'current session). A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
+      "current session). `note` (text, questions, form, owner_action, plan, diff): the owner's note with the answer, " +
+      'stored in it as `note` and delivered with it (VM-1417). ' +
+      'A secret answer `{source: value, name, secret: {value}}` | `{source: generate, name}` | ' +
       '`{source: existing, name}` stores the value in the vault; the session and the request get only the name. ' +
       'A started setup-token login card is answered with `{code}`: the token goes into the vault, the code is not ' +
       'stored. ' +
@@ -2916,6 +2963,31 @@ const coreRoutes = defineRoutes({
     tags: ['runs'],
     scopes: [O, C],
     params: RunInputParams,
+    response: RunInputRecord,
+  },
+  stopRunTurn: {
+    method: 'POST',
+    path: '/runs/:id/turn/stop',
+    summary:
+      'Stop the reply in progress of a controller or chat session (task VM-1415): its node interrupts the agent and ' +
+      'keeps the session (idle, resumable); what it wrote stays, marked stopped (`run.turn_stopped`); the next ' +
+      'message resumes it. 409 not_busy when no turn runs',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: IdParams,
+    response: Run,
+  },
+  rerunRunInput: {
+    method: 'POST',
+    path: '/runs/:id/inputs/:input_id/rerun',
+    summary:
+      "Edit the owner's last message already sent (task VM-1415): a running turn is stopped first, then the edited " +
+      'text goes in as a new message that replaces it; the answer to the old one is superseded ' +
+      '(`run.input.superseded`). Its sender or the owner; 409 not_last when a later message exists',
+    tags: ['runs'],
+    scopes: [O, C],
+    params: RunInputParams,
+    body: RunInputPatch,
     response: RunInputRecord,
   },
   controlRun: {

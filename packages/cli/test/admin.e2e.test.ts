@@ -100,6 +100,25 @@ describe('vibem repo', () => {
     expect((await vibem(['repo', 'rm', 'lib', '-p', 'repo-proj'])).out).toEqual(['removed lib']);
   });
 
+  it("set --remote to another host warns that the old host's credential was dropped (VM-1380)", async () => {
+    await vibem(['project', 'new', 'Cred Move']);
+    const p = ['-p', 'cred-move'];
+    expect((await vibem(['secret', 'set', 'OLD_HOST_TOKEN'], { stdin: 'bot:tok\n' })).code).toBe(0); // secret-scan: allow (fake)
+    const add = await vibem(['repo', 'add', 'lib', ...p, '--remote', 'https://old.invalid/o/lib.git']);
+    expect(add.code, add.err.join('\n')).toBe(0);
+    expect((await vibem(['repo', 'set', 'lib', ...p, '--credential', 'OLD_HOST_TOKEN'])).code).toBe(0);
+    // Same host: kept, no warning.
+    const same = await vibem(['repo', 'set', 'lib', ...p, '--remote', 'https://old.invalid/o/lib2.git']);
+    expect(same.code).toBe(0);
+    expect(same.err.filter((l) => l.includes('credential'))).toEqual([]);
+    expect((await vibem(['repo', 'show', 'lib', ...p])).out.join('\n')).toContain('OLD_HOST_TOKEN');
+    // Another host: dropped, and the CLI says so on stderr.
+    const moved = await vibem(['repo', 'set', 'lib', ...p, '--remote', 'https://new.invalid/o/lib.git']);
+    expect(moved.code).toBe(0);
+    expect(moved.err.join('\n')).toMatch(/^warning: the credential OLD_HOST_TOKEN belonged to https:\/\/old\.invalid/m);
+    expect((await vibem(['repo', 'show', 'lib', ...p])).out.join('\n')).not.toContain('OLD_HOST_TOKEN');
+  });
+
   it('mirror ls/add/set/rm edit one mirror and keep the others (VM-870)', async () => {
     await vibem(['project', 'new', 'Mirror Proj']);
     const p = ['-p', 'mirror-proj'];
@@ -252,6 +271,29 @@ describe('vibem config', () => {
     expect((await vibem(['config', 'unset', 'schedule.quiet_hours', '--global'])).code).toBe(0);
     const back = await vibem(['config', 'get', 'schedule.quiet_hours', '-p', 'quiet-proj', '--effective']);
     expect(back.out).toEqual(['schedule.quiet_hours = "23:00-08:00"']);
+  });
+
+  it('get <path> of an unset key says so with its default; an unknown key fails with a did-you-mean (VM-1422)', async () => {
+    await vibem(['project', 'new', 'Unset Proj']);
+    const unset = await vibem(['config', 'get', 'schedule.quiet_hours', '-p', 'unset-proj']);
+    expect(unset.code).toBe(0);
+    expect(unset.out).toEqual(['schedule.quiet_hours: not set (project)', '  default: "23:00-08:00"']);
+    // A key without a default: only the note.
+    const none = await vibem(['config', 'get', 'budget.per_run_usd', '--global']);
+    expect(none.out[0]).toBe('budget.per_run_usd: not set (global)');
+    // A set key prints as before.
+    await vibem(['config', 'set', 'modes.dev.effort', 'high', '-p', 'unset-proj']);
+    expect((await vibem(['config', 'get', 'modes.dev.effort', '-p', 'unset-proj'])).out).toEqual([
+      'modes.dev.effort = "high"',
+    ]);
+    const typo = await vibem(['config', 'get', 'schedule.quiet_hour', '-p', 'unset-proj']);
+    expect(typo.code).not.toBe(0);
+    expect(typo.err.join('\n')).toContain(
+      'unknown config key schedule.quiet_hour — did you mean schedule.quiet_hours?',
+    );
+    const top = await vibem(['config', 'get', 'budgett', '--global']);
+    expect(top.code).not.toBe(0);
+    expect(top.err.join('\n')).toContain('did you mean budget?');
   });
 
   it('check lists settings naming missing entities; unknown MCP servers are refused (task VM-124)', async () => {

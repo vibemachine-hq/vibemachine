@@ -5,7 +5,7 @@
 // session as a message (which wakes a sleeping one). The session posts the result in the chat and on the card
 // (`vibem chat follow-up result`). The owner cancels it from the card.
 import { z } from 'zod';
-import { BodyText, Timestamp, TitleText, Ulid } from './common.js';
+import { BodyText, QueryFlag, Timestamp, TitleText, Ulid } from './common.js';
 import { named } from './registry.js';
 import { PlanItemResult } from './chat-request-plan.js';
 
@@ -59,6 +59,17 @@ export const FollowUpWhen = named(
       /** Set by the master: the project's id, or null for global pipelines (the global controller without `project`). */
       project_id: Ulid.nullable().optional(),
     }),
+    z.strictObject({
+      on: z.literal('ci_finished'),
+      /** The CI workflow's name as the host shows it (GitHub Actions: the workflow's `name:`), matched case-insensitively. */
+      workflow: z.string().trim().min(1).max(200),
+      /** Only runs on this branch; absent = any branch. */
+      branch: z.string().trim().min(1).max(255).optional(),
+      /** The project whose repos run it (id or slug): the global controller names one, others their own. */
+      project: z.string().trim().min(1).max(64).optional(),
+      /** Set by the master: the project's id. */
+      project_id: Ulid.optional(),
+    }),
   ]),
   'When a follow-up fires: a time, a cron match or an event',
 );
@@ -102,4 +113,41 @@ export const followUpTitle = (spec: Pick<ChatRequestFollowUpSpecInput, 'title' |
 export function followUpSummary(a: ChatRequestFollowUpAnswer): string {
   const r = a.results?.[0];
   return `${a.met ? 'fired' : 'cannot happen'}: ${a.note}${r ? ` · result ${r.status}${r.note ? `: ${r.note}` : ''}` : ''}`;
+}
+
+/** `GET /runs/:id/follow-ups` (VM-1413): `all` = every controller session the caller may see, not only this chat's. */
+export const FollowUpListQuery = z.object({ all: QueryFlag.optional() });
+export type FollowUpListQuery = z.infer<typeof FollowUpListQuery>;
+
+/** A pending follow-up as `vibem chat follow-up ls` shows it (VM-1413): the condition in words, no JSON to parse. */
+export const FollowUpListItem = named(
+  'FollowUpListItem',
+  z.object({
+    id: Ulid,
+    /** The session that registered it (a refreshed controller's earlier one fires into the current session). */
+    run_id: Ulid,
+    project_id: Ulid,
+    /** The project's slug. */
+    project: z.string(),
+    /** Its title, or the default `Follow-up: <condition>`. */
+    title: z.string(),
+    /** The condition as a sentence: `when VM-1385 is merged`, `at 2026-12-10 03:00 UTC`, `after the next deploy`. */
+    condition: z.string(),
+    when: FollowUpWhen,
+    /** The first line of the instruction (at most 200 characters). */
+    instruction_head: z.string(),
+    instruction: z.string(),
+    created_at: Timestamp,
+    expires_at: Timestamp,
+  }),
+);
+export type FollowUpListItem = z.infer<typeof FollowUpListItem>;
+
+/** The first non-empty line of an instruction, at most `max` characters (`…` when cut or more lines follow). */
+export function instructionHead(text: string, max = 200): string {
+  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  const first = lines.find(Boolean) ?? '';
+  const more = lines.filter(Boolean).length > 1;
+  if (first.length > max) return `${first.slice(0, max - 1)}…`;
+  return more ? `${first} …` : first;
 }

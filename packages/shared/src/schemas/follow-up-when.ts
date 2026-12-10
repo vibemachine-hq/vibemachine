@@ -15,6 +15,7 @@ export const FOLLOW_UP_EVENTS = [
   'inbox_answered',
   'job_finished',
   'deployed',
+  'ci_finished',
 ] as const;
 export type FollowUpEvent = (typeof FOLLOW_UP_EVENTS)[number];
 
@@ -34,7 +35,20 @@ export type FollowUpWhenInput =
       pipeline?: string | undefined;
       project?: string | undefined;
       project_id?: string | null | undefined;
+    }
+  | {
+      /** The next completed run of a CI workflow (VM-1421: GitHub Actions), by its name, on a branch (any if absent). */
+      on: 'ci_finished';
+      workflow: string;
+      branch?: string | undefined;
+      project?: string | undefined;
+      project_id?: string | undefined;
     };
+
+/** `Nightly on develop` / `Nightly` (any branch). */
+function workflowText(w: { workflow: string; branch?: string | undefined; project?: string | undefined }): string {
+  return `CI workflow ${w.workflow}${w.branch ? ` on ${w.branch}` : ''}${w.project ? ` of ${w.project}` : ''}`;
+}
 
 /** The condition in words: `VM-806 merged`, `at 2026-12-07 05:00 UTC`, `cron 0 9 * * *`. */
 export function followUpWhenText(w: FollowUpWhenInput): string {
@@ -63,6 +77,43 @@ export function followUpWhenText(w: FollowUpWhenInput): string {
       const of = w.project ? ` of ${w.project}` : '';
       return w.pipeline ? `pipeline ${w.pipeline}${of} succeeded` : `a pipeline run${of} succeeded`;
     }
+    case 'ci_finished':
+      return `${workflowText(w)} finished`;
+  }
+}
+
+/**
+ * The condition as a sentence for `vibem chat follow-up ls` (VM-1413): `when VM-1385 is merged`,
+ * `at 2026-12-10 03:00 UTC`, `after the next deploy of my-app`, `at the next match of cron 0 3 * * * (2026-12-10 03:00 UTC)`.
+ */
+export function followUpConditionText(w: FollowUpWhenInput): string {
+  switch (w.on) {
+    case 'time':
+      return `at ${timeText(w.at)}`;
+    case 'cron':
+      return `at the next match of cron ${w.cron}${w.tz ? ` (${w.tz})` : ''}${w.at ? `, ${timeText(w.at)}` : ''}`;
+    case 'run_pushed':
+      return `when run ${w.run} pushes`;
+    case 'run_ended':
+      return `when run ${w.run} ends`;
+    case 'task_review':
+      return `when ${w.task} is in review`;
+    case 'task_merged':
+      return `when ${w.task} is merged`;
+    case 'task_verified':
+      return `when ${w.task} is verified`;
+    case 'task_done':
+      return `when ${w.task} is done`;
+    case 'inbox_answered':
+      return `when inbox item ${w.item} is answered`;
+    case 'job_finished':
+      return `when job ${w.job} finishes`;
+    case 'deployed': {
+      const of = w.project ? ` of ${w.project}` : w.project_id === null ? ' of the global pipelines' : '';
+      return w.pipeline ? `after the next succeeded run of pipeline ${w.pipeline}${of}` : `after the next deploy${of}`;
+    }
+    case 'ci_finished':
+      return `when ${workflowText(w)} finishes`;
   }
 }
 
@@ -77,7 +128,8 @@ const UNIT_S: Record<string, number> = { s: 1, m: 60, min: 60, h: 3600, d: 86400
 /**
  * `vibem chat follow-up --when` (VM-1002): `in:30m` · `at:<ISO time>` · `cron:<5 fields>[@<tz>]` · `pushed:<run>` ·
  * `ended:<run>` · `review:<KEY>` · `merged:<KEY>` · `verified:<KEY>` · `done:<KEY>` · `answered:<inbox id>` ·
- * `job:<id>` · `deployed[:<pipeline>][@<project>]`. Throws an Error naming the accepted forms.
+ * `job:<id>` · `deployed[:<pipeline>][@<project>]` · `ci:<workflow>[@<branch>][#<project>]` (VM-1421). Throws an Error
+ * naming the accepted forms.
  */
 export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
   const text = raw.trim();
@@ -89,6 +141,29 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
     const head = at > 0 ? text.slice(0, at) : text;
     const pipeline = head.includes(':') ? head.slice(head.indexOf(':') + 1).trim() : '';
     return { on: 'deployed', ...(pipeline ? { pipeline } : {}), ...(project ? { project } : {}) };
+  }
+  // `ci:<workflow>[@<branch>][#<project>]` (VM-1421): a workflow name may hold spaces and colons.
+  if (/^ci(?::|$)/i.test(text)) {
+    let rest = text.slice(3).trim();
+    let project = '';
+    const hash = rest.lastIndexOf('#');
+    if (hash >= 0) {
+      project = rest.slice(hash + 1).trim();
+      rest = rest.slice(0, hash).trim();
+      if (!project) throw new Error('--when ci:…#: needs a project (ci:<workflow>[@<branch>]#<project>)');
+    }
+    let branch = '';
+    const at = rest.lastIndexOf('@');
+    if (at >= 0) {
+      branch = rest.slice(at + 1).trim();
+      rest = rest.slice(0, at).trim();
+      if (!branch) throw new Error('--when ci:…@: needs a branch (ci:<workflow>@<branch>)');
+    }
+    if (!rest)
+      throw new Error(
+        '--when ci: needs a workflow name (ci:<workflow>[@<branch>][#<project>], e.g. ci:Nightly@develop)',
+      );
+    return { on: 'ci_finished', workflow: rest, ...(branch ? { branch } : {}), ...(project ? { project } : {}) };
   }
   const i = text.indexOf(':');
   const head = (i < 0 ? text : text.slice(0, i)).toLowerCase();
@@ -131,7 +206,7 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
       throw new Error(
         `--when ${text}: one of in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>], pushed:<run>, ended:<run>, ` +
           'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, ' +
-          'deployed[:<pipeline>][@<project>]',
+          'deployed[:<pipeline>][@<project>], ci:<workflow>[@<branch>][#<project>]',
       );
   }
 }

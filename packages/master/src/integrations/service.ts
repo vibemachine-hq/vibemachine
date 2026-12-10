@@ -1337,6 +1337,9 @@ export class IntegrationService {
       missing_scopes: [...new Set(capabilities.flatMap((c) => c.missing_scopes))],
       error: clean(outcome.error),
       tested_at: at,
+      ...(outcome.permissions ? { permissions: outcome.permissions.map((p) => ({ ...p })) } : {}),
+      ...(outcome.app_events ? { app_events: outcome.app_events.map((e) => ({ ...e })) } : {}),
+      ...(outcome.permissions_note ? { permissions_note: clean(outcome.permissions_note) } : {}),
     };
   }
 

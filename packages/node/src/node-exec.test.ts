@@ -215,7 +215,7 @@ describe('NodeExecutor as host (task VM-347)', () => {
     const r = await ex.run(input('sleep 99', { as: 'host', timeout_s: 1 }), collect().out);
     expect(r).toMatchObject({ timed_out: true, exit_code: null, signal: 'SIGKILL', error: 'took longer than 1 s' });
     expect(calls).toContain('POST /containers/h1/kill');
-    expect(calls.at(-1)).toBe('DELETE /containers/h1?force=1');
+    expect(calls.at(-1)).toBe('DELETE /containers/h1?force=1&v=1');
   });
 
   it('refuses root when the machine says no or has no way to it', async () => {

@@ -100,7 +100,7 @@ export function registryTrust(opts: RegistryTrustOptions): (host: string) => Pro
       );
       if ((res?.StatusCode ?? 1) !== 0) throw new Error(`the helper exited with ${res?.StatusCode ?? 'an error'}`);
     } finally {
-      await opts.engine.json('DELETE', `/containers/${created.Id}?force=1`).catch(() => undefined);
+      await opts.engine.json('DELETE', `/containers/${created.Id}?force=1&v=1`).catch(() => undefined);
     }
   }
 }

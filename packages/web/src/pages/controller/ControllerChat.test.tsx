@@ -120,7 +120,8 @@ describe('controller chat (task 406)', () => {
     ]);
     // While queued it is left to the Queued block; after a reload (no delivery records) it is still there once.
     expect(ownerBlocks(events, [{ id: 'I1', state: 'queued', text: 'edited' }] as never)).toHaveLength(1);
-    expect(ownerBlocks(events).map((b) => (b.type === 'owner' ? b.text : ''))).toEqual(['first', 'queued']);
+    // …with the text the agent got, its latest edit (VM-1416: the events stand in for the records).
+    expect(ownerBlocks(events).map((b) => (b.type === 'owner' ? b.text : ''))).toEqual(['first', 'edited']);
   });
 
   it('renders the intro without a session and the state with one', () => {

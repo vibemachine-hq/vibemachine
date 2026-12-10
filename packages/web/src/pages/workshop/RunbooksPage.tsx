@@ -3,16 +3,18 @@
  * (asks for the inputs when it has any, then opens the chat), Schedule… (a schedule that runs it, ask-first unless the
  * runbook is auto), the ask | auto policy, the newest run and the schedules that run it; add, edit and delete.
  */
+import { chatHref } from '../chats/ChatsPage.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Project, Run, Runbook, RunbookInput, RunbookTrigger, Schedule } from '@vibem/shared';
-import { CalendarClock, Pencil, Play, Plus, Trash2, X } from 'lucide-react';
+import { BookOpen, Play, Plus, X } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
+import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
 
 /**
@@ -70,35 +72,46 @@ export function runbooksEmptyText(kind: Project['kind']): string {
     : 'A runbook is a procedure you want to repeat on demand or on a schedule — “rotate the staging certificates”. Ask the controller to save one, or add one here.';
 }
 
-export function RunbooksPage({ project }: { project: Project }) {
+export function RunbooksPage({
+  project,
+  primary = true,
+}: {
+  project: Project;
+  /** + Runbook is the view's primary button (the workshop's Runbooks tab); not on the Automation tab (VM-1445). */
+  primary?: boolean;
+}) {
   const list = useRunbookList(project.id);
   const schedules = useProjectSchedules(project.id);
   useRunbookEvents(project.id);
   const [editing, setEditing] = useState<Runbook | 'new' | null>(null);
   const items = list.data ?? [];
   return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Runbooks">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold">Runbooks</h2>
-        <span className="text-[12px] text-tx3">{items.length}</span>
-        <span className="ml-auto">
-          <Button kind="primary" onClick={() => setEditing('new')} label="Add runbook">
-            <Plus size={14} aria-hidden="true" />
-            <span>Runbook</span>
-          </Button>
-        </span>
-      </div>
+    <AutomationSection
+      id="Runbooks"
+      title="Runbooks"
+      count={items.length}
+      empty={
+        list.isPending || list.error || items.length > 0 ? undefined : (
+          <span>
+            <span className="text-tx">No runbooks yet.</span> {runbooksEmptyText(project.kind)}
+          </span>
+        )
+      }
+      actions={
+        <Button kind={primary ? 'primary' : 'secondary'} onClick={() => setEditing('new')} label="Add runbook">
+          <Plus size={14} aria-hidden="true" />
+          <span>Runbook</span>
+        </Button>
+      }
+    >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
       ) : list.isPending ? (
         <Note>Loading…</Note>
-      ) : items.length === 0 ? (
-        <EmptyState title="No runbooks yet">{runbooksEmptyText(project.kind)}</EmptyState>
-      ) : (
-        // Cards size to their content (VM-429): a short on-demand runbook is not stretched to its neighbour's height.
-        <div className="grid min-w-0 grid-cols-2 items-start gap-3 max-lg:grid-cols-1">
+      ) : items.length === 0 ? null : (
+        <AutomationRows label="Runbook list">
           {items.map((rb) => (
-            <RunbookCard
+            <RunbookRow
               key={rb.id}
               project={project}
               runbook={rb}
@@ -106,7 +119,7 @@ export function RunbooksPage({ project }: { project: Project }) {
               onEdit={() => setEditing(rb)}
             />
           ))}
-        </div>
+        </AutomationRows>
       )}
       {editing ? (
         <RunbookDialog
@@ -115,7 +128,7 @@ export function RunbooksPage({ project }: { project: Project }) {
           onClose={() => setEditing(null)}
         />
       ) : null}
-    </section>
+    </AutomationSection>
   );
 }
 
@@ -124,7 +137,7 @@ export function inputsText(inputs: readonly RunbookInput[]): string {
   return inputs.map((i) => (i.default === undefined ? `${i.name} (required)` : `${i.name} = ${i.default}`)).join(', ');
 }
 
-function RunbookCard({
+function RunbookRow({
   project,
   runbook: rb,
   schedules,
@@ -144,79 +157,49 @@ function RunbookCard({
     onSuccess: done,
   });
   const needs = [...rb.requires.tools, ...rb.requires.devices];
+  const details = [
+    rb.inputs.length ? `Inputs ${inputsText(rb.inputs)}` : null,
+    needs.length ? `Needs ${needs.join(', ')}` : null,
+    rb.expected_result ? `Expect ${rb.expected_result}` : null,
+  ].filter(Boolean);
+  const trigger = [
+    ...schedules.map((s) => scheduleSummary(s, schedules)),
+    ...(rb.trigger ? [triggerText(rb.trigger)] : []),
+  ];
   return (
-    <Card className="min-w-0">
-      <article className="flex min-w-0 flex-col gap-2 px-4 py-3 text-[13px]" aria-label={`Runbook ${rb.name}`}>
-        <div className="flex min-w-0 items-start gap-2">
-          <h3 className="min-w-0 flex-1 font-[650] break-words">{rb.name}</h3>
-          <span className="flex shrink-0 gap-1">
-            <Button square label={`Edit ${rb.name}`} onClick={onEdit}>
-              <Pencil size={13} aria-hidden="true" />
-            </Button>
-            <Button square label={`Delete ${rb.name}`} onClick={() => setRemoving(true)}>
-              <Trash2 size={13} aria-hidden="true" />
-            </Button>
+    <AutomationRow
+      label={`Runbook ${rb.name}`}
+      icon={<BookOpen size={14} aria-hidden="true" />}
+      name={<span title={rb.name}>{rb.name}</span>}
+      summary={<span title={rb.prompt}>{rb.prompt.split('\n')[0]}</span>}
+      trigger={trigger.length ? trigger.join(' · ') : 'on demand only'}
+      last={<RunbookLastRun project={project} runbook={rb} />}
+      actions={<RunbookRunNow project={project} runbook={rb} row />}
+      menuLabel={`${rb.name}: edit, schedule, delete`}
+      menu={[
+        { label: 'Edit…', aria: `Edit ${rb.name}`, onSelect: onEdit },
+        { label: 'Schedule…', aria: `Schedule ${rb.name}`, onSelect: () => setScheduling(true) },
+        { label: 'Delete…', aria: `Delete ${rb.name}`, danger: true, onSelect: () => setRemoving(true) },
+      ]}
+      extra={
+        details.length || schedules.length || rb.trigger ? (
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-tx3">
+            {details.length ? <span className="min-w-0 break-words">{details.join(' · ')}</span> : null}
+            {/* The policy only matters for scheduled or triggered runs (VM-429, VM-31). */}
+            {schedules.length || rb.trigger ? (
+              <span className="flex items-center gap-2">
+                {schedules.length && rb.trigger
+                  ? 'When scheduled or triggered'
+                  : schedules.length
+                    ? 'When scheduled'
+                    : 'When triggered'}
+                <RunbookPolicy project={project} runbook={rb} />
+              </span>
+            ) : null}
           </span>
-        </div>
-        <p className="line-clamp-3 text-[12px] whitespace-pre-line text-tx2" title={rb.prompt}>
-          {rb.prompt}
-        </p>
-        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 text-[12px]">
-          {rb.inputs.length ? (
-            <>
-              <dt className="text-tx3">Inputs</dt>
-              <dd className="min-w-0 font-mono break-words text-tx2">{inputsText(rb.inputs)}</dd>
-            </>
-          ) : null}
-          {needs.length ? (
-            <>
-              <dt className="text-tx3">Needs</dt>
-              <dd className="min-w-0 break-words text-tx2">{needs.join(', ')}</dd>
-            </>
-          ) : null}
-          {rb.expected_result ? (
-            <>
-              <dt className="text-tx3">Expect</dt>
-              <dd className="min-w-0 break-words text-tx2">{rb.expected_result}</dd>
-            </>
-          ) : null}
-          {rb.trigger ? (
-            <>
-              <dt className="text-tx3">Trigger</dt>
-              <dd className="min-w-0 break-words text-tx2">{triggerText(rb.trigger)}</dd>
-            </>
-          ) : null}
-          <dt className="text-tx3">Last run</dt>
-          <dd className="min-w-0 text-tx2">
-            <RunbookLastRun project={project} runbook={rb} />
-          </dd>
-          <dt className="text-tx3">Schedule</dt>
-          <dd className="min-w-0 break-words text-tx2">
-            {schedules.length
-              ? schedules.map((s) => scheduleSummary(s, schedules)).join(' · ')
-              : rb.trigger
-                ? 'none'
-                : 'on demand only'}
-          </dd>
-        </dl>
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <RunbookRunNow project={project} runbook={rb} />
-          <Button onClick={() => setScheduling(true)}>
-            <CalendarClock size={13} aria-hidden="true" /> Schedule…
-          </Button>
-          {/* The policy only matters for scheduled or triggered runs (VM-429, VM-31): an on-demand runbook has no switch. */}
-          {schedules.length || rb.trigger ? (
-            <span className="ml-auto flex items-center gap-2 text-[12px] text-tx3 max-md:ml-0">
-              {schedules.length && rb.trigger
-                ? 'When scheduled or triggered'
-                : schedules.length
-                  ? 'When scheduled'
-                  : 'When triggered'}
-              <RunbookPolicy project={project} runbook={rb} />
-            </span>
-          ) : null}
-        </div>
-      </article>
+        ) : null
+      }
+    >
       {scheduling ? (
         <RunbookScheduleDialog project={project} runbook={rb} onClose={() => setScheduling(false)} />
       ) : null}
@@ -240,7 +223,7 @@ function RunbookCard({
           {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
         </Dialog>
       ) : null}
-    </Card>
+    </AutomationRow>
   );
 }
 
@@ -248,10 +231,7 @@ function RunbookCard({
 export function RunbookLastRun({ project, runbook: rb }: { project: Project; runbook: Runbook }) {
   if (!rb.last_run_id) return <>never</>;
   return (
-    <Link
-      to={`/projects/${encodeURIComponent(project.slug)}/chats/${rb.last_run_id}`}
-      className="text-blue hover:underline"
-    >
+    <Link to={chatHref(project, rb.last_run_id)} className="text-blue hover:underline">
       {rb.last_run_at ? <span title={fullTime(rb.last_run_at)}>{`ended ${ago(rb.last_run_at)}`}</span> : 'running now'}
     </Link>
   );
@@ -262,11 +242,14 @@ export function RunbookRunNow({
   project,
   runbook: rb,
   small = false,
+  row = false,
 }: {
   project: Project;
   runbook: Runbook;
   /** The side column's compact button (VM-712). */
   small?: boolean;
+  /** An Automation row's secondary Run button (VM-1445). */
+  row?: boolean;
 }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
@@ -280,13 +263,24 @@ export function RunbookRunNow({
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: runbooksKey(project.id) });
       void qc.invalidateQueries({ queryKey: ['runs'] });
-      void navigate(`/projects/${encodeURIComponent(project.slug)}/chats/${r.id}`);
+      void navigate(chatHref(project, r.id));
     },
   });
   const start = () => (rb.inputs.length ? setRunning(true) : run.mutate({}));
   return (
     <>
-      {small ? (
+      {row ? (
+        <button
+          type="button"
+          disabled={run.isPending}
+          onClick={start}
+          aria-label={`Run ${rb.name} now`}
+          className={ROW_BUTTON}
+        >
+          <Play size={12} aria-hidden="true" />
+          <span className="max-md:sr-only">Run</span>
+        </button>
+      ) : small ? (
         <button
           type="button"
           disabled={run.isPending}

@@ -251,6 +251,71 @@ describe('GitLabProvider (VM-16)', () => {
       expect(await provider(fresh.fetchFn).mergeBranch(input)).toEqual({ status: 'fast_forward', sha: 'head1' });
       expect(fresh.calls.find((c) => c.method === 'POST')!.path).toContain('branch=main&ref=head1');
     });
+
+    it('with sha merges the tested commit through a temporary branch; recentCommits lists the branch (VM-1438)', async () => {
+      const TESTED = '3333333333333333333333333333333333333333';
+      const TEMP = `vibem-merge-${TESTED.slice(0, 12)}`;
+      let temp = false;
+      let merged = false;
+      const s = scripted({
+        ...ns,
+        [`GET ${P}/repository/branches/main`]: () => [200, { commit: { id: merged ? TESTED : 'base1' } }],
+        [`GET ${P}/repository/branches/vibem%2Frun-1`]: () => [200, { commit: { id: 'tip9' } }],
+        [`GET ${P}/repository/branches/${TEMP}`]: () => (temp ? [200, { commit: { id: TESTED } }] : [404, {}]),
+        [`GET ${P}/repository/commits/${TESTED.slice(0, 12)}`]: () => [200, { id: TESTED }],
+        [`POST ${P}/repository/branches`]: () => {
+          temp = true;
+          return [201, {}];
+        },
+        [`DELETE ${P}/repository/branches/${TEMP}`]: () => {
+          const had = temp;
+          temp = false;
+          return had ? [204] : [404, {}];
+        },
+        [`DELETE ${P}/repository/branches/vibem%2Frun-1`]: () => [204],
+        [`GET ${P}/repository/compare`]: () => [200, { commits: [{}], diffs: [] }],
+        [`POST ${P}/merge_requests`]: () => [201, { iid: 9, web_url: 'u', title: 't', state: 'opened' }],
+        [`GET ${P}/merge_requests/9`]: () => [
+          200,
+          { iid: 9, state: merged ? 'merged' : 'opened', detailed_merge_status: 'mergeable' },
+        ],
+        [`PUT ${P}/merge_requests/9/merge`]: () => {
+          merged = true;
+          return [200, { state: 'merged' }];
+        },
+        [`GET ${P}/repository/commits`]: () => [200, [{ id: 'tip9' }, { id: TESTED }]],
+      });
+      const gl = provider(s.fetchFn);
+      expect(gl.capabilities.mergeCommit).toBe(true);
+      expect(await gl.mergeBranch({ ...input, sha: TESTED.slice(0, 12) })).toEqual({
+        status: 'fast_forward',
+        sha: TESTED,
+      });
+      expect(s.calls.find((c) => c.method === 'POST' && c.path.includes('/repository/branches'))!.path).toContain(
+        `branch=${TEMP}&ref=${TESTED}`,
+      );
+      expect(s.calls.find((c) => c.path.endsWith('/merge_requests'))!.body).toMatchObject({
+        source_branch: TEMP,
+        target_branch: 'main',
+      });
+      expect(s.calls.find((c) => c.path.endsWith('/merge'))!.body).toMatchObject({
+        should_remove_source_branch: false,
+      });
+      // The temporary branch is gone again; the run's branch is deleted as asked.
+      expect(temp).toBe(false);
+      expect(s.calls.some((c) => c.method === 'DELETE' && c.path.endsWith('/vibem%2Frun-1'))).toBe(true);
+      // An unknown commit is missing, nothing is created.
+      const before = s.calls.length;
+      expect(await gl.mergeBranch({ ...input, sha: 'f'.repeat(40) })).toEqual({
+        status: 'missing',
+        message: `commit ${'f'.repeat(40)} not found in app`,
+      });
+      expect(s.calls.slice(before).some((c) => c.method !== 'GET')).toBe(false);
+
+      expect(await gl.recentCommits('app', 'vibem/run-1', 50)).toEqual(['tip9', TESTED]);
+      expect(s.calls.at(-1)!.path).toBe(`${P}/repository/commits?ref_name=vibem%2Frun-1&per_page=50`);
+      expect(await gl.recentCommits('app', 'gone', 50)).toBeNull();
+    });
   });
 
   it('merge requests and notes: user notes are comments, approvals and change requests are review verdicts', async () => {

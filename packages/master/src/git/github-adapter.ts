@@ -20,6 +20,7 @@
  * on use. GitHub mints no repo-scoped tokens from a personal token and has no machine accounts: `scoped_tokens` and
  * `machine_account` are never available (nodes clone and push with this token, runs fetch through the read proxy).
  */
+import { githubAppEvents, githubAppPermissions, tokenPermissionsNote } from './github-permissions.js';
 import type {
   IntegrationAdapter,
   IntegrationCapability,
@@ -82,6 +83,8 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
         token: () =>
           cfg.auth.method === 'app' ? this.runTokens.installationToken(cfg) : (cfg.auth.secret ?? undefined),
         app: () => cfg.auth.method === 'app',
+        // The installation's permissions for the provider test (VM-1420), asked with the App's JWT.
+        describeApp: () => this.runTokens.describe(cfg),
         ...(this.opts.fetch ? { fetch: this.opts.fetch } : {}),
         ...(this.opts.timeoutMs ? { timeoutMs: this.opts.timeoutMs } : {}),
       }),
@@ -333,6 +336,8 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
           version,
           identity: `${inst.app ?? 'GitHub App'} (App installation ${inst.id}${inst.account ? ` on ${inst.account}` : ''})`,
           capabilities: this.appCapabilities(cfg, inst.permissions),
+          permissions: githubAppPermissions(inst.permissions, cfg.kinds),
+          app_events: githubAppEvents(inst.events ?? []),
           error: null,
         };
       } catch (err) {
@@ -352,6 +357,7 @@ export class GitHubIntegrationAdapter implements IntegrationAdapter {
       version,
       identity: me.scopes === null ? `${me.login} (fine-grained token)` : me.login,
       capabilities: await this.capabilitiesOf(cfg, me.scopes),
+      permissions_note: tokenPermissionsNote(me.scopes),
       error: null,
     };
   }

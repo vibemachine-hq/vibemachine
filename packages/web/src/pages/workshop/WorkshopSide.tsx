@@ -172,7 +172,7 @@ function ReposSection({ project }: { project: Project }) {
     <Section
       title="Attached repos"
       action={
-        <Link to={`/projects/${encodeURIComponent(project.slug)}/repos`} className={LINK}>
+        <Link to={`/projects/${encodeURIComponent(project.slug)}/settings?section=repos`} className={LINK}>
           {attached.length ? 'Manage' : 'Attach'}
         </Link>
       }

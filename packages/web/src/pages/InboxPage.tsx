@@ -41,7 +41,8 @@ import {
   X,
 } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 import { api, errorMessage } from '../lib/api.js';
 import { listInboxAll, type InboxList } from '../lib/inbox.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
@@ -686,7 +687,8 @@ function useStoredCollapsed() {
  * its controller, its jobs); no project picker, and a deep link never lifts in another project's or a global card.
  */
 export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'name'> } = {}) {
-  const [params, setParams] = useSearchParams();
+  // The live URL for updates (VM-1410): a filter set right after another keeps it.
+  const [params, setParams] = useLiveSearchParams();
   const f = inboxParams(params);
   const { status: view, show, type, sort, focus, group, cause } = f;
   // The project the list loads: fixed by the scope, else the URL's filter.
@@ -1262,8 +1264,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                       key={pg.key}
                       group={pg}
                       name={name}
-                      // The project's own inbox (task VM-1027); not from inside it.
-                      inboxHref={!scope && slug ? `/projects/${encodeURIComponent(slug)}/inbox` : null}
+                      // Only this project's items (task VM-1027; the project inbox tab is this filter since VM-1440).
+                      inboxHref={!scope && slug ? `/inbox?project=${encodeURIComponent(slug)}` : null}
                       bare={pg === single}
                       open={pg === single || open}
                       onToggle={() => flip(pg.key, open)}

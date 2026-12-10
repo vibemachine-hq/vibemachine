@@ -8,7 +8,8 @@
  * (VM-178) the node clones, fetches and pushes with the provider token ({@link GitHubProvider.gitCredential}), which
  * never enters the run container; runs fetch through the master's read proxy.
  */
-import type { FetchLike } from './fetch.js';
+import { githubAppEvents, githubAppPermissions, scopesOf, tokenPermissionsNote } from './github-permissions.js';
+import { fetchFailure, type FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -32,6 +33,11 @@ import {
   type EnsureWebhookInput,
   type GitProvider,
   type GitProviderStatus,
+  type WorkflowRunInfo,
+  type CiRunInfo,
+  type CheckAnnotation,
+  type CiJobInfo,
+  type CiDispatchResult,
   type IssueAuthorInfo,
   type IssueAuthorTrust,
   type MergeBranchInput,
@@ -65,6 +71,8 @@ export interface GitHubProviderOptions {
    * has no user (`/user` is refused), clones as `x-access-token` and creates repos only in an organisation.
    */
   app?: () => boolean;
+  /** A GitHub App's installation as GitHub describes it (VM-1420: `check()` compares its permissions). */
+  describeApp?: () => Promise<{ permissions: Record<string, string>; events?: string[] }>;
   /** Organisation or user that owns project repos; default: the token's user. */
   owner?: string;
   fetch?: FetchLike;
@@ -178,6 +186,7 @@ export class GitHubProvider implements GitProvider {
     pullRequests: true,
     branchProtection: true,
     merge: true,
+    mergeCommit: true,
   };
   /** The web URL (`https://github.com`). */
   readonly url: string;
@@ -211,10 +220,17 @@ export class GitHubProvider implements GitProvider {
         // An installation token: no user; it reads the repositories the App may see.
         await this.request('GET', '/installation/repositories?per_page=1');
         this.identity = Promise.resolve(APP_LOGIN);
+        // Its permissions against what VibeMachine uses (VM-1420); a failed lookup leaves them out.
+        const inst = await this.opts.describeApp?.().catch(() => undefined);
+        if (inst) {
+          status.permissions = githubAppPermissions(inst.permissions, ['git']);
+          status.app_events = githubAppEvents(inst.events ?? []);
+        }
       } else {
         const me = await this.request<{ login?: string }>('GET', '/user');
         if (!me.body?.login) throw new GitProviderError('unavailable', 'GitHub did not name the token user');
         this.identity = Promise.resolve(me.body.login);
+        status.permissions_note = tokenPermissionsNote(scopesOf(me.headers));
       }
       // GitHub Enterprise Server reports its version in /meta; github.com has none.
       const meta = await this.request<{ installed_version?: string }>('GET', '/meta', { allow: [404] });
@@ -501,8 +517,12 @@ export class GitHubProvider implements GitProvider {
    */
   async mergeBranch(input: MergeBranchInput): Promise<MergeBranchResult> {
     const repo = await this.repoPath(input.repo);
-    const headSha = await this.branchHead(input.repo, input.head);
-    if (headSha === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    const tip = await this.branchHead(input.repo, input.head);
+    if (tip === null) return { status: 'missing', message: `branch ${input.head} not found in ${input.repo}` };
+    // VM-1405: a given commit of `head` (what a gate tested) instead of its tip; the ref moves and merges use the sha.
+    const headSha = input.sha ? await this.commitSha(input.repo, input.sha) : tip;
+    if (headSha === null) return { status: 'missing', message: `commit ${input.sha} not found in ${input.repo}` };
+    const headRef = input.sha ? headSha : input.head;
     const baseSha = await this.branchHead(input.repo, input.base);
     const drop = async () => {
       if (input.deleteHead)
@@ -514,7 +534,7 @@ export class GitHubProvider implements GitProvider {
       return { status: 'fast_forward', sha: headSha };
     }
     if (baseSha === headSha) return { status: 'up_to_date' };
-    const cmp = await this.compare(repo, input.base, input.head);
+    const cmp = await this.compare(repo, input.base, headRef);
     if (cmp?.status === 'identical' || cmp?.status === 'behind') return { status: 'up_to_date' };
     // The merges API always writes a merge commit: `noFastForward` (VM-1359) only skips the ref move.
     if (cmp?.status === 'ahead' && !input.noFastForward) {
@@ -529,12 +549,12 @@ export class GitHubProvider implements GitProvider {
       // `base` moved since the compare: a merge commit then.
     }
     const merged = await this.request<{ sha?: string }>('POST', `${repo}/merges`, {
-      body: { base: input.base, head: input.head, commit_message: input.title },
+      body: { base: input.base, head: headRef, commit_message: input.title },
       allow: [204, 409],
     });
     if (merged.status === 204) return { status: 'up_to_date' };
     if (merged.status === 409) {
-      const files = (await this.compare(repo, input.base, input.head))?.files ?? [];
+      const files = (await this.compare(repo, input.base, headRef))?.files ?? [];
       return { status: 'conflict', files };
     }
     await drop();
@@ -719,10 +739,256 @@ export class GitHubProvider implements GitProvider {
     return sha ? this.checksOf(name, sha, branch) : null;
   }
 
+  /**
+   * Completed GitHub Actions workflow runs (VM-1421: `ci:<workflow>` follow-ups without a webhook), newest first, at
+   * most 30: on `branch` when given, created at or after a day before `since` and completed at or after it; failing
+   * ones with their failed jobs (one more call each).
+   */
+  async workflowRuns(name: string, opts: { branch?: string; since?: string } = {}): Promise<WorkflowRunInfo[]> {
+    const repo = await this.repoPath(name);
+    const q = new URLSearchParams({ status: 'completed', per_page: '30' });
+    if (opts.branch) q.set('branch', opts.branch);
+    // A nightly that started before `since` and finished after it still counts: look a day further back.
+    if (opts.since) q.set('created', `>=${new Date(Date.parse(opts.since) - 86_400_000).toISOString()}`);
+    const res = await this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${repo}/actions/runs?${q}`, {
+      allow: [403, 404],
+    });
+    if (res.status === 403) {
+      throw new GitProviderError(
+        'unauthorized',
+        'GitHub refused to list the Actions runs: the token needs Actions read access',
+        403,
+      );
+    }
+    const since = opts.since ? Date.parse(opts.since) : -Infinity;
+    const out: WorkflowRunInfo[] = [];
+    for (const r of res.body?.workflow_runs ?? []) {
+      const completed = r.updated_at ?? r.run_started_at ?? r.created_at ?? '';
+      if (!r.conclusion || !completed || Date.parse(completed) < since) continue;
+      out.push({
+        id: String(r.id),
+        name: r.name ?? r.display_title ?? 'workflow',
+        branch: r.head_branch ?? '',
+        sha: r.head_sha ?? '',
+        conclusion: r.conclusion,
+        url: r.html_url ?? '',
+        completed_at: completed,
+        failed_jobs: r.conclusion === 'failure' ? await this.failedJobs(repo, String(r.id)) : [],
+      });
+    }
+    return out;
+  }
+
+  /** CI runs in any state (VM-1470: `vibem ci ls`), newest first; of one workflow and branch when given. */
+  async ciRuns(
+    name: string,
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+  ): Promise<CiRunInfo[]> {
+    const repo = await this.repoPath(name);
+    const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 20), 1), 100);
+    const q = new URLSearchParams({ per_page: String(limit) });
+    if (opts.branch) q.set('branch', opts.branch);
+    if (opts.sha) q.set('head_sha', opts.sha);
+    const base = opts.workflow
+      ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
+      : `${repo}/actions/runs`;
+    const res = await this.request<{ workflow_runs?: GhWorkflowRun[] }>('GET', `${base}?${q}`, {
+      allow: [403, 404],
+    });
+    if (res.status === 403) throw actionsDenied('list the Actions runs', 'read');
+    if (res.status === 404) {
+      if (opts.workflow) {
+        throw new GitProviderError('not_found', `GitHub: workflow ${opts.workflow} not found in ${name}`, 404);
+      }
+      throw new GitProviderError('not_found', `GitHub: repo ${name} not found`, 404);
+    }
+    return (res.body?.workflow_runs ?? []).slice(0, limit).map((r) => ciRunOf(r));
+  }
+
+  /** One CI run with its failed jobs when it failed (VM-1470: `vibem ci wait`); null when GitHub does not know it. */
+  async ciRun(name: string, id: string): Promise<CiRunInfo | null> {
+    const repo = await this.repoPath(name);
+    const res = await this.request<GhWorkflowRun>('GET', `${repo}/actions/runs/${enc(id)}`, { allow: [403, 404] });
+    if (res.status === 403) throw actionsDenied('read the Actions run', 'read');
+    if (res.status === 404 || !res.body) return null;
+    const failed = res.body.conclusion === 'failure' || res.body.conclusion === 'timed_out';
+    return ciRunOf(res.body, failed ? await this.failedJobs(repo, id) : []);
+  }
+
+  /** The jobs of a run's latest attempt with the first failed step of each (VM-1382). */
+  async ciJobs(name: string, runId: string): Promise<CiJobInfo[]> {
+    const repo = await this.repoPath(name);
+    const res = await this.request<{ jobs?: GhJob[] }>(
+      'GET',
+      `${repo}/actions/runs/${enc(runId)}/jobs?filter=latest&per_page=100`,
+      { allow: [403, 404] },
+    );
+    if (res.status === 403) throw actionsDenied('list the jobs of the Actions run', 'read');
+    if (res.status === 404) return [];
+    return (res.body?.jobs ?? []).map((j) => ({
+      id: String(j.id),
+      name: j.name ?? '',
+      status: j.status ?? 'unknown',
+      conclusion: j.status === 'completed' ? (j.conclusion ?? null) : null,
+      url: j.html_url ?? '',
+      started_at: j.started_at ?? null,
+      completed_at: j.completed_at ?? null,
+      failed_step:
+        (j.steps ?? []).find((s) => s.conclusion === 'failure' || s.conclusion === 'timed_out')?.name ?? null,
+    }));
+  }
+
+  /** A check run's annotations (VM-1469): the `::error`/`::warning` lines of its steps, at most 50. */
+  async checkAnnotations(name: string, checkRunId: string): Promise<CheckAnnotation[]> {
+    const repo = await this.repoPath(name);
+    const res = await this.request<GhAnnotation[]>(
+      'GET',
+      `${repo}/check-runs/${enc(checkRunId)}/annotations?per_page=50`,
+      { allow: [403, 404] },
+    );
+    if (res.status === 403) {
+      throw new GitProviderError(
+        'unauthorized',
+        "GitHub refused to read the check run's annotations: the GitHub App needs the repository permission 'Checks: Read'",
+        403,
+      );
+    }
+    if (res.status === 404 || !Array.isArray(res.body)) return [];
+    return res.body.map((a) => ({
+      level: a.annotation_level ?? 'notice',
+      path: a.path ?? '',
+      line: typeof a.start_line === 'number' ? a.start_line : null,
+      title: a.title ?? '',
+      message: a.message ?? '',
+    }));
+  }
+
+  /**
+   * A job's whole log (VM-1382): GitHub answers a redirect to a short-lived download URL, which is fetched without the
+   * token (it must not leave GitHub's API). Null when there is none (a running job, an expired log); at most
+   * {@link CI_LOG_MAX_BYTES} are kept, the end of the log.
+   */
+  async ciJobLog(name: string, jobId: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    let token: string | undefined;
+    try {
+      token = await this.opts.token();
+    } catch (err) {
+      throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
+    }
+    if (!token) throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    const where = `${repo}/actions/jobs/${enc(jobId)}/logs`;
+    const get = (url: string, headers: Record<string, string>) =>
+      this.fetchFn(url, {
+        method: 'GET',
+        headers: { 'user-agent': 'VibeMachine', ...headers },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+      });
+    let res: Response;
+    try {
+      res = await get(`${this.api}${where}`, {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'x-github-api-version': '2022-11-28',
+      });
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location) {
+        await res.body?.cancel().catch(() => undefined);
+        res = await get(location, {});
+      }
+    } catch (err) {
+      if (err instanceof GitProviderError) throw err;
+      throw new GitProviderError(
+        'unavailable',
+        `GitHub: reading ${where} failed: ${fetchFailure(err, this.timeoutMs)}`,
+      );
+    }
+    if (res.status === 403) throw actionsDenied('read the job log', 'read');
+    if (res.status === 404 || res.status === 410) return null;
+    if (!res.ok) throw new GitProviderError('unavailable', `GitHub error on ${where} (${res.status})`, res.status);
+    const text = await res.text();
+    return text.length > CI_LOG_MAX_BYTES ? text.slice(-CI_LOG_MAX_BYTES) : text;
+  }
+
+  /**
+   * Starts a `workflow_dispatch` workflow on `ref` (VM-1470: `vibem ci run`). GitHub answers the run's id when asked
+   * for it (`return_run_details`); an older server answers 204 without it, then the newest manual run of the workflow
+   * on `ref` created since the call is looked up once (null when GitHub does not list it yet).
+   */
+  async dispatchWorkflow(
+    name: string,
+    input: { workflow: string; ref: string; inputs?: Record<string, string> },
+  ): Promise<CiDispatchResult> {
+    const repo = await this.repoPath(name);
+    const wf = enc(workflowFile(input.workflow));
+    const since = Date.now() - 60_000;
+    const dispatch = (details: boolean) =>
+      this.request<{ workflow_run_id?: number }>('POST', `${repo}/actions/workflows/${wf}/dispatches`, {
+        body: { ref: input.ref, inputs: input.inputs ?? {}, ...(details ? { return_run_details: true } : {}) },
+        allow: [403, 404, 422],
+      });
+    let res = await dispatch(true);
+    // A GitHub Enterprise Server without run details refuses the unknown key: start it the old way.
+    if (res.status === 422 && /return_run_details/.test(serverMessage(res.body))) res = await dispatch(false);
+    if (res.status === 403) throw actionsDenied(`start ${input.workflow}`, 'write');
+    if (res.status === 404) {
+      throw new GitProviderError('not_found', `GitHub: workflow ${input.workflow} not found in ${name}`, 404);
+    }
+    if (res.status === 422) {
+      throw new GitProviderError(
+        'invalid',
+        `GitHub refused to start ${input.workflow} on ${input.ref}${serverMessage(res.body)} (does the workflow have ` +
+          'a workflow_dispatch trigger, does the ref exist, are the inputs declared?)',
+        422,
+      );
+    }
+    const runsUrl = `${this.url}/${repo.replace(/^\/repos\//, '')}/actions/workflows/${wf}`;
+    let run: CiRunInfo | null;
+    const id = res.body?.workflow_run_id;
+    if (id) {
+      run = await this.ciRun(name, String(id));
+    } else {
+      const recent = await this.ciRuns(name, { workflow: input.workflow, branch: input.ref, limit: 5 }).catch(() => []);
+      run = recent.find((r) => r.event === 'workflow_dispatch' && Date.parse(r.created_at) >= since) ?? null;
+    }
+    return { workflow: input.workflow, ref: input.ref, run, runs_url: runsUrl };
+  }
+
+  /** The names of a workflow run's failed jobs (empty when GitHub does not list them). */
+  async failedJobs(repoOrName: string, runId: string): Promise<string[]> {
+    const repo = repoOrName.startsWith('/repos/') ? repoOrName : await this.repoPath(repoOrName);
+    const jobs = await this.request<{ jobs?: { name?: string; conclusion?: string | null }[] }>(
+      'GET',
+      `${repo}/actions/runs/${enc(runId)}/jobs?filter=latest&per_page=100`,
+      { allow: [403, 404] },
+    );
+    return (jobs.body?.jobs ?? [])
+      .filter((j) => j.conclusion === 'failure' || j.conclusion === 'timed_out')
+      .map((j) => j.name ?? '')
+      .filter(Boolean);
+  }
+
   /** The checks of the commit a branch, tag or sha names (task VM-1359). */
   async commitChecks(name: string, ref: string): Promise<BranchChecks | null> {
     const sha = await this.commitSha(name, ref);
     return sha ? this.checksOf(name, sha, ref) : null;
+  }
+
+  /** The newest commits of a branch, newest first (VM-1405: where `check_ci` searches for a green gate). */
+  async recentCommits(name: string, ref: string, limit: number): Promise<string[] | null> {
+    const repo = await this.repoPath(name);
+    if ((await this.branchHead(name, ref)) === null) return null;
+    const per = Math.max(1, Math.min(100, limit));
+    const r = await this.request<{ sha?: string }[]>(
+      'GET',
+      `${repo}/commits?sha=${encodeURIComponent(ref)}&per_page=${per}`,
+      {
+        allow: [404, 409],
+      },
+    );
+    if (r.status !== 200 || !Array.isArray(r.body)) return null;
+    return r.body.map((c) => c.sha ?? '').filter(Boolean);
   }
 
   /** The commit a branch, tag or (short) sha names; null when none does. */
@@ -915,6 +1181,92 @@ export class GitHubProvider implements GitProvider {
       where: path,
     });
   }
+}
+
+/** A GitHub Actions workflow run as `GET /repos/:o/:r/actions/runs` lists it (the fields VM-1421 reads). */
+interface GhWorkflowRun {
+  id: number;
+  name?: string | null;
+  display_title?: string | null;
+  head_branch?: string | null;
+  head_sha?: string | null;
+  conclusion?: string | null;
+  html_url?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+  run_started_at?: string | null;
+  status?: string | null;
+  event?: string | null;
+  path?: string | null;
+  run_attempt?: number | null;
+}
+
+/** The end of a job log a read keeps (VM-1382): enough for any tail, not a whole 50 MB log in memory twice. */
+export const CI_LOG_MAX_BYTES = 8 * 1024 * 1024;
+
+/** A check run annotation as GitHub lists it (VM-1469). */
+interface GhAnnotation {
+  path?: string | null;
+  start_line?: number | null;
+  annotation_level?: string | null;
+  title?: string | null;
+  message?: string | null;
+}
+
+/** A job as `GET /repos/:o/:r/actions/runs/:id/jobs` lists it (VM-1382). */
+interface GhJob {
+  id: number;
+  name?: string | null;
+  status?: string | null;
+  conclusion?: string | null;
+  html_url?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  steps?: { name?: string; conclusion?: string | null }[] | null;
+}
+
+/** A GitHub run as {@link CiRunInfo} (VM-1470). */
+function ciRunOf(r: GhWorkflowRun, failedJobs: string[] = []): CiRunInfo {
+  const status = r.status ?? 'unknown';
+  const started = r.run_started_at ?? null;
+  const updated = r.updated_at ?? r.created_at ?? '';
+  const done = status === 'completed';
+  const duration =
+    done && started && updated ? Math.max(0, Math.round((Date.parse(updated) - Date.parse(started)) / 1000)) : null;
+  return {
+    id: String(r.id),
+    workflow: r.name ?? 'workflow',
+    path: r.path ?? '',
+    title: r.display_title ?? '',
+    branch: r.head_branch ?? '',
+    sha: r.head_sha ?? '',
+    event: r.event ?? '',
+    status,
+    conclusion: done ? (r.conclusion ?? null) : null,
+    url: r.html_url ?? '',
+    created_at: r.created_at ?? '',
+    started_at: started,
+    updated_at: updated,
+    duration_s: Number.isFinite(duration) ? duration : null,
+    attempt: r.run_attempt ?? 1,
+    failed_jobs: failedJobs,
+  };
+}
+
+/** A workflow named by its path (`.github/workflows/nightly.yml`) as GitHub's API takes it: the file name or id. */
+function workflowFile(workflow: string): string {
+  return workflow.trim().split('/').pop() ?? workflow;
+}
+
+/** GitHub refused an Actions call: name the permission the owner adds (VM-1470). */
+function actionsDenied(what: string, level: 'read' | 'write'): GitProviderError {
+  const perm = level === 'write' ? 'Actions: Read and write' : 'Actions: Read';
+  return new GitProviderError(
+    'unauthorized',
+    `GitHub refused to ${what}: the GitHub App needs the repository permission '${perm}' (a personal token: the ` +
+      `fine-grained permission Actions ${level}, or the classic scope repo)`,
+    403,
+  );
 }
 
 /** A check run's state: completed with a failing conclusion → failure, a passing one → success, else pending. */

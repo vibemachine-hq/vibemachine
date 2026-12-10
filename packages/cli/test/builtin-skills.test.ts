@@ -32,6 +32,7 @@ describe('built-in skills', () => {
   it('ship the SPEC §13.2 set with valid frontmatter and a modest context cost', () => {
     expect(BUILTIN_SKILLS.map((s) => s.name).sort()).toEqual(
       [
+        'chat-files',
         'file-bug',
         'inbox-triage',
         'merge-resolution',

@@ -38,9 +38,9 @@ async function reset(page: Page): Promise<void> {
   }
 }
 
-test('Settings › Permissions: matrix, save, dangerous grant, diff, preset, project override (VM-901)', async ({
-  page,
-}, info) => {
+// Matrix, save, dangerous grant, diff, preset, project override (VM-901); desktop only since VM-1430 (the sweep
+// covers the phone layout).
+test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) => {
   const phone = info.project.name === 'phone';
   const problems: string[] = [];
   page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));

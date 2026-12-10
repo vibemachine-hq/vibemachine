@@ -14,17 +14,18 @@ import type {
   SecretInput,
 } from '@vibem/shared';
 import { WORK_MODES } from '@vibem/shared';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { Activity, Plus, Zap } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, CardHeader, Note, Pill, StatusPill } from '../../ui/kit.js';
+import { Card, CardHeader, Note, StatusPill } from '../../ui/kit.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
 import { SecretField, useSecrets } from '../../ui/SecretField.js';
 import { SECRETS_KEY } from '../settings/VaultSettings.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
+import { AutomationRow, AutomationRows, AutomationSection } from './AutomationRow.js';
 import {
   ACTION_LABELS,
   actionSummary,
@@ -41,7 +42,8 @@ const execKey = (id: string) => ['automations', id, 'executions'] as const;
 
 type Draft = Pick<Automation, 'name' | 'when' | 'then'> & Partial<Pick<Automation, 'enabled' | 'max_per_hour'>>;
 
-export function AutomationsPanel({ project }: { project: Project | null }) {
+/** The rules of a project (or the global ones) and the newest executions of each. */
+export function useRules(project: Project | null) {
   const qc = useQueryClient();
   const all = useQuery({
     queryKey: AUTOMATIONS_KEY,
@@ -60,54 +62,87 @@ export function AutomationsPanel({ project }: { project: Project | null }) {
     if (!e.type.startsWith('automation')) return;
     void qc.invalidateQueries({ queryKey: AUTOMATIONS_KEY });
   });
+  return { all, rules, executions };
+}
+
+/** The Automation tab's last line (VM-1445): how many rule executions today, all of them in Activity. */
+export function ExecutionLogLine({ project }: { project: Project | null }) {
+  const { rules, executions } = useRules(project);
+  const today = new Date().toISOString().slice(0, 10);
+  const count = rules
+    .flatMap((_, i) => executions[i]?.data ?? [])
+    .filter((e) => e.started_at.slice(0, 10) === today).length;
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-[12px] text-tx2" aria-label="Execution log">
+      <Activity size={13} className="text-tx3" aria-hidden="true" />
+      <span>{`Execution log: ${count} today`}</span>
+      <Link to="/activity" className="text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center">
+        all in Activity →
+      </Link>
+    </p>
+  );
+}
+
+export function AutomationsPanel({
+  project,
+  log = true,
+}: {
+  project: Project | null;
+  /** The execution log under the rules (Settings › Automations); the Automation tab has one line instead (VM-1445). */
+  log?: boolean;
+}) {
+  const { all, rules, executions } = useRules(project);
   const [editing, setEditing] = useState<{ rule: Automation | null; draft: Draft } | null>(null);
   const [templates, setTemplates] = useState(false);
-  const log = rules
+  const entries = rules
     .flatMap((r, i) => (executions[i]?.data ?? []).map((e) => ({ e, rule: r })))
     .sort((a, b) => b.e.started_at.localeCompare(a.e.started_at))
     .slice(0, 30);
   const blank: Draft = { name: '', when: { events: ['run.ended'] }, then: { kind: 'create_task', title: '' } };
   return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Automations">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold">Automations</h2>
-        <span className="text-[12px] text-tx3">
-          {`${rules.length} rule${rules.length === 1 ? '' : 's'} · ${project ? 'this project' : 'every project'}`}
-        </span>
-        <span className="ml-auto flex gap-2">
-          <Button onClick={() => setTemplates(true)}>From template</Button>
-          {/* The add actions share the secondary style (VM-426, DESIGN §4 Button: one primary per view). */}
-          <Button onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
-            <Plus size={14} aria-hidden="true" />
-            <span>Rule</span>
-          </Button>
-        </span>
-      </div>
-      {all.error ? (
-        <Note tone="red">{errorMessage(all.error)}</Note>
-      ) : all.isPending ? (
-        <Note>Loading…</Note>
-      ) : rules.length === 0 ? (
-        <Card>
-          <p className="px-4 py-5 text-[13px] text-tx2">
-            No rules yet. A rule reacts to events —{' '}
-            <span className="text-tx">when a dev run succeeds, start a test run</span>;{' '}
-            <span className="text-tx">when a run fails, ask me</span> — and logs every execution below.
-          </p>
-        </Card>
-      ) : (
-        <div className="grid min-w-0 grid-cols-2 gap-3 max-lg:grid-cols-1">
-          {rules.map((r, i) => (
-            <RuleCard
-              key={r.id}
-              rule={r}
-              last={executions[i]?.data?.[0]}
-              onEdit={() => setEditing({ rule: r, draft: r })}
-            />
-          ))}
-        </div>
-      )}
-      <ExecutionLog entries={log} />
+    <div className="flex min-w-0 flex-col gap-3">
+      <AutomationSection
+        id="Automations"
+        title="Rules"
+        count={`${rules.length} · ${project ? 'this project' : 'every project'}`}
+        actions={
+          <>
+            <Button onClick={() => setTemplates(true)}>From template</Button>
+            {/* The add actions share the secondary style (VM-426, DESIGN §4 Button: one primary per view). */}
+            <Button onClick={() => setEditing({ rule: null, draft: blank })} label="Add rule">
+              <Plus size={14} aria-hidden="true" />
+              <span>Rule</span>
+            </Button>
+          </>
+        }
+        empty={
+          all.isPending || all.error || rules.length > 0 ? undefined : (
+            <span>
+              No rules yet. A rule reacts to events —{' '}
+              <span className="text-tx">when a dev run succeeds, start a test run</span>;{' '}
+              <span className="text-tx">when a run fails, ask me</span>.
+            </span>
+          )
+        }
+      >
+        {all.error ? (
+          <Note tone="red">{errorMessage(all.error)}</Note>
+        ) : all.isPending ? (
+          <Note>Loading…</Note>
+        ) : (
+          <AutomationRows label="Rule list">
+            {rules.map((r, i) => (
+              <RuleRow
+                key={r.id}
+                rule={r}
+                last={executions[i]?.data?.[0]}
+                onEdit={() => setEditing({ rule: r, draft: r })}
+              />
+            ))}
+          </AutomationRows>
+        )}
+      </AutomationSection>
+      {log ? <ExecutionLog entries={entries} /> : null}
       {templates ? (
         <TemplatePicker
           onClose={() => setTemplates(false)}
@@ -120,11 +155,11 @@ export function AutomationsPanel({ project }: { project: Project | null }) {
       {editing ? (
         <RuleDialog project={project} rule={editing.rule} draft={editing.draft} onClose={() => setEditing(null)} />
       ) : null}
-    </section>
+    </div>
   );
 }
 
-function RuleCard({
+function RuleRow({
   rule,
   last,
   onEdit,
@@ -164,85 +199,48 @@ function RuleCard({
     },
   });
   const cond = formatConditions(rule.when.if);
-  // DESIGN RuleCard (VM-426): each clause a bordered chip on s2, its keyword in orange micro caps.
-  const row = (k: string, v: React.ReactNode) => (
-    <div
-      data-clause={k}
-      className="flex min-w-0 max-w-full items-start gap-2 self-start rounded-md border border-bd bg-s2 px-2 py-1"
-    >
-      <span className="w-9 shrink-0 text-[10px] leading-[22px] font-bold tracking-[.06em] text-ac uppercase">{k}</span>
-      <span className="min-w-0 py-0.5 break-words">{v}</span>
-    </div>
-  );
+  const trigger = [rule.when.events.join(', '), ...(cond ? cond.split('\n') : [])].join(' · ');
   return (
-    <Card className={`flex min-w-0 flex-col ${rule.enabled ? '' : 'opacity-70'}`}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-bd px-4 py-2.5">
-        {/* Phones: the whole name on its own row, the switch and buttons below it (VM-426). */}
-        <span
-          className="min-w-0 flex-1 text-[14px] font-semibold break-words max-md:basis-full md:truncate"
-          title={rule.name}
-        >
-          {rule.name}
+    <AutomationRow
+      label={`Rule ${rule.name}`}
+      off={!rule.enabled}
+      icon={<Zap size={14} aria-hidden="true" />}
+      name={<span title={rule.name}>{rule.name}</span>}
+      summary={actionSummary(rule.then)}
+      trigger={
+        <span className="font-mono" title={`at most ${rule.max_per_hour} per hour`}>
+          {trigger}
         </span>
-        {/* DESIGN RuleCard: the 34×20 switch (task 436). */}
-        <span className="flex items-center gap-1.5 text-[12px] text-tx2">
-          <Toggle
-            on={rule.enabled}
-            disabled={toggle.isPending}
-            onChange={() => toggle.mutate()}
-            label={`${rule.name} enabled`}
-          />
-          {rule.enabled ? 'on' : 'off'}
-        </span>
-        <Button onClick={onEdit} label={`Edit ${rule.name}`} square>
-          <Pencil size={13} aria-hidden="true" />
-        </Button>
-        <Button onClick={() => setRemoving(true)} label={`Delete ${rule.name}`} square>
-          <Trash2 size={13} aria-hidden="true" />
-        </Button>
-      </div>
-      <div className="flex flex-col gap-1.5 px-4 py-3 text-[13px]">
-        {row(
-          'WHEN',
-          <span className="flex flex-wrap gap-1">
-            {rule.when.events.map((e) => (
-              <Pill key={e} tone="tx2" mono>
-                {e}
-              </Pill>
-            ))}
-          </span>,
-        )}
-        {cond
-          ? row(
-              'IF',
-              // One bordered chip per condition (DESIGN RuleCard, task 436).
-              <span className="flex flex-wrap gap-1">
-                {cond.split('\n').map((c) => (
-                  <span
-                    key={c}
-                    className="inline-flex max-w-full items-center rounded-md border border-bd px-1.5 py-0.5 font-mono text-[12px] break-all text-tx2"
-                  >
-                    {c}
-                  </span>
-                ))}
-              </span>,
-            )
-          : null}
-        {row('THEN', <span className="text-tx">{actionSummary(rule.then)}</span>)}
-      </div>
-      <p className="mt-auto border-t border-bd px-4 py-2 text-[12px] text-tx3">
-        {last ? (
-          <>
-            Last: <StatusPill status={last.status} />{' '}
+      }
+      last={
+        last ? (
+          <span className="inline-flex flex-wrap items-center gap-1.5">
+            <StatusPill status={last.status} />
             <span title={fullTime(last.started_at)}>{ago(last.started_at)}</span>
-            {last.error ? <span className="ml-1 text-red">{` — ${last.error}`}</span> : null}
-          </>
+          </span>
         ) : (
-          'Not triggered yet.'
-        )}
-        <span className="ml-1">{` · at most ${rule.max_per_hour} per hour`}</span>
-      </p>
-      {toggle.error ? <p className="px-4 pb-2 text-[12px] text-red">{errorMessage(toggle.error)}</p> : null}
+          'not triggered'
+        )
+      }
+      actions={
+        <Toggle
+          on={rule.enabled}
+          disabled={toggle.isPending}
+          onChange={() => toggle.mutate()}
+          label={`${rule.name} enabled`}
+        />
+      }
+      menuLabel={`${rule.name}: edit, delete`}
+      menu={[
+        { label: 'Edit…', aria: `Edit ${rule.name}`, onSelect: onEdit },
+        { label: 'Delete…', aria: `Delete ${rule.name}`, danger: true, onSelect: () => setRemoving(true) },
+      ]}
+      extra={
+        last?.error || toggle.error ? (
+          <span className="text-red">{toggle.error ? errorMessage(toggle.error) : last?.error}</span>
+        ) : null
+      }
+    >
       {removing ? (
         <Dialog
           title={`Delete “${rule.name}”?`}
@@ -274,7 +272,7 @@ function RuleCard({
           {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
         </Dialog>
       ) : null}
-    </Card>
+    </AutomationRow>
   );
 }
 

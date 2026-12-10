@@ -561,9 +561,12 @@ export function runTriggerText(r: Pick<PipelineRun, 'trigger' | 'created_by'>): 
   return `${t.type.replace(/_/g, ' ')}${where ? ` ${where}` : ''}${t.event_seq ? ` (event ${t.event_seq})` : ''}`;
 }
 
-/** Path of the pipelines page in a project (`/projects/web/pipelines`) or the global one (`/pipelines`). */
+/**
+ * Path of the pipelines page in a project (`/projects/web/automation/pipelines`: the Automation tab, VM-1440) or the
+ * global one (`/pipelines`).
+ */
 export function pipelinesBase(slug: string | null): string {
-  return slug ? `/projects/${slug}/pipelines` : '/pipelines';
+  return slug ? `/projects/${slug}/automation/pipelines` : '/pipelines';
 }
 
 /** The path segment of a new pipeline: `_new` is no valid pipeline name, so it never shadows one. */

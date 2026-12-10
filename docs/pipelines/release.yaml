@@ -1,32 +1,30 @@
-# The release (tasks VM-1359, VM-1361, SPEC §17.45.2 `git`, docs/RELEASING.md): the version is package.json's on
-# develop; a version tagged before is refused, a red CI of develop stops before anything changes; then develop is
-# merged into main with a merge commit and that commit is tagged v<version>. The tag starts images.yml and
-# release.yml on GitHub. Runs on the master through the project's repo host (its repo_host integration, e.g. the
-# GitHub App allowed to bypass main's protection); nothing is force-pushed. Manual only (the button, or the
-# controller on the owner's request), and the owner approves every run in the inbox.
+# The release (tasks VM-1359, VM-1361, VM-1388, SPEC §17.45.2 `git`, docs/RELEASING.md): a tag on main, nothing merged
+# (owner decision 2026-12-09: develop → nightly-tested main → release tag; nightly-promote.yaml moves develop into
+# main). The version is package.json's on main; a version tagged before is refused, a red CI of main stops before
+# anything changes; then exactly that main commit is tagged v<version>. The tag starts images.yml and release.yml on
+# GitHub. Runs on the master through the project's repo host (its repo_host integration); nothing is pushed to a
+# branch. Manual only (the button, or the controller on the owner's request), and the owner approves every run in
+# the inbox.
 #
 #   vibem pipeline add -f docs/pipelines/release.yaml -p <project>
 #   vibem pipeline test release -p <project>
 #   vibem pipeline run release -p <project> --wait
 name: release
-description: Merge develop into main and tag it v<package.json version> once CI of develop is green
+description: Tag main v<package.json version> once CI of main is green
 approval: true # the owner approves every release
 triggers: [{ type: manual }]
 rules: { concurrency: skip }
 steps:
   - name: version
-    target: { git: { action: read_file, ref: develop, path: package.json, field: version } }
-  - name: new-version # refused when v<version> exists: bump the version on develop first
+    target: { git: { action: read_file, ref: main, path: package.json, field: version } }
+  - name: new-version # refused when v<version> exists: bump the version on develop and let it reach main first
     target: { git: { action: check_tag, name: 'v{{steps.version.outputs.value}}' } }
-  - name: develop-green
-    target: { git: { action: check_ci, ref: develop } }
-  - name: merge
-    target:
-      git: { action: merge, from: develop, into: main, message: 'Release v{{steps.version.outputs.value}}' }
+  - name: main-green # its sha: the commit that gets the tag, even when main moves meanwhile
+    target: { git: { action: check_ci, ref: main } }
   - name: tag
     target:
       git:
         action: tag
         name: 'v{{steps.version.outputs.value}}'
-        ref: '{{steps.merge.outputs.sha}}'
+        ref: '{{steps.main-green.outputs.sha}}'
         message: 'VibeMachine v{{steps.version.outputs.value}}'

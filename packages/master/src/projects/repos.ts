@@ -90,6 +90,24 @@ export function remoteWarnings(
   ];
 }
 
+/**
+ * Where a remote's credential goes (VM-1380): `scheme://host:port` of an http(s) remote, `ssh://host:port` of an ssh
+ * one (any spelling), null for anything else. Two remotes with the same origin get the same credential.
+ */
+export function remoteOrigin(remote: string | null | undefined): string | null {
+  if (!remote) return null;
+  const ssh = sshRemote(remote);
+  if (ssh) return `ssh://${ssh.host.toLowerCase()}:${ssh.port}`;
+  try {
+    const url = new URL(remote.trim());
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+    return `${url.protocol}//${url.hostname.toLowerCase()}:${port}`;
+  } catch {
+    return null;
+  }
+}
+
 type RepoCreateInput = ResolvedRepoInput<Omit<RepoCreate, 'role'>> & { role?: RepoCreate['role'] };
 
 export class RepoService {
@@ -228,6 +246,21 @@ export class RepoService {
     if (repo.role === 'reference' && values.remote === '') {
       throw new HttpError(400, 'validation_failed', 'a reference repo needs a remote');
     }
+    // A remote moved to another host drops the credential of the old one (VM-1380): it would be sent to the new host
+    // on every fetch and push, and it would shadow the provider's access there. Setting one in the same call keeps it.
+    const notes: RepoWarning[] = [];
+    if (
+      values.remote !== undefined &&
+      values.credential === undefined &&
+      repo.credential &&
+      remoteOrigin(values.remote) !== remoteOrigin(repo.remote)
+    ) {
+      values.credential = null;
+      notes.push({
+        code: 'credential_dropped',
+        message: `the credential ${repo.credential} belonged to ${remoteOrigin(repo.remote) ?? repo.remote} and was removed with the remote change: set one for the new host with credential (vibem repo set --credential) if it needs its own`,
+      });
+    }
     if (values.mirrors !== undefined) checkMirrorCredentials(values.mirrors, this.opts.secrets);
     checkIntegration(
       {
@@ -290,10 +323,9 @@ export class RepoService {
         result.credential,
         given !== undefined && values.remote !== given,
       );
-      const warnings = remoteWarnings(info, result);
-      if (warnings.length) return { ...result, warnings };
+      notes.push(...remoteWarnings(info, result));
     }
-    return result;
+    return notes.length ? { ...result, warnings: notes } : result;
   }
 
   /**

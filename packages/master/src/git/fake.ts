@@ -3,6 +3,10 @@ import { machineUsername } from './naming.js';
 import {
   GitProviderError,
   type BranchChecks,
+  type CiDispatchResult,
+  type CiRunInfo,
+  type CheckAnnotation,
+  type CiJobInfo,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -43,6 +47,8 @@ export class FakeGitProvider implements GitProvider {
     pullRequests: false,
     branchProtection: true,
     merge: true,
+    /** VM-1405: `mergeBranch` honours `sha`; a test sets it false for a host that merges only branch heads. */
+    mergeCommit: true as boolean,
   };
   /**
    * Outcome of `mergeBranch` per `repo:head` (default `merged`); a test sets `conflict` etc. Merged heads are recorded
@@ -72,6 +78,8 @@ export class FakeGitProvider implements GitProvider {
   readonly issues = new Map<string, ProviderIssue[]>();
   /** Branch heads by `repo:branch` (task VM-14). */
   readonly heads = new Map<string, string>();
+  /** The newest commits of a branch by `repo:branch`, newest first (VM-1405, `recentCommits`). */
+  readonly history = new Map<string, string[]>();
   /** CI checks of a commit by `repo:sha` (task VM-1356; read by `branchChecks` once {@link withChecks} turned it on). */
   readonly checks = new Map<string, ProviderCheck[]>();
   /** Absent until a test calls {@link withChecks}: providers without it are not polled for CI. */
@@ -327,6 +335,87 @@ export class FakeGitProvider implements GitProvider {
     if (issue) issue.state = 'closed';
   }
 
+  /** CI workflow runs per repo, newest first (VM-1470: `ci.*` ops). */
+  readonly ciRunList = new Map<string, CiRunInfo[]>();
+  /** `dispatchWorkflow` calls. */
+  readonly dispatched: { repo: string; workflow: string; ref: string; inputs?: Record<string, string> }[] = [];
+  /** Called on every `ciRun` read: tests move a run along (queued → completed). */
+  onCiRead?: (run: CiRunInfo) => void;
+
+  async ciRuns(
+    repo: string,
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+  ): Promise<CiRunInfo[]> {
+    this.guard(`ciRuns:${repo}`);
+    return (this.ciRunList.get(repo) ?? [])
+      .filter(
+        (r) =>
+          (!opts.workflow || r.path.endsWith(`/${opts.workflow}`)) &&
+          (!opts.branch || r.branch === opts.branch) &&
+          (!opts.sha || r.sha === opts.sha),
+      )
+      .slice(0, opts.limit ?? 20);
+  }
+
+  async ciRun(repo: string, id: string): Promise<CiRunInfo | null> {
+    this.guard(`ciRun:${repo}:${id}`);
+    const run = this.ciRunList.get(repo)?.find((r) => r.id === id);
+    if (run) this.onCiRead?.(run);
+    return run ?? null;
+  }
+
+  /** Jobs per run id and logs per job id (VM-1382: `ci.logs`, CI-failure log tails). */
+  readonly ciJobList = new Map<string, CiJobInfo[]>();
+  readonly ciLogs = new Map<string, string>();
+
+  /** Annotations per check run id (VM-1469). */
+  readonly annotations = new Map<string, CheckAnnotation[]>();
+
+  async checkAnnotations(repo: string, checkRunId: string): Promise<CheckAnnotation[]> {
+    this.guard(`checkAnnotations:${repo}:${checkRunId}`);
+    return this.annotations.get(checkRunId) ?? [];
+  }
+
+  async ciJobs(repo: string, runId: string): Promise<CiJobInfo[]> {
+    this.guard(`ciJobs:${repo}:${runId}`);
+    return this.ciJobList.get(runId) ?? [];
+  }
+
+  async ciJobLog(repo: string, jobId: string): Promise<string | null> {
+    this.guard(`ciJobLog:${repo}:${jobId}`);
+    return this.ciLogs.get(jobId) ?? null;
+  }
+
+  async dispatchWorkflow(
+    repo: string,
+    input: { workflow: string; ref: string; inputs?: Record<string, string> },
+  ): Promise<CiDispatchResult> {
+    this.guard(`dispatchWorkflow:${repo}:${input.workflow}@${input.ref}`);
+    this.dispatched.push({ repo, ...input });
+    const list = this.ciRunList.get(repo) ?? [];
+    const at = new Date().toISOString();
+    const run: CiRunInfo = {
+      id: String(1000 + list.length),
+      workflow: input.workflow.replace(/\.ya?ml$/, ''),
+      path: `.github/workflows/${input.workflow}`,
+      title: input.workflow,
+      branch: input.ref,
+      sha: '',
+      event: 'workflow_dispatch',
+      status: 'queued',
+      conclusion: null,
+      url: `https://forge.example.com/${this.owner}/${repo}/actions/runs/${1000 + list.length}`,
+      created_at: at,
+      started_at: null,
+      updated_at: at,
+      duration_s: null,
+      attempt: 1,
+      failed_jobs: [],
+    };
+    this.ciRunList.set(repo, [run, ...list]);
+    return { workflow: input.workflow, ref: input.ref, run, runs_url: `https://forge.example.com/${repo}/actions` };
+  }
+
   async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {
     this.guard(`ensureWebhook:${input.repo}`);
     if (!this.repos.has(input.repo)) throw new GitProviderError('not_found', `repo ${input.repo} not found`, 404);
@@ -343,11 +432,20 @@ export class FakeGitProvider implements GitProvider {
     return this.heads.get(`${repo}:${branch}`) ?? null;
   }
 
-  /** A branch (`heads`), a tag (`tags`) or a commit sha seen in either → the commit; else null (task VM-1359). */
+  /** The newest commits of a branch (VM-1405): its `history` (newest first), else just its head. */
+  async recentCommits(repo: string, ref: string, limit: number): Promise<string[] | null> {
+    this.guard(`recentCommits:${repo}:${ref}`);
+    const head = this.heads.get(`${repo}:${ref}`);
+    if (!head) return null;
+    return (this.history.get(`${repo}:${ref}`) ?? [head]).slice(0, limit);
+  }
+
+  /** A branch (`heads`), a tag (`tags`) or a commit sha seen in either or a `history` → the commit; else null (task VM-1359). */
   private commitOf(repo: string, ref: string): string | null {
-    const known = [...this.heads.entries(), ...this.tags.entries()]
-      .filter(([k]) => k.startsWith(`${repo}:`))
-      .map(([, v]) => v);
+    const known = [
+      ...[...this.heads.entries(), ...this.tags.entries()].filter(([k]) => k.startsWith(`${repo}:`)).map(([, v]) => v),
+      ...[...this.history.entries()].filter(([k]) => k.startsWith(`${repo}:`)).flatMap(([, v]) => v),
+    ];
     return (
       this.heads.get(`${repo}:${ref}`) ??
       this.tags.get(`${repo}:${ref}`) ??

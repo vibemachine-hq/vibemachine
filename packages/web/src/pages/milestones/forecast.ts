@@ -85,3 +85,17 @@ export function forecastText(f: MilestoneForecast): string {
   const range = shortDay(early) === shortDay(late) ? '' : ` (${shortDay(early)} – ${shortDay(late)})`;
   return `${pace} · ${left} · done ≈ ${shortDay(likely)}${range}`;
 }
+
+/**
+ * The table's "Done by" cell (VM-1443): "≈ Dec 10", "≈ Dec 10–12", "≈ Dec 30 – Jan 2" (early – late); "—" with
+ * nothing left or no pace yet.
+ */
+export function etaText(f: MilestoneForecast): string {
+  if (f.remaining === 0 || !f.finish) return '—';
+  const a = shortDay(f.finish.early);
+  const b = shortDay(f.finish.late);
+  if (a === b) return `≈ ${a}`;
+  const [ma] = a.split(' ');
+  const [mb, db] = b.split(' ');
+  return ma === mb ? `≈ ${a}–${db}` : `≈ ${a} – ${b}`;
+}

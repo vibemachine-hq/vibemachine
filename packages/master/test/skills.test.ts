@@ -96,9 +96,12 @@ describe('SkillService (task 145)', () => {
     expect(project.skills.map((s) => s.name)).toContain('file-bug');
     expect(global.skills.filter((s) => s.name === 'file-bug')).toHaveLength(1);
     const body = global.skills.find((s) => s.name === 'file-bug')!.content;
-    for (const step of ['Reproduce', 'Evidence', 'Read the code', 'Duplicates', 'File', 'Tell the owner']) {
+    for (const step of ['Reproduce', 'Evidence', 'Code', 'Duplicates', 'File', 'Tell the owner']) {
       expect(body).toMatch(new RegExp(`^## \\d\\. ${step}`, 'm'));
     }
+    // VM-1427: the code step is optional, the run on the bug finds the code.
+    expect(body).toMatch(/^## 3\. Code \(only when the evidence does not show the cause\)$/m);
+    expect(body).not.toContain('read the code');
     expect(body).toContain('-d @<file>');
     expect(body).toContain('vibem task attach <KEY> <file> -p <project>');
     // Dev runs do not carry it.

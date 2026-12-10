@@ -1,6 +1,6 @@
 /**
  * Git provider abstraction (SPEC §4.2, §17.4, DECISIONS 4): the master creates project repos in a git server and
- * hands runs repo-scoped credentials. Built-ins (master): Gitea (bundled or the owner's existing one) and `none` (no
+ * hands runs repo-scoped credentials. Built-ins (master): an external Gitea and `none` (no
  * provider configured); `FakeGitProvider` (`@vibem/shared/testing`) for unit tests.
  */
 import type { TaskStatus } from '../schemas/task.js';
@@ -21,6 +21,11 @@ export interface GitProviderCapabilities {
   branchProtection?: boolean;
   /** Can merge a branch into another on the server (post-run merge, SPEC §6.5, task 52). */
   merge?: boolean;
+  /**
+   * `mergeBranch` honours `sha` (VM-1405): it merges that commit of `head`, also after `head` moved on. Hosts without
+   * it merge only a branch head.
+   */
+  mergeCommit?: boolean;
 }
 
 export { DEFAULT_GIT_IDENTITY, gitIdentityEnv, type GitIdentity } from '../git-identity.js';
@@ -46,6 +51,11 @@ export interface MergeBranchInput {
    * result says which.
    */
   noFastForward?: boolean;
+  /**
+   * Merge this commit instead of `head`'s tip (VM-1405: the commit a nightly gate tested, while `head` moved on);
+   * `head` names the branch for messages. Only with `capabilities.mergeCommit`.
+   */
+  sha?: string;
 }
 
 /** `createTag` (task VM-1359): a tag `name` at `ref` (a branch, tag or commit); annotated when `message` is set. */
@@ -329,6 +339,85 @@ export interface RepoFile {
   sha: string;
 }
 
+/** A completed CI workflow run (VM-1421). */
+export interface WorkflowRunInfo {
+  /** The host's id of the run. */
+  id: string;
+  /** The workflow's name. */
+  name: string;
+  branch: string;
+  sha: string;
+  /** success, failure, cancelled, skipped, timed_out, … (the host's word). */
+  conclusion: string;
+  url: string;
+  completed_at: string;
+  /** Names of the jobs that failed (failure only; may be empty when the host did not say). */
+  failed_jobs: string[];
+}
+
+/** A CI workflow run in any state (VM-1470: `vibem ci ls|run|wait`, the `ci.*` integration ops). */
+export interface CiRunInfo {
+  /** The host's id of the run. */
+  id: string;
+  /** The workflow's name (`Nightly`). */
+  workflow: string;
+  /** The workflow file in the repo (`.github/workflows/nightly.yml`); empty when the host does not say. */
+  path: string;
+  /** The run's title (often the head commit's message). */
+  title: string;
+  branch: string;
+  sha: string;
+  /** What started it: push, schedule, workflow_dispatch, … */
+  event: string;
+  /** queued, in_progress, waiting, requested, pending or completed (the host's word). */
+  status: string;
+  /** success, failure, cancelled, skipped, timed_out, … once completed, else null. */
+  conclusion: string | null;
+  url: string;
+  created_at: string;
+  started_at: string | null;
+  updated_at: string;
+  /** Seconds from start to the last update once completed, else null. */
+  duration_s: number | null;
+  attempt: number;
+  /** Names of the jobs that failed (one run read with `ciRun` and a failing conclusion; else empty). */
+  failed_jobs: string[];
+}
+
+/** A job of a CI workflow run (VM-1382: `vibem ci logs`). */
+export interface CiJobInfo {
+  /** The host's id of the job (its log is read by it). */
+  id: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  url: string;
+  started_at: string | null;
+  completed_at: string | null;
+  /** The first step that failed, when the host says. */
+  failed_step: string | null;
+}
+
+/** An annotation of a check run (VM-1469: `::error`/`::warning` of a CI step, e.g. one per failed e2e test). */
+export interface CheckAnnotation {
+  /** failure, warning or notice (GitHub's word). */
+  level: string;
+  /** File path (GitHub puts `.github` for annotations without one). */
+  path: string;
+  line: number | null;
+  title: string;
+  message: string;
+}
+
+/** A started workflow (VM-1470): the run when the host names it (at once or by a lookup right after), else null. */
+export interface CiDispatchResult {
+  workflow: string;
+  ref: string;
+  run: CiRunInfo | null;
+  /** The workflow's runs page, for when `run` is null. */
+  runs_url: string;
+}
+
 export interface GitProviderStatus {
   kind: GitProviderKind;
   ok: boolean;
@@ -343,6 +432,21 @@ export interface GitProviderStatus {
   mode?: 'admin' | 'regular';
   /** What does not work in this mode, in plain words (empty or absent = nothing). */
   degraded?: string[];
+  /** GitHub App (VM-1420): each permission with its required and granted level and the feature it serves. */
+  permissions?: GitProviderPermission[];
+  /** GitHub App (VM-1420): the events VibeMachine reacts to and whether the App subscribes to them. */
+  app_events?: { name: string; subscribed: boolean; feature: string }[];
+  /** A personal token (VM-1420): its classic scopes, or that a fine-grained token's permissions cannot be listed. */
+  permissions_note?: string;
+}
+
+/** One permission of a provider's permission check (VM-1420; the shape of `IntegrationPermission`). */
+export interface GitProviderPermission {
+  name: string;
+  required: string;
+  granted: string | null;
+  ok: boolean;
+  feature: string;
 }
 
 export type GitProviderErrorCode =
@@ -468,10 +572,50 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    */
   branchChecks?(repo: string, branch: string): Promise<BranchChecks | null>;
   /**
+   * Completed CI workflow runs of a repo (VM-1421: GitHub Actions; follow-ups `ci:<workflow>`), newest first: on
+   * `branch` when given, completed at or after `since`; failing ones with their failed jobs' names.
+   */
+  workflowRuns?(repo: string, opts: { branch?: string; since?: string }): Promise<WorkflowRunInfo[]>;
+  /**
+   * CI workflow runs of a repo in any state, newest first (VM-1470: GitHub Actions): of one `workflow` (file name like
+   * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100).
+   */
+  ciRuns?(
+    repo: string,
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number },
+  ): Promise<CiRunInfo[]>;
+  /** The jobs of a CI workflow run (latest attempt), in the host's order (VM-1382). */
+  ciJobs?(repo: string, runId: string): Promise<CiJobInfo[]>;
+  /**
+   * A CI job's whole log as text (VM-1382; GitHub: needs Actions: Read); null when the host has none (still running,
+   * expired).
+   */
+  ciJobLog?(repo: string, jobId: string): Promise<string | null>;
+  /**
+   * The annotations of a check run (VM-1469; GitHub: an Actions job's check run has the job's id), at most 50; empty
+   * when there are none. Needs only read access to checks.
+   */
+  checkAnnotations?(repo: string, checkRunId: string): Promise<CheckAnnotation[]>;
+  /** One CI workflow run with its failed jobs when it failed; null when the host does not know it. */
+  ciRun?(repo: string, id: string): Promise<CiRunInfo | null>;
+  /**
+   * Starts a workflow that has a manual trigger (GitHub: `workflow_dispatch`) on `ref` with `inputs` (VM-1470). Needs
+   * the host's permission to run workflows (GitHub: repository permission Actions: Read and write).
+   */
+  dispatchWorkflow?(
+    repo: string,
+    input: { workflow: string; ref: string; inputs?: Record<string, string> },
+  ): Promise<CiDispatchResult>;
+  /**
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist.
    */
   commitChecks?(repo: string, ref: string): Promise<BranchChecks | null>;
+  /**
+   * The newest commits of a branch (VM-1405), newest first, at most `limit` (≤ 100): first parents where the host can
+   * tell (built-in git), else its commit list. Null when the branch does not exist.
+   */
+  recentCommits?(repo: string, ref: string, limit: number): Promise<string[] | null>;
   /** Creates a tag (task VM-1359); an existing tag is never moved (`exists`). */
   createTag?(input: CreateTagInput): Promise<CreateTagResult>;
   /** The commit a tag points at (annotated tags dereferenced); null when it does not exist (task VM-1359). */

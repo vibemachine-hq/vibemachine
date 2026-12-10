@@ -14,18 +14,24 @@ import {
   CHAT_REQUEST_EXPIRY_S,
   CHAT_REQUEST_KIND_RULES,
   CHAT_REQUEST_STATES,
+  CHAT_ANSWER_NOTE_KINDS,
   CHAT_REQUEST_UNANSWERABLE,
   CHAT_REQUEST_DISPLAY,
   chatData,
   type ChatData as ChatDataView,
   type ChatRequestChartSpec,
+  type ChatRequestFilesSpec,
   type ChatRequestTableSpec,
   chatRequestDismissedMessage,
   chatRequestMessage,
   type ChatRequestFollowUpAnswer,
   type ChatRequestFollowUpSpec,
   FOLLOW_UP_RESULT_ITEM,
+  followUpConditionText,
   followUpExpiredMessage,
+  followUpTitle,
+  instructionHead,
+  type FollowUpListItem,
   type ChatRequest,
   type ChatRequestKind,
   type ChatRequestCreate,
@@ -89,7 +95,8 @@ const linkOf = (req: Pick<ChatRequest, 'id' | 'kind'>): ChatRequestLink => ({
 });
 
 export interface ChatRequestDeps {
-  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'>;
+  /** `artifacts`: the files of a `files` card (VM-1414); without it `files` requests are refused. */
+  repos: Pick<Repositories, 'chatRequests' | 'runs' | 'projects'> & Partial<Pick<Repositories, 'artifacts'>>;
   /**
    * Delivers a message to the session of a request and returns the run it went to: the session itself while it is
    * open (running, idle = sleeping, starting), else — for a controller — the project's current controller session.
@@ -150,8 +157,11 @@ export class ChatRequests {
     this.now = deps.now ?? Date.now;
   }
 
-  /** `POST /runs/:id/chat-requests`: only controller and chat sessions, run tokens their own run. */
-  create(runId: string, body: ChatRequestCreate, grant: Grant | undefined, actor: string): ChatRequest {
+  /**
+   * The session a request goes to (or files, VM-1414): a controller or chat session that has not ended; run tokens
+   * their own run.
+   */
+  session(runId: string, grant: Grant | undefined): Run {
     const run = this.run(runId);
     this.checkAccess(run, grant);
     if (run.mode !== 'controller' && run.mode !== 'chat') {
@@ -162,6 +172,12 @@ export class ChatRequests {
     if (TERMINAL_RUN_STATUSES.has(run.status)) {
       throw HttpError.conflict(`run ${run.id} is ${run.status}`, { reason: 'not_running' });
     }
+    return run;
+  }
+
+  /** `POST /runs/:id/chat-requests`: only controller and chat sessions, run tokens their own run. */
+  create(runId: string, body: ChatRequestCreate, grant: Grant | undefined, actor: string): ChatRequest {
+    const run = this.session(runId, grant);
     const rules = CHAT_REQUEST_KIND_RULES[body.kind];
     const spec = rules.spec.safeParse(body.spec);
     if (!spec.success) {
@@ -189,6 +205,7 @@ export class ChatRequests {
         specData = { ...dataSpec, dataset: this.data().checkDataset(dataSpec.dataset, this.project(run)) };
       }
     }
+    if (body.kind === 'files') specData = this.checkFiles(specData as ChatRequestFilesSpec, run);
     let expiresIn = body.expires_in_s ?? CHAT_REQUEST_EXPIRY_S;
     if (body.kind === 'follow_up') {
       const checked = this.followUps().checkSpec(specData as ChatRequestFollowUpSpec, run, this.project(run));
@@ -253,6 +270,87 @@ export class ChatRequests {
   }
 
   /**
+   * `GET /runs/:id/follow-ups` (VM-1413): the pending follow-ups of a session's chat (a controller's has its project's
+   * other controller sessions' too, like {@link list}) with the condition in words, oldest first. `all`: also every
+   * controller session's the caller may see — the owner and the global controller every project's, a project
+   * controller its project's.
+   */
+  listFollowUps(runId: string, grant: Grant | undefined, all = false): { items: FollowUpListItem[] } {
+    const items = this.list(runId, grant, 'pending').items.filter((r) => r.kind === 'follow_up');
+    if (all) {
+      const seen = new Set(items.map((r) => r.id));
+      for (const req of this.deps.repos.chatRequests.listPending('follow_up')) {
+        if (seen.has(req.id)) continue;
+        const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
+        if (!from || !this.seesFollowUpsOf(from, grant)) continue;
+        const settled = this.settle(req, from);
+        if (settled.state === 'pending') items.push(settled);
+      }
+      items.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+    }
+    const slugs = new Map<string, string>();
+    const slugOf = (id: string): string => {
+      if (!slugs.has(id)) slugs.set(id, (this.deps.repos.projects.get(id) as Project | undefined)?.slug ?? id);
+      return slugs.get(id)!;
+    };
+    return {
+      items: items.map((req) => {
+        const spec = req.spec as ChatRequestFollowUpSpec;
+        return {
+          id: req.id,
+          run_id: req.run_id,
+          project_id: req.project_id,
+          project: slugOf(req.project_id),
+          title: followUpTitle(spec),
+          condition: followUpConditionText(spec.when),
+          when: spec.when,
+          instruction_head: instructionHead(spec.instruction),
+          instruction: spec.instruction,
+          created_at: req.created_at,
+          expires_at: req.expires_at,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Whether a caller sees (and may withdraw) the follow-ups of a controller session that is not its own (VM-1002,
+   * VM-1413): the owner and the global controller every project's, a project controller its own project's.
+   */
+  private seesFollowUpsOf(from: Run, grant: Grant | undefined): boolean {
+    if (from.mode !== 'controller') return false;
+    if (!grant || grant.kind === 'owner') return true;
+    if (grant.kind === 'controller') return grant.project === null || grant.project === from.project_id;
+    if (grant.kind === 'run') {
+      const own = this.deps.repos.runs.get(grant.run) as Run | undefined;
+      return own?.mode === 'controller' && own.project_id === from.project_id;
+    }
+    return false;
+  }
+
+  /**
+   * The files of a `files` card (VM-1414): artifacts of this session, each once; name, type and size come from their
+   * records, never from the spec.
+   */
+  private checkFiles(spec: ChatRequestFilesSpec, run: Run): ChatRequestFilesSpec {
+    const artifacts = this.deps.repos.artifacts;
+    if (!artifacts) throw new HttpError(503, 'unavailable', 'this master stores no artifacts');
+    const seen = new Set<string>();
+    const files = spec.files.map((f) => {
+      const a = artifacts.get(f.artifact_id);
+      if (!a || a.run_id !== run.id) {
+        throw HttpError.badRequest(`artifact ${f.artifact_id} is not an artifact of this session`, {
+          reason: 'invalid_spec',
+        });
+      }
+      if (seen.has(a.id)) throw HttpError.badRequest(`artifact ${a.id} is listed twice`, { reason: 'invalid_spec' });
+      seen.add(a.id);
+      return { artifact_id: a.id, name: a.name, mime: a.mime, size: a.size };
+    });
+    return { ...spec, files };
+  }
+
+  /**
    * Waiting follow-ups of the other controller sessions of a controller's project, and the other pending requests of
    * its ended controller sessions (VM-1265; tables and charts are answered at once and never wait).
    */
@@ -260,7 +358,7 @@ export class ChatRequests {
     if (run.mode !== 'controller') return [];
     const out: ChatRequest[] = [];
     for (const kind of CHAT_REQUEST_KINDS) {
-      if (kind === 'table' || kind === 'chart') continue;
+      if (CHAT_REQUEST_DISPLAY.includes(kind)) continue;
       for (const req of this.deps.repos.chatRequests.listPending(kind)) {
         if (req.project_id !== run.project_id || req.run_id === run.id) continue;
         const from = this.deps.repos.runs.get(req.run_id) as Run | undefined;
@@ -302,7 +400,8 @@ export class ChatRequests {
     id: string,
     answer: Record<string, unknown>,
     actor: string,
-    opts: { ownerCall?: OwnerCall } = {},
+    /** `note`: the owner's note with the answer (VM-1417), stored in the answer and delivered with it. */
+    opts: { ownerCall?: OwnerCall; note?: string } = {},
   ): Promise<ChatRequest> {
     const { req: stored, run } = this.load(id, { kind: 'owner' });
     const req = this.pending(this.settle(stored, run));
@@ -314,8 +413,9 @@ export class ChatRequests {
     run: Run,
     answer: Record<string, unknown>,
     actor: string,
-    opts: { ownerCall?: OwnerCall },
+    opts: { ownerCall?: OwnerCall; note?: string },
   ): Promise<ChatRequest> {
+    const note = opts.note?.trim() && CHAT_ANSWER_NOTE_KINDS.includes(req.kind) ? opts.note.trim() : null;
     if (CHAT_REQUEST_UNANSWERABLE.includes(req.kind)) {
       throw HttpError.conflict(`a ${req.kind} request is answered by the master when its work ends`, {
         reason: 'not_answerable',
@@ -329,13 +429,13 @@ export class ChatRequests {
     }
     if (req.kind === 'login') return this.finishLogin(req, run, parsed.data as ChatRequestLoginInput, actor);
     if (req.kind === 'owner_action' && (parsed.data as ChatRequestOwnerActionInput).decision === 'apply') {
-      return this.applyOwnerAction(req, run, actor, opts.ownerCall, req.spec as ChatRequestOwnerActionSpec);
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall, req.spec as ChatRequestOwnerActionSpec, note);
     }
     // A diff with its prepared owner-only call applies like an owner action (VM-1000); without one the session makes
     // the change itself after the approval.
     const diffCall = req.kind === 'diff' ? (req.spec as ChatRequestDiffSpec).apply : undefined;
     if (diffCall && (parsed.data as ChatRequestDiffInput).decision === 'apply') {
-      return this.applyOwnerAction(req, run, actor, opts.ownerCall, diffCall);
+      return this.applyOwnerAction(req, run, actor, opts.ownerCall, diffCall, note);
     }
     let value = parsed.data as Record<string, unknown>;
     if (req.kind === 'owner_action' || req.kind === 'diff') {
@@ -379,6 +479,8 @@ export class ChatRequests {
       value = prepared.answer as Record<string, unknown>;
       store = prepared.store;
     }
+    // The owner's note goes with the answer (VM-1417).
+    if (note) value = { ...value, note };
     // Delivered first: an answer the session never got must stay answerable.
     const to = await this.deps.deliver(
       run,
@@ -480,6 +582,7 @@ export class ChatRequests {
     actor: string,
     ownerCall: OwnerCall | undefined,
     spec: ProposedCall,
+    note: string | null = null,
   ): Promise<ChatRequest> {
     if (!ownerCall) throw HttpError.conflict('this call cannot apply actions', { reason: 'not_supported' });
     const actions = this.ownerActions();
@@ -488,7 +591,8 @@ export class ChatRequests {
     }
     this.applying.add(req.id);
     try {
-      const value = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
+      const applied = (await actions.apply(req.id, spec, ownerCall)) as Record<string, unknown>;
+      const value = note ? { ...applied, note } : applied;
       const summary = oneLine(CHAT_REQUEST_KIND_RULES[req.kind].summary(value, req.spec));
       const done = this.deps.repos.chatRequests.resolve(req.id, {
         state: 'answered',
@@ -980,7 +1084,10 @@ export class ChatRequests {
     const done = this.deps.repos.chatRequests.resolve(req.id, {
       state: 'cancelled',
       answer: null,
-      summary: reason?.trim() || (byOwner ? 'dismissed by the owner' : 'withdrawn by the session'),
+      // The card shows who withdrew it and why (VM-1413: `vibem chat follow-up rm <id> -m <why>`).
+      summary: byOwner
+        ? reason?.trim() || 'dismissed by the owner'
+        : `withdrawn by the session${reason?.trim() ? `: ${reason.trim()}` : ''}`,
       resolved_by: actor,
       delivered_to: deliveredTo,
     });
@@ -1105,11 +1212,9 @@ export class ChatRequests {
     const run = this.run(req.run_id);
     // The session an answer went to (a refreshed controller's current one) may read it and report its result.
     if (grant?.kind === 'run' && req.delivered_to === grant.run) return { req, run };
-    // A controller session may see and cancel the waiting follow-ups of its project's earlier controller sessions.
-    if (grant?.kind === 'run' && req.kind === 'follow_up' && run.mode === 'controller') {
-      const own = this.deps.repos.runs.get(grant.run) as Run | undefined;
-      if (own?.mode === 'controller' && own.project_id === run.project_id) return { req, run };
-    }
+    // A controller session may see and cancel the waiting follow-ups of its project's earlier controller sessions,
+    // the global controller those of every project's controller sessions (VM-1413: `vibem chat follow-up ls --all`).
+    if (req.kind === 'follow_up' && this.seesFollowUpsOf(run, grant)) return { req, run };
     this.checkAccess(run, grant);
     return { req, run };
   }

@@ -145,6 +145,58 @@ describe('BuiltinGitProvider (task 322)', () => {
   });
 });
 
+describe('BuiltinGitProvider: merging a tested commit after the branch moved on (VM-1405)', () => {
+  it('lists the newest first-parent commits and merges exactly the given commit, not the tip', async () => {
+    const p = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: 'http://master:3100/' });
+    await p.createRepo({ name: 'app' });
+    await p.seedFiles({ repo: 'app', files: [{ path: 'README.md', content: '# App\n' }], message: 'seed' });
+    const dir = p.repoDir('app');
+    git(dir, 'branch', 'develop', 'main');
+    await p.commitFiles({ repo: 'app', files: [{ path: 'a.txt', content: 'a\n' }], message: 'a', branch: 'develop' });
+    const tested = git(dir, 'rev-parse', 'develop');
+    await p.commitFiles({ repo: 'app', files: [{ path: 'b.txt', content: 'b\n' }], message: 'b', branch: 'develop' });
+    const tip = git(dir, 'rev-parse', 'develop');
+    const seed = git(dir, 'rev-parse', 'main');
+    expect(p.capabilities.mergeCommit).toBe(true);
+    expect(await p.recentCommits('app', 'develop', 10)).toEqual([tip, tested, seed]);
+    expect(await p.recentCommits('app', 'develop', 2)).toEqual([tip, tested]);
+    expect(await p.recentCommits('app', 'nope', 2)).toBeNull();
+
+    // Fast-forward to the tested commit: main stops there, the untested tip stays on develop only.
+    expect(
+      await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: tested.slice(0, 12) }),
+    ).toEqual({ status: 'fast_forward', sha: tested });
+    expect(git(dir, 'rev-parse', 'main')).toBe(tested);
+    expect(git(dir, 'rev-parse', 'develop')).toBe(tip);
+    expect(await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: tested })).toEqual({
+      status: 'up_to_date',
+    });
+    // A merge commit of the given commit when main has its own.
+    await p.commitFiles({ repo: 'app', files: [{ path: 'm.txt', content: 'm\n' }], message: 'm', branch: 'main' });
+    const mainTip = git(dir, 'rev-parse', 'main');
+    git(dir, 'update-ref', 'refs/heads/main', mainTip);
+    const r = await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'Nightly', sha: tested });
+    expect(r).toEqual({ status: 'up_to_date' }); // tested is already in main
+    expect(
+      await p.mergeBranch({
+        repo: 'app',
+        head: 'develop',
+        base: 'main',
+        title: 'Nightly',
+        sha: tip,
+        noFastForward: true,
+      }),
+    ).toMatchObject({ status: 'merged' });
+    expect(git(dir, 'log', '-1', '--format=%P', 'main')).toBe(`${mainTip} ${tip}`);
+    expect(
+      await p.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: 'f'.repeat(40) }),
+    ).toEqual({
+      status: 'missing',
+      message: `commit ${'f'.repeat(40)} does not exist`,
+    });
+  });
+});
+
 describe('BuiltinGitProvider pipeline git steps (VM-1359)', () => {
   it('merges with a merge commit on request, tags (annotated or not, never moved) and reports no CI', async () => {
     const p = new BuiltinGitProvider({ root: join(tmp, 'git'), baseUrl: 'http://master:3100/' });

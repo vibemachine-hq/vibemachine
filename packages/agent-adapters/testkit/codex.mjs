@@ -181,7 +181,10 @@ class CodexStream {
     this.output = 0;
     await this.emit({ type: 'thread.started', thread_id: this.session.id });
     await this.emit({ type: 'turn.started' });
-    writeRollout(this.session.id);
+    // A turn that hits a usage limit reports that window used up (VM-1464), like the real CLI after a limit.
+    const limit = turn.steps.find((s) => s.type === 'limit');
+    this.limitReset = limit ? limitResetsAt(limit) : undefined;
+    writeRollout(this.session.id, limit && { window: limit.window, resetsAt: this.limitReset });
     for (const step of turn.steps) {
       const code = await this.step(step, cwd);
       if (code !== undefined) {
@@ -270,7 +273,7 @@ class CodexStream {
         await writeLine(step.line);
         return;
       case 'limit': {
-        const resetsAt = step.resetsAt ?? Math.ceil(Date.now() / 60_000) * 60 + (step.resetsInMinutes ?? 150) * 60;
+        const resetsAt = this.limitReset ?? limitResetsAt(step);
         return this.failTurn(step.message ?? `${LIMIT_TEXT} ${relative(resetsAt - Date.now() / 1000)}.`);
       }
       case 'credits':
@@ -417,11 +420,17 @@ function codexMcp(config) {
   return mcpSummary(servers);
 }
 
+/** Epoch seconds a `limit` step resets at: its own, else `resetsInMinutes` (default 150) from the next minute. */
+function limitResetsAt(step) {
+  return step.resetsAt ?? Math.ceil(Date.now() / 60_000) * 60 + (step.resetsInMinutes ?? 150) * 60;
+}
+
 /**
  * Like the real CLI (task 540): the session's rollout under `$CODEX_HOME/sessions/YYYY/MM/DD/` gets a `token_count`
- * event with the account's rate limits (`VIBEM_MOCK_CODEX_USED` = primary used percent, default 12).
+ * event with the account's rate limits (`VIBEM_MOCK_CODEX_USED` = primary used percent, default 12). A turn with a
+ * `limit` step reports its window (`five_hour` = primary, `seven_day` = secondary) at 100 % until the limit's reset.
  */
-function writeRollout(threadId) {
+function writeRollout(threadId, limit) {
   const home = process.env.CODEX_HOME;
   if (!home) return;
   try {
@@ -430,6 +439,10 @@ function writeRollout(threadId) {
     const dir = join(home, 'sessions', String(now.getUTCFullYear()), pad(now.getUTCMonth() + 1), pad(now.getUTCDate()));
     mkdirSync(dir, { recursive: true });
     const secs = Math.floor(now.getTime() / 1000);
+    const used = (window, percent, resetsAt) =>
+      limit?.window === window
+        ? { used_percent: 100, resets_at: limit.resetsAt }
+        : { used_percent: percent, resets_at: resetsAt };
     const event = {
       timestamp: now.toISOString(),
       type: 'event_msg',
@@ -439,11 +452,10 @@ function writeRollout(threadId) {
         rate_limits: {
           limit_id: 'codex',
           primary: {
-            used_percent: Number(process.env.VIBEM_MOCK_CODEX_USED ?? '12'),
+            ...used('five_hour', Number(process.env.VIBEM_MOCK_CODEX_USED ?? '12'), secs + 3 * 3600),
             window_minutes: 300,
-            resets_at: secs + 3 * 3600,
           },
-          secondary: { used_percent: 19, window_minutes: 10080, resets_at: secs + 4 * 86400 },
+          secondary: { ...used('seven_day', 19, secs + 4 * 86400), window_minutes: 10080 },
           plan_type: 'plus',
         },
       },

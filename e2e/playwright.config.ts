@@ -128,6 +128,9 @@ export default defineConfig({
   reporter: process.env.VIBEM_E2E_JSON ? [['list'], ['json', { outputFile: process.env.VIBEM_E2E_JSON }]] : [['list']],
   outputDir: '/var/tmp/VibeMachine-shots/e2e-results',
   use: {
+    // A single action (click, fill, waitFor, waitForEvent…) never waits longer than a short test alone (VM-1467):
+    // without it a click on a hidden element waited for the whole test budget (13.5 min twice in the Nightly gate).
+    actionTimeout: Math.round(30_000 * load),
     headless: true,
     trace: 'off',
     colorScheme: process.env.VIBEM_E2E_SCHEME === 'dark' ? 'dark' : 'light',
@@ -136,6 +139,11 @@ export default defineConfig({
   },
   projects: [
     { name: 'desktop', use: { viewport: { width: 1280, height: 860 } } },
-    { name: 'phone', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+    {
+      name: 'phone',
+      // Tags (VM-1428): `@both` and `@phone` tests also run at 390 px; untagged ones and `@smoke` alone are desktop-only.
+      grep: /@phone|@both/,
+      use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+    },
   ],
 });

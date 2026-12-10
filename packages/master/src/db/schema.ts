@@ -93,6 +93,7 @@ import type {
   NodeHeartbeat,
   NodeCordonReason,
   NodeStatus,
+  ProjectCreator,
   ProjectKind,
   ProjectStatus,
   ProbeInventory,
@@ -152,6 +153,8 @@ export const projects = sqliteTable('projects', {
    * owner's projects. At most one.
    */
   internal: bool('internal').notNull().default(false),
+  /** Who created it (task VM-1423); projects from before are backfilled from the activity log, else the owner. */
+  created_by: json<ProjectCreator>('created_by').notNull().default({ kind: 'owner', id: null }),
   /** In the trash since (decision 65, task 452); null = not deleted. */
   deleted_at: text('deleted_at'),
   /** When the trashed project is purged. */
@@ -561,6 +564,11 @@ export const runs = sqliteTable(
     pipeline_step: json<RunPipelineStep>('pipeline_step'),
     /** That run's verdict (`vibem verdict`); null until given. */
     verdict: json<RunVerdict>('verdict'),
+    /**
+     * The reason of a stop asked of the node whose exit has not come yet (VM-1456): survives a master restart, cleared
+     * on idle and end. Internal: the runs repository keeps it out of the API shape.
+     */
+    stop_requested: text('stop_requested'),
   },
   (t) => [
     index('runs_project_idx').on(t.project_id, t.created_at),

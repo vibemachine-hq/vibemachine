@@ -73,7 +73,15 @@ describe('extension registry in the master', () => {
         kind: 'git',
         name: 'builtin',
         builtin: true,
-        capabilities: { repos: true, scopedTokens: true, pullRequests: false, merge: true, branchProtection: true },
+        // mergeCommit (VM-1405): the built-in server merges a given commit, not only a branch head.
+        capabilities: {
+          repos: true,
+          scopedTokens: true,
+          pullRequests: false,
+          merge: true,
+          mergeCommit: true,
+          branchProtection: true,
+        },
       },
     ]);
     await plain.app.close();

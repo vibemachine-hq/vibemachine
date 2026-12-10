@@ -8,20 +8,24 @@
 # (<registry>/vibemachine and <registry>/vibemachine-run). Nothing is built: `up` pulls what is missing,
 # `docker compose … pull` updates a moving tag. Building from source stays `docker compose --profile master up -d
 # --build` without this file (docs/INSTALL.md).
+#
+# VIBEM_IMAGE (task VM-62) replaces the whole master/node image reference, e.g. a release pinned by digest
+# (ghcr.io/vibemachine-hq/vibemachine:v0.5.0@sha256:<digest>: the tag stays readable, the digest decides what runs);
+# VIBEM_RUN_IMAGE does the same for the run image. VIBEM_TAG is not needed when both are set.
 name: vibem
 
 services:
   master:
-    image: ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}
+    image: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}}
     build: !reset null
     pull_policy: missing
     environment:
-      VIBEM_IMAGE: ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG}
+      VIBEM_IMAGE: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG}}
       # Runs start on the run image of the same release (pulled by the run-image service below).
       VIBEM_RUN_IMAGE: ${VIBEM_RUN_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine-run:${VIBEM_TAG}}
 
   node:
-    image: ${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}
+    image: ${VIBEM_IMAGE:-${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine:${VIBEM_TAG:?set VIBEM_TAG to a published tag, e.g. v0.5.0}}
     build: !reset null
     pull_policy: missing
     environment:

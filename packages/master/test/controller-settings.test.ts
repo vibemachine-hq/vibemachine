@@ -42,7 +42,15 @@ const MATRIX: Record<string, { controller: string[]; global: string[] }> = {
   schedules: { controller: ['patch_project_config'], global: ['patch_config', 'patch_node'] },
   projects: {
     controller: ['update_project', 'pause_project', 'resume_project', 'archive_project'],
-    global: ['create_project', 'update_project', 'archive_project', 'promote_project'],
+    // VM-1423: delete_project only for a workshop it created itself (403 owner_only otherwise), owner-confirmed.
+    global: [
+      'create_project',
+      'update_project',
+      'archive_project',
+      'promote_project',
+      'delete_project',
+      'get_deletion_plan',
+    ],
   },
   nodes: {
     controller: [],
@@ -74,10 +82,8 @@ const OWNER_ONLY: Record<string, string> = {
   delete_known_host: 'decision 58 (repo credentials)',
   rotate_deploy_key: 'decision 58 (repo credentials)',
   create_repo_push_token: 'decision 58 (repo credentials)',
-  delete_project: 'decision 65',
   restore_project: 'decision 65',
   purge_project: 'decision 65',
-  get_deletion_plan: 'decision 65',
 };
 
 describe('controller settings coverage (task 147)', () => {
@@ -120,6 +126,8 @@ describe('controller settings coverage (task 147)', () => {
         'deleteIntegration',
         'deleteMcp',
         'deleteNode',
+        // VM-1423: the global controller's own workshops only.
+        'deleteProject',
         'execNode',
         'gcPackages',
         'importMcp',

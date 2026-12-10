@@ -2,50 +2,42 @@
 // Release metadata of the published images (task VM-61, .github/workflows/images.yml): which tags a build pushes to
 // ghcr.io/vibemachine-hq/{vibemachine,vibemachine-run} and the build stamp it bakes in.
 //   sha-<short>       every published build (8 hex digits, the same short sha as the build identity, VM-533)
-//   main              a push to the default branch
+//   main + nightly + X.Y.Z-nightly.YYYYMMDD
+//                     a push to main = the pre-release (VM-1386: develop reaches main only through the nightly-tested
+//                     promotion, VM-1388); stamped with the nightly version of scripts/nightly.mjs (`nightlyVersion`:
+//                     the next patch, or the rc's core, and the UTC date), which masters on the prerelease channel offer
 //   vX.Y.Z (+latest)  a git tag vX.Y.Z; it must equal `v` + the root package.json version. `latest` only for a
 //                     stable version (no pre-release suffix such as -rc.1).
-//   nightly + X.Y.Z-nightly.YYYYMMDD   a nightly of develop (VM-1360: nightly.yml calls images.yml with
-//                     `nightly_version` from scripts/nightly.mjs); the build stamp's version is the nightly's.
-// `node scripts/image-release.mjs` reads the GitHub Actions environment (GITHUB_REF, GITHUB_SHA, GITHUB_EVENT_NAME,
-// DEFAULT_BRANCH) and appends `key=value` lines to $GITHUB_OUTPUT (stdout without it). Exit 1 when a tag does not
-// match the package version, so a mistyped tag never publishes.
+// `node scripts/image-release.mjs` reads the GitHub Actions environment (GITHUB_REF, GITHUB_SHA, GITHUB_EVENT_NAME)
+// and appends `key=value` lines to $GITHUB_OUTPUT (stdout without it); `nightly` is the pre-release version (empty
+// otherwise: images.yml moves the git tags `nightly` and that version only then). Exit 1 when a tag does not match the
+// package version, so a mistyped tag never publishes.
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIdent } from './build-info.mjs';
+import { NIGHTLY_TAG, nightlyVersion } from './nightly.mjs';
+
+/** The branch whose pushes are the pre-release (VM-1386). */
+export const PRERELEASE_BRANCH = 'main';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
 /**
  * Tags and build stamp of one image build.
- * @param {{ref: string, sha: string, version: string, event?: string, defaultBranch?: string, now?: Date,
- *   nightly?: string}} input `nightly`: the nightly version (scripts/nightly.mjs), whatever the ref
+ * @param {{ref: string, sha: string, version: string, event?: string, now?: Date}} input
  * @returns {{commit: string, short: string, tags: string[], push: boolean, release: boolean, version: string,
- *   ident: string, built_at: string}}
+ *   ident: string, built_at: string, nightly: string}} `version`: the stamped version (a pre-release's nightly
+ *   version); `nightly`: the pre-release version, '' for anything else
  */
-export function imageRelease({
-  ref,
-  sha,
-  version,
-  event = 'push',
-  defaultBranch = 'main',
-  now = new Date(),
-  nightly = '',
-}) {
+export function imageRelease({ ref, sha, version, event = 'push', now = new Date() }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error(`not a full commit sha: ${sha}`);
   const short = sha.slice(0, 8);
-  const tags = [];
+  const tags = [`sha-${short}`];
   let release = false;
   let push = false;
-  if (nightly) {
-    if (!/^\d+\.\d+\.\d+-nightly\.\d{8}$/.test(nightly)) throw new Error(`${nightly} is not X.Y.Z-nightly.YYYYMMDD`);
-    // Scheduled or dispatched by hand (nightly.yml); a pull request never publishes one.
-    push = event === 'schedule' || event === 'workflow_dispatch';
-    tags.push(`sha-${short}`, 'nightly', nightly);
-    const ident = buildIdent({ version: nightly, commit: sha, dirty: false });
-    return { commit: sha, short, tags, push, release, version: nightly, ident, built_at: now.toISOString() };
-  }
+  let stamped = version;
+  let nightly = '';
   if (ref.startsWith('refs/tags/')) {
     const tag = ref.slice('refs/tags/'.length);
     if (tag !== `v${version}`) {
@@ -54,17 +46,27 @@ export function imageRelease({
     if (!/^v\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(tag)) throw new Error(`tag ${tag} is not vX.Y.Z`);
     release = true;
     push = event === 'push' || event === 'workflow_dispatch';
-    tags.push(`sha-${short}`, tag);
+    tags.push(tag);
     if (!tag.includes('-')) tags.push('latest');
-  } else if (ref === `refs/heads/${defaultBranch}`) {
+  } else if (ref === `refs/heads/${PRERELEASE_BRANCH}`) {
     push = event === 'push' || event === 'workflow_dispatch';
-    tags.push(`sha-${short}`, defaultBranch);
-  } else {
-    // Pull requests and other branches build and smoke-test only.
-    tags.push(`sha-${short}`);
+    nightly = nightlyVersion(version, now);
+    stamped = nightly;
+    tags.push(PRERELEASE_BRANCH, NIGHTLY_TAG, nightly);
   }
-  const ident = buildIdent({ version, commit: sha, dirty: false });
-  return { commit: sha, short, tags, push, release, version, ident, built_at: now.toISOString() };
+  // Pull requests and other branches build and smoke-test only.
+  const ident = buildIdent({ version: stamped, commit: sha, dirty: false });
+  return {
+    commit: sha,
+    short,
+    tags,
+    push,
+    release,
+    version: stamped,
+    ident,
+    built_at: now.toISOString(),
+    nightly,
+  };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -76,8 +78,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
       sha: process.env.GITHUB_SHA ?? '',
       version,
       event: process.env.GITHUB_EVENT_NAME ?? 'push',
-      defaultBranch: process.env.DEFAULT_BRANCH || 'main',
-      nightly: process.env.NIGHTLY_VERSION || '',
     });
   } catch (err) {
     console.error(`::error::${err.message}`);

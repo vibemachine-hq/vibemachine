@@ -49,11 +49,17 @@ export function LaneOrder({
   project,
   lane,
   addable,
+  inline = false,
 }: {
   project: Project;
   lane: LaneView;
   /** Open tasks outside every lane that can join this one. */
   addable: readonly Pick<Task, 'id' | 'key' | 'title'>[];
+  /**
+   * In a swimlane on Board › Lanes (VM-1458): the list and "Add a task…" only; the order settings stay in the
+   * lane's header tag, its ⋮ menu and the LaneDrawer.
+   */
+  inline?: boolean;
 }) {
   const client = useQueryClient();
   const [adding, setAdding] = useState('');
@@ -100,61 +106,63 @@ export function LaneOrder({
   let number = 0;
   return (
     <section aria-label={`Lane ${lane.key} task order`} className="flex min-w-0 flex-col gap-1.5 pt-0.5">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">
-          {lane.ordered ? 'Order' : 'Tasks'}
-        </span>
-        {lane.ordered ? (
-          <>
-            <span className="text-[12px] text-tx2">strict: runs take the first unfinished task</span>
-            <label className="inline-flex items-center gap-1 text-[12px] text-tx3">
-              when it is held
-              <select
-                className={control}
-                value={lane.order_policy}
+      {inline ? null : (
+        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+            {lane.ordered ? 'Order' : 'Tasks'}
+          </span>
+          {lane.ordered ? (
+            <>
+              <span className="text-[12px] text-tx2">strict: runs take the first unfinished task</span>
+              <label className="inline-flex items-center gap-1 text-[12px] text-tx3">
+                when it is held
+                <select
+                  className={control}
+                  value={lane.order_policy}
+                  disabled={busy}
+                  onChange={(e) => save.mutate({ order_policy: e.target.value as 'stop' | 'skip' })}
+                  aria-label="When the first task is held"
+                >
+                  <option value="stop">stop (wait)</option>
+                  <option value="skip">skip it</option>
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1 text-[12px] text-tx3 max-md:min-h-11">
+                <input
+                  type="checkbox"
+                  checked={lane.wait_for_merge}
+                  disabled={busy}
+                  onChange={(e) => save.mutate({ wait_for_merge: e.target.checked })}
+                />
+                wait for merge
+              </label>
+              <span className="grow" />
+              <button
+                type="button"
                 disabled={busy}
-                onChange={(e) => save.mutate({ order_policy: e.target.value as 'stop' | 'skip' })}
-                aria-label="When the first task is held"
+                onClick={() => save.mutate({ ordered: false })}
+                className="inline-flex h-7 items-center rounded-md px-2 text-[12px] text-tx3 hover:bg-s2 hover:text-tx max-md:h-11"
               >
-                <option value="stop">stop (wait)</option>
-                <option value="skip">skip it</option>
-              </select>
-            </label>
-            <label className="inline-flex items-center gap-1 text-[12px] text-tx3 max-md:min-h-11">
-              <input
-                type="checkbox"
-                checked={lane.wait_for_merge}
-                disabled={busy}
-                onChange={(e) => save.mutate({ wait_for_merge: e.target.checked })}
-              />
-              wait for merge
-            </label>
-            <span className="grow" />
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => save.mutate({ ordered: false })}
-              className="inline-flex h-7 items-center rounded-md px-2 text-[12px] text-tx3 hover:bg-s2 hover:text-tx max-md:h-11"
-            >
-              Unordered
-            </button>
-          </>
-        ) : (
-          <>
-            <span className="text-[12px] text-tx3">by priority</span>
-            <span className="grow" />
-            <button
-              type="button"
-              disabled={busy || list.length === 0}
-              onClick={() => save.mutate({ ordered: true })}
-              title="The lane's runs then take its tasks strictly in this order"
-              className="inline-flex h-7 items-center rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:h-11"
-            >
-              Run in this order
-            </button>
-          </>
-        )}
-      </div>
+                Unordered
+              </button>
+            </>
+          ) : (
+            <>
+              <span className="text-[12px] text-tx3">by priority</span>
+              <span className="grow" />
+              <button
+                type="button"
+                disabled={busy || list.length === 0}
+                onClick={() => save.mutate({ ordered: true })}
+                title="The lane's runs then take its tasks strictly in this order"
+                className="inline-flex h-7 items-center rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+              >
+                Run in this order
+              </button>
+            </>
+          )}
+        </div>
+      )}
       <ol
         data-drop-zone={`lane-order-${lane.key}`}
         aria-label={`Lane ${lane.key} tasks`}

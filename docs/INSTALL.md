@@ -10,7 +10,8 @@ The one line installs the latest release on a Linux machine with Docker (amd64 o
 never installs Docker itself; without it, it prints how. [`install.sh`](../install.sh) is short and commented: read it
 first if you like. Options (after `sh -s --`): `--version vX.Y.Z` (or `main`), `--dir`, `--port`, `--host` (the
 address browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start`
-(write the files only), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
+(write the files only), `--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag
+points elsewhere now; Update now uses it), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
 ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe: `.env` (lines
 below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
 Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
@@ -36,6 +37,11 @@ nodes ([`INSTALL-NODE.md`](INSTALL-NODE.md)). Without Docker, use the native bun
   `export DOCKER_BUILDKIT=1` before building, else the build stops with "the --mount option requires BuildKit".
 - About 2 GB of free memory for the master and one run, more for parallel runs; 15 GB of free disk for the two images
   (`df -h /`).
+- Building from source (`install.sh --from-source` or `docker compose build`) needs about 3 GB of free memory: the
+  master's TypeScript build alone peaks near 1.7 GB. With less than 6 GB `install.sh --from-source` builds one package
+  at a time with a fixed Node heap (`VIBEM_BUILD_CONCURRENCY=1`, `VIBEM_BUILD_NODE_OPTIONS=--max-old-space-size=1792`;
+  set them yourself for `docker compose build`); a build the kernel kills for memory says so. Below 3 GB install the
+  published images or add swap.
 - A Claude (Claude Code) or Codex subscription or API key for the agents. You connect it in the web UI after the
   install; credentials stay on the node's data directory and are never put into images.
 - Your user in the `docker` group (or `sudo` for the docker commands below).
@@ -60,6 +66,20 @@ printf 'COMPOSE_FILE=docker-compose.yml:docker-compose.release.yml\nVIBEM_TAG=%s
 
 `COMPOSE_FILE` in `.env` makes every `docker compose` command in this directory use both files. `VIBEM_REGISTRY`
 points at a mirror of the images instead of `ghcr.io/vibemachine-hq`.
+
+To run exactly the image you checked, pin it by digest: `VIBEM_IMAGE` (and `VIBEM_RUN_IMAGE` for the run image) take
+a whole image reference and replace `VIBEM_TAG`'s, e.g.
+
+```sh
+docker pull ghcr.io/vibemachine-hq/vibemachine:v0.5.0
+docker image inspect ghcr.io/vibemachine-hq/vibemachine:v0.5.0 --format '{{index .RepoDigests 0}}'
+# → ghcr.io/vibemachine-hq/vibemachine@sha256:…; in .env:
+# VIBEM_IMAGE=ghcr.io/vibemachine-hq/vibemachine:v0.5.0@sha256:…
+```
+
+The tag stays readable (Settings › About, node updates), the digest decides what runs. Upgrading means changing the
+references (or `VIBEM_TAG`) and `docker compose up -d`; the previous image stays on the machine until you prune it, so
+going back is the same with the old reference.
 
 **From source**: clone the repo and build the images on this machine, natively for its architecture (also the way to
 run an unreleased commit or your own changes):
@@ -137,8 +157,8 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
 
 1. Enter the setup code and choose the owner password.
 2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
-3. Choose the git hosting for projects: the master's built-in git hosting (default), an existing Gitea, or plain
-   remotes. A bundled Gitea is a compose profile of its own (see the README).
+3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
+   remotes.
 4. Add a provider account (Accounts): sign in with a Claude or Codex subscription in the browser, or paste an API key.
 5. Create the first project (Projects › New project), add its repos and a few tasks, then start a run from the project
    page — or let the scheduler start runs when tasks are ready.
@@ -208,13 +228,33 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 | `VIBEM_SCHEDULER` | `1` | `0` starts a fresh install with the scheduler off (Settings wins afterwards); `VIBEM_SCHEDULER_LOCK=off` keeps it off. |
 | `VIBEM_DB_TIMING` | `1` | `0` turns off the master's database query timing (write/read latency, slow statements in `vibem admin db stats`). |
 | `VIBEM_GITEA_URL`, `VIBEM_GITEA_OWNER` | — | An existing Gitea for project repos and the owner of the repos; its admin token is the vault secret `GITEA_ADMIN_TOKEN` (`vibem secret set GITEA_ADMIN_TOKEN`). |
-| `VIBEM_GITEA_ROOT_URL`, `VIBEM_GITEA_PORT` | `http://localhost:3120/`, `3120` | The bundled Gitea's public URL and port (profile `gitea`). |
 | `VIBEM_LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
 | `VIBEM_TAG` | `dev`; required with `docker-compose.release.yml` | Tag of the `vibemachine` image the compose file builds and runs; with the release overlay the published tag to pull (`vX.Y.Z`, `latest`, `main`, `sha-<short>`), for the run image too. |
 | `VIBEM_REGISTRY` | `ghcr.io/vibemachine-hq` | Release overlay only: where the `vibemachine` and `vibemachine-run` images are pulled from (a mirror). |
+| `VIBEM_IMAGE` | `<VIBEM_REGISTRY>/vibemachine:<VIBEM_TAG>` | Release overlay only: the whole master/node image reference, e.g. pinned by digest (`…/vibemachine:v0.5.0@sha256:…`). |
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
+
+## Upgrading from the bundled Gitea
+
+Releases after 0.5.0 no longer ship the `gitea` compose profile (services `gitea` and `gitea-init`, VM-1453): the
+master's built-in git server is the bundled git host. An install that ran the profile keeps its repos:
+
+- The update leaves the old Gitea alone. `docker compose up -d` (without `--remove-orphans`) keeps its container
+  running as an orphan of the project, and its volumes (`<project>_vibem-gitea-data`, `<project>_vibem-gitea-token`)
+  stay. The admin token is in the vault already (`GITEA_ADMIN_TOKEN`).
+- On its first start without the profile the master turns the `gitea` git provider into an added, external Gitea with
+  the same URL (`http://gitea:3000`), owner and token secret. Projects on it and the default provider stay as they
+  were; Settings › Integrations shows it.
+- Keep Gitea: give it a home of its own, so a `docker compose down` cannot take its network away — stop the orphan
+  (`docker stop <project>-gitea-1`), start Gitea from the same data volume as a container or compose project of your
+  own with a memory limit and a published port, and set the provider's URL to that address in Settings ›
+  Integrations (or `vibem git provider set gitea --url http://<host>:<port>`).
+- Or move to the built-in server: for each project push its repos to the built-in server, point their remotes there
+  (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first);
+  make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the
+  provider, the container (`docker rm -f <project>-gitea-1`) and, after a backup, its volumes.
 
 ## Next steps
 

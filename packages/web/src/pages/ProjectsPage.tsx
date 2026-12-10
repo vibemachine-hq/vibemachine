@@ -8,7 +8,7 @@ import type { MilestoneView, Project, Run, RunStats, Task } from '@vibem/shared'
 import { slugify } from '@vibem/shared/light';
 import { ChevronDown, MoreHorizontal, Pin, Plus, X } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, tokens } from '../ui/format.js';
 import { Card, Chip, EmptyState, ModePill, Note, StatusPill } from '../ui/kit.js';
@@ -22,6 +22,7 @@ import { DEFAULT_TEMPLATE_NAME, TemplatePicker } from './templates/Templates.js'
 import { NewWorkshopDialog } from './workshop/NewWorkshop.js';
 import { ImportProjectDialog } from './projects/ProjectArchive.js';
 import { DormantPill, KindPill } from './workshop/WorkshopSummary.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 
 export const PROJECT_FILTERS = ['all', 'active', 'paused', 'done', 'archived', 'trash'] as const;
 export type ProjectFilter = (typeof PROJECT_FILTERS)[number];
@@ -105,7 +106,7 @@ function useProjectsPageData(projectIds: readonly string[] | undefined) {
 }
 
 export function ProjectsPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const filter = (PROJECT_FILTERS as readonly string[]).includes(params.get('status') ?? '')
     ? (params.get('status') as ProjectFilter)
     : 'all';
@@ -119,9 +120,14 @@ export function ProjectsPage() {
     const kind = params.get('new');
     if (kind !== '1' && kind !== 'workshop') return;
     setCreating(kind === 'workshop' ? 'workshop' : 'product');
-    const next = new URLSearchParams(params);
-    next.delete('new');
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('new');
+        return next;
+      },
+      { replace: true },
+    );
   }, [params, setParams]);
   const projects = useProjects();
   const { lastRun, today } = useProjectsPageData(projects.data?.map((p) => p.id));
@@ -136,10 +142,15 @@ export function ProjectsPage() {
         ? all.filter((p) => p.status !== 'archived').length
         : all.filter((p) => p.status === s).length;
   const set = (key: string, value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null) next.delete(key);
-    else next.set(key, value);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
   };
 
   return (

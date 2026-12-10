@@ -27,6 +27,13 @@ const REQUEST_TIMEOUT_MS = 20_000;
 const NOTES_MAX = 20_000;
 const MAX_TAG_PAGES = 10;
 const USER_AGENT = 'VibeMachine-update-check';
+/** Manifest types a pull accepts, multi-arch first (the digest is the one `docker pull` records). */
+const MANIFEST_ACCEPT = [
+  'application/vnd.oci.image.index.v1+json',
+  'application/vnd.docker.distribution.manifest.list.v2+json',
+  'application/vnd.oci.image.manifest.v1+json',
+  'application/vnd.docker.distribution.manifest.v2+json',
+].join(', ');
 
 const STABLE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const RC_TAG = /^v(\d+\.\d+\.\d+-rc\.\d+)$/;
@@ -76,6 +83,11 @@ export interface ReleaseSource {
     commits: SourceCommit[];
     url: string | null;
   } | null>;
+  /**
+   * The manifest digest of a tag (`sha256:<hex>`, task VM-62: an update deploys exactly the image the owner approved);
+   * null when the registry did not say. Optional for fakes.
+   */
+  digest?(tag: string, signal?: AbortSignal): Promise<string | null>;
 }
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -141,8 +153,8 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
     if (!res.ok) throw new Error(`GitHub ${url.split('?')[0]} answered ${res.status}`);
     return (await res.json()) as T;
   };
-  const registryGet = async (url: string, signal?: AbortSignal): Promise<Response> => {
-    const headers: Record<string, string> = { accept: 'application/json', 'user-agent': USER_AGENT };
+  const registryGet = async (url: string, signal?: AbortSignal, accept = 'application/json'): Promise<Response> => {
+    const headers: Record<string, string> = { accept, 'user-agent': USER_AGENT };
     if (token) headers.authorization = `Bearer ${token}`;
     let res = await doFetch(url, { headers, signal: timed(signal) });
     if (res.status !== 401) return res;
@@ -178,11 +190,12 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
     url: c.html_url ?? null,
   });
 
+  // Like Docker, a registry on this machine is plain http (a local mirror or a test registry).
+  const scheme = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(registry) ? 'http' : 'https';
+
   return {
     async tags(signal) {
       const tags: string[] = [];
-      // Like Docker, a registry on this machine is plain http (a local mirror or a test registry).
-      const scheme = /^(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(registry) ? 'http' : 'https';
       let url: string | null = `${scheme}://${registry}/v2/${path}/tags/list?n=1000`;
       for (let page = 0; url && page < MAX_TAG_PAGES; page++) {
         const res = await registryGet(url, signal);
@@ -193,6 +206,17 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
         url = nextLink(res.headers.get('link'), url);
       }
       return tags;
+    },
+    async digest(tag, signal) {
+      // The digest of what `docker pull <image>:<tag>` gets: the multi-arch index (or a single manifest).
+      const res = await registryGet(
+        `${scheme}://${registry}/v2/${path}/manifests/${encodeURIComponent(tag)}`,
+        signal,
+        MANIFEST_ACCEPT,
+      );
+      if (!res.ok) return null;
+      const digest = res.headers.get('docker-content-digest');
+      return digest && /^sha256:[0-9a-f]{64}$/.test(digest) ? digest : null;
     },
     async release(tag, signal) {
       const r = await githubJson<{
@@ -227,6 +251,12 @@ export function githubReleaseSource(opts: GitHubReleaseSourceOptions = {}): Rele
       return { status: c.status, commits: (c.commits ?? []).map(commit), url: c.html_url ?? null };
     },
   };
+}
+
+/** The digest of a tag, best effort (null when the source cannot say or fails). */
+async function digestOf(source: ReleaseSource, tag: string): Promise<string | null> {
+  if (!source.digest) return null;
+  return source.digest(tag).catch(() => null);
 }
 
 /** What the last check found. */
@@ -369,6 +399,12 @@ export class MasterReleaseCheck {
   }
 
   /** The newest release of the configured channel when it is newer than the running build; else null. */
+  /** The digest the last check found for `tag` (VM-62), null when it found another tag or no digest. */
+  digestOf(tag: string): string | null {
+    const latest = this.state().latest;
+    return latest?.tag === tag ? (latest.digest ?? null) : null;
+  }
+
   available(): MasterRelease | null {
     const s = this.state();
     if (!s.latest || s.channel !== this.channel()) return null;
@@ -447,7 +483,7 @@ export class MasterReleaseCheck {
     t: NonNullable<ReturnType<typeof prereleaseTag>>,
     channel: MasterUpdateChannel,
   ): Promise<MasterRelease> {
-    const rel = await source.release(t.tag).catch(() => null);
+    const [rel, digest] = await Promise.all([source.release(t.tag).catch(() => null), digestOf(source, t.tag)]);
     return {
       version: t.version,
       tag: t.tag,
@@ -458,6 +494,7 @@ export class MasterReleaseCheck {
       published_at: rel?.published_at ?? null,
       notes: rel?.notes ?? null,
       url: rel?.url ?? null,
+      digest,
     };
   }
 
@@ -480,6 +517,7 @@ export class MasterReleaseCheck {
         published_at: head?.date ?? null,
         notes: cmp ? nightlyNotes(cmp.commits) : head?.message ? `- ${subject(head.message)}` : null,
         url: cmp?.url ?? head?.url ?? null,
+        digest: await digestOf(source, newest.tag),
       },
     };
   }

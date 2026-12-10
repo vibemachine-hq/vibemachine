@@ -166,6 +166,76 @@ describe('deliveries (task VM-14)', () => {
     expect(mdb.repos.events.list({ type: 'git.ci_failed' })).toHaveLength(2);
   });
 
+  it('the same failure after its CI task was cancelled or done files nothing; a new sha files again (VM-1402)', async () => {
+    const secret = await install();
+    const status = {
+      state: 'failure',
+      context: 'ci/test',
+      sha: 'a'.repeat(40),
+      description: 'smoke failed',
+      branches: [{ name: 'main' }],
+      repository: { name: remote },
+    };
+    const title = ciTaskTitle({ context: 'ci/test', branch: 'main' }, 'code');
+    const ciTasks = () => mdb.repos.tasks.list(project.id).filter((t) => t.title === title);
+    expect((await deliver('status', status, secret)).body).toMatchObject({ action: 'task_created' });
+    const first = ciTasks()[0]!;
+    for (const closed of ['cancelled', 'done'] as const) {
+      mdb.repos.tasks.update(first.id, { status: closed });
+      expect((await deliver('status', status, secret)).body).toMatchObject({ action: 'ignored' });
+      expect(ciTasks()).toHaveLength(1);
+    }
+    // A new commit on the branch is a new failure.
+    expect((await deliver('status', { ...status, sha: 'b'.repeat(40) }, secret)).body).toMatchObject({
+      action: 'task_created',
+    });
+    expect(ciTasks()).toHaveLength(2);
+    expect(ciTasks().find((t) => t.id !== first.id)!.description).toContain(`at ${'b'.repeat(12)}`);
+  });
+
+  it('a failure of a check whose CI task was cancelled as a duplicate of an open task notes that task (VM-1402)', async () => {
+    const secret = await install();
+    const status = {
+      state: 'failure',
+      context: 'ci/image',
+      sha: 'e'.repeat(40),
+      branches: [{ name: 'main' }],
+      repository: { name: remote },
+    };
+    expect((await deliver('status', status, secret)).body).toMatchObject({ action: 'task_created' });
+    const title = ciTaskTitle({ context: 'ci/image', branch: 'main' }, 'code');
+    const ci = mdb.repos.tasks.list(project.id).find((t) => t.title === title)!;
+    const fix = await call<{ id: string; key: string }>('POST', '/projects/shop/tasks', {
+      title: 'Fix the image smoke',
+    });
+    expect(fix.status).toBe(201);
+    // A run cancelled the CI task as a duplicate of the fix: the duplicate notice links both (VM-885).
+    mdb.repos.tasks.update(ci.id, { status: 'cancelled' });
+    mdb.repos.inbox.create({
+      project_id: project.id,
+      type: 'proposal',
+      title: `${ci.key} cancelled as a duplicate of ${fix.body.key}`,
+      task_ids: [ci.id, fix.body.id],
+      dedup_key: `cancelled-duplicate:ready:${ci.id}`,
+    });
+    // The same failure again, then a new sha: both go to the fix as notes (once per sha); no new CI task.
+    expect((await deliver('status', status, secret)).body).toMatchObject({ action: 'task_noted' });
+    expect((await deliver('status', status, secret)).body).toMatchObject({ action: 'task_noted' });
+    expect((await deliver('status', { ...status, sha: 'f'.repeat(40) }, secret)).body).toMatchObject({
+      action: 'task_noted',
+    });
+    const handoff = mdb.repos.tasks.get(fix.body.id)!.handoff ?? '';
+    expect(handoff.match(new RegExp(`at ${'e'.repeat(12)}`, 'g'))).toHaveLength(1);
+    expect(handoff).toContain(`at ${'f'.repeat(12)}`);
+    expect(handoff).toContain(`${ci.key} was cancelled as a duplicate of this task`);
+    expect(mdb.repos.tasks.list(project.id).filter((t) => t.title === title)).toHaveLength(1);
+    // Once the fix is done, a failure at a new sha files a new CI task again.
+    mdb.repos.tasks.update(fix.body.id, { status: 'done' });
+    expect((await deliver('status', { ...status, sha: '9'.repeat(40) }, secret)).body).toMatchObject({
+      action: 'task_created',
+    });
+  });
+
   it('a Gitea status (no branches) is matched to the branch whose head is its sha', async () => {
     const secret = await install();
     git.heads.set(`${remote}:main`, 'c'.repeat(40));

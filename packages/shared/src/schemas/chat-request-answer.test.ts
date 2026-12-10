@@ -3,6 +3,9 @@ import { describe, expect, it } from 'vitest';
 import { ChatRequestFormSpec, ChatRequestQuestionsSpec } from './chat-request-forms.js';
 import { ChatRequestPlanSpec } from './chat-request-plan.js';
 import {
+  answerNoteOf,
+  CHAT_ANSWER_NOTE_KINDS,
+  ChatRequestAnswerBody,
   chatRequestAnswerLines,
   chatRequestDismissedMessage,
   chatRequestMessage,
@@ -149,5 +152,33 @@ describe('chatRequestAnswerLines (VM-1150)', () => {
     ]);
     expect(chatRequestAnswerLines('questions', { nope: 1 }, undefined, 'x')).toEqual([{ label: '', value: 'x' }]);
     expect(chatRequestAnswerLines('text', null)).toEqual([]);
+  });
+});
+
+describe("the owner's note with an answer (VM-1417)", () => {
+  it('is the last readable line and part of the summary line the session reads', () => {
+    const answer = { decision: 'rejected', reason: 'too wide', note: 'try the staging group first' };
+    expect(chatRequestAnswerLines('owner_action', answer).at(-1)).toEqual({
+      label: 'Note',
+      value: 'try the staging group first',
+    });
+    const msg = chatRequestMessage(
+      { id: '01M9841QFTFPR8PNW6DTQHQ0VP', kind: 'text', spec: { title: 'Region?' } },
+      {
+        text: 'eu',
+        note: 'cheapest',
+      },
+    );
+    expect(msg.split('\n')[0]).toMatch(/Region\? → eu · owner's note: cheapest$/);
+    expect(parseChatRequestMessage(msg)?.answer).toEqual({ text: 'eu', note: 'cheapest' });
+    expect(answerNoteOf({ text: 'eu' })).toBeNull();
+    expect(answerNoteOf(null)).toBeNull();
+  });
+
+  it('the body takes a trimmed note; secrets and logins take none', () => {
+    expect(ChatRequestAnswerBody.parse({ answer: {}, note: '  hi ' }).note).toBe('hi');
+    expect(ChatRequestAnswerBody.safeParse({ answer: {}, note: '   ' }).success).toBe(false);
+    expect(CHAT_ANSWER_NOTE_KINDS).not.toContain('secret');
+    expect(CHAT_ANSWER_NOTE_KINDS).not.toContain('login');
   });
 });

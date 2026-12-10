@@ -1,4 +1,4 @@
-# VibeMachine compose file. Profiles: master (master+node), node, gitea (bundled Gitea + container registry), ntfy.
+# VibeMachine compose file. Profiles: master (master+node), node, ntfy. Git hosting is the master's built-in server.
 # Dev instance: docker compose -p vibem-dev --profile master up -d --build
 # All names start with "vibem-" (CLAUDE.md rule 2); every service has a memory limit (rule 4).
 name: vibem-dev
@@ -16,6 +16,10 @@ x-vibem-image: &vibem-image
       VIBEM_BUILD_TIME: ${VIBEM_BUILD_TIME:-}
       # `<version>+<short sha>` for the image label (task VM-533): `node scripts/build-info.mjs --ident`.
       VIBEM_BUILD_VERSION: ${VIBEM_BUILD_VERSION:-}
+      # Packages built at once and the build's Node options (VM-1392): install.sh --from-source lowers them on small
+      # machines; images/vibemachine/Dockerfile's defaults otherwise.
+      VIBEM_BUILD_CONCURRENCY: ${VIBEM_BUILD_CONCURRENCY:-2}
+      VIBEM_BUILD_NODE_OPTIONS: ${VIBEM_BUILD_NODE_OPTIONS:-}
   init: false # tini is the entrypoint
   restart: unless-stopped
 
@@ -52,16 +56,13 @@ services:
       VIBEM_PREVIEW_HOST: ${VIBEM_PREVIEW_HOST:-}
       # Secrets vault master key file (e.g. a docker secret); empty = /data/master.key, generated on first start.
       VIBEM_MASTER_KEY_FILE: ${VIBEM_MASTER_KEY_FILE:-}
-      # Git provider: Gitea base URL (bundled or external); empty = no provider. The admin token is the vault secret
-      # named by VIBEM_GITEA_TOKEN_SECRET (default GITEA_ADMIN_TOKEN): `vibem secret set GITEA_ADMIN_TOKEN`.
+      # Optional external Gitea as the env git provider (base URL); empty = the built-in git server (Settings › Git adds
+      # more providers at runtime). The admin token is the vault secret named by VIBEM_GITEA_TOKEN_SECRET (default
+      # GITEA_ADMIN_TOKEN): `vibem secret set GITEA_ADMIN_TOKEN`.
       VIBEM_GITEA_URL: ${VIBEM_GITEA_URL:-}
       # Organisation/user that owns project repos; empty = the admin token's user.
       VIBEM_GITEA_OWNER: ${VIBEM_GITEA_OWNER:-}
       VIBEM_GITEA_TOKEN_SECRET: ${VIBEM_GITEA_TOKEN_SECRET:-GITEA_ADMIN_TOKEN}
-      # Bundled Gitea (profile gitea, task VM-10): used when VIBEM_GITEA_URL is empty and gitea-init has written the
-      # admin token (imported into the vault secret above on start). Without the profile the master ignores both.
-      VIBEM_GITEA_BUNDLED_URL: ${VIBEM_GITEA_BUNDLED_URL:-http://gitea:3000}
-      VIBEM_GITEA_TOKEN_FILE: /run/vibem-gitea/admin-token
       # In-process node (master+node, task 232): its data dir (accounts, tools, workspaces, caches) is a host directory
       # bind-mounted at the identical path, because the Docker daemon resolves run-container bind mounts on the host.
       # Create it before the first start, owned by VIBEM_UID:VIBEM_GID (a deploy script typically does).
@@ -88,13 +89,6 @@ services:
       - vibem-data:/data
       - /var/run/docker.sock:/var/run/docker.sock
       - ${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}:${VIBEM_NODE_DATA_DIR:-/var/lib/vibemachine/node}
-      # The bundled Gitea's admin token (written by gitea-init; empty without the gitea profile).
-      - vibem-gitea-token:/run/vibem-gitea:ro
-    # With the gitea profile the master starts after the bundled Gitea is provisioned; without it, right away.
-    depends_on:
-      gitea-init:
-        condition: service_completed_successfully
-        required: false
     mem_limit: ${VIBEM_MEM_LIMIT:-512m}
     cpus: 2
     # Room for the in-process node to close workspace terminals (commit + push) on stop (task 498).
@@ -127,80 +121,6 @@ services:
     # Room to close workspace terminals (commit + push) on stop (task 498).
     stop_grace_period: 40s
 
-  gitea:
-    # Bundled Gitea (task VM-10): git hosting for projects. Gitea Packages is on, so Settings › Registry may use it
-    # (kind "gitea"); the master's built-in registry stays the default (VM-292). Start it together with the master:
-    #   docker compose --profile master --profile gitea up -d
-    # Its web UI and clone URLs use VIBEM_GITEA_ROOT_URL: set it to an address nodes and browsers reach (e.g.
-    # http://192.0.2.10:3120/). The admin's password is in the vibem-gitea-token volume (admin-password).
-    image: gitea/gitea:1.22
-    profiles: [gitea]
-    environment:
-      USER_UID: '1000'
-      USER_GID: '1000'
-      GITEA__security__INSTALL_LOCK: 'true'
-      GITEA__database__DB_TYPE: sqlite3
-      GITEA__server__ROOT_URL: ${VIBEM_GITEA_ROOT_URL:-http://localhost:3120/}
-      GITEA__server__DISABLE_SSH: 'true'
-      GITEA__service__DISABLE_REGISTRATION: 'true'
-      GITEA__packages__ENABLED: 'true'
-      GITEA__mailer__ENABLED: 'false'
-      GITEA__log__LEVEL: Warn
-    ports:
-      - '${VIBEM_GITEA_PORT:-3120}:3000'
-    volumes:
-      - vibem-gitea-data:/data
-    healthcheck:
-      test: ['CMD', 'curl', '-sf', 'http://localhost:3000/api/v1/version']
-      interval: 5s
-      timeout: 5s
-      retries: 30
-      start_period: 10s
-    mem_limit: 512m
-    restart: unless-stopped
-
-  gitea-init:
-    # First-run provisioning of the bundled Gitea (task VM-10): creates the admin user and an access token and writes
-    # them to the vibem-gitea-token volume (admin-token for the master, admin-password for the owner). Runs on every
-    # `up` and exits at once when the token is there; empty the volume's admin-token to provision a new token.
-    image: gitea/gitea:1.22
-    profiles: [gitea]
-    depends_on:
-      gitea:
-        condition: service_healthy
-    environment:
-      VIBEM_GITEA_ADMIN: ${VIBEM_GITEA_ADMIN:-vibem-admin}
-      # Owner of the token file = the master's user (it reads the file at start).
-      VIBEM_UID: ${VIBEM_UID:-1000}
-      VIBEM_GID: ${VIBEM_GID:-1000}
-    entrypoint: ['/bin/sh', '-c']
-    command:
-      - |
-        set -eu
-        dir=/run/vibem-gitea
-        if [ -s "$$dir/admin-token" ]; then echo "bundled Gitea already provisioned"; exit 0; fi
-        g() { su-exec git gitea "$$@"; }
-        user="$$VIBEM_GITEA_ADMIN"
-        umask 077
-        if ! g admin user list --admin | awk 'NR > 1 { print $$2 }' | grep -qx "$$user"; then
-          pw="$$(head -c 18 /dev/urandom | base64 | tr -d '/+=')Aa1"
-          g admin user create --admin --username "$$user" --password "$$pw" \
-            --email "$$user@vibemachine.invalid" --must-change-password=false
-          printf '%s\n' "$$pw" > "$$dir/admin-password"
-          chown "$$VIBEM_UID:$$VIBEM_GID" "$$dir/admin-password"
-        fi
-        token="$$(g admin user generate-access-token --username "$$user" --token-name "vibemachine-$$(date +%s)" \
-          --scopes all --raw)"
-        printf '%s\n' "$$token" > "$$dir/admin-token.tmp"
-        chown "$$VIBEM_UID:$$VIBEM_GID" "$$dir/admin-token.tmp"
-        mv "$$dir/admin-token.tmp" "$$dir/admin-token"
-        echo "bundled Gitea provisioned: admin $$user, token in $$dir/admin-token"
-    volumes:
-      - vibem-gitea-data:/data
-      - vibem-gitea-token:/run/vibem-gitea
-    mem_limit: 128m
-    restart: 'no'
-
   ntfy:
     # Self-hosted ntfy for LAN/VPN-only push (task 289, decision 48): set notifications.ntfy.server to
     # http://<this host>:${VIBEM_NTFY_PORT:-3180} and pick a topic in Settings › Notifications.
@@ -220,6 +140,4 @@ services:
 volumes:
   vibem-data:
   vibem-node-data:
-  vibem-gitea-data:
-  vibem-gitea-token:
   vibem-ntfy-cache:

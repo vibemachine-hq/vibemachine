@@ -1,0 +1,1711 @@
+/**
+ * The shell area (VM-1433, phase 2 of docs/research/E2E-AUDIT.md): the screen sweeps of every static screen by area and
+ * of the dialogs (no page errors, no 5xx, no raw placeholders, no sideways scrolling, a screenshot; segmented switchers
+ * as wide as their options, VM-249), and the shell's flows — projects list, command palette and search, activity /
+ * jobs / history, pins, self-update and sortable lists — one test per flow with the old per-task checks as steps.
+ */
+import { expect, loadMs, test, type Page, type TestInfo } from './fixtures.js';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import {
+  watch,
+  settle,
+  check,
+  api,
+  LIVE_SHOP_RUN,
+  STATIC,
+  SHOTS,
+  base,
+  type Item,
+  type Watch,
+  smallTargets,
+  LONG,
+  freshNode,
+} from './helpers.js';
+
+/** A step of a merged flow test: the routes it added end with it, so the next step sees the real master. */
+async function step(page: Page, title: string, body: () => Promise<void>): Promise<void> {
+  await test.step(title, async () => {
+    try {
+      await body();
+    } finally {
+      await page.unrouteAll({ behavior: 'ignoreErrors' });
+    }
+  });
+}
+
+const PHONE = { width: 390, height: 844 };
+const DESKTOP = { width: 1280, height: 860 };
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Screen sweeps
+// ---------------------------------------------------------------------------------------------------------------------
+
+type Area = 'shell' | 'project' | 'nodes' | 'settings';
+
+/** The sweep a static screen belongs to; a screen added to STATIC without a rule here is swept with the shell. */
+function area(name: string): Area {
+  if (name.startsWith('settings-')) return 'settings';
+  if (/^(nodes|node-detail|accounts|usage)\b/.test(name)) return 'nodes';
+  if (name !== 'project-not-found' && /^(project-|workshop-|long-name-|lanes-)/.test(name)) return 'project';
+  return 'shell';
+}
+
+/** Screens with segmented switchers (VM-249): radio groups expected on the seeded screen (0: checked when there). */
+const SWITCHERS: Record<string, number> = {
+  accounts: 2,
+  'project-board': 1,
+  'project-runs': 1,
+  'workshop-runbooks': 1,
+  'project-controller': 0,
+  'project-workbench': 0,
+  'settings-general': 1,
+  'settings-limits': 1,
+  'settings-prompts': 1,
+  'settings-notifications': 1,
+  'settings-preview-dns': 1,
+  'settings-registry': 0,
+  'settings-mcp': 0,
+  'settings-all-keys': 1,
+  'project-settings': 1,
+  'project-settings-registry': 0,
+};
+
+/** Every static screen of the area: goto + check(), with the switcher assertion where the screen has switchers. */
+async function sweep(page: Page, w: Watch, info: TestInfo, which: Area): Promise<void> {
+  for (const [name, path] of STATIC.filter(([n]) => area(n) === which)) {
+    await test.step(`screen ${name}`, async () => {
+      await page.goto(`${base()}${path}`);
+      const min = SWITCHERS[name];
+      await check(page, w, info, name, min === undefined ? {} : { switchers: { min } });
+    });
+  }
+}
+
+test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const w = watch(page);
+  await sweep(page, w, info, 'shell');
+
+  await step(
+    page,
+    'dashboard empty states: Add node / Add account, Live runs names the first blocker (VM-409)',
+    async () => {
+      // An empty master as the dashboard sees it: no node, no account, no run (the seeded scheduler is off).
+      const empty = (re: RegExp) =>
+        page.route(re, async (r) => {
+          if (r.request().method() !== 'GET') return r.fallback();
+          await r.fulfill({ json: { items: [], next_cursor: null } });
+        });
+      const NODES = /\/api\/v1\/nodes(\?.*)?$/;
+      const ACCOUNTS = /\/api\/v1\/accounts(\?.*)?$/;
+      await empty(NODES);
+      await empty(ACCOUNTS);
+      await empty(/\/api\/v1\/runs\?filter(%5B|\[)status(%5D|\])=/);
+      const card = (title: string) =>
+        page
+          .getByRole('heading', { name: title, exact: true })
+          .filter({ visible: true })
+          .locator('xpath=ancestor::section[1]');
+      await page.goto(`${base()}/`);
+      await settle(page);
+      await expect(card('Live runs')).toContainText('Nothing running: no node has joined yet.');
+      await expect(card('Live runs')).not.toContainText('The scheduler starts runs');
+      await expect(card('Nodes')).toContainText('No node has joined yet.');
+      await expect(card('Nodes').getByRole('button', { name: 'Add node' })).toBeVisible();
+      await expect(card('Accounts · 5 h window').getByRole('button', { name: 'Add account' })).toBeVisible();
+      await check(page, w, info, 'dashboard-empty');
+      // The actions open their dialogs right on the dashboard.
+      await card('Nodes').getByRole('button', { name: 'Add node' }).click();
+      await expect(page.getByRole('dialog', { name: 'Add node' })).toBeVisible();
+      await check(page, w, info, 'dashboard-empty-add-node');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await card('Accounts · 5 h window').getByRole('button', { name: 'Add account' }).click();
+      await expect(page.getByRole('dialog')).toBeVisible();
+      await check(page, w, info, 'dashboard-empty-add-account');
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      // With a node the next blocker is the account; with both, the scheduler that is off.
+      await page.unroute(NODES);
+      await page.reload();
+      await settle(page);
+      await expect(card('Live runs')).toContainText('Nothing running: no provider account yet.');
+      await page.unroute(ACCOUNTS);
+      await page.reload();
+      await settle(page);
+      await expect(card('Live runs')).toContainText('Nothing running: the scheduler is off.');
+    },
+  );
+
+  await step(
+    page,
+    'expected states log no failed request: no run image, unknown chat and project, global controller (VM-616)',
+    async () => {
+      // Stricter than watch(): every console error counts, "Failed to load resource" (a 4xx the UI handles) too.
+      const strict: string[] = [];
+      const onConsole = (m: { type(): string; text(): string }) => {
+        if (m.type() === 'error') strict.push(`console: ${m.text()}`);
+      };
+      const onResponse = (r: { status(): number; url(): string; request(): { method(): string } }) => {
+        if (r.status() >= 400 && r.url().includes('/api/'))
+          strict.push(`HTTP ${r.status()} ${r.request().method()} ${r.url()}`);
+      };
+      page.on('console', onConsole);
+      page.on('response', onResponse);
+      try {
+        const screens: [string, string, () => Promise<void>][] = [
+          // The seeded master has no VIBEM_RUN_IMAGE.
+          [
+            '/settings/registry',
+            'vm616-registry-no-run-image',
+            () =>
+              expect(
+                page
+                  .locator('section', { hasText: 'Run images' })
+                  .getByText(/no run image \(VIBEM_RUN_IMAGE is not set\)/)
+                  .first(),
+              ).toBeVisible(),
+          ],
+          [
+            '/projects/shop/chats/01JNOSUCHCHAT0000000000000',
+            'vm616-unknown-chat',
+            () => expect(page.getByRole('heading', { name: 'Chat not found' })).toBeVisible(),
+          ],
+          [
+            '/projects/no-such-project/board',
+            'vm616-unknown-project',
+            () => expect(page.getByText('There is no project “no-such-project”.')).toBeVisible(),
+          ],
+          [
+            '/controller',
+            'vm616-global-controller',
+            () => expect(page.getByText('Global controller').first()).toBeVisible(),
+          ],
+        ];
+        for (const [path, name, ready] of screens) {
+          strict.length = 0;
+          await page.goto(`${base()}${path}`);
+          await settle(page);
+          await ready();
+          await check(page, w, info, name);
+          expect(strict, `${name}: failed requests / console errors`).toEqual([]);
+        }
+      } finally {
+        page.off('console', onConsole);
+        page.off('response', onResponse);
+      }
+    },
+  );
+  expect(w.problems).toEqual([]);
+});
+
+test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
+  test.setTimeout(240_000);
+  const w = watch(page);
+  const phone = info.project.name === 'phone';
+  await sweep(page, w, info, 'project');
+
+  await step(page, 'run page tabs: switchers (VM-249)', async () => {
+    const shop = await api<{ id: string }>(page, '/projects/shop');
+    const runs = (await api<{ items: { id: string }[] }>(page, `/runs?project=${shop.id}&limit=5`)).items;
+    await page.goto(`${base()}/projects/shop/runs/${runs[0]!.id}?tab=details`);
+    await check(page, w, info, 'run-page', { switchers: { min: 1 } });
+  });
+
+  await step(
+    page,
+    'project tabs: the active tab is fully in view after the counts load; all fit at 1280 (VM-353, VM-1258)',
+    async () => {
+      /** The active item lies inside its row (2 px tolerance for the underline). */
+      const inView = async (row: ReturnType<Page['locator']>) => {
+        // The current tab's link, or the More toggle while a tab behind it is current (VM-1258).
+        const active = row.locator('[aria-current="page"], [data-current-tab]').first();
+        const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
+        return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
+      };
+      // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
+      for (const tab of ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings']) {
+        await page.goto(`${base()}/projects/shop/${tab}`);
+        await settle(page);
+        const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+        // The counts ("2", "1 live") arrive after the first render and widen their tabs.
+        await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
+        await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
+        await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
+        if (!phone) {
+          const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+          expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
+        }
+        if (tab === 'automation' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
+      }
+      // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
+      for (const tab of ['board', 'runs']) {
+        await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
+        await settle(page);
+        const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+        await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
+        await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
+        if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
+      }
+      // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
+      for (const section of ['tools', 'notifications', 'diagnostics']) {
+        await page.goto(`${base()}/settings?section=${section}`);
+        await settle(page);
+        if (phone) {
+          await expect(page.getByRole('combobox', { name: 'Settings section' })).toHaveValue(section);
+          continue;
+        }
+        const strip = page.getByRole('navigation', { name: 'Settings sections' }).first();
+        await expect.poll(() => inView(strip), `settings ${section}: active section in view`).toBe(true);
+      }
+      await check(page, w, info, 'settings-sections-diagnostics');
+    },
+  );
+
+  await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
+    // Unknown node: the shared not-found card with a link back, no red error text.
+    await page.goto(`${base()}/nodes/nope`);
+    await settle(page);
+    await expect(page.getByRole('heading', { name: 'Node not found' })).toBeVisible();
+    await expect(page.getByText('There is no node “nope”.')).toBeVisible();
+    await check(page, w, info, 'vm413-node');
+    await page.getByRole('link', { name: 'All nodes' }).click();
+    await expect(page).toHaveURL(/\/nodes$/);
+
+    // Unknown task in the board drawer: the card says what is missing and goes back to the board.
+    await page.goto(`${base()}/projects/shop/board?task=SHO-999`);
+    await settle(page);
+    const drawer = page.getByRole('complementary', { name: 'Task details' });
+    await expect(drawer.getByRole('heading', { name: 'Task not found' })).toBeVisible();
+    await expect(drawer.getByText(/There is no task “SHO-999” in /)).toBeVisible();
+    await check(page, w, info, 'vm413-task');
+    await drawer.getByRole('button', { name: 'Back to the board' }).click();
+    await expect(drawer).toHaveCount(0);
+
+    // Unknown run (a well-formed and a malformed id): the body does not repeat the title.
+    for (const id of ['01JNNNNNNNNNNNNNNNNNNNNNNN', 'no-such-run']) {
+      await page.goto(`${base()}/projects/shop/runs/${id}`);
+      await settle(page);
+      await expect(page.getByRole('heading', { name: 'Run not found' })).toBeVisible();
+      await expect(page.getByText('Run not found.', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(`There is no run “${id}” in Shop.`)).toBeVisible();
+    }
+    await check(page, w, info, 'vm413-run');
+    await page.getByRole('link', { name: 'Runs of Shop' }).click();
+    await expect(page).toHaveURL(/\/projects\/shop\/runs$/);
+
+    // Unknown settings section, path and query form: the URL becomes the section shown, with a note.
+    for (const path of ['/settings/bogus-section', '/settings?section=bogus-section']) {
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      await expect(page).toHaveURL(new RegExp(`${base()}/settings$`));
+      await expect(
+        page.getByRole('status').filter({ hasText: 'There is no settings section “bogus-section”' }),
+      ).toBeVisible();
+    }
+    await check(page, w, info, 'vm413-settings-section');
+    await page.goto(`${base()}/projects/shop/settings?section=bogus-section`);
+    await settle(page);
+    await expect(page).toHaveURL(new RegExp(`${base()}/projects/shop/settings$`));
+    await expect(
+      page.getByRole('status').filter({ hasText: 'There is no settings section “bogus-section”' }),
+    ).toBeVisible();
+
+    // Unknown ?setting= key: a note, Basic stays Basic.
+    await page.goto(`${base()}/projects/shop/settings?setting=no.such.key`);
+    await settle(page);
+    const note = page.getByRole('status').filter({ hasText: 'There is no setting “no.such.key”' });
+    await expect(note).toBeVisible();
+    await expect(
+      page.getByRole('radiogroup', { name: 'Settings shown' }).getByRole('radio', { name: 'Basic' }),
+    ).toBeChecked();
+    await check(page, w, info, 'vm413-setting-key');
+    await note.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(note).toHaveCount(0);
+    await expect(page).not.toHaveURL(/setting=/);
+  });
+  expect(w.problems).toEqual([]);
+});
+
+test('sweep: settings screens', { tag: '@both' }, async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const w = watch(page);
+  await sweep(page, w, info, 'settings');
+
+  if (info.project.name === 'phone') {
+    await step(
+      page,
+      'phone touch targets are at least 44 px: settings, inbox, activity, dashboard (VM-367)',
+      async () => {
+        const found: string[] = [];
+        for (const [path, shot] of TOUCH_SCREENS) {
+          await page.goto(`${base()}${path}`);
+          await settle(page);
+          found.push(...(await smallTargets(page)).map((s) => `${path}: ${s}`));
+          await check(page, w, info, shot);
+        }
+        expect(found).toEqual([]);
+      },
+    );
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('sweep: nodes, accounts and usage screens', { tag: '@both' }, async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const w = watch(page);
+  await sweep(page, w, info, 'nodes');
+
+  if (info.project.name !== 'phone') {
+    await step(
+      page,
+      'dashboard shows node problems: live runs on an unreachable node warn, a node row its main problem (VM-608)',
+      async () => {
+        // Phase 1: pi5-master is unreachable, last seen 7 min ago; the seeded running shop run is still on it.
+        let mode: 'down' | 'docker' = 'down';
+        const docker = {
+          code: 'docker_unavailable',
+          severity: 'error',
+          title: 'Docker unavailable',
+          message: 'The node cannot reach Docker, so container runs cannot start: start Docker on the machine.',
+          since: null,
+          fix: null,
+        };
+        await page.route(/\/api\/v1\/nodes(\?.*)?$/, async (r) => {
+          if (r.request().method() !== 'GET') return r.fallback();
+          const res = await r.fetch();
+          const body = (await res.json()) as { items: Record<string, unknown>[] };
+          const items = body.items.map((n) => {
+            const fresh = freshNode(n);
+            const hb = fresh.last_heartbeat as Record<string, unknown> | null;
+            if (mode === 'down') {
+              return {
+                ...fresh,
+                status: 'unreachable',
+                last_heartbeat: hb ? { ...hb, at: new Date(Date.now() - 7 * 60_000).toISOString() } : hb,
+                problems: [
+                  {
+                    code: 'unreachable',
+                    severity: 'error',
+                    title: 'Offline — no heartbeat',
+                    message: 'It stopped sending heartbeats.',
+                    since: null,
+                    fix: null,
+                  },
+                ],
+              };
+            }
+            return {
+              ...fresh,
+              status: 'ready',
+              problems: [docker],
+              last_heartbeat: hb ? { ...hb, docker_ok: false } : hb,
+            };
+          });
+          await r.fulfill({ response: res, json: { ...body, items } });
+        });
+        const runs = await api<{ items: { mode: string; status: string; node_id: string | null }[] }>(
+          page,
+          '/runs?limit=50',
+        );
+        expect(
+          runs.items.some((r) => r.status === 'running' && r.node_id),
+          LIVE_SHOP_RUN,
+        ).toBe(true);
+        await page.goto(`${base()}/`);
+        await settle(page);
+        const live = page.locator('section', { has: page.getByRole('heading', { name: 'Live runs', exact: true }) });
+        const note = live.getByRole('note', { name: 'node unreachable' }).first();
+        await expect(note).toBeVisible();
+        await expect(note).toContainText('Node pi5-master unreachable · last seen 7 min ago');
+        const bar = live.getByRole('progressbar').first();
+        if (await bar.count()) await expect(bar.locator('span')).toHaveAttribute('style', /var\(--tx3\)/);
+        const nodesCard = page.locator('section', { has: page.getByRole('heading', { name: 'Nodes', exact: true }) });
+        await expect(nodesCard.getByText('Offline — no heartbeat')).toBeVisible();
+        await check(page, w, info, 'dashboard-node-down');
+
+        // Phase 2: the node is back but Docker is unavailable: the row says so in red, the runs no longer warn.
+        mode = 'docker';
+        await page.reload();
+        await settle(page);
+        const problem = nodesCard.getByText('Docker unavailable', { exact: true });
+        await expect(problem).toBeVisible();
+        await expect(problem).toHaveCSS(
+          'color',
+          await page.evaluate(() => {
+            const el = document.createElement('span');
+            el.style.color = 'var(--red)';
+            document.body.append(el);
+            const c = getComputedStyle(el).color;
+            el.remove();
+            return c;
+          }),
+        );
+        await expect(live.getByRole('note', { name: 'node unreachable' })).toHaveCount(0);
+        await check(page, w, info, 'dashboard-node-docker');
+      },
+    );
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) => {
+  test.setTimeout(180_000);
+  const w = watch(page);
+  const sw = (min: number) => ({ switchers: { min } });
+
+  await step(page, 'board settings, new task and the task drawer pause point (VM-249)', async () => {
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    // Board settings sit on the toolbar row at every width (VM-1441; an icon button on phones).
+    await page.getByRole('button', { name: 'Board', exact: true }).click();
+    await check(page, w, info, 'dialog-board-settings', sw(2));
+    await page.keyboard.press('Escape');
+    await page.goto(`${base()}/projects/shop/board?new=1`);
+    await check(page, w, info, 'dialog-new-task', sw(1));
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await page.getByText('Cart badge shows stale count after login').first().click();
+    await page.locator('[aria-label="Task details"]').first().getByRole('button', { name: 'Pause after this' }).click();
+    await expect(page.getByRole('dialog')).toContainText('The project pauses when');
+    await check(page, w, info, 'dialog-pause-point', sw(1));
+  });
+
+  await step(page, 'new chat, add repo, MCP server, memory entry (VM-249)', async () => {
+    for (const [path, button, name] of [
+      ['/projects/shop/chats', 'New chat', 'dialog-new-chat'],
+      ['/projects/shop/repos', 'Add repo', 'dialog-add-repo'],
+      ['/settings?section=mcp', 'Add server', 'dialog-mcp-add-server'],
+      ['/projects/shop/memory', 'New', 'dialog-memory-new'],
+    ] as const) {
+      await page.goto(`${base()}${path}`);
+      await settle(page);
+      await page
+        .getByRole('button', { name: button, exact: button === 'New' })
+        .first()
+        .click();
+      await check(page, w, info, name, sw(1));
+    }
+  });
+
+  await step(page, 'accounts: add account wizard (VM-249)', async () => {
+    await page.goto(`${base()}/accounts`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Account', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button').filter({ hasText: 'Paste a setup token' }).click();
+    await check(page, w, info, 'dialog-account-add', sw(0));
+  });
+
+  await step(page, 'nodes: add node, remove node, logs, settings, mounts, GPU (VM-249)', async () => {
+    const id = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!.id;
+    await page.goto(`${base()}/nodes`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Add node' }).first().click();
+    await check(page, w, info, 'dialog-add-node', sw(1));
+    await page.keyboard.press('Escape');
+    await page.goto(`${base()}/nodes/${id}`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Remove node…' }).click();
+    await check(page, w, info, 'dialog-remove-node', sw(0));
+    await page.keyboard.press('Escape');
+    await page.goto(`${base()}/nodes/${id}/system`);
+    await check(page, w, info, 'dialog-node-system', sw(0));
+    await page.goto(`${base()}/nodes/${id}/settings`);
+    await check(page, w, info, 'dialog-node-settings', sw(0));
+    await page
+      .getByTestId('node-settings')
+      .getByRole('navigation', { name: 'Settings sections' })
+      .getByRole('button', { name: 'Mounts & env' })
+      .click();
+    await page.getByTestId('node-mounts').getByRole('button', { name: 'Add mount' }).click();
+    await check(page, w, info, 'dialog-node-add-mount', sw(1));
+    await page.keyboard.press('Escape');
+    await page.goto(`${base()}/nodes/${id}/devices`);
+    await settle(page);
+    const devices = page.locator('section', { hasText: 'Devices' }).filter({ hasText: 'backup stick' });
+    await devices.getByRole('button', { name: 'Edit NVIDIA GeForce RTX 4060 Ti' }).click();
+    await check(page, w, info, 'dialog-node-gpu-share', sw(1));
+  });
+
+  await step(
+    page,
+    'board settings fit the viewport above the tab bar and below the sticky head, also scrolled (VM-615)',
+    async () => {
+      const phone = info.project.name === 'phone';
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      if (phone) await page.getByRole('button', { name: /^Filters/ }).click();
+      await page.getByRole('button', { name: 'Board', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Board settings' });
+      await expect(dialog).toBeVisible();
+      const fits = async (shot: string, whole = true) => {
+        const r = await page.evaluate(() => {
+          const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
+          const d = box(document.querySelector('[role="dialog"][aria-label="Board settings"]'))!;
+          const head = box(document.querySelector('[data-testid="project-head"]'));
+          const nav = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
+            (n) => getComputedStyle(n).position === 'fixed' && (n as HTMLElement).checkVisibility(),
+          );
+          return {
+            top: d.top,
+            bottom: d.bottom,
+            right: d.right,
+            left: d.left,
+            headBottom: head?.bottom ?? 0,
+            navTop: nav ? nav.getBoundingClientRect().top : window.innerHeight,
+            vw: window.innerWidth,
+          };
+        });
+        expect(r.top, `${shot}: top below the sticky project head`).toBeGreaterThanOrEqual(r.headBottom);
+        expect(r.bottom, `${shot}: bottom above the tab bar / screen bottom`).toBeLessThanOrEqual(r.navTop);
+        expect(r.left).toBeGreaterThanOrEqual(0);
+        expect(r.right).toBeLessThanOrEqual(r.vw);
+        // The last line is not cut off: the whole sheet content is visible (no inner scroll needed at this size).
+        if (whole) await expect(dialog.getByText('or with its ⋮ menu.')).toBeInViewport({ ratio: 1 });
+        const dir = join(SHOTS, info.project.name);
+        mkdirSync(dir, { recursive: true });
+        await page.screenshot({ path: join(dir, `${shot}.png`) });
+      };
+      await fits('board-settings-fit');
+      // Scroll the page as far as it goes: the settings stay where they are and never slide over the sticky head.
+      await page.locator('#main').evaluate((m) => m.scrollTo(0, m.scrollHeight));
+      await settle(page);
+      await expect(dialog).toBeVisible();
+      await fits('board-settings-fit-scrolled');
+      if (!phone) return;
+      // A short phone screen with the page at the top (the scheduler banner pushes the head down): the sheet is capped to
+      // the room between the head and the tab bar and scrolls inside.
+      await page.locator('#main').evaluate((m) => m.scrollTo(0, 0));
+      await page.setViewportSize({ width: 390, height: 520 });
+      try {
+        await settle(page);
+        await fits('board-settings-fit-short', false);
+      } finally {
+        await page.setViewportSize(PHONE);
+      }
+    },
+  );
+  expect(w.problems).toEqual([]);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Shell flows
+// ---------------------------------------------------------------------------------------------------------------------
+
+test('shell: projects list and create dialogs', async ({ page }, info) => {
+  const w = watch(page);
+  await step(page, 'clicking empty space in a Projects row opens the project (task 534)', async () => {
+    await page.goto(`${base()}/projects`);
+    await settle(page);
+    const row = page.locator('li[data-row]', { has: page.locator('a[data-row-link][href="/projects/shop"]') });
+    await expect(row).toHaveCount(1);
+    const box = (await row.boundingBox())!;
+    // The far right edge of the row, away from the name link.
+    await row.click({ position: { x: box.width - 6, y: box.height / 2 } });
+    await expect(page).toHaveURL(/\/projects\/shop(\/|$)/);
+  });
+
+  await step(page, 'new project dialog', async () => {
+    await page.goto(`${base()}/projects`);
+    await settle(page);
+    await page.getByRole('button', { name: /^new/i }).first().click();
+    await page.getByRole('menuitem', { name: /product/i }).click();
+    await expect(page.getByRole('dialog')).toBeVisible();
+    await check(page, w, info, 'new-project-dialog');
+  });
+
+  await step(page, 'new workshop dialog derives the name, takes attachments (task 331, task 551)', async () => {
+    await page.goto(`${base()}/projects`);
+    await settle(page);
+    await page.getByRole('button', { name: /^new/i }).first().click();
+    await page.getByRole('menuitem', { name: /workshop/i }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog
+      .getByRole('textbox')
+      .first()
+      .fill('Please tweak the Lenovo tablet: disable the launcher feed. Keep it fast.');
+    await expect(dialog.getByLabel('Name')).toHaveValue('Tweak the Lenovo tablet');
+    // Attachments go with the first message (task 551).
+    await dialog
+      .locator('input[type=file]')
+      .first()
+      .setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('launcher feed: off') });
+    await expect(dialog).toContainText('notes.txt');
+    await dialog.getByRole('button', { name: 'Add repo' }).click();
+    await check(page, w, info, 'new-workshop-dialog');
+  });
+  expect(w.problems).toEqual([]);
+});
+
+test('shell: command palette and search', { tag: '@smoke' }, async ({ page }, info) => {
+  test.setTimeout(120_000);
+  const w = watch(page);
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  const actions = palette.getByRole('group', { name: 'Actions' });
+
+  await step(page, 'Ctrl+K opens the palette and searches', async () => {
+    await page.goto(`${base()}/`);
+    await settle(page);
+    await page.keyboard.press('Control+k');
+    await expect(palette).toBeVisible();
+    await page.keyboard.type('cart');
+    await check(page, w, info, 'command-palette');
+    await page.keyboard.press('Escape');
+  });
+
+  await step(page, "'history' jumps to History like 'activity' and 'jobs' (VM-1244)", async () => {
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('history');
+    const jump = palette.getByRole('group', { name: 'Jump to' });
+    await expect(jump.getByRole('option').first()).toContainText('History');
+    await expect(jump.getByRole('option').first()).toContainText('page');
+    await check(page, w, info, 'vm1244-palette-history');
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/activity\/history$/);
+  });
+
+  await step(page, 'actions of the open project; Create task opens the form (task 385)', async () => {
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await page.keyboard.press('Control+k');
+    await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
+    await expect(actions.getByRole('option', { name: /Create task in Shop/ })).toBeVisible();
+    await check(page, w, info, 'command-palette-actions');
+    await actions.getByRole('option', { name: /Create task in Shop/ }).click();
+    await expect(page.getByRole('dialog', { name: 'New task' })).toBeVisible();
+    await expect(page).not.toHaveURL(/new=1/);
+  });
+
+  await step(page, 'actions are matched by their verb: pause, resume, run now (task 400)', async () => {
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('pause');
+    await expect(actions.getByRole('option', { name: /Pause · Shop/ })).toBeVisible();
+    await check(page, w, info, 'command-palette-verb');
+    await actions.getByRole('option', { name: /Pause · Shop/ }).click();
+    await expect(palette).toBeHidden();
+    // Put it back: 'resume' now offers Resume · Shop.
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('resume');
+    await actions.getByRole('option', { name: /Resume · Shop/ }).click();
+    await expect(palette).toBeHidden();
+    await page.keyboard.press('Control+k');
+    await page.keyboard.type('run now');
+    await expect(actions.getByRole('option', { name: /Run now · Shop/ })).toBeVisible();
+    await page.keyboard.press('Escape');
+  });
+
+  await step(page, 'search marks only query hits, never Markdown bold of a memory body (VM-359)', async () => {
+    await page.goto(`${base()}/search?q=cart`);
+    const results = page.getByRole('list', { name: 'Search results' });
+    // The seeded "Project state" memory has `**in progress**` right before the "cart" hit.
+    const state = results.getByRole('listitem').filter({ hasText: 'Project state' });
+    await expect(state).toContainText('in progress');
+    await expect(state.locator('mark')).toHaveText(['cart']);
+    const snippets = results.locator('li a > span.line-clamp-2');
+    expect(await snippets.count()).toBeGreaterThan(1);
+    for (const text of await snippets.allTextContents()) expect(text).not.toContain('**');
+    const words = (await snippets.allTextContents()).flatMap((t) => t.match(/\bcart\w*/gi) ?? []);
+    const marks = await results.locator('mark').allTextContents();
+    expect(marks.length).toBe(words.length);
+    for (const m of marks) expect(m).toMatch(/^cart\w*$/i);
+    await check(page, w, info, 'search-bold-not-marked');
+  });
+
+  await step(page, 'search transcripts: a run hit after the gc backfill opens the run (VM-9)', async () => {
+    const gc = await page.request.post(`${base()}/api/v1/system/gc`, { data: {} });
+    expect(gc.ok()).toBe(true);
+    const { job_id } = (await gc.json()) as { job_id: string };
+    await expect
+      .poll(async () => (await api<{ status: string }>(page, `/jobs/${job_id}`)).status, { timeout: loadMs(30_000) })
+      .toBe('succeeded');
+    await page.goto(`${base()}/search?q=redirect&types=run`);
+    const hit = page.getByRole('list', { name: 'Search results' }).getByRole('link').first();
+    await expect(hit).toContainText('chat run');
+    await expect(hit).toContainText('redirect');
+    await check(page, w, info, 'search-transcripts');
+    await hit.click();
+    await expect(page).toHaveURL(/\/runs\/[0-9A-Z]{26}/);
+  });
+  expect(w.problems).toEqual([]);
+});
+
+test('shell: activity, jobs, history and revert', { tag: '@smoke' }, async ({ page }, info) => {
+  // The last step waits for the seeded node to go unreachable (about a minute after the master started).
+  test.setTimeout(300_000);
+  const w = watch(page);
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const hub = page.getByRole('navigation', { name: 'Activity, jobs and history' });
+
+  await step(page, 'activity: actor and time filters (task 385)', async () => {
+    await page.goto(`${base()}/activity`);
+    await settle(page);
+    await page.getByLabel('Actor').selectOption('owner');
+    await page.getByLabel('Time range').selectOption('7d');
+    await settle(page);
+    await expect(page.getByRole('button', { name: 'Clear filters' })).toBeVisible();
+    await check(page, w, info, 'activity-filtered');
+  });
+
+  await step(
+    page,
+    'activity: config rows link to History with "undo"; job, node, milestone, project rows link too (VM-381)',
+    async () => {
+      const shop = await api<Item>(page, '/projects/shop');
+      const node = (await api<{ items: { id: string }[] }>(page, '/nodes')).items[0]!;
+      // Every row under test is added to the real first page: the seeded global config change is 10 min old, and on a
+      // busy worker master the tests before this one push it off the first 100 rows (VM-1375).
+      await page.route('**/api/v1/activity?**', async (r) => {
+        const url = new URL(r.request().url());
+        const res = await r.fetch();
+        if (url.searchParams.get('cursor') || url.searchParams.get('type') || url.searchParams.get('project')) {
+          return r.fulfill({ response: res });
+        }
+        const body = (await res.json()) as { items: object[]; next_cursor: string | null };
+        const ts = new Date().toISOString();
+        const ev = (n: number, type: string, summary: string, extra: object) => ({
+          id: `01JDVM381EV0000000000000${n}`,
+          seq: 1_000_000 + n,
+          ts,
+          type,
+          actor: 'owner',
+          project_id: null,
+          summary,
+          data: {},
+          run_id: null,
+          task_id: null,
+          node_id: null,
+          schema_version: 1,
+          request_id: null,
+          trace_id: null,
+          ...extra,
+        });
+        const added = [
+          ev(15, 'config.changed', 'global config changed: schedule.timezone', {
+            data: { layer: 'global', paths: ['schedule.timezone'] },
+          }),
+          ev(10, 'config.changed', 'config of Shop changed: limits.max_parallel_runs', {
+            project_id: shop.id,
+            data: { layer: 'project', paths: ['limits.max_parallel_runs'] },
+          }),
+          ev(11, 'job.finished', 'job backup succeeded', { data: { job: { id: 'JOBVM381' } } }),
+          ev(12, 'node.status', 'node is unreachable (no heartbeat)', { node_id: node.id, actor: 'system' }),
+          ev(13, 'milestone.done', 'milestone M1 done: Checkout', { project_id: shop.id, data: { id: 'MSVM381' } }),
+          ev(14, 'project.created', 'project Shop created (shop)', { project_id: shop.id }),
+        ];
+        return r.fulfill({ json: { ...body, items: [...added, ...body.items] } });
+      });
+      await page.goto(`${base()}/activity`);
+      await settle(page);
+      // Earlier tests on this worker's master leave real rows with the same text: the injected rows lead the first page,
+      // so the first match is the one under test (VM-736).
+      const row = (text: string) => page.getByRole('listitem').filter({ hasText: text }).first();
+      const global = row('global config changed: schedule.timezone');
+      await expect(global.getByRole('link', { name: 'undo →' })).toHaveAttribute('href', '/activity/history');
+      await expect(row('config of Shop changed').getByRole('link', { name: 'undo →' })).toHaveAttribute(
+        'href',
+        '/activity/history?entity=project&project=shop',
+      );
+      await expect(row('job backup succeeded').getByRole('link', { name: 'job →' })).toHaveAttribute(
+        'href',
+        '/activity/jobs?job=JOBVM381',
+      );
+      await expect(row('node is unreachable (no heartbeat)').getByRole('link', { name: 'node →' })).toHaveAttribute(
+        'href',
+        `/nodes/${node.id}`,
+      );
+      await expect(row('milestone M1 done: Checkout').getByRole('link', { name: 'milestone →' })).toHaveAttribute(
+        'href',
+        '/projects/shop/board?view=milestones&m=MSVM381',
+      );
+      await expect(row('project Shop created (shop)').getByRole('link', { name: 'project →' })).toHaveAttribute(
+        'href',
+        '/projects/shop',
+      );
+      await check(page, w, info, 'activity-contextual-links');
+      // The links open History on the right entity.
+      await global.getByRole('link', { name: 'undo →' }).click();
+      await expect(page).toHaveURL(/\/history$/);
+      await expect(page.getByLabel('Entity type')).toHaveValue('config');
+      await page.goBack();
+      await settle(page);
+      await row('config of Shop changed').getByRole('link', { name: 'undo →' }).click();
+      await expect(page).toHaveURL(/\/history\?entity=project&project=shop$/);
+      await expect(page.getByLabel('Entity type')).toHaveValue('project');
+      await expect(page.getByLabel('Project', { exact: true })).toHaveValue('shop');
+      await check(page, w, info, 'activity-undo-project-history');
+    },
+  );
+
+  await step(
+    page,
+    'navigation: Activity, Jobs and History are one sidebar entry opening one page with three tabs; old links open the right tab (VM-1006)',
+    async () => {
+      await page.goto(`${base()}/`);
+      await settle(page);
+      // No separate Activity or Jobs entries; one entry below the main list, above About.
+      await expect(nav.getByRole('link', { name: 'Jobs', exact: true })).toHaveCount(0);
+      await expect(nav.getByRole('link', { name: 'Activity', exact: true })).toHaveCount(0);
+      const entry = nav.getByRole('link', { name: 'Activity · Jobs · History' });
+      const about = nav.getByRole('link', { name: /About/ }).first();
+      expect((await entry.boundingBox())!.y).toBeLessThan((await about.boundingBox())!.y);
+      expect((await entry.boundingBox())!.y).toBeGreaterThan(
+        (await nav.getByRole('link', { name: 'Settings', exact: true }).boundingBox())!.y,
+      );
+      await entry.click();
+      await expect(page).toHaveURL(/\/activity$/);
+      await expect(hub.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
+      await settle(page);
+      await check(page, w, info, 'vm1006-activity');
+      await hub.getByRole('link', { name: 'Jobs' }).click();
+      await expect(page).toHaveURL(/\/activity\/jobs$/);
+      await expect(hub.getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+      await settle(page);
+      await check(page, w, info, 'vm1006-jobs');
+      await hub.getByRole('link', { name: 'History' }).click();
+      await expect(page).toHaveURL(/\/activity\/history$/);
+      await settle(page);
+      await check(page, w, info, 'vm1006-history');
+      // Old links keep their filters and item ids.
+      const jobs = (await api<{ items: { id: string }[] }>(page, '/jobs?limit=5')).items;
+      await page.goto(`${base()}/jobs?job=${jobs[0]!.id}`);
+      await expect(page).toHaveURL(new RegExp(`/activity/jobs\\?job=${jobs[0]!.id}$`));
+      await expect(hub.getByRole('link', { name: 'Jobs' })).toHaveAttribute('aria-current', 'page');
+      await page.goto(`${base()}/history?entity=project&project=shop`);
+      await expect(page).toHaveURL(/\/activity\/history\?entity=project&project=shop$/);
+      await page.goto(`${base()}/activity?type=run.ended`);
+      await expect(page).toHaveURL(/\/activity\?type=run\.ended$/);
+    },
+  );
+
+  await step(page, 'job drawer with log (task 375)', async () => {
+    await page.goto(`${base()}/jobs`);
+    await settle(page);
+    // The row of the table, not the kind filter chip of the same name.
+    await page
+      .locator('tbody button:visible, li > button:visible')
+      .filter({ hasText: /^prune/ })
+      .first()
+      .click();
+    await expect(page.locator('[aria-label="Job details"]')).toBeVisible();
+    await expect(page.getByText('planning prune of 12 objects')).toBeVisible();
+    await check(page, w, info, 'jobs-drawer');
+  });
+
+  // Two pipelines on the seeded project: one passes, one fails (404 is not an expected status).
+  const short = 'smoke-health-d';
+  const long = 'deploy-web-production-eu-west-with-a-long-name-d';
+  const runs: Record<string, { id: string; status: string; job_id: string | null }> = {};
+  const shortId = (id: string) => id.slice(-6).toLowerCase();
+  const runPath = (name: string) => `/projects/shop/automation/pipelines/${name}/runs/${runs[name]!.id}`;
+
+  await step(page, 'jobs: pipeline runs show the pipeline name, short id and a link to the run (VM-1240)', async () => {
+    const post = async <T>(path: string, data: unknown): Promise<T> => {
+      const res = await page.request.post(`${base()}/api/v1${path}`, { data });
+      expect(res.ok(), `POST ${path}: ${res.status()} ${await res.text()}`).toBe(true);
+      return (await res.json()) as T;
+    };
+    const ping = (url: string) => ({ name: 'ping', target: { http: { url, timeout_seconds: 5 } } });
+    for (const [name, url] of [
+      [short, `${base()}/api/v1/health`],
+      [long, `${base()}/api/v1/no-such-endpoint`],
+    ] as const) {
+      const p = await post<{ id: string }>('/pipelines', { project: 'shop', name, steps: [ping(url)] });
+      const runId = (await post<{ id: string }>(`/pipelines/${p.id}/run`, {})).id;
+      await expect
+        .poll(
+          async () => {
+            const run = await api<{ id: string; status: string; job_id: string | null }>(
+              page,
+              `/pipeline-runs/${runId}`,
+            );
+            runs[name] = run;
+            return ['succeeded', 'failed'].includes(run.status) && run.job_id !== null;
+          },
+          { timeout: loadMs(30_000) },
+        )
+        .toBe(true);
+    }
+    expect(runs[short]!.status).toBe('succeeded');
+    expect(runs[long]!.status).toBe('failed');
+
+    await page.goto(`${base()}/activity/jobs?kind=pipeline_run`);
+    await expect(page.getByLabel('Jobs summary')).toBeVisible();
+    for (const name of [short, long]) {
+      const row = page.locator('tbody tr[data-status]').filter({ hasText: name });
+      await expect(row).toHaveCount(1);
+      await expect(row).toContainText(shortId(runs[name]!.job_id!));
+      await expect(row.getByRole('link', { name: `Open pipeline run of ${name}` })).toHaveAttribute(
+        'href',
+        runPath(name),
+      );
+    }
+    await check(page, w, info, 'vm1240-jobs-pipeline');
+    // The drawer: the pipeline name in the header, a link to the run.
+    await page.goto(`${base()}/activity/jobs?job=${runs[long]!.job_id}`);
+    const drawer = page.getByRole('complementary', { name: 'Job details' });
+    await expect(drawer.locator('header')).toContainText(long);
+    await expect(drawer.locator('header')).toContainText('failed');
+    await check(page, w, info, 'vm1240-jobs-drawer');
+    await drawer.getByRole('link', { name: new RegExp(`^${long} · `) }).click();
+    await expect(page).toHaveURL(new RegExp(`${runPath(long)}$`));
+    await expect(page.getByRole('region', { name: /^Pipeline run / })).toBeVisible();
+    // The table link opens the run page too.
+    await page.goto(`${base()}/activity/jobs`);
+    await page.getByRole('link', { name: `Open pipeline run of ${short}` }).click();
+    await expect(page).toHaveURL(new RegExp(`${runPath(short)}$`));
+  });
+
+  await step(
+    page,
+    'at 390 px: the hub sits in More; pipeline-run job cards and a one-row Sort bar (VM-1006, VM-1240)',
+    async () => {
+      await page.setViewportSize(PHONE);
+      try {
+        await page.goto(`${base()}/more`);
+        await settle(page);
+        await page.getByRole('link', { name: 'Activity · Jobs · History' }).click();
+        await expect(page).toHaveURL(/\/activity$/);
+        await expect(hub.getByRole('link', { name: 'Activity' })).toHaveAttribute('aria-current', 'page');
+
+        await page.goto(`${base()}/activity/jobs?kind=pipeline_run`);
+        await expect(page.getByLabel('Jobs summary')).toBeVisible();
+        for (const name of [short, long]) {
+          const card = page.locator('li[data-status]').filter({ hasText: name });
+          await expect(card).toHaveCount(1);
+          await expect(card).toContainText('pipeline_run');
+          await expect(card).toContainText(shortId(runs[name]!.job_id!));
+          await expect(card.getByRole('link', { name: 'Pipeline run' })).toHaveAttribute('href', runPath(name));
+        }
+        // One small Sort row: all fields on a single 44 px line.
+        const bar = page.getByRole('group', { name: 'Sort by' });
+        expect((await bar.boundingBox())!.height, 'sort bar is one row').toBeLessThan(56);
+        const tops = await bar
+          .getByRole('button')
+          .evaluateAll((els) => [...new Set(els.map((e) => Math.round(e.getBoundingClientRect().top)))]);
+        expect(tops).toHaveLength(1);
+        await check(page, w, info, 'vm1240-jobs-pipeline-390');
+      } finally {
+        await page.setViewportSize(DESKTOP);
+      }
+    },
+  );
+
+  await step(page, 'history: revert a global config change and preview an undo (task 381)', async () => {
+    const get = async () => {
+      const r = await page.request.get(`${base()}/api/v1/config`);
+      expect(r.ok()).toBe(true);
+      return (await r.json()) as { version: number; data: { schedule?: { timezone?: string } } };
+    };
+    const patch = async (timezone: string | null) => {
+      const cur = await get();
+      const r = await page.request.patch(`${base()}/api/v1/config`, {
+        data: { schedule: { timezone } },
+        headers: { 'if-match': `"${cur.version}"` },
+      });
+      expect(r.ok(), 'PATCH /config').toBe(true);
+    };
+    const tz = (await get()).data.schedule?.timezone ?? null;
+    // Two versions, so the newest one has a predecessor to revert to (the seed writes config without history).
+    await patch('Asia/Tokyo');
+    await patch('America/Lima');
+    try {
+      await page.goto(`${base()}/history?entity=config`);
+      await settle(page);
+      await expect(page.getByLabel('Changes')).toContainText('+ schedule.timezone: "America/Lima"');
+      await check(page, w, info, 'history-config-change');
+      await page.getByRole('button', { name: /^Revert to v\d+$/ }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await expect.poll(async () => (await get()).data.schedule?.timezone ?? null).toBe('Asia/Tokyo');
+      // Undo preview for the owner over the last 10 minutes lists something and applies nothing.
+      await page.getByLabel('Range').selectOption('10m');
+      await page.getByRole('button', { name: 'Preview' }).click();
+      await expect(page.getByText(/^Preview · /)).toBeVisible();
+      expect((await get()).data.schedule?.timezone ?? null).toBe('Asia/Tokyo');
+      await check(page, w, info, 'history-undo-preview');
+    } finally {
+      await patch(tz);
+    }
+  });
+
+  await step(
+    page,
+    'history: a revert that would turn a danger switch back on is refused with the reason inline (VM-603, VM-656)',
+    async () => {
+      const danger = (on: boolean) =>
+        page.request.post(`${base()}/api/v1/config/danger`, {
+          data: on
+            ? { switch: 'allow_approvals', on: true, password: 'e2e-owner-password', revert_after_minutes: 30 }
+            : { switch: 'allow_approvals', on: false },
+        });
+      expect((await danger(true)).ok(), 'switch on').toBe(true);
+      try {
+        expect((await danger(false)).ok(), 'switch off').toBe(true);
+        await page.goto(`${base()}/history?entity=config`);
+        await settle(page);
+        // The newest version turned the switch off; reverting to the one before would turn it on.
+        await expect(page.getByLabel('Changes')).toContainText('controllers.allow_approvals');
+        await page.getByRole('button', { name: /^Revert to v\d+$/ }).click();
+        await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
+        await expect(page.getByText(/danger switches are turned on only with the owner password/)).toBeVisible();
+        await expect(page.getByText(/a revert may only turn them off/)).toBeVisible();
+        // The dialog closes so the reason is readable, and the raw key keeps its case (VM-656).
+        await expect(page.getByRole('dialog')).toHaveCount(0);
+        await expect(page.getByText(/Controllers\.allow_approvals/)).toHaveCount(0);
+        const state = (await (await page.request.get(`${base()}/api/v1/config/danger`)).json()) as {
+          active: { switch: string }[];
+        };
+        expect(state.active.map((a) => a.switch)).not.toContain('allow_approvals');
+        await check(page, w, info, 'history-revert-danger-refused');
+      } finally {
+        await danger(false);
+      }
+    },
+  );
+
+  await step(
+    page,
+    'health: a node that stops heartbeating keeps one open offline item through the next self-test (VM-352)',
+    async () => {
+      const node = (await api<{ items: (Item & { name: string })[] }>(page, '/nodes')).items[0]!;
+      // The seeded node never connects: the master marks it unreachable within about a minute of its start.
+      await expect
+        .poll(async () => (await api<{ status: string }>(page, `/nodes/${node.id}`)).status, {
+          timeout: loadMs(120_000),
+        })
+        .toBe('unreachable');
+      const key = `doctor:node.connection@${node.id}`;
+      const openItems = async () =>
+        (
+          await api<{ items: (Item & { dedup_key?: string; title: string })[] }>(page, '/inbox?status=open&type=health')
+        ).items.filter((i) => i.dedup_key === key);
+      await expect.poll(async () => (await openItems()).length).toBe(1);
+      // Earlier tests in this worker's master may have ended an earlier outage of the node (VM-450 cordons and uncordons
+      // it, which resolves the item; VM-484): only recoveries from now on count.
+      const recovered = async () =>
+        (
+          await api<{ items: { id: string; summary?: string }[] }>(page, '/activity?type=inbox.resolved&limit=200')
+        ).items
+          .filter((e) => (e.summary ?? '').includes(`${node.name} is offline (recovered`))
+          .map((e) => e.id);
+      const earlier = await recovered();
+      const run = await page.request.post(`${base()}/api/v1/doctor/run`, { data: {} });
+      expect(run.ok()).toBe(true);
+      const report = (await run.json()) as {
+        report: { checks: { id: string; node_id: string | null; status: string }[] };
+      };
+      // Diagnostics says what the Nodes pages say.
+      expect(report.report.checks.find((c) => c.id === 'node.connection' && c.node_id === node.id)?.status).toBe(
+        'fail',
+      );
+      const after = await openItems();
+      expect(after.map((i) => i.title)).toEqual([`Node ${node.name} is offline`]);
+      expect((await recovered()).filter((id) => !earlier.includes(id))).toEqual([]);
+
+      await page.goto(`${base()}/inbox`);
+      await settle(page);
+      await expect(page.getByText(`Node ${node.name} is offline`).first()).toBeVisible();
+      await check(page, w, info, 'health-node-offline-inbox');
+      await page.goto(`${base()}/activity`);
+      await settle(page);
+      await expect(page.getByText(/is offline \(recovered/)).toHaveCount(earlier.length);
+      await page.goto(`${base()}/settings/diagnostics`);
+      await settle(page);
+      await expect(page.getByText(`${node.name} is unreachable`, { exact: false }).first()).toBeVisible();
+      await check(page, w, info, 'health-node-offline-diagnostics');
+    },
+  );
+  expect(w.problems).toEqual([]);
+});
+
+test('shell: pins and sidebar order', { tag: '@smoke' }, async ({ page, browser }, info) => {
+  test.setTimeout(150_000);
+  const w = watch(page);
+  const before = await api<{ pinned_projects: string[] }>(page, '/preferences');
+  const shots = join(SHOTS, info.project.name);
+  mkdirSync(shots, { recursive: true });
+  try {
+    await step(
+      page,
+      'pin from the header and the list menu, drag + keyboard reorder synced, rail initials (task 539)',
+      async () => {
+        await setPins(page, ['sync-music']);
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music']);
+        // Header pin icon.
+        await page.locator('#main').getByRole('button', { name: 'Pin project' }).click();
+        await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music', 'Shop']);
+        await expect(page.locator('#main').getByRole('button', { name: 'Unpin project' })).toHaveAttribute(
+          'aria-pressed',
+          'true',
+        );
+        // Projects list row menu.
+        await page.goto(`${base()}/projects`);
+        await settle(page);
+        await page.getByRole('button', { name: `${LONG} actions` }).click();
+        await page.getByRole('menuitem', { name: 'Pin project' }).click();
+        await expect.poll(() => pinnedNames(page)).toEqual(['Sync Music', 'Shop', LONG]);
+        // Pinned projects lead the list.
+        const firstRows = await page
+          .locator('#main [data-row] [data-row-link]')
+          .evaluateAll((els) => els.slice(0, 3).map((e) => (e as HTMLElement).innerText.trim()));
+        expect(firstRows).toEqual(['Sync Music', 'Shop', LONG]);
+
+        // Drag the last pinned project to the top (pointer drag, as on the board).
+        const zone = page.locator('nav[aria-label="Main"] ul[aria-label="Pinned projects"]');
+        const items = zone.locator('> li');
+        const from = (await items.nth(2).boundingBox())!;
+        const to = (await items.nth(0).boundingBox())!;
+        const saved = page.waitForResponse(
+          (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
+        );
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 - 10, { steps: 3 });
+        await page.mouse.move(to.x + to.width / 2, to.y + 4, { steps: 8 });
+        await expect(page.getByTestId('pin-slot')).toBeVisible();
+        await page.screenshot({ path: join(shots, 'pins-dragging.png') });
+        await page.mouse.up();
+        expect((await saved).ok()).toBe(true);
+        await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Sync Music', 'Shop']);
+
+        // Persists after a reload and in another browser context (stored on the master).
+        await page.reload();
+        await settle(page);
+        await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Sync Music', 'Shop']);
+        const other = await browser.newContext({ storageState: process.env.VIBEM_E2E_STATE! });
+        try {
+          const p2 = await other.newPage();
+          await p2.goto(`${base()}/`);
+          await expect.poll(() => pinnedNames(p2)).toEqual([LONG, 'Sync Music', 'Shop']);
+        } finally {
+          await other.close();
+        }
+
+        // Keyboard reorder: Alt+↑ on Shop.
+        await zone.getByRole('link', { name: /Shop/ }).focus();
+        await page.keyboard.press('Alt+ArrowUp');
+        await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop', 'Sync Music']);
+        await expect(zone.getByRole('link', { name: /Shop/ })).toBeFocused();
+
+        // Context menu of a sidebar item: Unpin.
+        await zone.getByRole('link', { name: /Sync Music/ }).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Unpin project' }).click();
+        await expect.poll(() => pinnedNames(page)).toEqual([LONG, 'Shop']);
+        await check(page, w, info, 'pins-sidebar');
+
+        // Collapsed rail: pinned projects as initials with tooltips.
+        await page.evaluate(() => localStorage.setItem('vm-rail', '1'));
+        try {
+          await page.reload();
+          await settle(page);
+          const rail = page.locator('nav[aria-label="Main"] [data-pinned-rail]');
+          await expect(rail).toHaveCount(2);
+          expect(
+            await rail.evaluateAll((els) =>
+              els.map((e) => [(e as HTMLElement).innerText.split('\n')[0]!.trim(), e.getAttribute('title')]),
+            ),
+          ).toEqual([
+            ['КБ', LONG],
+            ['SH', 'Shop'],
+          ]);
+          await page.screenshot({ path: join(shots, 'pins-rail.png') });
+          // The rail reorders by dragging too (VM-40): Shop to the top.
+          const railItems = page.locator('nav[aria-label="Main"] ul[aria-label="Pinned projects"] > li');
+          const railUrl = page.url();
+          const rf = (await railItems.nth(1).boundingBox())!;
+          const rt = (await railItems.nth(0).boundingBox())!;
+          const railSaved = page.waitForResponse(
+            (r) => r.url().endsWith('/api/v1/preferences') && r.request().method() === 'PATCH',
+          );
+          await page.mouse.move(rf.x + rf.width / 2, rf.y + rf.height / 2);
+          await page.mouse.down();
+          await page.mouse.move(rf.x + rf.width / 2, rf.y + rf.height / 2 - 10, { steps: 3 });
+          await page.mouse.move(rt.x + rt.width / 2, rt.y + 4, { steps: 8 });
+          await expect(page.getByTestId('pin-slot')).toBeVisible();
+          await page.screenshot({ path: join(shots, 'pins-rail-dragging.png') });
+          await page.mouse.up();
+          expect((await railSaved).ok()).toBe(true);
+          await expect
+            .poll(() => rail.evaluateAll((els) => els.map((e) => e.getAttribute('title'))))
+            .toEqual(['Shop', LONG]);
+          expect(page.url(), 'a drag never opens the project').toBe(railUrl);
+        } finally {
+          await page.evaluate(() => localStorage.setItem('vm-rail', '0'));
+        }
+      },
+    );
+
+    await step(
+      page,
+      'clicking projects never reorders them; pin/unpin from the row button and a long press (VM-47)',
+      async () => {
+        await setPins(page, []);
+        await page.goto(`${base()}/`);
+        await page.evaluate(() => localStorage.removeItem('vm-recent-projects'));
+        await page.reload();
+        await settle(page);
+        const order = await recentSlugs(page);
+        expect(order.length, 'sidebar projects').toBeGreaterThanOrEqual(3);
+        // Open the last, then the middle, then the first row: nothing moves (the recent order is read once per load).
+        for (const slug of [order.at(-1)!, order[1]!, order[0]!]) {
+          await page.locator(`nav[aria-label="Main"] [data-sidebar-project="${slug}"] > a`).click();
+          await expect(page).toHaveURL(new RegExp(`/projects/${slug}/board`));
+          await settle(page);
+          expect(await recentSlugs(page), `after opening ${slug}`).toEqual(order);
+        }
+
+        // The pin button appears on hover and pins; on the pinned row it unpins.
+        const row = page.locator(`nav[aria-label="Main"] [data-sidebar-project="${order[1]}"]`);
+        const toggle = row.locator('[data-pin-toggle]');
+        await expect(toggle).toBeHidden();
+        await row.hover();
+        await expect(toggle).toBeVisible();
+        await page.screenshot({ path: join(shots, 'sidebar-pin-hover.png') });
+        await toggle.click();
+        await expect.poll(() => pinnedNames(page)).toHaveLength(1);
+        expect(await recentSlugs(page)).not.toContain(order[1]);
+        const pinnedRow = page.locator(`nav[aria-label="Main"] [data-pinned] [data-sidebar-project="${order[1]}"]`);
+        await pinnedRow.hover();
+        await expect(pinnedRow.getByRole('button', { name: /^Unpin / })).toHaveAttribute('aria-pressed', 'true');
+        await page.screenshot({ path: join(shots, 'sidebar-unpin-hover.png') });
+        await pinnedRow.getByRole('button', { name: /^Unpin / }).click();
+        await expect.poll(() => pinnedNames(page)).toEqual([]);
+        // A mouse click leaves no pin button on the clicked row; keyboard focus on the row's link shows it.
+        await page.mouse.move(900, 700);
+        await expect(toggle).toBeHidden();
+        await page.keyboard.press('Shift');
+        await row.locator('> a').focus();
+        await expect(toggle).toBeVisible();
+        await check(page, w, info, 'sidebar-pin-button');
+
+        // A touch tablet (the sidebar from 768 px): the pin button is always shown; a long press opens the item menu.
+        const tablet = await browser.newContext({
+          storageState: process.env.VIBEM_E2E_STATE!,
+          viewport: { width: 1024, height: 768 },
+          hasTouch: true,
+          isMobile: true,
+        });
+        try {
+          const t = await tablet.newPage();
+          const tw = watch(t);
+          await t.goto(`${base()}/`);
+          await t.evaluate(() => localStorage.setItem('vm-rail', '0'));
+          await t.reload();
+          await settle(t);
+          const slug = (await recentSlugs(t))[0]!;
+          const trow = t.locator(`nav[aria-label="Main"] [data-sidebar-project="${slug}"]`);
+          await expect(trow.locator('[data-pin-toggle]')).toBeVisible();
+          const box = (await trow.locator('> a').boundingBox())!;
+          const cdp = await tablet.newCDPSession(t);
+          const point = [{ x: box.x + 40, y: box.y + box.height / 2 }];
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: point });
+          await t.waitForTimeout(700);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await expect(t.getByRole('menuitem', { name: 'Pin project' })).toBeVisible();
+          expect(t.url(), 'the long press does not navigate').toBe(`${base()}/`);
+          await t.screenshot({ path: join(shots, 'sidebar-tablet-longpress.png') });
+          await t.getByRole('menuitem', { name: 'Pin project' }).click();
+          await expect.poll(() => pinnedNames(t)).toHaveLength(1);
+          // The collapsed rail (the default below 1100 px): a long press on a pinned initial opens Unpin.
+          await t.evaluate(() => localStorage.removeItem('vm-rail'));
+          await t.reload();
+          await settle(t);
+          const initial = t.locator('nav[aria-label="Main"] [data-pinned-rail]').first();
+          const ib = (await initial.boundingBox())!;
+          const ip = [{ x: ib.x + ib.width / 2, y: ib.y + ib.height / 2 }];
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: ip });
+          await t.waitForTimeout(700);
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+          await expect(t.getByRole('menuitem', { name: 'Unpin project' })).toBeVisible();
+          await t.screenshot({ path: join(shots, 'sidebar-tablet-rail-longpress.png') });
+          await t.getByRole('menuitem', { name: 'Unpin project' }).click();
+          await expect(t.locator('nav[aria-label="Main"] [data-pinned-rail]')).toHaveCount(0);
+          await t.evaluate(() => localStorage.setItem('vm-rail', '0'));
+          expect(tw.problems).toEqual([]);
+        } finally {
+          await tablet.close();
+        }
+      },
+    );
+
+    await step(page, 'archiving a pinned project drops it from the sidebar (task 539)', async () => {
+      const created = await page.request.post(`${base()}/api/v1/projects`, { data: { name: 'Pin archive probe' } });
+      expect(created.ok(), `create project: ${created.status()} ${await created.text()}`).toBe(true);
+      const project = (await created.json()) as { id: string; slug: string };
+      await setPins(page, [...before.pinned_projects, project.id]);
+      await page.goto(`${base()}/`);
+      await settle(page);
+      await expect.poll(() => pinnedNames(page)).toContain('Pin archive probe');
+      expect((await page.request.post(`${base()}/api/v1/projects/${project.id}/archive`)).ok(), 'archive').toBe(true);
+      // The project event refetches the pins: gone without a reload, and after one.
+      await expect.poll(() => pinnedNames(page), { timeout: loadMs(8000) }).not.toContain('Pin archive probe');
+      await page.reload();
+      await settle(page);
+      expect(await pinnedNames(page)).not.toContain('Pin archive probe');
+      const prefs = await api<{ pinned_projects: string[] }>(page, '/preferences');
+      expect(prefs.pinned_projects).not.toContain(project.id);
+    });
+
+    await step(page, 'at 390 px: the Projects list shows pinned projects first (task 539)', async () => {
+      await setPins(page, ['tcl-tv-cleanup', 'sync-music']);
+      await page.setViewportSize(PHONE);
+      try {
+        await page.goto(`${base()}/projects`);
+        await settle(page);
+        const rows = await page
+          .locator('#main [data-row] [data-row-link]')
+          .evaluateAll((els) => els.slice(0, 2).map((e) => (e as HTMLElement).innerText.trim()));
+        expect(rows).toEqual(['TCL TV cleanup', 'Sync Music']);
+        await check(page, w, info, 'pins-projects-390');
+      } finally {
+        await page.setViewportSize(DESKTOP);
+      }
+    });
+  } finally {
+    await setPins(page, before.pinned_projects);
+  }
+  expect(w.problems).toEqual([]);
+});
+
+test('shell: self-update reload', async ({ page }, info) => {
+  test.setTimeout(90_000);
+  const w = watch(page);
+  const banner = page.getByTestId('update-banner');
+
+  await step(
+    page,
+    'an idle page reloads once on a new build, keeps route and scroll, no reload loop (VM-343)',
+    async () => {
+      const real = (await api<{ web_build: string | null }>(page, '/health')).web_build;
+      expect(real, 'the built UI names its build id').toMatch(/^[A-Za-z0-9._-]+$/);
+      // Every build ships its own service worker (the id is stamped into sw.js).
+      const sw = await (await page.request.get(`${base()}/sw.js`)).text();
+      expect(sw).toContain(`vibem-shell-\${BUILD}`);
+      expect(sw).toContain(`const BUILD = '${real}'`);
+      let served = real!;
+      await fakeBuild(page, () => served);
+      const loads = countLoads(page);
+      const url = `${base()}/activity?q=`;
+      await page.goto(url);
+      await settle(page);
+      // The service worker of this build took over at once (skipWaiting + clients.claim) with its own shell cache.
+      if (await page.evaluate(() => window.isSecureContext && 'serviceWorker' in navigator)) {
+        await page.waitForFunction(() => !!navigator.serviceWorker.controller, null, { timeout: loadMs(10_000) });
+        expect(await page.evaluate(() => caches.keys())).toContain(`vibem-shell-${real}`);
+      }
+      const top = await page.evaluate(() => {
+        const main = document.getElementById('main')!;
+        main.scrollTop = Math.min(300, main.scrollHeight - main.clientHeight);
+        return main.scrollTop;
+      });
+      expect(loads.n).toBe(1);
+      // A deploy: the master now serves another build. The next check reloads the page by itself.
+      served = 'fake-build-2';
+      await Promise.all([page.waitForEvent('load'), askForUpdate(page)]);
+      await settle(page);
+      expect(page.url()).toBe(url);
+      await expect.poll(() => page.evaluate(() => document.getElementById('main')!.scrollTop)).toBeGreaterThan(top - 3);
+      // Still the old bundle after the reload (a cache in between): only the banner, no second reload.
+      await expect(banner).toContainText('VibeMachine was updated');
+      await expect(banner.getByRole('button', { name: 'Reload' })).toBeVisible();
+      await askForUpdate(page);
+      await page.waitForTimeout(1500);
+      expect(loads.n).toBe(2);
+      await check(page, w, info, 'update-banner-stuck');
+    },
+  );
+
+  await step(
+    page,
+    'mid-edit (dialog, composer, a save in flight) the banner shows and the page reloads once the edit ends (VM-343)',
+    async () => {
+      const real = (await api<{ web_build: string | null }>(page, '/health')).web_build!;
+      let served = real;
+      await fakeBuild(page, () => served);
+      const loads = countLoads(page);
+
+      // 1. An unsaved dialog: ticked a checkbox in the node's Allowed modes dialog.
+      const id = (await api<{ items: Item[] }>(page, '/nodes')).items[0]!.id;
+      await page.goto(`${base()}/nodes/${id}/settings`);
+      await settle(page);
+      await page
+        .getByTestId('node-settings')
+        .locator('[data-key="runtime.allowed_modes"]')
+        .getByRole('button', { name: 'Edit Allowed modes' })
+        .click();
+      const dialog = page.getByRole('dialog');
+      await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+      served = 'fake-build-dialog';
+      await askForUpdate(page);
+      await expect(banner).toContainText('VibeMachine was updated');
+      await expect(banner).toContainText('reloads by itself when you finish this edit');
+      await page.waitForTimeout(2500);
+      expect(loads.n).toBe(1);
+      await expect(dialog).toBeVisible();
+      await page.screenshot({ path: join(SHOTS, info.project.name, 'update-banner-held-viewport.png') });
+      await check(page, w, info, 'update-banner-held');
+      // Cancel ends the edit: the page reloads by itself, on the same route.
+      await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', { name: 'Cancel' }).click()]);
+      await settle(page);
+      expect(new URL(page.url()).pathname).toBe(`/nodes/${id}/settings`);
+      expect(loads.n).toBe(2);
+
+      // 2. A typed composer message: held until the text is sent or cleared.
+      await page.goto(`${base()}/controller`);
+      await settle(page);
+      const before = loads.n;
+      const text = page.getByRole('textbox', { name: /message/i }).last();
+      await text.fill('half-typed message');
+      await text.blur();
+      served = 'fake-build-composer';
+      await askForUpdate(page);
+      await expect(banner).toContainText('reloads by itself when you finish this edit');
+      await page.waitForTimeout(2500);
+      expect(loads.n).toBe(before);
+      await Promise.all([page.waitForEvent('load'), text.fill('')]);
+      await settle(page);
+      expect(new URL(page.url()).pathname).toBe('/controller');
+
+      // 3. A save, send or upload in flight (a held mutation): no reload until it finished.
+      await page.goto(`${base()}/nodes/${id}/settings`);
+      await settle(page);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      await page.route(new RegExp(`/api/v1/nodes/${id}$`), async (route) => {
+        if (route.request().method() !== 'PATCH') return route.continue();
+        await gate;
+        return route.abort();
+      });
+      await page
+        .getByTestId('node-settings')
+        .locator('[data-key="runtime.allowed_modes"]')
+        .getByRole('button', { name: 'Edit Allowed modes' })
+        .click();
+      await dialog.getByRole('checkbox', { name: 'research', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      const held = loads.n;
+      served = 'fake-build-upload';
+      await askForUpdate(page);
+      await expect(banner).toContainText('reloads by itself when you finish this edit');
+      await page.waitForTimeout(2000);
+      expect(loads.n).toBe(held);
+      release();
+      await page.unroute(new RegExp(`/api/v1/nodes/${id}$`));
+      // The failed save keeps the dialog open: still mid-edit until it is closed.
+      await Promise.all([
+        page.waitForEvent('load'),
+        dialog.getByRole('button', { name: 'Cancel' }).click({ timeout: loadMs(5_000) }),
+      ]);
+    },
+  );
+  // The aborted save logs its failure: expected.
+  expect(w.problems.filter((p) => !p.includes('/api/v1/nodes/'))).toEqual([]);
+});
+
+test('shell: sortable tables and lists', async ({ page }, info) => {
+  test.setTimeout(150_000);
+  const w = watch(page);
+
+  await step(
+    page,
+    'tables sort by a header click, the direction toggles and stays in the URL; status puts live runs first (VM-1015)',
+    async () => {
+      const rank = (s: string) =>
+        ['running', 'starting', 'waiting'].includes(s) ? 0 : s === 'queued' ? 1 : s === 'succeeded' ? 5 : 3;
+
+      // Runs: default newest first; Status sorts live runs first and succeeded ones last; a second click reverses.
+      await page.goto(`${base()}/projects/sync-music/runs`);
+      await settle(page);
+      const runsTable = page.locator('table').first();
+      await expect(runsTable.getByRole('columnheader', { name: 'Started' })).toHaveAttribute('aria-sort', 'descending');
+      await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+      await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+      await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'ascending');
+      const statuses = async () =>
+        (await runsTable.locator('tbody tr[data-run-id] td:nth-child(2)').allInnerTexts()).map(
+          (t) => t.trim().split(/\s/)[0]!,
+        );
+      // The URL and aria-sort change before the rows are re-rendered (VM-1231): wait for the sorted rows.
+      const ranks = async () => (await statuses()).map(rank);
+      await expect
+        .poll(async () => {
+          const r = await ranks();
+          return r.length > 2 && r.every((x, i) => i === 0 || r[i - 1]! <= x);
+        })
+        .toBe(true);
+      const asc = await statuses();
+      expect(rank(asc[0]!)).toBeLessThanOrEqual(rank(asc.at(-1)!));
+      await check(page, w, info, 'vm1015-runs-by-status');
+      await runsTable.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+      await expect(page).toHaveURL(/[?&]sort=-status(&|$)/);
+      await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'descending');
+      await expect.poll(ranks).toEqual([...asc.map(rank)].sort((a, b) => b - a));
+      // Kept on reload.
+      await page.reload();
+      await settle(page);
+      await expect(runsTable.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'descending');
+      // Cost: most expensive first on the first click.
+      await runsTable.getByRole('columnheader', { name: 'Cost' }).getByRole('button').click();
+      await expect(page).toHaveURL(/[?&]sort=-cost(&|$)/);
+
+      // Board list: Updated newest first by default; Prio sorts and toggles, in the URL.
+      await page.goto(`${base()}/projects/sync-music/board?view=list`);
+      await settle(page);
+      await expect(page.locator('[data-sort="desc"]', { hasText: 'Updated' })).toBeVisible();
+      await page.getByRole('button', { name: 'Prio', exact: true }).click();
+      await expect(page).toHaveURL(/[?&]sort=prio(&|$)/);
+      await expect(page.locator('[data-sort="asc"]', { hasText: 'Prio' })).toBeVisible();
+      await page.getByRole('button', { name: /^Prio/ }).click();
+      await expect(page).toHaveURL(/[?&]sort=-prio(&|$)/);
+      await check(page, w, info, 'vm1015-board-list-by-prio');
+
+      // Run artifacts: Size sorts largest first, then smallest first.
+      const music = await api<Item>(page, '/projects/sync-music');
+      const runs = (await api<{ items: (Item & { mode: string })[] }>(page, `/runs?project=${music.id}&limit=50`))
+        .items;
+      const failed = runs.find((r) => r.mode === 'test' && r.status === 'failed')!;
+      await page.goto(`${base()}/projects/sync-music/runs/${failed.id}?tab=artifacts`);
+      await settle(page);
+      const artifacts = page.locator('table', { has: page.getByRole('columnheader', { name: 'Artifact' }) });
+      await artifacts.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+      await expect(page).toHaveURL(/[?&]asort=-size(&|$)/);
+      await expect(artifacts.getByRole('columnheader', { name: 'Size' })).toHaveAttribute('aria-sort', 'descending');
+      await artifacts.getByRole('columnheader', { name: 'Size' }).getByRole('button').click();
+      await expect(page).toHaveURL(/[?&]asort=size(&|$)/);
+      await check(page, w, info, 'vm1015-artifacts-by-size');
+    },
+  );
+
+  const jobRank = (s: string) =>
+    s === 'running' ? 0 : s === 'queued' ? 1 : ['failed', 'cancelled'].includes(s) ? 4 : s === 'succeeded' ? 5 : 3;
+  const jobStatuses = async (selector: string) =>
+    (
+      await page
+        .locator(selector)
+        .evaluateAll((els) => els.filter((e) => e.getClientRects().length).map((e) => e.getAttribute('data-status')!))
+    ).map(jobRank);
+
+  await step(
+    page,
+    'card lists sort too: jobs by status (live first), memory by title; the sort stays in the URL (VM-1129)',
+    async () => {
+      // Jobs: newest start first by default; Status puts running before queued, failed/cancelled, succeeded last.
+      await page.goto(`${base()}/activity/jobs`);
+      await settle(page);
+      const table = page.locator('table').first();
+      await expect(table.getByRole('columnheader', { name: 'Started' })).toHaveAttribute('aria-sort', 'descending');
+      await table.getByRole('columnheader', { name: 'Status' }).getByRole('button').click();
+      await expect(table.getByRole('columnheader', { name: 'Status' })).toHaveAttribute('aria-sort', 'ascending');
+      await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+      const asc = await jobStatuses('tbody tr[data-status]');
+      expect(asc.length).toBeGreaterThan(2);
+      expect(asc).toEqual([...asc].sort((a, b) => a - b));
+      await check(page, w, info, 'vm1129-jobs-by-status');
+      await page.reload();
+      await settle(page);
+      expect(await jobStatuses('tbody tr[data-status]')).toEqual(asc);
+
+      // Memory: a sort row above the entries; Title sorts A→Z, a second click Z→A; Created brings the default back.
+      await page.goto(`${base()}/projects/shop/memory`);
+      await settle(page);
+      const entries = page.getByRole('region', { name: 'Entries' });
+      const bar = entries.getByRole('group', { name: 'Sort by' });
+      await expect(bar.locator('[data-sort="desc"]', { hasText: 'Created' })).toBeVisible();
+      const titles = async () =>
+        (await entries.locator('li button span.flex-1.font-semibold').allInnerTexts())
+          .map((t) => t.trim())
+          .filter((t) => t !== 'Project state');
+      await bar.getByRole('button', { name: 'Title', exact: true }).click();
+      await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
+      // The URL changes before the list re-renders: poll the order instead of reading it once.
+      await expect
+        .poll(async () => {
+          const t = await titles();
+          return t.length > 1 && t.join('\n') === [...t].sort((a, b) => a.localeCompare(b)).join('\n');
+        })
+        .toBe(true);
+      const az = await titles();
+      await check(page, w, info, 'vm1129-memory-by-title');
+      await bar.getByRole('button', { name: /^Title/ }).click();
+      await expect(page).toHaveURL(/[?&]sort=-title(&|$)/);
+      await expect.poll(titles).toEqual([...az].reverse());
+      await bar.getByRole('button', { name: 'Created', exact: true }).click();
+      await expect(page).not.toHaveURL(/sort=/);
+    },
+  );
+
+  await step(page, 'at 390 px: the job cards sort by status from the Sort bar (VM-1129)', async () => {
+    await page.setViewportSize(PHONE);
+    try {
+      await page.goto(`${base()}/activity/jobs`);
+      await settle(page);
+      const bar = page.getByRole('group', { name: 'Sort by' });
+      await expect(bar.locator('[data-sort="desc"]', { hasText: 'Started' })).toBeVisible();
+      await bar.getByRole('button', { name: 'Status', exact: true }).click();
+      await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
+      // The URL changes before the cards re-render (live URL updates, VM-1461): poll the order (VM-1467).
+      await expect
+        .poll(async () => {
+          const asc = await jobStatuses('li[data-status]');
+          return asc.length > 2 && asc.join() === [...asc].sort((a, b) => a - b).join();
+        })
+        .toBe(true);
+      await check(page, w, info, 'vm1129-jobs-by-status-390');
+    } finally {
+      await page.setViewportSize(DESKTOP);
+    }
+  });
+  expect(w.problems).toEqual([]);
+});
+
+const TOUCH_SCREENS = [
+  ['/settings', 'touch-settings-general'],
+  ['/settings?advanced=1', 'touch-settings-advanced'],
+  ['/projects/shop/settings', 'touch-project-settings'],
+  ['/settings/notifications', 'touch-settings-notifications'],
+  ['/settings/prompts', 'touch-settings-prompts'],
+  ['/settings/templates', 'touch-settings-templates'],
+  ['/inbox', 'touch-inbox'],
+  ['/activity', 'touch-activity'],
+  ['/', 'touch-dashboard'],
+] as const;
+
+/** Pinned sidebar projects (task 539): the names in the sidebar's Pinned group, top to bottom. */
+const pinnedNames = (page: Page) =>
+  page
+    .locator('nav[aria-label="Main"] ul[aria-label="Pinned projects"] > li')
+    .evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.split('\n')[0]!.trim()));
+
+async function setPins(page: Page, pinned: string[]): Promise<void> {
+  const r = await page.request.patch(`${base()}/api/v1/preferences`, { data: { pinned_projects: pinned } });
+  expect(r.ok(), 'PATCH /preferences').toBe(true);
+}
+
+/** Slugs of the sidebar's unpinned project rows, top to bottom. */
+const recentSlugs = (page: Page) =>
+  page
+    .locator('nav[aria-label="Main"] [data-sidebar-project]:not([data-pinned] *)')
+    .evaluateAll((els) => els.map((e) => e.getAttribute('data-sidebar-project')!));
+
+/** Serves `/api/v1/health` with `web_build` from `id()` (a fake deploy, VM-343); the rest stays real. */
+async function fakeBuild(page: Page, id: () => string): Promise<void> {
+  await page.route(/\/api\/v1\/health(\?.*)?$/, async (route) => {
+    const response = await route.fetch();
+    const health = (await response.json()) as Record<string, unknown>;
+    return route.fulfill({ response, json: { ...health, web_build: id() } });
+  });
+}
+
+/** Counts the page's full loads (a self-reload is one more). */
+function countLoads(page: Page): { n: number } {
+  const loads = { n: 0 };
+  page.on('load', () => loads.n++);
+  return loads;
+}
+
+const askForUpdate = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));

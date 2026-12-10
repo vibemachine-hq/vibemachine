@@ -6,6 +6,7 @@ import { z } from 'zod';
 import type { Provider } from '../schemas/common.js';
 import { EFFORTS } from './enums.js';
 import { ConfigSchema, type Effort } from './schema.js';
+import type { ConfigShape } from './shape.js';
 
 /** Effort levels each provider's CLI accepts (agent-adapters `CLAUDE_EFFORT_LEVELS` / `CODEX_EFFORT_LEVELS`). */
 export const PROVIDER_EFFORTS: Readonly<Record<Provider, readonly Effort[]>> = {
@@ -145,6 +146,22 @@ export function settingSchema(path: string, root: z.ZodType = ConfigSchema): z.Z
     }
   }
   return cur;
+}
+
+/**
+ * The key tree of a config schema (VM-1464): objects by key, records as `*`, anything else a leaf (`true`) — exactly
+ * the paths {@link settingSchema} resolves. Its value for {@link ConfigSchema} is kept zod-free in `shape.ts`
+ * (`CONFIG_SHAPE`, checked by `shape.test.ts`) for the CLI, which must not load zod.
+ */
+export function configShape(root: z.ZodType = ConfigSchema): ConfigShape | true {
+  const c = container(root);
+  if (c instanceof z.ZodObject) {
+    const out: ConfigShape = {};
+    for (const [k, v] of Object.entries(c.shape as Record<string, z.ZodType>)) out[k] = configShape(v);
+    return out;
+  }
+  if (defOf(c).type === 'record' && defOf(c).valueType) return { '*': configShape(defOf(c).valueType!) };
+  return true;
 }
 
 /** The schema's message for an invalid value of `path` (first issue), or null when valid / unknown path. */

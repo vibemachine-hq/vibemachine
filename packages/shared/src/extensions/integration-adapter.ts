@@ -7,10 +7,12 @@
  */
 import type { ZodType } from 'zod';
 import type {
+  IntegrationAppEvent,
   IntegrationAuthMethod,
   IntegrationCapability,
   IntegrationKind,
   IntegrationOpArg,
+  IntegrationPermission,
   IntegrationSettingFieldDef,
 } from '../schemas/integration.js';
 import type { TaskStatus } from '../schemas/task.js';
@@ -43,6 +45,12 @@ export interface IntegrationTestOutcome {
   identity?: string | null;
   capabilities: readonly IntegrationCapability[];
   error?: string | null;
+  /** GitHub App (VM-1420): each permission with its required and granted level and the feature it serves. */
+  permissions?: readonly IntegrationPermission[];
+  /** GitHub App (VM-1420): the events VibeMachine reacts to and whether the App subscribes to them. */
+  app_events?: readonly IntegrationAppEvent[];
+  /** A personal token (VM-1420): its classic scopes, or that a fine-grained token's permissions cannot be listed. */
+  permissions_note?: string | null;
 }
 
 export interface IntegrationHealthOutcome {

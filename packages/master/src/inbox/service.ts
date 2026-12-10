@@ -157,6 +157,12 @@ const CREATABLE: Record<'owner' | 'controller' | 'run', readonly InboxType[]> = 
 };
 
 const TEXT_MAX = 65_536;
+/** Runs that may still read an answer (VM-1425): a question answered while its run is one of them needs no revisit. */
+const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set(['queued', 'starting', 'running', 'idle']);
+/** Task states whose work is finished: an answer arriving after them changes work done on the default. */
+const FINISHED_WORK: ReadonlySet<string> = new Set(['review', 'verified', 'done']);
+/** Thread line naming an item's revisit task (VM-1425: at most one per item). */
+const REVISIT_NOTE = 'Revisit task: ';
 
 export class InboxService {
   private readonly now: () => number;
@@ -1009,7 +1015,13 @@ export class InboxService {
         this.answerAssumptions(item, answer, linked, system, true, null);
         updated = this.resolveSilently(updated, who.actor, 'answer confirms the default');
       } else {
-        this.answerAssumptions(item, answer, linked, system, false, this.revisit(item, answer, linked, system));
+        // VM-1425: only a default somebody already worked with needs a revisit; an answer that arrives first is
+        // simply the answer (the asking run reads it, linked tasks carry it on their assumptions).
+        const used = this.defaultUsed(item, linked);
+        const followUp = used
+          ? this.followUp(item, linked, who.actor, () => this.revisit(item, answer, linked, system))
+          : null;
+        this.answerAssumptions(item, answer, linked, system, false, followUp, used);
       }
     }
     // …and a note on each linked task the answer did not move (a move already carries the text as its note).
@@ -1044,7 +1056,10 @@ export class InboxService {
       this.answerAssumptions(item, answer, linked, system, true, null);
       updated = this.resolveSilently(updated, who.actor, 'review confirms the auto-resolved default');
     } else {
-      this.answerAssumptions(item, answer, linked, system, false, this.revisit(item, answer, linked, system));
+      // Auto-resolved: the work continued with the default, so a different answer needs a revisit (VM-1425: unless
+      // the linked work is cancelled or a revisit exists already).
+      const followUp = this.followUp(item, linked, who.actor, () => this.revisit(item, answer, linked, system));
+      this.answerAssumptions(item, answer, linked, system, false, followUp);
     }
     return this.repos.inbox.get(item.id) ?? updated;
   }
@@ -1065,7 +1080,11 @@ export class InboxService {
     const system: TaskActor = { kind: 'controller', actor };
     const comment = answer.text?.trim() || null;
     const confirms = auto || (answer.option ? answer.option !== ASSUMPTION_CHANGE : !comment);
-    const followUp = confirms ? null : this.revisitAssumption(item, answer, linked, system);
+    // An agent decision was acted on as soon as it was recorded (`vibem assume`): Change always asks for a revisit,
+    // unless the linked work is cancelled or a revisit exists already (VM-1425).
+    const followUp = confirms
+      ? null
+      : this.followUp(item, linked, actor, () => this.revisitAssumption(item, answer, linked, system));
     const outcome = auto
       ? 'auto-confirmed'
       : confirms
@@ -1132,6 +1151,65 @@ export class InboxService {
     );
   }
 
+  /**
+   * Whether anybody worked with an open question's default before the owner answered (VM-1425): the asking run ended
+   * without the answer (a non-blocking question does not stop it), or a linked task already left the work (review,
+   * verified, done). An item that auto-resolved (`expired`) used its default by definition (see {@link review}).
+   */
+  private defaultUsed(item: InboxItem, linked: readonly Task[]): boolean {
+    if (item.status === 'expired') return true;
+    if (item.run_id) {
+      const run = this.repos.runs.get(item.run_id);
+      if (run && !ACTIVE_RUN_STATUSES.has(run.status)) return true;
+    }
+    return linked.some((t) => FINISHED_WORK.has((this.repos.tasks.get(t.id) ?? t).status));
+  }
+
+  /**
+   * The revisit task of a different answer (VM-1425), at most one per item: an existing revisit of the item is reused,
+   * and when every linked task is cancelled there is nothing to revisit (a note on the item says so instead).
+   */
+  private followUp(item: InboxItem, linked: readonly Task[], actor: string, create: () => Task | null): Task | null {
+    const existing = this.existingRevisit(item);
+    if (existing) return existing;
+    const current = linked.map((t) => this.repos.tasks.get(t.id) ?? t);
+    if (current.length > 0 && current.every((t) => t.status === 'cancelled')) {
+      const keys = current.map((t) => t.key).join(', ');
+      const note = `No revisit task: the linked work is cancelled (${keys}).`;
+      const now = this.repos.inbox.get(item.id) ?? item;
+      this.repos.inbox.update(item.id, { thread: [...now.thread, { by: actor, text: note, at: this.iso() }] });
+      return null;
+    }
+    const task = create();
+    if (task) {
+      const now = this.repos.inbox.get(item.id) ?? item;
+      const note = `${REVISIT_NOTE}${task.key}.`;
+      this.repos.inbox.update(item.id, { thread: [...now.thread, { by: actor, text: note, at: this.iso() }] });
+    }
+    return task;
+  }
+
+  /** The revisit task already filed for the item: named in its thread, else found by its description (older ones). */
+  private existingRevisit(item: InboxItem): Task | null {
+    const now = this.repos.inbox.get(item.id) ?? item;
+    for (const m of now.thread) {
+      if (!m.text.startsWith(REVISIT_NOTE)) continue;
+      const key = m.text.slice(REVISIT_NOTE.length).replace(/\.$/, '');
+      const t = this.repos.tasks.getByKey(key);
+      if (t) return t;
+    }
+    if (!item.project_id) return null;
+    const ref = `inbox item ${item.id}`;
+    return (
+      this.repos.tasks
+        .list(item.project_id)
+        .find(
+          (t) =>
+            t.labels.includes('assumption') && t.title.startsWith('Revisit assumption') && t.description.includes(ref),
+        ) ?? null
+    );
+  }
+
   /** Follow-up task when the owner's answer differs from the default the work continued with. */
   private revisit(item: InboxItem, answer: InboxAnswer, linked: readonly Task[], system: TaskActor): Task | null {
     if (!item.project_id) return null;
@@ -1167,12 +1245,15 @@ export class InboxService {
     system: TaskActor,
     confirms: boolean,
     followUp: Task | null,
+    used = true,
   ): void {
     const label = (key: string | null) => item.options.find((o) => o.key === key)?.label ?? key ?? '';
     const said = [answer.option ? label(answer.option) : '', answer.text ?? ''].filter(Boolean).join(' — ');
     const note = confirms
       ? 'confirms the assumption'
-      : `assumed "${label(item.default_option)}"${followUp ? `; revisit in ${followUp.key}` : ''}`;
+      : used
+        ? `assumed "${label(item.default_option)}"${followUp ? `; revisit in ${followUp.key}` : ''}`
+        : `answered before the default "${label(item.default_option)}" was used`;
     const text = `${ANSWERED_ASSUMPTION_PREFIX}"${said || label(item.default_option)}" for: ${item.title} (inbox ${item.id}; ${note})`;
     for (const t of linked) {
       const current = this.repos.tasks.get(t.id) ?? t;

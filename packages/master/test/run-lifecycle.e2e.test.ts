@@ -1466,7 +1466,7 @@ describe('interactive sessions (task 360)', () => {
     expect(scopes).toEqual([`controller:${t.project.id}`]);
     // Its built-in vibem MCP server carries the controllers' small write set (task VM-854); the rest is the CLI.
     expect(env.VIBEM_MCP_TOOLS).toBe(
-      'create_task,update_task,bulk_tasks,add_task_attachments,create_memory,update_memory,create_inbox_item,' +
+      'create_task,update_task,bulk_tasks,add_task_attachments,send_chat_files,create_memory,update_memory,create_inbox_item,' +
         'answer_inbox_item,add_inbox_message',
     );
     // What a controller does through vibem: milestones, tasks, config.
@@ -1726,7 +1726,7 @@ describe('interactive sessions (task 360)', () => {
     expect(scopes).toEqual(['controller:global']);
     expect(env.VIBEM_PROJECT).toBeUndefined();
     expect(env.VIBEM_MCP_TOOLS).toBe(
-      'create_task,update_task,bulk_tasks,add_task_attachments,create_memory,update_memory,create_inbox_item,' +
+      'create_task,update_task,bulk_tasks,add_task_attachments,send_chat_files,create_memory,update_memory,create_inbox_item,' +
         'answer_inbox_item,add_inbox_message',
     );
     // The global harness: proposal → owner OK → setup.

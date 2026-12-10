@@ -88,6 +88,11 @@ describe('workbench files (task 168)', () => {
     const html = render('/projects/shop/workbench');
     expect(html).toContain('aria-label="Workbench sections"');
     expect(html).toContain('>Files</a>');
+    // The design's order (VM-1447): Files · Terminal · Browser · Containers.
+    const at = (l: string) => html.indexOf(`>${l}</a>`);
+    expect(at('Files')).toBeLessThan(at('Terminal'));
+    expect(at('Terminal')).toBeLessThan(at('Browser'));
+    expect(at('Browser')).toBeLessThan(at('Containers'));
     expect(html).toContain('aria-label="Repository"');
     // The repeated role is dropped (VM-619): "workspace", but "api (code)".
     expect(html).toContain('>workspace</option>');

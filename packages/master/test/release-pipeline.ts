@@ -1,7 +1,8 @@
 /**
- * A master with the release pipeline (task VM-1361, docs/pipelines/release.yaml) whose git steps act on a given
- * provider and repo: the unit test passes the fake provider, the Gitea IT a real Gitea. `release()` starts a run as
- * the controller would, approves the owner's card (a controller cannot) and waits for the run's end.
+ * A master with the release pipelines (tasks VM-1361, VM-1388: docs/pipelines/release.yaml and nightly-promote.yaml)
+ * whose git steps act on a given provider and repo: the unit test passes the fake provider, the Gitea IT a real Gitea.
+ * `release()` starts a run as the controller would, approves the owner's card (a controller cannot) and waits for the
+ * run's end; `promote()` runs nightly-promote (no approval) to its end.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,6 +20,7 @@ import { memoryDb } from './db.js';
 
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 export const RELEASE_YAML = readFileSync(join(ROOT, 'docs/pipelines/release.yaml'), 'utf8');
+export const PROMOTE_YAML = readFileSync(join(ROOT, 'docs/pipelines/nightly-promote.yaml'), 'utf8');
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'skipped', 'rejected'];
 
 export interface ReleaseMaster {
@@ -31,10 +33,12 @@ export interface ReleaseMaster {
     token: string,
     payload?: object,
   ): Promise<{ status: number; body: Record<string, unknown> }>;
-  /** Adds docs/pipelines/release.yaml to the project as shipped; its id. */
-  addRelease(): Promise<string>;
+  /** Adds docs/pipelines/release.yaml (or another pipeline) to the project as shipped; its id. */
+  addRelease(yaml?: string): Promise<string>;
   /** One approved run of the release to its end. */
   release(pipelineId: string): Promise<PipelineRunDetail>;
+  /** One run of nightly-promote (started by hand, no approval) to its end. */
+  promote(pipelineId: string): Promise<PipelineRunDetail>;
   close(): Promise<void>;
 }
 
@@ -91,8 +95,8 @@ export async function releaseMaster(opts: { git: GitProvider; repo: string }): P
     db,
     owner,
     call,
-    async addRelease() {
-      const created = await call('POST', '/pipelines', owner, { project: 'shop', yaml: RELEASE_YAML });
+    async addRelease(yaml = RELEASE_YAML) {
+      const created = await call('POST', '/pipelines', owner, { project: 'shop', yaml });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       return created.body.id as string;
     },
@@ -108,6 +112,11 @@ export async function releaseMaster(opts: { git: GitProvider; repo: string }): P
       expect((await call('POST', `/inbox/${card!.id}/answer`, ctl, { option: 'approve' })).status).toBe(403);
       expect((await call('POST', `/inbox/${card!.id}/answer`, owner, { option: 'approve' })).status).toBe(200);
       return waitFor(run.id);
+    },
+    async promote(pipelineId) {
+      const started = await call('POST', `/pipelines/${pipelineId}/run?project=shop`, ctl, {});
+      expect(started.status, JSON.stringify(started.body)).toBe(202);
+      return waitFor((started.body as unknown as PipelineRun).id);
     },
     async close() {
       await app.close();

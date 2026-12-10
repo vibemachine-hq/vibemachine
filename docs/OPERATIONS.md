@@ -64,7 +64,8 @@ check after and an automatic rollback: [`docs/pipelines/self-update.yaml`](pipel
    the run waits for the owner's card unless the owner starts it.
 5. Or let the master tell you (task VM-1334): it checks GHCR for a newer release every 6 hours (Settings › Updates &
    backups; `updates.check`, `updates.channel` stable|prerelease, `updates.interval_hours`) and puts "VibeMachine vX.Y.Z" in
-   the Updates inbox item. **Update now** there (or `vibem system update apply`) runs this pipeline with that tag;
+   the Updates inbox item. **Update now** there (or `vibem system update apply`) runs this pipeline with that tag and
+   its image digest (`DIGEST`: the pull is pinned to the image the check found, VM-62);
    `vibem system update check` checks at once. Nothing updates by itself unless `updates.auto_apply` is on.
 
 What it does: `backup` (through the API, waits for the job); `update` records the running tag and starts the update

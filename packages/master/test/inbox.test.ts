@@ -146,28 +146,97 @@ describe('non-blocking questions', () => {
     ]);
   });
 
-  it('a different answer creates a follow-up task', async () => {
-    const dev = runToken('dev');
-    const t = await inProgressTask(dev);
-    const q = (
-      await call(
-        'POST',
-        '/inbox',
-        { type: 'question', title: 'Conflict policy?', options, default: 'a', task_ids: [t.id] },
-        dev,
-      )
-    ).body;
+  // VM-1425: a revisit only when somebody already worked with the default, at most one per item, none for cancelled work.
+  function devRun(): { token: string; runId: string } {
+    const run = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    });
+    return { token: tokens.create({ scope: `run:${run.id}` }).secret, runId: run.id };
+  }
+  async function ask(dev: string, taskIds: string[], title = 'Conflict policy?'): Promise<InboxItem> {
+    return (await call('POST', '/inbox', { type: 'question', title, options, default: 'a', task_ids: taskIds }, dev))
+      .body;
+  }
+  const revisits = () => mdb.repos.tasks.list(project.id).filter((x) => x.title.startsWith('Revisit assumption'));
+
+  it('a different answer while the asking run still works needs no follow-up task', async () => {
+    const dev = devRun();
+    const t = await inProgressTask(dev.token);
+    const q = await ask(dev.token, [t.id]);
     const answered = await call('POST', `/inbox/${q.id}/answer`, { option: 'b' });
     expect(answered.body.status).toBe('answered');
-    const tasks = mdb.repos.tasks.list(project.id);
-    const follow = tasks.find((x) => x.title === 'Revisit assumption: Conflict policy?');
+    expect(revisits()).toEqual([]);
+    // Task 313: the assumption is no longer open once the owner answered.
+    expect((await getTask(t.key)).assumptions).toEqual([
+      `Answered: "Ask every time" for: Conflict policy? (inbox ${q.id}; answered before the default "Last modified wins" was used)`,
+    ]);
+  });
+
+  it('a different answer after the asking run ended creates exactly one follow-up task', async () => {
+    const dev = devRun();
+    const t = await inProgressTask(dev.token);
+    const q = await ask(dev.token, [t.id]);
+    mdb.repos.runs.update(dev.runId, { status: 'succeeded' });
+    const answered = await call('POST', `/inbox/${q.id}/answer`, { option: 'b' });
+    expect(answered.body.status).toBe('answered');
+    const [follow, ...more] = revisits();
+    expect(more).toEqual([]);
     expect(follow).toMatchObject({ type: 'chore', priority: 1, labels: ['assumption'], status: 'ready' });
     expect(follow?.description).toContain('Ask every time');
     expect(follow?.description).toContain(`Affected tasks: ${t.key}`);
-    // Task 313: the assumption is no longer open once the owner answered.
+    expect(answered.body.thread.map((m) => m.text)).toContain(`Revisit task: ${follow?.key}.`);
     expect((await getTask(t.key)).assumptions).toEqual([
       `Answered: "Ask every time" for: Conflict policy? (inbox ${q.id}; assumed "Last modified wins"; revisit in ${follow?.key})`,
     ]);
+    // A second answer is refused; still one revisit.
+    expect((await call('POST', `/inbox/${q.id}/answer`, { option: 'b', text: 'again' })).status).toBe(409);
+    expect(revisits()).toHaveLength(1);
+  });
+
+  it('a linked task already in review counts as work done on the default', async () => {
+    const dev = devRun();
+    const t = await inProgressTask(dev.token);
+    const q = await ask(dev.token, [t.id]);
+    expect((await call('POST', `/tasks/${t.key}/review`, undefined, dev.token)).status).toBe(200);
+    await call('POST', `/inbox/${q.id}/answer`, { option: 'b' });
+    expect(revisits()).toHaveLength(1);
+  });
+
+  it('linked tasks all cancelled: no follow-up task, a note on the item instead', async () => {
+    const dev = devRun();
+    const t = await inProgressTask(dev.token);
+    const q = await ask(dev.token, [t.id]);
+    mdb.repos.runs.update(dev.runId, { status: 'succeeded' });
+    mdb.repos.tasks.update(t.id, { status: 'cancelled' });
+    const answered = await call('POST', `/inbox/${q.id}/answer`, { option: 'b', text: 'never mind' });
+    expect(answered.body.status).toBe('answered');
+    expect(revisits()).toEqual([]);
+    expect(answered.body.thread.map((m) => m.text)).toContain(
+      `No revisit task: the linked work is cancelled (${t.key}).`,
+    );
+  });
+
+  it('an existing revisit of the item is reused, never a second one', async () => {
+    const dev = devRun();
+    const t = await inProgressTask(dev.token);
+    const q = await ask(dev.token, [t.id]);
+    mdb.repos.runs.update(dev.runId, { status: 'failed' });
+    // Filed by an older master for this item (no thread line): found by its description.
+    const old = (
+      await call<Task>('POST', '/projects/sync-music/tasks', {
+        title: 'Revisit assumption: Conflict policy?',
+        description: `The owner answered inbox item ${q.id} differently from the assumed default "a".`,
+        labels: ['assumption'],
+      })
+    ).body;
+    await call('POST', `/inbox/${q.id}/answer`, { option: 'b' });
+    expect(revisits().map((x) => x.key)).toEqual([old.key]);
+    expect((await getTask(t.key)).assumptions[0]).toContain(`revisit in ${old.key})`);
   });
 });
 

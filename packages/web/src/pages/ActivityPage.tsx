@@ -171,7 +171,7 @@ export function activityLink(
     let base = '/pipelines';
     if (ev.project_id) {
       if (!slug || internal) return null;
-      base = `/projects/${encodeURIComponent(slug)}/pipelines`;
+      base = `/projects/${encodeURIComponent(slug)}/automation/pipelines`;
     }
     const page = `${base}/${encodeURIComponent(name)}`;
     return id
@@ -203,7 +203,10 @@ export function activityLink(
     const m = ev.data['milestone'];
     const id =
       str(ev.data['id']) ?? (m && typeof m === 'object' ? str((m as Record<string, unknown>)['id']) : undefined);
-    return { href: id ? `${base}/milestones?m=${encodeURIComponent(id)}` : `${base}/milestones`, label: 'milestone' };
+    return {
+      href: `${base}/board?view=milestones${id ? `&m=${encodeURIComponent(id)}` : ''}`,
+      label: 'milestone',
+    };
   }
   if (prefix === 'project' && !/^project\.(deleted|purge|purged)$/.test(ev.type)) {
     return { href: base, label: 'project' };

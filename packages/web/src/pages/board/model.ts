@@ -188,6 +188,12 @@ export function columnOfStatus(columns: readonly BoardColumn[], status: TaskStat
 /** Done shows the latest N (by done time) until "Show all". */
 export const DONE_LIMIT = 10;
 
+/** The Kanban's Done shows the tasks done in the last N days until "Show all" (VM-1441). */
+export const DONE_DAYS = 7;
+
+/** The start of the Done window: `days` before `now`, as an ISO time. */
+export const doneSince = (now: number, days = DONE_DAYS) => new Date(now - days * 86_400_000).toISOString();
+
 export interface ColumnView {
   column: BoardColumn;
   /** Cards of the main zone, in order. */
@@ -205,7 +211,8 @@ export interface ColumnView {
 const doneTime = (t: Task) => t.done_at ?? t.updated_at;
 
 /**
- * Cards per column: priority then key; Done newest first, cut to `doneLimit` unless `showAllDone`. `ownerWait` tells
+ * Cards per column: priority then key; Done newest first, cut to `doneLimit` (or to the ones done at or after `since`,
+ * VM-1441) unless `showAllDone`. `ownerWait` tells
  * which cards wait for the owner (task VM-339): a column with `ownerWaits` lists them apart, after its other cards.
  */
 export function columnViews(
@@ -214,8 +221,9 @@ export function columnViews(
   {
     doneLimit = DONE_LIMIT,
     showAllDone = false,
+    since,
     ownerWait,
-  }: { doneLimit?: number; showAllDone?: boolean; ownerWait?: (t: Task) => boolean } = {},
+  }: { doneLimit?: number; showAllDone?: boolean; since?: string; ownerWait?: (t: Task) => boolean } = {},
 ): ColumnView[] {
   return columns.map((column) => {
     const mine = tasks.filter((t) => column.statuses.includes(t.status));
@@ -226,7 +234,11 @@ export function columnViews(
     const backlog = zone ? tasks.filter((t) => zone.statuses.includes(t.status)).sort(byPriority) : [];
     if (column.target === 'done') {
       main.sort((a, b) => doneTime(b).localeCompare(doneTime(a)) || keyNumber(b.key) - keyNumber(a.key));
-      const shown = showAllDone ? main : main.slice(0, doneLimit);
+      const shown = showAllDone
+        ? main
+        : since !== undefined
+          ? main.filter((t) => doneTime(t) >= since)
+          : main.slice(0, doneLimit);
       return { column, tasks: shown, backlog, waiting, count: main.length, hidden: main.length - shown.length };
     }
     main.sort(byPriority);
@@ -508,6 +520,32 @@ export function matchesFilter(t: Task, f: BoardFilter): boolean {
 
 export function isFiltered(f: BoardFilter): boolean {
   return Boolean(f.milestone || f.source || f.label || f.mode || f.type || f.stuck || f.q.trim());
+}
+
+/** One active filter as a removable chip (VM-1441): its URL key and its text ("Milestone: M5"). */
+export interface ActiveFilter {
+  key: 'milestone' | 'source' | 'label' | 'mode' | 'type' | 'stuck' | 'cancelled';
+  text: string;
+}
+
+/**
+ * The filters the Filters popover holds that are on, in its order (the search has its own box). `msKey` names a
+ * milestone id by its key; an unknown id shows as "Milestone: ?".
+ */
+export function activeFilters(f: BoardFilter, msKey: ReadonlyMap<string, string>): ActiveFilter[] {
+  const out: ActiveFilter[] = [];
+  if (f.milestone)
+    out.push({
+      key: 'milestone',
+      text: f.milestone === 'none' ? 'No milestone' : `Milestone: ${msKey.get(f.milestone) ?? '?'}`,
+    });
+  if (f.source) out.push({ key: 'source', text: `Source: ${f.source}` });
+  if (f.label) out.push({ key: 'label', text: `Label: ${f.label}` });
+  if (f.mode) out.push({ key: 'mode', text: `Mode: ${f.mode}` });
+  if (f.type) out.push({ key: 'type', text: `Type: ${f.type}` });
+  if (f.stuck) out.push({ key: 'stuck', text: 'Blocked / waiting' });
+  if (f.showCancelled) out.push({ key: 'cancelled', text: 'Cancelled shown' });
+  return out;
 }
 
 /** URL keys of the filters `isFiltered` reports ("Clear filters" removes them; view, task and cancelled stay). */

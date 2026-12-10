@@ -1,0 +1,874 @@
+/** Split from screens.spec.ts (VM-1428): the project area. */
+import { expect, test, type Page } from './fixtures.js';
+import { join } from 'node:path';
+import { watch, settle, check, api, SHOTS, base, type Item } from './helpers.js';
+
+/** A former test as one step of its flow; the routes it played back end with it (VM-1436). */
+async function step(page: Page, title: string, body: () => Promise<void>): Promise<void> {
+  await test.step(title, body);
+  await page.unrouteAll({ behavior: 'ignoreErrors' });
+}
+
+test('repos: mirrors, remotes, pull requests and workbench files', async ({ page }, info) => {
+  test.setTimeout(210_000);
+  await step(
+    page,
+    'repos mirrors managed on the page: add, edit, auto, private, push now, remove; project settings gates as checkboxes (VM-870, VM-1365)',
+    async () => {
+      // Many steps (VM-870 + the private mirror of VM-1365): ~28 s alone, over the default budget under load.
+      const w = watch(page);
+      const p = info.project.name;
+      // A long name: the auto-named secret chip must wrap inside the card at 390 px (VM-914).
+      const mirror = `pub-${p}-mirror-with-a-long-name`;
+      const secret = `MIRROR_PICK_${p.toUpperCase()}`;
+      type R = {
+        name: string;
+        version: number;
+        merge_to: string;
+        mirrors: { name: string; url: string; credential: string | null; auto: boolean; public?: boolean }[];
+      };
+      const repo = `mirrored-${p}`;
+      const workspace = async () =>
+        (await api<{ items: R[] }>(page, '/projects/shop/repos?limit=100')).items.find((r) => r.name === repo)!;
+      // The seeded shop has no repos: one of its own with a generic remote (the push job queues; it never reaches it).
+      const created = await page.request.post(`${base()}/api/v1/projects/shop/repos`, {
+        data: { name: repo, remote: `https://git.example.test/team/${repo}.git` },
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+      expect(
+        (
+          await page.request.post(`${base()}/api/v1/secrets`, { data: { name: secret, value: 'ghp_e2e_0123456789' } })
+        ).ok(),
+      ).toBe(true);
+      const gatesOf = async () => (await api<{ data: { gates?: string[] } }>(page, '/projects/shop/config')).data.gates;
+      try {
+        // Settings › Repos & Git (VM-1446): repo rows open in place; `?repo=` opens this one (kept across reloads).
+        const reposPage = `${base()}/projects/shop/settings?section=repos&repo=${repo}`;
+        await page.goto(reposPage);
+        await settle(page);
+        const card = page.getByRole('region', { name: `Mirrors of ${repo}` });
+        // Add with a pasted credential: stored in the vault for the mirror (VM-68).
+        await card.getByRole('button', { name: `Add a mirror to ${repo}` }).click();
+        let dialog = page.getByRole('dialog');
+        await dialog.getByLabel('Mirror name').fill(mirror);
+        await dialog
+          .getByLabel('Mirror URL')
+          .fill(`https://github.example.com/acme/${mirror}-with-a-rather-long-repository-name.git`);
+        await dialog.getByLabel('Credential value').fill('ghp_e2e_pasted_0123456789');
+        await check(page, w, info, `vm870-mirror-add`);
+        await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        const row = card.locator(`[data-mirror="${mirror}"]`);
+        await expect(row).toContainText(/MIRROR_SHOP_/);
+        const chip = row.getByTitle("Vault secret with the mirror's credential");
+        const [chipBox, rowBox] = [await chip.boundingBox(), await row.boundingBox()];
+        expect(chipBox!.x + chipBox!.width, 'the secret chip stays inside the mirror card').toBeLessThanOrEqual(
+          rowBox!.x + rowBox!.width + 1,
+        );
+        await check(page, w, info, 'vm914-mirror-long-secret');
+        await expect(row).toContainText('manual pushes only');
+        await expect(row).toContainText('never pushed');
+        // The push_public gate is on by default: the note links to the gates setting.
+        await expect(card.getByTestId('mirror-gate-note')).toContainText(
+          'auto pushes to public mirrors still ask for your approval',
+        );
+        // Auto on, in place.
+        await row.getByRole('switch', { name: `Auto push to ${mirror}` }).click();
+        await expect(row.getByRole('switch', { name: `Auto push to ${mirror}` })).toHaveAttribute(
+          'aria-checked',
+          'true',
+        );
+        await expect.poll(async () => (await workspace()).mirrors.find((m) => m.name === mirror)?.auto).toBe(true);
+        // Edit: pick an existing vault secret instead.
+        await row.getByRole('button', { name: `Edit mirror ${mirror}` }).click();
+        dialog = page.getByRole('dialog');
+        await dialog.getByRole('radio', { name: 'Use existing secret' }).click();
+        await dialog.getByLabel('Search vault secrets for Credential').fill(secret);
+        await dialog.getByRole('option', { name: new RegExp(secret) }).click();
+        await dialog.getByRole('button', { name: 'Save' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(row).toContainText(secret);
+        const saved = (await workspace()).mirrors.find((m) => m.name === mirror)!;
+        expect(saved).toMatchObject({ credential: secret, auto: true });
+        // A private backup mirror (VM-1365): its auto pushes skip push_public, so the gate note goes; public again after.
+        await row.getByRole('button', { name: `Edit mirror ${mirror}` }).click();
+        dialog = page.getByRole('dialog');
+        await dialog.getByRole('switch', { name: 'Public mirror' }).click();
+        await expect(dialog).toContainText('Private backup: auto pushes skip the push_public gate.');
+        await check(page, w, info, 'vm1365-mirror-private');
+        await dialog.getByRole('button', { name: 'Save' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(row.getByTitle(/^Private mirror/)).toHaveText('private');
+        expect((await workspace()).mirrors.find((m) => m.name === mirror)).toMatchObject({ public: false, auto: true });
+        await row.getByRole('button', { name: `Edit mirror ${mirror}` }).click();
+        dialog = page.getByRole('dialog');
+        await dialog.getByRole('switch', { name: 'Public mirror' }).click();
+        await dialog.getByRole('button', { name: 'Save' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(row.getByTitle(/^Private mirror/)).toHaveCount(0);
+        expect((await workspace()).mirrors.find((m) => m.name === mirror)?.public).toBeUndefined();
+        // One theme since VM-1436: the screen sweeps render both.
+        {
+          const theme = 'light';
+          await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+          await page.reload();
+          await settle(page);
+          await check(page, w, info, `vm870-repos-mirrors-${theme}`);
+        }
+        // Push now with a branch choice: a mirror_push job for that branch.
+        await row.getByRole('button', { name: `Push now to ${mirror}` }).click();
+        dialog = page.getByRole('dialog');
+        const ws = await workspace();
+        await expect(dialog.getByLabel('Branch to push')).toHaveValue(ws.merge_to);
+        await dialog.getByLabel('Branch to push').fill(ws.merge_to);
+        await check(page, w, info, `vm870-mirror-push`);
+        await dialog.getByRole('button', { name: 'Push now' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(card).toContainText(`Push of ${ws.merge_to} to ${mirror} queued.`);
+        const jobs = await api<{ items: { kind: string; params: Record<string, unknown> }[] }>(
+          page,
+          '/jobs?filter[kind][eq]=mirror_push&limit=50',
+        );
+        expect(jobs.items.some((j) => j.params.mirror === mirror && j.params.branch === ws.merge_to)).toBe(true);
+        // Remove: the other mirrors (none here) are untouched, the secret is kept.
+        await row.getByRole('button', { name: `Remove mirror ${mirror}` }).click();
+        dialog = page.getByRole('dialog');
+        await dialog.getByRole('button', { name: 'Remove' }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(card.locator(`[data-mirror="${mirror}"]`)).toHaveCount(0);
+        expect((await workspace()).mirrors.some((m) => m.name === mirror)).toBe(false);
+
+        // Project settings: gates as checkboxes with descriptions and the value's source.
+        await page.evaluate(() => localStorage.setItem('vm-theme', 'light'));
+        await page.goto(`${base()}/projects/shop/settings?setting=gates`);
+        await settle(page);
+        const gates = page.locator('[data-setting="gates"]');
+        await expect(gates.getByRole('checkbox')).toHaveCount(4);
+        await expect(gates).toContainText('Push to public remotes');
+        await expect(gates).toContainText('auto pushes to repo mirrors');
+        await expect(gates.getByText('default', { exact: true }).first()).toBeVisible();
+        await check(page, w, info, 'vm870-settings-gates-light');
+        await page
+          .locator('[data-setting="gates"]')
+          .screenshot({ path: join(SHOTS, info.project.name, 'vm870-gates-row-light.png') });
+        const pushPublic = gates.getByRole('checkbox', { name: /Push to public remotes/ });
+        await expect(pushPublic).toBeChecked();
+        await pushPublic.uncheck();
+        await gates.getByLabel('Add a custom value to Gated actions').fill('send_email');
+        await gates.getByRole('button', { name: 'Add', exact: true }).click();
+        await page.getByTestId('save-bar').getByRole('button', { name: 'Save' }).click();
+        await expect(page.getByTestId('save-bar')).toHaveCount(0);
+        expect(await gatesOf()).toEqual(['publish', 'delete_data', 'hardware_write', 'send_email']);
+        await expect(gates.getByText('project', { exact: true }).first()).toBeVisible();
+        await page.evaluate(() => localStorage.setItem('vm-theme', 'dark'));
+        await page.reload();
+        await settle(page);
+        await check(page, w, info, 'vm870-settings-gates-dark');
+        await page
+          .locator('[data-setting="gates"]')
+          .screenshot({ path: join(SHOTS, info.project.name, 'vm870-gates-row-dark.png') });
+        // Without push_public the repo's mirrors show no approval note.
+        await page.goto(reposPage);
+        await settle(page);
+        await expect(card).toBeVisible();
+        await expect(page.getByTestId('mirror-gate-note')).toHaveCount(0);
+      } finally {
+        await page.evaluate(() => localStorage.removeItem('vm-theme')).catch(() => undefined);
+        await page.request.delete(`${base()}/api/v1/projects/shop/repos/${repo}?delete_secret=true`);
+        await page.request.patch(`${base()}/api/v1/projects/shop/config`, { data: { gates: null } });
+        await page.request.delete(`${base()}/api/v1/secrets/${secret}`);
+      }
+    },
+  );
+
+  await step(page, 'repos: adding an empty remote shows its warning', async () => {
+    const w = watch(page);
+    await page.route('**/api/v1/projects/*/repos', async (r) => {
+      if (r.request().method() !== 'POST') return r.fallback();
+      const body = r.request().postDataJSON() as { name: string; remote: string };
+      expect(body).not.toHaveProperty('default_branch');
+      await r.fulfill({
+        status: 201,
+        json: {
+          id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+          version: 1,
+          project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+          name: body.name,
+          role: 'code',
+          remote: body.remote,
+          path: body.name,
+          default_branch: 'main',
+          readonly: false,
+          push_allow: ['origin'],
+          push_deny: [],
+          agent_branch_pattern: 'vibem/run-{run}',
+          merge_to: 'main',
+          credential: null,
+          mirrors: [],
+          provider_access: false,
+          warnings: [
+            {
+              code: 'remote_empty',
+              message: 'the remote is empty: the first run starts without history and its merge creates main',
+            },
+          ],
+        },
+      });
+    });
+    await page.goto(`${base()}/projects/shop/repos`);
+    await page.getByRole('button', { name: 'Add repo' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByLabel('Default branch')).toHaveAttribute('autocomplete', 'off');
+    await dialog.getByLabel('Repo name').fill('внутрішній-репозиторій-з-дуже-довгою-назвою');
+    await dialog.getByLabel('Remote').fill('https://git.example/agent/vibemachine-internal.git');
+    await dialog.getByRole('button', { name: 'Add', exact: true }).click();
+    const note = page.getByRole('status').filter({ hasText: 'remote is not ready yet' });
+    await expect(note).toBeVisible();
+    await expect(note).toContainText('the first run starts without history');
+    await check(page, w, info, 'project-repos-remote-warning');
+    await note.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(note).toHaveCount(0);
+  });
+
+  await step(
+    page,
+    'workbench files: binary and too-large files offer Download of the raw file, the hint says so (VM-692)',
+    async () => {
+      const w = watch(page);
+      const font = 'assets/fonts/inter.woff2';
+      const video = 'assets/big-video.bin';
+      const huge = 'assets/dataset.tar';
+      const files: Record<string, { size: number; mime: string; too_large: boolean; hint: string }> = {
+        [font]: {
+          size: 2048,
+          mime: 'font/woff2',
+          too_large: false,
+          hint: 'Binary file (2 KB): use Download to open it.',
+        },
+        [video]: {
+          size: 3_000_000,
+          mime: 'application/octet-stream',
+          too_large: true,
+          hint: '2.9 MB is more than the 2.0 MB the viewer shows: use Download to get it.',
+        },
+        [huge]: {
+          size: 40 * 1024 * 1024,
+          mime: 'application/x-tar',
+          too_large: true,
+          hint: '40.0 MB is more than the 2.0 MB the viewer shows and more than the 32.0 MB a download carries: clone the repo to get it.',
+        },
+      };
+      // A ready node, a workspace repo and its tree (file APIs mocked).
+      await page.route('**/api/v1/nodes?*', async (r) => {
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: { status: string }[] };
+        await r.fulfill({
+          response: res,
+          json: { ...body, items: body.items.map((n) => ({ ...n, status: 'ready' })) },
+        });
+      });
+      await page.route('**/api/v1/projects/*/repos?*', async (r) => {
+        if (r.request().method() !== 'GET') return r.fallback();
+        await r.fulfill({
+          json: {
+            items: [
+              {
+                id: '01JZZZZZZZZZZZZZZZZZZZZZZZ',
+                version: 1,
+                project_id: '01JZZZZZZZZZZZZZZZZZZZZZZY',
+                name: 'storefront',
+                role: 'workspace',
+                remote: null,
+                path: '.',
+                default_branch: 'main',
+                readonly: false,
+                push_allow: [],
+                push_deny: [],
+                agent_branch_pattern: 'vibem/run-{run}',
+                merge_to: 'main',
+                credential: null,
+                mirrors: [],
+                provider_access: false,
+              },
+            ],
+            next_cursor: null,
+          },
+        });
+      });
+      await page.route('**/api/v1/projects/*/files/tree*', (r) =>
+        r.fulfill({
+          json: {
+            commit: 'abcdef0123456789abcdef0123456789abcdef01',
+            truncated: false,
+            entries: [
+              { path: 'assets', type: 'dir', size: null },
+              { path: 'assets/fonts', type: 'dir', size: null },
+              ...Object.entries(files).map(([path, f]) => ({ path, type: 'file', size: f.size })),
+            ],
+          },
+        }),
+      );
+      await page.route('**/api/v1/projects/*/files/read*', (r) => {
+        const path = new URL(r.request().url()).searchParams.get('path')!;
+        return r.fulfill({ json: { path, encoding: null, content: null, ...files[path]! } });
+      });
+      // One theme since VM-1436: the screen sweeps render both.
+      {
+        const theme = 'light';
+        await page.goto(`${base()}/`);
+        await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+        // Binary: the hint points at Download, and Download saves the file's bytes.
+        await page.goto(`${base()}/projects/shop/workbench/files?path=${encodeURIComponent(font)}`);
+        await settle(page);
+        await expect(page.getByText('Binary file — no preview.')).toBeVisible();
+        await expect(page.getByText('Binary file (2 KB): use Download to open it.')).toBeVisible();
+        const download = page.getByRole('link', { name: 'Download inter.woff2' });
+        await expect(download).toBeVisible();
+        const [saved] = await Promise.all([page.waitForEvent('download'), download.click()]);
+        expect(saved.suggestedFilename()).toBe('inter.woff2');
+        // Routes do not see download requests (no node here, so no bytes): the bytes are checked in
+        // packages/master/test/files.e2e (a real master and node); here the click downloads the shown path's raw file.
+        expect(new URL(saved.url()).pathname).toMatch(/\/files\/raw$/);
+        expect(new URL(saved.url()).searchParams.get('path')).toBe(font);
+        await check(page, w, info, `vm692-binary-${theme}`);
+
+        // Too large to show: Download links to the raw file of the shown repo.
+        await page.goto(`${base()}/projects/shop/workbench/files?path=${encodeURIComponent(video)}`);
+        await settle(page);
+        await expect(page.getByText('Too large to show here.')).toBeVisible();
+        await expect(page.getByText(/use Download to get it\.$/)).toBeVisible();
+        const link = page.getByRole('link', { name: 'Download big-video.bin' });
+        expect(await link.getAttribute('href')).toMatch(/\/files\/raw\?repo=storefront&path=assets%2Fbig-video\.bin$/);
+        await check(page, w, info, `vm692-too-large-${theme}`);
+
+        // Above the download limit: no Download, and the hint does not promise one.
+        await page.goto(`${base()}/projects/shop/workbench/files?path=${encodeURIComponent(huge)}`);
+        await settle(page);
+        await expect(page.getByText(/clone the repo to get it\.$/)).toBeVisible();
+        await expect(page.getByRole('link', { name: /^Download/ })).toHaveCount(0);
+        await check(page, w, info, `vm692-download-limit-${theme}`);
+      }
+    },
+  );
+
+  await step(
+    page,
+    'repos: pull request integration, issue sync and the review card; task and run link the PR (VM-775)',
+    async () => {
+      const w = watch(page);
+      const projects = await api<{ items: (Item & { slug?: string })[] }>(page, '/projects?limit=100');
+      const shop = projects.items.find((p) => p.slug === 'shop')!;
+      const tasks = (await api<{ items: (Item & { key: string })[] }>(page, `/projects/${shop.id}/tasks?limit=3`))
+        .items;
+      expect(tasks.length).toBeGreaterThan(1);
+      const run = (await api<{ items: Item[] }>(page, `/runs?project=${shop.id}&limit=1`)).items[0]!;
+      const prUrl = 'https://gitea.example.com/vibem/shop-checkout/pulls/12';
+      await page.route('**/api/v1/git/provider', (r) =>
+        r.fulfill({
+          json: {
+            kind: 'gitea',
+            ok: true,
+            url: 'https://gitea.example.com',
+            owner: 'vibem',
+            version: '1.24.0',
+            error: null,
+            capabilities: {
+              repos: true,
+              scoped_tokens: true,
+              pull_requests: true,
+              branch_protection: true,
+              merge: true,
+              push_events: true,
+            },
+            mode: 'admin',
+            poll_minutes: 5,
+          },
+        }),
+      );
+      await page.route('**/api/v1/git/providers?*', (r) => r.fulfill({ json: { items: [], next_cursor: null } }));
+      const repo = <T extends Record<string, unknown>>(over: T) => ({
+        version: 1,
+        project_id: shop.id,
+        readonly: false,
+        push_allow: [],
+        push_deny: [],
+        agent_branch_pattern: 'vibem/run-{run}',
+        default_branch: 'main',
+        merge_to: 'main',
+        credential: null,
+        mirrors: [],
+        provider_access: true,
+        integration: 'direct',
+        issue_sync: false,
+        ...over,
+      });
+      let code = repo({
+        id: '01JZZZZZZZZZZZZZZZZZZZZZZ1',
+        name: 'оформлення-замовлення-checkout-service',
+        role: 'code',
+        remote: 'https://gitea.example.com/vibem/shop-checkout.git',
+        path: 'repos/checkout',
+        merge_to: 'develop',
+      });
+      const repos = () => [
+        repo({
+          id: '01JZZZZZZZZZZZZZZZZZZZZZZ0',
+          name: 'workspace',
+          role: 'workspace',
+          remote: 'https://gitea.example.com/vibem/shop-workspace.git',
+          path: '.',
+        }),
+        code,
+        repo({
+          id: '01JZZZZZZZZZZZZZZZZZZZZZZ2',
+          name: 'theme',
+          role: 'reference',
+          remote: 'https://github.com/me/theme.git',
+          path: 'repos/theme',
+          readonly: true,
+        }),
+      ];
+      const patches: Record<string, unknown>[] = [];
+      await page.route('**/api/v1/projects/*/repos?*', (r) =>
+        r.request().method() === 'GET' ? r.fulfill({ json: { items: repos(), next_cursor: null } }) : r.fallback(),
+      );
+      await page.route('**/api/v1/projects/*/repos/*', async (r) => {
+        if (r.request().method() !== 'PATCH') return r.fallback();
+        const body = r.request().postDataJSON() as Record<string, unknown>;
+        patches.push(body);
+        code = { ...code, ...body, version: (code.version as number) + 1 };
+        await r.fulfill({ json: code });
+      });
+      const link = <T extends Record<string, unknown>>(over: T) => ({
+        version: 1,
+        project_id: shop.id,
+        repo_id: code.id,
+        run_id: null,
+        head: null,
+        base: null,
+        seen: { comment: 0, review: 0 },
+        created_at: new Date(Date.now() - 3600_000).toISOString(),
+        updated_at: new Date(Date.now() - 600_000).toISOString(),
+        ...over,
+      });
+      const links = [
+        link({
+          id: '01JLINK0000000000000000001',
+          kind: 'pull_request',
+          number: 12,
+          url: prUrl,
+          title: `${tasks[0]!.key}: Оформлення замовлення — apply VAT per country with a very long title that has to wrap`,
+          state: 'open',
+          run_id: run.id,
+          task_ids: [tasks[0]!.id, tasks[1]!.id],
+          head: 'vibem/run-01M93CF3RGZ2M4W6X01JDGDBT5',
+          base: 'develop',
+        }),
+        link({
+          id: '01JLINK0000000000000000002',
+          kind: 'issue',
+          number: 31,
+          url: 'https://gitea.example.com/vibem/shop-checkout/issues/31',
+          title: 'Broken checkout on Safari',
+          state: 'open',
+          task_ids: [tasks[1]!.id],
+        }),
+        link({
+          id: '01JLINK0000000000000000003',
+          kind: 'pull_request',
+          number: 9,
+          url: 'https://gitea.example.com/vibem/shop-checkout/pulls/9',
+          title: 'Older work',
+          state: 'merged',
+          task_ids: [],
+        }),
+      ];
+      await page.route('**/api/v1/projects/*/git-links?*', (r) => {
+        const want = new URL(r.request().url()).searchParams.get('filter[task_ids]');
+        return r.fulfill({
+          json: { items: want ? links.filter((l) => l.task_ids.includes(want)) : links, next_cursor: null },
+        });
+      });
+      const comment = (id: string, minAgo: number, body: string, extra: Record<string, unknown> = {}) => ({
+        id,
+        seq: 1,
+        ts: new Date(Date.now() - minAgo * 60_000).toISOString(),
+        type: 'git.comment',
+        project_id: shop.id,
+        actor: 'system',
+        summary: 'owner commented',
+        data: {
+          link_id: '01JLINK0000000000000000001',
+          repo: 'checkout',
+          kind: 'pull_request',
+          number: 12,
+          url: prUrl,
+          author: 'owner',
+          body,
+          path: null,
+          review_state: null,
+          task_ids: [],
+          ...extra,
+        },
+      });
+      await page.route('**/api/v1/activity?*', (r) =>
+        new URL(r.request().url()).searchParams.get('type') === 'git.comment'
+          ? r.fulfill({
+              json: {
+                items: [
+                  comment('01JEV00000000000000000001', 5, 'Please split the VAT table per country.', {
+                    review_state: 'REQUEST_CHANGES',
+                  }),
+                  comment('01JEV00000000000000000002', 20, 'Rename this — коментар українською.', {
+                    path: 'src/checkout/vat-rates-per-country.ts',
+                  }),
+                ],
+                next_cursor: null,
+              },
+            })
+          : r.fallback(),
+      );
+      let synced = 0;
+      await page.route('**/api/v1/projects/*/git/sync', (r) => {
+        synced++;
+        return r.fulfill({
+          json: {
+            pull_requests: 2,
+            issues: 1,
+            comments: 1,
+            merged: 0,
+            closed: 0,
+            tasks_created: 0,
+            tasks_done: 0,
+            tasks_reopened: 1,
+            tasks_cancelled: 0,
+            issues_closed: 0,
+            errors: [],
+          },
+        });
+      });
+
+      // Both repo rows open (VM-1446: the integration sits in a row's details).
+      await page.goto(`${base()}/projects/shop/settings?section=repos&repo=theme,${code.name as string}`);
+      const card = page.locator('[aria-label="Review"]');
+      await expect(card.getByText('Open pull requests · 1')).toBeVisible();
+      const pr = card.locator('[data-testid="git-link"]').first();
+      await expect(pr.getByRole('link', { name: /#12/ })).toHaveAttribute('href', prUrl);
+      await expect(pr).toContainText(tasks[0]!.key);
+      await expect(pr).toContainText('vibem/run-01M93CF3RGZ2M4W6X01JDGDBT5 → develop');
+      await expect(pr).toContainText('Please split the VAT table per country.');
+      await expect(pr).toContainText('request changes');
+      await expect(card.getByText('Synced issues · 1')).toBeVisible();
+      await expect(card.getByText('Merged and closed pull requests · 1')).toBeVisible();
+      // The reference repo has no integration; the code repo's is direct and switches to pull request.
+      await expect(page.getByRole('radiogroup', { name: 'Integration of theme' })).toHaveCount(0);
+      const integration = page.getByRole('radiogroup', { name: `Integration of ${code.name as string}` });
+      await expect(integration.getByRole('radio', { name: 'direct' })).toHaveAttribute('aria-checked', 'true');
+      await check(page, w, info, 'repos-review');
+
+      await integration.getByRole('radio', { name: 'pull request' }).click();
+      await expect(integration.getByRole('radio', { name: 'pull request' })).toHaveAttribute('aria-checked', 'true');
+      await expect(page.getByText('Runs open a pull request into develop')).toBeVisible();
+      const repoCard = page.locator('[data-testid="repo-integration"]').filter({ has: integration });
+      await repoCard.getByRole('checkbox', { name: /Sync issues/ }).click();
+      await expect(repoCard.getByRole('checkbox', { name: /Sync issues/ })).toBeChecked();
+      expect(patches).toEqual([{ integration: 'pull_request' }, { issue_sync: true }]);
+
+      await page.getByRole('button', { name: 'Sync now' }).click();
+      await expect(page.getByRole('status').filter({ hasText: 'Synced:' })).toContainText(
+        'checked 2 pull requests and 1 issue, 1 new comment, 1 task back to ready',
+      );
+      expect(synced).toBe(1);
+      await check(page, w, info, 'repos-review-synced');
+
+      // The task drawer lists the task's pull request and issue.
+      await page.goto(`${base()}/projects/shop/board?task=${tasks[1]!.key}`);
+      const links2 = page.locator('[data-testid="task-git-links"]');
+      await expect(links2.getByRole('link', { name: /#12/ })).toHaveAttribute('href', prUrl);
+      await expect(links2.getByRole('link', { name: /#31/ })).toBeVisible();
+      await check(page, w, info, 'task-git-links');
+
+      // The run log's merge step links the pull request.
+      await page.route(`**/api/v1/runs/${run.id}/log*`, (r) =>
+        r.fulfill({
+          json: {
+            items: [
+              {
+                seq: 1,
+                step: 'merge',
+                state: 'ok',
+                at: new Date().toISOString(),
+                duration_ms: 900,
+                source: 'master',
+                detail: `vibem/run-01M93CF3RGZ2M4W6X01JDGDBT5 (checkout) pull request #12 opened into develop: ${prUrl}`,
+                output: null,
+                hint: null,
+              },
+            ],
+            next_cursor: null,
+          },
+        }),
+      );
+      await page.goto(`${base()}/projects/shop/runs/${run.id}?tab=log`);
+      const merge = page.locator('[data-step="merge"]');
+      await expect(merge).toContainText('pull request #12 opened into develop');
+      await expect(merge.getByRole('link', { name: prUrl })).toHaveAttribute('href', prUrl);
+      await check(page, w, info, 'run-log-pr-opened');
+    },
+  );
+});
+
+test('workshop: automations and schedules', async ({ page }, info) => {
+  test.setTimeout(180_000);
+  await step(page, 'automations: a webhook signing secret is pasted into the vault, never echoed (VM-82)', async () => {
+    const w = watch(page);
+    const bodies: unknown[] = [];
+    await page.route('**/api/v1/automations', async (r) => {
+      if (r.request().method() !== 'POST') return r.continue();
+      bodies.push(r.request().postDataJSON());
+      return r.fulfill({ status: 400, json: { error: { code: 'validation_failed', message: 'stopped by the test' } } });
+    });
+    await page.goto(`${base()}/settings?section=automations`);
+    await settle(page);
+    await page.getByRole('button', { name: 'Add rule' }).click();
+    const dialog = page.getByRole('dialog', { name: 'New rule' });
+    await dialog.getByLabel('Name').fill('notify ci');
+    await dialog.getByPlaceholder('run.ended, task.updated').fill('run.ended');
+    await dialog.locator('label:has-text("Then") select').selectOption('webhook');
+    await dialog.getByPlaceholder('https://example.com/hooks/vibemachine').fill('https://hooks.example.test/in');
+    await dialog.getByLabel('Signing secret (optional) value').fill('pasted-hmac-0123456789');
+    await expect(dialog.getByText('Stored encrypted in the vault for you')).toBeVisible();
+    await check(page, w, info, 'automation-webhook-secret');
+    await dialog.getByRole('button', { name: 'Add rule' }).click();
+    await expect.poll(() => bodies.length).toBe(1);
+    expect((bodies[0] as { then: unknown }).then).toEqual({
+      kind: 'webhook',
+      url: 'https://hooks.example.test/in',
+      secret: { value: 'pasted-hmac-0123456789' },
+    });
+  });
+
+  await step(page, 'interaction: run a runbook asks for its inputs (task 331)', async () => {
+    const w = watch(page);
+    await page.goto(`${base()}/projects/tcl-tv-cleanup/runbooks`);
+    await settle(page);
+    await page
+      .getByRole('listitem', { name: 'Runbook Re-apply debloat' })
+      .getByRole('button', { name: 'Run Re-apply debloat now' })
+      .click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByRole('button', { name: 'Run now' })).toBeDisabled();
+    await dialog.getByLabel('Input ip').fill('10.0.1.61');
+    await expect(dialog.getByRole('button', { name: 'Run now' })).toBeEnabled();
+    await check(page, w, info, 'runbook-run-dialog');
+  });
+
+  await step(
+    page,
+    'workshop pages show no scheduler banner; product pages and the dashboard keep it (VM-707)',
+    async () => {
+      const w = watch(page);
+      const banner = page.getByRole('status').filter({ hasText: 'Scheduler is off' });
+      // The seeded master runs with the scheduler off: a product project and the dashboard say so.
+      for (const path of ['/projects/shop', '/']) {
+        await page.goto(`${base()}${path}`);
+        await settle(page);
+        await expect(banner, path).toBeVisible();
+        await expect(banner, path).toContainText('runs start only manually (Run now)');
+      }
+      // A workshop is not scheduled (chat and runbooks): none of its tabs shows the banner.
+      for (const tab of ['', '/runs', '/runbooks', '/chats']) {
+        await page.goto(`${base()}/projects/tcl-tv-cleanup${tab}`);
+        await settle(page);
+        await expect(page.getByRole('heading', { name: 'TCL TV cleanup' }).first()).toBeVisible();
+        await expect(banner, `workshop${tab || ' chat'}`).toHaveCount(0);
+      }
+      await check(page, w, info, 'workshop-no-scheduler-banner');
+      expect(w.problems, 'workshop-no-scheduler-banner: errors').toEqual([]);
+    },
+  );
+
+  await step(
+    page,
+    'workshop runbooks: one row each, the policy switch only with a schedule or trigger (VM-429, VM-1445)',
+    async () => {
+      const w = watch(page);
+      // One theme since VM-1436: the screen sweeps render both.
+      {
+        const theme = 'light';
+        await page.goto(`${base()}/projects/tcl-tv-cleanup/runbooks`);
+        await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
+        await page.reload();
+        await settle(page);
+        // VM-1445: AutomationRow rows (listitems); Edit/Schedule/Delete in the row's ⋮ menu.
+        const debloat = page.getByRole('listitem', { name: 'Runbook Re-apply debloat' });
+        const firmware = page.getByRole('listitem', { name: 'Runbook Firmware check' });
+        await expect(firmware).toContainText('on demand only');
+        await expect(firmware.getByRole('radiogroup')).toHaveCount(0);
+        await expect(firmware).not.toContainText('When scheduled');
+        await expect(debloat).toContainText('When scheduled');
+        // A device trigger (VM-31): shown on the row, and its runs follow the ask | auto switch.
+        const reconnect = page.getByRole('listitem', { name: 'Runbook Check ads after reconnect' });
+        await expect(reconnect).toContainText('when TCL TV comes online');
+        await expect(reconnect).toContainText('When triggered');
+        await expect(reconnect.getByRole('radiogroup')).toBeVisible();
+        if (theme === 'light') {
+          await reconnect.getByRole('button', { name: 'Check ads after reconnect: edit, schedule, delete' }).click();
+          await reconnect.getByRole('menuitem', { name: 'Edit Check ads after reconnect' }).click();
+          const dialog = page.getByRole('dialog');
+          const device = dialog.getByRole('textbox', { name: /Run when this device comes online/ });
+          await expect(device).toHaveValue('TCL TV');
+          // A required input with a trigger: nobody could give its value.
+          await dialog.getByRole('button', { name: 'Input' }).click();
+          await dialog.getByRole('textbox', { name: 'Input 1 name' }).fill('ip');
+          await expect(dialog).toContainText('A device trigger needs a default for every input (ip).');
+          await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
+          await settle(page);
+          await check(page, w, info, 'workshop-runbook-trigger-dialog');
+          await dialog.getByRole('button', { name: 'Cancel' }).click();
+        }
+        await check(page, w, info, `workshop-runbooks-${theme}`);
+      }
+      // A product's empty Runbooks section (Automation tab, VM-1445) uses product copy (the example of the TV workshop
+      // belongs there only).
+      await page.goto(`${base()}/projects/shop/runbooks`);
+      await settle(page);
+      const empty = page.getByRole('region', { name: 'Runbooks', exact: true });
+      await expect(empty).toContainText('No runbooks yet.');
+      await expect(empty).toContainText('Ask the controller');
+      await expect(empty).not.toContainText(/TV|in a chat/);
+    },
+  );
+
+  await step(
+    page,
+    'workshop chat: the wake row and the attached repos show what the fetch brought (VM-772)',
+    async () => {
+      const w = watch(page);
+      const shop = await api<Item>(page, '/projects/shop');
+      const tv = await api<Item>(page, '/projects/tcl-tv-cleanup');
+      const runs = (
+        await api<{ items: (Item & { mode: string; started_at: string })[] }>(page, `/runs?project=${shop.id}&limit=50`)
+      ).items;
+      const chat = runs.find((r) => r.mode === 'chat' && r.status === 'stopped')!;
+      expect(chat, 'seeded stopped Shop chat').toBeTruthy();
+      // The wake follows the owner's first message (the seeded chat's start time predates its input event).
+      const input = (await api<{ items: { ts: string }[] }>(page, `/activity?type=run.input&run=${chat.id}&limit=1`))
+        .items[0]!;
+      const head = '4f1a2c9' + 'e'.repeat(33);
+      const fetchedEvent = (projectId: string, runId: string, ts: string) => ({
+        id: '01JEVWAKE0000000000000001',
+        seq: 1,
+        ts,
+        type: 'run.repos_fetched',
+        project_id: projectId,
+        actor: 'node:01JNODE',
+        summary: 'fetched uad (6 new commits)',
+        run_id: runId,
+        data: {
+          workshop: true,
+          repos: [
+            { repo: 'uad', branch: 'main', before: 'a'.repeat(40), after: head, new_commits: 6 },
+            { repo: 'scripts-довгий-репозиторій', branch: 'main', before: head, after: head, new_commits: 0 },
+          ],
+        },
+      });
+      await page.route('**/api/v1/activity?*', (r) => {
+        const q = new URL(r.request().url()).searchParams;
+        if (q.get('type') !== 'run.repos_fetched') return r.fallback();
+        const item = q.get('run')
+          ? fetchedEvent(shop.id, chat.id, new Date(Date.parse(input.ts) + 500).toISOString())
+          : fetchedEvent(tv.id, '01JRUNTV00000000000000001', new Date(Date.now() - 25 * 60_000).toISOString());
+        return r.fulfill({ json: { items: [item], next_cursor: null } });
+      });
+
+      await page.goto(`${base()}/projects/shop/chats/${chat.id}`);
+      await settle(page);
+      const wake = page.getByRole('button', { name: /wake/ }).filter({ hasText: 'workspace restored' }).first();
+      await expect(wake).toBeVisible();
+      await expect(wake).toContainText('fetched uad (main → 4f1a2c9, 6 new commits)');
+      await check(page, w, info, 'workshop-wake-row');
+      await wake.click();
+      await expect(page.getByText('aaaaaaa..4f1a2c9')).toBeVisible();
+
+      await page.goto(`${base()}/projects/tcl-tv-cleanup`);
+      await settle(page);
+      const repo = page.getByLabel('Repo uad');
+      await expect(repo.locator('[data-testid="repo-fetch"]')).toContainText(/main\s*→ 4f1a2c9/);
+      await expect(repo).toContainText('fetched 25 min ago');
+      await expect(repo).toContainText('6 new');
+      await check(page, w, info, 'workshop-attached-fetched');
+    },
+  );
+
+  await step(
+    page,
+    'global schedule runs the live smoke tests; project schedules do not offer it (VM-822)',
+    async () => {
+      const w = watch(page);
+      const tag = info.project.name.replace(/\W+/g, '-');
+      const name = `Nightly live smoke ${tag}`;
+      await page.goto(`${base()}/settings?section=automations`);
+      await settle(page);
+      const schedules = page.getByRole('region', { name: 'Schedules' });
+      await schedules.getByRole('button', { name: 'Add schedule' }).click();
+      const dialog = page.getByRole('dialog', { name: 'New schedule' });
+      await expect(dialog).toBeVisible();
+      await dialog.getByRole('textbox', { name: 'Name' }).fill(name);
+      await dialog.getByRole('combobox', { name: 'Then' }).selectOption('integration_smoke');
+      await expect(dialog).toContainText('test-account tokens stored as SMOKE_* secrets');
+      await expect(dialog).not.toContainText('schedule.fired only');
+      await check(page, w, info, 'schedule-live-smoke-dialog');
+      await dialog.getByRole('button', { name: 'Add schedule' }).click();
+      await expect(dialog).toBeHidden();
+      const row = schedules.getByRole('listitem').filter({ hasText: name });
+      await expect(row).toContainText('live smoke of every cloud provider');
+      // Run now: the master checks every provider; the seeded master has no SMOKE_* tokens, so all are skipped and one
+      // owner check lists them.
+      await row.getByRole('button', { name: `Run ${name} now` }).click();
+      await expect
+        .poll(async () => {
+          const items = await api<{ items: { dedup_key: string | null; title: string }[] }>(
+            page,
+            '/inbox?filter[status]=open&filter[type]=owner_task&limit=200',
+          );
+          return items.items.find((i) => i.dedup_key === 'live-smoke:tokens')?.title ?? null;
+        })
+        .toMatch(/^Live smoke: \d+ providers need test-account tokens$/);
+      await check(page, w, info, 'schedule-live-smoke-row');
+      // Clean up (other screens list global schedules).
+      await row.getByRole('button', { name: `${name}: edit, delete` }).click();
+      await row.getByRole('menuitem', { name: `Delete ${name}` }).click();
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: /^Delete/ })
+        .click();
+      await expect(row).toHaveCount(0);
+      // A project schedule cannot pick it: the tokens are global.
+      await page.goto(`${base()}/projects/shop/automations`);
+      await settle(page);
+      await page.getByRole('region', { name: 'Schedules' }).getByRole('button', { name: 'Add schedule' }).click();
+      const projectDialog = page.getByRole('dialog', { name: 'New schedule' });
+      await expect(
+        projectDialog.getByRole('combobox', { name: 'Then' }).locator('option[value="integration_smoke"]'),
+      ).toHaveCount(0);
+      await projectDialog.getByRole('button', { name: 'Cancel' }).click();
+      expect(w.problems).toEqual([]);
+    },
+  );
+});
+
+// VM-69: adding a repo whose remote is empty shows the master's warnings until dismissed; the form never autofills
+// the default branch. The answer is mocked (the seeded master cannot reach a real remote).
+
+// VM-117: runs that cannot start for a reason the owner must fix show a banner under the project header.
+
+// VM-411: the master refuses to remove the workspace repo, so its card offers no Remove; other repos keep theirs.
+
+// VM-775 (SPEC §17.13): the Repos tab's integration controls and review card, the task drawer's pull request and the
+// run log's merge step. The seeded master's provider is the built-in server (no pull requests): the provider, repos,
+// links, comments and the sync are mocked on a Gitea; tasks and the run are the seeded shop's.
+
+// VM-772: the wake step of a workshop chat as a system tool row (what fetching the attached repos brought) and the
+// attached repos' real fetch head and time in the workshop's right column. The `run.repos_fetched` events are mocked
+// (the seeded workshop has no chat; a seeded one would change the VM-712 screens), the chat is the seeded Shop one.

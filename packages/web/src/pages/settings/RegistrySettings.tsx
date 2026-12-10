@@ -20,7 +20,7 @@ const KIND_HINT: Record<string, string> = {
   builtin:
     "VibeMachine's own registry, served by the master on its port over TLS with its internal CA: nothing to set up, and no machine needs insecure-registries.",
   none: "Each node keeps the images it builds in its own Docker store (today's behaviour).",
-  gitea: 'The container registry of a Gitea git provider (Gitea Packages): the bundled one or your own.',
+  gitea: 'The container registry of a Gitea git provider (Gitea Packages).',
   external: 'Any OCI registry: GHCR, Docker Hub, Harbor, a self-hosted registry…',
 };
 

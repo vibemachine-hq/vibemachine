@@ -9,8 +9,8 @@ describe('sessionMcpEnv (task 350, decision 61)', () => {
   it('passes the mode allowlist to the built-in vibem server', () => {
     // Controllers: the small structured-write set (task VM-854); the CLI is their primary interface.
     expect(sessionMcpEnv(vibem, config, 'controller').VIBEM_MCP_TOOLS).toBe(
-      'create_task,update_task,bulk_tasks,add_task_attachments,create_memory,update_memory,create_inbox_item,' +
-        'answer_inbox_item,add_inbox_message',
+      'create_task,update_task,bulk_tasks,add_task_attachments,send_chat_files,create_memory,update_memory,' +
+        'create_inbox_item,answer_inbox_item,add_inbox_message',
     );
     expect(sessionMcpEnv(vibem, config, 'dev').VIBEM_MCP_TOOLS).toBe('tasks,memory,inbox,push_run');
   });

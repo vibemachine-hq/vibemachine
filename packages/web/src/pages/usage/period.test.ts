@@ -8,7 +8,6 @@ import {
   parseDay,
   periodOf,
   previousLabel,
-  writeParams,
   previousOf,
   windowQuery,
 } from './period.js';
@@ -83,25 +82,5 @@ describe('Usage periods (VM-1012)', () => {
     expect(windowQuery({ since: 'a', until: 'b' })).toEqual({ since: 'a', until: 'b' });
     expect(historyQuery(p('range=30d'))).toEqual({ range: '30d' });
     expect(historyQuery(p('range=today'))).toEqual({ since: p('range=today').since });
-  });
-});
-
-describe('writeParams (VM-1307)', () => {
-  it('From then To before the page re-renders keeps both days', () => {
-    // Rendered after the Custom click: today/today. The router has not rendered either change yet.
-    const rendered = new URLSearchParams('range=custom&from=2026-12-08&to=2026-12-08');
-    const a = writeParams(rendered, null, { from: '2026-12-05' });
-    const b = writeParams(rendered, a, { to: '2026-12-07' });
-    expect(b.next.toString()).toBe('range=custom&from=2026-12-05&to=2026-12-07');
-    // The rendered params are never mutated.
-    expect(rendered.get('from')).toBe('2026-12-08');
-  });
-
-  it('builds on newly rendered params once the page renders them (a back navigation wins)', () => {
-    const first = new URLSearchParams('range=custom&from=2026-12-01&to=2026-12-02');
-    const a = writeParams(first, null, { to: '2026-12-03' });
-    const later = new URLSearchParams('range=30d');
-    const b = writeParams(later, a, { metric: 'tokens', from: null });
-    expect(b.next.toString()).toBe('range=30d&metric=tokens');
   });
 });

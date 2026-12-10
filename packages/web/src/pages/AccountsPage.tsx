@@ -21,7 +21,7 @@ import {
 } from '@vibem/shared';
 import { ArrowDown, ArrowUp, KeyRound, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { AccountColorPicker, AccountLabel, accountColor } from '../ui/accountColors.js';
 import { tokens } from '../ui/format.js';
@@ -35,6 +35,7 @@ import { Button, Dialog, Segmented, Toggle } from './controls.js';
 import { startOfToday } from './DashboardPage.js';
 import { ageLabel, limitedUntil, providerWindow, shownState, useLimitResetNow } from '../ui/limits.js';
 import { useNodeList } from './NodesPage.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 
 export const ACCOUNTS_KEYS = {
   list: ['accounts', 'list'] as const,
@@ -293,7 +294,7 @@ function patchError(err: unknown): string {
 type View = 'limits' | 'logins';
 
 export function AccountsPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const view: View = params.get('view') === 'logins' ? 'logins' : 'limits';
   const accounts = useAccounts();
   const config = useGlobalConfig();
@@ -355,10 +356,15 @@ export function AccountsPage() {
 
   const providers = new Set(accounts.data.map((a) => a.provider)).size;
   const setView = (v: View) => {
-    const next = new URLSearchParams(params);
-    if (v === 'limits') next.delete('view');
-    else next.set('view', v);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v === 'limits') next.delete('view');
+        else next.set('view', v);
+        return next;
+      },
+      { replace: true },
+    );
   };
   return (
     <div className="mx-auto flex max-w-[1240px] flex-col gap-4">

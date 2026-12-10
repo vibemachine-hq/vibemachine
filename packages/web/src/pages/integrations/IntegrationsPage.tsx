@@ -36,6 +36,7 @@ import { Button, Dialog } from '../controls.js';
 import { SECRETS_KEY } from '../settings/GlobalSettings.js';
 import { LegacyPanel } from './LegacyPanels.js';
 import { McpForAgents } from './McpForAgents.js';
+import { PermissionsList } from './PermissionsList.js';
 import { INTEGRATIONS_KEY, useIntegrations } from './query.js';
 import {
   addedNotify,
@@ -392,6 +393,7 @@ function IntegrationCard({
           ) : null}
         </dl>
         <McpForAgents entry={i} />
+        <PermissionsList check={result !== null && typeof result !== 'string' ? result : i.last_test} />
         {healthError ? <p className="text-[12px] [overflow-wrap:anywhere] text-red">{sentence(healthError)}</p> : null}
         {resultText !== null ? (
           <p

@@ -27,6 +27,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   revertTask: 'tasks.revert_own',
   // Memory
   listMemory: 'memory.read',
+  getMemory: 'memory.read',
   getProjectState: 'memory.read',
   createMemory: 'memory.write',
   updateMemory: 'memory.edit',
@@ -80,6 +81,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   steerRun: 'runs.steer',
   editRunInput: 'runs.steer',
   removeRunInput: 'runs.steer',
+  stopRunTurn: 'runs.steer',
+  rerunRunInput: 'runs.steer',
   // Activity
   search: 'activity.search',
   listActivity: 'activity.read',
@@ -108,6 +111,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getArtifact: 'artifacts.read',
   getArtifactContent: 'artifacts.read',
   uploadArtifact: 'artifacts.create',
+  // VM-1414: files for the owner are stored as artifacts of the session.
+  sendChatFiles: 'artifacts.create',
   addTaskAttachments: 'artifacts.create',
   deleteArtifact: 'artifacts.delete',
   // Git and repos
@@ -297,6 +302,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   resumeProject: 'projects.manage',
   completeProject: 'projects.manage',
   archiveProject: 'projects.manage',
+  deleteProject: 'projects.delete_own',
+  getDeletionPlan: 'projects.delete_own',
   pruneProject: 'projects.manage',
   listPausePoints: 'projects.manage',
   createPausePoint: 'projects.manage',

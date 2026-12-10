@@ -75,6 +75,12 @@ export const GLOBAL_OPTIONS: Record<string, OptionSpec> = {
     description:
       "a call that needs the owner's approval: wait up to <s> s for it and print the result (controllers: 120 by default, 0 = do not wait; $VIBEM_APPROVAL_WAIT)",
   },
+  why: {
+    type: 'string',
+    value: '<text>',
+    description:
+      'sessions: why you make an owner-only call, shown on the owner_action card it becomes in your chat (VM-1419)',
+  },
 };
 
 export const LIST_OPTIONS: Record<string, OptionSpec> = {

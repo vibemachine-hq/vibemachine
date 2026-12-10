@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { LaneView, Project, Run, Task } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { StaticRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import {
@@ -81,7 +81,17 @@ const lanes = [
 const run = (id: string, over: Partial<Run>) =>
   ({ id, mode: 'dev', status: 'running', lane_id: null, task_ids: [], started_at: now, ...over }) as unknown as Run;
 
-function render(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[] } = {}) {
+function render(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[]; open?: boolean } = {}) {
+  // The lanes chip opens its panel from the stored choice (VM-1441: collapsed by default).
+  if (opts.open) vi.stubGlobal('localStorage', { getItem: () => 'open', setItem: () => {} });
+  try {
+    return renderBoard(path, opts);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}
+
+function renderBoard(path: string, opts: { lanes?: LaneView[]; max?: number; runs?: Run[] }) {
   const c = new QueryClient();
   c.setQueryData(boardKey(P), tasks);
   c.setQueryData(milestonesKey(P), []);
@@ -112,14 +122,14 @@ describe('lane colours (VM-424)', () => {
 });
 
 describe('lanes on the board (task 476)', () => {
-  it('one stream by default: no lanes panel, no Lanes view', () => {
+  it('one stream by default: no lanes panel; the Lanes view is offered anyway (VM-1440: it opens a lane)', () => {
     const html = render('/projects/shop/board');
     expect(html).not.toContain('parallel lanes');
-    expect(html).not.toContain('>Lanes<');
+    expect(html).toMatch(/role="radio"[^>]*>Lanes</);
   });
 
   it('lanes allowed but none open: the limit chip, + Lane and a hint', () => {
-    const html = render('/projects/shop/board', { max: 2 });
+    const html = render('/projects/shop/board', { max: 2, open: true });
     expect(html).toContain('0 of 2');
     expect(html).toContain('(owner-set)');
     expect(html).toContain('+ Lane</button>');
@@ -128,7 +138,7 @@ describe('lanes on the board (task 476)', () => {
   });
 
   it('lanes off with a lane still open (max_lanes lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
-    const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1 });
+    const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1, open: true });
     expect(html).toContain('1 open · lanes off');
     expect(html).not.toContain('1 of 1');
     expect(html).not.toContain('+ Lane');
@@ -140,11 +150,12 @@ describe('lanes on the board (task 476)', () => {
       lanes,
       max: 2,
       runs: [run('01JRUN00000000000000000001', { lane_id: lanes[0]!.id, task_ids: [tasks[1]!.id] })],
+      open: true,
     });
     expect(html).toContain('2 of 2');
     expect(html).toContain('+ Lane (limit reached)');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>\+ Lane \(limit reached\)/);
-    // The panel is open (desktop default) with its toggle; one item per lane.
+    // The panel is open (the stored choice) with its chip; one item per lane.
     expect(html).toMatch(/<button[^>]*aria-expanded="true"[^>]*aria-controls="lanes-panel-body"/);
     expect(html).toContain('aria-label="Open lanes"');
     expect(html).toContain('aria-label="Lane A: Web"');
@@ -160,6 +171,16 @@ describe('lanes on the board (task 476)', () => {
     // Task cards carry their lane badge; the Lanes view is offered.
     expect(html).toContain('lane A');
     expect(html).toContain('>Lanes<');
+  });
+
+  it('collapsed by default (VM-1441): one "Lanes: N open" chip in the filter chip row, no lane list', () => {
+    const html = render('/projects/shop/board?milestone=nope', { lanes, max: 2 });
+    expect(html).toMatch(/<button[^>]*aria-expanded="false"[^>]*aria-controls="lanes-panel-body"[^>]*>Lanes: 2 open/);
+    expect(html).not.toContain('aria-label="Open lanes"');
+    expect(html).not.toContain('+ Lane');
+    // The board's active filters share the row.
+    expect(html).toContain('aria-label="Remove filter Milestone: ?"');
+    expect(html).toContain('2 of 2');
   });
 
   it('lane details: owned paths, why, the paused reason linking its merge task, its tasks link, Close lane… (VM-481)', () => {
@@ -215,7 +236,7 @@ describe('lanes on the board (task 476)', () => {
     expect(details).toContain('data-testid="lane-stuck"');
     expect(details).toMatch(/stuck<\/span>: <!-- -->its run was lost \(SH-9 in review\)/);
     expect(pausedText(stuck)).toBe('paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)');
-    const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [] });
+    const html = render('/projects/shop/board', { lanes: [lanes[0]!, stuck], max: 2, runs: [], open: true });
     expect(html).toContain('(stuck)');
     expect(html).toContain('title="paused: merge conflict: SH-9 · stuck: its run was lost (SH-9 in review)"');
     // Not stuck: no stuck text.
@@ -231,12 +252,11 @@ describe('lanes on the board (task 476)', () => {
     expect(pausedTaskKey({ paused: null }, [])).toBeNull();
   });
 
-  it('panel open state: the stored choice wins, else open on desktop and collapsed on phones', () => {
-    expect(lanesPanelOpen(null, false)).toBe(true);
-    expect(lanesPanelOpen(null, true)).toBe(false);
-    expect(lanesPanelOpen('closed', false)).toBe(false);
-    expect(lanesPanelOpen('open', true)).toBe(true);
-    expect(lanesPanelOpen('garbage', true)).toBe(false);
+  it('panel open state: the stored choice wins, else collapsed to its chip (VM-1441)', () => {
+    expect(lanesPanelOpen(null)).toBe(false);
+    expect(lanesPanelOpen('closed')).toBe(false);
+    expect(lanesPanelOpen('open')).toBe(true);
+    expect(lanesPanelOpen('garbage')).toBe(false);
     expect(LANES_PANEL_KEY).toBe('vm-lanes-panel');
   });
 
@@ -258,6 +278,56 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('>all<');
   });
 
+  it('swimlane rows: progress and a Settings link to the LaneDrawer (VM-1442)', () => {
+    const html = render('/projects/shop/board?view=lanes', { lanes, max: 2 });
+    expect(html).toMatch(
+      /aria-label="Settings of lane A"[^>]*href="\/projects\/shop\/board\?view=lanes&amp;lane_settings=A"/,
+    );
+    expect(html).toContain('aria-label="Settings of lane B"');
+    expect(html).toContain('0/2 done');
+  });
+
+  it('a swimlane per lane (VM-1458): header with state, progress bar and ⋮ menu; the blocker line links its task', () => {
+    const idle = [
+      lane('A', 'Web', [tasks[0]!, tasks[1]!], {
+        idle_reason: 'no actionable dev task: SH-1 waits for SH-4 (backlog)',
+      } as Partial<LaneView>),
+      lanes[1]!,
+    ];
+    const html = render('/projects/shop/board?view=lanes', { lanes: idle, max: 2 });
+    expect(html).toContain('aria-label="Lanes board"');
+    expect(html).toContain('aria-label="Lane A: Web"');
+    expect(html).toContain('aria-label="Main stream"');
+    expect(html).toContain('aria-label="Lane A progress"');
+    expect(html).toContain('aria-label="Lane A menu"');
+    expect(html).toContain('data-testid="lane-idle-reason"');
+    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes&amp;task=SH-4"[^>]*>Open SH-4<\/a>/);
+    // Lane B is paused: its blocker line is the paused line, its state pill says so.
+    expect(html).toContain('data-testid="lane-paused"');
+    expect(html).toMatch(/>paused<\/span>/);
+  });
+
+  it('an ordered lane shows its numbered list inline with the next task marked, no columns (VM-1458)', () => {
+    const ordered = [
+      lane('A', 'Web', [tasks[0]!, tasks[1]!], {
+        ordered: true,
+        order_policy: 'skip',
+        wait_for_merge: false,
+        task_ids: [tasks[0]!.id, tasks[1]!.id],
+      } as Partial<LaneView>),
+    ];
+    const html = render('/projects/shop/board?view=lanes', { lanes: ordered, max: 2 });
+    const a = html.slice(html.indexOf('aria-label="Lane A: Web"'), html.indexOf('aria-label="Main stream"'));
+    expect(a).toContain('aria-label="Lane A task order"');
+    expect(a).toContain('ordered · skip held · no merge wait');
+    expect(a).toContain('>1.<');
+    expect(a).toContain('>next<');
+    expect(a).not.toContain('data-swim-col');
+    // The order settings stay in the drawer: no policy select inline.
+    expect(a).not.toContain('When the first task is held');
+    expect(a).toContain('Add a task…');
+  });
+
   it('swimlane view filtered to one lane (?lane=A): only its row, Show all lanes (VM-481)', () => {
     const html = render('/projects/shop/board?view=lanes&lane=A', { lanes, max: 2 });
     expect(html).toContain('Web: cart badge');
@@ -270,26 +340,66 @@ describe('lanes on the board (task 476)', () => {
   });
 });
 
+async function swimHtml(ts: Task[], over: Partial<LaneView> = {}) {
+  const { SwimlaneBoard } = await import('./Lanes.js');
+  return renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <StaticRouter location="/projects/shop/board?view=lanes">
+        <SwimlaneBoard
+          project={project}
+          lanes={[lane('A', 'Web', ts, over)]}
+          tasks={ts}
+          runs={[]}
+          onOpen={() => undefined}
+        />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
 describe('swimlane cells (VM-395)', () => {
   it('shows blocked, waiting, verified and backlog tasks of a lane with their badges', async () => {
-    const { SwimlaneBoard } = await import('./Lanes.js');
     const ts = [
       task(11, { title: 'Blocked one', status: 'blocked' }),
       task(12, { title: 'Waiting one', status: 'waiting' }),
       task(13, { title: 'Verified one', status: 'verified' }),
       task(14, { title: 'Backlog one', status: 'backlog' }),
     ];
-    const html = renderToString(
-      <SwimlaneBoard lanes={[lane('A', 'Web', ts)]} tasks={ts} runs={[]} onOpen={() => undefined} />,
-    );
+    const html = await swimHtml(ts);
     for (const t of ['Blocked one', 'Waiting one', 'Verified one', 'Backlog one']) expect(html).toContain(t);
     for (const b of ['>blocked<', '>waiting<', '>verified<', '>backlog<']) expect(html).toContain(b);
     // Columns: backlog in ready, blocked/waiting in progress, verified in review.
-    const cells = html.split('role="cell"').slice(1);
+    const cells = html.split('data-swim-col=').slice(1);
     expect(cells[0]).toContain('Backlog one');
     expect(cells[1]).toContain('Blocked one');
     expect(cells[1]).toContain('Waiting one');
     expect(cells[2]).toContain('Verified one');
+  });
+
+  it('folds a column to its first cards and "+ N more"; done keeps 2 (VM-1458); empty columns hide on phones', async () => {
+    const { SWIM_FOLD } = await import('./Lanes.js');
+    const ready = Array.from({ length: 6 }, (_, i) => task(20 + i, { title: `Ready ${i}` }));
+    const done = Array.from({ length: 5 }, (_, i) => task(30 + i, { title: `Done ${i}`, status: 'done' }));
+    const html = await swimHtml([...ready, ...done]);
+    const cells = html.split('data-swim-col=').slice(1);
+    expect(cells[0]).toContain(`+ ${6 - SWIM_FOLD.open} more`);
+    expect(html).toContain('aria-label="ready 6"');
+    expect(cells[3]).toContain(`+ ${5 - SWIM_FOLD.done} more`);
+    expect(cells[1]).toContain('max-md:hidden');
+    expect(cells[0]).not.toContain('max-md:hidden');
+  });
+});
+
+describe('swimlane header helpers (VM-1458)', () => {
+  it('orderTag and blockerKey', async () => {
+    const { blockerKey, orderTag } = await import('./Lanes.js');
+    expect(orderTag({ ordered: false, order_policy: 'stop', wait_for_merge: true })).toBeNull();
+    expect(orderTag({ ordered: true, order_policy: 'stop', wait_for_merge: true })).toBe(
+      'ordered · stop when held · waits for merge',
+    );
+    expect(blockerKey('no actionable dev task: VM-1195 waits for VM-1219 (backlog)')).toBe('VM-1219');
+    expect(blockerKey('no ready dev task')).toBeNull();
+    expect(blockerKey(undefined)).toBeNull();
   });
 });
 

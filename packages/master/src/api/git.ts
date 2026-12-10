@@ -105,6 +105,9 @@ export function registerGitRoutes(api: FastifyInstance, deps: RegisterDeps, git:
       },
       ...(status.mode ? { mode: status.mode } : {}),
       ...(status.mode || status.degraded?.length ? { degraded: status.degraded ?? [] } : {}),
+      ...(status.permissions ? { permissions: status.permissions } : {}),
+      ...(status.app_events ? { app_events: status.app_events } : {}),
+      ...(status.permissions_note ? { permissions_note: status.permissions_note } : {}),
       poll_minutes: poll,
     };
   });

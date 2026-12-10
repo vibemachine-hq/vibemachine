@@ -42,7 +42,7 @@ mhost="${project}-master-1"
 cleanup() {
   if [ -f "$ndir/.env" ]; then (cd "$ndir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true; fi
   if [ -f "$dir/.env" ]; then (cd "$dir" && docker compose down -v --remove-orphans >/dev/null 2>&1) || true; fi
-  docker volume rm "${project}_vibem-data" "${project}_vibem-node-data" "${project}_vibem-gitea-token" >/dev/null 2>&1 || true
+  docker volume rm "${project}_vibem-data" "${project}_vibem-node-data" >/dev/null 2>&1 || true
   # In a run the run container is attached to the project's network, so `down` cannot remove it.
   docker network rm "${project}_default" "${project}-node_default" >/dev/null 2>&1 || true
   for t in "${tagged[@]}"; do docker rmi "$t" >/dev/null 2>&1 || true; done
@@ -67,7 +67,6 @@ services:
     ports: !reset []
     volumes: !override
       - vibem-data:/data
-      - vibem-gitea-token:/run/vibem-gitea:ro
     mem_limit: 384m
 YAML
 inst() {
@@ -100,6 +99,24 @@ kill "$listener"
 wait "$listener" 2>/dev/null || true
 expect_fail "at least 999999 GB are needed" env VIBEM_INSTALL_MIN_DISK_GB=999999 sh ./install.sh --dir "$dir" --version "$version"
 [ ! -e "$dir/.env" ] || fail "a failed check left $dir/.env"
+
+# 1b. The master's address without --host (VM-1396): the default route's source address, else the first address of
+# `hostname -I` that is no container bridge's — never docker0's 172.17.0.1 because it is listed first.
+addr_of() { # addr_of <ip route get output>: --no-start install without --host, prints the picked address
+  local bin="$work/addr-bin" adir="$work/addr"
+  rm -rf "$bin" "$adir" && mkdir -p "$bin"
+  # shellcheck disable=SC2016 # expanded by the fake hostname
+  printf '#!/bin/sh\n[ "$1" = -I ] && echo "172.17.0.1 172.18.0.1 10.0.1.20 fd00::5" || exec /bin/hostname "$@"\n' >"$bin/hostname"
+  # shellcheck disable=SC2016 # expanded by the fake ip
+  printf '#!/bin/sh\ncase "$*" in\n  *"route get"*) [ -n "$ROUTE" ] && echo "$ROUTE" ;;\n  *"addr show"*) printf "%%s\\n" "3: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0" "4: br-1a2b    inet 172.18.0.1/16 scope global br-1a2b" "2: eth0    inet 10.0.1.20/24 scope global eth0" ;;\nesac\n' >"$bin/ip"
+  chmod +x "$bin/hostname" "$bin/ip"
+  env PATH="$bin:$PATH" ROUTE="$1" VIBEM_INSTALL_RAW_URL="file://$work/raw" VIBEM_INSTALL_PROJECT="$project-addr" \
+    sh ./install.sh --dir "$adir" --port "$port" --version "$version" --no-start >/dev/null 2>&1 || fail "--no-start install without --host failed"
+  sed -n 's/^VIBEM_PUBLIC_HOSTS=//p' "$adir/.env"
+  rm -rf "$adir"
+}
+[ "$(addr_of '192.0.2.1 via 10.0.1.1 dev eth0 src 10.0.1.30 uid 1000')" = 10.0.1.30 ] || fail "the default route's address was not picked"
+[ "$(addr_of '')" = 10.0.1.20 ] || fail "without a route the bridge addresses of hostname -I were not skipped: $(addr_of '')"
 
 # 2. Install.
 out="$(inst --version "$version" 2>&1)" || fail "install failed: $out"
@@ -149,11 +166,18 @@ env VIBEM_INSTALL_RAW_URL="file://$work/raw" VIBEM_INSTALL_EXTRA_COMPOSE="$work/
   --ca-sha256 "$jca" --name install-it-node --no-start >/dev/null || fail "node install (--no-start) failed"
 grep -qx "COMPOSE_PROFILES=node" "$ndir/.env" || fail "node .env: not the node profile"
 grep -qx "VIBEM_NODE_NAME=install-it-node" "$ndir/.env" || fail "node .env: no node name"
-out="$(cd "$ndir" && docker compose up -d --no-build 2>&1)" || fail "the node did not start: $out"
-nnode="$(cd "$ndir" && docker compose ps -q node)"
-# Onto the master's network (an external network in compose needs a lookup the run's Docker proxy refuses); the node
-# retries until it reaches the master.
+# Created first and put onto the master's network (an external network in compose needs a lookup the run's Docker
+# proxy refuses), then started: a node whose first join cannot resolve the master exits, and inside runs nothing
+# restarts it (a race a slow client, e.g. under QEMU, lost; VM-1336).
+out="$(cd "$ndir" && docker compose up --no-start --no-build 2>&1)" || fail "the node was not created: $out"
+nnode="$(cd "$ndir" && docker compose ps -aq node)"
+[ -n "$nnode" ] || fail "no node container after create: $out"
 docker network connect "${project}_default" "$nnode" || fail "could not connect the node to the master's network"
+out="$(cd "$ndir" && docker compose up -d --no-build 2>&1)" || fail "the node did not start: $out"
+[ -n "$(cd "$ndir" && docker compose ps -q node)" ] || {
+  (cd "$ndir" && docker compose ps -a && docker compose logs --tail 30 node) >&2 || true
+  fail "the node is not running after the start: $out"
+}
 [ "$(docker exec "$nnode" printenv VIBEM_RUN_IMAGE)" = "$want_run" ] || fail "the node's run image is not $want_run"
 joined=""
 for _ in $(seq 60); do
@@ -188,5 +212,16 @@ grep -qx "COMPOSE_FILE=src/docker-compose.yml" "$dir/.env" || fail ".env does no
 grep -qx "VIBEM_RUN_IMAGE=vibemachine-run:$version" "$dir/.env" || fail ".env has no local run image"
 ctx="$(cd "$dir" && docker compose config --format json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).services.master.build.context')"
 [ "$ctx" = "$dir/src" ] || fail "build context is $ctx, expected $dir/src"
-echo "install-it: ok — errors, install with URL + setup code, re-run, a node joins, uninstall keeps data, purge, from-source" >&2
+# 6b. A branch with '/' (VM-1403): git gets the branch, the images a valid tag.
+rm -rf "$dir"
+git -C "$work/src.git" branch -f feature/x-1 HEAD >/dev/null
+VIBEM_INSTALL_GIT_URL="file://$work/src.git" VIBEM_INSTALL_PROJECT="$project" \
+  sh ./install.sh --dir "$dir" --port "$port" --host "$mhost" --version feature/x-1 --from-source --no-start >/dev/null ||
+  fail "--from-source --version feature/x-1 failed"
+grep -qx "VIBEM_INSTALL_VERSION=feature/x-1" "$dir/.env" || fail ".env lost the branch name"
+grep -qx "VIBEM_TAG=feature-x-1" "$dir/.env" || fail ".env has no valid image tag for feature/x-1"
+grep -qx "VIBEM_RUN_IMAGE=vibemachine-run:feature-x-1" "$dir/.env" || fail ".env has no valid run image tag"
+img="$(cd "$dir" && docker compose config --format json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).services.master.image')"
+[ "$img" = vibemachine:feature-x-1 ] || fail "master image is $img, expected vibemachine:feature-x-1"
+echo "install-it: ok — errors, master address, install with URL + setup code, re-run, a node joins, uninstall keeps data, purge, from-source (also a slashed branch)" >&2
 echo "install-it: done in ${SECONDS} s" >&2

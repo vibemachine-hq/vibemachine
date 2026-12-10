@@ -484,6 +484,39 @@ export const IntegrationCapability = named(
 );
 export type IntegrationCapability = z.infer<typeof IntegrationCapability>;
 
+/**
+ * One permission a GitHub App installation needs (VM-1420): the level VibeMachine requires, what the installation
+ * granted (null = none) and the feature that uses it; `ok` = granted at least at the required level.
+ */
+export const IntegrationPermission = named(
+  'IntegrationPermission',
+  z.object({
+    name: z.string(),
+    required: z.string(),
+    granted: z.string().nullable(),
+    ok: z.boolean(),
+    feature: z.string(),
+  }),
+);
+export type IntegrationPermission = z.infer<typeof IntegrationPermission>;
+
+/** An event of the GitHub App's own subscription (VM-1420): informational, repo webhooks are installed per repo. */
+export const IntegrationAppEvent = named(
+  'IntegrationAppEvent',
+  z.object({ name: z.string(), subscribed: z.boolean(), feature: z.string() }),
+);
+export type IntegrationAppEvent = z.infer<typeof IntegrationAppEvent>;
+
+/** The permission check of a test (VM-1420): an App's table, or a token's scopes in words. */
+export const IntegrationPermissionCheck = {
+  /** GitHub App: every permission VibeMachine uses, granted or not. */
+  permissions: z.array(IntegrationPermission).optional(),
+  /** GitHub App: the events VibeMachine reacts to and whether the App subscribes to them. */
+  app_events: z.array(IntegrationAppEvent).optional(),
+  /** A personal token: its classic scopes, or that a fine-grained token's permissions cannot be listed. */
+  permissions_note: z.string().nullable().optional(),
+};
+
 export const IntegrationHealth = named(
   'IntegrationHealth',
   z.object({
@@ -557,6 +590,7 @@ export const IntegrationTestResult = named(
     missing_scopes: z.array(z.string()),
     error: z.string().nullable(),
     tested_at: z.string(),
+    ...IntegrationPermissionCheck,
   }),
 );
 export type IntegrationTestResult = z.infer<typeof IntegrationTestResult>;

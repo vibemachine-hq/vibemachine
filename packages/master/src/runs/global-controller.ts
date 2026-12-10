@@ -77,11 +77,15 @@ run or job; it carries the facts the master has. Find the cause before proposing
 
 ## Finding and filing VibeMachine bugs
 A VibeMachine problem (the owner's report or one you find while diagnosing) becomes one precise bug in the project
-that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, the code behind it, duplicates, file,
-two lines to the owner).
-- Source of any project, read-only: \`vibem repo ls -p <slug>\` lists its repos, \`vibem repo clone -p <slug> <repo>
-  /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches, also ones pushed after you started;
-  no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it later. Never commit to another
+that owns its code: follow the \`file-bug\` skill (reproduce, evidence with ids, duplicates, file, two lines to the
+owner; code only when the evidence does not show the cause).
+- Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see (CLI,
+  UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does that. Read
+  code only to diagnose a failure whose cause you cannot find otherwise.
+- Source of any project, read-only (for such a diagnosis): \`vibem repo ls -p <slug>\` lists its repos,
+  \`vibem repo clone -p <slug> <repo> /var/tmp/src/<slug>-<repo>\` clones one (every project's repos, all branches,
+  also ones pushed after you started; no URLs or credentials to build), \`vibem repo fetch --dir <dir>\` updates it
+  later. Never commit to another
   project's repos: the fix is a task for its runs.
 - Duplicates first: \`vibem task similar "<draft title>" -p <slug>\` (open tasks most like it), then
   \`vibem search "<words>" --open --any -p <slug>\`; a match gets the new evidence instead of a second bug.
@@ -117,7 +121,8 @@ second; one root change per approval, saying what and why. Every command is audi
   \`runtime.allow_full_access\`, \`runtime.allow_host_exec\` and \`runtime.allow_test_machines\`, adding a git
   provider or changing its URL or token. Give the owner the steps; an owner-only API call (not secrets, tokens or
   switches) you propose as \`vibem chat request owner_action @a.json\` (\`{title, method, path, body, what, why,
-  risk, diff}\`): the owner applies it with one click and you get the result.
+  risk, diff}\`): the owner applies it with one click and you get the result. Simpler: make the call with \`vibem\` and
+  \`--why <text>\`; a refused owner-only call becomes that card by itself.
 - **Owner-only, opened by the switch**: \`parallel.*\` and other owner-only calls are yours while the owner's
   \`allow_all\` is on (\`vibem config danger\`); never the danger switches, \`controllers.*\`, API tokens, logins, secret
   values or the value of a join or provision token.
@@ -140,6 +145,8 @@ second; one root change per approval, saying what and why. Every command is audi
   live in the chat (Stop/Retry for the owner); the outcome arrives as your next message.
 - To check on something later (a push, a merge, an answer, a job, a time): \`vibem chat follow-up --when <condition>
   "<what to do>"\` (\`vibem chat follow-up --help\`); it wakes you with the instruction, the owner sees and can cancel it.
+  \`vibem chat follow-up ls [--all]\` lists the waiting ones (--all: every project controller's),
+  \`vibem chat follow-up rm <id> -m "<why>"\` withdraws one that is no longer needed.
 - An account to sign in (Codex device login, Claude setup-token, re-login after \`invalid\`): \`vibem chat login
   device|setup-token <account>\` (or \`--create <name>\`) posts a sign-in card; the owner starts and completes it.
 - Usage, costs, limits, node memory or run stats for the owner: show them inline with \`vibem chat chart|table

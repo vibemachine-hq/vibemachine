@@ -24,6 +24,9 @@
 #   SELF_UPDATE_COMPOSE_PROFILE   compose profile (default master), SELF_UPDATE_SERVICE the service (default master)
 #   SELF_UPDATE_PULL_IMAGE        a registry image to pull for <tag> (`{tag}` is replaced), e.g.
 #                           ghcr.io/vibemachine-hq/vibemachine:{tag}; it is tagged as the compose image's name:<tag>
+#   DIGEST                  the image digest the owner approved (sha256:<hex>; Update now passes the one the update
+#                           check found, VM-62): the pull is pinned to it, so a tag that moved since is refused; an
+#                           installation's own SELF_UPDATE_UPDATE_CMD gets it as VIBEM_DIGEST. Never used for a rollback.
 #   SELF_UPDATE_URL, SELF_UPDATE_TOKEN  the master's URL and an owner API token (backup only; the token from the vault)
 #   SELF_UPDATE_DIR   state directory (default /var/tmp/vibem-self-update); one subdirectory per pipeline run
 #   VIBEM_PIPELINE_RUN      the pipeline run (set by the pipeline; keys the state directory)
@@ -57,19 +60,24 @@ compose() {
   docker compose -p "$project" --project-directory "$dir" "${args[@]}" --profile "$profile" "$@"
 }
 
-# Starts <tag>: the installation's command, or pull + compose up.
+# Starts <tag> [pinned to <digest>]: the installation's command, or pull + compose up.
 deploy() {
-  local tag=$1 cmd=$2
+  local tag=$1 cmd=$2 digest=${3:-}
   if [ -n "$cmd" ]; then
-    VIBEM_TAG=$tag sh -c "$cmd"
+    VIBEM_TAG=$tag VIBEM_DIGEST=$digest sh -c "$cmd"
     return
   fi
   if [ -n "${SELF_UPDATE_PULL_IMAGE:-}" ]; then
     local ref=${SELF_UPDATE_PULL_IMAGE//\{tag\}/$tag} name
     name=$(image_of)
+    name=${name%%@*}
     name=${name%:*}
+    # Pinned: exactly the approved image (a tag that moved since fails the pull).
+    [ -z "$digest" ] || ref="$ref@$digest"
     docker pull "$ref"
     docker tag "$ref" "$name:$tag"
+  elif [ -n "$digest" ]; then
+    say "warning: DIGEST $digest is not checked without SELF_UPDATE_PULL_IMAGE or SELF_UPDATE_UPDATE_CMD"
   fi
   VIBEM_TAG=$tag compose up -d --no-build "$service"
 }
@@ -88,7 +96,8 @@ healthy() {
   return 1
 }
 
-tag_of() { local i; i=$(image_of); echo "${i##*:}"; }
+# The running image's tag; a reference pinned by digest (`name:tag@sha256:<hex>`, VM-62) keeps its tag.
+tag_of() { local i; i=$(image_of); i=${i%%@*}; echo "${i##*:}"; }
 
 # Rolling back to <tag> after a failed update: the new version may have migrated the database, which an older one
 # does not read, so the backup taken before the update goes back first (`vibem-master restore --force` keeps the
@@ -140,7 +149,9 @@ case "${1:-}" in
   start)
     tag=${2:?usage: self-update.sh start <tag>}
     case "$tag" in *[!A-Za-z0-9_.+-]*) echo "bad tag: $tag" >&2; exit 2 ;; esac
+    case "${DIGEST:-}" in '' | sha256:[0-9a-f]*) ;; *) echo "bad DIGEST: $DIGEST" >&2; exit 2 ;; esac
     mkdir -p "$state"
+    printf '%s\n' "${DIGEST:-}" >"$state/digest"
     if [ -f "$state/previous" ]; then
       previous=$(cat "$state/previous") # a retried start keeps the first record
     else
@@ -150,7 +161,7 @@ case "${1:-}" in
     echo "$tag" >"$state/target"
     rm -f "$state/result"
     output "previous=$previous"
-    say "updating $container from $previous to $tag (detached; log $state/apply.log)"
+    say "updating $container from $previous to $tag${DIGEST:+ ($DIGEST)} (detached; log $state/apply.log)"
     # Its own session: the master's restart ends this SSH connection, not the update.
     setsid "$self" apply </dev/null >"$state/apply.log" 2>&1 &
     exit 0
@@ -158,10 +169,11 @@ case "${1:-}" in
   apply)
     tag=$(cat "$state/target")
     previous=$(cat "$state/previous")
+    digest=$(cat "$state/digest" 2>/dev/null || true)
     # A moment for the pipeline to record the start step before the master restarts (a pull or build takes longer).
     sleep "${SELF_UPDATE_APPLY_DELAY:-5}"
-    say "deploying $tag"
-    if deploy "$tag" "${SELF_UPDATE_UPDATE_CMD:-}" && healthy; then
+    say "deploying $tag${digest:+ ($digest)}"
+    if deploy "$tag" "${SELF_UPDATE_UPDATE_CMD:-}" "$digest" && healthy; then
       say "healthy on $tag"
       echo succeeded >"$state/result"
       exit 0

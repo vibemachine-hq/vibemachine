@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate, useParams } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
@@ -16,32 +16,37 @@ import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
-import { BoardPage, useBoardTasks, useMilestones } from './board/BoardPage.js';
+import {
+  BOARD_VIEW_LABELS,
+  BOARD_VIEWS,
+  BoardPage,
+  type BoardTabView,
+  useBoardTasks,
+  useMilestones,
+} from './board/BoardPage.js';
 import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
-import { ChatsPage } from './chats/ChatsPage.js';
-import { PipelinesPage } from './pipelines/PipelinesPage.js';
-import { AutomationsPanel } from './automations/AutomationsPanel.js';
-import { SchedulesSection } from './automations/SchedulesSection.js';
-import { ContainersPanel } from './containers/ContainersPanel.js';
+import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
-import { ReposPage, reposKey } from './repos/ReposPage.js';
+import { reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
-import { LanesTab } from './board/LanesTab.js';
+import { ClosedLanes, LaneDrawer, LanesTab } from './board/LanesTab.js';
+import { useLanes } from './board/Lanes.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
-import { InboxPage } from './InboxPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
-import { Button, Dialog } from './controls.js';
+import { Button, Dialog, Segmented } from './controls.js';
+import { AutomationTab, MovedToast, movedTab, NeedsYouButton, ProjectMenu, type MovedState } from './ProjectFrame.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -64,6 +69,7 @@ export const PROJECT_TABS = [
   },
   { path: 'automations', label: 'Automations', task: 357, what: 'Rules that react to events.' },
   { path: 'runbooks', label: 'Runbooks', task: 331, what: 'Saved procedures, run on demand or on a schedule.' },
+  { path: 'automation', label: 'Automation', task: 1445, what: 'Pipelines, rules, schedules and runbooks.' },
   { path: 'settings', label: 'Settings', task: 70, what: 'Config overrides, prompts, MCP and the danger zone.' },
 ] as const;
 
@@ -75,7 +81,9 @@ export type ProjectTab = (typeof PROJECT_TABS)[number];
  * board, runs, repos, automations, containers) sit behind "More" (DESIGN deviation, DECISIONS VM-712); no Milestones.
  */
 const WORKSHOP_PRIMARY = ['chats', 'workbench', 'runbooks', 'memory', 'terminal', 'settings'] as const;
-const WORKSHOP_MORE = ['controller', 'board', 'runs', 'inbox', 'repos', 'automations', 'containers'] as const;
+// VM-1440: the project inbox is the header's Needs you, Repos a Settings section, Containers a Workbench view and
+// rules an Automation section, as for products.
+const WORKSHOP_MORE = ['controller', 'board', 'runs', 'automation'] as const;
 const WORKSHOP_LABELS: Partial<Record<ProjectTab['path'], string>> = { chats: 'Chat', workbench: 'Files' };
 
 /** One entry of a project's tab bar: `key` is unique, `to` the path under the project, `more` = behind "More". */
@@ -90,21 +98,19 @@ export interface ProjectTabItem {
 const tabOf = (path: ProjectTab['path']) => PROJECT_TABS.find((t) => t.path === path)!;
 
 /**
- * Product projects (VM-1144): the setup tabs sit behind "More" like a workshop's product tabs, so the row of the other
- * ten (with their counts) fits at 1280 px; the row opens by itself while one of them is current.
+ * Product projects (VM-1440, design VM-1426; supersedes the VM-1144 "More" row): seven tabs, no "More". Lanes and
+ * Milestones are Board views, Chats sit in the Controller tab, Containers in the Workbench, Repos in Settings,
+ * pipelines, rules and runbooks in Automation, and the project inbox is the header's Needs you button; their old URLs
+ * redirect ({@link movedTab}).
  */
-const PRODUCT_MORE: readonly ProjectTab['path'][] = ['containers', 'repos', 'pipelines', 'automations', 'runbooks'];
+const PRODUCT_TABS = ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings'] as const;
 
 export function projectTabs(kind: Project['kind']): ProjectTabItem[] {
   if (kind !== 'workshop') {
-    const items = PROJECT_TABS.map((tab) => ({
-      key: tab.path,
-      tab,
-      label: tab.label,
-      to: tab.path,
-      more: PRODUCT_MORE.includes(tab.path),
-    }));
-    return [...items.filter((t) => !t.more), ...items.filter((t) => t.more)];
+    return PRODUCT_TABS.map((key) => {
+      const tab = tabOf(key);
+      return { key, tab, label: tab.label, to: key, more: false };
+    });
   }
   const primary = WORKSHOP_PRIMARY.map((key): ProjectTabItem => {
     if (key === 'terminal') {
@@ -198,6 +204,7 @@ export function ProjectPage() {
   useDocumentTitle(q.data ? `${q.data.name} · ${taskRef ?? current.label}` : null);
   // The tab row scrolls sideways when it does not fit; keep the active tab in view (tasks 347, VM-353).
   const navRef = useActiveInView<HTMLElement>(`${current.key}|${q.data !== undefined}`);
+  const location = useLocation();
   if (q.error || q.data === null) {
     return (
       <EmptyState title="Project not found">
@@ -212,6 +219,12 @@ export function ProjectPage() {
   }
   if (!q.data) return <Note>Loading…</Note>;
   const project = q.data;
+  // An old tab URL (bookmarks, notifications, links in tasks and memory) goes to its new home (VM-1440).
+  const moved = movedTab(project.kind, project.slug, rest, location.search);
+  if (moved) {
+    const state: MovedState = { moved: { key: moved.key, text: moved.text } };
+    return <Navigate to={moved.to} replace state={state} />;
+  }
   return <ProjectView project={project} current={current} rest={rest} runId={runId} navRef={navRef} />;
 }
 
@@ -241,35 +254,21 @@ function ProjectView({
         compact={tab.path === 'runs' && !!runId}
         nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
       />
+      <MovedToast />
       {tab.path === 'board' ? (
         taskPageRef(rest) ? (
           <TaskPage project={project} taskRef={taskPageRef(rest)!} />
         ) : (
-          <BoardPage project={project} />
+          <BoardTab project={project} />
         )
-      ) : tab.path === 'milestones' ? (
-        <MilestonesPage project={project} />
-      ) : tab.path === 'lanes' ? (
-        <LanesTab project={project} />
-      ) : tab.path === 'repos' ? (
-        <ReposPage project={project} />
       ) : tab.path === 'memory' ? (
         <MemoryPage project={project} />
       ) : tab.path === 'workbench' ? (
         <WorkbenchPage project={project} sub={rest.split('/')[1]} />
-      ) : tab.path === 'containers' ? (
-        <ContainersPanel project={project} />
       ) : tab.path === 'settings' ? (
         <ProjectSettings project={project} />
-      ) : tab.path === 'automations' ? (
-        <div className="flex min-w-0 flex-col gap-6">
-          <AutomationsPanel project={project} />
-          <SchedulesSection project={project} />
-        </div>
-      ) : tab.path === 'pipelines' ? (
-        <PipelinesPage project={project} sub={rest.split('/').slice(1).join('/')} />
-      ) : tab.path === 'inbox' ? (
-        <InboxPage scope={project} />
+      ) : tab.path === 'automation' ? (
+        <AutomationTab project={project} sub={rest.split('/').slice(1).join('/')} />
       ) : tab.path === 'runbooks' ? (
         <RunbooksPage project={project} />
       ) : tab.path === 'chats' ? (
@@ -284,9 +283,96 @@ function ProjectView({
           <RunsPage project={project} />
         )
       ) : (
-        <ProjectControllerChat project={project} />
+        <ControllerTab project={project} />
       )}
     </div>
+  );
+}
+
+/** The view switch above the Lanes and Milestones views; the Board's own toolbar carries the same one. */
+function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: boolean }) {
+  const [, setParams] = useLiveSearchParams();
+  return (
+    <Segmented<BoardTabView>
+      label="View"
+      fill={fill}
+      value={view}
+      options={BOARD_VIEWS}
+      labels={BOARD_VIEW_LABELS}
+      onChange={(v) => {
+        setParams((prev) => {
+          const next = new URLSearchParams(prev);
+          if (v === 'kanban') next.delete('view');
+          else next.set('view', v);
+          return next;
+        });
+      }}
+    />
+  );
+}
+
+/**
+ * The Board tab: Kanban, List and (with open lanes) the swimlanes are the Board page. Lanes also shows today's Lanes
+ * page — every lane setting, closed lanes, opening one — below the swimlanes (alone without open lanes); Milestones is
+ * the grouped milestone table with the view switch in its toolbar (VM-1443).
+ */
+function BoardTab({ project }: { project: Project }) {
+  const [params, setParams] = useLiveSearchParams();
+  const lanes = useLanes(project.id);
+  const view = params.get('view');
+  if (view !== 'lanes' && view !== 'milestones') return <BoardPage project={project} />;
+  if (view === 'lanes' && (lanes.data ?? []).length > 0) {
+    // Swimlanes under the lane controls; a lane's Settings opens the LaneDrawer (VM-1442).
+    const laneSettings = params.get('lane_settings');
+    return (
+      <div className="flex min-w-0 flex-col gap-3">
+        <BoardPage
+          project={project}
+          lanesBar={<LanesTab project={project} />}
+          lanesFooter={<ClosedLanes project={project} />}
+        />
+        {laneSettings ? (
+          <LaneDrawer
+            project={project}
+            laneKey={laneSettings}
+            onClose={() => {
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.delete('lane_settings');
+                  return next;
+                },
+                { replace: true },
+              );
+            }}
+          />
+        ) : null}
+      </div>
+    );
+  }
+  if (view === 'milestones')
+    return <MilestonesPage project={project} viewSwitch={<BoardViewSwitch view={view} fill />} />;
+  return (
+    <div className="flex min-w-0 flex-col gap-3">
+      <BoardViewSwitch view={view} />
+      <LanesTab project={project} />
+      <ClosedLanes project={project} />
+    </div>
+  );
+}
+
+/**
+ * The Controller tab (VM-1444): the controller chat and the project's manual chats in one list (`?chat=<id>` opens a
+ * chat; the old `?view=chats` and `/chats/<id>` links land here).
+ */
+function ControllerTab({ project }: { project: Project }) {
+  const [params] = useLiveSearchParams();
+  return (
+    <ControllerChats
+      project={project}
+      chatId={params.get('chat') || undefined}
+      controller={<ProjectControllerChat project={project} />}
+    />
   );
 }
 
@@ -326,9 +412,7 @@ function ProjectTabsNav({
       ? String(stats.openTasks)
       : path === 'runs' && stats.liveRuns
         ? `${stats.liveRuns} live`
-        : path === 'inbox' && stats.openInbox
-          ? String(stats.openInbox)
-          : null;
+        : null;
   const extras = (t: ProjectTabItem) => (
     <>
       {t.tab.path === 'controller' || t.tab.path === 'chats' ? (
@@ -521,6 +605,7 @@ function ProjectHeader({
   );
   const actions = (
     <div className="flex shrink-0 items-center gap-2">
+      <NeedsYouButton project={project} count={stats.openInbox} />
       {workshop ? (
         <PromoteButton project={project} onDone={refresh} />
       ) : (
@@ -595,8 +680,10 @@ function ProjectHeader({
             >
               {project.name}
             </h1>
-            {state}
+            {/* Design VM-1426: a phone shows the state only when it is not the usual "active". */}
+            {project.status === 'active' && !draining && !project.dormant_since ? null : state}
             {actions}
+            <ProjectMenu project={project} onRename={() => setEditing(true)} />
           </header>
         ) : (
           <header className="flex flex-col gap-2">
@@ -611,6 +698,15 @@ function ProjectHeader({
             {scheduler}
           </header>
         )}
+        {/* Phones: the one-line status sits in the sticky header too (design VM-1426: ~125 px with the tabs). */}
+        {phone && !editing ? (
+          <div
+            data-testid="project-status-line"
+            className={`-mx-3 -my-1 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
+          >
+            {scheduler}
+          </div>
+        ) : null}
         {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
         {forceRun ? (
           <StartAnyway
@@ -622,9 +718,12 @@ function ProjectHeader({
         {nav}
       </div>
       {phone ? (
-        <div className="flex min-w-0 flex-col gap-2">
+        <div className="flex min-w-0 flex-col gap-2 empty:hidden">
           {editing ? (
-            title
+            <>
+              {title}
+              {scheduler}
+            </>
           ) : (
             <>
               {/* The sticky name is cut: the part that scrolls away carries it in full (VM-423; no hover on touch). */}
@@ -633,13 +732,13 @@ function ProjectHeader({
                   {project.name}
                 </p>
               ) : null}
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                <RenameAndPin project={project} onRename={() => setEditing(true)} />
-                {pills}
+              {/* Rename, pin and the slug are in the ⋮ menu (VM-1440); the kind and full-access pills stay here. */}
+              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+                <KindPill kind={project.kind} />
+                <ProjectFullAccess projectId={project.id} />
               </div>
             </>
           )}
-          {scheduler}
         </div>
       ) : null}
     </>
@@ -944,7 +1043,11 @@ function RunNowButton({
         onClick={() => setOpen((o) => !o)}
         className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-md bg-ac px-3 text-[13px] font-semibold whitespace-nowrap text-ac-tx hover:bg-ac2 disabled:opacity-50 max-md:h-11"
       >
-        <Play size={14} /> Run now <ChevronDown size={14} />
+        <Play size={14} />
+        <span>
+          Run<span className="max-md:sr-only"> now</span>
+        </span>
+        <ChevronDown size={14} />
       </button>
       {open && (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
@@ -1033,9 +1136,14 @@ function ProjectControllerChat({ project }: { project: Project }) {
   );
 }
 
-/** A "draft" dot on the Controller / Chats tab while an unsent message waits there (task VM-83). */
+/**
+ * A "draft" dot on the Controller / Chat tab while an unsent message waits there (task VM-83); a product's Controller
+ * tab also lists its chats (VM-1444), so their drafts count there.
+ */
 function TabDraftDot({ project, path }: { project: Project; path: 'controller' | 'chats' }) {
-  const has = useHasDraft(path === 'controller' ? `controller:${project.id}` : `chat:${project.id}:`);
+  const controller = useHasDraft(`controller:${project.id}`);
+  const chats = useHasDraft(`chat:${project.id}:`);
+  const has = path === 'chats' ? chats : controller || (project.kind !== 'workshop' && chats);
   return has ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null;
 }
 

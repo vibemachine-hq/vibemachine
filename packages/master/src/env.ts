@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DEFAULT_PORT, isRole, type Role } from '@vibem/shared';
 import { browserGuardProblems } from './auth/browser.js';
@@ -88,22 +87,12 @@ export interface MasterEnv {
    * the compose `.env`, task VM-1332); shown with the master update (task VM-1334).
    */
   install?: { method: string; dir: string | null };
-  /** `VIBEM_GITEA_URL`: base URL of the Gitea server (bundled or external). */
+  /** `VIBEM_GITEA_URL`: base URL of an external Gitea server (the bundled one is gone, VM-1453). */
   giteaUrl: string | undefined;
   /** `VIBEM_GITEA_OWNER`: organisation/user owning project repos; default: the admin token's user. */
   giteaOwner: string | undefined;
   /** `VIBEM_GITEA_TOKEN_SECRET`: vault secret with the Gitea admin token (default `GITEA_ADMIN_TOKEN`). */
   giteaTokenSecret: string;
-  /**
-   * `VIBEM_GITEA_TOKEN_FILE` (task VM-10): a file with a Gitea admin token, written by the bundled Gitea's first-run
-   * provisioning; imported into the vault secret {@link giteaTokenSecret} at startup while that secret is missing.
-   */
-  giteaTokenFile?: string;
-  /**
-   * The bundled Gitea is in use (task VM-10): `VIBEM_GITEA_BUNDLED_URL` set, no `VIBEM_GITEA_URL` (an external Gitea
-   * wins) and the provisioning's token file present — then `giteaUrl` is the bundled URL.
-   */
-  giteaBundled?: boolean;
   /**
    * `VIBEM_SETUP_CODE`: one-time first-run setup code (≥ 12 characters). Default: generated at startup and printed in
    * the log while no owner password exists (SPEC §12, task 239). Never log a configured code.
@@ -157,14 +146,9 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
   const allowedOrigins = parseList(env.VIBEM_ALLOWED_ORIGINS);
   problems.push(...browserGuardProblems(publicHosts, allowedOrigins));
 
-  const giteaTokenFile = env.VIBEM_GITEA_TOKEN_FILE?.trim() ? resolve(env.VIBEM_GITEA_TOKEN_FILE.trim()) : undefined;
-  // Bundled Gitea (compose profile `gitea`, task VM-10): used when no external Gitea is configured and its first-run
-  // provisioning has written the admin token (the profile is on); otherwise the master ignores it.
-  const bundledUrl = env.VIBEM_GITEA_BUNDLED_URL?.trim() || undefined;
-  const giteaBundled = !env.VIBEM_GITEA_URL?.trim() && !!bundledUrl && !!giteaTokenFile && existsSync(giteaTokenFile);
-  const giteaUrl = env.VIBEM_GITEA_URL?.trim() || (giteaBundled ? bundledUrl : undefined);
-  if (giteaUrl && !/^https?:\/\/[^\s/]+/.test(giteaUrl))
-    problems.push(`${giteaBundled ? 'VIBEM_GITEA_BUNDLED_URL' : 'VIBEM_GITEA_URL'} must be an http(s) URL`);
+  // An external Gitea only (VM-1453: the bundled Gitea profile and its VIBEM_GITEA_BUNDLED_URL/_TOKEN_FILE are gone).
+  const giteaUrl = env.VIBEM_GITEA_URL?.trim() || undefined;
+  if (giteaUrl && !/^https?:\/\/[^\s/]+/.test(giteaUrl)) problems.push('VIBEM_GITEA_URL must be an http(s) URL');
   // Built-in hosting is the default of real installs (task 322): an explicit data dir (the images set /data). A bare
   // checkout (tests, `pnpm dev`) without one keeps `none` so nothing writes repos into the working tree.
   const gitProviderRaw =
@@ -234,8 +218,6 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): MasterEnv {
     giteaUrl,
     giteaOwner,
     giteaTokenSecret,
-    ...(giteaTokenFile ? { giteaTokenFile } : {}),
-    ...(giteaBundled ? { giteaBundled } : {}),
     setupCode,
     ...(setupTools ? { setupTools } : {}),
     ...(/^(?:1|true|yes)$/i.test(env.VIBEM_NODE_SECRETS_INSECURE?.trim() ?? '') ? { nodeSecretsInsecure: true } : {}),

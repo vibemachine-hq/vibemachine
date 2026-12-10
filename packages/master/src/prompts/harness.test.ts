@@ -180,6 +180,13 @@ describe('harness prompts (task 44)', () => {
     expect(section).not.toBe('');
     expect(section).toContain('`file-bug` skill');
     expect(section).toMatch(/Source of any project, read-only/);
+    // VM-1427: tasks from owner requests come from what is visible; no required code step.
+    expect(section.replace(/\s+/g, ' ')).toContain(
+      "Tasks from the owner's requests: write the problem, the wanted behaviour and acceptance from what you can see " +
+        '(CLI, UI, logs, ids, run transcripts). Do not clone or read the code to locate it; the run on the task does ' +
+        'that. Read code only to diagnose a failure whose cause you cannot find otherwise.',
+    );
+    expect(section).not.toContain('the code behind it');
     expect(section).toContain('`vibem repo ls -p <slug>`');
     // VM-926: the real clone/fetch commands, no `--help` hedge, and one source paragraph in the whole harness.
     expect(section).toMatch(/`vibem repo clone -p <slug> <repo>\s+\/var\/tmp\/src\/<slug>-<repo>`/);
@@ -232,7 +239,7 @@ describe('harness prompts (task 44)', () => {
     expect(tokens.dev).toBeLessThanOrEqual(2030); // VM-1310: fake test values marked; VM-1309: guard_exceeded refuses one call; VM-1074: read state before asking; VM-1046: subtasks join the parent's lane; VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
     expect(tokens.test).toBeLessThanOrEqual(1875); // VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.merge).toBeLessThanOrEqual(1590); // VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
-    expect(tokens.controller).toBeLessThanOrEqual(1275); // VM-992: pipelines; VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
+    expect(tokens.controller).toBeLessThanOrEqual(1295); // VM-1413: follow-up ls/rm; VM-992: pipelines; VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
   });
 
   it('seeding creates missing prompts and upgrades only unedited earlier defaults', () => {

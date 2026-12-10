@@ -12,7 +12,7 @@ import { useDraft } from '../../ui/drafts.js';
 import { Composer } from '../../ui/Composer.js';
 import { ChevronLeft, Lock, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../../lib/api.js';
 import { RunTranscript } from '../../transcript/Transcript.js';
 import { ago, fullTime, tokens, usd } from '../../ui/format.js';
@@ -57,6 +57,7 @@ import { NodeDownPill, RunAccount, useRunNames } from './RunsPage.js';
 import { nodeDownText } from '../../ui/nodeDown.js';
 import { useMediaQuery } from '../../ui/media.js';
 import { BackgroundList, isOpen, LeftoverLine, useNow, useRunActivity, WaitingLine } from '../../ui/activity.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 export { runKey, StopButton } from './RunStop.js';
 
@@ -87,7 +88,7 @@ function OomRetryLink({ run, retry, base }: { run: Run; retry: Run | undefined; 
 type RunTab = 'transcript' | 'live' | 'log' | 'artifacts' | 'details';
 
 export function RunPage({ project, runId }: { project: Project; runId: string }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const raw = params.get('tab');
   const q = useQuery({
     queryKey: runKey(runId),
@@ -142,10 +143,15 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
   const terminal = (live || run.status === 'idle') && !!run.node_id && run.runtime !== 'host';
   const session = sessionLink(run, project);
   const setTab = (t: RunTab) => {
-    const next = new URLSearchParams(params);
-    if (t === fallback) next.delete('tab');
-    else next.set('tab', t);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (t === fallback) next.delete('tab');
+        else next.set('tab', t);
+        return next;
+      },
+      { replace: true },
+    );
   };
   return (
     <div className="flex min-w-0 flex-col gap-3">

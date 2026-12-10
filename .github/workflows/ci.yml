@@ -2,15 +2,17 @@
 # prettier, lint, typecheck, unit tests, licence check, secret scan, public-tree deny-list, migrations, build and the
 # dependency audit (warn only). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
 # host/Docker integration suites (scripts/*-it.sh) stay with the gate on the owner's machines.
+# Not on develop pushes (task VM-1386): runs merge into develop and VibeMachine's own test runs gate every change
+# there; develop is tested once a night by the full gate of .github/workflows/nightly.yml (check `Nightly gate`).
 # Actions are pinned by commit SHA (tag in the comment); no secrets are used.
 name: CI
 
 on:
   push:
-    # develop (VM-1360): runs merge there; CI on every push, no images (the nightly publishes once a day).
-    branches: [main, develop]
+    branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read

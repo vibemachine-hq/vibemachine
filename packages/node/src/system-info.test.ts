@@ -87,6 +87,27 @@ describe('collectSystemInfo (task VM-133)', () => {
     });
   });
 
+  it('a node in a container reports the host’s name and OS from Docker, not the image’s (VM-1394)', async () => {
+    const docker = { Name: 'deck-host', OperatingSystem: 'Ubuntu 24.04.5 LTS', ServerVersion: '29.1.0' };
+    const base = sources(docker);
+    const contained = { ...base, os: { ...base.os!, hostname: () => 'fcd36e3e7680', inContainer: () => true } };
+    expect(await collectSystemInfo(contained)).toMatchObject({
+      hostname: 'deck-host',
+      os: { name: 'Ubuntu 24.04.5 LTS' },
+      host: { in_container: true },
+    });
+    // Without Docker's answer, the container's own values stay.
+    expect(await collectSystemInfo({ ...contained, dockerInfo: () => Promise.resolve(null) })).toMatchObject({
+      hostname: 'fcd36e3e7680',
+      os: { name: 'Debian GNU/Linux 13 (trixie)' },
+    });
+    // A node on the host keeps its own values even when Docker answers.
+    expect(await collectSystemInfo(sources(docker))).toMatchObject({
+      hostname: 'pi5',
+      os: { name: 'Debian GNU/Linux 13 (trixie)' },
+    });
+  });
+
   it('names a device by a directory mount, not a file bind mount listed first (VM-611)', async () => {
     const mountsOf = async (
       lines: string[],

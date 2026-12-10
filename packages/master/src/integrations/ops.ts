@@ -34,6 +34,7 @@ import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { CI_TAIL_DEFAULT, CI_TAIL_MAX, readCiLogs } from '../git/ci-logs.js';
 import { remoteName } from '../git/provider-sync.js';
 import type { IntegrationService } from './service.js';
 
@@ -164,6 +165,110 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       run: (cfg, args, t) => git(cfg).listComments!(repo(t), num(args)),
     },
     {
+      name: 'ci.runs',
+      kind: 'git',
+      summary: 'CI workflow runs of a repo in any state, newest first (GitHub Actions)',
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'workflow', type: 'string', required: false, description: 'only this workflow (file name or id)' },
+        { name: 'branch', type: 'string', required: false, description: 'only runs on this branch' },
+        { name: 'limit', type: 'integer', required: false, description: 'at most this many (default 20, max 100)' },
+      ],
+      has: (g) => !!g.ciRuns,
+      run: (cfg, args, t) =>
+        git(cfg).ciRuns!(repo(t), {
+          ...(typeof args.workflow === 'string' ? { workflow: args.workflow } : {}),
+          ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
+          ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+        }),
+    },
+    {
+      name: 'ci.run',
+      kind: 'git',
+      summary: 'One CI workflow run: status, conclusion, duration, failed jobs',
+      write: false,
+      target: 'repo',
+      args: [repoArg, { name: 'id', type: 'string', required: true, description: "the host's run id" }],
+      has: (g) => !!g.ciRun,
+      run: async (cfg, args, t) => (await git(cfg).ciRun!(repo(t), String(args.id))) ?? null,
+    },
+    {
+      name: 'ci.logs',
+      kind: 'git',
+      summary:
+        "A CI run's job logs: the last lines and the highlights (failed tests, summaries, errors) of its failed jobs " +
+        '(or the named one)',
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'id', type: 'string', required: false, description: 'run id (default: the newest completed run)' },
+        { name: 'workflow', type: 'string', required: false, description: 'newest run of this workflow' },
+        { name: 'branch', type: 'string', required: false, description: 'newest run on this branch' },
+        { name: 'sha', type: 'string', required: false, description: 'newest run of this commit' },
+        {
+          name: 'job',
+          type: 'string',
+          required: false,
+          description: 'jobs whose name contains this (default: failed)',
+        },
+        {
+          name: 'tail',
+          type: 'integer',
+          required: false,
+          description: `lines per job (default ${CI_TAIL_DEFAULT}, max ${CI_TAIL_MAX})`,
+        },
+      ],
+      has: (g) => !!(g.ciRun && g.ciRuns && g.ciJobs && g.ciJobLog),
+      run: (cfg, args, t) => {
+        const g = git(cfg) as Required<Pick<GitProvider, 'ciRun' | 'ciRuns' | 'ciJobs' | 'ciJobLog'>>;
+        const str = (k: string) =>
+          typeof args[k] === 'string' && String(args[k]).trim() ? String(args[k]).trim() : undefined;
+        const opts: Parameters<typeof readCiLogs>[2] = {};
+        for (const k of ['id', 'workflow', 'branch', 'sha', 'job'] as const) {
+          const v = str(k);
+          if (v) opts[k] = v;
+        }
+        if (typeof args.tail === 'number') opts.tail = args.tail;
+        return readCiLogs(g, repo(t), opts);
+      },
+    },
+    {
+      name: 'ci.dispatch',
+      kind: 'git',
+      summary: 'Start a workflow that has a manual trigger (workflow_dispatch) on a branch or tag',
+      write: true,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'workflow', type: 'string', required: true, description: 'workflow file name (nightly.yml) or id' },
+        { name: 'ref', type: 'string', required: false, description: "branch or tag (default: the repo's default)" },
+        {
+          name: 'inputs',
+          type: 'string',
+          required: false,
+          description: 'the workflow inputs as a JSON object of scalars, e.g. {"force":true}',
+        },
+      ],
+      has: (g) => !!g.dispatchWorkflow,
+      run: async (cfg, args, t) => {
+        const g = git(cfg);
+        const inputs = workflowInputs(args.inputs);
+        let ref = typeof args.ref === 'string' && args.ref.trim() ? args.ref.trim() : '';
+        if (!ref) {
+          ref = (await g.getRepo(repo(t)))?.defaultBranch ?? '';
+          if (!ref) throw HttpError.badRequest('give the ref: the repo has no default branch', { field: 'args.ref' });
+        }
+        return g.dispatchWorkflow!(repo(t), {
+          workflow: String(args.workflow),
+          ref,
+          ...(inputs ? { inputs } : {}),
+        });
+      },
+    },
+    {
       name: 'issue.comment',
       kind: 'git',
       summary: 'Comment on an issue',
@@ -177,6 +282,28 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       },
     },
   ];
+}
+
+/** The `inputs` arg of `ci.dispatch`: a JSON object of scalars, as the strings GitHub takes (VM-1470). */
+export function workflowInputs(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(raw));
+  } catch {
+    throw HttpError.badRequest('arg inputs must be a JSON object, e.g. {"force":true}', { field: 'args.inputs' });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw HttpError.badRequest('arg inputs must be a JSON object, e.g. {"force":true}', { field: 'args.inputs' });
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
+      throw HttpError.badRequest(`input ${k} must be a string, number or boolean`, { field: 'args.inputs' });
+    }
+    out[k] = String(v);
+  }
+  return out;
 }
 
 export class IntegrationOpsService {

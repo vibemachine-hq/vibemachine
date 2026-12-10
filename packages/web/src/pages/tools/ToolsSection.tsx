@@ -8,7 +8,7 @@ import { useMutation } from '@tanstack/react-query';
 import type { PackagesOverview } from '@vibem/shared';
 import { Search } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
@@ -47,6 +47,7 @@ import {
 } from './parts.js';
 import { liveProjects, ProjectsOverview } from './ProjectsOverview.js';
 import { ToolDrawer } from './ToolDrawer.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 export const POLICIES = ['auto', 'notify', 'manual'] as const;
 export const DEFAULT_POLICY = 'notify';
@@ -64,7 +65,7 @@ export function toolsConfig(rows: readonly ConfigRow[], editing: ConfigEditing, 
 
 /** The sub-tab row (`SubTabs` pills) of Settings › Tools. */
 export function ToolsSubTabs({ view, counts }: { view: ToolsView; counts: Partial<Record<ToolsView, number>> }) {
-  const [params, setParams] = useSearchParams();
+  const [, setParams] = useLiveSearchParams();
   return (
     <nav aria-label="Tools views" className={`flex gap-1.5 max-md:overflow-x-auto ${SCROLL_FADE}`}>
       {TOOLS_VIEWS.map((v) => (
@@ -73,11 +74,13 @@ export function ToolsSubTabs({ view, counts }: { view: ToolsView; counts: Partia
           type="button"
           aria-current={v === view ? 'page' : undefined}
           onClick={() => {
-            const next = new URLSearchParams(params);
-            next.delete('tool');
-            if (v === 'tools') next.delete('view');
-            else next.set('view', v);
-            setParams(next);
+            setParams((prev) => {
+              const next = new URLSearchParams(prev);
+              next.delete('tool');
+              if (v === 'tools') next.delete('view');
+              else next.set('view', v);
+              return next;
+            });
           }}
           className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[12px] whitespace-nowrap max-md:h-11 ${
             v === view ? 'border-tx3 bg-s3 font-semibold text-tx' : 'border-bd text-tx2 hover:bg-s2'
@@ -135,7 +138,7 @@ function ViewLink({ view, children }: { view: ToolsView; children: string }) {
 }
 
 function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: ConfigEditing }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const catalog = useCatalog();
   const states = useNodeStates();
   const packages = usePackages(null);
@@ -144,10 +147,15 @@ function ToolsTab({ rows, editing }: { rows: readonly ConfigRow[]; editing: Conf
   const [searchFor, setSearchFor] = useState('');
   const open = params.get('tool');
   const setOpen = (name: string | null) => {
-    const next = new URLSearchParams(params);
-    if (name) next.set('tool', name);
-    else next.delete('tool');
-    setParams(next, { replace: !!name && !!open });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (name) next.set('tool', name);
+        else next.delete('tool');
+        return next;
+      },
+      { replace: !!name && !!open },
+    );
   };
   const tools = catalog.data?.tools ?? [];
   const live = liveProjects(projects.data);

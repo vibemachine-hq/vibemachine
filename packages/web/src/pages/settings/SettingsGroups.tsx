@@ -8,13 +8,14 @@
  */
 import { SETTING_GROUPS, settingsIndex, type SettingGroup } from '@vibem/shared';
 import { useEffect, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader } from '../../ui/kit.js';
 import { holdInView } from '../../ui/scroll.js';
 import { Segmented } from '../controls.js';
 import { configValue, stageValue } from './GeneralSettings.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 /** Keys edited in their own settings section, with where. */
 export const DEDICATED: readonly { prefix: string; section: string; label: string }[] = [
@@ -135,7 +136,7 @@ export function SettingsGroups({
   /** Keys an `extras` card edits (VM-361): their generic row is left out, so a key has one editor. */
   replaced?: readonly string[];
 }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   // The key whose provenance is open under its row (VM-405).
   const [explained, setExplained] = useState<string | null>(null);
   const flag = params.get('advanced');
@@ -162,12 +163,17 @@ export function SettingsGroups({
     return release;
   }, [target, rows.length]);
   const setAdvanced = (on: boolean) => {
-    const next = new URLSearchParams(params);
-    next.delete('setting');
-    if (on) next.set('advanced', '1');
-    else if (advancedByDefault) next.set('advanced', '0');
-    else next.delete('advanced');
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('setting');
+        if (on) next.set('advanced', '1');
+        else if (advancedByDefault) next.set('advanced', '0');
+        else next.delete('advanced');
+        return next;
+      },
+      { replace: true },
+    );
   };
   const groups = groupRows(replaced.length ? rows.filter((r) => !replaced.includes(r.path)) : rows, advanced);
   const shown = groups.reduce((n, g) => n + g.shown.length, 0);
@@ -203,9 +209,14 @@ export function SettingsGroups({
           <button
             type="button"
             onClick={() => {
-              const next = new URLSearchParams(params);
-              next.delete('setting');
-              setParams(next, { replace: true });
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.delete('setting');
+                  return next;
+                },
+                { replace: true },
+              );
             }}
             className="shrink-0 text-[12px] text-blue hover:underline"
           >

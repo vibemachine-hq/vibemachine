@@ -618,6 +618,354 @@ describe('GitHubProvider (VM-16)', () => {
       'license/cla',
     ]);
   });
+  it('lists completed workflow runs since a time, failed ones with their failed jobs (VM-1421)', async () => {
+    const s = scripted({
+      ...me,
+      'GET /repos/octo/shop/actions/runs': () => [
+        200,
+        {
+          workflow_runs: [
+            {
+              id: 9,
+              name: 'Nightly',
+              head_branch: 'develop',
+              head_sha: 'b'.repeat(40),
+              conclusion: 'failure',
+              html_url: 'https://github.com/octo/shop/actions/runs/9',
+              updated_at: '2026-12-09T03:00:00Z',
+            },
+            {
+              id: 8,
+              name: 'Nightly',
+              head_branch: 'develop',
+              head_sha: 'c'.repeat(40),
+              conclusion: 'success',
+              html_url: 'https://github.com/octo/shop/actions/runs/8',
+              updated_at: '2026-12-08T03:00:00Z',
+            },
+          ],
+        },
+      ],
+      'GET /repos/octo/shop/actions/runs/9/jobs': () => [
+        200,
+        {
+          jobs: [
+            { name: 'gate', conclusion: 'failure' },
+            { name: 'lint', conclusion: 'success' },
+            { name: 'e2e', conclusion: 'timed_out' },
+          ],
+        },
+      ],
+    });
+    const runs = await provider(s.fetchFn).workflowRuns('shop', { branch: 'develop', since: '2026-12-09T02:00:00Z' });
+    expect(runs).toEqual([
+      {
+        id: '9',
+        name: 'Nightly',
+        branch: 'develop',
+        sha: 'b'.repeat(40),
+        conclusion: 'failure',
+        url: 'https://github.com/octo/shop/actions/runs/9',
+        completed_at: '2026-12-09T03:00:00Z',
+        failed_jobs: ['gate', 'e2e'],
+      },
+    ]);
+    const list = s.calls.find((c) => c.path.startsWith('/repos/octo/shop/actions/runs?'))!;
+    const q = new URL(list.url).searchParams;
+    expect(Object.fromEntries(q)).toEqual({
+      status: 'completed',
+      per_page: '30',
+      branch: 'develop',
+      created: '>=2026-12-08T02:00:00.000Z',
+    });
+    // Without Actions read access: a clear error.
+    const denied = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [403, { message: 'Forbidden' }] });
+    await expect(provider(denied.fetchFn).workflowRuns('shop')).rejects.toThrow('needs Actions read access');
+  });
+
+  describe('CI runs: list, read, start (VM-1470)', () => {
+    const run = (id: number, extra: Record<string, unknown> = {}) => ({
+      id,
+      name: 'Nightly',
+      path: '.github/workflows/nightly.yml',
+      display_title: 'Nightly',
+      head_branch: 'develop',
+      head_sha: 'c'.repeat(40),
+      event: 'workflow_dispatch',
+      status: 'completed',
+      conclusion: 'failure',
+      html_url: `https://github.com/octo/shop/actions/runs/${id}`,
+      created_at: '2026-12-10T05:40:20Z',
+      run_started_at: '2026-12-10T05:40:30Z',
+      updated_at: '2026-12-10T06:23:33Z',
+      run_attempt: 1,
+      ...extra,
+    });
+
+    it('ciRuns lists runs in any state of one workflow and branch; a running one has no conclusion or duration', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/workflows/nightly.yml/runs': () => [
+          200,
+          { workflow_runs: [run(12, { status: 'in_progress', conclusion: null }), run(11)] },
+        ],
+      });
+      const runs = await provider(s.fetchFn).ciRuns('shop', {
+        workflow: '.github/workflows/nightly.yml',
+        branch: 'develop',
+        limit: 5,
+      });
+      expect(runs.map((r) => [r.id, r.status, r.conclusion, r.duration_s])).toEqual([
+        ['12', 'in_progress', null, null],
+        ['11', 'completed', 'failure', 2583],
+      ]);
+      expect(runs[1]).toMatchObject({
+        workflow: 'Nightly',
+        path: '.github/workflows/nightly.yml',
+        branch: 'develop',
+        event: 'workflow_dispatch',
+        url: 'https://github.com/octo/shop/actions/runs/11',
+        attempt: 1,
+        failed_jobs: [],
+      });
+      const q = new URL(s.calls.at(-1)!.url).searchParams;
+      expect(Object.fromEntries(q)).toEqual({ per_page: '5', branch: 'develop' });
+      // Without a workflow: every run of the repo.
+      const all = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [200, { workflow_runs: [run(1)] }] });
+      expect((await provider(all.fetchFn).ciRuns('shop')).map((r) => r.id)).toEqual(['1']);
+    });
+
+    it('ciRun reads one run with its failed jobs; unknown → null', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/runs/11': () => [200, run(11)],
+        'GET /repos/octo/shop/actions/runs/11/jobs': () => [
+          200,
+          {
+            jobs: [
+              { name: 'Nightly gate', conclusion: 'failure' },
+              { name: 'decide', conclusion: 'success' },
+            ],
+          },
+        ],
+      });
+      const r = await provider(s.fetchFn).ciRun('shop', '11');
+      expect(r).toMatchObject({ id: '11', conclusion: 'failure', failed_jobs: ['Nightly gate'] });
+      expect(await provider(s.fetchFn).ciRun('shop', '99')).toBeNull();
+    });
+
+    it('dispatchWorkflow starts the workflow on the ref and answers the run GitHub names', async () => {
+      const s = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/nightly.yml/dispatches': () => [
+          200,
+          { workflow_run_id: 13, run_url: 'https://api.github.com/repos/octo/shop/actions/runs/13' },
+        ],
+        'GET /repos/octo/shop/actions/runs/13': () => [200, run(13, { status: 'queued', conclusion: null })],
+      });
+      const r = await provider(s.fetchFn).dispatchWorkflow('shop', {
+        workflow: 'nightly.yml',
+        ref: 'develop',
+        inputs: { force: 'true' },
+      });
+      expect(r).toMatchObject({
+        workflow: 'nightly.yml',
+        ref: 'develop',
+        run: { id: '13', status: 'queued', conclusion: null },
+        runs_url: 'https://github.com/octo/shop/actions/workflows/nightly.yml',
+      });
+      expect(s.calls.find((c) => c.method === 'POST')!.body).toEqual({
+        ref: 'develop',
+        inputs: { force: 'true' },
+        return_run_details: true,
+      });
+    });
+
+    it('dispatchWorkflow on a server without run details: retried plain, the run looked up once', async () => {
+      const posts: unknown[] = [];
+      const s = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/nightly.yml/dispatches': (c) => {
+          posts.push(c.body);
+          return posts.length === 1
+            ? [422, { message: 'Invalid request. "return_run_details" is not a permitted key.' }]
+            : [204];
+        },
+        'GET /repos/octo/shop/actions/workflows/nightly.yml/runs': () => [
+          200,
+          {
+            workflow_runs: [
+              run(21, { status: 'queued', conclusion: null, created_at: new Date().toISOString() }),
+              run(20, { event: 'schedule' }),
+            ],
+          },
+        ],
+      });
+      const r = await provider(s.fetchFn).dispatchWorkflow('shop', { workflow: 'nightly.yml', ref: 'develop' });
+      expect(posts).toEqual([
+        { ref: 'develop', inputs: {}, return_run_details: true },
+        { ref: 'develop', inputs: {} },
+      ]);
+      expect(r.run?.id).toBe('21');
+    });
+
+    it('ciJobs lists the latest attempt with the first failed step (VM-1382)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/runs/11/jobs': () => [
+          200,
+          {
+            jobs: [
+              {
+                id: 148929451151,
+                name: 'Nightly gate',
+                status: 'completed',
+                conclusion: 'failure',
+                html_url: 'https://github.com/octo/shop/actions/runs/11/job/148929451151',
+                started_at: '2026-12-10T05:40:42Z',
+                completed_at: '2026-12-10T06:23:33Z',
+                steps: [
+                  { name: 'Checkout', conclusion: 'success' },
+                  { name: 'Gate (e2e all, perf off)', conclusion: 'failure' },
+                  { name: 'e2e screenshots and reports', conclusion: 'success' },
+                ],
+              },
+              { id: 5, name: 'decide', status: 'in_progress', conclusion: null },
+            ],
+          },
+        ],
+      });
+      const jobs = await provider(s.fetchFn).ciJobs('shop', '11');
+      expect(jobs).toEqual([
+        {
+          id: '148929451151',
+          name: 'Nightly gate',
+          status: 'completed',
+          conclusion: 'failure',
+          url: 'https://github.com/octo/shop/actions/runs/11/job/148929451151',
+          started_at: '2026-12-10T05:40:42Z',
+          completed_at: '2026-12-10T06:23:33Z',
+          failed_step: 'Gate (e2e all, perf off)',
+        },
+        {
+          id: '5',
+          name: 'decide',
+          status: 'in_progress',
+          conclusion: null,
+          url: '',
+          started_at: null,
+          completed_at: null,
+          failed_step: null,
+        },
+      ]);
+      expect(s.calls.at(-1)!.path).toBe('/repos/octo/shop/actions/runs/11/jobs?filter=latest&per_page=100');
+    });
+
+    it('ciJobLog follows the redirect to the log without the token; none → null; refused → the permission', async () => {
+      const calls: { url: string; auth: string | undefined; redirect: string | undefined }[] = [];
+      const fetchFn: FetchLike = async (url, init) => {
+        const headers = (init.headers ?? {}) as Record<string, string>;
+        calls.push({ url, auth: headers.authorization, redirect: init.redirect });
+        const path = new URL(url).pathname;
+        if (path === '/user') return new Response(JSON.stringify({ login: 'octo' }), { status: 200 });
+        if (path === '/repos/octo/shop/actions/jobs/7/logs') {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://results-receiver.actions.githubusercontent.com/logs/7?sig=x' },
+          });
+        }
+        if (path === '/logs/7') return new Response('2026-12-10T06:00:00.0000000Z hello\n', { status: 200 });
+        if (path === '/repos/octo/shop/actions/jobs/8/logs') return new Response(null, { status: 410 });
+        if (path === '/repos/octo/shop/actions/jobs/9/logs') return new Response('{}', { status: 403 });
+        return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+      };
+      const p = provider(fetchFn);
+      expect(await p.ciJobLog('shop', '7')).toBe('2026-12-10T06:00:00.0000000Z hello\n');
+      const logCalls = calls.filter((c) => c.url.includes('/logs'));
+      expect(logCalls).toEqual([
+        {
+          url: 'https://api.github.com/repos/octo/shop/actions/jobs/7/logs',
+          auth: `Bearer ${TOKEN}`,
+          redirect: 'manual',
+        },
+        {
+          url: 'https://results-receiver.actions.githubusercontent.com/logs/7?sig=x',
+          auth: undefined,
+          redirect: 'manual',
+        },
+      ]);
+      expect(await p.ciJobLog('shop', '8')).toBeNull();
+      expect(await p.ciJobLog('shop', '404')).toBeNull();
+      await expect(p.ciJobLog('shop', '9')).rejects.toThrow("needs the repository permission 'Actions: Read'");
+    });
+
+    it('checkAnnotations lists a check run annotations; none → empty (VM-1469)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/check-runs/148929451151/annotations': () => [
+          200,
+          [
+            {
+              path: '.github',
+              start_line: 3101,
+              annotation_level: 'failure',
+              title: 'gate: e2e failed',
+              message: 'node scripts/e2e-select.mjs --run',
+            },
+          ],
+        ],
+        'GET /repos/octo/shop/check-runs/9/annotations': () => [
+          403,
+          { message: 'Resource not accessible by integration' },
+        ],
+      });
+      expect(await provider(s.fetchFn).checkAnnotations('shop', '148929451151')).toEqual([
+        {
+          level: 'failure',
+          path: '.github',
+          line: 3101,
+          title: 'gate: e2e failed',
+          message: 'node scripts/e2e-select.mjs --run',
+        },
+      ]);
+      expect(await provider(s.fetchFn).checkAnnotations('shop', '1')).toEqual([]);
+      await expect(provider(s.fetchFn).checkAnnotations('shop', '9')).rejects.toThrow("'Checks: Read'");
+    });
+
+    it("errors name the permission to add, the missing workflow or GitHub's refusal", async () => {
+      const denied = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/nightly.yml/dispatches': () => [
+          403,
+          { message: 'Resource not accessible by integration' },
+        ],
+        'GET /repos/octo/shop/actions/runs': () => [403, { message: 'Resource not accessible by integration' }],
+      });
+      await expect(
+        provider(denied.fetchFn).dispatchWorkflow('shop', { workflow: 'nightly.yml', ref: 'develop' }),
+      ).rejects.toThrow("needs the repository permission 'Actions: Read and write'");
+      await expect(provider(denied.fetchFn).ciRuns('shop')).rejects.toThrow(
+        "needs the repository permission 'Actions: Read'",
+      );
+      const missing = scripted(me);
+      await expect(
+        provider(missing.fetchFn).dispatchWorkflow('shop', { workflow: 'nope.yml', ref: 'develop' }),
+      ).rejects.toThrow('workflow nope.yml not found in shop');
+      const noTrigger = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/ci.yml/dispatches': () => [
+          422,
+          { message: "Workflow does not have 'workflow_dispatch' trigger" },
+        ],
+      });
+      const err = await provider(noTrigger.fetchFn)
+        .dispatchWorkflow('shop', { workflow: 'ci.yml', ref: 'develop' })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GitProviderError);
+      expect(String(err)).toContain("Workflow does not have 'workflow_dispatch' trigger");
+    });
+  });
+
   describe('pipeline git steps (VM-1359)', () => {
     const MAIN = '1111111111111111111111111111111111111111';
     const TAGOBJ = '2222222222222222222222222222222222222222';
@@ -644,6 +992,59 @@ describe('GitHubProvider (VM-16)', () => {
         head: 'develop',
         commit_message: 'Release 1.2',
       });
+    });
+
+    it('mergeBranch with sha merges the tested commit, not the moved tip; recentCommits lists the branch (VM-1405)', async () => {
+      const TESTED = '3333333333333333333333333333333333333333';
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: MAIN } }],
+        'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
+        [`GET /repos/octo/app/commits/${TESTED.slice(0, 12)}`]: () => [200, { sha: TESTED }],
+        [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'ahead', ahead_by: 2, files: [] }],
+        'PATCH /repos/octo/app/git/refs/heads/main': () => [200, { object: { sha: TESTED } }],
+        'GET /repos/octo/app/commits': () => [200, [{ sha: 'tip9' }, { sha: TESTED }]],
+      });
+      const gh = provider(s.fetchFn);
+      expect(gh.capabilities.mergeCommit).toBe(true);
+      const ff = await gh.mergeBranch({
+        repo: 'app',
+        head: 'develop',
+        base: 'main',
+        title: 'x',
+        sha: TESTED.slice(0, 12),
+      });
+      expect(ff).toEqual({ status: 'fast_forward', sha: TESTED });
+      expect(s.calls.find((c) => c.method === 'PATCH')!.body).toEqual({ sha: TESTED, force: false });
+      // A merge commit names the commit, not the branch.
+      const merged = scripted({
+        ...me,
+        'GET /repos/octo/app/git/ref/heads/main': () => [200, { object: { sha: MAIN } }],
+        'GET /repos/octo/app/git/ref/heads/develop': () => [200, { object: { sha: 'tip9' } }],
+        [`GET /repos/octo/app/commits/${TESTED}`]: () => [200, { sha: TESTED }],
+        [`GET /repos/octo/app/compare/main...${TESTED}`]: () => [200, { status: 'diverged', ahead_by: 2, files: [] }],
+        'POST /repos/octo/app/merges': () => [201, { sha: 'merge9' }],
+      });
+      expect(
+        await provider(merged.fetchFn).mergeBranch({
+          repo: 'app',
+          head: 'develop',
+          base: 'main',
+          title: 'N',
+          sha: TESTED,
+        }),
+      ).toEqual({ status: 'merged', sha: 'merge9' });
+      expect(merged.calls.find((c) => c.path.endsWith('/merges'))!.body).toEqual({
+        base: 'main',
+        head: TESTED,
+        commit_message: 'N',
+      });
+      expect(await gh.recentCommits('app', 'develop', 50)).toEqual(['tip9', TESTED]);
+      expect(s.calls.at(-1)!.path).toBe('/repos/octo/app/commits?sha=develop&per_page=50');
+      expect(await gh.recentCommits('app', 'gone', 50)).toBeNull();
+      expect(
+        await gh.mergeBranch({ repo: 'app', head: 'develop', base: 'main', title: 'x', sha: 'f'.repeat(40) }),
+      ).toEqual({ status: 'missing', message: `commit ${'f'.repeat(40)} not found in app` });
     });
 
     it('createTag: an annotated tag object, then the ref; lightweight without a message; never moved', async () => {

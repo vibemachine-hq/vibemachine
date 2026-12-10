@@ -63,7 +63,7 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 - **Nav items**: Dashboard, Inbox (badge = open items, orange), Activity, Projects, Nodes, Accounts,
   Settings. Global search in the top bar (Ctrl K opens a command palette).
 - **Project page**: header (name, status pill, meta in mono, Pause, "Run now ▾" split button with mode choice) +
-  tab bar: Controller (default) · Board · Milestones · Runs (live count) · Chats · Memory · Repos · Settings.
+  tab bar: Controller (default) · Board · Runs (live count) · Workbench · Memory · Automation · Settings (VM-1440).
   Active tab = 2 px orange underline.
 - **Wide screens** (task VM-386): every page's content is one centred column of at most **1240 px** (`mx-auto
   max-w-[1240px]`) — work surfaces (Board, Lanes, Runs, Activity, Usage, tables) and reading pages (Inbox, Search,
@@ -109,20 +109,20 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 | `ConfigTable` | rows of `SettingField` (task 547): human label + help icon, key mono tx3, the typed control inline, provenance badge, overridden value struck through, Reset / Undo |
 | `ExplainPanel` | provenance chain global → project → mode → task with the effective value in orange |
 | `KPI` | label, mono 24 px value, sub line |
-| `Segmented` | on_limit policy (wait/fallback/ask), view toggles, small enums in forms and dialogs. **As wide as its options, never wider** (VM-249): inline, left-aligned with the field's other controls; a flex column or grid parent never stretches it with empty space after the last option (the component is `w-fit max-w-full`; do not give it or its wrapper `w-full`/`flex-1`). Height matches the controls beside it: 32 px on desktop (26 px segments), 48 px on phones (44 px touch segments). On phones it may span the full width only when its options split it evenly; labels that do not fit wrap inside their segment (or the field uses a select); one-line strips (`nowrap`) sit in a horizontally scrolling wrapper. Checked on every screen by `e2e/switchers.spec.ts` |
+| `Segmented` | on_limit policy (wait/fallback/ask), view toggles, small enums in forms and dialogs. **As wide as its options, never wider** (VM-249): inline, left-aligned with the field's other controls; a flex column or grid parent never stretches it with empty space after the last option (the component is `w-fit max-w-full`; do not give it or its wrapper `w-full`/`flex-1`). Height matches the controls beside it: 32 px on desktop (26 px segments), 48 px on phones (44 px touch segments). On phones it may span the full width only when its options split it evenly; labels that do not fit wrap inside their segment (or the field uses a select); one-line strips (`nowrap`) sit in a horizontally scrolling wrapper. Checked on every screen by the sweeps in `e2e/screens-shell.spec.ts` |
 | `CommandPalette` | Ctrl K: modal over a scrim; groups "Actions" (verb + object, e.g. "Run now · SyncMusic · test") and "Jump to"; ↑↓/↵/Tab hints in the footer |
-| `ProjectTabs` | project header (name, status pill, Pause, Run now ▾) + tabs Controller · Board · Milestones · Lanes · Runs · Inbox · Chats · Workbench · Memory · Settings, then More ▾ with Containers · Repos · Automations · Runbooks (VM-1144: a second row, open while one of them is current, like a workshop's; the first row fits at 1280 px) (Lanes, task VM-1014: every lane setting the CLI has — name, owned paths, preferred model and node with Save, strict order with its policy, wait for merge, the task order with drag and drop, add/remove tasks, Close lane… — the owner-set `parallel.max_lanes` with a link to Settings → Models, + Lane and the closed lanes on demand; the Board's "N of M parallel lanes (owner-set)" counter opens it, and an expanded lane on the Board collapses on a click outside the Lanes panel; Inbox, task VM-1027: the inbox page fixed to the items this project's runs, controller and jobs sent, an orange open count on the tab; workshops keep it behind More; Runbooks: runbooks are per project, SPEC §17, task VM-429; RunbookCards on s1 sized to their content, the ask|auto policy only on a runbook with a schedule). Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of the page's scroll area, the tab content scrolls beneath it (no second scroller; chat composers stay pinned at the bottom). Phone: the sticky part is one row — name (truncated), status pill, Pause/Resume icon button, Run now ▾ — plus the tab row; the meta line, rename/pin and the scheduler line sit below the tabs and scroll away |
-| `SortHeader` | sortable table headers (task VM-1015, `ui/sort.tsx`): a click on a header sorts by it, a second click reverses; an arrow beside the label (dim ↕ when the column is not the sort); `aria-sort` on table headers. The sort is in the URL (`?sort=status`, `?sort=-cost`; tables sharing a page take their own parameter: `asort` artifacts, `csort` containers). Default everywhere: time, newest first (no parameter). Status columns sort by meaning, not alphabet: running/starting/waiting/in progress → queued/ready/backlog → review → failed/stopped/cancelled → succeeded/done. Lists paged from the server sort the loaded rows. Project tables with it: Runs, the Board list, Containers, run Artifacts, Jobs (VM-1129). Card lists without a header row use `SortBar` (VM-1129): a small "Sort" row of the same buttons (`role=group` "Sort by", `data-sort` on each field, 44 px tall on phones) — Memory (created newest first; a search keeps its best-match order until a field is picked), History versions (time, actor, change), Jobs cards on phones, Milestones (progress stays the default of VM-1016, plus plan order, key, title, status, tasks; finished ones last except by status). The Inbox keeps its sort select (most urgent first, VM-928) with By status / By type / By title added |
-| `SubTabs` | small pill tabs inside a page (Workbench Browser/Files/Terminal, prompt-builder modes dev/test/merge) |
+| `ProjectTabs` | **VM-1440 (design VM-1426, supersedes the VM-1144 More row):** compact project header — name, rename, pin, status pill, meta on one row; **Needs you · N** (`NeedsYouButton`: inbox icon + this project's open inbox count → `/inbox?project=<slug>`, hidden at 0), Pause, Run now ▾; one status line (`ProjectSchedulerLine`) — then seven tabs Controller · Board · Runs · Workbench · Memory · Automation · Settings, no More. Phone: one sticky row (name, a non-active state pill, Needs you icon + count, Pause icon, Run ▾, ⋮ `ProjectMenu` with Rename / Pin / Copy slug), the status line on one row scrolling sideways, the tabs: ≤ 130 px below the banner. Old tab URLs redirect to the new homes (Board › Lanes / Milestones views, the Controller tab's chat list (VM-1444), Workbench › Containers, Settings › Repos, Automation sections, the global Inbox) and show a one-time `MovedToast`. Until VM-1442…1447 redraw them, the new homes show the earlier pages (below); Automation is redrawn (VM-1445, `Automation` below), Settings › Repos & Git (VM-1446) and Workbench › Containers (VM-1447: the fourth Workbench view). Earlier: tabs Controller · Board · Milestones · Lanes · Runs · Inbox · Chats · Workbench · Memory · Settings, then More ▾ with Containers · Repos · Automations · Runbooks (VM-1144) (Lanes, task VM-1014: every lane setting the CLI has — name, owned paths, preferred model and node with Save, strict order with its policy, wait for merge, the task order with drag and drop, add/remove tasks, Close lane… — the owner-set `parallel.max_lanes` with a link to Settings → Models, + Lane and the closed lanes on demand; the Board's "N of M parallel lanes (owner-set)" counter opens it, and an expanded lane on the Board collapses on a click outside the Lanes panel; Inbox, task VM-1027: the inbox page fixed to the items this project's runs, controller and jobs sent, an orange open count on the tab; workshops keep it behind More; Runbooks: runbooks are per project, SPEC §17, task VM-429; runbook rows since VM-1445 (were RunbookCards), the ask|auto policy only on a runbook with a schedule or trigger). Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of the page's scroll area, the tab content scrolls beneath it (no second scroller; chat composers stay pinned at the bottom). Phone: the sticky part is one row — name (truncated), status pill, Pause/Resume icon button, Run now ▾ — plus the tab row; the meta line, rename/pin and the scheduler line sit below the tabs and scroll away |
+| `SortHeader` | sortable table headers (task VM-1015, `ui/sort.tsx`): a click on a header sorts by it, a second click reverses; an arrow beside the label (dim ↕ when the column is not the sort); `aria-sort` on table headers. The sort is in the URL (`?sort=status`, `?sort=-cost`; tables sharing a page take their own parameter: `asort` artifacts, `csort` containers). Default everywhere: time, newest first (no parameter). Status columns sort by meaning, not alphabet: running/starting/waiting/in progress → queued/ready/backlog → review → failed/stopped/cancelled → succeeded/done. Lists paged from the server sort the loaded rows. Project tables with it: Runs, the Board list, Containers, run Artifacts, Jobs (VM-1129). Card lists without a header row use `SortBar` (VM-1129): a small "Sort" row of the same buttons (`role=group` "Sort by", `data-sort` on each field, 44 px tall on phones) — Memory (created newest first; a search keeps its best-match order until a field is picked), History versions (time, actor, change), Jobs cards on phones (Milestones had one until VM-1443: its table sorts by plan order, progress or done by inside its groups). The Inbox keeps its sort select (most urgent first, VM-928) with By status / By type / By title added |
+| `SubTabs` | small pill tabs inside a page (Workbench Files/Terminal/Browser/Containers since VM-1447, prompt-builder modes dev/test/merge) |
 | `SettingsSubNav` | 150–200 px vertical list for settings sections (global and project); active item s3 |
 | `Dialog` | centered card on `--scrim` (dark `rgba(5,6,8,.62)`, light `rgba(20,23,28,.38)`), title + close, primary action bottom-right |
 | `Drawer` | 380 px right panel on s1 for edit forms and logs (MCP edit, job logs, task drawer) |
 | `TemplatePicker` | 3-column grid of template buttons (name + one-line stack); selected = orange border |
-| `MilestoneCard` | key, title, status pill, done/total, segmented progress bar (done green, review yellow, in progress blue, blocked orange), acceptance line, meta |
+| `MilestoneTable` / `MilestoneRow` | VM-1443 (replaces `MilestoneCard`): grouped dense table (Current → Open, work left → Nothing left, check acceptance → Done) of 44 px rows — key, name + status line, `StackedProgress` (6 px, done green, verified teal, review yellow, in progress blue, blocked orange) with done/total, done by, status or **Check…**, chevron — expanding in place to acceptance + Tasks / Details / Check acceptance…; see **Board › Milestones** |
 | `SegmentedProgress` | 10 px bar split by status colours (milestones, test reports) |
-| `ChatList` / `ChatItem` | 300 px list of manual chats (title, provider · model · age); "New chat" popover with provider segmented, model, effort, node |
+| `ChatList` / `ChatItem` | list of manual chats (title, draft dot, state, provider · model · age); "New chat" dialog with provider segmented, model, effort, node. **VM-1444:** in a product's Controller tab a 248 px list — the Controller item pinned first, then "Chats N" with New, the open one on s2 (`?chat=<id>`; none = the controller); phones: `ChatSwitcher`, a select of the same list ("Controller · N chats") with a square New button above the conversation. A workshop's Chat tab keeps its 300 px right column |
 | `MemoryItem` / `MarkdownViewer` | list rows (key, title, superseded pill) + rendered markdown (h1/h2, code, pre, lists) with tags/tasks and export line |
-| `RepoCard` | name, role pill (workspace orange, code blue, reference gray), read-only pill, key/value grid (remote, path, branches, agent branch, push allow green / deny red, integration segmented direct/PR, mirrors per node) |
+| `RepoCard` | (VM-1446: a row that opens in place, see Settings › Repos & Git) name, role pill (workspace orange, code blue, reference gray), read-only pill, key/value grid (remote, path, branches, agent branch, push allow green / deny red, integration segmented direct/PR, mirrors per node) |
 | `FileList` / `DiffFile` | changed files with status letter (A green, M teal, D red) and +n; diff card with inline review comment |
 | `ChecksSummary` | per-suite pass/fail/skip lines (mono), used on PR review and run artifacts |
 | `ArtifactThumb` / `Gallery` | checker-placeholder thumbnails with a mono label (name · viewport), large selected preview, "Compare with run #…" |
@@ -215,16 +215,22 @@ No emoji in UI.
   own below the bar on cards narrower than 36 rem (a pill in the bar on wider ones), and state chips of the composer
   ("2 queued") never shrink — the model chip gives way (VM-286); tool calls collapsed; controller results summarised as task lists with status pills;
   composer with @task mentions; right panel: milestone progress, live run, counters, latest ADRs.
-- **Project · Board** (`Board`): toolbar (Kanban/Lanes/List, milestone, source, labels, mode filters, chips
-  "Blocked / waiting ·N" and "Cancelled", **Board** settings popover, + Task); drawer open on SM-312. Kanban since
+- **Project · Board** (`Board`): `BoardToolbar`, one row (VM-1441, design VM-1426): view switch Kanban · List ·
+  Lanes · Milestones, search, **Filters ·N** (`FiltersButton`: a popover — a sheet above the tab bar on phones — with
+  the milestone, source, mode, type and label selects and the chips "Blocked / waiting ·N" and "Cancelled", Clear
+  filters), the task count, **Board** settings popover, + Task; under it one chip row: the lanes as one "Lanes: N open
+  ▾" chip (below), the active filters as removable `FilterChips` ("Milestone: M5 ×", Clear filters) and the "N of M
+  parallel lanes" limit. Phones: a full-width view switch, then search (count inside) with icon buttons Filters,
+  Board, +; the column switch replaces the column headers; the first card at ~440 px with the scheduler banner.
+  Earlier: the filter selects on a second row (behind a Filters toggle on phones). Drawer open on SM-312. Kanban since
   task 535 (supersedes the artboard's seven columns with horizontal scroll):
   - **Columns** (default set): **To do** = ready cards, then a "Not ready yet (backlog) ·N" divider (tooltip "Agents
     only take Ready tasks") with the backlog cards below it, dimmed until hovered · **In progress** (blocked/waiting
     cards stay here with their badge; the "Blocked / waiting" chip narrows the board to them; cards **waiting for the
     owner** — `waiting` on an open inbox item, e.g. a `wait-owner` "Owner check" — go below the working cards under a
     yellow "Waiting for you ·N" divider, task VM-339) · **Review** (verified
-    cards stay here with a green `verified` badge) · **Done** (latest 10 by done time, "Show all N" / "Show latest
-    10"). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
+    cards stay here with a green `verified` badge) · **Done** (the last 7 days by done time, VM-1441: "Done in the last 7 days · 41 of
+    1263 · Show all 1263" / "Show the last 7 days"; earlier the latest 10). Cancelled appears as a last column only with the Cancelled chip. The **Classic** set (Board settings) shows
     one column per status — backlog, ready, in progress, review, verified, done, blocked, waiting.
   - **Waiting for you** (task VM-339): a card waiting for the owner has a yellow tint and left border (`--yellow`
     at 10 % over the card, readable in both themes; not the backlog's dimming) and a note line under its meta: inbox
@@ -286,19 +292,33 @@ palette still jumps to Activity, Jobs and History by name.
   global controller instead, Create project.
 - **Projects phone** (`ProjectsPhone`): status chips, one card per project (name, status, tokens, current task,
   milestone bar), "+ New" in the header, bottom tab bar ("More" leads to Jobs/Settings).
-- **Milestones** (`Milestones`): legend + "+ Milestone"; `MilestoneCard` per milestone, current one with orange
-  border; acceptance and "checked by test run #…" meta; "tasks →" links to the Board filtered by milestone.
-  VM-1016: a `Segmented` "By progress" (default: open milestones by share of done tasks, highest first) · "Plan
-  order" (`?sort=order`, the only view with the move up/down arrows) and a "Hide finished (n)" switch remembered per
-  browser; finished milestones are always listed last, and hidden ones leave a "n finished hidden · Show" line.
-  VM-1023: each open card has a forecast line "Pace 0.5/day (14 d) · 7 left · done ≈ Dec 21 (Dec 20 – Dec 29)" (the
-  milestone's own pace over 14 days, else the project's, marked "project"; the range from the 7- and 28-day paces;
-  "no forecast yet" without a task done in 14 days). A `Segmented` "Milestones · Dependency graph" (`?view=graph`)
-  swaps the cards for `DependencyGraph`: tasks with dependencies in columns by depth, arrows dependency → dependent,
+- **Board › Milestones** (`Milestones`; VM-1443, design VM-1426 artboard 05; no Milestones tab, `/milestones`
+  redirects here, an old `?view=graph` to `?graph=1`): one toolbar row — the Board's view switch (full width on
+  phones), "Search milestones" (key or title), **+ Milestone** (icon only on phones); below it Sort `Segmented` **Plan
+  order** (default) · Progress · Done by (`?msort=progress|due`) and the **Dependency graph** button (`?graph=1`, "Back
+  to the table" there). `MilestoneTable`: one s1 card with a header row (Key · Milestone · Progress · Done by · Status,
+  desktop only) and s2 group rows with a count — **Current** (the first open milestone in plan order with work left;
+  orange 6 % tint and a 3 px orange left edge) → **Open, work left** ("plan order · drag to reorder": pointer drag
+  or Alt+↑/↓ within the group, renumbering the plan; off while sorted otherwise or searching) → **Nothing left —
+  check acceptance** (open, every counted task done; the first three, "show n more") → **Done** (collapsed; the header
+  toggles it). `MilestoneRow` (44 px on desktop; key · name over one status line, e.g. "2 review · 1 in progress · 10
+  to do · pace 21/day", "nothing left · acceptance not checked", "no tasks yet", "done · checked 2 h ago" · a 6 px
+  `StackedProgress` bar with done/total · the "done by" range "≈ Dec 10–12" from the forecast below, "—" without one ·
+  status: the `current` pill, **Check…** on a nothing-left row, else the status pill · a chevron). Phones: key · name ·
+  chevron, the bar on a second line; Done by and Status hidden. A click on the line (or the chevron) expands the row
+  in place: the acceptance criteria (✓ once checked), the check meta, **Tasks · n open** (the Board filtered by the
+  milestone), **Details** (the milestone drawer `?m=M1`: progress, Pause after this, acceptance with Check acceptance…,
+  tasks, edit, delete) and **Check acceptance…**. The current row starts expanded. `CheckDialog` "Check M2
+  acceptance": the criteria, an optional note, Cancel · Record failure (clears the check) · Record pass (sets it; the
+  milestone is done once its tasks are). A line under the table counts tasks without a milestone (→ the Board).
+  Earlier (VM-1016/1129, replaced): cards sorted by progress with finished ones last, a sort row, move arrows in plan
+  order and a "Hide finished" switch. VM-1023: the forecast — the milestone's own pace over 14 days, else the
+  project's; the range from the 7- and 28-day paces — now feeds the Done by cell and the status line's pace. The
+  dependency graph (`DependencyGraph`): tasks with dependencies in columns by depth, arrows dependency → dependent,
   critical path (longest chain of unfinished tasks) with orange borders and thick arrows, blocked chains (a blocked or
   waiting task and what waits on it) red; milestone select, "Show done" switch, a node opens the task drawer; the
   graph scrolls sideways in its own box on phones.
-- **Chats** (`Chats`): left `ChatList` with "New chat" popover (provider Claude/Codex, model, effort, node; note
+- **Chats** (`Chats`; since VM-1444 inside the Controller tab of a product, `ChatList` above): left `ChatList` with "New chat" popover (provider Claude/Codex, model, effort, node; note
   that with an active run the chat gets its own worktree `vibem/chat-<n>`); right: chat header (title, provider ·
   model pill, branch pill, node · tokens, Open in Workbench, Merge changes), transcript with collapsed tool calls,
   `Composer` with the session's model · effort chip in its toolbar (the model is chosen in New chat; no per-message
@@ -308,9 +328,13 @@ palette still jumps to Activity, Jobs and History by name.
   Supersede / Edit, tags + linked tasks, export path and "Export now". VM-1018: the kind chips (All, State,
   Decisions, Facts, Summaries, Notes) toggle each kind, kept in the URL (`?kinds=`); without a choice the page opens
   with State, Decisions and Facts and a line names the hidden kinds; a search without a choice covers every kind.
-- **Repos** (`Repos`): git-provider line (Gitea URL, machine account, token state, Re-issue token, + Add repo);
-  grid of `RepoCard`s — workspace, code (PR mode), reference (read-only, pinned) — with integration strategy
-  segmented `direct | pull request` per repo.
+- **Settings › Repos & Git** (`Repos`, VM-1446, design VM-1426 artboard 08; was the Repos tab and Settings › Git;
+  `?section=git` opens it): "Repositories n" with + Add repo, the git-provider line (URL, machine account, token
+  state, Re-issue token), then one row per repo in a card — name with its role, read-only and hosting pills; remote
+  (wrapping); "default → merge target · path"; "direct · n mirrors"; Edit, Remove (not on the workspace repo) and a
+  chevron that opens the row in place (`?repo=<name>[,…]` opens rows from a link) with the run-branch pattern,
+  credential, push rules, the integration segmented `direct | pull request` with issue sync, and the mirrors. Below:
+  reviews, the SSH deploy key and the **Commit identity** card.
 - **PR review** (`PRReview`): breadcrumb project / task / PR #, status pills (awaiting review, checks passed);
   title + branch line; three panes: `FileList`, diff with an inline draft comment, right column with
   `ChecksSummary` (from the test run), artifact thumbnails, acceptance checklist, review comment, **Approve & merge**
@@ -328,7 +352,9 @@ palette still jumps to Activity, Jobs and History by name.
   right-aligned; a step's output as a collapsed "Output (n lines)" (open for a failed step; mono, wrapped, max 18 rem
   high) and its fix hint on a yellow tint. Default tab of a failed run. The runs list expands a failed run (chevron in
   the status cell; "Why it failed" under the card on phones) to the failed step, its error lines and the hint.
-- **Workbench · Browser** (`WbBrowser`): `SubTabs` Browser/Files/Terminal, session select (run-shared or project
+- **Workbench · Browser** (`WbBrowser`): `SubTabs` Files/Terminal/Browser/Containers (VM-1447: the design's order, Files
+  the default; Containers is the former Containers tab, VM-1440, with its "Containers unknown" state for a node that
+  cannot report, as Files has `NoReadyNode`), session select (run-shared or project
   browser), node + memory line, "Pop out beside run"; `BrowserFrame` with the agent-activity banner and **Take
   control** (becomes **Hand back** while the owner drives); the agent's target element is outlined in orange with an
   "agent" tag in the live view.
@@ -403,9 +429,21 @@ palette still jumps to Activity, Jobs and History by name.
   `Kpi` tiles (2×2 on the phone); one single-series bar chart (`--blue`, 4 px rounded tops, 2 px gaps, hover readout
   above the plot, start/middle/end labels) switched between Cost and Tokens; a Breakdown card (Projects · Models ·
   Accounts · Tasks chips, a table — the phone keeps name, runs and cost); "Most expensive runs" rows linking to runs.
-- **Automations** (`Automations`, project tab): `RuleCard`s (test after a dev session, nightly full test, milestone
-  notification), + Rule, execution log table and the schedules. Environments left with VM-991: deploys are pipelines
-  (the Pipelines tab).
+- **Automation** (project tab, VM-1445, design VM-1426 artboard 07; replaces the Pipelines, Automations and Runbooks
+  tabs): four `AutomationSection`s — Pipelines, Rules ("2 · this project", From template, + Rule), Schedules ("2 ·
+  times in UTC", + Schedule), Runbooks — each a header (title, count, its add buttons, all secondary) over a card of
+  `AutomationRow`s: icon, name + summary (description / action / first prompt line), trigger (pipeline triggers · n
+  steps · approval; rule events · conditions in mono; cron + its words; runbook schedules, device trigger or "on demand
+  only"), last (last run / execution / next fire), then a switch (rules, schedules) or Run (pipelines: Run… opens the
+  run dialog; schedules and runbooks: Run now) and ⋮ (pipelines: Edit / Test… / Runs / Delete…; rules and schedules:
+  Edit… / Delete…; runbooks: Edit… / Schedule… / Delete…). A failure or a runbook's inputs, needs, expectation and its
+  ask first | auto switch sit on a small line under the row. A pipeline row opens the pipeline on a click (task 534
+  pattern). Empty sections are one line with their example (Schedules: with + Schedule). At 1280 a section switch All ·
+  Pipelines n · Rules n · Schedules n · Runbooks n (`?section=`) shows one; phones list all and drop it. The page ends
+  with "Execution log: N today · all in Activity →"; the old tabs' URLs land on the section anchors (`#rules`,
+  `#runbooks`, `automation/pipelines/…`). Settings › Automations and `/pipelines` use the same rows (with the full
+  execution log; the global Pipeline button stays primary); a workshop's Runbooks tab too (+ Runbook primary).
+  Environments left with VM-991: deploys are pipelines.
 - **History & undo** (`History`): entity-type + project selects; version list of the selected entity; diff between
   two versions with actor/time/event id and **Revert to vN** (creates a new version); `UndoPreview` card for "undo by
   actor / time range" — conflicting later owner edits stay unchecked with a yellow notice.
@@ -619,16 +657,32 @@ platform settings** (`/settings?q=<query>`, whose box starts with it). The **Ctr
   Files); the right column starts with the chat list; with no chat open the main column is a composer (first message
   starts a chat, Options… = New chat) under the strip; an attached repo's fetch line is the newest chat's start
   (no per-repo fetch time). Phones: composer, then the column; an open chat alone.
+- **Board › Lanes** (VM-1442, design VM-1426 artboards 03/04; the Lanes tab is gone, `/lanes` redirects here): the
+  lane controls on top (`Lane controls`: the "N of M parallel lanes (owner-set)" limit, where to change
+  `parallel.max_lanes`, + Lane / Allow lanes…), then one **Swimlane** per open lane (VM-1458): a compact header in the
+  lane colour (badge, name, state pill paused / paused · stuck / idle / open or the live run as a link, a green
+  progress bar with "n/m done", the order tag "ordered · skip held · no merge wait", **Settings**, ⋮ with Run in this
+  order (Any order on an ordered lane) and Close lane…), the blocker line under it (the paused line, or the idle
+  reason with "Open <KEY>" for the task it waits for), then ready / in progress / review / done columns, each folded
+  to its first 4 cards (done: the newest 2) with "+ N more" unfolding it; an ordered lane shows its numbered
+  `LaneOrder` list instead (drag / Alt+↑/↓, the next task highlighted, remove, Add a task…; the policy and
+  wait-for-merge controls stay in the drawer). The main stream ("Tasks outside every lane") is the last swimlane.
+  Under them the closed lanes fold into one dashed line "Closed lanes · 9  W, X, Y … newest first" that unfolds to
+  the list (when and why each closed). Phones stack the columns and hide the empty ones; the header facts wrap to a
+  second row. **Settings** opens the **LaneDrawer**
+  (`?lane_settings=<key>`; 420 px side drawer at 1280, a full-screen sheet on phones; ✕ or Escape closes it) with
+  every setting of the old Lanes tab: name, preferred model and node, owned paths (Save / Discard), the paused line,
+  the task order (Ordered / Unordered, policy, wait for merge, drag, add/remove), why it is independent, Close lane….
 - **Board with lanes** (`Lanes`): `LaneLimit` chip "2 of 2 parallel lanes (owner-set)" with Change max lanes… and a
-  disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481): a header line (chevron toggle "Lanes", the limit
-  chip, Change max lanes…, + Lane) that collapses the panel to itself — collapsed it shows the lane badges with a
-  yellow (paused) / blue (running) dot, a click opens the panel on that lane; the choice is remembered per browser
-  (`vm-lanes-panel`), phones start collapsed. Open, a wrapping strip of compact `LaneItem`s (lane-colour left border,
+  disabled "+ Lane (limit reached)"; the **Lanes panel** (VM-481, VM-1441): one "Lanes: N open ▾" chip in the
+  board's chip row, with a yellow/red (paused/stuck) and a blue (running) dot, that opens the panel; it starts collapsed
+  at every width, the choice is remembered per browser (`vm-lanes-panel`). Open: Change max lanes… and + Lane, then a
+  wrapping strip of compact `LaneItem`s (lane-colour left border,
   badge + name as the expand button, state: "paused: <reason>" with its task key as a link to the merge task, the live
   run "dev · running 9 min" as a link, idle or open, progress n/m in mono); a click shows one lane's `LaneDetails` in
   place below the strip (colour top border, owned-path chips, idle reason, justification, "Its n tasks in the Lanes
-  view" = `?view=lanes&lane=<key>` with "Show all lanes", a small red "Close lane…" text button, ✕ hides); swimlane board (rows = lanes + "main stream", columns ready / in progress /
-  review / done, live cards with accent border); Runs list grouped by lane with the exclusive test session on its own
+  view" = `?view=lanes&lane=<key>` with "Show all lanes", a small red "Close lane…" text button, ✕ hides); swimlanes (one per lane + "main stream", columns ready / in progress /
+  review / done, live cards with accent border; Board › Lanes above); Runs list grouped by lane with the exclusive test session on its own
   "all" row. Lane colours come from the status-neutral set (blue, teal, then gray for main stream); a third and fourth lane take a deeper blue / teal with an outlined badge (VM-424), never the main stream's gray.
 - **Add node** (`AddNode`): dialog over Nodes: join token (one-time, expiry, pins the CA, New token); method segmented
   docker compose / install.sh with a dark `CommandBlock` + Copy; live `JoinProgress` checklist (connected + TLS,

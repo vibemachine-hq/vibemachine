@@ -841,7 +841,8 @@ describe('project inbox tab (VM-1027)', () => {
 
   it('the main inbox links each project group to its project inbox', () => {
     const html = render('/inbox', [withRef(question), proposal]);
-    expect(html).toContain('href="/projects/shop/inbox"');
+    // VM-1440: the project inbox is this list filtered to the project.
+    expect(html).toContain('href="/inbox?project=shop"');
     expect(html).toContain('aria-label="Open the Shop inbox"');
     // Platform has no project inbox.
     expect(html.match(/data-testid="project-inbox-link"/g)).toHaveLength(1);

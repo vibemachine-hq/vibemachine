@@ -83,6 +83,95 @@ describe('GitTarget', () => {
     });
   });
 
+  it('merge: fast_forward lets the host fast-forward; expect merges exactly the checked commit (VM-1388, VM-1405)', async () => {
+    const ff = step({ action: 'merge', from: 'develop', into: 'main', fast_forward: true, expect: DEV.slice(0, 12) });
+    expect(await target.run(stepContext(ff))).toEqual({ exit_code: 0, output: 'sha=m1\nmerged=true\n' });
+    expect(git.merges[0]).toMatchObject({ head: 'develop', base: 'main', noFastForward: false });
+    expect(git.merges[0]!.sha).toBeUndefined(); // the head is the checked commit: a plain branch merge
+    // develop moved on since the check: the checked commit is merged, not the untested head.
+    const E = 'e'.repeat(40);
+    git.heads.set('app:develop', E);
+    git.history.set('app:develop', [E, 'f'.repeat(40), DEV]);
+    const moved = stepContext(ff);
+    expect(await target.run(moved)).toEqual({ exit_code: 0, output: 'sha=m2\nmerged=true\n' });
+    expect(git.merges[1]).toMatchObject({ head: 'develop', base: 'main', sha: DEV, noFastForward: false });
+    expect(moved.logged()).toContain(`develop moved on to eeeeeeeeeeee; merging the checked commit ${DEV}`);
+    // Not on develop (any more): nothing merged.
+    git.history.set('app:develop', [E]);
+    expect(await target.run(stepContext(ff))).toEqual({
+      exit_code: 1,
+      error: 'dddddddddddd is not one of the last 100 commits of develop: nothing merged',
+    });
+    // The checked commit is main's head already: a success without a commit on any host.
+    git.capabilities.mergeCommit = false;
+    const atMain = step({ action: 'merge', from: 'develop', into: 'main', expect: MAIN });
+    expect(await target.run(stepContext(atMain))).toEqual({ exit_code: 0, output: `sha=${MAIN}\nmerged=false\n` });
+    git.capabilities.mergeCommit = true;
+    // A host that merges only branch heads refuses instead of merging the untested head.
+    git.history.set('app:develop', [E, DEV]);
+    git.capabilities.mergeCommit = false;
+    expect(await target.run(stepContext(ff))).toEqual({
+      exit_code: 1,
+      error:
+        'develop is eeeeeeeeeeee now, not the expected dddddddddddd, and github-hq merges only branch heads: nothing merged',
+    });
+    git.capabilities.mergeCommit = true;
+    const short = step({ action: 'merge', from: 'develop', into: 'main', expect: 'dddd' });
+    expect((await target.run(stepContext(short))).exit_code).toBe(1); // a prefix shorter than 7 never matches
+    const filled = stepContext(
+      step({ action: 'merge', from: 'develop', into: 'main', expect: '{{steps.gate.outputs.sha}}' }),
+      {
+        outputs: { gate: { sha: E } },
+      },
+    );
+    expect(await target.run(filled)).toEqual({ exit_code: 0, output: 'sha=m3\nmerged=true\n' });
+    expect(git.merges).toHaveLength(3);
+    expect(git.merges[2]!.noFastForward).toBe(true);
+    expect(git.merges[2]!.sha).toBeUndefined();
+  });
+
+  it('check_ci with search: the newest commit of the branch with a green check, passing over newer ones (VM-1405)', async () => {
+    const [E, F] = ['e'.repeat(40), 'f'.repeat(40)];
+    git.heads.set('app:develop', E);
+    git.history.set('app:develop', [E, F, DEV, MAIN]);
+    const gate = (name: string, state: 'success' | 'failure' | 'pending') => [
+      { name, state, url: null, description: '' },
+    ];
+    git.checks.set(`app:${E}`, gate('Nightly gate', 'pending'));
+    git.checks.set(`app:${F}`, gate('CI', 'success'));
+    git.checks.set(`app:${DEV}`, gate('Nightly gate', 'success'));
+    git.checks.set(`app:${MAIN}`, gate('Nightly gate', 'success'));
+    const search = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate', search: 50 });
+    const ctx = stepContext(search);
+    expect(await target.run(ctx)).toEqual({ exit_code: 0, output: `sha=${DEV}\nhead=${E}\nbehind=2\n` });
+    expect(ctx.logged()).toContain('eeeeeeeeeeee (head of develop): still running: Nightly gate');
+    expect(ctx.logged()).toContain('ffffffffffff: no check named Nightly gate');
+    expect(ctx.logged()).toContain(`develop moved on by 2 commits since; the newest green Nightly gate is ${DEV}`);
+    // The head green: behind 0.
+    git.checks.set(`app:${E}`, gate('Nightly gate', 'success'));
+    expect(await target.run(stepContext(search))).toEqual({ exit_code: 0, output: `sha=${E}\nhead=${E}\nbehind=0\n` });
+    // Only as far back as search reaches; none green fails the step and says why.
+    git.checks.set(`app:${E}`, gate('Nightly gate', 'failure'));
+    const two = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate', search: 2 });
+    expect(await target.run(stepContext(two))).toEqual({
+      exit_code: 1,
+      error: 'no green Nightly gate on the last 2 commits of develop (newest eeeeeeeeeeee): nothing to promote',
+    });
+    expect(await target.run(stepContext({ ...two, target: { git: { ...two.target.git!, ref: 'gone' } } }))).toEqual({
+      exit_code: 1,
+      error: 'branch gone not found',
+    });
+    // The dry-run says which commit it would take.
+    const plan = await target.dryRun(search, pipeline);
+    expect(plan[0]).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('dddddddddddd (2 commits behind the head)'),
+    });
+    // A host that cannot list commits.
+    (git as { recentCommits?: unknown }).recentCommits = undefined;
+    expect(await target.run(stepContext(search))).toEqual({ exit_code: 1, error: 'github-hq cannot list commits' });
+  });
+
   it('tag: created at the ref (annotated with a message), an existing tag fails and is not moved', async () => {
     const ctx = stepContext(step({ action: 'tag', name: 'v1.2.0', ref: 'main', message: 'Release 1.2.0' }));
     expect(await target.run(ctx)).toEqual({ exit_code: 0, output: `tag=v1.2.0\nsha=${MAIN}\n` });
@@ -101,6 +190,31 @@ describe('GitTarget', () => {
     expect(git.tags.get('app:v1.2.0')).toBe(MAIN);
     const missing = await target.run(stepContext(step({ action: 'tag', name: 'v2', ref: 'nope' })));
     expect(missing).toEqual({ exit_code: 1, error: 'ref nope not found in app' });
+  });
+
+  it('reports a moved branch and a new tag of the project repo for its auto mirrors, nothing else (VM-1389)', async () => {
+    const written: unknown[] = [];
+    target = new GitTarget(
+      options({
+        onRefWritten: (...args) => {
+          written.push(args);
+          throw new Error('a failing listener never fails the step');
+        },
+      }),
+    );
+    const merge = step({ action: 'merge', from: 'develop', into: 'main', fast_forward: true });
+    expect((await target.run(stepContext(merge))).exit_code).toBe(0);
+    git.mergeOutcomes.set('app:develop', { status: 'up_to_date' });
+    expect((await target.run(stepContext(merge))).exit_code).toBe(0);
+    git.mergeOutcomes.set('app:develop', { status: 'conflict', files: ['a.ts'] });
+    expect((await target.run(stepContext(merge))).exit_code).toBe(1);
+    expect((await target.run(stepContext(step({ action: 'tag', name: 'v1.2.0', ref: 'main' })))).exit_code).toBe(0);
+    expect((await target.run(stepContext(step({ action: 'tag', name: 'v1.2.0', ref: 'main' })))).exit_code).toBe(1);
+    expect((await target.run(stepContext(step({ action: 'check_tag', name: 'v9' })))).exit_code).toBe(0);
+    expect(written).toEqual([
+      [PROJECT, 'workspace', { branch: 'main' }],
+      [PROJECT, 'workspace', { tag: 'v1.2.0' }],
+    ]);
   });
 
   it('read_file: one JSON field of a branch (the release version) or a one-line file as output value', async () => {
@@ -189,6 +303,20 @@ describe('GitTarget', () => {
       error: 'ref gone not found in workspace',
     });
     expect(verdict([])).toEqual({ ok: true, text: 'no checks reported' });
+    // `check` (VM-1388): only the named check counts; a commit without it is not green.
+    git.checks.set(`app:${DEV}`, [
+      { name: 'Nightly gate', state: 'success', url: null, description: '' },
+      { name: 'Images', state: 'failure', url: null, description: '' },
+    ]);
+    const gate = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate' });
+    expect(await target.run(stepContext(gate))).toEqual({ exit_code: 0, output: `sha=${DEV}\n` });
+    expect((await target.run(stepContext(step({ action: 'check_ci', ref: 'develop' })))).exit_code).toBe(1);
+    git.checks.set(`app:${DEV}`, [{ name: 'CI', state: 'success', url: null, description: '' }]);
+    expect(await target.run(stepContext(gate))).toEqual({
+      exit_code: 1,
+      error: 'CI of develop (dddddddddddd) is not green: no check named Nightly gate',
+    });
+    expect(verdict([], 'x')).toEqual({ ok: false, text: 'no check named x' });
   });
 
   it('provider errors are scrubbed of the credential; a provider without the method fails clearly', async () => {
@@ -219,6 +347,10 @@ describe('GitTarget', () => {
         detail: `would merge develop (dddddddddddd) into main (aaaaaaaaaaaa) in workspace on github-hq with a merge commit, never forced`,
       },
     ]);
+    const pinned = step({ action: 'merge', from: 'develop', into: 'main', fast_forward: true, expect: 'dddddddd' });
+    expect((await target.dryRun(pinned, pipeline))[0]!.detail).toBe(
+      'would merge develop (dddddddddddd) into main (aaaaaaaaaaaa) in workspace on github-hq exactly at dddddddd, fast-forward where possible, else a merge commit, never forced',
+    );
     expect((await target.dryRun(step({ action: 'merge', from: 'nope', into: 'main' }), pipeline))[0]).toMatchObject({
       status: 'error',
       detail: 'workspace on github-hq: branch nope not found',
@@ -270,5 +402,19 @@ describe('GitTarget', () => {
     expect(parse({ action: 'check_tag', name: 'v1' })).toEqual([]);
     expect(parse({ action: 'check_tag', name: 'v1', ref: 'main' })).toEqual(['git check_tag takes no ref']);
     expect(parse({ action: 'merge', from: 'a', into: 'b', path: 'x' })).toEqual(['git merge takes no path']);
+    expect(
+      parse({ action: 'merge', from: 'a', into: 'b', fast_forward: true, expect: '{{steps.g.outputs.sha}}' }),
+    ).toEqual([]);
+    expect(parse({ action: 'check_ci', ref: 'develop', check: 'Nightly gate' })).toEqual([]);
+    expect(parse({ action: 'merge', from: 'a', into: 'b', check: 'x' })).toEqual(['git merge takes no check']);
+    expect(parse({ action: 'check_ci', ref: 'main', fast_forward: true })).toEqual([
+      'git check_ci takes no fast_forward',
+    ]);
+    expect(parse({ action: 'tag', name: 'v1', ref: 'main', expect: 'abc' })).toEqual(['git tag takes no expect']);
+    // VM-1405: search only on check_ci, with check, 1–100.
+    expect(parse({ action: 'check_ci', ref: 'develop', check: 'Nightly gate', search: 50 })).toEqual([]);
+    expect(parse({ action: 'check_ci', ref: 'develop', search: 50 })).toEqual(['git check_ci with search needs check']);
+    expect(parse({ action: 'merge', from: 'a', into: 'b', search: 5 })).toEqual(['git merge takes no search']);
+    expect(parse({ action: 'check_ci', ref: 'develop', check: 'g', search: 101 })).toHaveLength(1);
   });
 });

@@ -122,16 +122,16 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   (`vibem-test-backup-a`, 384 MB, port 3113 on the host), takes a backup through the API, restores it with
   `vibem-master restore` into a fresh container (`…-b`) and checks project, task, secret, token and built-in git refs;
   runs inside runs too (network of its own, containers by name). `VIBEM_IT_BACKUP_NO_BUILD=1` skips `pnpm build`.
-- Bundled Gitea (task VM-10): `scripts/gitea-bundle-it.sh` runs this repo's compose file with `--profile master
-  --profile gitea` as a throwaway project `vibem-test-gitea-bundle` (override: no published ports, no Docker socket,
-  master role only; `vibemachine:dev` with this build copied into the master container) and checks gitea-init's
-  provisioning, the token import, gitea as the fresh install's default provider, a project repo in Gitea and Packages'
-  `/v2/`; `down -v` afterwards. Runs inside runs too. `VIBEM_IT_BUNDLE_NO_BUILD=1` skips `pnpm build`.
 - Native install (task VM-582): `scripts/native-bundle.sh [--image vibemachine:dev]` cuts the release bundle;
   `scripts/native-install-it.sh` installs it in plain Debian containers (`vibem-test-native-a/b`, 768 MB): master
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
+- Clean OS install check (task VM-1336): `VIBEM_IT_INSTALL_IMAGE=<master image> VIBEM_IT_INSTALL_RUN_IMAGE=<run image>
+  scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` and `self-update-it.sh` inside fresh
+  OS containers (512 MB, Docker's CLI + Compose from download.docker.com) against this Docker engine (in runs through a
+  TCP forwarder to the run's socket; no privileged containers, ~7 min); `VIBEM_IT_CLEAN_PLATFORM=linux/arm64` for the
+  OS under QEMU. Without the image variables it installs the GHCR images of v<package version>.
 - Self-update of install.sh installs (task VM-1345): `VIBEM_IT_TEST_MACHINE=<id> scripts/self-update-install-it.sh`
   (after a build) runs the `self` target's helper (`docker:27-cli` + the release's install.sh) in a docker:27-dind
   (1.5 GB) on a test machine: a real install of a stand-in release, an update, a failed update rolled back with the

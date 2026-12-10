@@ -48,6 +48,8 @@ import {
   type ConfigRefKind,
   nodeSetting,
   isSideMode,
+  imageTag,
+  publishedImage,
 } from '@vibem/shared';
 import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
 import {
@@ -142,6 +144,8 @@ import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync, remoteName } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
+import { CiLogAttacher } from './git/ci-log-attach.js';
+import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
 import { StorageMeter } from './storage-meter.js';
@@ -189,7 +193,8 @@ import {
 import { DockerEngine, npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
-import { registerChatRequestRoutes } from './api/chat-requests.js';
+import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
+import { ChatFiles } from './runs/chat-files.js';
 import { ChatProgress } from './runs/chat-progress.js';
 import { ChatData } from './runs/chat-data.js';
 import { ChatFollowUps } from './runs/chat-follow-ups.js';
@@ -583,6 +588,8 @@ export interface AppDeps {
 
 declare module 'fastify' {
   interface FastifyInstance {
+    /** The master's redactor (vault values and secret shapes; VM-1419: bodies of refused owner-only calls). */
+    redactor?: Redactor;
     /** Scheduled tool updates (task 279); absent without a database or node registry. */
     toolUpdates?: ToolUpdateScheduler;
     /** Git provider used to create project repos and scoped credentials (task 14). */
@@ -826,7 +833,11 @@ export async function buildApp({
         },
         onRelease: async (release) => {
           if (!masterUpdaterRef?.info().configured) return;
-          const { run } = masterUpdaterRef.apply(release.tag, { kind: 'system', actor: 'system:auto-update' });
+          const { run } = masterUpdaterRef.apply(
+            release.tag,
+            { kind: 'system', actor: 'system:auto-update' },
+            release.digest,
+          );
           app.log.info({ tag: release.tag, run: run.id, status: run.status }, 'master update started (auto_apply)');
         },
         log: (msg, err) => app.log.warn({ err }, msg),
@@ -919,6 +930,7 @@ export async function buildApp({
     });
   }
   const secretVault = vault ?? (db ? new SecretVault({ repos: db.repos, key: randomBytes(32), redactor }) : undefined);
+  app.decorate('redactor', redactor);
   app.decorate('allowAll', db ? new AllowAll({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }) : undefined);
   const permissionService = db ? new PermissionService(db.repos) : undefined;
   app.decorate('permissions', permissionService);
@@ -1174,6 +1186,19 @@ export async function buildApp({
   }
   const gitProvider = git ?? gitProviders?.default() ?? envGit;
   const projectGit: ProjectGit = gitProviders ?? fixedProjectGit(gitProvider);
+  // CI workflow runs as events for `ci:` follow-ups (VM-1421): from the webhook, else polled while one waits.
+  const ciRuns = db
+    ? new CiWorkflowRuns({
+        repos: db.repos,
+        ...(bus ? { events: bus } : {}),
+        gitFor: projectGit,
+        log: (msg, data) => app.log.warn(data ?? {}, msg),
+      })
+    : undefined;
+  if (ciRuns) {
+    app.addHook('onReady', async () => ciRuns.start());
+    app.addHook('onClose', async () => ciRuns.stop());
+  }
   // Agent access to integrations (SPEC §17.44.6, task VM-821): ops and the "MCP for agents" proxy on the master.
   const integrationOps =
     db && integrationService
@@ -1488,6 +1513,19 @@ export async function buildApp({
   const artifactService = db
     ? new ArtifactService({ repos: db.repos, store: artifactStore, ...(bus ? { events: bus } : {}), now })
     : undefined;
+  // CI-failure tasks carry the failing Actions job's log tail and highlights (VM-1382).
+  if (db && bus) {
+    const ciLogs = new CiLogAttacher({
+      repos: db.repos,
+      gitFor: projectGit,
+      tasks: new TaskService({ db, events: bus }),
+      artifacts: artifactService,
+      redact: (text) => redactor.redactString(text),
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    const off = bus.subscribe((event) => ciLogs.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
   // Backups (SPEC §15, task VM-6): only for a master with a database file in its data dir.
   const backups =
     db && env.dbPath !== ':memory:'
@@ -1693,6 +1731,8 @@ export async function buildApp({
   app.decorate('jobs', jobs);
   // Inbox auto-resolve sweep (SPEC §17.24); the service is built with the routes below.
   let inboxService: InboxService | undefined;
+  /** Auto mirror pushes after merges and pipeline-written refs (VM-1389: the pipeline git target reports to it). */
+  let mirrorTriggersRef: MirrorTriggers | undefined;
   // The Telegram channel (task VM-842): the inbox asks it whether a chat turn from Telegram runs.
   let telegramRef: TelegramChannel | undefined;
   // Tasks filed by the mirror scan's "Fix and retry" (task VM-869); set once the task service exists below.
@@ -1834,7 +1874,7 @@ export async function buildApp({
       }),
     );
     if (bus) {
-      const mirrors = new MirrorTriggers({
+      const mirrors = (mirrorTriggersRef = new MirrorTriggers({
         repos: db.repos,
         jobs,
         ask: ({ project_id, title, context }) =>
@@ -1893,7 +1933,7 @@ export async function buildApp({
         events: bus,
         health: new HealthItems({ repos: db.repos, events: bus, now }),
         log: (msg) => app.log.warn(msg),
-      });
+      }));
       const off = bus.subscribe((event) => mirrors.onEvent(event));
       app.addHook('onClose', async () => void off());
     }
@@ -3869,6 +3909,7 @@ export async function buildApp({
             vault: secretVault,
             ...(providerSync ? { sync: providerSync } : {}),
             gitFor: projectGit,
+            ...(ciRuns ? { ciRuns } : {}),
             tasks: new TaskService({ db, ...(bus ? { events: bus } : {}) }),
             ...(integrationPoller ? { delivered: (id: string) => integrationPoller.noteWebhook(id) } : {}),
             ...(bus ? { events: bus } : {}),
@@ -4506,11 +4547,8 @@ export async function buildApp({
           install: env.install ?? null,
           docker: new DockerEngine(),
           backup: backups ? (log) => backups.backupNow('self-update', log) : undefined,
-          currentTag: () => {
-            const image = masterBuildInfo.image;
-            const at = image ? image.lastIndexOf(':') : -1;
-            return image && at > image.lastIndexOf('/') ? image.slice(at + 1) : null;
-          },
+          currentTag: () => imageTag(masterBuildInfo.image),
+          currentDigest: () => publishedImage(masterBuildInfo.image)?.digest ?? null,
           selfContainer: process.env.HOSTNAME,
           helperImage: process.env.VIBEM_SELF_UPDATE_HELPER_IMAGE?.trim() || undefined,
           rawUrl: process.env.VIBEM_SELF_UPDATE_RAW_URL?.trim() || undefined,
@@ -4521,6 +4559,8 @@ export async function buildApp({
               git: new GitTarget({
                 resolve: (projectId, o) => integrationOps.gitTarget(projectId, o),
                 identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+                // Auto mirrors get what a pipeline merged or tagged (VM-1389), like a run merge.
+                onRefWritten: (projectId, repo, ref) => mirrorTriggersRef?.afterPipelineRef(projectId, repo, ref),
               }),
             }
           : {};
@@ -4626,7 +4666,7 @@ export async function buildApp({
         if (pipelineRuns && pipelineJobs && pipelineTriggers) {
           app.addHook('onReady', async () => {
             pipelineJobs.start();
-            pipelineRuns.recover();
+            await pipelineRuns.recover();
             pipelineTriggers.start();
           });
           app.addHook('onClose', async () => {
@@ -5458,7 +5498,8 @@ export async function buildApp({
               );
             }
             const kind = principal?.grant.kind === 'owner' ? 'owner' : 'controller';
-            const result = updater().apply(tag, { kind, actor: actorOf(principal) });
+            // The digest the check found for that tag (VM-62): the pipeline deploys exactly that image.
+            const result = updater().apply(tag, { kind, actor: actorOf(principal) }, releaseCheck.digestOf(tag));
             return { tag, ...result };
           });
         }
@@ -5680,7 +5721,10 @@ export async function buildApp({
           // Progress cards (VM-1001): a job or run of the session's project, answered when it ends.
           progress: new ChatProgress({ repos: db.repos, ...(runLog ? { runLog } : {}) }),
           // Follow-ups (VM-1002): a time or an event of the session's project; the instruction wakes the session.
-          followUps: new ChatFollowUps({ repos: db.repos }),
+          followUps: new ChatFollowUps({
+            repos: db.repos,
+            ...(ciRuns ? { ciProblem: (projectId: string) => ciRuns.problem(projectId) } : {}),
+          }),
           // Tables and charts (VM-1003): datasets read from usage, accounts, node history and run stats when shown.
           data: new ChatData({
             accounts: db.repos.accounts,
@@ -5731,6 +5775,24 @@ export async function buildApp({
           },
         });
         registerChatRequestRoutes(api, { repos: db.repos }, chatRequests);
+        // Files for the owner (VM-1414): validated like message attachments, stored as the session's artifacts.
+        if (artifactService) {
+          registerChatFileRoutes(
+            api,
+            { repos: db.repos },
+            new ChatFiles({
+              requests: chatRequests,
+              artifacts: artifactService,
+              limits: (projectId) =>
+                resolveConfig({
+                  global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides,
+                  project: (db.repos.projects.get(projectId)?.config_overrides ?? {}) as ConfigOverrides,
+                }).config.attachments,
+              redact: (text) => redactor.redactString(text),
+              now,
+            }),
+          );
+        }
         // A device login that ends answers its login cards (VM-1005), after the account's own bookkeeping.
         if (nodeService) {
           const before = nodeService.loginReports;

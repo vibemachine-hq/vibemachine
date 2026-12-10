@@ -1,26 +1,30 @@
-# Nightly pre-release of develop (task VM-1360): at 02:00 UTC (04:00 Kyiv) and on manual dispatch. scripts/nightly.mjs
-# decides: only when develop changed since the last nightly (the git tag `nightly`) and CI (ci.yml) passed on that
-# develop commit; otherwise nothing is published and the job summary says why. A publish builds and smoke-tests both
-# images on both arches through images.yml (tags `nightly`, `X.Y.Z-nightly.YYYYMMDD`, `sha-<short>`; build stamp
-# `X.Y.Z-nightly.YYYYMMDD+<short sha>`) and then moves the git tag `nightly` to that commit (the master's update check
-# reads it) and adds the git tag `X.Y.Z-nightly.YYYYMMDD` (install.sh and the self-update of an install.sh install
-# fetch the compose files and install.sh of a version by its tag name): masters on the `prerelease` update channel
-# offer it (packages/master/src/updates/release-check.ts).
-# Actions are pinned by commit SHA (tag in the comment).
+# The nightly gate of develop (task VM-1386, owner decision 2026-12-09: develop → nightly-tested main → release tag):
+# at 01:00 UTC (03:00 Kyiv) and on manual dispatch, the full quality gate (scripts/gate.sh in CI mode with the whole
+# UI e2e suite, perf off) runs on the develop head as the job — and so the commit check — `Nightly gate`. The VibeMachine
+# pipeline nightly-promote (VM-1388) merges develop into main once that check is green; a push to main publishes the
+# pre-release images (images.yml). scripts/nightly.mjs decides first: a develop head that passed the `Nightly gate`
+# already (or has one running) is not tested again unless `force`; a red one is tested again; the job summary says why.
+# The gate job runs every night anyway (VM-1388): GitHub reports a skipped job's check as green and nightly-promote
+# reads the newest check, so on a night without a gate it only repeats the earlier result — green after a green gate,
+# red otherwise (also when the decision failed). Nothing is built or tagged here.
+# Actions are pinned by commit SHA (tag in the comment); no secrets are used.
 name: Nightly
 
 on:
   schedule:
-    - cron: '0 2 * * *'
+    - cron: '0 1 * * *'
   workflow_dispatch:
     inputs:
       force:
-        description: Publish even when develop is unchanged since the last nightly (CI must still be green)
+        description: Test the develop head again even when it has a Nightly gate check already
         type: boolean
         default: false
 
 permissions:
   contents: read
+
+env:
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
 
 concurrency:
   group: nightly
@@ -28,25 +32,21 @@ concurrency:
 
 jobs:
   decide:
-    name: Changed and green?
+    name: Untested develop?
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     if: github.repository == 'vibemachine-hq/vibemachine'
     permissions:
       contents: read
-      actions: read
+      checks: read
     outputs:
-      publish: ${{ steps.decide.outputs.publish }}
+      run: ${{ steps.decide.outputs.run }}
       sha: ${{ steps.decide.outputs.sha }}
-      version: ${{ steps.decide.outputs.version }}
+      tested: ${{ steps.decide.outputs.tested }}
     steps:
-      - name: Checkout develop
+      - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: develop
-          # The tag `nightly` (the last nightly's commit) and package.json of develop.
-          fetch-depth: 0
-          fetch-tags: true
           persist-credentials: false
 
       - name: Node
@@ -55,6 +55,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
+      # A scheduled run is for the default branch (develop): GITHUB_SHA is its head, the commit the check lands on.
       - name: Decide
         id: decide
         run: node scripts/nightly.mjs
@@ -62,37 +63,79 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force && 'true' || 'false' }}
 
-  images:
-    name: Images
+  gate:
+    # The check name nightly-promote waits for (scripts/nightly.mjs GATE_CHECK): keep it. Never skipped (a skipped
+    # check counts as green): without a gate tonight the first step repeats the earlier result.
+    name: Nightly gate
     needs: decide
-    if: needs.decide.outputs.publish == 'true'
-    uses: ./.github/workflows/images.yml
-    with:
-      sha: ${{ needs.decide.outputs.sha }}
-      nightly_version: ${{ needs.decide.outputs.version }}
-    permissions:
-      contents: read
-      packages: write
-
-  tag:
-    name: Tag the nightly
-    needs: [decide, images]
+    if: always() && github.repository == 'vibemachine-hq/vibemachine'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: write
+    timeout-minutes: 150
     steps:
+      - name: Earlier result (no gate tonight)
+        if: needs.decide.outputs.run != 'true'
+        env:
+          DECIDED: ${{ needs.decide.result }}
+          TESTED: ${{ needs.decide.outputs.tested }}
+        run: |
+          if [ "$DECIDED" != success ]; then echo "::error::the decision failed ($DECIDED): nothing tested"; exit 1; fi
+          if [ "$TESTED" = success ]; then echo "this commit passed the Nightly gate already"; exit 0; fi
+          echo "::error::no gate tonight and no green one before (${TESTED:-none})"
+          exit 1
+
       - name: Checkout
+        if: needs.decide.outputs.run == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.decide.outputs.sha }}
+          # The migrations check compares with origin/main.
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Tag nightly
+      - name: Node
+        if: needs.decide.outputs.run == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      - name: pnpm (corepack, version from package.json)
+        if: needs.decide.outputs.run == 'true'
         run: |
-          git tag -f "$VERSION" "$SHA"
-          git tag -f nightly "$SHA"
-          git push -f origin "refs/tags/$VERSION" refs/tags/nightly
-          echo "Nightly \`$VERSION\` published; tags \`$VERSION\` and \`nightly\` → \`${SHA:0:8}\`." >>"$GITHUB_STEP_SUMMARY"
+          corepack enable
+          pnpm --version
+          echo "PNPM_STORE=$(pnpm store path --silent)" >>"$GITHUB_ENV"
+
+      - name: pnpm store cache
+        if: needs.decide.outputs.run == 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PNPM_STORE }}
+          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
+
+      # The e2e suite's pinned Chromium (the @playwright/test version of the lockfile) and its system libraries.
+      - name: Chromium for the e2e suite
+        if: needs.decide.outputs.run == 'true'
+        run: |
+          pnpm install --frozen-lockfile --prefer-offline
+          pnpm exec playwright install --with-deps chromium
+
+      - name: Gate (e2e all, perf off)
+        if: needs.decide.outputs.run == 'true'
+        run: scripts/gate.sh
         env:
-          SHA: ${{ needs.decide.outputs.sha }}
-          VERSION: ${{ needs.decide.outputs.version }}
+          VIBEM_GATE_CI: '1'
+          VIBEM_GATE_E2E: all
+          VIBEM_GATE_PERF: '0'
+
+      - name: e2e screenshots and reports
+        if: failure() && needs.decide.outputs.run == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-e2e-${{ needs.decide.outputs.sha }}
+          path: |
+            /var/tmp/VibeMachine-shots/e2e
+            /var/tmp/VibeMachine-shots/e2e-results
+          if-no-files-found: ignore
+          retention-days: 14

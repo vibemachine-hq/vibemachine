@@ -767,7 +767,10 @@ function ChildrenCard({ run, project, m }: { run: Run; project: Project; m: RunM
         })}
       </ul>
       <p className="border-t border-bd px-4 py-1.5 text-[12px]">
-        <Link to={`/projects/${encodeURIComponent(project.slug)}/containers`} className="text-blue hover:underline">
+        <Link
+          to={`/projects/${encodeURIComponent(project.slug)}/workbench/containers`}
+          className="text-blue hover:underline"
+        >
           All containers of {project.name}
         </Link>
       </p>

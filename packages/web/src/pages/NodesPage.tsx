@@ -22,7 +22,7 @@ import {
 } from '@vibem/shared';
 import { AlertTriangle, ArrowLeft, Pencil, Plus } from 'lucide-react';
 import { Fragment, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, Route, Routes, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, Route, Routes, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage, isNotFound } from '../lib/api.js';
 import { ROUTE_MANIFEST } from '@vibem/shared/light';
 import { ago, fullTime, plural } from '../ui/format.js';
@@ -50,6 +50,7 @@ import {
 import { runHref, useProjectMap, useProjects } from '../ui/projects.js';
 import { ROW, RowLink, rowProps } from '../ui/rowlink.js';
 import { nodesRunSummary, runKpi, runSlots, useGlobalEffectiveConfig, useRunsOverview } from '../ui/slots.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
 import { NodeChecksCard, useDoctor } from './settings/DiagnosticsSettings.js';
 import { NodeDeployTargetsCard } from './NodeDeployTargetsCard.js';
@@ -339,7 +340,8 @@ function NodeList() {
   const q = useNodeList();
   const config = useGlobalEffectiveConfig();
   const runs = useRunsOverview();
-  const [params, setParams] = useSearchParams();
+  // Live: a toggle right after another URL change keeps it (VM-1449).
+  const [params, setParams] = useLiveSearchParams();
   const showTest = params.get('test') === '1';
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (q.isPending) return <Note>Loading…</Note>;

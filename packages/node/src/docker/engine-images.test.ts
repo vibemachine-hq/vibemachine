@@ -60,4 +60,14 @@ describe('DockerEngine images (VM-298)', () => {
     expect(await engine.imageExists('vibemachine-run:prod-1')).toBe(true);
     expect(await engine.imageExists('vibemachine-run:prod-2')).toBe(false);
   });
+
+  it('pulls a reference pinned by digest by its digest (VM-62)', async () => {
+    const digest = `sha256:${'a'.repeat(64)}`;
+    await engine.imagePull(`ghcr.io/vibemachine-hq/vibemachine-run:v0.5.0@${digest}`);
+    await engine.imagePull(`localhost:5000/vibemachine@${digest}`);
+    expect(seen.map((s) => s.url)).toEqual([
+      `/images/create?fromImage=ghcr.io%2Fvibemachine-hq%2Fvibemachine-run&tag=${encodeURIComponent(digest)}`,
+      `/images/create?fromImage=localhost%3A5000%2Fvibemachine&tag=${encodeURIComponent(digest)}`,
+    ]);
+  });
 });

@@ -13,13 +13,14 @@ import {
   type Schedule,
   type ScheduleAction,
 } from '@vibem/shared';
-import { Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, Play, Plus } from 'lucide-react';
 import { useState } from 'react';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { Card, Note, StatusPill } from '../../ui/kit.js';
+import { Note, StatusPill } from '../../ui/kit.js';
 import { AREA, Button, Dialog, INPUT, Toggle } from '../controls.js';
+import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from './AutomationRow.js';
 
 export const schedulesKey = (projectId: string | null) => ['schedules', projectId ?? 'global'] as const;
 const TZ_KEY = ['config', 'effective', 'timezone'] as const;
@@ -132,46 +133,46 @@ export function SchedulesSection({ project }: { project: Project | null }) {
   );
   const runbookName = (a: ScheduleAction) =>
     a.kind === 'runbook' ? runbooks.data?.find((r) => r.id === a.runbook_id)?.name : undefined;
+  const add = (
+    <Button onClick={() => setEditing('new')} label="Add schedule">
+      <Plus size={14} aria-hidden="true" />
+      <span>Schedule</span>
+    </Button>
+  );
   return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label="Schedules">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold">Schedules</h2>
-        <span className="text-[12px] text-tx3">
-          {`${items.length} schedule${items.length === 1 ? '' : 's'} · times in ${tz}`}
-        </span>
-        <span className="ml-auto">
-          <Button onClick={() => setEditing('new')} label="Add schedule">
-            <Plus size={14} aria-hidden="true" />
-            <span>Schedule</span>
-          </Button>
-        </span>
-      </div>
+    <AutomationSection
+      id="Schedules"
+      title="Schedules"
+      count={`${items.length} · times in ${tz}`}
+      actions={items.length ? add : undefined}
+      empty={
+        list.isPending || list.error || items.length > 0 ? undefined : (
+          <>
+            <span>
+              No schedules yet. <span className="text-tx">Every night at 3, start a test run</span> ·{' '}
+              <span className="text-tx">every Monday, create a task</span>.
+            </span>
+            {add}
+          </>
+        )
+      }
+    >
       {list.error ? (
         <Note tone="red">{errorMessage(list.error)}</Note>
       ) : list.isPending ? (
         <Note>Loading…</Note>
-      ) : items.length === 0 ? (
-        <Card>
-          <p className="px-4 py-5 text-[13px] text-tx2">
-            No schedules yet. A schedule acts at set times —{' '}
-            <span className="text-tx">every night at 3, start a test run</span>;{' '}
-            <span className="text-tx">every Monday, create a task to update dependencies</span>.
-          </p>
-        </Card>
       ) : (
-        <Card className="min-w-0">
-          <ul className="flex flex-col divide-y divide-bd" aria-label="Schedule list">
-            {items.map((s) => (
-              <ScheduleRow
-                key={s.id}
-                schedule={s}
-                tz={tz}
-                runbookName={runbookName(s.action)}
-                onEdit={() => setEditing(s)}
-              />
-            ))}
-          </ul>
-        </Card>
+        <AutomationRows label="Schedule list">
+          {items.map((s) => (
+            <ScheduleRow
+              key={s.id}
+              schedule={s}
+              tz={tz}
+              runbookName={runbookName(s.action)}
+              onEdit={() => setEditing(s)}
+            />
+          ))}
+        </AutomationRows>
       )}
       {editing ? (
         <ScheduleDialog
@@ -181,7 +182,7 @@ export function SchedulesSection({ project }: { project: Project | null }) {
           onClose={() => setEditing(null)}
         />
       ) : null}
-    </section>
+    </AutomationSection>
   );
 }
 
@@ -217,55 +218,68 @@ function ScheduleRow({
   const remove = useMutation({ mutationFn: () => api.ops.deleteSchedule({ params: { id: s.id } }), onSuccess: done });
   const words = cronInWords(s.cron);
   const error = toggle.error ?? run.error;
+  const failed = s.last_status === 'failed' || s.last_status === 'skipped' ? s.last_error : null;
   return (
-    <li className="flex flex-col gap-1 px-4 py-2.5 text-[13px]">
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <Toggle
-          on={s.enabled}
-          disabled={toggle.isPending}
-          onChange={() => toggle.mutate()}
-          label={`${s.name} enabled`}
-        />
-        <span className="min-w-0 flex-1 font-[600] break-words md:truncate" title={s.name}>
-          {s.name}
-        </span>
-        {/* Phones: the buttons get a row of their own, the name is never cut (VM-426). */}
-        <span className="flex shrink-0 gap-1 max-md:basis-full max-md:justify-end">
-          <Button onClick={() => run.mutate()} disabled={run.isPending} label={`Run ${s.name} now`} square>
-            <Play size={13} aria-hidden="true" />
-          </Button>
-          <Button onClick={onEdit} label={`Edit ${s.name}`} square>
-            <Pencil size={13} aria-hidden="true" />
-          </Button>
-          <Button onClick={() => setRemoving(true)} label={`Delete ${s.name}`} square>
-            <Trash2 size={13} aria-hidden="true" />
-          </Button>
-        </span>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx2">
-        <span className="font-mono text-tx" title={words ?? undefined}>
-          {s.cron}
-        </span>
-        {words ? <span className="text-tx3">{words}</span> : null}
-        <span className="min-w-0 break-words">→ {scheduleActionText(s.action, runbookName)}</span>
-      </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-tx3">
-        <span>{s.enabled ? (s.next_run_at ? `next ${when(s.next_run_at, tz)}` : 'never fires') : 'disabled'}</span>
-        {s.last_run_at ? (
-          <span className="inline-flex items-center gap-1.5">
-            last <StatusPill status={s.last_status ?? 'succeeded'} />
-            <span title={fullTime(s.last_run_at)}>{ago(s.last_run_at)}</span>
+    <AutomationRow
+      label={`Schedule ${s.name}`}
+      off={!s.enabled}
+      icon={<CalendarClock size={14} aria-hidden="true" />}
+      name={<span title={s.name}>{s.name}</span>}
+      summary={scheduleActionText(s.action, runbookName)}
+      trigger={
+        <span className="flex flex-wrap gap-x-2">
+          <span className="font-mono text-tx" title={words ?? undefined}>
+            {s.cron}
           </span>
-        ) : (
-          <span>never ran</span>
-        )}
-      </div>
-      {s.last_status === 'failed' || s.last_status === 'skipped' ? (
-        <p className={`text-[12px] break-words ${s.last_status === 'failed' ? 'text-red' : 'text-tx3'}`}>
-          {s.last_error}
-        </p>
-      ) : null}
-      {error ? <p className="text-[12px] text-red">{errorMessage(error)}</p> : null}
+          {words ? <span className="text-tx3">{words}</span> : null}
+        </span>
+      }
+      last={
+        <span className="flex flex-col">
+          <span>{s.enabled ? (s.next_run_at ? `next ${when(s.next_run_at, tz)}` : 'never fires') : 'disabled'}</span>
+          {s.last_run_at ? (
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              last <StatusPill status={s.last_status ?? 'succeeded'} />
+              <span title={fullTime(s.last_run_at)}>{ago(s.last_run_at)}</span>
+            </span>
+          ) : (
+            <span>never ran</span>
+          )}
+        </span>
+      }
+      actions={
+        <>
+          <Toggle
+            on={s.enabled}
+            disabled={toggle.isPending}
+            onChange={() => toggle.mutate()}
+            label={`${s.name} enabled`}
+          />
+          <button
+            type="button"
+            className={ROW_BUTTON}
+            onClick={() => run.mutate()}
+            disabled={run.isPending}
+            aria-label={`Run ${s.name} now`}
+          >
+            <Play size={12} aria-hidden="true" />
+            <span className="max-md:sr-only">Run</span>
+          </button>
+        </>
+      }
+      menuLabel={`${s.name}: edit, delete`}
+      menu={[
+        { label: 'Edit…', aria: `Edit ${s.name}`, onSelect: onEdit },
+        { label: 'Delete…', aria: `Delete ${s.name}`, danger: true, onSelect: () => setRemoving(true) },
+      ]}
+      extra={
+        error || failed ? (
+          <span className={error || s.last_status === 'failed' ? 'text-red' : 'text-tx3'}>
+            {error ? errorMessage(error) : failed}
+          </span>
+        ) : null
+      }
+    >
       {removing ? (
         <Dialog
           title={`Delete “${s.name}”?`}
@@ -283,7 +297,7 @@ function ScheduleRow({
           {remove.error ? <p className="mt-2 text-red">{errorMessage(remove.error)}</p> : null}
         </Dialog>
       ) : null}
-    </li>
+    </AutomationRow>
   );
 }
 

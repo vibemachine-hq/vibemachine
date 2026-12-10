@@ -27,7 +27,7 @@ import {
 } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
-import type { JobContext, JobService } from '../jobs/service.js';
+import { prefixedLogLines, type JobContext, type JobService } from '../jobs/service.js';
 import type { NodeService } from './service.js';
 
 /** Commands one node runs at once (a stuck command should not pile up more). */
@@ -163,7 +163,7 @@ export class NodeExecs {
         signal: ctx.signal,
         onOutput: (stream, lines) => {
           for (const line of lines) {
-            ctx.log(`${NODE_EXEC_LOG_PREFIX[stream]}${line}`);
+            for (const l of prefixedLogLines(NODE_EXEC_LOG_PREFIX[stream], line)) ctx.log(l);
             tails[stream].add(line);
           }
         },

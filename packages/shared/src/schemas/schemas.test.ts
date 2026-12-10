@@ -51,6 +51,7 @@ const project = {
   definition_of_done: '',
   git_provider: 'builtin',
   internal: false,
+  created_by: { kind: 'owner', id: null },
   deleted_at: null,
   purge_at: null,
 };

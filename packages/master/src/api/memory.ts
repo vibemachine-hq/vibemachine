@@ -52,6 +52,7 @@ export function registerMemoryRoutes(
   registerRoute(api, routes.createMemory, deps, ({ params, body, principal }) =>
     memory.create(project(params.id), body, who(principal)),
   );
+  registerRoute(api, routes.getMemory, deps, ({ params }) => memory.load(params.id));
   registerRoute(api, routes.updateMemory, deps, ({ params, body, principal, expectVersion }) =>
     memory.update(expectVersion(memory.load(params.id)), body, who(principal)),
   );

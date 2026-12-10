@@ -1,5 +1,6 @@
-// Milestones screen (task 64): cards with progress and acceptance, the current milestone, the drawer (`?m=`) with
-// tasks linking to the Board's task drawer, the form dialog and the empty state.
+// Board › Milestones (task 64, VM-1443): the grouped table with the current milestone first and expanded, the
+// Check… action on a milestone with nothing left, the drawer (`?m=`) with tasks linking to the Board's task drawer, the
+// form dialog and the empty state.
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
 import type { ReactNode } from 'react';
@@ -8,7 +9,7 @@ import { StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { boardKey } from '../board/model.js';
 import { milestonesKey } from '../ProjectsPage.js';
-import { HIDE_FINISHED_KEY, MilestoneFormDialog, MilestonesPage } from './MilestonesPage.js';
+import { MilestoneFormDialog, MilestonesPage } from './MilestonesPage.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
@@ -42,9 +43,22 @@ const M2 = ms(2, {
   progress: { total: 4, done: 1, cancelled: 1, open: 2 },
 });
 const M3 = ms(3, { title: 'Launch' });
+const M4 = ms(4, {
+  title: 'Shipping labels',
+  acceptance: ['Labels print'],
+  progress: { total: 1, done: 1, cancelled: 0, open: 0 },
+});
 
 const t = (n: number, status: Task['status'], milestone_id: string | null, title = `Task ${n}`) =>
-  ({ id: `01JTASK${String(n).padStart(19, '0')}`, key: `SH-${n}`, title, status, milestone_id, priority: 2 }) as Task;
+  ({
+    id: `01JTASK${String(n).padStart(19, '0')}`,
+    key: `SH-${n}`,
+    title,
+    status,
+    milestone_id,
+    priority: 2,
+    depends_on: [],
+  }) as unknown as Task;
 
 const tasks = [
   t(1, 'done', M1.id),
@@ -54,9 +68,10 @@ const tasks = [
   t(5, 'blocked', M2.id),
   t(6, 'cancelled', M2.id),
   t(7, 'ready', null),
+  t(8, 'done', M4.id),
 ];
 
-function client(milestones: MilestoneView[] = [M1, M2, M3]): QueryClient {
+function client(milestones: MilestoneView[] = [M1, M2, M3, M4]): QueryClient {
   const c = new QueryClient();
   c.setQueryData(milestonesKey(P), milestones);
   c.setQueryData(boardKey(P), tasks);
@@ -72,66 +87,53 @@ function render(path: string, c = client(), node: ReactNode = <MilestonesPage pr
 }
 
 describe('milestones screen (task 64)', () => {
-  it('lists milestones in order with progress, status breakdown, acceptance and check meta', () => {
-    const html = render('/projects/shop/milestones');
-    for (const s of ['Done', 'In progress', 'Blocked', 'To do', '3 milestones', 'Milestone</button>']) {
-      expect(html).toContain(s.replace('</button>', ''));
+  it('groups the table: Current first and expanded, Open, Nothing left with Check…, Done collapsed (VM-1443)', () => {
+    const html = render('/projects/shop/board?view=milestones');
+    const at = (s: string) => html.indexOf(s);
+    // Groups in order; M2 (1 of 3 counted, one cancelled) is current, M3 has no tasks yet, M4 waits for its check.
+    for (const [a, b] of [
+      ['data-group="Current"', 'data-group="Open, work left"'],
+      ['data-group="Open, work left"', 'data-group="Nothing left — check acceptance"'],
+      ['data-group="Nothing left — check acceptance"', 'data-group="Done"'],
+      ['Оплата', 'Launch'],
+      ['Launch', 'Shipping labels'],
+    ] as const) {
+      expect(at(a)).toBeGreaterThan(-1);
+      expect(at(a)).toBeLessThan(at(b));
     }
-    // By progress (VM-1016): M2 (1/3) before M3 (0/0); the finished M1 last.
-    expect(html.indexOf('Оплата')).toBeLessThan(html.indexOf('Launch'));
-    expect(html.indexOf('Launch')).toBeLessThan(html.indexOf('Catalogue'));
-    // M2: 1 of 3 counted (one cancelled), the current one.
-    expect(html).toContain('1/3');
-    expect(html).toContain('33%');
     expect(html).toMatch(/aria-label="M2 [^"]*" data-current="true"/);
     expect(html.match(/data-current="true"/g)).toHaveLength(1);
+    expect(html).toContain('1/3');
     expect(html).toContain('1 in progress · 1 blocked');
-    expect(html).toContain('Products list · Search');
-    expect(html).toContain('Checked by');
-    expect(html).toContain('/projects/shop/runs/01JRUN00000000000000000001');
+    expect(html).toContain('no tasks yet');
+    expect(html).toContain('nothing left · acceptance not checked');
+    expect(html).toContain('Check…');
+    // The current one is expanded in place: acceptance, Tasks (board filtered), Details, Check acceptance….
+    expect(html.match(/data-testid="milestone-expanded"/g)).toHaveLength(1);
+    expect(html).toContain('VAT per EU country');
     expect(html).toContain('Acceptance not checked yet');
-    expect(html).toContain('No acceptance criteria.');
-    // Tasks → board filtered by the milestone; the move arrows only in plan order.
     expect(html).toContain(`/projects/shop/board?milestone=${M2.id}`);
-    expect(html).not.toContain('aria-label="Move M2 up"');
+    expect(html).toContain('Tasks · 2 open');
+    expect(html).toContain('Check acceptance…');
+    // Done is collapsed: M1 is counted but not listed.
+    expect(html).not.toContain('Catalogue');
+    expect(html).toMatch(/aria-expanded="false"[^>]*>.*Done/);
+    // Plan order is the default sort; the graph is one button away.
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Plan order/);
+    expect(html).toContain('Dependency graph');
+    expect(html).toContain('plan order · drag to reorder');
     // The task without a milestone.
     expect(html).toContain('1 task has no milestone');
     expect(html).toContain('/projects/shop/board?milestone=none');
   });
 
-  it('plan order keeps the arrows; they never cross from open to finished (VM-1016)', () => {
-    const html = render('/projects/shop/milestones?sort=order');
-    expect(html).toMatch(/data-sort="asc"><button[^>]*>Plan order/);
-    expect(html.indexOf('Оплата')).toBeLessThan(html.indexOf('Launch'));
-    expect(html.indexOf('Launch')).toBeLessThan(html.indexOf('Catalogue'));
-    expect(html).toMatch(/aria-label="Move M2 up"[^>]*disabled=""/);
-    expect(html).toMatch(/aria-label="Move M3 down"[^>]*disabled=""/);
-    expect(html).not.toMatch(/aria-label="Move M3 up"[^>]*disabled=""/);
-    // M1 is the only finished one: it moves neither way.
-    expect(html).toMatch(/aria-label="Move M1 up"[^>]*disabled=""/);
-    expect(html).toMatch(/aria-label="Move M1 down"[^>]*disabled=""/);
-  });
-
-  it('Hide finished: remembered in this browser, the finished ones leave the list with a Show link (VM-1016)', () => {
-    const store = new Map<string, string>();
-    const ls = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => store.set(k, v) };
-    const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
-    Object.defineProperty(globalThis, 'localStorage', { value: ls, configurable: true });
-    try {
-      const shown = render('/projects/shop/milestones');
-      expect(shown).toContain('Hide finished (1)');
-      expect(shown).toMatch(/role="switch" aria-checked="false" aria-label="Hide finished milestones"/);
-      expect(shown).toContain('Catalogue');
-      store.set(HIDE_FINISHED_KEY, '1');
-      const hidden = render('/projects/shop/milestones');
-      expect(hidden).toMatch(/role="switch" aria-checked="true" aria-label="Hide finished milestones"/);
-      expect(hidden).not.toContain('Catalogue');
-      expect(hidden).toContain('Оплата');
-      expect(hidden).toContain('1 finished milestone hidden');
-    } finally {
-      if (prev) Object.defineProperty(globalThis, 'localStorage', prev);
-      else delete (globalThis as { localStorage?: unknown }).localStorage;
-    }
+  it('Progress sorts inside the groups and turns the drag off; ?graph=1 swaps the table for the graph', () => {
+    const html = render('/projects/shop/board?view=milestones&msort=progress');
+    expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Progress/);
+    expect(html).not.toContain('drag to reorder');
+    const graph = render('/projects/shop/board?view=milestones&graph=1');
+    expect(graph).toContain('Back to the table');
+    expect(graph).not.toContain('data-group="Current"');
   });
 
   it('segmented bar widths follow the task statuses', () => {
@@ -145,8 +147,7 @@ describe('milestones screen (task 64)', () => {
     const html = render('/projects/shop/milestones?m=m2');
     expect(html).toContain('aria-label="Milestone details"');
     expect(html).toContain('VAT per EU country');
-    expect(html).toContain('Check passed');
-    expect(html).toContain('Check failed');
+    expect(html).toContain('Check acceptance…');
     expect(html).toContain('Tasks (4)');
     expect(html).toContain('/projects/shop/board?task=SH-4');
     expect(html.indexOf('SH-4')).toBeLessThan(html.indexOf('SH-3'));

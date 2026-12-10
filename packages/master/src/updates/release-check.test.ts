@@ -211,6 +211,19 @@ describe('MasterReleaseCheck', () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
+  it('records the image digest of the found tag; the digest of another tag is unknown (VM-62)', async () => {
+    const digest = `sha256:${'d'.repeat(64)}`;
+    const { c } = checker({ source: fakeSource({ digest: async (tag) => (tag === 'v0.5.0' ? digest : null) }) });
+    const s = await c.check();
+    expect(s.latest?.digest).toBe(digest);
+    expect(c.digestOf('v0.5.0')).toBe(digest);
+    expect(c.digestOf('v0.4.0')).toBeNull();
+    // A source that cannot tell (or fails) leaves it null; the release is still found.
+    const failing = checker({ source: fakeSource({ digest: () => Promise.reject(new Error('503')) }) });
+    expect((await failing.c.check()).latest).toMatchObject({ tag: 'v0.5.0', digest: null });
+    expect((await checker({}).c.check()).latest?.digest).toBeNull();
+  });
+
   it('offers nothing when the running build is the newest', async () => {
     const { c } = checker({ build: { version: '0.5.0', commit: null } });
     await c.check();
@@ -334,6 +347,26 @@ describe('githubReleaseSource', () => {
       'https://ghcr.io/v2/vibemachine-hq/vibemachine/tags/list?n=1000 Bearer anon',
       'https://ghcr.io/v2/vibemachine-hq/vibemachine/tags/list?last=v0.4.0&n=1000 Bearer anon',
     ]);
+  });
+
+  it('reads the manifest digest of a tag, multi-arch index first (VM-62)', async () => {
+    const digest = `sha256:${'e'.repeat(64)}`;
+    const seen: { url: string; accept: string | undefined }[] = [];
+    const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+      const headers = init?.headers as Record<string, string>;
+      seen.push({ url, accept: headers.accept });
+      if (url.includes('/manifests/v9.9.9')) return new Response('', { status: 404 });
+      if (url.includes('/manifests/bad')) return new Response('', { headers: { 'docker-content-digest': 'md5:x' } });
+      return new Response('', { headers: { 'docker-content-digest': digest } });
+    });
+    const source = githubReleaseSource({ fetch });
+    expect(await source.digest!('v0.5.0')).toBe(digest);
+    expect(seen[0]!.url).toBe('https://ghcr.io/v2/vibemachine-hq/vibemachine/manifests/v0.5.0');
+    expect(seen[0]!.accept?.split(', ')[0]).toBe('application/vnd.oci.image.index.v1+json');
+    expect(await source.digest!('v9.9.9')).toBeNull();
+    expect(await source.digest!('bad')).toBeNull();
+    expect(await githubReleaseSource({ fetch, image: 'localhost:3115/x/vibemachine' }).digest!('v1')).toBe(digest);
+    expect(seen.at(-1)!.url).toBe('http://localhost:3115/v2/x/vibemachine/manifests/v1');
   });
 
   it('reads a GitHub release; a missing one is null', async () => {

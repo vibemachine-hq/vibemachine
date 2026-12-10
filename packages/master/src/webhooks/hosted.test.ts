@@ -170,6 +170,43 @@ describe('GitHub webhooks (task VM-781)', () => {
     expect(task).toMatchObject({ type: 'bug', source: 'external:github' });
     expect(task.description).toContain('https://github.com/octo/code/actions/runs/1/job/2');
   });
+
+  it('a completed workflow run is recorded once as git.workflow_run for ci: follow-ups (VM-1421)', async () => {
+    await setup('github');
+    const { secret, events } = await install();
+    expect(events).toContain('workflow_run');
+    const run = {
+      action: 'completed',
+      workflow_run: {
+        id: 77,
+        name: 'Nightly',
+        conclusion: 'success',
+        head_branch: 'develop',
+        head_sha: 'f'.repeat(40),
+        html_url: 'https://github.com/octo/code/actions/runs/77',
+        updated_at: '2026-12-09T03:10:00Z',
+      },
+      repository: { name: remote },
+    };
+    expect((await github('workflow_run', run, secret)).body).toMatchObject({ action: 'workflow_run' });
+    // The same run again (a second delivery id): not recorded twice. An in-progress run is ignored.
+    expect((await github('workflow_run', run, secret)).body).toMatchObject({ accepted: false });
+    expect((await github('workflow_run', { ...run, action: 'in_progress' }, secret)).body).toMatchObject({
+      accepted: false,
+    });
+    const recorded = mdb.repos.events.list({ type: 'git.workflow_run', project_id: project.id });
+    expect(recorded).toHaveLength(1);
+    expect(recorded[0]!.data).toMatchObject({
+      workflow: 'Nightly',
+      branch: 'develop',
+      conclusion: 'success',
+      url: 'https://github.com/octo/code/actions/runs/77',
+      host_run_id: '77',
+      source: 'webhook',
+    });
+    // Its success files no CI-failure task.
+    expect(mdb.repos.tasks.list(project.id).filter((t) => t.title.startsWith('CI failed'))).toHaveLength(0);
+  });
 });
 
 describe('GitLab webhooks (task VM-781)', () => {
