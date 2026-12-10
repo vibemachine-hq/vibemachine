@@ -165,7 +165,7 @@ superseded.
 3. The account is personal, and at most one is in rotation.
 4. The owner accepts the data terms.
 
-**Risk:** this permission is ten days old and was reversed once in November. The docs task (VM-1521-4) adds a
+**Risk:** this permission is ten days old and was reversed once in November. The docs task (VM-1525) adds a
 "terms last checked" note to the SPEC. The adapter fails closed on an account suspension (§3.4).
 
 ### 3.2 Auth: login, storage, delivery
@@ -227,7 +227,7 @@ read-write into the session.
 
 **Leases.** Leases are **exclusive** at first: one session per account, as Codex had before task 486, set through
 `AccountLocks` per provider. Rotated refresh tokens written by two processes into one file are untested. The owner
-check (VM-1521-5) runs two sessions to decide whether sharing can be turned on.
+check (VM-1526) runs two sessions to decide whether sharing can be turned on.
 
 **Machine binding.** The Ultra pilot binds its login to the machine ("Copying a saved credential file to another
 machine does not work", DPoP). Nothing says agy does the same. All containers on one node are the "same machine"
@@ -388,26 +388,26 @@ Reasons:
 **Option A.** Each step ships on its own behind the provider/kind check. All tests use recorded or synthetic fixtures
 and no provider call.
 
-1. **VM-1521-1: account kind and node login.**
+1. **VM-1522: account kind and node login.**
    - Kind `gemini` + `subscription` and `agy` in the tools catalog (binary, manifest + sha512, version pin).
    - `nodeLoginProvider` accepts `gemini`. `AccountLogin` gains an `agy` driver: pty, prints URL, the web dialog
      pastes the code, first-launch screens handled. It is replayed from a synthetic pty transcript.
    - `accounts/<id>/gemini` is mounted at `$HOME/.gemini` with an exclusive lease.
    - Egress hosts for agy (from the login transcript).
    - SPEC §17.30.1 and §17.44.4 are updated.
-2. **VM-1521-2: `AgyAdapter`.**
+2. **VM-1523: `AgyAdapter`.**
    - Command, stream-json parse (table §3.3), `userMessage`, resume, model and effort.
    - Settings writer (`useG1Credits:false`, `AGY_CLI_DISABLE_AUTO_UPDATE`), MCP in `.agents/mcp_config.json`.
    - Conformance schema and synthetic fixtures from the documented samples (init/step/tool/result, ERROR unknown
      model, auth required, INTERRUPTED).
    - A dev task end to end on the in-process node with `VIBEM_TEST_FAKE_RUNTIME` replay.
-3. **VM-1521-3: limits and usage.**
+3. **VM-1524: limits and usage.**
    - Probe via `agy usage --json` into `rate_windows`; mapping of in-run limit errors; suspension → auth error.
    - Plan `pro`/`ultra`; Usage page per model group; the guard of one enabled Google subscription account (pending Q1).
-4. **VM-1521-4: docs and defaults.**
+4. **VM-1525: docs and defaults.**
    - SPEC section "Google subscription accounts (Antigravity CLI)" with the terms conditions and the "terms last
      checked" date; DECISIONS entry; user guide (add account, data terms, credits off); `AI_DEFAULT_RUN_MODES`.
-5. **VM-1521-5: owner check, once.**
+5. **VM-1526: owner check, once.**
    - The owner logs in on one node, then:
      - one small `research` run (low effort, cheapest model);
      - one `agy usage --json`;
@@ -415,9 +415,13 @@ and no provider call.
      - a run on a second container to verify machine binding.
    - The recorded outputs, scrubbed, replace the synthetic fixtures.
 
-Order: 1 → 2 → 3, with 4 alongside them, then 5 after 1 to 3. Each is one dev session.
+Order: 1 → 2 → 3, with 4 alongside them, then 5 after 1 to 3. Each is one dev session. Filed 2026-12-10 in M14 as
+VM-1522 to VM-1526 (backlog, chained by `depends_on`).
 
 ## 6. Open questions (owner)
+
+Both are filed in the inbox (group `VM-1521-terms`): Q1 is `01M9GKPYHK4B5B4NKCBWBVDM4E` and Q2 is
+`01M9GKPYSR8E9MR0A3VR32BJJB`. Each defaults to (a).
 
 - **Q1. Rotation between several Google subscription accounts.** The FAQ forbade "automating account rotation" until
   2026-11-30 and no longer mentions it. Options:
