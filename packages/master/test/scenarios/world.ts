@@ -167,7 +167,9 @@ export interface World {
 export async function createWorld(opts: WorldOptions = {}): Promise<World> {
   // Real mode hard-links the host's tool into the data dir: same filesystem (the NVMe), not the /tmp tmpfs.
   const tmp = await mkdtemp(join(opts.real ? '/var/tmp' : tmpdir(), 'vibem-scn-'));
-  const cleanups: (() => Promise<void> | void)[] = [() => rm(tmp, { recursive: true, force: true })];
+  const cleanups: (() => Promise<void> | void)[] = [
+    () => rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }),
+  ];
   const close = async () => {
     for (const c of cleanups.splice(0).reverse()) await c();
   };
