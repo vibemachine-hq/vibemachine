@@ -398,6 +398,17 @@ export interface CiJobInfo {
   failed_step: string | null;
 }
 
+/** An annotation of a check run (VM-1469: `::error`/`::warning` of a CI step, e.g. one per failed e2e test). */
+export interface CheckAnnotation {
+  /** failure, warning or notice (GitHub's word). */
+  level: string;
+  /** File path (GitHub puts `.github` for annotations without one). */
+  path: string;
+  line: number | null;
+  title: string;
+  message: string;
+}
+
 /** A started workflow (VM-1470): the run when the host names it (at once or by a lookup right after), else null. */
 export interface CiDispatchResult {
   workflow: string;
@@ -580,6 +591,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * expired).
    */
   ciJobLog?(repo: string, jobId: string): Promise<string | null>;
+  /**
+   * The annotations of a check run (VM-1469; GitHub: an Actions job's check run has the job's id), at most 50; empty
+   * when there are none. Needs only read access to checks.
+   */
+  checkAnnotations?(repo: string, checkRunId: string): Promise<CheckAnnotation[]>;
   /** One CI workflow run with its failed jobs when it failed; null when the host does not know it. */
   ciRun?(repo: string, id: string): Promise<CiRunInfo | null>;
   /**

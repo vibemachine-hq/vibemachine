@@ -35,6 +35,7 @@ import {
   type GitProviderStatus,
   type WorkflowRunInfo,
   type CiRunInfo,
+  type CheckAnnotation,
   type CiJobInfo,
   type CiDispatchResult,
   type IssueAuthorInfo,
@@ -837,6 +838,31 @@ export class GitHubProvider implements GitProvider {
     }));
   }
 
+  /** A check run's annotations (VM-1469): the `::error`/`::warning` lines of its steps, at most 50. */
+  async checkAnnotations(name: string, checkRunId: string): Promise<CheckAnnotation[]> {
+    const repo = await this.repoPath(name);
+    const res = await this.request<GhAnnotation[]>(
+      'GET',
+      `${repo}/check-runs/${enc(checkRunId)}/annotations?per_page=50`,
+      { allow: [403, 404] },
+    );
+    if (res.status === 403) {
+      throw new GitProviderError(
+        'unauthorized',
+        "GitHub refused to read the check run's annotations: the GitHub App needs the repository permission 'Checks: Read'",
+        403,
+      );
+    }
+    if (res.status === 404 || !Array.isArray(res.body)) return [];
+    return res.body.map((a) => ({
+      level: a.annotation_level ?? 'notice',
+      path: a.path ?? '',
+      line: typeof a.start_line === 'number' ? a.start_line : null,
+      title: a.title ?? '',
+      message: a.message ?? '',
+    }));
+  }
+
   /**
    * A job's whole log (VM-1382): GitHub answers a redirect to a short-lived download URL, which is fetched without the
    * token (it must not leave GitHub's API). Null when there is none (a running job, an expired log); at most
@@ -1177,6 +1203,15 @@ interface GhWorkflowRun {
 
 /** The end of a job log a read keeps (VM-1382): enough for any tail, not a whole 50 MB log in memory twice. */
 export const CI_LOG_MAX_BYTES = 8 * 1024 * 1024;
+
+/** A check run annotation as GitHub lists it (VM-1469). */
+interface GhAnnotation {
+  path?: string | null;
+  start_line?: number | null;
+  annotation_level?: string | null;
+  title?: string | null;
+  message?: string | null;
+}
 
 /** A job as `GET /repos/:o/:r/actions/runs/:id/jobs` lists it (VM-1382). */
 interface GhJob {

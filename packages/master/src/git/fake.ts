@@ -5,6 +5,7 @@ import {
   type BranchChecks,
   type CiDispatchResult,
   type CiRunInfo,
+  type CheckAnnotation,
   type CiJobInfo,
   type CommitFilesInput,
   type CommitFilesResult,
@@ -366,6 +367,14 @@ export class FakeGitProvider implements GitProvider {
   /** Jobs per run id and logs per job id (VM-1382: `ci.logs`, CI-failure log tails). */
   readonly ciJobList = new Map<string, CiJobInfo[]>();
   readonly ciLogs = new Map<string, string>();
+
+  /** Annotations per check run id (VM-1469). */
+  readonly annotations = new Map<string, CheckAnnotation[]>();
+
+  async checkAnnotations(repo: string, checkRunId: string): Promise<CheckAnnotation[]> {
+    this.guard(`checkAnnotations:${repo}:${checkRunId}`);
+    return this.annotations.get(checkRunId) ?? [];
+  }
 
   async ciJobs(repo: string, runId: string): Promise<CiJobInfo[]> {
     this.guard(`ciJobs:${repo}:${runId}`);

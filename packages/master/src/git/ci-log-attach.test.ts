@@ -7,7 +7,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { TaskService } from '../tasks/service.js';
 import { fileCiFailure, type CiFailure } from './ci-failures.js';
-import { CiLogAttacher, ciLogHeading } from './ci-log-attach.js';
+import { annotationLine, CiLogAttacher, ciLogHeading } from './ci-log-attach.js';
 import { FakeGitProvider } from './fake.js';
 import { GitProviderError } from './provider.js';
 
@@ -140,5 +140,57 @@ describe('CI log attachment (VM-1382)', () => {
     attacher.onEvent({ type: 'task.updated', data: {} });
     attacher.onEvent({ type: 'activity', data: { type: 'repo.pushed', project_id: repo.project_id } });
     expect(attached.filter((a) => a.task === task.key)).toHaveLength(1);
+  });
+
+  it("the check run's annotations go into the section too; alone when the log cannot be read (VM-1469)", async () => {
+    git.annotations.set('148929451151', [
+      {
+        level: 'failure',
+        path: 'e2e/screens-chat.spec.ts',
+        line: 24,
+        title: 'e2e failed: [desktop] screens-chat.spec.ts:24 › chat: controller chat',
+        message: 'Test timeout of 810000ms exceeded.',
+      },
+      { level: 'failure', path: '.github', line: 3120, title: '', message: 'Process completed with exit code 1.' },
+    ]);
+    const { task } = fileCiFailure({ repos: mdb.repos, tasks, events }, repo, failure(), 'x');
+    expect(await Promise.all(pending)).toEqual(['attached']);
+    const handoff = mdb.repos.tasks.get(task.id)!.handoff!;
+    expect(handoff).toContain(
+      'Annotations (2):\n- failure e2e/screens-chat.spec.ts:24 — e2e failed: [desktop] screens-chat.spec.ts:24 › chat: ' +
+        'controller chat: Test timeout of 810000ms exceeded.\n- failure — Process completed with exit code 1.\nHighlights:',
+    );
+
+    // Without Actions: Read the log fails, the annotations still arrive (Checks: Read).
+    pending = [];
+    git.annotations.set('2', [
+      { level: 'warning', path: 'e2e/a.spec.ts', line: 1, title: 'e2e flaky: a', message: 'x' },
+    ]);
+    const real = git.ciJobLog.bind(git);
+    git.ciJobLog = async () => {
+      throw new Error(
+        "GitHub refused to read the job log: the GitHub App needs the repository permission 'Actions: Read'",
+      );
+    };
+    const other = fileCiFailure(
+      { repos: mdb.repos, tasks, events },
+      repo,
+      { ...failure(), context: 'Images', url: 'https://github.com/acme/shop-app/actions/runs/1/job/2' },
+      'x',
+    ).task;
+    expect(await Promise.all(pending)).toEqual(['attached']);
+    git.ciJobLog = real;
+    const h2 = mdb.repos.tasks.get(other.id)!.handoff!;
+    expect(h2).toContain('- warning e2e/a.spec.ts:1 — e2e flaky: a: x');
+    expect(h2).toContain(
+      "Log not readable: GitHub refused to read the job log: the GitHub App needs the repository permission 'Actions: Read'",
+    );
+    expect(attached.map((a) => a.task)).toEqual([task.key]);
+  });
+
+  it('annotationLine', () => {
+    expect(annotationLine({ level: 'notice', path: '', line: null, title: 't', message: 'a\n  b' })).toBe(
+      'notice — t: a b',
+    );
   });
 });

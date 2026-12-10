@@ -1,8 +1,10 @@
 /**
- * CI-failure tasks carry the failing job's log (task VM-1382): on `git.ci_failed` (a filed or noted CI task, from the
- * webhook or the provider sync) whose check links a GitHub Actions job, the job's log is read through the project's
- * git provider; its last lines go to the task as an attachment (`ci-log-<job>.txt`) and its highlights (failed tests,
- * summaries, errors) into the task's handoff, both redacted. Once per job: the handoff names the job it carries.
+ * CI-failure tasks carry the failing job's log (task VM-1382) and its check run's annotations (VM-1469): on
+ * `git.ci_failed` (a filed or noted CI task, from the webhook or the provider sync) whose check links a GitHub Actions
+ * job, the job's annotations (the `::error`s of its steps, e.g. one per failed e2e test; Checks: Read) and log
+ * (Actions: Read) are read through the project's git provider; the log's last lines go to the task as an attachment
+ * (`ci-log-<job>.txt`), the annotations and the log's highlights (failed tests, summaries, errors) into the task's
+ * handoff, all redacted. Once per job: the handoff names the job it carries.
  */
 import type { EventEnvelope, Repo, Task } from '@vibem/shared';
 import type { ArtifactService } from '../artifacts/service.js';
@@ -10,11 +12,21 @@ import type { Repositories } from '../db/index.js';
 import type { TaskService } from '../tasks/service.js';
 import { noteTask } from './ci-failures.js';
 import { actionsJobOf, CI_TAIL_DEFAULT, logHighlights, logTail } from './ci-logs.js';
+import type { CheckAnnotation } from './provider.js';
 import { remoteName } from './provider-sync.js';
 import type { ProjectGit } from './providers.js';
 
 /** Highlight lines a handoff section carries at most (the attachment has the tail). */
 const HANDOFF_HIGHLIGHTS = 60;
+/** Annotations a handoff section lists at most. */
+const ANNOTATIONS_MAX = 30;
+
+/** `error e2e/screens-chat.spec.ts:24 — e2e failed: [desktop] …: Test timeout of 810000ms exceeded.` */
+export function annotationLine(a: CheckAnnotation): string {
+  const where = a.path && a.path !== '.github' ? ` ${a.path}${a.line ? `:${a.line}` : ''}` : '';
+  const text = [a.title, a.message].filter(Boolean).join(': ').replace(/\s+/g, ' ').trim();
+  return `${a.level}${where} — ${text.slice(0, 400)}`;
+}
 
 export interface CiLogAttachDeps {
   repos: Pick<Repositories, 'repos' | 'tasks'>;
@@ -67,53 +79,78 @@ export class CiLogAttacher {
     const remote = repo ? remoteName(repo) : null;
     if (!repo || !remote) return 'no_repo';
     const git = this.deps.gitFor.forProject(event.project_id);
-    if (!git.ciJobLog) return 'unsupported';
+    if (!git.ciJobLog && !git.checkAnnotations) return 'unsupported';
     this.jobs.add(job.job);
-    let text: string | null;
-    try {
-      text = await git.ciJobLog(remote, job.job);
-    } catch (err) {
-      this.jobs.delete(job.job); // a later failure report may try again (e.g. after the App got Actions: Read)
-      this.deps.log?.('CI log read failed', { job: job.job, err: err instanceof Error ? err.message : String(err) });
-      return 'failed';
+    const why = (err: unknown) => (err instanceof Error ? err.message : String(err));
+    // Annotations first (VM-1469): they need only Checks: Read, which the CI polling has anyway.
+    let annotations: CheckAnnotation[] = [];
+    if (git.checkAnnotations) {
+      annotations = await git.checkAnnotations(remote, job.job).catch((err: unknown) => {
+        this.deps.log?.('CI annotations read failed', { job: job.job, err: why(err) });
+        return [];
+      });
     }
-    if (text === null) {
-      this.jobs.delete(job.job);
-      return 'no_log';
+    let text: string | null = null;
+    let logError: string | null = null;
+    if (git.ciJobLog) {
+      try {
+        text = await git.ciJobLog(remote, job.job);
+      } catch (err) {
+        logError = why(err);
+        this.deps.log?.('CI log read failed', { job: job.job, err: logError });
+      }
+    }
+    if (text === null && annotations.length === 0) {
+      this.jobs.delete(job.job); // a later failure report may try again (e.g. after the App got Actions: Read)
+      return logError ? 'failed' : 'no_log';
     }
     const redact = this.deps.redact ?? ((s: string) => s);
-    const { lines, tail } = logTail(text, CI_TAIL_DEFAULT);
-    const shown = Math.min(lines, CI_TAIL_DEFAULT);
-    const highlights = logHighlights(text).slice(0, HANDOFF_HIGHLIGHTS);
     const name = `ci-log-${job.job}.txt`;
-    let attached = false;
-    if (this.deps.artifacts) {
-      const head =
-        `# CI check ${d.context ?? '?'} on ${d.branch ?? '?'}${d.sha ? ` at ${d.sha.slice(0, 12)}` : ''}\n` +
-        `# ${d.url}\n# the last ${shown} of ${lines} lines (timestamps and colours removed)\n\n`;
-      try {
-        await this.deps.artifacts.attachToTask({
-          task,
-          files: [{ name, mime: 'text/plain', kind: 'file', bytes: Buffer.from(redact(`${head}${tail}\n`)) }],
-          actor: 'system',
-        });
-        attached = true;
-      } catch (err) {
-        this.deps.log?.('CI log attachment failed', {
-          job: job.job,
-          err: err instanceof Error ? err.message : String(err),
-        });
+    const logLines: string[] = [];
+    if (text !== null) {
+      const { lines, tail } = logTail(text, CI_TAIL_DEFAULT);
+      const shown = Math.min(lines, CI_TAIL_DEFAULT);
+      const highlights = logHighlights(text).slice(0, HANDOFF_HIGHLIGHTS);
+      let attached = false;
+      if (this.deps.artifacts) {
+        const head =
+          `# CI check ${d.context ?? '?'} on ${d.branch ?? '?'}${d.sha ? ` at ${d.sha.slice(0, 12)}` : ''}\n` +
+          `# ${d.url}\n# the last ${shown} of ${lines} lines (timestamps and colours removed)\n\n`;
+        try {
+          await this.deps.artifacts.attachToTask({
+            task,
+            files: [{ name, mime: 'text/plain', kind: 'file', bytes: Buffer.from(redact(`${head}${tail}\n`)) }],
+            actor: 'system',
+          });
+          attached = true;
+        } catch (err) {
+          this.deps.log?.('CI log attachment failed', { job: job.job, err: why(err) });
+        }
       }
+      logLines.push(
+        ...(highlights.length ? ['Highlights:', '```', ...highlights.map(redact), '```'] : ['No highlights found.']),
+        attached
+          ? `The last ${shown} lines are attached as \`${name}\` (runs on the task find it in their workspace; ` +
+              `vibem artifact ls --task ${task.key}).`
+          : `Last lines:\n\`\`\`\n${redact(tail.split('\n').slice(-40).join('\n'))}\n\`\`\``,
+      );
+    } else {
+      logLines.push(
+        logError ? `Log not readable: ${redact(logError).slice(0, 300)}` : 'No log yet (still running or expired).',
+      );
     }
     // The task as it is now (the handoff may have changed while the log was read).
     const fresh = this.deps.repos.tasks.get(task.id) ?? task;
     const section = [
       ciLogHeading(job.job),
-      ...(highlights.length ? ['Highlights:', '```', ...highlights.map(redact), '```'] : ['No highlights found.']),
-      attached
-        ? `The last ${shown} lines are attached as \`${name}\` (runs on the task find it in their workspace; ` +
-          `vibem artifact ls --task ${task.key}).`
-        : `Last lines:\n\`\`\`\n${redact(tail.split('\n').slice(-40).join('\n'))}\n\`\`\``,
+      ...(annotations.length
+        ? [
+            `Annotations (${annotations.length}):`,
+            ...annotations.slice(0, ANNOTATIONS_MAX).map((a) => redact(`- ${annotationLine(a)}`)),
+            ...(annotations.length > ANNOTATIONS_MAX ? [`- … ${annotations.length - ANNOTATIONS_MAX} more`] : []),
+          ]
+        : []),
+      ...logLines,
     ].join('\n');
     noteTask(this.deps, fresh, section);
     return 'attached';

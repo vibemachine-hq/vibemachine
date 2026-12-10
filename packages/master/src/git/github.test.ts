@@ -899,6 +899,39 @@ describe('GitHubProvider (VM-16)', () => {
       await expect(p.ciJobLog('shop', '9')).rejects.toThrow("needs the repository permission 'Actions: Read'");
     });
 
+    it('checkAnnotations lists a check run annotations; none → empty (VM-1469)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/check-runs/148929451151/annotations': () => [
+          200,
+          [
+            {
+              path: '.github',
+              start_line: 3101,
+              annotation_level: 'failure',
+              title: 'gate: e2e failed',
+              message: 'node scripts/e2e-select.mjs --run',
+            },
+          ],
+        ],
+        'GET /repos/octo/shop/check-runs/9/annotations': () => [
+          403,
+          { message: 'Resource not accessible by integration' },
+        ],
+      });
+      expect(await provider(s.fetchFn).checkAnnotations('shop', '148929451151')).toEqual([
+        {
+          level: 'failure',
+          path: '.github',
+          line: 3101,
+          title: 'gate: e2e failed',
+          message: 'node scripts/e2e-select.mjs --run',
+        },
+      ]);
+      expect(await provider(s.fetchFn).checkAnnotations('shop', '1')).toEqual([]);
+      await expect(provider(s.fetchFn).checkAnnotations('shop', '9')).rejects.toThrow("'Checks: Read'");
+    });
+
     it("errors name the permission to add, the missing workflow or GitHub's refusal", async () => {
       const denied = scripted({
         ...me,

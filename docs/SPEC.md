@@ -4242,7 +4242,10 @@ GitHub Actions job (`…/actions/runs/<run>/job/<job>`), the master reads that j
 redirect is followed without the token), attaches its last 200 lines without timestamps and colours as
 `ci-log-<job>.txt` and adds a `## CI log of job <job>` handoff section with its highlights (Playwright's failed and
 flaky tests, the e2e-select and gate summaries, vitest's FAIL lines, `##[error]` lines), all redacted; once per job (a
-failed read is tried again on the next report). `vibem ci logs` reads any run's logs the same way (§17.44.6).
+failed read is tried again on the next report). The section also lists the job's check-run annotations (VM-1469, at
+most 30: the steps' `::error`/`::warning`s — the gate emits one per failed or flaky e2e test), which need only Checks:
+Read, so a task names the failing tests even while the App lacks Actions: Read (the section then says why the log is
+missing). `vibem ci logs` reads any run's logs the same way (§17.44.6).
 Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
 `created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
 generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s
