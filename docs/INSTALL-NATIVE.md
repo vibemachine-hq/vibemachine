@@ -73,7 +73,9 @@ The first master start prints the one-time setup code: `journalctl -u vibemachin
 
 ## Upgrade
 
-Run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
+The one line updates in place: `curl -fsSL …/install.sh | sudo sh -s -- --update [--version vX.Y.Z | --channel
+prerelease]` downloads the release's bundle, checks its `.sha256` and runs `vibem self-update` with it (below; a node
+never goes ahead of its master, [`INSTALL.md`](INSTALL.md#updating)). By hand: run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
 release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart.
 Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "$(readlink /opt/vibemachine/previous)"
 /opt/vibemachine/current && systemctl restart vibemachine-master` — with the backup if migrations ran.
