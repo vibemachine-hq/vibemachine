@@ -43,6 +43,12 @@ class Machines implements TestMachineHandler {
   async list(runId?: string) {
     return this.machines.filter((t) => !runId || t.run_id === runId);
   }
+  async copyIn() {
+    return;
+  }
+  async copyOut() {
+    return (await import('node:stream')).Readable.from([]);
+  }
   async exec(input: { script: string }, out: (s: 'stdout' | 'stderr', l: string[]) => void): Promise<NodeExecResult> {
     this.scripts.push(input.script);
     out('stdout', ['running']);

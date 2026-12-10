@@ -116,6 +116,12 @@ class Machines implements TestMachineHandler {
   async exec(): Promise<never> {
     throw new Error('not used');
   }
+  async copyIn() {
+    return;
+  }
+  async copyOut() {
+    return (await import('node:stream')).Readable.from([]);
+  }
   async remove(runId: string, id?: string) {
     const gone = this.machines.filter((t) => t.run_id === runId && (!id || t.id === id));
     this.machines = this.machines.filter((t) => !gone.includes(t));

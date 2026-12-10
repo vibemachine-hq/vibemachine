@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { Readable } from 'node:stream';
+import { PassThrough, Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { testMachineBody } from './test-machines.js';
@@ -281,6 +281,22 @@ describe('test machines on the node (task VM-534)', () => {
       code: 'not_found',
     });
     expect(docker.archives.size).toBe(1);
+  });
+
+  it('cleans up an interrupted archive upload without retaining partial bytes', async () => {
+    const docker = new FakeDocker();
+    const tms = machines(docker);
+    await tms.create(create);
+    const interrupted = new PassThrough();
+    const transfer = tms.copyIn({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' }, interrupted);
+    interrupted.write(Buffer.alloc(1024, 0x11));
+    interrupted.destroy(new Error('client disconnected'));
+    await expect(transfer).rejects.toThrow('client disconnected');
+    expect(docker.archives.size).toBe(0);
+
+    const complete = Buffer.from('complete archive');
+    await tms.copyIn({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' }, Readable.from([complete]));
+    expect([...docker.archives.values()]).toEqual([complete]);
   });
 
   it('the reaper touches only this node’s vibem.kind=test-machine objects (never vibem-node or vibem-node-data)', async () => {

@@ -115,6 +115,13 @@ export const TestMachineExecRequest = named(
 );
 export type TestMachineExecRequest = z.input<typeof TestMachineExecRequest>;
 
+/** Query string for streamed test-machine file copy endpoints. */
+export const TestMachineCopyQuery = named(
+  'TestMachineCopyQuery',
+  z.object({ path: z.string().min(1).max(4096) }).strict(),
+);
+export const TestMachineCopyResult = named('TestMachineCopyResult', z.object({ copied: z.literal(true) }).strict());
+
 /** `job.result` of a `test_machine.exec` job. */
 export const TestMachineExecJobResult = named(
   'TestMachineExecJobResult',

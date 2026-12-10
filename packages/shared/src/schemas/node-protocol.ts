@@ -419,7 +419,7 @@ export const NodeCommandProgressMessage = z.object({
   type: z.literal('command.progress'),
   request_id: z.string().min(1).max(64),
   percent: z.number().min(0).max(100).nullable(),
-  lines: z.array(z.string().max(4000)).max(200),
+  lines: z.array(z.string().max(64 * 1024)).max(200),
   /** Output lines of a `node.exec` (protocol 35, task VM-347): which stream they came from. Absent = progress lines. */
   stream: z.enum(['stdout', 'stderr']).optional(),
 });
@@ -660,6 +660,10 @@ export type NodeExecResult = z.infer<typeof NodeExecResult>;
 
 /** First protocol with the `test_machine.*` messages (node-managed privileged test machines, task VM-534). */
 export const TEST_MACHINE_PROTOCOL = 37;
+/** First protocol with streamed test-machine file transfers (VM-1534). */
+export const TEST_MACHINE_COPY_PROTOCOL = 46;
+/** Raw bytes per test-machine copy protocol chunk; base64 envelopes stay below 64 KiB. */
+export const TEST_MACHINE_COPY_CHUNK_BYTES = 45 * 1024;
 /** `vibem.kind` of a test machine's container and its Docker volume: the only objects the test-machine code touches. */
 export const TEST_MACHINE_KIND = 'test-machine';
 /** Name prefix of test machine containers (`vibem-test-machine-<id>`) and volumes (`…-<id>-docker`). */
@@ -775,6 +779,49 @@ export const NodeTestMachineReapMessage = z.object({
   active_runs: z.array(Ulid).max(10_000),
 });
 export type NodeTestMachineReapMessage = z.infer<typeof NodeTestMachineReapMessage>;
+
+/** Master → node: begin one bounded test-machine archive transfer. */
+export const NodeTestMachineCopyStartMessage = z.object({
+  type: z.literal('test_machine.copy.start'),
+  request_id: z.string().min(1).max(64),
+  id: TestMachineId,
+  run_id: Ulid,
+  direction: z.enum(['in', 'out']),
+  path: z.string().min(1).max(4096),
+});
+export type NodeTestMachineCopyStartMessage = z.infer<typeof NodeTestMachineCopyStartMessage>;
+
+/** Master → node: one base64 chunk of an upload into the test machine. */
+export const NodeTestMachineCopyInputMessage = z.object({
+  type: z.literal('test_machine.copy.input'),
+  request_id: z.string().min(1).max(64),
+  seq: z.int().min(0),
+  data: z
+    .string()
+    .min(1)
+    .max(64 * 1024),
+});
+export type NodeTestMachineCopyInputMessage = z.infer<typeof NodeTestMachineCopyInputMessage>;
+
+/** Master → node: finish an upload. */
+export const NodeTestMachineCopyFinishMessage = z.object({
+  type: z.literal('test_machine.copy.finish'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeTestMachineCopyFinishMessage = z.infer<typeof NodeTestMachineCopyFinishMessage>;
+/** Master → node: abort a transfer. */
+export const NodeTestMachineCopyAbortMessage = z.object({
+  type: z.literal('test_machine.copy.abort'),
+  request_id: z.string().min(1).max(64),
+});
+export type NodeTestMachineCopyAbortMessage = z.infer<typeof NodeTestMachineCopyAbortMessage>;
+/** Master → node: acknowledge one downloaded chunk. */
+export const NodeTestMachineCopyAckMessage = z.object({
+  type: z.literal('test_machine.copy.ack'),
+  request_id: z.string().min(1).max(64),
+  seq: z.int().min(0),
+});
+export type NodeTestMachineCopyAckMessage = z.infer<typeof NodeTestMachineCopyAckMessage>;
 
 /** `command.result.result` of `test_machine.remove` / `test_machine.reap`. */
 export const NodeTestMachineRemoved = z.object({
@@ -2214,6 +2261,11 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeTestMachineExecCancelMessage,
   NodeTestMachineRemoveMessage,
   NodeTestMachineReapMessage,
+  NodeTestMachineCopyStartMessage,
+  NodeTestMachineCopyInputMessage,
+  NodeTestMachineCopyFinishMessage,
+  NodeTestMachineCopyAbortMessage,
+  NodeTestMachineCopyAckMessage,
   NodeSessionsPruneMessage,
   NodeInventoryRequestMessage,
   NodeMcpCheckMessage,
