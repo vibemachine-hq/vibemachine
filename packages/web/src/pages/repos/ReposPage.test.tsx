@@ -14,7 +14,15 @@ import { projectConfigKey } from '../settings/ProjectSettings.js';
 
 const P = '01JPROJ0000000000000000001';
 const project = { id: P, slug: 'shop', name: 'Shop', status: 'active', version: 1 } as unknown as Project;
-const base = { project_id: P, version: 1, push_allow: [], push_deny: [], agent_branch_pattern: 'vibem/*' };
+const base = {
+  project_id: P,
+  version: 1,
+  push_allow: [],
+  push_deny: [],
+  agent_branch_pattern: 'vibem/*',
+  integration: 'direct',
+  issue_sync: false,
+};
 const repos = [
   {
     ...base,
@@ -92,7 +100,7 @@ describe('repos tab (task 339)', () => {
   });
 
   it('cards with role, remote, branches, credential, read-only and mirrors', () => {
-    const html = render('/projects/shop/settings?section=repos');
+    const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api');
     expect(html).not.toContain('coming in');
     expect(html).toContain('>workspace</span>');
     expect(html).toContain('>reference</span>');
@@ -106,11 +114,42 @@ describe('repos tab (task 339)', () => {
   });
 
   it('no Remove on the workspace repo: the master refuses it (VM-411)', () => {
-    const html = render('/projects/shop/settings?section=repos');
+    const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api');
     expect(html).toContain('Edit workspace');
     expect(html).not.toContain('Remove workspace');
     expect(html).toContain('Remove theme');
     expect(html).toContain('Remove api');
+  });
+});
+
+describe('Settings › Repos & Git (VM-1446)', () => {
+  it('one row per repo, closed: remote, branches and path, integration and mirror count; details on demand', () => {
+    const html = render('/projects/shop/settings?section=repos');
+    expect(html).toContain('>Repos &amp; Git<');
+    expect(html).toContain('aria-label="Repositories"');
+    expect(html).toContain('main → develop · path repos/api');
+    expect(html).toContain('direct · 1 mirror');
+    expect(html).toContain('aria-label="Details of workspace"');
+    expect(html).toMatch(/aria-expanded="false"[^>]*aria-label="Details of api"/);
+    // Closed rows hold no run branches, integration or mirror controls.
+    expect(html).not.toContain('Mirrors of workspace');
+    expect(html).not.toContain('repo-integration');
+    // ?repo= opens one.
+    const one = render('/projects/shop/settings?section=repos&repo=api', (c) =>
+      c.setQueryData(ME_KEY, { scope: 'owner' }),
+    );
+    expect(one).toContain('Mirrors of api');
+    expect(one).toContain('>Run branches<');
+    expect(one).not.toContain('Mirrors of workspace');
+  });
+
+  it('the commit identity sits under the repos; the old Git section opens here', () => {
+    const doc = (c: QueryClient) =>
+      c.setQueryData(projectConfigKey(P), { layer: 'project', data: {}, version: 1, effective: {}, explain: [] });
+    expect(render('/projects/shop/settings?section=repos', doc)).toContain('Commit identity');
+    const old = render('/projects/shop/settings?section=git', doc);
+    expect(old).toContain('aria-label="Repositories"');
+    expect(old).toContain('Commit identity');
   });
 });
 
@@ -120,7 +159,10 @@ describe('mirrors (VM-870)', () => {
     c.setQueryData(projectConfigKey(P), { layer: 'project', data: {}, version: 1, effective: { gates } });
   };
   it('the owner gets add, push now, edit, remove, the auto switch and the push_public note', () => {
-    const html = render('/projects/shop/settings?section=repos', as('owner', ['deploy', 'push_public']));
+    const html = render(
+      '/projects/shop/settings?section=repos&repo=workspace,theme,api',
+      as('owner', ['deploy', 'push_public']),
+    );
     expect(html).toContain('aria-label="Add a mirror to theme"');
     expect(html).toContain('aria-label="Push now to gh"');
     expect(html).toContain('aria-label="Edit mirror gh"');
@@ -132,10 +174,15 @@ describe('mirrors (VM-870)', () => {
     expect(html).toContain('not scanned yet');
   });
   it('without the push_public gate there is no note', () => {
-    expect(render('/projects/shop/settings?section=repos', as('owner', ['deploy']))).not.toContain('mirror-gate-note');
+    expect(
+      render('/projects/shop/settings?section=repos&repo=workspace,theme,api', as('owner', ['deploy'])),
+    ).not.toContain('mirror-gate-note');
   });
   it('everybody else sees mirrors read-only', () => {
-    const html = render('/projects/shop/settings?section=repos', as('controller:shop', ['push_public']));
+    const html = render(
+      '/projects/shop/settings?section=repos&repo=workspace,theme,api',
+      as('controller:shop', ['push_public']),
+    );
     expect(html).toContain('https://github.com/me/shop.git');
     expect(html).toContain('>auto</span>');
     expect(html).not.toContain('Push now to gh');
@@ -192,7 +239,7 @@ describe('pull requests and issue sync (VM-775)', () => {
   };
 
   it('code repos get the integration segmented control and the issue sync toggle; reference repos none', () => {
-    const html = render('/projects/shop/settings?section=repos', setup(true, []));
+    const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api', setup(true, []));
     expect(html).toContain('aria-label="Integration of api"');
     expect(html).toContain('aria-label="Integration of workspace"');
     expect(html).not.toContain('aria-label="Integration of theme"');
@@ -201,13 +248,13 @@ describe('pull requests and issue sync (VM-775)', () => {
   });
 
   it('without pull requests on the provider the controls say why (a repo already set keeps its way back)', () => {
-    const html = render('/projects/shop/settings?section=repos', setup(false, []));
+    const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api', setup(false, []));
     expect(html).toContain('The git provider (gitea) has no pull requests.');
   });
 
   it('the review card lists open pull requests with tasks, run and provider link, and Sync now', () => {
     const html = render(
-      '/projects/shop/settings?section=repos',
+      '/projects/shop/settings?section=repos&repo=workspace,theme,api',
       setup(true, [link, { ...link, id: 'L2', number: 9, state: 'merged' }]),
     );
     expect(html).toContain('Pull requests and issues');
@@ -222,7 +269,7 @@ describe('pull requests and issue sync (VM-775)', () => {
   });
 
   it('no review card while no repo uses pull requests or issue sync and nothing was linked', () => {
-    const html = render('/projects/shop/settings?section=repos');
+    const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api');
     expect(html).not.toContain('Pull requests and issues');
   });
 });
@@ -244,7 +291,7 @@ describe('machine account line (task VM-795)', () => {
     c.setQueryData(gitAccountKey(P), { ...account, ...a });
 
   it('machine mode: account, live run tokens and Re-issue', () => {
-    const html = render('/projects/shop/settings?section=repos', withAccount({}));
+    const html = render('/projects/shop/settings?section=repos&repo=workspace,theme,api', withAccount({}));
     expect(html).toContain('aria-label="Machine account"');
     expect(html).toContain('vibem-shop');
     expect(html).toContain('tokens of 2 live runs');
@@ -252,26 +299,35 @@ describe('machine account line (task VM-795)', () => {
   });
 
   it('an account not created yet offers no re-issue; idle and failing states', () => {
-    const fresh = render('/projects/shop/settings?section=repos', withAccount({ exists: false, live_runs: 0 }));
+    const fresh = render(
+      '/projects/shop/settings?section=repos&repo=workspace,theme,api',
+      withAccount({ exists: false, live_runs: 0 }),
+    );
     expect(fresh).toContain('not created yet');
     expect(fresh).not.toContain('Re-issue tokens');
-    expect(render('/projects/shop/settings?section=repos', withAccount({ live_runs: 0, tokens: 0 }))).toContain(
-      'no live tokens',
-    );
     expect(
-      render('/projects/shop/settings?section=repos', withAccount({ error: 'gitea is down', exists: null })),
+      render(
+        '/projects/shop/settings?section=repos&repo=workspace,theme,api',
+        withAccount({ live_runs: 0, tokens: 0 }),
+      ),
+    ).toContain('no live tokens');
+    expect(
+      render(
+        '/projects/shop/settings?section=repos&repo=workspace,theme,api',
+        withAccount({ error: 'gitea is down', exists: null }),
+      ),
     ).toContain('>gitea is down</span>');
   });
 
   it('regular mode explains there is no machine account; no provider shows nothing', () => {
     const regular = render(
-      '/projects/shop/settings?section=repos',
+      '/projects/shop/settings?section=repos&repo=workspace,theme,api',
       withAccount({ mode: 'regular', user: null, exists: null }),
     );
     expect(regular).toContain('No machine account');
     expect(regular).not.toContain('Re-issue');
-    expect(render('/projects/shop/settings?section=repos', withAccount({ mode: 'none' }))).not.toContain(
-      'Machine account',
-    );
+    expect(
+      render('/projects/shop/settings?section=repos&repo=workspace,theme,api', withAccount({ mode: 'none' })),
+    ).not.toContain('Machine account');
   });
 });

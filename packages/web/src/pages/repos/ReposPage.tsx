@@ -6,9 +6,9 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DeployKey, GitAccount, GitAccountReissue, Project, Repo, Secret } from '@vibem/shared';
-import { Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Link } from 'react-router';
+import { Link, useSearchParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
@@ -202,17 +202,32 @@ export function ReposPage({ project }: { project: Project }) {
     },
   });
   const repos = q.data ?? [];
+  // Rows open in place (VM-1445 design 08); `?repo=<name>[,<name>]` opens them from a link.
+  const [params] = useSearchParams();
+  const [open, setOpen] = useState<ReadonlySet<string>>(
+    () => new Set((params.get('repo') ?? '').split(',').filter(Boolean)),
+  );
+  const toggle = (name: string) =>
+    setOpen((o) => {
+      const next = new Set(o);
+      if (next.has(name)) next.delete(name);
+      else next.add(name);
+      return next;
+    });
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <p className="min-w-0 flex-1 text-[13px] text-tx2">
-          Runs clone these repositories into the session workspace; the node pushes the run branch and the master merges
-          it into the merge target.
-        </p>
+        <h2 className="text-[15px] font-semibold">Repositories</h2>
+        <span className="text-[12px] text-tx3">{repos.length || ''}</span>
+        <span className="grow" />
         <Button kind="primary" onClick={() => setEditing({ repo: null })}>
           <Plus size={14} aria-hidden="true" />
           Add repo
         </Button>
+        <p className="basis-full text-[12px] text-tx3">
+          Runs clone these repositories into the session workspace; the node pushes the run branch and the master merges
+          it into the merge target.
+        </p>
       </div>
       <ProviderLine project={project} />
       <GitAccountLine project={project} />
@@ -244,21 +259,24 @@ export function ReposPage({ project }: { project: Project }) {
           Add code or reference repos to work on. The workspace repo is created with the project.
         </EmptyState>
       ) : (
-        <ul className="grid grid-cols-2 gap-3 max-lg:grid-cols-1">
-          {repos.map((r) => (
-            <li key={r.id} className="min-w-0">
-              <RepoCard
+        <Card className="min-w-0">
+          <ul className="flex min-w-0 flex-col divide-y divide-bd" aria-label="Repositories">
+            {repos.map((r) => (
+              <RepoRow
+                key={r.id}
                 repo={r}
                 project={project}
+                open={open.has(r.name)}
+                onToggle={() => toggle(r.name)}
                 onEdit={() => setEditing({ repo: r })}
                 onRemove={() => {
                   setDeleteSecrets(true);
                   setRemoving(r);
                 }}
               />
-            </li>
-          ))}
-        </ul>
+            ))}
+          </ul>
+        </Card>
       )}
       <DeployKeyCard project={project} usesSsh={repos.some((r) => isSsh(r.remote))} />
       {editing ? (
@@ -335,92 +353,107 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const mono = 'font-mono text-[12px]';
 
-function RepoCard({
+function RepoRow({
   repo: r,
   project,
+  open,
+  onToggle,
   onEdit,
   onRemove,
 }: {
   repo: Repo;
   project: Project;
+  open: boolean;
+  onToggle: () => void;
   onEdit: () => void;
   onRemove: () => void;
 }) {
   const provider = useProjectGitProvider(project);
   const hosting = repoHosting(r, provider);
   const owner = useMe().data?.scope === 'owner';
+  const integration = r.role === 'reference' || r.readonly ? null : INTEGRATION_LABELS[r.integration];
+  const mirrors = `${r.mirrors.length ? r.mirrors.length : 'no'} mirror${r.mirrors.length === 1 ? '' : 's'}`;
   return (
-    <Card className="flex h-full flex-col">
-      <CardHeader
-        title={
-          // A long name wraps and the pills follow it, never cutting it (VM-711).
-          <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 whitespace-normal">
-            <span className="min-w-0 [overflow-wrap:anywhere]" title={r.name}>
-              {r.name}
-            </span>
-            <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
-            {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
-            <Pill tone={hosting.generic ? 'tx2' : 'teal'} title={hosting.features}>
-              {hosting.label}
-            </Pill>
+    <li className="flex min-w-0 flex-col" aria-label={`Repo ${r.name}`}>
+      <div className="grid min-w-0 grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_minmax(0,1.2fr)_auto] items-center gap-x-3 gap-y-1 px-4 py-2 text-[13px] max-md:grid-cols-[minmax(0,1fr)_auto] max-md:px-3">
+        {/* A long name wraps and the pills follow it, never cutting it (VM-711). */}
+        <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="min-w-0 font-semibold [overflow-wrap:anywhere]" title={r.name}>
+            {r.name}
           </span>
-        }
-        right={
-          <>
-            <Button label={`Edit ${r.name}`} onClick={onEdit}>
-              <Pencil size={13} aria-hidden="true" />
-            </Button>
-            {/* The master refuses to remove the workspace repo (a project has exactly one, task VM-411). */}
-            {r.role === 'workspace' ? null : (
-              <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
-                <Trash2 size={13} aria-hidden="true" />
-              </Button>
-            )}
-          </>
-        }
-      />
-      <dl className="flex flex-col gap-1.5 px-4 py-3">
-        <Field label="Remote">
+          <Pill tone={ROLE_TONE[r.role]}>{r.role}</Pill>
+          {r.readonly ? <Pill tone="tx3">read-only</Pill> : null}
+          <Pill tone={hosting.generic ? 'tx2' : 'teal'} title={hosting.features}>
+            {hosting.label}
+          </Pill>
+        </span>
+        <span className="min-w-0 max-md:col-start-1 max-md:row-start-2">
           {r.remote ? (
-            <span className={`${mono} text-tx [overflow-wrap:anywhere]`} title={r.remote}>
+            <span className={`${mono} block truncate text-tx`} title={r.remote}>
               <UrlText url={r.remote} />
             </span>
           ) : (
-            <span className="text-tx3">none (local only)</span>
+            <span className="text-[12px] text-tx3">none (local only)</span>
           )}
-        </Field>
-        <Field label="Branches">
-          <span className={mono}>{`${r.default_branch} → ${r.merge_to}`}</span>
-        </Field>
-        <Field label="Path">
-          <span className={mono}>{r.path}</span>
-        </Field>
-        <Field label="Run branches">
-          <span className={mono}>{r.agent_branch_pattern}</span>
-        </Field>
-        {r.credential ? (
-          <Field label="Credential">
-            <Pill tone="yellow" mono wrap>
-              {r.credential}
-            </Pill>
-          </Field>
-        ) : null}
-        {r.push_allow.length || r.push_deny.length ? (
-          <Field label="Push">
-            <span className={mono}>
-              {[
-                r.push_allow.length ? `allow ${r.push_allow.join(', ')}` : '',
-                r.push_deny.length ? `deny ${r.push_deny.join(', ')}` : '',
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </span>
-          </Field>
-        ) : null}
-      </dl>
-      {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
-      <MirrorsSection repo={r} project={project} owner={owner} />
-    </Card>
+        </span>
+        <span className="flex min-w-0 flex-col text-[12px] text-tx2 max-md:col-start-1 max-md:row-start-3">
+          <span className={mono}>{`${r.default_branch} → ${r.merge_to} · path ${r.path}`}</span>
+          <span className="text-tx3">{[integration, mirrors].filter(Boolean).join(' · ')}</span>
+        </span>
+        <span className="flex shrink-0 items-center justify-end gap-1 max-md:col-start-2 max-md:row-start-1">
+          <Button label={`Edit ${r.name}`} onClick={onEdit}>
+            <Pencil size={13} aria-hidden="true" />
+          </Button>
+          {/* The master refuses to remove the workspace repo (a project has exactly one, task VM-411). */}
+          {r.role === 'workspace' ? null : (
+            <Button kind="danger" label={`Remove ${r.name}`} onClick={onRemove}>
+              <Trash2 size={13} aria-hidden="true" />
+            </Button>
+          )}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={`repo-${r.id}`}
+            aria-label={`Details of ${r.name}`}
+            title="Run branches, credential, push rules, integration, mirrors"
+            onClick={onToggle}
+            className="inline-flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+          >
+            {open ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronRight size={15} aria-hidden="true" />}
+          </button>
+        </span>
+      </div>
+      {open ? (
+        <div id={`repo-${r.id}`} className="flex min-w-0 flex-col border-t border-bd bg-s2/40">
+          <dl className="flex flex-col gap-1.5 px-4 py-3">
+            <Field label="Run branches">
+              <span className={mono}>{r.agent_branch_pattern}</span>
+            </Field>
+            {r.credential ? (
+              <Field label="Credential">
+                <Pill tone="yellow" mono wrap>
+                  {r.credential}
+                </Pill>
+              </Field>
+            ) : null}
+            {r.push_allow.length || r.push_deny.length ? (
+              <Field label="Push">
+                <span className={mono}>
+                  {[
+                    r.push_allow.length ? `allow ${r.push_allow.join(', ')}` : '',
+                    r.push_deny.length ? `deny ${r.push_deny.join(', ')}` : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </span>
+              </Field>
+            ) : null}
+          </dl>
+          {r.role === 'reference' || r.readonly ? null : <IntegrationField repo={r} project={project} />}
+          <MirrorsSection repo={r} project={project} owner={owner} />
+        </div>
+      ) : null}
+    </li>
   );
 }
 

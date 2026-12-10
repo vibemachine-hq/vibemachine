@@ -59,7 +59,6 @@ type SectionKey =
   | 'tools'
   | 'registry'
   | 'repos'
-  | 'git'
   | 'secrets'
   | 'permissions'
   | 'danger';
@@ -78,8 +77,7 @@ const NAV: { key: SectionKey; label: string }[] = [
   { key: 'prompts', label: 'Prompts' },
   { key: 'tools', label: 'Tools' },
   { key: 'registry', label: 'Registry' },
-  { key: 'repos', label: 'Repos' },
-  { key: 'git', label: 'Git' },
+  { key: 'repos', label: 'Repos & Git' },
   { key: 'secrets', label: 'Secrets' },
   { key: 'permissions', label: 'Permissions' },
   { key: 'danger', label: 'Danger zone' },
@@ -98,9 +96,10 @@ export function useProjectConfig(projectId: string) {
 
 export function ProjectSettings({ project }: { project: Project }) {
   const [params, setParams] = useSearchParams();
-  // The former Packages section is Tools now (VM-875).
+  // The former Packages section is Tools now (VM-875); Git joined Repos as Repos & Git (VM-1446).
   const asked = params.get('section');
-  const raw = asked === 'packages' ? 'tools' : asked;
+  const alias = asked === 'packages' ? 'tools' : asked === 'git' ? 'repos' : null;
+  const raw = alias ?? asked;
   const section: SectionKey = NAV.some((n) => n.key === raw) ? (raw as SectionKey) : 'general';
   // The former config sections (Modes & models, Limits & budget, …) are General › Advanced now (task 550).
   const legacy = !!raw && PROJECT_CONFIG_SECTIONS.some((s) => s.key === raw);
@@ -113,11 +112,11 @@ export function ProjectSettings({ project }: { project: Project }) {
     search: fixed.size ? `?${fixed.toString()}` : '',
   });
   useEffect(() => {
-    if (asked !== 'packages') return;
+    if (!alias) return;
     const next = new URLSearchParams(params);
-    next.set('section', 'tools');
+    next.set('section', alias);
     setParams(next, { replace: true });
-  }, [asked, params, setParams]);
+  }, [alias, params, setParams]);
   const doc = useProjectConfig(project.id);
   const editing = useConfigEditing(doc.data, (body, version, force) =>
     api.ops.patchProjectConfig(
@@ -151,7 +150,7 @@ export function ProjectSettings({ project }: { project: Project }) {
       .length,
   );
   counts.set(
-    'git',
+    'repos',
     rows.filter((r) => r.source === 'project' && (COMMIT_IDENTITY_KEYS as readonly string[]).includes(r.path)).length,
   );
   counts.set('prompts', rows.filter((r) => r.path.startsWith('prompt_builder.') && r.source === 'project').length);
@@ -222,20 +221,21 @@ export function ProjectSettings({ project }: { project: Project }) {
               />
             )
           ) : section === 'repos' ? (
-            // The former Repos tab (VM-1440, design VM-1426): a section until VM-1446 joins it with Git.
-            <ReposPage project={project} />
-          ) : section === 'git' ? (
-            doc.error ? (
-              <Note tone="red">{errorMessage(doc.error)}</Note>
-            ) : !doc.data ? (
-              <Note>Loading…</Note>
-            ) : (
-              <CommitIdentityCard
-                rows={rows}
-                editing={editing}
-                inheritHref={(path) => `/integrations/git?setting=${encodeURIComponent(path)}`}
-              />
-            )
+            // Repos & Git (VM-1446, design VM-1426 artboard 08): the former Repos tab as rows, then the commit identity.
+            <>
+              <ReposPage project={project} />
+              {doc.error ? (
+                <Note tone="red">{errorMessage(doc.error)}</Note>
+              ) : !doc.data ? (
+                <Note>Loading…</Note>
+              ) : (
+                <CommitIdentityCard
+                  rows={rows}
+                  editing={editing}
+                  inheritHref={(path) => `/integrations/git?setting=${encodeURIComponent(path)}`}
+                />
+              )}
+            </>
           ) : section === 'secrets' ? (
             <Secrets project={project} />
           ) : section === 'permissions' ? (
