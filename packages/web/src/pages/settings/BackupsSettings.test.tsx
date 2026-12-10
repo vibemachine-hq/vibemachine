@@ -26,6 +26,7 @@ const doc = {
     { path: 'backups.path', value: null, source: 'default', overridden: [] },
     { path: 'backups.transcripts', value: true, source: 'default', overridden: [] },
     { path: 'backups.registry', value: false, source: 'default', overridden: [] },
+    { path: 'backups.parts', value: null, source: 'default', overridden: [] },
   ],
 } as unknown as ConfigDocument;
 
