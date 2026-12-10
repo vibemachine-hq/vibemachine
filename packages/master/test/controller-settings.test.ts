@@ -107,7 +107,9 @@ describe('controller settings coverage (task 147)', () => {
     // inbox only (packages/master/test/token-inbox.test.ts).
     const viaInbox = new Set(['create_node_join_token', 'create_provision_token']);
     expect([...ctl].filter((t) => viaInbox.has(t))).toEqual([]);
-    for (const t of [...ctl, ...global].filter((n) => !viaInbox.has(n))) {
+    // Names of missing secrets only, never a value (VM-1517).
+    const namesOnly = new Set(['get_project_secret_needs']);
+    for (const t of [...ctl, ...global].filter((n) => !viaInbox.has(n) && !namesOnly.has(n))) {
       expect(t).not.toMatch(/secret|token(?!s?_)|set_danger|password/);
     }
     expect(global.has('set_danger_switch')).toBe(false);

@@ -231,6 +231,7 @@ import { RepoHistory } from './projects/history.js';
 import { WorkshopSleep } from './projects/workshop.js';
 import { repairProviderAccess } from './projects/provider-access.js';
 import { registerSecretRoutes } from './api/secrets.js';
+import { ProjectSecretNeeds } from './projects/secret-needs.js';
 import { registerTaskRoutes } from './api/tasks.js';
 import { registerBrowserRoutes } from './api/browsers.js';
 import { BrowserService } from './browsers/service.js';
@@ -2609,6 +2610,32 @@ export async function buildApp({
     const off = bus.subscribe((event) => retrospectives.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
+  // Missing secrets or git provider hold a project's runs (task VM-1517) with one inbox item, until they exist.
+  const secretNeeds =
+    db && secretVault
+      ? new ProjectSecretNeeds({
+          repos: db.repos,
+          secrets: secretVault,
+          ...(gitProviders ? { gitProviders } : {}),
+          createItem: (input) => {
+            if (!inboxService) throw new Error('inbox not ready');
+            return inboxService.create(input, null, { kind: 'controller', actor: 'system' });
+          },
+          resolveItem: (item) => inboxService?.resolve(item, { kind: 'controller', actor: 'system' }),
+        })
+      : undefined;
+  if (secretNeeds && bus) {
+    const off = bus.subscribe((event) => {
+      // Stored rows of types without a WS payload travel as `activity` with the row as data.
+      const type = event.type === 'activity' ? (event.data as { type?: string } | undefined)?.type : event.type;
+      if (!type || !/^(secret|repo|mcp|automation|project|config|git_provider)\./.test(type)) return;
+      const project = event.project_id ? db?.repos.projects.get(event.project_id) : undefined;
+      if (project) secretNeeds.reconcile(project);
+      else if (!event.project_id) secretNeeds.reconcileAll();
+    });
+    app.addHook('onClose', async () => void off());
+    app.addHook('onReady', async () => secretNeeds.reconcileAll());
+  }
   // Repeated identical setup failures hold the project's loop (task VM-49).
   const setupHold = db
     ? new SetupHoldMonitor({
@@ -2713,6 +2740,7 @@ export async function buildApp({
           ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
           : {}),
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
+        ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       })
     : undefined;
   // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
@@ -3073,6 +3101,7 @@ export async function buildApp({
           }
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
+      ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
       // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
@@ -3827,7 +3856,7 @@ export async function buildApp({
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService)
-        registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets);
+        registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets, secretNeeds);
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
         const repoHistory =

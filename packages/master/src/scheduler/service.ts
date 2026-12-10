@@ -99,6 +99,8 @@ export interface SchedulerOptions {
   cooldownUntil?: (project: Project) => number | null;
   /** The error that holds a project's loop after repeated identical setup failures (task VM-49), else null. */
   setupHold?: (project: Project) => string | null;
+  /** Why a project's runs are held for missing secrets (task VM-1517), else null. */
+  secretsHold?: (project: Project) => string | null;
   /**
    * Whether merges of the project's ended runs are still in flight: a test session beside dev
    * (`parallel.concurrent_test`, task VM-183) waits for them, so it starts on a `merge_to` that holds every run ended
@@ -316,6 +318,7 @@ export class Scheduler {
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
+      if (this.opts.secretsHold?.(project)) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
       // Modes outside their windows (VM-188): the choice skips them; explicit starts of them are dropped below.
@@ -534,6 +537,7 @@ export class Scheduler {
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
+      if (this.opts.secretsHold?.(project)) continue;
       if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) continue;
       for (const { mode } of routes) {
         let running = activeSide.filter((r) => r.project_id === project.id && r.mode === mode).length;
@@ -765,6 +769,11 @@ export class Scheduler {
         entry('waiting', `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`);
         continue;
       }
+      const needs = this.opts.secretsHold?.(project);
+      if (needs) {
+        entry('waiting', needs);
+        continue;
+      }
       const held = this.opts.setupHold?.(project);
       if (held) {
         entry(
@@ -968,6 +977,8 @@ export class Scheduler {
     }
     const held = this.opts.setupHold?.(project);
     if (held) return `waiting after setup failure: ${held.slice(0, 300)}`;
+    const needs = this.opts.secretsHold?.(project);
+    if (needs) return needs;
     if (!inWorkWindows(this.now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) {
       return 'outside its work windows';
     }

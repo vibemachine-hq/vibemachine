@@ -6,6 +6,7 @@ import { projectRestriction } from '../auth/authorize.js';
 import { HttpError } from '../errors.js';
 import { resolveRepoSecrets, slugify, type ProjectService } from '../projects/index.js';
 import type { InlineSecrets } from '../secrets/index.js';
+import type { ProjectSecretNeeds } from '../projects/secret-needs.js';
 import type { ProjectTrash } from '../projects/trash.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -18,6 +19,7 @@ export function registerProjectRoutes(
   service: ProjectService,
   trash?: ProjectTrash,
   inline?: InlineSecrets,
+  secretNeeds?: Pick<ProjectSecretNeeds, 'missing' | 'holdMessage'>,
 ): void {
   const load = (ref: string): Project => {
     const project = deps.repos.projects.resolve(ref);
@@ -67,6 +69,12 @@ export function registerProjectRoutes(
     return service.create({ ...rest, ...(repos ? { repos } : {}) }, actorOf(principal), { trusted });
   });
   registerRoute(api, routes.getProject, deps, ({ params }) => load(params.id));
+  // Missing secrets hold the project's runs (task VM-1517).
+  registerRoute(api, routes.getProjectSecretNeeds, deps, ({ params }) => {
+    const project = load(params.id);
+    if (!secretNeeds) return { missing: [], hold: null };
+    return { missing: secretNeeds.missing(project), hold: secretNeeds.holdMessage(project) };
+  });
   registerRoute(api, routes.updateProject, deps, ({ params, body, principal, expectVersion }) =>
     service.update(expectVersion(load(params.id)), body, actorOf(principal)),
   );

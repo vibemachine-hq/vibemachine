@@ -4326,6 +4326,12 @@ and provisioned anew; repos of an external provider (GitHub, GitLab, Gitea, …)
 project takes the provider of the same name on the target (missing: linked by URL only, named in
 `missing_refs.git_providers`). The archive records the provider's kind (`source.git_provider_kind`; older archives
 without it keep the previous rule). Missing secrets come with where they are used (`missing_secret_uses`).
+Needs secrets (task VM-1517): a project whose secrets or git provider are missing on this master (repo/mirror
+credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations) is held —
+the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming each and where it is used; controller
+and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
+a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
+credentials on the repos so the hold can name them.
 Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
 transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos

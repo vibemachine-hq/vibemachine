@@ -259,6 +259,16 @@ describe('Scheduler (task 48)', () => {
     expect((await s.tick()).started.map((x) => x.project)).toEqual(['fine']);
   });
 
+  it('skips projects that need secrets and says which (task VM-1517)', async () => {
+    node('pi', 5);
+    const held = project('held');
+    project('fine');
+    const hold = 'project held needs secrets: LIB_TOKEN (repo lib) — add them';
+    const s = scheduler({ secretsHold: (p) => (p.id === held.id ? hold : null) });
+    expect(s.status().projects.find((p) => p.slug === 'held')).toMatchObject({ state: 'waiting', reason: hold });
+    expect((await s.tick()).started.map((x) => x.project)).toEqual(['fine']);
+  });
+
   it('names the pause point that paused a project and lists pending ones (task VM-175)', () => {
     node('pi', 5);
     const stopped = project('stopped');

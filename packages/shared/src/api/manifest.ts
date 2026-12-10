@@ -32,6 +32,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listProjects: { operationId: 'listProjects', method: 'GET', path: '/projects', body: false },
   createProject: { operationId: 'createProject', method: 'POST', path: '/projects', body: true },
   getProject: { operationId: 'getProject', method: 'GET', path: '/projects/:id', body: false },
+  getProjectSecretNeeds: { operationId: 'getProjectSecretNeeds', method: 'GET', path: '/projects/:id/secret-needs', body: false },
   updateProject: { operationId: 'updateProject', method: 'PATCH', path: '/projects/:id', body: true },
   moveProjectGitProvider: { operationId: 'moveProjectGitProvider', method: 'POST', path: '/projects/:id/git-provider', body: true },
   pauseProject: { operationId: 'pauseProject', method: 'POST', path: '/projects/:id/pause', body: false },

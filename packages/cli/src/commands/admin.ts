@@ -480,7 +480,19 @@ export const adminCommands: Command[] = [
     options: { project: projectOpt },
     async run(ctx) {
       const p = await ctx.call('getProject', { params: { id: ctx.arg('project') ?? ctx.project() } });
-      ctx.print(p, () => projectDetail(p));
+      // Missing secrets hold its runs (VM-1517); an older master has no such route.
+      const needs = await ctx.call('getProjectSecretNeeds', { params: { id: p.id } }).catch(() => null);
+      ctx.print(p, () => [
+        ...projectDetail(p),
+        ...(needs?.missing.length
+          ? [
+              'needs secrets (runs held until added):',
+              ...needs.missing.map(
+                (m) => `  ${m.kind === 'git_provider' ? 'git provider ' : ''}${m.name}: ${m.where.join(', ')}`,
+              ),
+            ]
+          : []),
+      ]);
     },
   },
   {

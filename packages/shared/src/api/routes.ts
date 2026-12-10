@@ -272,6 +272,7 @@ import {
   PROJECT_KINDS,
   PROJECT_STATUSES,
   Project,
+  ProjectSecretNeeds,
   ProjectCreate,
   ProjectDelete,
   ProjectPatch,
@@ -675,6 +676,17 @@ const coreRoutes = defineRoutes({
     scopes: [O, C, R],
     params: ProjectParams,
     response: Project,
+  },
+  getProjectSecretNeeds: {
+    method: 'GET',
+    path: '/projects/:id/secret-needs',
+    summary:
+      'Secrets and the git provider the project uses that this master lacks, with where each is used (task VM-1517): ' +
+      'while any is missing, the scheduler starts none of its runs and manual starts answer 409 `needs_secrets`',
+    tags: ['projects'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    response: ProjectSecretNeeds,
   },
   updateProject: {
     method: 'PATCH',

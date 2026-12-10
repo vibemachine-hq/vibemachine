@@ -104,6 +104,8 @@ interface PlannedRepo {
     mirrors?: RepoMirror[];
   };
   action: 'provisioned' | 'kept' | 'remote';
+  /** Credentials missing in this vault (VM-1517): set on the repo after the import, unchecked, so runs wait for them. */
+  pending?: { credential?: string; mirrors: RepoMirror[] };
 }
 
 export class ProjectImporter {
@@ -177,6 +179,10 @@ export class ProjectImporter {
       // The rows are rolled back; the empty project goes too (repos it provisioned stay on the provider).
       projects.delete(created.id);
       throw invalid(`the archive could not be imported: ${(err as Error).message}`);
+    }
+    for (const r of repos) {
+      const row = r.pending && this.opts.db.repos.repos.getByName(created.id, r.input.name);
+      if (row) this.opts.db.repos.repos.update(row.id, { ...r.pending });
     }
     for (const r of repoReport) {
       const row = this.opts.db.repos.repos.getByName(created.id, r.name);
@@ -275,19 +281,22 @@ export class ProjectImporter {
       } else action = 'kept';
       const target = action === 'remote' ? override : action === 'kept' ? remote : undefined;
       let credential = str(row.credential) ?? null;
+      let pendingCredential: string | undefined;
       if (credential && (!target || (secrets && !secrets.get(credential)))) {
+        // Missing here (VM-1517): set on the repo after the import, so the project needs it and its runs wait.
+        if (target) pendingCredential = credential;
         notes.push(
           target
-            ? `repo ${name}: credential ${credential} is not in this vault; add it, then set it on the repo`
+            ? `repo ${name}: credential ${credential} is not in this vault; its runs wait until it is added`
             : `repo ${name}: credential ${credential} dropped (the repo is provisioned here)`,
         );
         credential = null;
       }
-      const mirrors = ((row.mirrors as RepoMirror[] | null) ?? []).filter((m) => {
-        if (!m.credential || !secrets || secrets.get(m.credential)) return true;
-        notes.push(`repo ${name}: mirror ${m.name} dropped (secret ${m.credential} is not in this vault)`);
-        return false;
-      });
+      const all = (row.mirrors as RepoMirror[] | null) ?? [];
+      const mirrors = all.filter((m) => !m.credential || !secrets || secrets.get(m.credential));
+      for (const m of all.filter((x) => !mirrors.includes(x))) {
+        notes.push(`repo ${name}: mirror ${m.name} needs secret ${m.credential}, not in this vault; runs wait for it`);
+      }
       const input: PlannedRepo['input'] = {
         name,
         role,
@@ -300,7 +309,11 @@ export class ProjectImporter {
         ...(credential ? { credential } : {}),
         ...(mirrors.length ? { mirrors } : {}),
       };
-      return { row, input, action };
+      const pending =
+        pendingCredential || mirrors.length !== all.length
+          ? { ...(pendingCredential ? { credential: pendingCredential } : {}), mirrors: all }
+          : undefined;
+      return { row, input, action, ...(pending ? { pending } : {}) };
     });
   }
 

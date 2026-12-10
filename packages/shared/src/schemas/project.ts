@@ -217,3 +217,27 @@ export const ProjectDelete = named(
   }),
 );
 export type ProjectDelete = z.input<typeof ProjectDelete>;
+
+/** What a project uses that this master lacks (task VM-1517): its runs are held until all exist. */
+export const ProjectSecretNeed = named(
+  'ProjectSecretNeed',
+  z.object({
+    /** A vault secret name, or a git provider's name (`kind: git_provider`). */
+    name: z.string(),
+    kind: z.enum(['secret', 'git_provider']),
+    /** Where it is used: `repo app`, `mirror gh of repo app`, `setting …`, `MCP server …`, `automation …`. */
+    where: z.array(z.string()),
+  }),
+);
+export type ProjectSecretNeed = z.infer<typeof ProjectSecretNeed>;
+
+/** `GET /projects/:id/secret-needs` */
+export const ProjectSecretNeeds = named(
+  'ProjectSecretNeeds',
+  z.object({
+    missing: z.array(ProjectSecretNeed),
+    /** The message a run start is refused with (409 `needs_secrets`); null = runs are not held. */
+    hold: z.string().nullable(),
+  }),
+);
+export type ProjectSecretNeeds = z.infer<typeof ProjectSecretNeeds>;
