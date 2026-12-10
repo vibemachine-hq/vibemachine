@@ -56,7 +56,7 @@ fail() {
 }
 mkdir -p "$work/raw/$version" "$work/bin"
 cp docker-compose.yml docker-compose.release.yml "$work/raw/$version/"
-cat >"$work/override.yml" <<'YAML'
+cat >"$work/override.yml" <<YAML
 services:
   master:
     environment:
@@ -67,7 +67,7 @@ services:
     ports: !reset []
     volumes: !override
       - vibem-data:/data
-    mem_limit: 384m
+    mem_limit: ${VIBEM_IT_INSTALL_MASTER_MEM:-384m}
 YAML
 inst() {
   env VIBEM_INSTALL_RAW_URL="file://$work/raw" VIBEM_INSTALL_EXTRA_COMPOSE="$work/override.yml" \
@@ -157,7 +157,7 @@ services:
     user: '1000:1000'
     volumes: !override
       - vibem-node-data:/data
-    mem_limit: 256m
+    mem_limit: ${VIBEM_IT_INSTALL_NODE_MEM:-256m}
 YAML
 env VIBEM_INSTALL_RAW_URL="file://$work/raw" VIBEM_INSTALL_EXTRA_COMPOSE="$work/node-override.yml" \
   VIBEM_INSTALL_PROJECT="${project}-node" ${registry:+"VIBEM_REGISTRY=$registry"} \
