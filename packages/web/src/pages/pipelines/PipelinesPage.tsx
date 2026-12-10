@@ -15,6 +15,7 @@ import { useDocumentTitle } from '../../shell/Shell.js';
 import { ago } from '../../ui/format.js';
 import { EmptyState, Note, Pill } from '../../ui/kit.js';
 import { useAllProjects, useProjects } from '../../ui/projects.js';
+import { RowLink } from '../../ui/rowlink.js';
 import { AREA, Button, Dialog, Segmented } from '../controls.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { PipelineEditor } from './PipelineEditor.js';
@@ -90,6 +91,17 @@ function PipelineList({ project, base }: { project: Project | null; base: string
       id="Pipelines"
       title="Pipelines"
       count={items.length}
+      empty={
+        list.isPending || list.error || items.length > 0 ? undefined : (
+          <span>
+            No pipelines yet. A pipeline runs commands on a node, a server or an integration when something happens — a
+            merge, a verified task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
+            {project
+              ? 'Ask the controller to plan one with you, or add one here.'
+              : 'Global pipelines have no repos; project pipelines live on their project’s page.'}
+          </span>
+        )
+      }
       actions={
         // One primary per view: the global page's; on the Automation tab every add button is secondary (VM-1445).
         <Button
@@ -106,15 +118,7 @@ function PipelineList({ project, base }: { project: Project | null; base: string
         <Note tone="red">{errorMessage(list.error)}</Note>
       ) : list.isPending ? (
         <Note>Loading…</Note>
-      ) : items.length === 0 ? (
-        <EmptyState title="No pipelines yet">
-          A pipeline runs commands on a node, a server or an integration when something happens — a merge, a verified
-          task, a closed milestone, a tag, a schedule — or when you press Run.{' '}
-          {project
-            ? 'Ask the controller to plan one with you, or add one here.'
-            : 'Global pipelines have no repos; project pipelines live on their project’s page.'}
-        </EmptyState>
-      ) : (
+      ) : items.length === 0 ? null : (
         <AutomationRows label="Pipeline list">
           {items.map((p) => {
             const owner = projectOf(p.project_id);
@@ -154,17 +158,18 @@ function PipelineRow({
   return (
     <AutomationRow
       label={`Pipeline ${p.name}`}
+      opens={href !== null}
       off={!p.enabled}
       icon={<Workflow size={14} aria-hidden="true" />}
       name={
         <span className="flex min-w-0 flex-wrap items-center gap-2">
           {href ? (
-            <Link
+            <RowLink
               to={href}
               className="font-mono break-all text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
             >
               {p.name}
-            </Link>
+            </RowLink>
           ) : (
             <span className="font-mono">{p.name}</span>
           )}

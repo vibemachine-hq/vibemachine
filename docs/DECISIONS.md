@@ -4447,3 +4447,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `view` now owns) to `?graph=1`; the old URL redirects. Why: 19 milestones took 4,102 px at 1280 with five finished ones
   first and the current one tenth, and finished-but-unchecked milestones offered no action; the table of the same 19
   is ~1,060 px with the current one first.
+- **2026-12-10 — Automation tab of compact rows (task VM-1445, design VM-1426 artboard 07).** Pipelines, rules,
+  schedules and runbooks become one-line `AutomationRow`s under `AutomationSection` headers, with a section switch
+  (`?section=`) at 1280 and the rule execution log as one line linking to Activity. Supersedes VM-426's `RuleCard`
+  clause chips and VM-429's runbook cards sized to their content: the clauses become the row's trigger text, a
+  runbook's inputs, needs, expectation and ask | auto switch a small line under its row. Edit, Delete, Test…, Runs and
+  Schedule… move into each row's ⋮ menu; the switch and Run stay on the row. Settings › Automations, `/pipelines` and a
+  workshop's Runbooks tab share the rows. Why: the four former tabs held one or two items each and the schedules sat
+  below the fold of Automations; one page of rows shows all of a project's automation in one screen.

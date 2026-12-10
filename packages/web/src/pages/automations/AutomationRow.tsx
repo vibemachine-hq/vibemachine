@@ -6,6 +6,7 @@
 import { MoreVertical } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Card } from '../../ui/kit.js';
+import { ROW, rowProps } from '../../ui/rowlink.js';
 
 export interface RowMenuItem {
   label: string;
@@ -83,6 +84,7 @@ export function AutomationRow({
   label,
   extra,
   children,
+  opens = false,
 }: {
   icon: ReactNode;
   name: ReactNode;
@@ -101,9 +103,15 @@ export function AutomationRow({
   extra?: ReactNode;
   /** Its dialogs. */
   children?: ReactNode;
+  /** A click on the row's empty space follows its `RowLink` (the name; task 534 pattern, VM-1253). */
+  opens?: boolean;
 }) {
   return (
-    <li aria-label={label} className={`flex min-w-0 flex-col gap-1 px-4 py-2 max-md:px-3 ${off ? 'opacity-70' : ''}`}>
+    <li
+      aria-label={label}
+      {...(opens ? rowProps() : {})}
+      className={`flex min-w-0 flex-col gap-1 px-4 py-2 max-md:px-3 ${off ? 'opacity-70' : ''} ${opens ? ROW : ''}`}
+    >
       <div className="grid min-w-0 grid-cols-[16px_minmax(0,1.5fr)_minmax(0,1.1fr)_minmax(0,0.7fr)_auto] items-center gap-x-3 text-[13px] max-md:grid-cols-[16px_minmax(0,1fr)_auto] max-md:gap-y-0.5">
         <span className="flex text-tx3 max-md:row-span-3 max-md:self-start max-md:pt-1">{icon}</span>
         <span className="flex min-w-0 flex-col">

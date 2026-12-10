@@ -12,7 +12,7 @@ import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, Note, Pill } from '../../ui/kit.js';
+import { Note, Pill } from '../../ui/kit.js';
 import { RunbookScheduleDialog, cronInWords, schedulesKey } from '../automations/SchedulesSection.js';
 import { AutomationRow, AutomationRows, AutomationSection, ROW_BUTTON } from '../automations/AutomationRow.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -90,6 +90,13 @@ export function RunbooksPage({
       id="Runbooks"
       title="Runbooks"
       count={items.length}
+      empty={
+        list.isPending || list.error || items.length > 0 ? undefined : (
+          <span>
+            <span className="text-tx">No runbooks yet.</span> {runbooksEmptyText(project.kind)}
+          </span>
+        )
+      }
       actions={
         <Button kind={primary ? 'primary' : 'secondary'} onClick={() => setEditing('new')} label="Add runbook">
           <Plus size={14} aria-hidden="true" />
@@ -101,9 +108,7 @@ export function RunbooksPage({
         <Note tone="red">{errorMessage(list.error)}</Note>
       ) : list.isPending ? (
         <Note>Loading…</Note>
-      ) : items.length === 0 ? (
-        <EmptyState title="No runbooks yet">{runbooksEmptyText(project.kind)}</EmptyState>
-      ) : (
+      ) : items.length === 0 ? null : (
         <AutomationRows label="Runbook list">
           {items.map((rb) => (
             <RunbookRow
@@ -167,7 +172,7 @@ function RunbookRow({
       icon={<BookOpen size={14} aria-hidden="true" />}
       name={<span title={rb.name}>{rb.name}</span>}
       summary={<span title={rb.prompt}>{rb.prompt.split('\n')[0]}</span>}
-      trigger={trigger.length ? trigger.join(' · ') : 'on demand'}
+      trigger={trigger.length ? trigger.join(' · ') : 'on demand only'}
       last={<RunbookLastRun project={project} runbook={rb} />}
       actions={<RunbookRunNow project={project} runbook={rb} row />}
       menuLabel={`${rb.name}: edit, schedule, delete`}
