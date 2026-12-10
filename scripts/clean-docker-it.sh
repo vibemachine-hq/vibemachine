@@ -19,7 +19,10 @@
 # install starts still run natively on the engine). DOCKER_DEFAULT_PLATFORM=linux/arm64 is handed to the suites: the
 # install then pulls and starts that platform's images too (the published multi-arch images' arm64 variant under QEMU,
 # VM-1399; give the emulated master and node more memory: VIBEM_IT_INSTALL_MASTER_MEM=640m VIBEM_IT_INSTALL_NODE_MEM=384m,
-# install-it's 384m master is OOM-killed under QEMU). The exit code is the number of failed OS×suite checks.
+# install-it's 384m master is OOM-killed under QEMU). A tag the engine already holds in the other architecture is not
+# pulled again ("does not match the specified platform"): pull the arm64 variant (`docker pull --platform linux/arm64`),
+# tag it `vibem-test-…` and pass those tags as VIBEM_IT_INSTALL_IMAGE/_RUN_IMAGE; then pull the native variant again so
+# the shared tag stays native for other runs. The exit code is the number of failed OS×suite checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v docker >/dev/null || {
