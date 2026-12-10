@@ -1682,12 +1682,21 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       await page.evaluate(() => localStorage.removeItem('vm-lanes-panel'));
       await page.goto(`${base()}/projects/sync-music/board?view=lanes&lane=A`);
       await settle(page);
-      const board = page.getByRole('table', { name: 'Lanes board' });
-      await expect(board.getByText('Playlist sync: conflict dialog')).toBeVisible();
-      await expect(board.getByText('Docs: supported players matrix')).toHaveCount(0);
+      // VM-1458: a region of swimlanes, one per lane plus the main stream; lane A is ordered, so its tasks are its
+      // numbered list (whose "Add a task…" options name free tasks too: scope the checks to the swimlanes).
+      const board = page.getByRole('region', { name: 'Lanes board' });
+      const mainStream = board.getByRole('region', { name: 'Main stream' });
+      await expect(
+        board.getByRole('region', { name: /^Lane A: / }).getByText('Playlist sync: conflict dialog', { exact: true }),
+      ).toBeVisible();
+      await expect(mainStream).toHaveCount(0);
       await check(page, w, info, 'vm481-lanes-view-one-lane');
       await page.getByRole('link', { name: 'Show all lanes' }).click();
-      await expect(board.getByText('Docs: supported players matrix')).toBeVisible();
+      // The main stream's ready column shows its first cards; unfold it when the P3 task is past them.
+      const ready = mainStream.getByRole('group', { name: /^ready \d+$/ });
+      const more = ready.getByRole('button', { name: /^\+ \d+ more$/ });
+      if (await more.count()) await more.click();
+      await expect(ready.getByText('Docs: supported players matrix')).toBeVisible();
     },
   );
   await step(
@@ -1721,7 +1730,9 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
       // The Lanes view: lane B's row header says paused · stuck.
       await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
       await settle(page);
-      await expect(page.getByRole('table', { name: 'Lanes board' }).getByText('paused · stuck')).toBeVisible();
+      await expect(
+        page.getByRole('region', { name: 'Lanes board' }).getByText('paused · stuck', { exact: true }),
+      ).toBeVisible();
       await check(page, w, info, 'vm632-lanes-view-stuck');
     },
   );
