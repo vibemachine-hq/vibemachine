@@ -457,6 +457,27 @@ The plan is sent as one inbox item. Its options cover:
 - **Q4:** the default retention of the activity log (`events`): proposed 180 days. The value is part of the 0a.2 task
   and can be changed there.
 
+### Filed (2026-12-10, all in backlog for the owner/controller)
+
+| Step | Task |
+|---|---|
+| 0a.1 events indexes | VM-1504 (M8) |
+| 0a.2 events retention | VM-1505 (M8) |
+| 0b.1 async facade | VM-1506 |
+| 0b.2 repositories | VM-1507 |
+| 0b.3 services by domain (umbrella) | VM-1508 |
+| 0b.4 tests codemod | VM-1509 |
+| 0b.5 concurrency hardening | VM-1510 |
+| 1.1–1.2 schema twin, pair rule, dialect helpers | VM-1511 |
+| 1.3–1.6 driver, lock, event seq, FTS, dbmaint | VM-1512 |
+| 1.8 test infra and CI | VM-1513 |
+| 1.7, 1.9 dump, migrate, backups, compose, docs | VM-1514 |
+| 2 failover | VM-1515 |
+
+The tasks are chained by `depends_on` and sit in M9 until the owner answers. Owner item:
+`01M9GDABEW1WPEBH8DBREW2Y9P` (group `VM-1066-postgres`). Controller follow-up VM-1516 creates the milestones after the
+answer.
+
 ## 11. Sources
 
 Inside:
