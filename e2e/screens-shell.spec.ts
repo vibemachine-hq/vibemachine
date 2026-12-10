@@ -1648,9 +1648,13 @@ test('shell: sortable tables and lists', async ({ page }, info) => {
       await expect(bar.locator('[data-sort="desc"]', { hasText: 'Started' })).toBeVisible();
       await bar.getByRole('button', { name: 'Status', exact: true }).click();
       await expect(page).toHaveURL(/[?&]sort=status(&|$)/);
-      const asc = await jobStatuses('li[data-status]');
-      expect(asc.length).toBeGreaterThan(2);
-      expect(asc).toEqual([...asc].sort((a, b) => a - b));
+      // The URL changes before the cards re-render (live URL updates, VM-1461): poll the order (VM-1467).
+      await expect
+        .poll(async () => {
+          const asc = await jobStatuses('li[data-status]');
+          return asc.length > 2 && asc.join() === [...asc].sort((a, b) => a - b).join();
+        })
+        .toBe(true);
       await check(page, w, info, 'vm1129-jobs-by-status-390');
     } finally {
       await page.setViewportSize(DESKTOP);

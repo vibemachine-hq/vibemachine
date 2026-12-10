@@ -128,6 +128,9 @@ export default defineConfig({
   reporter: process.env.VIBEM_E2E_JSON ? [['list'], ['json', { outputFile: process.env.VIBEM_E2E_JSON }]] : [['list']],
   outputDir: '/var/tmp/VibeMachine-shots/e2e-results',
   use: {
+    // A single action (click, fill, waitFor, waitForEvent…) never waits longer than a short test alone (VM-1467):
+    // without it a click on a hidden element waited for the whole test budget (13.5 min twice in the Nightly gate).
+    actionTimeout: Math.round(30_000 * load),
     headless: true,
     trace: 'off',
     colorScheme: process.env.VIBEM_E2E_SCHEME === 'dark' ? 'dark' : 'light',

@@ -21,8 +21,8 @@ async function part(page: Page, title: string, body: () => Promise<void>): Promi
   });
 }
 
-test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page, browserName }, info) => {
-  test.setTimeout(9 * 30_000);
+test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page }, info) => {
+  test.setTimeout(3 * 30_000);
   await part(page, 'screen long chat opens at its newest message above the pinned composer (task 538)', async () => {
     const w = watch(page);
     const shop = await api<Item>(page, '/projects/shop');
@@ -143,6 +143,11 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page, brows
       await check(page, w, info, 'controller-after-first-message');
     },
   );
+});
+
+// The controller chat flow's second half: a test of its own so the two run in parallel workers (VM-1467).
+test('chat: controller chat status bar and composer', { tag: ['@both'] }, async ({ page, browserName }, info) => {
+  test.setTimeout(6 * 30_000);
   await part(
     page,
     'chat status bar stays on screen in one compact line; filters, stats and Fresh context work (VM-76)',
@@ -209,11 +214,12 @@ test('chat: controller chat', { tag: ['@smoke', '@both'] }, async ({ page, brows
       // Fresh context (icon button) still asks first.
       await page.goto(`${base()}/projects/shop/controller`);
       await settle(page);
-      if (!phone) {
-        await bar.getByRole('radio', { name: /^Messages/ }).click();
-        await expect(bar.getByRole('radio', { name: /^Messages/ })).toHaveAttribute('aria-checked', 'true');
-        await bar.getByRole('radio', { name: /^All/ }).click();
-      }
+      // The Controller tab lists the chats beside the controller (VM-1444), so its card is narrow too: the select, not
+      // the radios (those need a card of @4xl; a click on the hidden radios waited for the whole test timeout, VM-1467).
+      const show = bar.getByRole('combobox', { name: 'Show' });
+      await show.selectOption('messages');
+      await expect(show).toHaveValue('messages');
+      await show.selectOption('all');
       const fresh = bar.getByRole('button', { name: 'Fresh context' });
       if (await fresh.count()) {
         await fresh.click();
