@@ -42,7 +42,9 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
       ).toBe(true);
       const gatesOf = async () => (await api<{ data: { gates?: string[] } }>(page, '/projects/shop/config')).data.gates;
       try {
-        await page.goto(`${base()}/projects/shop/repos`);
+        // Settings › Repos & Git (VM-1446): repo rows open in place; `?repo=` opens this one (kept across reloads).
+        const reposPage = `${base()}/projects/shop/settings?section=repos&repo=${repo}`;
+        await page.goto(reposPage);
         await settle(page);
         const card = page.getByRole('region', { name: `Mirrors of ${repo}` });
         // Add with a pasted credential: stored in the vault for the mirror (VM-68).
@@ -165,9 +167,10 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         await page
           .locator('[data-setting="gates"]')
           .screenshot({ path: join(SHOTS, info.project.name, 'vm870-gates-row-dark.png') });
-        // Without push_public the Repos page shows no approval note.
-        await page.goto(`${base()}/projects/shop/repos`);
+        // Without push_public the repo's mirrors show no approval note.
+        await page.goto(reposPage);
         await settle(page);
+        await expect(card).toBeVisible();
         await expect(page.getByTestId('mirror-gate-note')).toHaveCount(0);
       } finally {
         await page.evaluate(() => localStorage.removeItem('vm-theme')).catch(() => undefined);
@@ -545,7 +548,8 @@ test('repos: mirrors, remotes, pull requests and workbench files', async ({ page
         });
       });
 
-      await page.goto(`${base()}/projects/shop/repos`);
+      // Both repo rows open (VM-1446: the integration sits in a row's details).
+      await page.goto(`${base()}/projects/shop/settings?section=repos&repo=theme,${code.name as string}`);
       const card = page.locator('[aria-label="Review"]');
       await expect(card.getByText('Open pull requests · 1')).toBeVisible();
       const pr = card.locator('[data-testid="git-link"]').first();
