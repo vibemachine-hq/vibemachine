@@ -45,7 +45,10 @@ then start the release pipeline and approve it (step 5).
   version and `sha-<short>`, no GitHub release; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both
   images are out the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD` move to that commit (install.sh `--version` and
   the self-update of install.sh installs read the compose files and install.sh by that name; a second push on the same
-  day moves them again). Masters on the `prerelease` channel offer it.
+  day moves them again). Masters on the `prerelease` channel offer it. A main push of a commit that already carries
+  its release tag `v<package version>` publishes nothing: the tag's run owns that commit's images (VM-1474). Both runs
+  of one commit share the concurrency group `images-<commit>` and never interleave; when the main run came first,
+  the tag's run moves `sha-<short>` to the release images.
 - Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
   `docs/COMPATIBILITY.md`.
 

@@ -15,6 +15,14 @@
 # scripts/image-release.mjs computes the tags and the build stamp (labels revision/version via scripts/build-info.mjs).
 # Every pushed image carries SBOM and provenance attestations (BuildKit, provenance mode=max). Pull requests that touch
 # the images build and smoke-test both arches without pushing. Forks never push.
+# One commit, one publisher (VM-1474): a main push and a release tag of the same commit (the release pipeline tags a
+# main commit, and up to v0.5.0 it pushed both at once) share the concurrency group images-<commit>, so they run one
+# after the other, never interleaved (each run checks its tags against its own stamp). A main run whose commit already
+# carries the release tag v<package version> builds nothing (image-release.mjs `skip`): the tag's run publishes it. A
+# main run that started before the tag existed publishes the pre-release first; the tag's run then moves sha-<short>
+# to the release images. Pull requests keep a group per ref and cancel older runs.
+# The digest artifacts are named <image>-digest-<arch> so that one image's pattern never matches the other's
+# (digests-vibemachine-* also matched digests-vibemachine-run-*, VM-1474).
 # Actions are pinned by commit SHA (tag in the comment). Keep the build args and labels of both build steps equal.
 name: Images
 
@@ -39,7 +47,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: images-${{ github.ref }}
+  group: images-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -59,6 +67,7 @@ jobs:
       built_at: ${{ steps.release.outputs.built_at }}
       nightly: ${{ steps.release.outputs.nightly }}
       push: ${{ steps.release.outputs.push == 'true' && github.repository == 'vibemachine-hq/vibemachine' }}
+      skip: ${{ steps.release.outputs.skip }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,12 +84,14 @@ jobs:
         id: release
         run: node scripts/image-release.mjs
         env:
-          # Pull requests build the head commit, not GitHub's merge commit.
+          # Pull requests build the head commit, not GitHub's merge commit. The tags of the commit are read from the
+          # remote (git ls-remote): a main push of a release commit is skipped.
           GITHUB_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
   build:
     name: ${{ matrix.image }} (${{ matrix.platform.arch }})
     needs: meta
+    if: needs.meta.outputs.skip == ''
     runs-on: ${{ matrix.platform.runner }}
     timeout-minutes: 90
     permissions:
@@ -198,7 +209,7 @@ jobs:
         if: env.PUSH == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: digests-${{ matrix.image }}-${{ matrix.platform.arch }}
+          name: ${{ matrix.image }}-digest-${{ matrix.platform.arch }}
           path: ${{ runner.temp }}/digests/*
           if-no-files-found: error
           retention-days: 1
@@ -230,7 +241,7 @@ jobs:
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: ${{ runner.temp }}/digests
-          pattern: digests-${{ matrix.image }}-*
+          pattern: ${{ matrix.image }}-digest-*
           merge-multiple: true
 
       - name: Buildx
