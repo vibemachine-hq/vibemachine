@@ -35,8 +35,8 @@ Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up
 [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings › Updates & backups and
 the Updates inbox item, checked on GHCR every 6 hours; it never updates by itself unless you turn that on): **Update
 now** there backs the master up, runs the release's install.sh and rolls back if the new version does not become
-healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). Re-running `install.sh --version vX.Y.Z` by hand
-works too.
+healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). From a shell, `install.sh --update` does the same
+for either kind of install ([Updating](#updating)).
 
 The rest of this page does the same by hand, with every setting explained.
 
@@ -252,6 +252,39 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
+
+## Updating
+
+`install.sh --update` updates an existing install in place, standalone or Docker, master or node (VM-1485; a
+standalone install updates as root, a Docker one as a user who may run `docker`):
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --update
+curl -fsSL …/install.sh | sudo sh -s -- --update --version v0.5.2        # a given release (or X.Y.Z-nightly.YYYYMMDD)
+curl -fsSL …/install.sh | sudo sh -s -- --update --channel prerelease    # the newest nightly or release candidate too
+```
+
+It finds the install from what is on the machine: a standalone install by `/etc/vibemachine/install.conf`, a Docker
+one by `/opt/vibemachine/.env` or `/opt/vibemachine-node/.env` (`--native` or `--dir <dir>` pick one when there are
+several), and reads the role (master, master+node or node) from it. Without `--version` the target is the newest
+release of `--channel stable` (default). It prints `from → to` first; already on the target, it does nothing.
+
+- **Docker:** pulls the target image and pins it to the digest its tag has now, backs the master up (`vibem-master
+  backup`, the path is printed, inside the data volume), runs the target release's install.sh on the install (your
+  `.env` lines, port, registry and extra compose files are kept) and waits for the master to become healthy. When the
+  new version does not start, it installs the previous version again (pinned to its old digest), restores the backup
+  and starts it. The same steps as **Update now** in Settings › Updates.
+- **Standalone:** downloads the release's bundle for this machine, checks its `.sha256`, then runs
+  [`vibem self-update`](INSTALL-NATIVE.md#vibem-self-update): backup, the new release next to the old one in
+  `/opt/vibemachine/releases/` (`current` switched, `previous` kept), units restarted, health check; a failure points
+  `current` back, restores the backup and restarts the old release. Run it as root.
+- **Nodes** keep their join settings (`.env`, `node.json`). A node never goes ahead of its master: it reads the
+  master's version (`GET /api/v1/version`) and stops with a message when the target is newer; update the master first.
+  `--force` skips that check and re-installs the version that already runs.
+
+Exit codes: `0` updated (or nothing to do), `1` the update failed and was rolled back (the previous version runs with
+the backup restored), `2` failed (see the output; the backup path is printed), `3` refused, nothing changed (a node
+ahead of its master, an image that cannot be pulled or moved during the update).
 
 ## Upgrading from the bundled Gitea
 
