@@ -63,7 +63,9 @@ A node runs the master's version. With a master on published images:
   moves the node to the master's published image — nothing to build, nothing in the registry needed. With the node's
   auto-update channel (`maintenance.auto_update`: `stable` or `latest`) the node does that by itself while idle in its
   window. A node left on another version shows the problem **Behind the master** on the Nodes page and in
-  `vibem node show`, with why it is not updated (e.g. auto-update off) and how.
+  `vibem node show`, with why it is not updated (e.g. auto-update off) and how. On the node itself,
+  `curl -fsSL …/install.sh | sudo sh -s -- --update` updates a Docker or standalone node in place, keeping its join
+  settings; it refuses a version newer than its master's ([`INSTALL.md`](INSTALL.md#updating)).
 
 A master built from source keeps the registry path: node images are built into the master's registry
 (`vibem node image build`) and updates pull them from there.
