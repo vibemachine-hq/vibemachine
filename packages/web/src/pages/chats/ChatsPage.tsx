@@ -7,8 +7,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ActivityEvent, Node, Project, Provider, Run, RunListQuery } from '@vibem/shared';
 import { chatRightsNote } from '@vibem/shared';
-import { ChevronLeft, GitBranch, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { Bot, ChevronLeft, GitBranch, Plus } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { useEventListener } from '../../lib/events.js';
@@ -54,12 +54,12 @@ export const chatListQuery = (projectId: string): RunListQuery => ({ project: pr
 
 /**
  * A chat's page (VM-1440, design VM-1426): a workshop's Chat tab (`chats/<id>`); a product project lists its chats in
- * the Controller tab (`controller?chat=<id>`, the list at `controller?view=chats`).
+ * the Controller tab beside the controller (VM-1444: `controller?chat=<id>`, no id = the controller itself).
  */
 export function chatHref(project: Pick<Project, 'slug' | 'kind'>, id?: string): string {
   const base = `/projects/${encodeURIComponent(project.slug)}`;
   if (project.kind === 'workshop') return `${base}/chats${id ? `/${id}` : ''}`;
-  return id ? `${base}/controller?chat=${encodeURIComponent(id)}` : `${base}/controller?view=chats`;
+  return id ? `${base}/controller?chat=${encodeURIComponent(id)}` : `${base}/controller`;
 }
 
 /** `GET /runs` query telling whether `chatId` is a chat of this project (VM-616): one item or none, never a 404. */
@@ -96,12 +96,12 @@ function useChats(project: Project) {
   };
 }
 
+/** A workshop's Chat tab (VM-712); a product project's chats live in its Controller tab (`ControllerChats`). */
 export function ChatsPage({ project, chatId }: { project: Project; chatId: string | undefined }) {
   const { rows, loading, error } = useChats(project);
   const [creating, setCreating] = useState<{ text: string } | null>(null);
   const href = (id?: string) => chatHref(project, id);
   const selected = rows.find((r) => r.run.id === chatId);
-  const workshop = project.kind === 'workshop';
   const list = (
     <>
       <div className="flex items-center gap-2 border-b border-bd px-4 py-2.5">
@@ -118,36 +118,11 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
         <Note>Loading…</Note>
       ) : rows.length === 0 ? (
         <p className="px-4 py-5 text-[13px] text-tx3">
-          {workshop
-            ? 'No chats yet. Write what you want done in the message box — the first message starts a chat.'
-            : 'No chats yet. A chat is a free session with Claude or Codex in this project — ask, explore or fix something by hand.'}
+          No chats yet. Write what you want done in the message box — the first message starts a chat.
         </p>
       ) : (
-        <ul className={`flex flex-col py-1 ${workshop ? 'max-h-[40vh] overflow-y-auto md:max-h-72' : ''}`}>
-          {rows.map(({ run, title }) => (
-            <li key={run.id}>
-              <Link
-                to={href(run.id)}
-                aria-current={run.id === chatId ? 'page' : undefined}
-                className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${
-                  run.id === chatId ? 'bg-s2' : ''
-                }`}
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
-                    {title}
-                  </span>
-                  <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
-                  {/* An idle chat sleeps (task VM-957): its context is kept, the next message wakes it. */}
-                  <RunStatusPill status={run.status} />
-                </span>
-                <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
-                  <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
-                  <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
-                </span>
-              </Link>
-            </li>
-          ))}
+        <ul className="flex max-h-[40vh] flex-col overflow-y-auto py-1 md:max-h-72">
+          <ChatItems project={project} rows={rows} chatId={chatId} />
         </ul>
       )}
     </>
@@ -161,45 +136,150 @@ export function ChatsPage({ project, chatId }: { project: Project; chatId: strin
       </Link>
       <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} />
     </>
-  ) : workshop ? (
-    <WorkshopStart project={project} href={href} onOptions={(text) => setCreating({ text })} />
   ) : (
-    // The dashed empty state is its own frame (VM-709): no card around it.
-    <EmptyState title="Pick a chat or start a new one">
-      Each chat works on its own branch <span className="font-mono">vibem/chat-…</span>; what it commits is merged into
-      the base branch like a run&apos;s work when the chat ends.
-    </EmptyState>
+    <WorkshopStart project={project} href={href} onOptions={(text) => setCreating({ text })} />
   );
   const dialog = creating ? (
     <NewChatDialog project={project} onClose={() => setCreating(null)} href={href} initialText={creating.text} />
   ) : null;
-  if (workshop) {
-    // A workshop is chat-first (VM-712, DESIGN `Workshop`): the chat — or a composer that starts one — in the main
-    // column, a right column with the chat list, runbooks, attached repos and chat summaries. Phones: the composer,
-    // then the column; an open chat alone.
-    return (
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_300px] items-start gap-3 max-lg:grid-cols-[minmax(0,1fr)_260px] max-md:grid-cols-1">
-        <div className="min-w-0">{pane}</div>
-        <div
-          className={`flex min-w-0 flex-col gap-3 md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
-        >
-          <Card className="flex min-w-0 flex-col">{list}</Card>
-          <WorkshopSide project={project} />
-        </div>
-        {dialog}
-      </div>
-    );
-  }
+  // A workshop is chat-first (VM-712, DESIGN `Workshop`): the chat — or a composer that starts one — in the main
+  // column, a right column with the chat list, runbooks, attached repos and chat summaries. Phones: the composer,
+  // then the column; an open chat alone.
   return (
-    <div className="grid min-w-0 grid-cols-[300px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
-      {/* Desktop: the chat list stays in view beside a long chat (VM-399). */}
-      <Card
-        className={`flex min-w-0 flex-col md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
+    <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_300px] items-start gap-3 max-lg:grid-cols-[minmax(0,1fr)_260px] max-md:grid-cols-1">
+      <div className="min-w-0">{pane}</div>
+      <div
+        className={`flex min-w-0 flex-col gap-3 md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto ${chatId ? 'max-md:hidden' : ''}`}
       >
-        {list}
-      </Card>
-      <div className={`min-w-0 ${chatId ? '' : 'max-md:hidden'}`}>{pane}</div>
+        <Card className="flex min-w-0 flex-col">{list}</Card>
+        <WorkshopSide project={project} />
+      </div>
       {dialog}
+    </div>
+  );
+}
+
+/** The chat list's items: title, draft dot and state, then provider · model and age; the open one is marked. */
+function ChatItems({ project, rows, chatId }: { project: Project; rows: readonly ChatRow[]; chatId?: string }) {
+  return rows.map(({ run, title }) => (
+    <li key={run.id}>
+      <Link
+        to={chatHref(project, run.id)}
+        aria-current={run.id === chatId ? 'page' : undefined}
+        className={`flex min-w-0 flex-col gap-0.5 px-4 py-2 hover:bg-s2 max-md:py-3 ${run.id === chatId ? 'bg-s2' : ''}`}
+      >
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="min-w-0 flex-1 truncate text-[13px] font-[550] text-tx" title={title}>
+            {title}
+          </span>
+          <ChatDraftDot target={`chat:${project.id}:${run.id}`} />
+          {/* An idle chat sleeps (task VM-957): its context is kept, the next message wakes it. */}
+          <RunStatusPill status={run.status} />
+        </span>
+        <span className="flex min-w-0 items-center gap-2 text-[12px] text-tx3">
+          <span className="min-w-0 truncate font-mono">{`${run.provider} · ${run.model}`}</span>
+          <span className="ml-auto shrink-0">{ago(run.created_at)}</span>
+        </span>
+      </Link>
+    </li>
+  ));
+}
+
+/** `<option>` text of a chat in the phone switcher: its title, cut to fit a select. */
+export const switcherLabel = (title: string) => (title.length > 60 ? `${title.slice(0, 59)}…` : title);
+
+/**
+ * A product project's Controller tab (VM-1444, design VM-1426 artboard 06): one conversation surface. Desktop: a
+ * 248 px chat list — the controller pinned first, then the manual chats with New — beside the open conversation
+ * (`?chat=<id>`, none = the controller). Phones: a switcher (a select of the same list) and a New button above the
+ * conversation. No empty "Pick a chat" pane: the tab always shows a conversation.
+ */
+export function ControllerChats({
+  project,
+  chatId,
+  controller,
+}: {
+  project: Project;
+  chatId: string | undefined;
+  controller: ReactNode;
+}) {
+  const { rows, loading, error } = useChats(project);
+  const navigate = useNavigate();
+  const [creating, setCreating] = useState(false);
+  const selected = rows.find((r) => r.run.id === chatId);
+  const controllerHas = useHasDraft(`controller:${project.id}`);
+  const newChat = (
+    <Button onClick={() => setCreating(true)} label="New chat" square className="md:hidden">
+      <Plus size={16} aria-hidden="true" />
+    </Button>
+  );
+  return (
+    <div className="grid min-w-0 grid-cols-[248px_minmax(0,1fr)] items-start gap-3 max-md:grid-cols-1">
+      <nav
+        className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1 max-md:hidden md:sticky md:top-[var(--vm-head,0px)] md:max-h-[calc(100dvh-var(--vm-head,0px)-1rem)] md:overflow-y-auto"
+        aria-label="Conversations"
+      >
+        <Link
+          to={chatHref(project)}
+          aria-current={chatId ? undefined : 'page'}
+          className={`flex min-w-0 items-center gap-2 border-b border-bd px-4 py-2.5 hover:bg-s2 ${chatId ? '' : 'bg-s2'}`}
+        >
+          <Bot size={14} aria-hidden="true" className="shrink-0 text-tx2" />
+          <span className="min-w-0 flex-1 truncate text-[13px] font-[600] text-tx">Controller</span>
+          {controllerHas ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null}
+        </Link>
+        <div className="flex items-center gap-2 px-4 pt-2.5 pb-1">
+          <h2 className="text-[12px] font-semibold text-tx2">Chats</h2>
+          {rows.length ? <span className="text-[12px] text-tx3">{rows.length}</span> : null}
+          <span className="ml-auto" />
+          <Button onClick={() => setCreating(true)} label="New chat">
+            <Plus size={14} aria-hidden="true" />
+            <span>New</span>
+          </Button>
+        </div>
+        {error ? (
+          <Note tone="red">{errorMessage(error)}</Note>
+        ) : loading ? (
+          <Note>Loading…</Note>
+        ) : rows.length === 0 ? (
+          <p className="px-4 pt-1 pb-3 text-[12px] text-tx3">
+            No chats yet — a free session with Claude or Codex in this project.
+          </p>
+        ) : (
+          <ul className="flex flex-col pb-1">
+            <ChatItems project={project} rows={rows} chatId={chatId} />
+          </ul>
+        )}
+      </nav>
+      <div className="flex min-w-0 flex-col gap-2">
+        {/* Phones: the list as a switcher; the open conversation below (DESIGN `Controller`). */}
+        <div className="flex min-w-0 items-center gap-2 md:hidden">
+          <select
+            aria-label="Conversation"
+            value={chatId ?? ''}
+            onChange={(e) => void navigate(chatHref(project, e.target.value || undefined))}
+            className="h-11 min-w-0 flex-1 rounded-md border border-bd bg-s1 px-2 text-[13px] text-tx"
+          >
+            <option value="">{rows.length ? `Controller · ${rows.length} chats` : 'Controller'}</option>
+            {chatId && !selected ? <option value={chatId}>{`Chat ${chatId.slice(-6)}`}</option> : null}
+            {rows.map(({ run, title }) => (
+              <option key={run.id} value={run.id}>
+                {switcherLabel(title)}
+              </option>
+            ))}
+          </select>
+          {newChat}
+        </div>
+        {chatId ? <ChatView key={chatId} project={project} chatId={chatId} title={selected?.title} /> : controller}
+      </div>
+      {creating ? (
+        <NewChatDialog
+          project={project}
+          onClose={() => setCreating(false)}
+          href={(id?: string) => chatHref(project, id)}
+          initialText=""
+        />
+      ) : null}
     </div>
   );
 }
@@ -362,7 +442,7 @@ function ChatNotFound({ project }: { project: Project }) {
     <EmptyState title="Chat not found">
       This chat does not exist in {project.name} (an old link or a removed chat).{' '}
       <Link to={chatHref(project)} className="text-blue hover:underline">
-        Back to Chats
+        {project.kind === 'workshop' ? 'Back to the chats' : 'Back to the controller'}
       </Link>
     </EmptyState>
   );

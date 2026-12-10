@@ -27,7 +27,7 @@ import {
 import { TaskPage } from './board/TaskPage.js';
 import { MilestonesPage } from './milestones/MilestonesPage.js';
 import { RunPage } from './runs/RunPage.js';
-import { ChatsPage } from './chats/ChatsPage.js';
+import { ChatsPage, ControllerChats } from './chats/ChatsPage.js';
 import { MemoryPage } from './memory/MemoryPage.js';
 import { reposKey } from './repos/ReposPage.js';
 import { RunsPage } from './runs/RunsPage.js';
@@ -354,30 +354,17 @@ function BoardTab({ project }: { project: Project }) {
 }
 
 /**
- * The Controller tab: the controller chat, and the project's manual chats (`?view=chats`, one chat `?chat=<id>`) behind
- * a Controller · Chats switch until VM-1444 lists them beside the controller.
+ * The Controller tab (VM-1444): the controller chat and the project's manual chats in one list (`?chat=<id>` opens a
+ * chat; the old `?view=chats` and `/chats/<id>` links land here).
  */
 function ControllerTab({ project }: { project: Project }) {
-  const [params, setParams] = useSearchParams();
-  const chatId = params.get('chat') || undefined;
-  const chats = !!chatId || params.get('view') === 'chats';
+  const [params] = useSearchParams();
   return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <Segmented<'controller' | 'chats'>
-        label="Conversation"
-        value={chats ? 'chats' : 'controller'}
-        options={['controller', 'chats']}
-        labels={{ controller: 'Controller', chats: 'Chats' }}
-        onChange={(v) => {
-          const next = new URLSearchParams(params);
-          next.delete('chat');
-          if (v === 'chats') next.set('view', 'chats');
-          else next.delete('view');
-          setParams(next);
-        }}
-      />
-      {chats ? <ChatsPage project={project} chatId={chatId} /> : <ProjectControllerChat project={project} />}
-    </div>
+    <ControllerChats
+      project={project}
+      chatId={params.get('chat') || undefined}
+      controller={<ProjectControllerChat project={project} />}
+    />
   );
 }
 
@@ -1141,9 +1128,14 @@ function ProjectControllerChat({ project }: { project: Project }) {
   );
 }
 
-/** A "draft" dot on the Controller / Chats tab while an unsent message waits there (task VM-83). */
+/**
+ * A "draft" dot on the Controller / Chat tab while an unsent message waits there (task VM-83); a product's Controller
+ * tab also lists its chats (VM-1444), so their drafts count there.
+ */
 function TabDraftDot({ project, path }: { project: Project; path: 'controller' | 'chats' }) {
-  const has = useHasDraft(path === 'controller' ? `controller:${project.id}` : `chat:${project.id}:`);
+  const controller = useHasDraft(`controller:${project.id}`);
+  const chats = useHasDraft(`chat:${project.id}:`);
+  const has = path === 'chats' ? chats : controller || (project.kind !== 'workshop' && chats);
   return has ? <span className={DRAFT_DOT_CLASS} title="Unsent draft" aria-label="(unsent draft)" /> : null;
 }
 

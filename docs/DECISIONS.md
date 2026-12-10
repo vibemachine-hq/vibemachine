@@ -4461,3 +4461,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   hosting pills, remote, branches · path, integration · mirror count, Edit, Remove) that open in place to the run
   branches, credential, push rules, integration, issue sync and mirrors; `?repo=<name>` opens one from a link.
   Why: both edited the same git setup on two pages, and two 500 px cards per repo pushed the commit identity off screen.
+- **2026-12-10 — Controller and chats in one list (task VM-1444, design VM-1426 artboard 06).** A product project's
+  Controller tab lists its manual chats beside the controller: a 248 px list with the controller pinned first, then
+  the chats with New; `?chat=<id>` opens a chat, no id the controller. Phones get a switcher (a select of the same
+  list) and a New button. The Controller · Chats switch and the empty "Pick a chat" pane are gone; `?view=chats` is
+  no longer a state (the old `chats` / `chats/<id>` URLs redirect to `controller` / `controller?chat=<id>`).
+  Workshops keep their Chat tab. Why: two tabs with two chat UIs, and a chats page that opened on 900 px of nothing.

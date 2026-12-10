@@ -136,7 +136,7 @@ describe('ProjectPage frame (task 62)', () => {
     expect(moved('milestones', '?view=graph')).toBe('/projects/shop/board?view=milestones&graph=1');
     expect(moved('inbox')).toBe('/inbox?project=shop');
     expect(moved('chats/R1')).toBe('/projects/shop/controller?chat=R1');
-    expect(moved('chats')).toBe('/projects/shop/controller?view=chats');
+    expect(moved('chats')).toBe('/projects/shop/controller');
     expect(moved('containers')).toBe('/projects/shop/workbench/containers');
     expect(moved('repos')).toBe('/projects/shop/settings?section=repos');
     expect(moved('pipelines')).toBe('/projects/shop/automation/pipelines');

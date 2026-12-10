@@ -68,7 +68,7 @@ export function movedTab(kind: Project['kind'], slug: string, rest: string, sear
       if (workshop) return null;
       return {
         key: 'chats',
-        to: query(`${base}/controller`, sub ? { chat: tail[0]! } : { view: 'chats' }),
+        to: query(`${base}/controller`, sub ? { chat: tail[0]! } : {}),
         text: 'Chats moved to the Controller tab.',
       };
     case 'containers':
