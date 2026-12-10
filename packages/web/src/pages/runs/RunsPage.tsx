@@ -7,7 +7,7 @@ import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-q
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, fullTime, plural, tokens, usd } from '../../ui/format.js';
 import { ROW, RowLink, rowProps } from '../../ui/rowlink.js';
@@ -42,6 +42,7 @@ import {
 import { nodeDownText, runNodeDown } from '../../ui/nodeDown.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { AccountDot, AccountLabel } from '../../ui/accountColors.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 type RunsPageData = { items: Run[]; next_cursor?: string | null };
 export type RunsPages = InfiniteData<RunsPageData, string | undefined>;
@@ -120,15 +121,20 @@ export function runColumns(names: Pick<RunNames, 'node' | 'account'>): SortColum
 }
 
 export function RunsPage({ project }: { project: Project }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const filter = parseRunFilter(params);
   const q = useRunsList(project.id, filter);
   const names = useRunNames();
   const set = (key: string, value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null || value === '' || value === 'all') next.delete(key);
-    else next.set(key, value);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null || value === '' || value === 'all') next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
   };
   // A run starting while the pointer is over the list waits behind "n new" and fades in (VM-691).
   const live = useLiveList(

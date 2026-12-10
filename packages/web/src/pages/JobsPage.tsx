@@ -11,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { JOB_TERMINAL, type Job, type JobLogLine, type Node, type Project } from '@vibem/shared';
 import { ArrowUpRight, Download, RotateCcw, X } from 'lucide-react';
 import { useEffect } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { ago, fullTime } from '../ui/format.js';
 import { Card, Chip, EmptyState, Note, Pill, SCROLL_FADE, type Tone } from '../ui/kit.js';
@@ -22,6 +22,7 @@ import { Button } from './controls.js';
 import { pipelinesBase } from './pipelines/model.js';
 import { useNodeList } from './NodesPage.js';
 import { DiagnoseButton } from './settings/DiagnoseButton.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 
 export const JOBS_KEY = ['jobs', 'list'] as const;
 export const jobLogsKey = (id: string) => ['jobs', 'logs', id] as const;
@@ -151,7 +152,7 @@ export function useJobs() {
 }
 
 export function JobsPage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const status = (JOB_STATUS_FILTERS as readonly string[]).includes(params.get('status') ?? '')
     ? (params.get('status') as JobStatusFilter)
     : 'all';
@@ -163,10 +164,15 @@ export function JobsPage() {
   const table = useTableSort(jobSortColumns(projects, nodes));
   const sortProps = { sort: table.sort, onSort: table.toggle };
   const set = (k: string, v: string | null) => {
-    const next = new URLSearchParams(params);
-    if (v === null) next.delete(k);
-    else next.set(k, v);
-    setParams(next, { replace: k !== 'job' });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v === null) next.delete(k);
+        else next.set(k, v);
+        return next;
+      },
+      { replace: k !== 'job' },
+    );
   };
   if (q.error) return <Note tone="red">{errorMessage(q.error)}</Note>;
   if (!q.data) return <Note>Loading…</Note>;

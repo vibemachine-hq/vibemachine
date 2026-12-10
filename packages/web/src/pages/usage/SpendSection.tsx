@@ -7,13 +7,14 @@
 import { useQuery } from '@tanstack/react-query';
 import type { UsageBreakdown, UsageGroup } from '@vibem/shared';
 import type { ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { tokens, usd } from '../../ui/format.js';
 import { CsvButton, csvName } from '../../ui/csv.js';
 import { Card, CardHeader, Chip, ModePill, Note, SCROLL_FADE, StatusPill } from '../../ui/kit.js';
 import { runHref, useProjectMap } from '../../ui/projects.js';
 import { Delta, windowQuery, type UsageWindow } from './period.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 export const SPEND_GROUPS = ['project', 'mode', 'lane', 'milestone'] as const;
 export type SpendGroup = (typeof SPEND_GROUPS)[number];
@@ -129,7 +130,7 @@ function groupName(group: SpendGroup, row: Row, projects: ProjectMap): ReactNode
 }
 
 export function SpendSection(props: PeriodProps) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const group = (SPEND_GROUPS as readonly string[]).includes(params.get('spend') ?? '')
     ? (params.get('spend') as SpendGroup)
     : 'project';
@@ -137,10 +138,15 @@ export function SpendSection(props: PeriodProps) {
     ? (params.get('kind') as SpendKind)
     : 'all';
   const set = (k: string, v: string | null) => {
-    const next = new URLSearchParams(params);
-    if (v === null) next.delete(k);
-    else next.set(k, v);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v === null) next.delete(k);
+        else next.set(k, v);
+        return next;
+      },
+      { replace: true },
+    );
   };
   return (
     <>

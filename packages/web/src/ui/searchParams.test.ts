@@ -1,4 +1,4 @@
-// Search param updates start from the live URL (task VM-1410, pages VM-1449).
+// Search param updates start from the live URL (task VM-1410, pages VM-1449, VM-1461).
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -30,7 +30,24 @@ describe('liveSearch (VM-1410)', () => {
 describe('pages with URL filters update from the live URL (VM-1449)', () => {
   // A second filter change right after the first must start from the URL with the first in it: every page whose
   // filters live in the URL takes its setter from useLiveSearchParams, never React Router's useSearchParams.
-  const pages = ['InboxPage.tsx', 'HistoryPage.tsx', 'SearchPage.tsx', 'NodesPage.tsx', 'memory/MemoryPage.tsx'];
+  const pages = [
+    'InboxPage.tsx',
+    'HistoryPage.tsx',
+    'SearchPage.tsx',
+    'NodesPage.tsx',
+    'memory/MemoryPage.tsx',
+    // VM-1461; Board, ProjectPage and the Files pane belong to lane AL (project tabs).
+    'JobsPage.tsx',
+    'AccountsPage.tsx',
+    'ProjectsPage.tsx',
+    'UsagePage.tsx',
+    'usage/SpendSection.tsx',
+    'runs/RunsPage.tsx',
+    'runs/RunPage.tsx',
+    'milestones/MilestonesPage.tsx',
+    'tools/ToolsSection.tsx',
+    'settings/SettingsGroups.tsx',
+  ];
   it.each(pages)('%s', (page) => {
     const src = readFileSync(join(import.meta.dirname, '..', 'pages', page), 'utf8');
     expect(src).toMatch(/setParams\] = useLiveSearchParams\(\)/);

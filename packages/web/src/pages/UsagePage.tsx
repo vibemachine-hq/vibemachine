@@ -6,8 +6,8 @@
  */
 import { useQueries, useQuery } from '@tanstack/react-query';
 import type { Account, Run, RunGroup, RunStats, Task, UsageReport } from '@vibem/shared';
-import { Fragment, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Fragment, useState } from 'react';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../lib/api.js';
 import { tokens, usd } from '../ui/format.js';
 import {
@@ -37,8 +37,6 @@ import {
   dayKey,
   historyQuery,
   periodOf,
-  type ParamsWrite,
-  writeParams,
   periodSlug,
   previousLabel,
   previousOf,
@@ -46,6 +44,7 @@ import {
   type UsagePeriod,
   type UsageWindow,
 } from './usage/period.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 
 export const USAGE_RANGES = ['24h', '7d', '30d'] as const;
 export type UsageRange = (typeof USAGE_RANGES)[number];
@@ -288,7 +287,7 @@ const ROWS = 15;
 // ── Page ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export function UsagePage() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   // One period for the whole page and the one of the same length before it (VM-1012).
   const period = periodOf(params);
   const prev = previousOf(period);
@@ -299,13 +298,19 @@ export function UsagePage() {
   const metric: Metric = params.get('metric') === 'tokens' ? 'tokens' : 'cost';
   const project = params.get('project');
   const split = params.get('split') === 'account';
-  // Changes stack on the last write until the page renders it: From then To typed fast keeps both (VM-1307).
-  const lastWrite = useRef<ParamsWrite | null>(null);
-  const set = (k: string, v: string | null, more: Record<string, string | null> = {}) => {
-    const w = writeParams(params, lastWrite.current, { [k]: v, ...more });
-    lastWrite.current = w;
-    setParams(w.next, { replace: true });
-  };
+  // Changes build on the live URL: From then To typed fast keeps both (VM-1307, VM-1461).
+  const set = (k: string, v: string | null, more: Record<string, string | null> = {}) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        for (const [key, val] of Object.entries({ [k]: v, ...more })) {
+          if (val === null) next.delete(key);
+          else next.set(key, val);
+        }
+        return next;
+      },
+      { replace: true },
+    );
   const projects = useProjects().data ?? [];
   const totals = useStats('project', period, project);
   const sum = totals.data ? sumGroups(totals.data.groups) : null;

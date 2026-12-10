@@ -10,7 +10,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { MilestoneView, Project, Task } from '@vibem/shared';
 import { Check, GitFork, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { ApiError, errorMessage } from '../../lib/api.js';
 import { EmptyState, Note, Pill, StatusPill, toneVar } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
@@ -43,13 +43,14 @@ import {
   type MilestoneForm,
   type MilestoneTableSort,
 } from './model.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 const boardHref = (project: Project, query: string) => `/projects/${encodeURIComponent(project.slug)}/board?${query}`;
 
 const SORT_LABELS: Record<MilestoneTableSort, string> = { order: 'Plan order', progress: 'Progress', due: 'Done by' };
 
 export function MilestonesPage({ project, viewSwitch }: { project: Project; viewSwitch?: ReactNode }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const openRef = params.get('m');
   const milestones = useMilestones(project.id);
   const tasks = useBoardTasks(project.id);
@@ -61,10 +62,15 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
   const sort = tableSortOf(params.get('msort'));
   const graph = params.get('graph') === '1';
   const setParam = (key: string, value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null) next.delete(key);
-    else next.set(key, value);
-    setParams(next, { replace: true });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: true },
+    );
   };
   const [now] = useState(() => Date.now());
   const breakdown = useMemo(() => (tasks.data ? breakdownByMilestone(tasks.data) : undefined), [tasks.data]);
@@ -91,10 +97,12 @@ export function MilestonesPage({ project, viewSwitch }: { project: Project; view
   const none = breakdown?.get('none');
   const unassigned = none ? Object.values(none).reduce((s, n) => s + n, 0) : 0;
   const setOpen = (ref: string | null) => {
-    const next = new URLSearchParams(params);
-    if (ref) next.set('m', ref);
-    else next.delete('m');
-    setParams(next);
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (ref) next.set('m', ref);
+      else next.delete('m');
+      return next;
+    });
   };
 
   return (
