@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { testMachineBody } from './test-machines.js';
@@ -53,6 +54,7 @@ class FakeDocker implements TestMachineDocker {
   images = new Set<string>();
   builds: { query: string; context: Buffer }[] = [];
   execs: { id: string; cmd: readonly string[]; opts?: unknown }[] = [];
+  archives = new Map<string, Buffer>();
   execResult: { out?: string; err?: string; code: number | null } = { out: 'hello\n', code: 0 };
 
   async json<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -118,6 +120,18 @@ class FakeDocker implements TestMachineDocker {
     if (this.execResult.out) onData('stdout', Buffer.from(this.execResult.out));
     if (this.execResult.err) onData('stderr', Buffer.from(this.execResult.err));
     return this.execResult.code;
+  }
+
+  async putArchive(id: string, path: string, tar: Readable): Promise<void> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of tar) chunks.push(Buffer.from(chunk));
+    this.archives.set(`${id}:${path}`, Buffer.concat(chunks));
+  }
+
+  async getArchive(id: string, path: string): Promise<Readable> {
+    const tar = this.archives.get(`${id}:${path}`);
+    if (!tar) throw new Error('archive not found');
+    return Readable.from([tar]);
   }
 
   async buildImage(context: Buffer, query: string): Promise<void> {
@@ -251,6 +265,22 @@ describe('test machines on the node (task VM-534)', () => {
     const exec = docker.execs.at(-1)!;
     expect(exec.cmd).not.toContain(script);
     expect((exec.opts as { stdin: Buffer }).stdin.toString()).toBe(script);
+  });
+
+  it('streams a multi-megabyte Docker archive and checks run ownership before copying', async () => {
+    const docker = new FakeDocker();
+    const tms = machines(docker);
+    await tms.create(create);
+    const parts = Array.from({ length: 5 }, (_, i) => Buffer.alloc(1024 * 1024, i));
+    await tms.copyIn({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' }, Readable.from(parts));
+    const archive = await tms.copyOut({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' });
+    const received: Buffer[] = [];
+    for await (const part of archive) received.push(Buffer.from(part));
+    expect(Buffer.concat(received)).toEqual(Buffer.concat(parts));
+    await expect(tms.copyOut({ run_id: RUN2, id: 'w1x2y3z4-1', path: '/tmp' })).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    expect(docker.archives.size).toBe(1);
   });
 
   it('the reaper touches only this node’s vibem.kind=test-machine objects (never vibem-node or vibem-node-data)', async () => {

@@ -5,7 +5,7 @@
  * other way (`Tty: false`).
  */
 import { request, type IncomingMessage } from 'node:http';
-import { Transform, pipeline, type Duplex, type Readable } from 'node:stream';
+import { Readable, Transform, pipeline, type Duplex } from 'node:stream';
 
 export class DockerApiError extends Error {
   constructor(
@@ -66,12 +66,21 @@ export class DockerEngine {
   }
 
   /** Uploads a tar archive into a container (`PUT /containers/{id}/archive`). */
-  async putArchive(id: string, path: string, tar: Buffer): Promise<void> {
+  async putArchive(id: string, path: string, tar: Buffer | Readable): Promise<void> {
     const res = await this.raw('PUT', `/containers/${id}/archive?path=${encodeURIComponent(path)}`, tar, {
       'content-type': 'application/x-tar',
     });
     const text = await readAll(res);
     if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `archive: ${text.trim()}`);
+  }
+
+  /** Downloads a path as a Docker tar stream (`GET /containers/{id}/archive`). */
+  async getArchive(id: string, path: string): Promise<Readable> {
+    const res = await this.raw('GET', `/containers/${id}/archive?path=${encodeURIComponent(path)}`, undefined, {}, 0);
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `archive: ${(await readAll(res)).trim()}`);
+    }
+    return res;
   }
 
   /**
@@ -481,7 +490,7 @@ export class DockerEngine {
   private raw(
     method: string,
     path: string,
-    body: string | Buffer | undefined,
+    body: string | Buffer | Readable | undefined,
     headers: Record<string, string>,
     timeoutMs = this.timeoutMs,
   ): Promise<IncomingMessage> {
@@ -490,13 +499,17 @@ export class DockerEngine {
         socketPath: this.socketPath,
         method,
         path,
-        headers: body === undefined ? {} : { ...headers, 'content-length': Buffer.byteLength(body) },
+        headers:
+          body === undefined || body instanceof Readable
+            ? headers
+            : { ...headers, 'content-length': Buffer.byteLength(body) },
         timeout: timeoutMs,
       });
       req.on('response', resolve);
       req.on('timeout', () => req.destroy(new Error(`docker ${method} ${path.split('?')[0]} timed out`)));
       req.on('error', reject);
-      req.end(body);
+      if (body instanceof Readable) pipeline(body, req, (err) => err && reject(err));
+      else req.end(body);
     });
   }
 }

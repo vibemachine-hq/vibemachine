@@ -14,6 +14,7 @@
  * (re)connects; the node itself removes expired ones (`vibem.expires`) on start and every minute.
  */
 import { createHash } from 'node:crypto';
+import type { Readable } from 'node:stream';
 import type { NodeExecResult, NodeTestMachine, NodeTestMachineRemoved } from '@vibem/shared';
 import {
   NODE_EXEC_OUTPUT_MAX,
@@ -72,6 +73,8 @@ export const TEST_MACHINE_EXEC_WRAPPER =
 /** The Docker calls test machines need (a fake in unit tests). */
 export interface TestMachineDocker {
   json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>;
+  putArchive(id: string, path: string, tar: Readable): Promise<void>;
+  getArchive(id: string, path: string): Promise<Readable>;
   execFollow(
     id: string,
     cmd: readonly string[],
@@ -405,6 +408,24 @@ export class TestMachines {
       user: `root (test machine ${input.id})`,
       error: error ?? (timedOut ? `took longer than ${input.timeout_s} s` : cancelled ? 'cancelled' : null),
     };
+  }
+
+  /** Streams a tar archive into a path of this run's test machine. */
+  async copyIn(input: { run_id: string; id: string; path: string }, tar: Readable): Promise<void> {
+    const row = await this.find(input.run_id, input.id);
+    if (row.State !== 'running') {
+      throw new TestMachineError('failed', `test machine ${input.id} is ${row.State ?? 'not running'}`);
+    }
+    await this.opts.docker.putArchive(row.Id, input.path, tar);
+  }
+
+  /** Streams a path of this run's test machine as a Docker tar archive. */
+  async copyOut(input: { run_id: string; id: string; path: string }): Promise<Readable> {
+    const row = await this.find(input.run_id, input.id);
+    if (row.State !== 'running') {
+      throw new TestMachineError('failed', `test machine ${input.id} is ${row.State ?? 'not running'}`);
+    }
+    return this.opts.docker.getArchive(row.Id, input.path);
   }
 
   /** Removes a volume only after checking its labels and name again. */

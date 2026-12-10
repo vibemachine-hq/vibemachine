@@ -589,6 +589,8 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       return new TestMachines({
         docker: {
           json: (m, p, b, t) => docker.json(m, p, b, t),
+          putArchive: (id, path, tar) => docker.putArchive(id, path, tar),
+          getArchive: (id, path) => docker.getArchive(id, path),
           execFollow: (id, cmd, on, o) => docker.execFollow(id, cmd, on, o),
           buildImage: (ctx, q, t, on) => docker.buildImage(ctx, q, t, on),
         },
