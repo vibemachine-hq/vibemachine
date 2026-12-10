@@ -429,7 +429,9 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
       const cmd = `${conf.bin}/vibem-master`;
       const args = ['restore', backup, '--force'];
       const r =
-        conf.user === 'root' ? await sys.exec(cmd, args) : await sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args]);
+        conf.user === 'root'
+          ? await sys.exec(cmd, args)
+          : await sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args]);
       if (r.code !== 0) log(`restoring ${backup} failed (exit ${r.code}): ${from} starts on the data as ${to} left it`);
     }
     const again = sys.now();
