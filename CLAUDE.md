@@ -127,6 +127,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   healthy, node joins as its own user, upgrade keeps data, `vibem self-update` + rollback (VM-583, units through the
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
+- Clean OS install check (task VM-1336): `VIBEM_IT_INSTALL_IMAGE=<master image> VIBEM_IT_INSTALL_RUN_IMAGE=<run image>
+  scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` and `self-update-it.sh` inside fresh
+  OS containers (512 MB, Docker's CLI + Compose from download.docker.com) against this Docker engine (in runs through a
+  TCP forwarder to the run's socket; no privileged containers, ~7 min); `VIBEM_IT_CLEAN_PLATFORM=linux/arm64` for the
+  OS under QEMU. Without the image variables it installs the GHCR images of v<package version>.
 - Self-update of install.sh installs (task VM-1345): `VIBEM_IT_TEST_MACHINE=<id> scripts/self-update-install-it.sh`
   (after a build) runs the `self` target's helper (`docker:27-cli` + the release's install.sh) in a docker:27-dind
   (1.5 GB) on a test machine: a real install of a stand-in release, an update, a failed update rolled back with the
