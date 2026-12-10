@@ -809,6 +809,96 @@ describe('GitHubProvider (VM-16)', () => {
       expect(r.run?.id).toBe('21');
     });
 
+    it('ciJobs lists the latest attempt with the first failed step (VM-1382)', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/runs/11/jobs': () => [
+          200,
+          {
+            jobs: [
+              {
+                id: 148929451151,
+                name: 'Nightly gate',
+                status: 'completed',
+                conclusion: 'failure',
+                html_url: 'https://github.com/octo/shop/actions/runs/11/job/148929451151',
+                started_at: '2026-12-10T05:40:42Z',
+                completed_at: '2026-12-10T06:23:33Z',
+                steps: [
+                  { name: 'Checkout', conclusion: 'success' },
+                  { name: 'Gate (e2e all, perf off)', conclusion: 'failure' },
+                  { name: 'e2e screenshots and reports', conclusion: 'success' },
+                ],
+              },
+              { id: 5, name: 'decide', status: 'in_progress', conclusion: null },
+            ],
+          },
+        ],
+      });
+      const jobs = await provider(s.fetchFn).ciJobs('shop', '11');
+      expect(jobs).toEqual([
+        {
+          id: '148929451151',
+          name: 'Nightly gate',
+          status: 'completed',
+          conclusion: 'failure',
+          url: 'https://github.com/octo/shop/actions/runs/11/job/148929451151',
+          started_at: '2026-12-10T05:40:42Z',
+          completed_at: '2026-12-10T06:23:33Z',
+          failed_step: 'Gate (e2e all, perf off)',
+        },
+        {
+          id: '5',
+          name: 'decide',
+          status: 'in_progress',
+          conclusion: null,
+          url: '',
+          started_at: null,
+          completed_at: null,
+          failed_step: null,
+        },
+      ]);
+      expect(s.calls.at(-1)!.path).toBe('/repos/octo/shop/actions/runs/11/jobs?filter=latest&per_page=100');
+    });
+
+    it('ciJobLog follows the redirect to the log without the token; none → null; refused → the permission', async () => {
+      const calls: { url: string; auth: string | undefined; redirect: string | undefined }[] = [];
+      const fetchFn: FetchLike = async (url, init) => {
+        const headers = (init.headers ?? {}) as Record<string, string>;
+        calls.push({ url, auth: headers.authorization, redirect: init.redirect });
+        const path = new URL(url).pathname;
+        if (path === '/user') return new Response(JSON.stringify({ login: 'octo' }), { status: 200 });
+        if (path === '/repos/octo/shop/actions/jobs/7/logs') {
+          return new Response(null, {
+            status: 302,
+            headers: { location: 'https://results-receiver.actions.githubusercontent.com/logs/7?sig=x' },
+          });
+        }
+        if (path === '/logs/7') return new Response('2026-12-10T06:00:00.0000000Z hello\n', { status: 200 });
+        if (path === '/repos/octo/shop/actions/jobs/8/logs') return new Response(null, { status: 410 });
+        if (path === '/repos/octo/shop/actions/jobs/9/logs') return new Response('{}', { status: 403 });
+        return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+      };
+      const p = provider(fetchFn);
+      expect(await p.ciJobLog('shop', '7')).toBe('2026-12-10T06:00:00.0000000Z hello\n');
+      const logCalls = calls.filter((c) => c.url.includes('/logs'));
+      expect(logCalls).toEqual([
+        {
+          url: 'https://api.github.com/repos/octo/shop/actions/jobs/7/logs',
+          auth: `Bearer ${TOKEN}`,
+          redirect: 'manual',
+        },
+        {
+          url: 'https://results-receiver.actions.githubusercontent.com/logs/7?sig=x',
+          auth: undefined,
+          redirect: 'manual',
+        },
+      ]);
+      expect(await p.ciJobLog('shop', '8')).toBeNull();
+      expect(await p.ciJobLog('shop', '404')).toBeNull();
+      await expect(p.ciJobLog('shop', '9')).rejects.toThrow("needs the repository permission 'Actions: Read'");
+    });
+
     it("errors name the permission to add, the missing workflow or GitHub's refusal", async () => {
       const denied = scripted({
         ...me,

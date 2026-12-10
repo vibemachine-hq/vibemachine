@@ -79,7 +79,7 @@ function duplicateOriginal(repos: CiTaskDeps['repos'], task: Task): Task | undef
 }
 
 /** Appends a section to a task's handoff (capped). */
-export function noteTask(deps: Pick<CiTaskDeps, 'tasks'>, task: Task, section: string): void {
+export function noteTask(deps: { tasks: Pick<TaskService, 'handoff'> }, task: Task, section: string): void {
   const handoff = task.handoff?.trim() ? `${task.handoff.trim()}\n\n${section}` : section;
   deps.tasks.handoff(task, handoff.slice(-HANDOFF_MAX), SYSTEM);
 }

@@ -9,7 +9,7 @@
  * never enters the run container; runs fetch through the master's read proxy.
  */
 import { githubAppEvents, githubAppPermissions, scopesOf, tokenPermissionsNote } from './github-permissions.js';
-import type { FetchLike } from './fetch.js';
+import { fetchFailure, type FetchLike } from './fetch.js';
 import {
   blobSha,
   DEFAULT_AUTHOR,
@@ -35,6 +35,7 @@ import {
   type GitProviderStatus,
   type WorkflowRunInfo,
   type CiRunInfo,
+  type CiJobInfo,
   type CiDispatchResult,
   type IssueAuthorInfo,
   type IssueAuthorTrust,
@@ -778,11 +779,15 @@ export class GitHubProvider implements GitProvider {
   }
 
   /** CI runs in any state (VM-1470: `vibem ci ls`), newest first; of one workflow and branch when given. */
-  async ciRuns(name: string, opts: { workflow?: string; branch?: string; limit?: number } = {}): Promise<CiRunInfo[]> {
+  async ciRuns(
+    name: string,
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+  ): Promise<CiRunInfo[]> {
     const repo = await this.repoPath(name);
     const limit = Math.min(Math.max(Math.trunc(opts.limit ?? 20), 1), 100);
     const q = new URLSearchParams({ per_page: String(limit) });
     if (opts.branch) q.set('branch', opts.branch);
+    if (opts.sha) q.set('head_sha', opts.sha);
     const base = opts.workflow
       ? `${repo}/actions/workflows/${enc(workflowFile(opts.workflow))}/runs`
       : `${repo}/actions/runs`;
@@ -807,6 +812,77 @@ export class GitHubProvider implements GitProvider {
     if (res.status === 404 || !res.body) return null;
     const failed = res.body.conclusion === 'failure' || res.body.conclusion === 'timed_out';
     return ciRunOf(res.body, failed ? await this.failedJobs(repo, id) : []);
+  }
+
+  /** The jobs of a run's latest attempt with the first failed step of each (VM-1382). */
+  async ciJobs(name: string, runId: string): Promise<CiJobInfo[]> {
+    const repo = await this.repoPath(name);
+    const res = await this.request<{ jobs?: GhJob[] }>(
+      'GET',
+      `${repo}/actions/runs/${enc(runId)}/jobs?filter=latest&per_page=100`,
+      { allow: [403, 404] },
+    );
+    if (res.status === 403) throw actionsDenied('list the jobs of the Actions run', 'read');
+    if (res.status === 404) return [];
+    return (res.body?.jobs ?? []).map((j) => ({
+      id: String(j.id),
+      name: j.name ?? '',
+      status: j.status ?? 'unknown',
+      conclusion: j.status === 'completed' ? (j.conclusion ?? null) : null,
+      url: j.html_url ?? '',
+      started_at: j.started_at ?? null,
+      completed_at: j.completed_at ?? null,
+      failed_step:
+        (j.steps ?? []).find((s) => s.conclusion === 'failure' || s.conclusion === 'timed_out')?.name ?? null,
+    }));
+  }
+
+  /**
+   * A job's whole log (VM-1382): GitHub answers a redirect to a short-lived download URL, which is fetched without the
+   * token (it must not leave GitHub's API). Null when there is none (a running job, an expired log); at most
+   * {@link CI_LOG_MAX_BYTES} are kept, the end of the log.
+   */
+  async ciJobLog(name: string, jobId: string): Promise<string | null> {
+    const repo = await this.repoPath(name);
+    let token: string | undefined;
+    try {
+      token = await this.opts.token();
+    } catch (err) {
+      throw new GitProviderError('unavailable', err instanceof Error ? err.message : String(err));
+    }
+    if (!token) throw new GitProviderError('not_configured', 'GitHub token is not set in the vault');
+    const where = `${repo}/actions/jobs/${enc(jobId)}/logs`;
+    const get = (url: string, headers: Record<string, string>) =>
+      this.fetchFn(url, {
+        method: 'GET',
+        headers: { 'user-agent': 'VibeMachine', ...headers },
+        redirect: 'manual',
+        signal: AbortSignal.timeout(Math.max(this.timeoutMs, 60_000)),
+      });
+    let res: Response;
+    try {
+      res = await get(`${this.api}${where}`, {
+        accept: 'application/vnd.github+json',
+        authorization: `Bearer ${token}`,
+        'x-github-api-version': '2022-11-28',
+      });
+      const location = res.headers.get('location');
+      if (res.status >= 300 && res.status < 400 && location) {
+        await res.body?.cancel().catch(() => undefined);
+        res = await get(location, {});
+      }
+    } catch (err) {
+      if (err instanceof GitProviderError) throw err;
+      throw new GitProviderError(
+        'unavailable',
+        `GitHub: reading ${where} failed: ${fetchFailure(err, this.timeoutMs)}`,
+      );
+    }
+    if (res.status === 403) throw actionsDenied('read the job log', 'read');
+    if (res.status === 404 || res.status === 410) return null;
+    if (!res.ok) throw new GitProviderError('unavailable', `GitHub error on ${where} (${res.status})`, res.status);
+    const text = await res.text();
+    return text.length > CI_LOG_MAX_BYTES ? text.slice(-CI_LOG_MAX_BYTES) : text;
   }
 
   /**
@@ -1097,6 +1173,21 @@ interface GhWorkflowRun {
   event?: string | null;
   path?: string | null;
   run_attempt?: number | null;
+}
+
+/** The end of a job log a read keeps (VM-1382): enough for any tail, not a whole 50 MB log in memory twice. */
+export const CI_LOG_MAX_BYTES = 8 * 1024 * 1024;
+
+/** A job as `GET /repos/:o/:r/actions/runs/:id/jobs` lists it (VM-1382). */
+interface GhJob {
+  id: number;
+  name?: string | null;
+  status?: string | null;
+  conclusion?: string | null;
+  html_url?: string | null;
+  started_at?: string | null;
+  completed_at?: string | null;
+  steps?: { name?: string; conclusion?: string | null }[] | null;
 }
 
 /** A GitHub run as {@link CiRunInfo} (VM-1470). */

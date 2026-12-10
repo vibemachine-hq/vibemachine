@@ -144,6 +144,7 @@ import { IntegrationService } from './integrations/service.js';
 import { registerGitLinkRoutes } from './api/git-links.js';
 import { ProviderSync, remoteName } from './git/provider-sync.js';
 import { GitWebhooks } from './webhooks/git.js';
+import { CiLogAttacher } from './git/ci-log-attach.js';
 import { CiWorkflowRuns } from './git/ci-workflow-runs.js';
 import { IntegrationPoller } from './integrations/git-poll.js';
 import { RetrospectiveService } from './tasks/retrospective.js';
@@ -1512,6 +1513,19 @@ export async function buildApp({
   const artifactService = db
     ? new ArtifactService({ repos: db.repos, store: artifactStore, ...(bus ? { events: bus } : {}), now })
     : undefined;
+  // CI-failure tasks carry the failing Actions job's log tail and highlights (VM-1382).
+  if (db && bus) {
+    const ciLogs = new CiLogAttacher({
+      repos: db.repos,
+      gitFor: projectGit,
+      tasks: new TaskService({ db, events: bus }),
+      artifacts: artifactService,
+      redact: (text) => redactor.redactString(text),
+      log: (msg, data) => app.log.warn(data ?? {}, msg),
+    });
+    const off = bus.subscribe((event) => ciLogs.onEvent(event));
+    app.addHook('onClose', async () => void off());
+  }
   // Backups (SPEC §15, task VM-6): only for a master with a database file in its data dir.
   const backups =
     db && env.dbPath !== ':memory:'

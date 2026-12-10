@@ -4474,3 +4474,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   changes no code and costs only CI minutes) come from the op catalog. GitHub names the started run
   (`return_run_details`); a server that does not gets a plain dispatch and one lookup of the newest manual run. The
   GitHub App permission `actions` is now required at write (Actions: Read and write); a refused call names it.
+- **2026-12-10 — CI logs for agents (task VM-1382).** `vibem ci logs` (op `ci.logs`) reads a run's failed or named
+  jobs' logs, and every CI-failure task of an Actions job gets that job's last 200 lines attached plus its highlights
+  in the handoff, so runs and the controller see which tests failed without the owner pasting the log. The tail and
+  highlights are cut on the master (timestamps and colours removed, at most five jobs and 96 KiB each) rather than
+  handing over whole logs, which run to megabytes; the download redirect is followed without the token.

@@ -34,6 +34,7 @@ import type { Repositories } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { CI_TAIL_DEFAULT, CI_TAIL_MAX, readCiLogs } from '../git/ci-logs.js';
 import { remoteName } from '../git/provider-sync.js';
 import type { IntegrationService } from './service.js';
 
@@ -192,6 +193,47 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       args: [repoArg, { name: 'id', type: 'string', required: true, description: "the host's run id" }],
       has: (g) => !!g.ciRun,
       run: async (cfg, args, t) => (await git(cfg).ciRun!(repo(t), String(args.id))) ?? null,
+    },
+    {
+      name: 'ci.logs',
+      kind: 'git',
+      summary:
+        "A CI run's job logs: the last lines and the highlights (failed tests, summaries, errors) of its failed jobs " +
+        '(or the named one)',
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'id', type: 'string', required: false, description: 'run id (default: the newest completed run)' },
+        { name: 'workflow', type: 'string', required: false, description: 'newest run of this workflow' },
+        { name: 'branch', type: 'string', required: false, description: 'newest run on this branch' },
+        { name: 'sha', type: 'string', required: false, description: 'newest run of this commit' },
+        {
+          name: 'job',
+          type: 'string',
+          required: false,
+          description: 'jobs whose name contains this (default: failed)',
+        },
+        {
+          name: 'tail',
+          type: 'integer',
+          required: false,
+          description: `lines per job (default ${CI_TAIL_DEFAULT}, max ${CI_TAIL_MAX})`,
+        },
+      ],
+      has: (g) => !!(g.ciRun && g.ciRuns && g.ciJobs && g.ciJobLog),
+      run: (cfg, args, t) => {
+        const g = git(cfg) as Required<Pick<GitProvider, 'ciRun' | 'ciRuns' | 'ciJobs' | 'ciJobLog'>>;
+        const str = (k: string) =>
+          typeof args[k] === 'string' && String(args[k]).trim() ? String(args[k]).trim() : undefined;
+        const opts: Parameters<typeof readCiLogs>[2] = {};
+        for (const k of ['id', 'workflow', 'branch', 'sha', 'job'] as const) {
+          const v = str(k);
+          if (v) opts[k] = v;
+        }
+        if (typeof args.tail === 'number') opts.tail = args.tail;
+        return readCiLogs(g, repo(t), opts);
+      },
     },
     {
       name: 'ci.dispatch',

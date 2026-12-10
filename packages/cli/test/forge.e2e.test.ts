@@ -213,4 +213,67 @@ describe('vibem ci (VM-1470)', () => {
     expect(late.err).toMatch(/still in_progress after 60s/);
     expect((await run(m.owner, ['ci', 'wait', '99'])).err).toMatch(/CI run 99 not found/);
   });
+
+  it('ci logs: the newest run with a matching job, its highlights and tail (VM-1382)', async () => {
+    git.ciRunList.set('shop-app', [
+      {
+        id: '8',
+        workflow: 'Nightly',
+        path: '.github/workflows/nightly.yml',
+        title: 'Nightly',
+        branch: 'develop',
+        sha: 'd'.repeat(40),
+        event: 'schedule',
+        status: 'completed',
+        conclusion: 'failure',
+        url: 'https://forge.example.com/acme/shop-app/actions/runs/8',
+        created_at: '2026-12-10T01:00:00Z',
+        started_at: '2026-12-10T01:00:10Z',
+        updated_at: '2026-12-10T01:43:13Z',
+        duration_s: 2583,
+        attempt: 1,
+        failed_jobs: [],
+      },
+    ]);
+    git.ciJobList.set('8', [
+      {
+        id: '81',
+        name: 'Nightly gate',
+        status: 'completed',
+        conclusion: 'failure',
+        url: '',
+        started_at: null,
+        completed_at: null,
+        failed_step: 'Gate (e2e all, perf off)',
+      },
+    ]);
+    git.ciLogs.set(
+      '81',
+      [
+        '2026-12-10T01:40:00.0000000Z   1 failed',
+        '2026-12-10T01:40:00.0000000Z     [desktop] › a.spec.ts:1:1 › a ',
+        '2026-12-10T01:40:00.0000000Z   9 passed (1.0m)',
+        '2026-12-10T01:43:00.0000000Z gate: FAILED',
+        '',
+      ].join('\n'),
+    );
+    const logs = await run(runToken, ['ci', 'logs', '--ref', 'develop', '--job', 'Gate', '--tail', '2']);
+    expect(logs, logs.err).toMatchObject({ code: 0 });
+    expect(logs.out.split('\n')).toEqual([
+      expect.stringMatching(/^# untrusted/),
+      `Nightly #8 on develop at ${'d'.repeat(12)}: failure after 43m 3s`,
+      'url: https://forge.example.com/acme/shop-app/actions/runs/8',
+      '',
+      '━━ Nightly gate: failure (step: Gate (e2e all, perf off))',
+      'highlights:',
+      '    1 failed',
+      '      [desktop] › a.spec.ts:1:1 › a ',
+      '    9 passed (1.0m)',
+      'last 2 of 4 lines:',
+      '  9 passed (1.0m)',
+      'gate: FAILED',
+    ]);
+    const none = await run(runToken, ['ci', 'logs', '--job', 'Deploy']);
+    expect(none).toMatchObject({ code: 1, err: 'vibem: no CI run found (forge)' });
+  });
 });

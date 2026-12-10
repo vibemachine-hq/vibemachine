@@ -5,6 +5,7 @@ import {
   type BranchChecks,
   type CiDispatchResult,
   type CiRunInfo,
+  type CiJobInfo,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -340,11 +341,17 @@ export class FakeGitProvider implements GitProvider {
   /** Called on every `ciRun` read: tests move a run along (queued → completed). */
   onCiRead?: (run: CiRunInfo) => void;
 
-  async ciRuns(repo: string, opts: { workflow?: string; branch?: string; limit?: number } = {}): Promise<CiRunInfo[]> {
+  async ciRuns(
+    repo: string,
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number } = {},
+  ): Promise<CiRunInfo[]> {
     this.guard(`ciRuns:${repo}`);
     return (this.ciRunList.get(repo) ?? [])
       .filter(
-        (r) => (!opts.workflow || r.path.endsWith(`/${opts.workflow}`)) && (!opts.branch || r.branch === opts.branch),
+        (r) =>
+          (!opts.workflow || r.path.endsWith(`/${opts.workflow}`)) &&
+          (!opts.branch || r.branch === opts.branch) &&
+          (!opts.sha || r.sha === opts.sha),
       )
       .slice(0, opts.limit ?? 20);
   }
@@ -354,6 +361,20 @@ export class FakeGitProvider implements GitProvider {
     const run = this.ciRunList.get(repo)?.find((r) => r.id === id);
     if (run) this.onCiRead?.(run);
     return run ?? null;
+  }
+
+  /** Jobs per run id and logs per job id (VM-1382: `ci.logs`, CI-failure log tails). */
+  readonly ciJobList = new Map<string, CiJobInfo[]>();
+  readonly ciLogs = new Map<string, string>();
+
+  async ciJobs(repo: string, runId: string): Promise<CiJobInfo[]> {
+    this.guard(`ciJobs:${repo}:${runId}`);
+    return this.ciJobList.get(runId) ?? [];
+  }
+
+  async ciJobLog(repo: string, jobId: string): Promise<string | null> {
+    this.guard(`ciJobLog:${repo}:${jobId}`);
+    return this.ciLogs.get(jobId) ?? null;
   }
 
   async dispatchWorkflow(

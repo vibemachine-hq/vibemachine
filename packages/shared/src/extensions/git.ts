@@ -384,6 +384,20 @@ export interface CiRunInfo {
   failed_jobs: string[];
 }
 
+/** A job of a CI workflow run (VM-1382: `vibem ci logs`). */
+export interface CiJobInfo {
+  /** The host's id of the job (its log is read by it). */
+  id: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  url: string;
+  started_at: string | null;
+  completed_at: string | null;
+  /** The first step that failed, when the host says. */
+  failed_step: string | null;
+}
+
 /** A started workflow (VM-1470): the run when the host names it (at once or by a lookup right after), else null. */
 export interface CiDispatchResult {
   workflow: string;
@@ -553,9 +567,19 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   workflowRuns?(repo: string, opts: { branch?: string; since?: string }): Promise<WorkflowRunInfo[]>;
   /**
    * CI workflow runs of a repo in any state, newest first (VM-1470: GitHub Actions): of one `workflow` (file name like
-   * `nightly.yml` or its id) and on `branch` when given, at most `limit` (default 20, max 100).
+   * `nightly.yml` or its id), on `branch` and of the head commit `sha` when given, at most `limit` (default 20, max 100).
    */
-  ciRuns?(repo: string, opts: { workflow?: string; branch?: string; limit?: number }): Promise<CiRunInfo[]>;
+  ciRuns?(
+    repo: string,
+    opts: { workflow?: string; branch?: string; sha?: string; limit?: number },
+  ): Promise<CiRunInfo[]>;
+  /** The jobs of a CI workflow run (latest attempt), in the host's order (VM-1382). */
+  ciJobs?(repo: string, runId: string): Promise<CiJobInfo[]>;
+  /**
+   * A CI job's whole log as text (VM-1382; GitHub: needs Actions: Read); null when the host has none (still running,
+   * expired).
+   */
+  ciJobLog?(repo: string, jobId: string): Promise<string | null>;
   /** One CI workflow run with its failed jobs when it failed; null when the host does not know it. */
   ciRun?(repo: string, id: string): Promise<CiRunInfo | null>;
   /**

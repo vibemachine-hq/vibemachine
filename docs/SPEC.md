@@ -4237,6 +4237,12 @@ a new failing commit adds the `## CI failed again` note. A check that passes aga
 cancelled from backlog/ready/blocked/waiting, done from review, a `## CI passes again` note (once) while a run has it
 in progress; event `git.ci_passed {repo, branch, sha, context, url, task_ids}`. `GitSyncReport` counts `ci_failed`
 and `ci_fixed`. A token that may read neither check runs nor statuses is a sync error naming the permissions.
+**CI logs on the task** (task VM-1382): on `git.ci_failed` (either path, a filed or a noted task) whose check links a
+GitHub Actions job (`…/actions/runs/<run>/job/<job>`), the master reads that job's log (Actions: Read; the download
+redirect is followed without the token), attaches its last 200 lines without timestamps and colours as
+`ci-log-<job>.txt` and adds a `## CI log of job <job>` handoff section with its highlights (Playwright's failed and
+flaky tests, the e2e-select and gate summaries, vitest's FAIL lines, `##[error]` lines), all redacted; once per job (a
+failed read is tried again on the next report). `vibem ci logs` reads any run's logs the same way (§17.44.6).
 Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
 `created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
 generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s
@@ -6670,8 +6676,9 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
 project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
-`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait` over the git ops `ci.runs`,
-`ci.run` and `ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
+`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait|logs` over the git ops
+`ci.runs`, `ci.run`, `ci.logs` (VM-1382: a run's failed or named jobs with their highlights and last lines) and
+`ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
 conclusion; a write op, so by default controllers start workflows without an owner approval: it changes no code and
 costs only CI minutes; the App needs the repository permission Actions: Read and write) — call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
 to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,

@@ -6,6 +6,7 @@ export {
   type BranchChecks,
   type WorkflowRunInfo,
   type CiRunInfo,
+  type CiJobInfo,
   type CiDispatchResult,
   type CommitFilesInput,
   type CommitFilesResult,

@@ -1,5 +1,5 @@
 // Friendly integration commands (SPEC §17.44.6, task VM-1056): `vibem pr ls|show`, `vibem issue ls|show|comment` and
-// `vibem ci ls|run|wait` (VM-1470: GitHub Actions runs of the project's repo) over the op catalog (`POST /integrations/:ref/ops/:op`). They name the project's role instead of an integration —
+// `vibem ci ls|run|wait|logs` (VM-1470, VM-1382: GitHub Actions runs of the project's repo and their job logs) over the op catalog (`POST /integrations/:ref/ops/:op`). They name the project's role instead of an integration —
 // `repo_host` for pull requests, `issue_sources` (falling back to the repo host) for issues — so runs need not read
 // the project's roles. The master runs the op with the integration's credential; text from outside is untrusted.
 import type { IntegrationOpResult } from '@vibem/shared';
@@ -77,6 +77,19 @@ interface CiRun {
   created_at: string;
   duration_s: number | null;
   failed_jobs: string[];
+}
+
+/** A job with its log as `ci.logs` answers it (VM-1382). */
+interface CiJobLog {
+  id: string;
+  name: string;
+  status: string;
+  conclusion: string | null;
+  failed_step: string | null;
+  log: 'ok' | 'none';
+  lines: number;
+  tail: string;
+  highlights: string[];
 }
 
 /** How long `vibem ci wait` waits by default (a full Nightly gate takes ~45 min) and how often it asks. */
@@ -379,6 +392,69 @@ export const forgeCommands: Command[] = [
       );
       // --wait without a run id: nothing to wait for.
       return ctx.flag('wait') && !d.run ? 1 : 0;
+    },
+  },
+  {
+    path: ['ci', 'logs'],
+    summary:
+      "a CI run's job logs: [<run id>] [--workflow f] [--ref branch] [--sha s] [--job name] [--tail n]; the newest " +
+      'completed run by default, its failed jobs (or those named by --job): highlights (failed tests, summaries, ' +
+      "errors) and the last lines (the GitHub App needs 'Actions: Read')",
+    args: [{ name: 'id', required: false }],
+    options: {
+      repo: repoOpt,
+      workflow: {
+        type: 'string',
+        value: '<file|id>',
+        description: 'the newest run of this workflow, e.g. nightly.yml',
+      },
+      ref: { type: 'string', value: '<branch>', description: 'the newest run on this branch' },
+      branch: { type: 'string', value: '<branch>', description: 'the same as --ref' },
+      sha: { type: 'string', value: '<sha>', description: 'the newest run of this commit' },
+      job: { type: 'string', value: '<name>', description: 'jobs whose name contains this (default: the failed ones)' },
+      tail: { type: 'string', value: '<n>', description: 'last lines per job (default 200, max 2000)' },
+      'no-tail': { type: 'boolean', description: 'only the highlights' },
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const r = await op(ctx, 'repo_host', 'ci.logs', {
+        repo: ctx.str('repo'),
+        id: ctx.arg('id'),
+        workflow: ctx.str('workflow'),
+        branch: ctx.str('ref') ?? ctx.str('branch'),
+        sha: ctx.str('sha'),
+        job: ctx.str('job'),
+        tail: ctx.int('tail', { min: 1, max: 2000 }),
+      });
+      const res = r.result as { run: CiRun | null; jobs: CiJobLog[] };
+      if (!res.run) {
+        ctx.io.err(`vibem: no CI run found (${r.integration})`);
+        return 1;
+      }
+      const run = res.run;
+      ctx.print(r, () => [
+        ...untrusted(r),
+        `${run.workflow} #${run.id} on ${run.branch || '-'} at ${run.sha.slice(0, 12)}: ${run.conclusion ?? run.status}` +
+          ` after ${duration(run.duration_s)}`,
+        `url: ${run.url}`,
+        ...(res.jobs.length ? [] : [ctx.str('job') ? `no job matches ${ctx.str('job')}` : 'no jobs']),
+        ...res.jobs.flatMap((j) => [
+          '',
+          `━━ ${j.name}: ${j.conclusion ?? j.status}${j.failed_step ? ` (step: ${j.failed_step})` : ''}`,
+          ...(j.log === 'none'
+            ? ['no log (still running or expired)']
+            : [
+                ...(j.highlights.length ? ['highlights:', ...j.highlights.map((h) => `  ${h}`)] : []),
+                ...(ctx.flag('no-tail')
+                  ? []
+                  : [
+                      `last ${Math.min(j.lines, ctx.int('tail', { min: 1, max: 2000 }) ?? 200)} of ${j.lines} lines:`,
+                      j.tail,
+                    ]),
+              ]),
+        ]),
+      ]);
+      return 0;
     },
   },
   {
