@@ -166,11 +166,18 @@ env VIBEM_INSTALL_RAW_URL="file://$work/raw" VIBEM_INSTALL_EXTRA_COMPOSE="$work/
   --ca-sha256 "$jca" --name install-it-node --no-start >/dev/null || fail "node install (--no-start) failed"
 grep -qx "COMPOSE_PROFILES=node" "$ndir/.env" || fail "node .env: not the node profile"
 grep -qx "VIBEM_NODE_NAME=install-it-node" "$ndir/.env" || fail "node .env: no node name"
-out="$(cd "$ndir" && docker compose up -d --no-build 2>&1)" || fail "the node did not start: $out"
-nnode="$(cd "$ndir" && docker compose ps -q node)"
-# Onto the master's network (an external network in compose needs a lookup the run's Docker proxy refuses); the node
-# retries until it reaches the master.
+# Created first and put onto the master's network (an external network in compose needs a lookup the run's Docker
+# proxy refuses), then started: a node whose first join cannot resolve the master exits, and inside runs nothing
+# restarts it (a race a slow client, e.g. under QEMU, lost; VM-1336).
+out="$(cd "$ndir" && docker compose up --no-start --no-build 2>&1)" || fail "the node was not created: $out"
+nnode="$(cd "$ndir" && docker compose ps -aq node)"
+[ -n "$nnode" ] || fail "no node container after create: $out"
 docker network connect "${project}_default" "$nnode" || fail "could not connect the node to the master's network"
+out="$(cd "$ndir" && docker compose up -d --no-build 2>&1)" || fail "the node did not start: $out"
+[ -n "$(cd "$ndir" && docker compose ps -q node)" ] || {
+  (cd "$ndir" && docker compose ps -a && docker compose logs --tail 30 node) >&2 || true
+  fail "the node is not running after the start: $out"
+}
 [ "$(docker exec "$nnode" printenv VIBEM_RUN_IMAGE)" = "$want_run" ] || fail "the node's run image is not $want_run"
 joined=""
 for _ in $(seq 60); do
