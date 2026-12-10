@@ -183,6 +183,30 @@ describe('loop scenarios (task 218)', () => {
     },
   );
 
+  it('gated deploy waits for owner approval before its action reaches main', { timeout: 60_000 }, async () => {
+    world = await createWorld();
+    const task = await world.addTask('Deploy the release notes');
+    world.byMode.dev = 'loop-gated';
+
+    const started = world.tick();
+    await expect.poll(() => world!.inbox('approval')).toHaveLength(1);
+    const [approval] = world.inbox('approval');
+    expect(approval).toMatchObject({
+      gate: 'publish',
+      title: expect.stringMatching(/^Deploy DEM-\d+ to production$/),
+    });
+    // The scenario waits at approve-request; the deploy action has not created or merged deploy.log yet.
+    expect(world.show('main', 'deploy.log')).toBeNull();
+
+    expect((await world.api('POST', `/inbox/${approval!.id}/answer`, { option: 'approve', text: 'go' })).status).toBe(
+      200,
+    );
+    const [run] = await started;
+    expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'succeeded' });
+    expect(world.task(task.key)).toMatchObject({ status: 'review' });
+    expect(world.show('main', 'deploy.log')).toBe(`deployed ${task.key}`);
+  });
+
   it(
     'guard exceeded: a runaway run filing tasks is refused past its guard; a loop of refusals stops it (VM-1309)',
     { timeout: 120_000 },
