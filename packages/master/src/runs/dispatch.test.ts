@@ -135,6 +135,12 @@ describe('NodeRunDispatcher', () => {
     expect(sent[1]!.run.runtime).toBe('host');
   });
 
+  it('does not send full-access when the run does not have it enabled', async () => {
+    mdb.repos.nodes.update(nodeId, { settings: { 'runtime.allow_full_access': true } } as never);
+    await dispatcher.start(mkRun({ full_access: false } as never));
+    expect(sent[0]!.run).not.toHaveProperty('full_access');
+  });
+
   it("Docker runs carry the master's run image (VIBEM_RUN_IMAGE, task VM-298); host runs and unset send none", async () => {
     await dispatcher.start(mkRun());
     expect(sent[0]!.run.master_image).toBeUndefined();
