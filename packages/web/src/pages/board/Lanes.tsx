@@ -1010,7 +1010,7 @@ function Swimlane({
         style={{ borderLeft: `3px solid ${color}` }}
       >
         <LaneBadge lane={lane} />
-        <h3 className="min-w-0 truncate text-[13px] font-semibold" title={lane?.name}>
+        <h3 className="min-w-0 truncate text-[13px] font-semibold max-md:flex-1" title={lane?.name}>
           {lane ? lane.name : 'Tasks outside every lane'}
         </h3>
         <span className="flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 max-md:order-3 max-md:w-full max-md:flex-wrap max-md:pb-1">
@@ -1039,15 +1039,15 @@ function Swimlane({
             <span className="font-mono text-[11px]">{`${tasks.length} task${tasks.length === 1 ? '' : 's'}`}</span>
           )}
         </span>
-        <span className="grow" />
+        <span className="grow max-md:hidden" />
         {lane && settingsHref ? (
           <Link
             to={settingsHref}
             aria-label={`Settings of lane ${lane.key}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:h-11"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:size-11 max-md:justify-center max-md:px-0"
           >
             <Settings size={13} aria-hidden="true" />
-            Settings
+            <span className="max-md:sr-only">Settings</span>
           </Link>
         ) : null}
         {lane ? <LaneMenu project={project} lane={lane} /> : null}
