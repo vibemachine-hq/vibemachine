@@ -225,10 +225,13 @@ function useBoardPrefs(): [BoardPrefs, (p: BoardPrefs) => void] {
 export function BoardPage({
   project,
   lanesBar,
+  lanesFooter,
 }: {
   project: Project;
-  /** Board › Lanes: the lane controls (+ Lane, max lanes, closed lanes) in place of the lanes chip (VM-1442). */
+  /** Board › Lanes: the lane controls (+ Lane, max lanes) in place of the lanes chip (VM-1442). */
   lanesBar?: ReactNode;
+  /** Board › Lanes: under the swimlanes, the closed lanes folded to one line (VM-1458). */
+  lanesFooter?: ReactNode;
 }) {
   const [params, setParams] = useSearchParams();
   const lanes = useLanes(project.id);
@@ -372,8 +375,10 @@ export function BoardPage({
                         <EmptyState title="No task matches">Try other filters.</EmptyState>
                       ) : (
                         <SwimlaneBoard
+                          project={project}
                           lanes={openLanes}
                           tasks={shown}
+                          allTasks={all}
                           runs={runs.data ?? []}
                           onOpen={(t) => set('task', t.key)}
                           only={params.get('lane')}
@@ -387,8 +392,14 @@ export function BoardPage({
                             p.set('lane_settings', l.key);
                             return `?${p.toString()}`;
                           }}
+                          taskHref={(key) => {
+                            const p = new URLSearchParams(params);
+                            p.set('task', key);
+                            return `?${p.toString()}`;
+                          }}
                         />
                       )}
+                      {lanesFooter}
                       <RunsByLane lanes={openLanes} runs={runs.data ?? []} tasks={all} />
                     </>
                   ) : view === 'kanban' ? (

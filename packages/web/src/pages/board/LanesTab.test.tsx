@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { milestonesKey } from '../ProjectsPage.js';
 import { BoardPage } from './BoardPage.js';
 import { lanesKey } from './Lanes.js';
-import { LaneDrawer, LanesTab, settingsPatch } from './LanesTab.js';
+import { ClosedLanes, LaneDrawer, LanesTab, settingsPatch } from './LanesTab.js';
 import { boardKey } from './model.js';
 
 const P = '01JPROJ0000000000000000001';
@@ -147,6 +147,33 @@ describe('Lanes tab (VM-1014)', () => {
   it('the Board lane counter opens Board › Lanes (VM-1440)', () => {
     const html = render(<BoardPage project={project} />, [lane('A', 'Web')], 2, '/projects/shop/board');
     expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes"[^>]*>.*1 of 2/);
+  });
+});
+
+describe('closed lanes (VM-1458)', () => {
+  it('folded into one line: count and keys newest first; nothing without closed lanes', () => {
+    const closed = (key: string, at: string) =>
+      lane(key, `Lane ${key}`, { status: 'closed', closed_at: at } as Partial<LaneView>);
+    const html = (items: LaneView[]) => {
+      const c = client([], 3);
+      c.setQueryData([...lanesKey(P), 'closed'], items);
+      return renderToString(
+        <QueryClientProvider client={c}>
+          <StaticRouter location="/projects/shop/board?view=lanes">
+            <ClosedLanes project={project} />
+          </StaticRouter>
+        </QueryClientProvider>,
+      );
+    };
+    const line = html([
+      closed('W', '2026-12-01T00:00:00Z'),
+      closed('Y', '2026-12-03T00:00:00Z'),
+      closed('X', '2026-12-02T00:00:00Z'),
+    ]);
+    expect(line).toContain('Closed lanes · 3');
+    expect(line).toContain('Y, X, W newest first');
+    expect(line).toContain('aria-expanded="false"');
+    expect(html([])).toBe('');
   });
 });
 

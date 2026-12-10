@@ -3,12 +3,13 @@
  * compact item per open lane with its details on click (VM-481: owned paths, justification, its tasks in order with
  * drag to reorder for ordered lanes (VM-863), Close lane;
  * the panel collapses to its header line), the open-lane dialog,
- * the swimlane board (rows = lanes + main stream; ready / in progress / review / done) and the runs grouped by lane
- * with test sessions on their own "all" row.
+ * Board › Lanes (VM-1458: one swimlane per open lane with a compact header, the blocker line and ready / in progress /
+ * review / done columns with done folded, an ordered lane's numbered list inline; then the main stream) and the runs
+ * grouped by lane with test sessions on their own "all" row.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
-import { ChevronDown, ChevronRight, X } from 'lucide-react';
+import type { LanePatch, LaneView, MilestoneView, Node, Project, Run, Task, TaskStatus } from '@vibem/shared';
+import { AlertTriangle, ChevronDown, ChevronRight, MoreVertical, Settings, X } from 'lucide-react';
 import { createContext, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
@@ -17,7 +18,7 @@ import { Card, ModePill, Note, Pill, RunStatusPill } from '../../ui/kit.js';
 import { Button, Dialog } from '../controls.js';
 import { shortRun } from '../runs/model.js';
 import { LaneOrder } from './LaneOrder.js';
-import { boardKey, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
+import { boardKey, laneSaved, lanesKey, priorityTone, taskFlags, type Flag } from './model.js';
 
 /**
  * Lane colours from the status-neutral set (DESIGN §5): blue and teal; gray stays the main stream's (VM-424). A third
@@ -860,32 +861,58 @@ export const SWIM_COLUMNS = [
 function swimFlags(t: Task): Flag[] {
   return t.status === 'backlog' ? [{ label: 'backlog', tone: 'tx2' }, ...taskFlags(t)] : taskFlags(t);
 }
-const CELL_MAX = 6;
+/** How many cards a swimlane column shows before "+ N more" (VM-1458): open columns 4, done (newest first) 2. */
+export const SWIM_FOLD = { open: 4, done: 2 } as const;
 
-/** Rows = open lanes + main stream; live tasks (a running run's task) get an accent border. */
+/** An ordered lane's order settings as one tag (VM-1458): "ordered · skip held · no merge wait". */
+export function orderTag(lane: Pick<LaneView, 'ordered' | 'order_policy' | 'wait_for_merge'>): string | null {
+  if (!lane.ordered) return null;
+  return `ordered · ${lane.order_policy === 'skip' ? 'skip held' : 'stop when held'} · ${lane.wait_for_merge ? 'waits for merge' : 'no merge wait'}`;
+}
+
+/** The task an idle lane waits for, from its idle reason ("VM-1195 waits for VM-1219 (backlog)" → VM-1219). */
+export function blockerKey(reason: string | undefined | null): string | null {
+  return reason ? (/waits for ([A-Z][A-Z0-9]*-\d+)/.exec(reason)?.[1] ?? null) : null;
+}
+
+/**
+ * Board › Lanes (VM-1458, design VM-1426 artboard 03): one `Swimlane` per open lane — a compact header, the blocker
+ * line, per-lane Kanban columns with done folded (an ordered lane: its numbered drag list instead) — then the main
+ * stream's swimlane. Live tasks (a running run's task) get an accent border.
+ */
 export function SwimlaneBoard({
+  project,
   lanes,
   tasks,
+  allTasks = tasks,
   runs,
   onOpen,
   only = null,
   allHref,
   settingsHref,
+  taskHref = (key) => `/projects/${project.slug}/board?task=${key}`,
 }: {
+  project: Project;
   lanes: readonly LaneView[];
+  /** The tasks shown (the board's filters applied). */
   tasks: readonly Task[];
+  /** Every task of the project, for "Add a task…" of an ordered lane; default: `tasks`. */
+  allTasks?: readonly Task[];
   runs: readonly Run[];
   onOpen: (t: Task) => void;
   /** Where a lane's Settings link goes (VM-1442: the LaneDrawer, `?lane_settings=<key>`); none: no link. */
   settingsHref?: (lane: LaneView) => string;
-  /** Show only this lane's row (`?lane=<key>`, VM-481: a lane's "its tasks" link); unknown keys show every row. */
+  /** Show only this lane (`?lane=<key>`, VM-481: a lane's "its tasks" link); unknown keys show every lane. */
   only?: string | null;
   /** The view without the lane filter. */
   allHref?: string;
+  /** Where a task key in a blocker line links to. */
+  taskHref?: (key: string) => string;
 }) {
   const index = laneIndex(lanes);
   const live = new Set(runs.filter((r) => ACTIVE.has(r.status)).flatMap((r) => r.task_ids));
   const focus = only ? (lanes.find((l) => l.key === only) ?? null) : null;
+  const addable = freeTasks(allTasks, lanes);
   const rows: { lane: LaneView | null; tasks: Task[] }[] = focus
     ? [{ lane: focus, tasks: tasks.filter((t) => index.get(t.id)?.id === focus.id) }]
     : [
@@ -893,9 +920,9 @@ export function SwimlaneBoard({
         { lane: null, tasks: tasks.filter((t) => !index.has(t.id)) },
       ];
   return (
-    <Card className="overflow-x-auto">
+    <section aria-label="Lanes board" className="flex min-w-0 flex-col gap-2.5">
       {focus ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-bd px-3 py-2 text-[12px]" role="status">
+        <div className="flex flex-wrap items-center gap-2 text-[12px]" role="status">
           <span className="text-tx2">Only</span>
           <LaneBadge lane={focus} />
           <span className="min-w-0 truncate text-tx2">{focus.name}</span>
@@ -909,73 +936,248 @@ export function SwimlaneBoard({
           ) : null}
         </div>
       ) : null}
-      <div
-        role="table"
-        aria-label="Lanes board"
-        className="grid min-w-[880px] grid-cols-[110px_repeat(4,minmax(180px,1fr))]"
-      >
-        <div role="columnheader" className="border-b border-bd px-2.5 py-2" />
-        {SWIM_COLUMNS.map((c) => (
-          <div key={c.status} role="columnheader" className="flex items-center gap-1.5 border-b border-bd px-2.5 py-2">
-            <span className="size-2 rounded-[2px]" style={{ background: c.color }} />
-            <b className="font-semibold">{c.label}</b>
-          </div>
-        ))}
-        {rows.map((row) => (
-          <SwimRow
-            key={row.lane?.id ?? 'main'}
-            lane={row.lane}
-            tasks={row.tasks}
-            live={live}
-            onOpen={onOpen}
-            settingsHref={row.lane && settingsHref ? settingsHref(row.lane) : undefined}
-          />
-        ))}
-      </div>
-    </Card>
+      {rows.map((row) => (
+        <Swimlane
+          key={row.lane?.id ?? 'main'}
+          project={project}
+          lane={row.lane}
+          tasks={row.tasks}
+          live={live}
+          run={row.lane ? runs.find((r) => r.lane_id === row.lane!.id && ACTIVE.has(r.status)) : undefined}
+          addable={addable}
+          pausedKey={row.lane ? pausedTaskKey(row.lane, allTasks) : null}
+          onOpen={onOpen}
+          settingsHref={row.lane && settingsHref ? settingsHref(row.lane) : undefined}
+          taskHref={taskHref}
+        />
+      ))}
+    </section>
   );
 }
 
-function SwimRow({
+/** A lane's state in its header: paused (· stuck), its live run, idle or open. */
+function LaneState({ lane, run }: { lane: LaneView; run: Run | undefined }) {
+  if (lane.paused)
+    return (
+      <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
+        {lane.stuck ? 'paused · stuck' : 'paused'}
+      </Pill>
+    );
+  if (run)
+    return (
+      <Link to={`/runs/${run.id}`} className="text-blue hover:underline">
+        {runLabel(run)}
+      </Link>
+    );
+  return <Pill tone="tx2">{lane.idle_reason ? 'idle' : 'open'}</Pill>;
+}
+
+/** One swimlane (VM-1458): header, blocker line, then the Kanban columns or, for an ordered lane, its order. */
+function Swimlane({
+  project,
   lane,
   tasks,
   live,
+  run,
+  addable,
+  pausedKey,
   onOpen,
   settingsHref,
+  taskHref,
 }: {
+  project: Project;
   lane: LaneView | null;
   tasks: readonly Task[];
   live: ReadonlySet<string>;
+  run: Run | undefined;
+  addable: readonly Task[];
+  pausedKey: string | null;
   onOpen: (t: Task) => void;
   settingsHref?: string | undefined;
+  taskHref: (key: string) => string;
 }) {
+  const color = lane ? laneColor(lane) : MAIN_STREAM_COLOR;
+  const tag = lane ? orderTag(lane) : null;
+  const pct = lane && lane.progress.total > 0 ? Math.round((lane.progress.done / lane.progress.total) * 100) : 0;
+  const blocker = lane && !lane.paused && !run ? blockerKey(lane.idle_reason) : null;
   return (
-    <>
-      <div role="rowheader" className="flex min-w-0 flex-col items-start gap-1 border-b border-s3 bg-s2 p-2.5">
+    <section
+      aria-label={lane ? `Lane ${lane.key}: ${lane.name}` : 'Main stream'}
+      className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1"
+    >
+      <header
+        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-md:flex-wrap max-md:py-1"
+        style={{ borderLeft: `3px solid ${color}` }}
+      >
         <LaneBadge lane={lane} />
-        {lane ? (
-          <span className="line-clamp-2 max-w-full text-[12px] break-words text-tx2" title={lane.name}>
-            {lane.name}
-          </span>
-        ) : null}
-        {lane?.paused ? (
-          <Pill tone={lane.stuck ? 'red' : 'yellow'} title={pausedText(lane)}>
-            {lane.stuck ? 'paused · stuck' : 'paused'}
-          </Pill>
-        ) : null}
-        {lane ? (
-          <span className="font-mono text-[11px] text-tx3">{`${lane.progress.done}/${lane.progress.total} done`}</span>
-        ) : null}
+        <h3 className="min-w-0 truncate text-[13px] font-semibold" title={lane?.name}>
+          {lane ? lane.name : 'Tasks outside every lane'}
+        </h3>
+        <span className="flex shrink-0 items-center gap-2.5 text-[12px] whitespace-nowrap text-tx3 max-md:order-3 max-md:w-full max-md:flex-wrap max-md:pb-1">
+          {lane ? (
+            <>
+              <LaneState lane={lane} run={run} />
+              <span
+                className="h-1.5 w-20 shrink-0 overflow-hidden rounded-full bg-s3"
+                role="progressbar"
+                aria-label={`Lane ${lane.key} progress`}
+                aria-valuenow={pct}
+                aria-valuemin={0}
+                aria-valuemax={100}
+              >
+                <span className="block h-full bg-green" style={{ width: `${pct}%` }} />
+              </span>
+              <span
+                className="font-mono text-[11px]"
+                title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
+              >{`${lane.progress.done}/${lane.progress.total} done`}</span>
+              {tag ? (
+                <span className="rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2">{tag}</span>
+              ) : null}
+            </>
+          ) : (
+            <span className="font-mono text-[11px]">{`${tasks.length} task${tasks.length === 1 ? '' : 's'}`}</span>
+          )}
+        </span>
+        <span className="grow" />
         {lane && settingsHref ? (
           <Link
             to={settingsHref}
             aria-label={`Settings of lane ${lane.key}`}
-            className="text-[12px] text-blue hover:underline max-md:inline-flex max-md:min-h-11 max-md:items-center"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:h-11"
           >
+            <Settings size={13} aria-hidden="true" />
             Settings
           </Link>
         ) : null}
-      </div>
+        {lane ? <LaneMenu project={project} lane={lane} /> : null}
+      </header>
+      {lane?.paused ? (
+        <BlockerLine>
+          <PausedLine project={project} lane={lane} pausedKey={pausedKey} />
+        </BlockerLine>
+      ) : lane && !run && lane.idle_reason ? (
+        <BlockerLine>
+          <span className="min-w-0 break-words" data-testid="lane-idle-reason">
+            {lane.idle_reason}
+          </span>
+          {blocker ? (
+            <Link to={taskHref(blocker)} className="shrink-0 text-blue hover:underline">
+              {`Open ${blocker}`}
+            </Link>
+          ) : null}
+        </BlockerLine>
+      ) : null}
+      {lane?.ordered ? (
+        <div className="px-2 py-1.5">
+          <LaneOrder project={project} lane={lane} addable={addable} inline />
+        </div>
+      ) : (
+        <SwimColumns tasks={tasks} live={live} onOpen={onOpen} />
+      )}
+    </section>
+  );
+}
+
+/** The line under a lane's header that says why it does not move (design VM-1426: "waits for VM-1219 · Open"). */
+function BlockerLine({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 items-center gap-1.5 border-b border-bd bg-s2 px-3 py-1.5 text-[12px] text-tx2">
+      <AlertTriangle size={13} className="shrink-0 text-yellow" aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
+
+/** A lane's ⋮ menu: Run in this order (or back to by priority) and Close lane…. */
+function LaneMenu({ project, lane }: { project: Project; lane: LaneView }) {
+  const client = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const save = useMutation({
+    mutationFn: (body: LanePatch) =>
+      api.ops.updateLane({ params: { id: project.id, lane: lane.key }, body }, { ifVersion: lane.version }),
+    onSuccess: (saved) => laneSaved(client, project.id, saved as LaneView),
+  });
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
+    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => {
+      document.removeEventListener('mousedown', close);
+      document.removeEventListener('keydown', esc);
+    };
+  }, [open]);
+  const item = 'flex min-h-9 w-full items-center px-3 text-left text-[13px] hover:bg-s2 max-md:min-h-11';
+  return (
+    <div ref={box} className="relative shrink-0">
+      <button
+        type="button"
+        aria-label={`Lane ${lane.key} menu`}
+        title="Lane menu: run in this order, close lane"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+        className="inline-flex size-7 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+      >
+        <MoreVertical size={15} aria-hidden="true" />
+      </button>
+      {open ? (
+        <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+          <button
+            type="button"
+            role="menuitem"
+            className={item}
+            disabled={save.isPending}
+            onClick={() => {
+              setOpen(false);
+              save.mutate({ ordered: !lane.ordered });
+            }}
+          >
+            {lane.ordered ? 'Any order (by priority)' : 'Run in this order'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            className={`${item} text-red`}
+            onClick={() => {
+              setOpen(false);
+              setClosing(true);
+            }}
+          >
+            Close lane…
+          </button>
+        </div>
+      ) : null}
+      {save.error ? (
+        <p role="alert" className="absolute right-0 z-30 mt-1 w-64 rounded-md bg-s1 p-2 text-[12px] text-red shadow-xl">
+          {errorMessage(save.error)}
+        </p>
+      ) : null}
+      {closing ? <CloseLaneDialog project={project} lane={lane} onClose={() => setClosing(false)} /> : null}
+    </div>
+  );
+}
+
+/**
+ * A swimlane's Kanban columns (ready / in progress / review / done, VM-395 statuses); each column shows its first cards
+ * and "+ N more" unfolds it (VM-1458). Phones stack the columns and hide the empty ones.
+ */
+function SwimColumns({
+  tasks,
+  live,
+  onOpen,
+}: {
+  tasks: readonly Task[];
+  live: ReadonlySet<string>;
+  onOpen: (t: Task) => void;
+}) {
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <div className="grid min-w-0 grid-cols-4 max-md:grid-cols-1">
       {SWIM_COLUMNS.map((c) => {
         const cell = tasks
           .filter((t) => (c.statuses as readonly string[]).includes(t.status))
@@ -985,14 +1187,29 @@ function SwimRow({
               ? b.updated_at.localeCompare(a.updated_at)
               : Number(a.status === 'backlog') - Number(b.status === 'backlog') || a.priority - b.priority,
           );
+        const max = unfolded.has(c.status) ? Infinity : c.status === 'done' ? SWIM_FOLD.done : SWIM_FOLD.open;
         return (
-          <div key={c.status} role="cell" className="flex min-w-0 flex-col gap-1.5 border-b border-s3 p-2">
-            {cell.slice(0, CELL_MAX).map((t) => (
+          <div
+            key={c.status}
+            role="group"
+            aria-label={`${c.label} ${cell.length}`}
+            data-swim-col={c.status}
+            className={`flex min-w-0 flex-col gap-1.5 border-r border-bd p-2 last:border-r-0 max-md:border-r-0 max-md:border-b max-md:last:border-b-0 ${
+              cell.length === 0 ? 'max-md:hidden' : ''
+            }`}
+          >
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
+              <span className="size-2 rounded-[2px]" style={{ background: c.color }} />
+              {c.label}
+              <span className="font-mono font-normal">{cell.length}</span>
+            </div>
+            {cell.length === 0 ? <span className="text-[12px] text-tx3">—</span> : null}
+            {cell.slice(0, max).map((t) => (
               <button
                 key={t.id}
                 type="button"
                 onClick={() => onOpen(t)}
-                className="flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2.5 py-1.5 text-left hover:border-tx3"
+                className="flex min-w-0 flex-col items-start gap-0.5 rounded-md border bg-s1 px-2 py-1.5 text-left hover:border-tx3"
                 style={{ borderColor: live.has(t.id) ? 'var(--ac)' : 'var(--bd)' }}
               >
                 <span className="line-clamp-2 max-w-full text-[13px] font-medium break-words">
@@ -1011,13 +1228,17 @@ function SwimRow({
                 </span>
               </button>
             ))}
-            {cell.length > CELL_MAX ? (
-              <span className="px-1 font-mono text-[11px] text-tx3">{`+${cell.length - CELL_MAX} more`}</span>
+            {cell.length > max ? (
+              <button
+                type="button"
+                onClick={() => setUnfolded((s) => new Set([...s, c.status]))}
+                className="rounded px-1 py-0.5 text-center text-[12px] text-blue hover:bg-s2 max-md:min-h-11"
+              >{`+ ${cell.length - max} more`}</button>
             ) : null}
           </div>
         );
       })}
-    </>
+    </div>
   );
 }
 

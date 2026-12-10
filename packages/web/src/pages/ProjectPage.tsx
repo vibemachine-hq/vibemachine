@@ -34,7 +34,7 @@ import { RunsPage } from './runs/RunsPage.js';
 import { WorkbenchPage } from './workbench/WorkbenchPage.js';
 import { ControllerChat, controllerModel, hasControllerSession, refreshAfter } from './controller/ControllerChat.js';
 import { ProjectSettings, useProjectConfig } from './settings/ProjectSettings.js';
-import { LaneDrawer, LanesTab } from './board/LanesTab.js';
+import { ClosedLanes, LaneDrawer, LanesTab } from './board/LanesTab.js';
 import { useLanes } from './board/Lanes.js';
 import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
@@ -323,7 +323,11 @@ function BoardTab({ project }: { project: Project }) {
     const laneSettings = params.get('lane_settings');
     return (
       <div className="flex min-w-0 flex-col gap-3">
-        <BoardPage project={project} lanesBar={<LanesTab project={project} />} />
+        <BoardPage
+          project={project}
+          lanesBar={<LanesTab project={project} />}
+          lanesFooter={<ClosedLanes project={project} />}
+        />
         {laneSettings ? (
           <LaneDrawer
             project={project}
@@ -344,6 +348,7 @@ function BoardTab({ project }: { project: Project }) {
     <div className="flex min-w-0 flex-col gap-3">
       <BoardViewSwitch view={view} />
       <LanesTab project={project} />
+      <ClosedLanes project={project} />
     </div>
   );
 }

@@ -287,6 +287,47 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('0/2 done');
   });
 
+  it('a swimlane per lane (VM-1458): header with state, progress bar and ⋮ menu; the blocker line links its task', () => {
+    const idle = [
+      lane('A', 'Web', [tasks[0]!, tasks[1]!], {
+        idle_reason: 'no actionable dev task: SH-1 waits for SH-4 (backlog)',
+      } as Partial<LaneView>),
+      lanes[1]!,
+    ];
+    const html = render('/projects/shop/board?view=lanes', { lanes: idle, max: 2 });
+    expect(html).toContain('aria-label="Lanes board"');
+    expect(html).toContain('aria-label="Lane A: Web"');
+    expect(html).toContain('aria-label="Main stream"');
+    expect(html).toContain('aria-label="Lane A progress"');
+    expect(html).toContain('aria-label="Lane A menu"');
+    expect(html).toContain('data-testid="lane-idle-reason"');
+    expect(html).toMatch(/<a[^>]*href="\/projects\/shop\/board\?view=lanes&amp;task=SH-4"[^>]*>Open SH-4<\/a>/);
+    // Lane B is paused: its blocker line is the paused line, its state pill says so.
+    expect(html).toContain('data-testid="lane-paused"');
+    expect(html).toMatch(/>paused<\/span>/);
+  });
+
+  it('an ordered lane shows its numbered list inline with the next task marked, no columns (VM-1458)', () => {
+    const ordered = [
+      lane('A', 'Web', [tasks[0]!, tasks[1]!], {
+        ordered: true,
+        order_policy: 'skip',
+        wait_for_merge: false,
+        task_ids: [tasks[0]!.id, tasks[1]!.id],
+      } as Partial<LaneView>),
+    ];
+    const html = render('/projects/shop/board?view=lanes', { lanes: ordered, max: 2 });
+    const a = html.slice(html.indexOf('aria-label="Lane A: Web"'), html.indexOf('aria-label="Main stream"'));
+    expect(a).toContain('aria-label="Lane A task order"');
+    expect(a).toContain('ordered · skip held · no merge wait');
+    expect(a).toContain('>1.<');
+    expect(a).toContain('>next<');
+    expect(a).not.toContain('data-swim-col');
+    // The order settings stay in the drawer: no policy select inline.
+    expect(a).not.toContain('When the first task is held');
+    expect(a).toContain('Add a task…');
+  });
+
   it('swimlane view filtered to one lane (?lane=A): only its row, Show all lanes (VM-481)', () => {
     const html = render('/projects/shop/board?view=lanes&lane=A', { lanes, max: 2 });
     expect(html).toContain('Web: cart badge');
@@ -299,26 +340,66 @@ describe('lanes on the board (task 476)', () => {
   });
 });
 
+async function swimHtml(ts: Task[], over: Partial<LaneView> = {}) {
+  const { SwimlaneBoard } = await import('./Lanes.js');
+  return renderToString(
+    <QueryClientProvider client={new QueryClient()}>
+      <StaticRouter location="/projects/shop/board?view=lanes">
+        <SwimlaneBoard
+          project={project}
+          lanes={[lane('A', 'Web', ts, over)]}
+          tasks={ts}
+          runs={[]}
+          onOpen={() => undefined}
+        />
+      </StaticRouter>
+    </QueryClientProvider>,
+  );
+}
+
 describe('swimlane cells (VM-395)', () => {
   it('shows blocked, waiting, verified and backlog tasks of a lane with their badges', async () => {
-    const { SwimlaneBoard } = await import('./Lanes.js');
     const ts = [
       task(11, { title: 'Blocked one', status: 'blocked' }),
       task(12, { title: 'Waiting one', status: 'waiting' }),
       task(13, { title: 'Verified one', status: 'verified' }),
       task(14, { title: 'Backlog one', status: 'backlog' }),
     ];
-    const html = renderToString(
-      <SwimlaneBoard lanes={[lane('A', 'Web', ts)]} tasks={ts} runs={[]} onOpen={() => undefined} />,
-    );
+    const html = await swimHtml(ts);
     for (const t of ['Blocked one', 'Waiting one', 'Verified one', 'Backlog one']) expect(html).toContain(t);
     for (const b of ['>blocked<', '>waiting<', '>verified<', '>backlog<']) expect(html).toContain(b);
     // Columns: backlog in ready, blocked/waiting in progress, verified in review.
-    const cells = html.split('role="cell"').slice(1);
+    const cells = html.split('data-swim-col=').slice(1);
     expect(cells[0]).toContain('Backlog one');
     expect(cells[1]).toContain('Blocked one');
     expect(cells[1]).toContain('Waiting one');
     expect(cells[2]).toContain('Verified one');
+  });
+
+  it('folds a column to its first cards and "+ N more"; done keeps 2 (VM-1458); empty columns hide on phones', async () => {
+    const { SWIM_FOLD } = await import('./Lanes.js');
+    const ready = Array.from({ length: 6 }, (_, i) => task(20 + i, { title: `Ready ${i}` }));
+    const done = Array.from({ length: 5 }, (_, i) => task(30 + i, { title: `Done ${i}`, status: 'done' }));
+    const html = await swimHtml([...ready, ...done]);
+    const cells = html.split('data-swim-col=').slice(1);
+    expect(cells[0]).toContain(`+ ${6 - SWIM_FOLD.open} more`);
+    expect(html).toContain('aria-label="ready 6"');
+    expect(cells[3]).toContain(`+ ${5 - SWIM_FOLD.done} more`);
+    expect(cells[1]).toContain('max-md:hidden');
+    expect(cells[0]).not.toContain('max-md:hidden');
+  });
+});
+
+describe('swimlane header helpers (VM-1458)', () => {
+  it('orderTag and blockerKey', async () => {
+    const { blockerKey, orderTag } = await import('./Lanes.js');
+    expect(orderTag({ ordered: false, order_policy: 'stop', wait_for_merge: true })).toBeNull();
+    expect(orderTag({ ordered: true, order_policy: 'stop', wait_for_merge: true })).toBe(
+      'ordered · stop when held · waits for merge',
+    );
+    expect(blockerKey('no actionable dev task: VM-1195 waits for VM-1219 (backlog)')).toBe('VM-1219');
+    expect(blockerKey('no ready dev task')).toBeNull();
+    expect(blockerKey(undefined)).toBeNull();
   });
 });
 
