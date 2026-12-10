@@ -155,14 +155,14 @@ superseded.
 | (a) No Antigravity OAuth token used outside the official runtime | VibeMachine never reads, parses, copies into the vault, or sends the token. Only the `agy` binary uses its own sign-in storage, inside the run container. The account dir is a node-local login, never a vault secret. |
 | (b) Unmodified runtime, not a model proxy | The official binary from Google's signed manifest (sha512-checked) runs as the whole agent loop with its own tools: VibeMachine hands it a task, like Claude Code or Codex. VibeMachine does not route its own model calls through `agy`. |
 | (c) No sharing or pooling across users | The account belongs to one person, the owner. VibeMachine has no multi-user installs with shared accounts today. The account form must say that the account is personal, and that projects run for other people must not use it. |
-| Account rotation (removed from the FAQ on 2026-12-01, but forbidden the day before) | Do not rotate between **several** Google subscription accounts. Allow one enabled `gemini` subscription account per installation. Fallback to other providers (Claude, Codex, a Gemini API key) is unaffected. This is open question Q1. |
+| Account rotation (removed from the FAQ on 2026-12-01, but forbidden the day before) | Owner decision 2026-12-10 (Q1 answered (b), VM-1527): several `gemini` subscription accounts are allowed and used in the normal account order like Claude/Codex. The risk that the old FAQ text returns stays with the "terms last checked" date of VM-1525. |
 | Data use: "We use Interactions to evaluate, develop, and improve … Google employees and contractors may access, view, review and use Interactions" (Terms; telemetry off does not fully stop it) | The account form must make this visible: consumer-plan runs send repository code to Google under consumer data terms. Whether that needs a per-project opt-in is open question Q2. |
 
 **Verdict: GO**, under four conditions:
 
 1. Only the unmodified `agy` binary runs.
 2. The token stays inside `agy`'s own storage.
-3. The account is personal, and at most one is in rotation.
+3. The account is personal (several of the owner's accounts may rotate: Q1, owner decision 2026-12-10).
 4. The owner accepts the data terms.
 
 **Risk:** this permission is ten days old and was reversed once in November. The docs task (VM-1525) adds a
@@ -403,7 +403,8 @@ and no provider call.
    - A dev task end to end on the in-process node with `VIBEM_TEST_FAKE_RUNTIME` replay.
 3. **VM-1524: limits and usage.**
    - Probe via `agy usage --json` into `rate_windows`; mapping of in-run limit errors; suspension → auth error.
-   - Plan `pro`/`ultra`; Usage page per model group; the guard of one enabled Google subscription account (pending Q1).
+   - Plan `pro`/`ultra`; Usage page per model group. Several accounts rotate in the normal order (Q1 answered (b)):
+     no one-account guard.
 4. **VM-1525: docs and defaults.**
    - SPEC section "Google subscription accounts (Antigravity CLI)" with the terms conditions and the "terms last
      checked" date; DECISIONS entry; user guide (add account, data terms, credits off); `AI_DEFAULT_RUN_MODES`.
@@ -423,7 +424,8 @@ VM-1522 to VM-1526 (backlog, chained by `depends_on`).
 Both are filed in the inbox (group `VM-1521-terms`): Q1 is `01M9GKPYHK4B5B4NKCBWBVDM4E` and Q2 is
 `01M9GKPYSR8E9MR0A3VR32BJJB`. Each defaults to (a).
 
-- **Q1. Rotation between several Google subscription accounts.** The FAQ forbade "automating account rotation" until
+- **Q1. Rotation between several Google subscription accounts.** Answered 2026-12-10: **(b)**, several in the
+  normal account order (VM-1527, DECISIONS.md). The FAQ forbade "automating account rotation" until
   2026-11-30 and no longer mentions it. Options:
   - (a) allow **one** enabled Google subscription account per installation (recommended);
   - (b) allow several in the normal order like Claude/Codex.

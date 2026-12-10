@@ -4509,3 +4509,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   VM-1511..1514) and master failover (phase 2, M26, VM-1515) stay in the backlog and start only when a trigger of
   `docs/proposals/VM-1066-postgres.md` §10 fires: the owner wants a second server, write p95 > 20 ms for a day, lock
   failures on 3 days, or a database above 5 GB.
+- **2026-12-10 — Several Google subscription accounts rotate like Claude/Codex (task VM-1521, VM-1527).** Owner
+  decision (inbox Q1 of VM-1521, option b, not the recommended a): `gemini` subscription accounts (Antigravity CLI) are
+  not limited to one per installation; several are used in the normal account order, like Claude and Codex accounts.
+  Antigravity's FAQ forbade "automating account rotation" until 2026-11-30 and no longer mentions it; the docs task
+  (VM-1525) keeps the "terms last checked" date so a returning restriction is noticed. The other conditions stand:
+  unmodified `agy`, its token never leaves its own storage, the accounts are the owner's own.
