@@ -43,6 +43,7 @@ import { Button, Dialog, Segmented } from './controls.js';
 import { AutomationTab, MovedToast, movedTab, NeedsYouButton, ProjectMenu, type MovedState } from './ProjectFrame.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
+import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
 import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
@@ -547,6 +548,8 @@ function ProjectHeader({
   });
   // Nothing can start (VM-416): the first real blocker replaces the scheduler line and disables Run now.
   const blocker = useProjectBlocker(stats.openTasks, !workshop && project.status === 'active');
+  // Missing secrets hold every run (VM-1517/1518): Run now says so instead of answering 409.
+  const held = useSecretNeeds(project.id).data?.hold ?? null;
   // Run now › Choose task, node… (VM-956): the start dialog with the mode of the menu.
   const [choose, setChoose] = useState<{ mode: StartMode } | null>(null);
   // Pause after cycle (VM-945): drain the work in flight, then pause; the header says "draining" meanwhile.
@@ -632,8 +635,13 @@ function ProjectHeader({
           )}
           <RunNowButton
             // Paused stops only automatic starts (VM-939): Run now works.
-            disabled={(project.status !== 'active' && project.status !== 'paused') || run.isPending || blocker !== null}
-            reason={blocker ? `Nothing can start: ${blocker.reason}` : undefined}
+            disabled={
+              (project.status !== 'active' && project.status !== 'paused') ||
+              run.isPending ||
+              blocker !== null ||
+              held !== null
+            }
+            reason={blocker ? `Nothing can start: ${blocker.reason}` : (held ?? undefined)}
             onRun={(m) => run.mutate({ mode: m })}
             onChoose={() => setChoose({ mode: '' })}
           />
@@ -715,6 +723,7 @@ function ProjectHeader({
             onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
           />
         ) : null}
+        <SecretNeedsBanner project={project} />
         {nav}
       </div>
       {phone ? (
