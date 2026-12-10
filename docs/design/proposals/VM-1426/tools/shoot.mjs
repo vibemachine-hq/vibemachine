@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+/* global document, window -- browser code in page.evaluate callbacks */
 // VM-1426 design tool: screenshots pages of a running throwaway master (seeded with seed-big.mjs) or local artboards
 // at 1280 and 390 px. Uses the repo's Playwright and a cached Chromium (VIBEM_E2E_CHROMIUM).
 //
