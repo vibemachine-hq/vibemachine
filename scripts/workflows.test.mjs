@@ -73,50 +73,40 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     );
   });
 
-  it("images.yml: each publish job downloads exactly its own image's digests (VM-1474)", () => {
+  it('images.yml: each publish job downloads exactly its own two digests (VM-1474)', () => {
     const text = read('images.yml');
-    const images = /\n {8}image: \[([^\]]+)\]\n/
+    const images = /^\s+image: \[([^\]]+)\]$/m
       .exec(text)[1]
       .split(',')
       .map((s) => s.trim());
-    expect(images.sort()).toEqual(['vibemachine', 'vibemachine-run']);
-    const arches = [...text.matchAll(/\{ arch: (\w+), runner:/g)].map((m) => m[1]);
+    const arches = [...text.matchAll(/^\s+- \{ arch: (\w+), runner:/gm)].map((m) => m[1]);
+    expect(images).toEqual(['vibemachine', 'vibemachine-run']);
     expect(arches).toEqual(['amd64', 'arm64']);
-    const upload = /\n {10}name: (.*\$\{\{ matrix\.image \}\}.*)\n {10}path: \$\{\{ runner\.temp \}\}\/digests/.exec(
-      text,
-    )[1];
-    const pattern = /\n {10}pattern: (.+)\n/.exec(text)[1];
+    const upload = /^\s+name: (digests.+)$/m.exec(text)[1];
+    const pattern = /^\s+pattern: (.+)$/m.exec(text)[1];
     const fill = (tpl, image, arch) =>
       tpl.replaceAll('${{ matrix.image }}', image).replaceAll('${{ matrix.platform.arch }}', arch);
-    const names = images.flatMap((image) => arches.map((arch) => ({ image, name: fill(upload, image, arch) })));
-    expect(new Set(names.map((n) => n.name)).size).toBe(4);
-    // download-artifact's pattern is a glob: `*` matches any run of characters (no `/` in artifact names).
-    const glob = (p) =>
-      new RegExp(
-        `^${p
-          .split('*')
-          .map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
-          .join('.*')}$`,
-      );
+    const names = images.flatMap((image) => arches.map((arch) => fill(upload, image, arch)));
+    expect(new Set(names).size).toBe(4);
+    // download-artifact's pattern is a glob; '*' never matches '/', artifact names have none.
+    const glob = (p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
     for (const image of images) {
-      const re = glob(fill(pattern, image, '*'));
-      expect(
-        names.filter((n) => re.test(n.name)).map((n) => n.image),
-        image,
-      ).toEqual([image, image]);
+      const re = glob(fill(pattern, image, 'unused'));
+      expect(names.filter((n) => re.test(n)).sort(), image).toEqual(arches.map((arch) => fill(upload, image, arch)));
     }
   });
 
-  it('images.yml: runs of one commit share a concurrency group, a main push of a release commit builds nothing', () => {
+  it("images.yml: the runs of one commit are serialised and a release commit's main push skips (VM-1474)", () => {
     const text = read('images.yml');
-    expect(text).toContain(
-      "concurrency:\n  group: images-${{ github.event_name == 'pull_request' && github.ref || github.sha }}\n" +
-        "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n",
+    expect(text).toMatch(
+      /^concurrency:\n {2}group: images-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
     );
-    expect(text).toContain('skip: ${{ steps.release.outputs.skip }}');
-    expect(text).toMatch(/\n {2}build:\n(?: {4}.*\n)*? {4}if: needs\.meta\.outputs\.skip == ''\n/);
-    // The publish job needs the build (skipped build → skipped publish → no git tags moved).
-    expect(text).toMatch(/\n {2}merge:\n(?: {4}.*\n)*? {4}needs: \[meta, build\]\n/);
+    expect(text).toMatch(
+      /run: node scripts\/image-release\.mjs \$\{\{ github\.ref == 'refs\/heads\/main' && '--release-tags-from origin' \|\| '' \}\}/,
+    );
+    expect(text).toMatch(/^ {6}skip: \$\{\{ steps\.release\.outputs\.skip \}\}$/m);
+    expect(text).toMatch(/^ {4}needs: meta\n {4}if: needs\.meta\.outputs\.skip != 'true'$/m);
+    expect(text).toMatch(/^ {4}needs: \[meta, build\]\n {4}if: needs\.meta\.outputs\.push == 'true'$/m);
   });
 
   it('no workflow runs on a develop push', () => {

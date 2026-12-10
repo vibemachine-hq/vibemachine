@@ -29,6 +29,9 @@ The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested
   App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
 - A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
   merged); the tag builds the release images (`vX.Y.Z`, `latest`) and the GitHub Release.
+  When the pipeline also pushes `main` to the tagged commit, that main run publishes no nightly: a main push whose
+  commit carries the tag `v<package.json version>` skips, and the runs of one commit are serialised, so only the tag's
+  run writes the commit's `sha-<short>` last (VM-1474).
 
 So a release is: prepare it on `develop` (version and changelog, steps 1–4), let the nightly flow carry it to `main`,
 then start the release pipeline and approve it (step 5).
@@ -45,10 +48,7 @@ then start the release pipeline and approve it (step 5).
   version and `sha-<short>`, no GitHub release; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both
   images are out the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD` move to that commit (install.sh `--version` and
   the self-update of install.sh installs read the compose files and install.sh by that name; a second push on the same
-  day moves them again). Masters on the `prerelease` channel offer it. A main push of a commit that already carries
-  its release tag `v<package version>` publishes nothing: the tag's run owns that commit's images (VM-1474). Both runs
-  of one commit share the concurrency group `images-<commit>` and never interleave; when the main run came first,
-  the tag's run moves `sha-<short>` to the release images.
+  day moves them again). Masters on the `prerelease` channel offer it.
 - Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
   `docs/COMPATIBILITY.md`.
 
