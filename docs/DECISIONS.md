@@ -4467,3 +4467,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   list) and a New button. The Controller · Chats switch and the empty "Pick a chat" pane are gone; `?view=chats` is
   no longer a state (the old `chats` / `chats/<id>` URLs redirect to `controller` / `controller?chat=<id>`).
   Workshops keep their Chat tab. Why: two tabs with two chat UIs, and a chats page that opened on 900 px of nothing.
+- **2026-12-10 — CI runs from VibeMachine: `vibem ci ls|run|wait` (task VM-1470).** The controller starts the GitHub
+  Nightly itself and follows it instead of the owner clicking Actions › Run workflow. Built as generic git ops of the
+  repo host (`ci.runs`, `ci.run` read; `ci.dispatch` write) rather than new routes, so the API, MCP (`callIntegrationOp`)
+  and the rights (`integrations.ops_read|ops_write`: dispatch by default controllers only, no owner approval — it
+  changes no code and costs only CI minutes) come from the op catalog. GitHub names the started run
+  (`return_run_details`); a server that does not gets a plain dispatch and one lookup of the newest manual run. The
+  GitHub App permission `actions` is now required at write (Actions: Read and write); a refused call names it.

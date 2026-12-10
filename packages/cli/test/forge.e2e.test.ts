@@ -1,4 +1,4 @@
-// `vibem pr ls|show` and `vibem issue ls|show|comment` (task VM-1056) against a real test master: an integration
+// `vibem pr ls|show`, `vibem issue ls|show|comment` (task VM-1056) and `vibem ci ls|run|wait` (VM-1470) against a real test master: an integration
 // whose git facet is a fake git provider, named by the project's repo_host role; the commands name the role, not the
 // integration, and the master runs the generic git ops with the integration's credential.
 import type { IntegrationFacets } from '@vibem/shared';
@@ -141,5 +141,76 @@ describe('vibem pr / vibem issue (VM-1056)', () => {
     const ok = await run(m.owner, ['issue', 'comment', '5', '-'], 'Fixed in VM-1\n');
     expect(ok).toMatchObject({ code: 0, out: 'commented on issue #5 (forge)' });
     expect(git.posted).toContainEqual({ repo: 'shop-app', number: 5, body: 'Fixed in VM-1', close: false });
+  });
+});
+
+describe('vibem ci (VM-1470)', () => {
+  it('lists runs; a dev run may not start one; the owner starts a workflow and waits for it', async () => {
+    git.ciRunList.set('shop-app', [
+      {
+        id: '7',
+        workflow: 'Nightly',
+        path: '.github/workflows/nightly.yml',
+        title: 'Nightly',
+        branch: 'develop',
+        sha: 'c'.repeat(40),
+        event: 'schedule',
+        status: 'completed',
+        conclusion: 'failure',
+        url: 'https://forge.example.com/acme/shop-app/actions/runs/7',
+        created_at: '2026-12-10T01:00:00Z',
+        started_at: '2026-12-10T01:00:10Z',
+        updated_at: '2026-12-10T01:43:13Z',
+        duration_s: 2583,
+        attempt: 1,
+        failed_jobs: [],
+      },
+    ]);
+    const ls = await run(runToken, ['ci', 'ls', '--workflow', 'nightly.yml']);
+    expect(ls, ls.err).toMatchObject({
+      code: 0,
+      out: '7  Nightly  develop  failure  43m 3s  schedule  2026-12-10T01:00',
+    });
+
+    const denied = await run(runToken, ['ci', 'run', 'nightly.yml']);
+    expect(denied.code).toBe(1);
+    expect(denied.err).toMatch(/permission|denied|not allowed/i);
+    expect(git.dispatched).toEqual([]);
+
+    // The owner starts it on the repo's default branch with an input, then waits: queued → in_progress → success.
+    git.repos.set('shop-app', { defaultBranch: 'develop' } as never);
+    const started = await run(m.owner, ['ci', 'run', 'nightly.yml', '--input', 'force=true']);
+    expect(started, started.err).toMatchObject({ code: 0 });
+    expect(started.out).toBe(
+      'started nightly.yml on develop: run 1001 (queued)\nurl: https://forge.example.com/acme/shop-app/actions/runs/1001',
+    );
+    expect(git.dispatched).toEqual([
+      { repo: 'shop-app', workflow: 'nightly.yml', ref: 'develop', inputs: { force: 'true' } },
+    ]);
+    let reads = 0;
+    git.onCiRead = (r) => {
+      reads++;
+      if (reads === 2) r.status = 'in_progress';
+      if (reads === 3) Object.assign(r, { status: 'completed', conclusion: 'success', duration_s: 75 });
+    };
+    const waited = await run(m.owner, ['ci', 'wait', '1001']);
+    expect(waited, waited.err).toMatchObject({ code: 0 });
+    expect(waited.out).toBe(
+      'nightly on develop: success after 1m 15s\nurl: https://forge.example.com/acme/shop-app/actions/runs/1001',
+    );
+    expect(waited.err).toBe('nightly on develop: queued\nnightly on develop: in_progress');
+
+    // A failed run: exit 1 with its failed jobs; a timeout: exit 1 with the state.
+    git.onCiRead = (r) =>
+      Object.assign(r, { status: 'completed', conclusion: 'failure', failed_jobs: ['Nightly gate'] });
+    const failed = await run(m.owner, ['ci', 'run', 'nightly.yml', '--ref', 'main', '--wait']);
+    expect(failed.code).toBe(1);
+    expect(failed.out).toMatch(/: failure after -\n.*\nfailed jobs: Nightly gate$/);
+    git.onCiRead = undefined;
+    git.ciRunList.get('shop-app')![0]!.status = 'in_progress';
+    const late = await run(m.owner, ['ci', 'wait', '1002', '--timeout', '60']);
+    expect(late.code).toBe(1);
+    expect(late.err).toMatch(/still in_progress after 60s/);
+    expect((await run(m.owner, ['ci', 'wait', '99'])).err).toMatch(/CI run 99 not found/);
   });
 });

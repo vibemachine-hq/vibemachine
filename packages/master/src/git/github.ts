@@ -842,7 +842,7 @@ export class GitHubProvider implements GitProvider {
       );
     }
     const runsUrl = `${this.url}/${repo.replace(/^\/repos\//, '')}/actions/workflows/${wf}`;
-    let run: CiRunInfo | null = null;
+    let run: CiRunInfo | null;
     const id = res.body?.workflow_run_id;
     if (id) {
       run = await this.ciRun(name, String(id));

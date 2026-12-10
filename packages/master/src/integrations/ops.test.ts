@@ -85,6 +85,9 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       ['issue.list', true],
       ['issue.get', true],
       ['issue.comments', true],
+      ['ci.runs', true],
+      ['ci.run', true],
+      ['ci.dispatch', false],
       ['issue.comment', false],
     ]);
     const res = await ops.call('home', 'issue.list', { args: { repo: 'app' } }, { grant: run }, 'run');
@@ -210,7 +213,6 @@ describe('git ops through a migrated git integration (VM-821)', () => {
       ['ci.run', false, true],
       ['ci.dispatch', true, true],
     ]);
-    expect(byName('ci.dispatch').has(git)).toBe(false);
     const t = { repo: 'shop-app' };
     await byName('ci.runs').run({} as never, { workflow: 'nightly.yml', limit: 3 }, t);
     await byName('ci.run').run({} as never, { id: '42' }, t);

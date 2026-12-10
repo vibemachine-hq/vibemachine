@@ -3,6 +3,8 @@ import { machineUsername } from './naming.js';
 import {
   GitProviderError,
   type BranchChecks,
+  type CiDispatchResult,
+  type CiRunInfo,
   type CommitFilesInput,
   type CommitFilesResult,
   type CreateRepoInput,
@@ -329,6 +331,59 @@ export class FakeGitProvider implements GitProvider {
     if (pr && pr.state === 'open') pr.state = 'closed';
     const issue = this.issues.get(repo)?.find((i) => i.number === number);
     if (issue) issue.state = 'closed';
+  }
+
+  /** CI workflow runs per repo, newest first (VM-1470: `ci.*` ops). */
+  readonly ciRunList = new Map<string, CiRunInfo[]>();
+  /** `dispatchWorkflow` calls. */
+  readonly dispatched: { repo: string; workflow: string; ref: string; inputs?: Record<string, string> }[] = [];
+  /** Called on every `ciRun` read: tests move a run along (queued → completed). */
+  onCiRead?: (run: CiRunInfo) => void;
+
+  async ciRuns(repo: string, opts: { workflow?: string; branch?: string; limit?: number } = {}): Promise<CiRunInfo[]> {
+    this.guard(`ciRuns:${repo}`);
+    return (this.ciRunList.get(repo) ?? [])
+      .filter(
+        (r) => (!opts.workflow || r.path.endsWith(`/${opts.workflow}`)) && (!opts.branch || r.branch === opts.branch),
+      )
+      .slice(0, opts.limit ?? 20);
+  }
+
+  async ciRun(repo: string, id: string): Promise<CiRunInfo | null> {
+    this.guard(`ciRun:${repo}:${id}`);
+    const run = this.ciRunList.get(repo)?.find((r) => r.id === id);
+    if (run) this.onCiRead?.(run);
+    return run ?? null;
+  }
+
+  async dispatchWorkflow(
+    repo: string,
+    input: { workflow: string; ref: string; inputs?: Record<string, string> },
+  ): Promise<CiDispatchResult> {
+    this.guard(`dispatchWorkflow:${repo}:${input.workflow}@${input.ref}`);
+    this.dispatched.push({ repo, ...input });
+    const list = this.ciRunList.get(repo) ?? [];
+    const at = new Date().toISOString();
+    const run: CiRunInfo = {
+      id: String(1000 + list.length),
+      workflow: input.workflow.replace(/\.ya?ml$/, ''),
+      path: `.github/workflows/${input.workflow}`,
+      title: input.workflow,
+      branch: input.ref,
+      sha: '',
+      event: 'workflow_dispatch',
+      status: 'queued',
+      conclusion: null,
+      url: `https://forge.example.com/${this.owner}/${repo}/actions/runs/${1000 + list.length}`,
+      created_at: at,
+      started_at: null,
+      updated_at: at,
+      duration_s: null,
+      attempt: 1,
+      failed_jobs: [],
+    };
+    this.ciRunList.set(repo, [run, ...list]);
+    return { workflow: input.workflow, ref: input.ref, run, runs_url: `https://forge.example.com/${repo}/actions` };
   }
 
   async ensureWebhook(input: EnsureWebhookInput): Promise<{ status: 'created' | 'updated'; events: string[] }> {

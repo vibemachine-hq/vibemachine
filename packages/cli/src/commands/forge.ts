@@ -1,5 +1,5 @@
-// Friendly integration commands (SPEC §17.44.6, task VM-1056): `vibem pr ls|show` and `vibem issue ls|show|comment`
-// over the op catalog (`POST /integrations/:ref/ops/:op`). They name the project's role instead of an integration —
+// Friendly integration commands (SPEC §17.44.6, task VM-1056): `vibem pr ls|show`, `vibem issue ls|show|comment` and
+// `vibem ci ls|run|wait` (VM-1470: GitHub Actions runs of the project's repo) over the op catalog (`POST /integrations/:ref/ops/:op`). They name the project's role instead of an integration —
 // `repo_host` for pull requests, `issue_sources` (falling back to the repo host) for issues — so runs need not read
 // the project's roles. The master runs the op with the integration's credential; text from outside is untrusted.
 import type { IntegrationOpResult } from '@vibem/shared';
@@ -62,6 +62,92 @@ async function op(
     body: { args: clean, ...(project ? { project } : {}) } as never,
   });
 }
+
+/** A CI workflow run as the `ci.*` ops answer it (VM-1470). */
+interface CiRun {
+  id: string;
+  workflow: string;
+  title: string;
+  branch: string;
+  sha: string;
+  event: string;
+  status: string;
+  conclusion: string | null;
+  url: string;
+  created_at: string;
+  duration_s: number | null;
+  failed_jobs: string[];
+}
+
+/** How long `vibem ci wait` waits by default (a full Nightly gate takes ~45 min) and how often it asks. */
+export const CI_WAIT_S = 7200;
+const CI_POLL_MS = 30_000;
+
+/** `43m 3s`, `2h 1m`, `12s`. */
+export function duration(s: number | null): string {
+  if (s === null) return '-';
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  return h ? `${h}h ${m}m` : m ? `${m}m ${sec}s` : `${sec}s`;
+}
+
+/** One line of a CI run: id, workflow, branch, state, duration, age. */
+export function ciLine(r: CiRun): string {
+  return line(
+    r.id,
+    r.workflow,
+    r.branch || '-',
+    r.conclusion ?? r.status,
+    duration(r.duration_s),
+    r.event,
+    r.created_at.slice(0, 16),
+  );
+}
+
+function ciDone(r: CiRun): string[] {
+  return [
+    `${r.workflow} on ${r.branch || '-'}: ${r.conclusion ?? r.status} after ${duration(r.duration_s)}`,
+    `url: ${r.url}`,
+    ...(r.failed_jobs.length ? [`failed jobs: ${r.failed_jobs.join(', ')}`] : []),
+  ];
+}
+
+/** Polls `ci.run` until the run completed; exit 0 only on success (1: another conclusion or the timeout). */
+async function ciWait(ctx: Context, id: string, repo: string | undefined): Promise<number> {
+  const timeoutS = ctx.int('timeout', { min: 0 }) ?? CI_WAIT_S;
+  const now = ctx.io.now ?? Date.now;
+  const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const deadline = now() + timeoutS * 1000;
+  let last = '';
+  for (;;) {
+    const r = await op(ctx, 'repo_host', 'ci.run', { repo, id });
+    const run = r.result as CiRun | null;
+    if (!run) {
+      ctx.io.err(`vibem: CI run ${id} not found (${r.integration})`);
+      return 1;
+    }
+    if (run.status === 'completed') {
+      ctx.print({ ...r, result: run }, () => ciDone(run));
+      return run.conclusion === 'success' ? 0 : 1;
+    }
+    if (run.status !== last) ctx.io.err(`${run.workflow} on ${run.branch || '-'}: ${run.status}`);
+    last = run.status;
+    const left = deadline - now();
+    if (left <= 0) {
+      ctx.print({ ...r, result: run }, () => [`${run.workflow}: ${run.status}`]);
+      ctx.io.err(`vibem: CI run ${id} still ${run.status} after ${timeoutS}s (${run.url})`);
+      return 1;
+    }
+    await sleep(Math.min(CI_POLL_MS, left));
+  }
+}
+
+const ciTimeout = {
+  type: 'string',
+  value: '<s>',
+  description: `give up after s seconds (default ${CI_WAIT_S}; 0 = check once)`,
+} as const;
 
 function state(ctx: Context): (typeof STATES)[number] {
   const s = ctx.str('state') ?? 'open';
@@ -218,6 +304,91 @@ export const forgeCommands: Command[] = [
         ...(comments ? commentLines(comments) : []),
       ]);
     },
+  },
+  {
+    path: ['ci', 'ls'],
+    summary:
+      "CI workflow runs of the project's repo on its repo host, newest first (GitHub Actions): id, workflow, branch, " +
+      'status or conclusion, duration',
+    options: {
+      repo: repoOpt,
+      workflow: { type: 'string', value: '<file|id>', description: 'only this workflow, e.g. nightly.yml' },
+      branch: { type: 'string', value: '<branch>', description: 'only runs on this branch' },
+      limit: { type: 'string', value: '<n>', description: 'at most this many (default 20, max 100)' },
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const r = await op(ctx, 'repo_host', 'ci.runs', {
+        repo: ctx.str('repo'),
+        workflow: ctx.str('workflow'),
+        branch: ctx.str('branch'),
+        limit: ctx.int('limit', { min: 1, max: 100 }),
+      });
+      const runs = (r.result ?? []) as CiRun[];
+      ctx.print(r, () => (runs.length ? runs.map(ciLine) : [`no CI runs (${r.integration})`]));
+    },
+  },
+  {
+    path: ['ci', 'run'],
+    summary:
+      'start a workflow with a manual trigger (workflow_dispatch): <workflow> [--ref develop] [--input k=v] [--wait]; ' +
+      'prints the run id and URL (needs integrations.ops_write: by default controllers; the GitHub App needs ' +
+      "'Actions: Read and write')",
+    args: [{ name: 'workflow', required: true }],
+    write: true,
+    options: {
+      repo: repoOpt,
+      ref: { type: 'string', value: '<branch|tag>', description: "where it runs (default: the repo's default branch)" },
+      input: {
+        type: 'string',
+        value: '<k=v>',
+        multiple: true,
+        description: 'a workflow input (repeatable), e.g. --input force=true',
+      },
+      wait: { type: 'boolean', description: 'then wait until it ends like vibem ci wait' },
+      timeout: ciTimeout,
+      project: projectOpt,
+    },
+    async run(ctx) {
+      const inputs: Record<string, string> = {};
+      for (const kv of ctx.strs('input')) {
+        const at = kv.indexOf('=');
+        if (at <= 0) throw new UsageError(`--input takes k=v, got ${kv}`, ctx.command);
+        inputs[kv.slice(0, at)] = kv.slice(at + 1);
+      }
+      const repo = ctx.str('repo');
+      const r = await op(ctx, 'repo_host', 'ci.dispatch', {
+        repo,
+        workflow: ctx.arg('workflow')!,
+        ref: ctx.str('ref'),
+        inputs: Object.keys(inputs).length ? JSON.stringify(inputs) : undefined,
+      });
+      const d = r.result as { workflow: string; ref: string; run: CiRun | null; runs_url: string };
+      if (ctx.flag('wait') && d.run) {
+        // One answer on stdout: the finished run (the start goes to stderr).
+        ctx.io.err(`started ${d.workflow} on ${d.ref}: run ${d.run.id} ${d.run.url}`);
+        return ciWait(ctx, d.run.id, repo);
+      }
+      ctx.print(r, () =>
+        d.run
+          ? [`started ${d.workflow} on ${d.ref}: run ${d.run.id} (${d.run.status})`, `url: ${d.run.url}`]
+          : [
+              `started ${d.workflow} on ${d.ref}; GitHub did not name the run yet: vibem ci ls --workflow ${d.workflow}`,
+              `runs: ${d.runs_url}`,
+            ],
+      );
+      // --wait without a run id: nothing to wait for.
+      return ctx.flag('wait') && !d.run ? 1 : 0;
+    },
+  },
+  {
+    path: ['ci', 'wait'],
+    summary:
+      'wait until a CI workflow run ended: <run id>; prints its conclusion, duration and failed jobs (exit 0 only ' +
+      'on success, 1 otherwise or on timeout)',
+    args: [{ name: 'id', required: true }],
+    options: { repo: repoOpt, timeout: ciTimeout, project: projectOpt },
+    run: (ctx) => ciWait(ctx, ctx.arg('id')!, ctx.str('repo')),
   },
   {
     path: ['issue', 'comment'],

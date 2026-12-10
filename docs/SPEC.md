@@ -6334,7 +6334,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   organisation; `/user` is never called. Test names the App and the installation (`<slug> (App installation <id> on
   <account>)`); capabilities follow `GET /app/installations/:id` permissions (`contents` read/write → repos, push,
   merge; `administration: write` → repo create/delete, rulesets, deploy keys; `pull_requests: write`;
-  `repository_hooks: write` → webhooks; `issues`); GHCR is not offered (it takes no installation tokens); health
+  `repository_hooks: write` → webhooks; `issues`; `actions: write` → CI runs, logs and `vibem ci run`, VM-1470); GHCR is not offered (it takes no installation tokens); health
   mints (or reuses) the installation token, a refused App JWT = revoked. Such a row's git provider record keeps the
   key as its token secret; the provider built from the record reads the row's auth live, and the mirror keeps
   `app` and the row's extra secrets when the record changes. Fixture `github-app.json` (synthetic). Its git facet is the existing GitHub provider (repos, pull requests, merges, rulesets,
@@ -6670,7 +6670,10 @@ Implemented in VM-821 (API: `docs/API.md` "Integrations"): ops (`GET /integratio
 `integrations.ops_read` (default: every role) and `integrations.ops_write` (default: controllers) — separate from
 `integrations.read|edit`, which govern the integration records themselves. Until the git code reads the roles, a
 project's current git provider counts as named by a role. Friendly commands (VM-1056): `vibem pr ls|show` and
-`vibem issue ls|show|comment` call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
+`vibem issue ls|show|comment` — and, for GitHub Actions (VM-1470), `vibem ci ls|run|wait` over the git ops `ci.runs`,
+`ci.run` and `ci.dispatch` (start a `workflow_dispatch` workflow such as the Nightly on a ref, then follow the run to its
+conclusion; a write op, so by default controllers start workflows without an owner approval: it changes no code and
+costs only CI minutes; the App needs the repository permission Actions: Read and write) — call the ops on the role (`:ref` = `repo_host` / `issue_sources`, the latter falling back
 to the repo host until tracker adapters exist), with `repo` defaulting to the project's only repo on that integration,
 else its workspace repo. The stdio form (VM-1058): `mcp.server {transport: stdio, command, args, env, credential_env,
 memory_mb, node}` runs the server in the run image in a sidecar container on a node (kind `mcp_sidecar`, memory-capped,
