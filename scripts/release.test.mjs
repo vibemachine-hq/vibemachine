@@ -504,7 +504,9 @@ describe('github-release.sh', () => {
 
 describe('release.mjs CLI', () => {
   it('prints the notes of a version and fails for a missing one', () => {
-    const ok = execFileSync('node', [join(ROOT, 'scripts/release.mjs'), 'notes'], { encoding: 'utf8' });
+    const ok = execFileSync('node', [join(ROOT, 'scripts/release.mjs'), 'notes', '--version', '0.5.0'], {
+      encoding: 'utf8',
+    });
     expect(ok.length).toBeGreaterThan(100);
     const bad = spawnSync('node', [join(ROOT, 'scripts/release.mjs'), 'notes', '--version', '0.0.1'], {
       encoding: 'utf8',

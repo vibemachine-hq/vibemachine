@@ -88,7 +88,7 @@ export function imageRelease({ ref, sha, version, event = 'push', now = new Date
     };
   } else if (ref === `refs/heads/${PRERELEASE_BRANCH}`) {
     push = event === 'push' || event === 'workflow_dispatch';
-    nightly = nightlyVersion(version, now);
+    nightly = nightlyVersion(version, now, { released: !!releaseTagCommit });
     stamped = nightly;
     tags.push(PRERELEASE_BRANCH, NIGHTLY_TAG, nightly);
   }
