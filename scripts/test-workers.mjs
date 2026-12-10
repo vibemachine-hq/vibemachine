@@ -1,7 +1,8 @@
 // Test parallelism (task VM-530, DECISIONS 2026-12-02): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and
 // Playwright e2e / click-QA workers. Default = the CPUs this process may use (cgroup CPU quota of the run, else
 // os.availableParallelism()), at most the run's CPU limit the node exports as `VIBEM_RUN_CPUS` (VM-1041); on a small
-// host (< 10 GiB memory for this process) at most 3, as before. An explicit positive integer overrides all of them.
+// host (< 10 GiB memory for this process) at most 3, as before; else at most one per 1.25 GiB above 1 GiB (VM-1490:
+// workers are reused across files and grow). An explicit positive integer overrides all of them.
 // `node scripts/test-workers.mjs` prints the count and where it came from.
 import { readFileSync } from 'node:fs';
 import { availableParallelism, totalmem } from 'node:os';
@@ -10,6 +11,17 @@ import { fileURLToPath } from 'node:url';
 /** Below this much memory a host counts as small: the old fixed vitest limit (3 workers) stays its default. */
 export const SMALL_HOST_BYTES = 10 * 1024 ** 3;
 export const SMALL_HOST_WORKERS = 3;
+/**
+ * Memory per vitest worker (task VM-1490): workers are reused across files (isolate: false) and grow to ~1 GiB each
+ * over a full run; 1 GiB stays for the vitest main process and the OS.
+ */
+export const WORKER_BYTES = 1.25 * 1024 ** 3;
+export const RESERVED_BYTES = 1024 ** 3;
+
+/** Workers that fit in `memory` bytes, at least 1. */
+export function memoryWorkers(memory) {
+  return Math.max(1, Math.floor((memory - RESERVED_BYTES) / WORKER_BYTES));
+}
 
 const readOr = (read, path) => {
   try {
@@ -94,6 +106,11 @@ export function testWorkers(env = process.env, probe = {}) {
   const memory = probe.memory ?? memoryBytes();
   if (memory < SMALL_HOST_BYTES && cpus > SMALL_HOST_WORKERS) {
     return { workers: SMALL_HOST_WORKERS, source: `${source} ${cpus}, small host (< 10 GiB): ${SMALL_HOST_WORKERS}` };
+  }
+  const byMemory = memoryWorkers(memory);
+  if (byMemory < cpus) {
+    const gib = Math.round((memory / 1024 ** 3) * 10) / 10;
+    return { workers: byMemory, source: `${source} ${cpus}, memory ${gib} GiB: ${byMemory}` };
   }
   return { workers: cpus, source };
 }

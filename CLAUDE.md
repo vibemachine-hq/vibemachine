@@ -34,7 +34,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Test parallelism (task VM-530): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and the e2e/click-QA Playwright
   workers. Default = the CPUs the run may use (cgroup CPU quota, else `os.availableParallelism()`; at most the run's
   CPU limit `VIBEM_RUN_CPUS` the node sets, VM-1041), at most 3 with less than 10 GiB of memory (the 8 GB board); an
-  explicit value overrides it (`node scripts/test-workers.mjs` prints it).
+  explicit value overrides it (`node scripts/test-workers.mjs` prints it); at most one per 1.25 GiB above 1 GiB.
+  Unit test workers are reused across files (task VM-1490: vitest `isolate: false`) within chunks of
+  `VIBEM_TEST_CHUNK_FILES` (40) files, slow files first (`scripts/vitest-sequencer.mjs`); a new chunk starts fresh
+  workers, which bounds what tests leak. Files needing a fresh process go in `ISOLATED` (`vitest.config.ts`).
+  `VIBEM_TEST_SHUFFLE=<seed>` shuffles chunks and order (vitest's `--sequence.shuffle.files` does not apply).
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a
   test alone, stretched by the load factor `VIBEM_E2E_LOAD` (default workers × 3 / CPUs, 1–4: ×3 with 8 workers on 8
