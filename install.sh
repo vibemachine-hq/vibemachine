@@ -202,7 +202,9 @@ if [ "$native" = 1 ]; then
   fi
 
   step "Downloading $name"
-  work="$(mktemp -d)"
+  # Next to the prefix, not in /tmp: the bundle's installer and its Node.js run from here, and /tmp is often noexec.
+  mkdir -p "$(dirname "$prefix")"
+  work="$(mktemp -d "$(dirname "$prefix")/.vibemachine-install.XXXXXX")"
   trap 'rm -rf "$work"' EXIT
   fetch "$RELEASES_URL/download/$version/$name.tar.gz" "$work/$name.tar.gz" ||
     die "could not download $name.tar.gz of $version (releases before 0.5.1 have no bundles: pass --version)"
@@ -224,7 +226,7 @@ if [ "$native" = 1 ]; then
   [ "$no_start" = 0 ] || set -- "$@" --no-start
   [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
   step "Installing ($nrole)"
-  "$work/$name/install.sh" "$@"
+  sh "$work/$name/install.sh" "$@"
   exit 0
 fi
 
