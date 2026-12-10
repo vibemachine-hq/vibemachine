@@ -1,7 +1,14 @@
 // Project, repo, config, token and secret commands (task 194, API.md "Projects", "Global").
 import type { ConfigDocument, DangerState, PausePoint, Project, Repo, SecretInput } from '@vibem/shared';
-import { DEFAULT_CONFIG, settingSchema } from '@vibem/shared';
-import { ApiError, EXPLICIT_NULL, genericRemoteInfo, integrationAlias, overrideAtPath } from '@vibem/shared/light';
+import {
+  ApiError,
+  configKeysAt,
+  configShapeAt,
+  EXPLICIT_NULL,
+  genericRemoteInfo,
+  integrationAlias,
+  overrideAtPath,
+} from '@vibem/shared/light';
 import { readAttachments } from '../attachments.js';
 import { UsageError, type Command } from '../command.js';
 import { closest, didYouMean } from '../suggest.js';
@@ -348,23 +355,41 @@ function configLines(doc: ConfigDocument, ctx: Context): string[] {
   return out;
 }
 
-/** The value at a dotted path of a config object; undefined when a segment is missing. */
 /**
- * A `config get <path>` the config schema knows (VM-1422): returns the defaults to show for an unset key; an unknown
- * path is a usage error naming the closest keys at its deepest known parent.
+ * A `config get <path>` the config schema knows (VM-1422): an unknown path is a usage error naming the closest keys
+ * at its deepest known parent. Checked against the zod-free key tree (VM-1464: the CLI bundle must not load zod).
  */
-function configKeyCheck(path: string, ctx: Context): { defaults: unknown } {
-  if (settingSchema(path)) return { defaults: DEFAULT_CONFIG };
+function configKeyCheck(path: string, ctx: Context): void {
+  if (configShapeAt(path)) return;
   const parts = path.split('.');
   let known = 0;
-  while (known < parts.length && settingSchema(parts.slice(0, known + 1).join('.'))) known++;
+  while (known < parts.length && configShapeAt(parts.slice(0, known + 1).join('.'))) known++;
   const parent = parts.slice(0, known).join('.');
-  const siblings = valueAtPath(DEFAULT_CONFIG, parent || '') ?? (parent ? undefined : DEFAULT_CONFIG);
-  const keys = siblings && typeof siblings === 'object' ? Object.keys(siblings) : [];
-  const near = closest(parts[known]!, keys).map((k) => (parent ? `${parent}.${k}` : k));
+  const near = closest(parts[known]!, configKeysAt(parent)).map((k) => (parent ? `${parent}.${k}` : k));
   throw new UsageError(`unknown config key ${path}${didYouMean(near)}`, ctx.command);
 }
 
+/**
+ * The defaults of a config document's `explain` (VM-1464): every leaf's `default` layer value as one object, so a
+ * path below a leaf (a record entry) resolves too.
+ */
+function explainDefaults(doc: ConfigDocument): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const e of doc.explain ?? []) {
+    const value = e.source === 'default' ? e.value : e.overridden.find((o) => o.source === 'default')?.value;
+    if (value === undefined) continue;
+    const parts = e.path.split('.');
+    let cur = out;
+    for (const part of parts.slice(0, -1)) {
+      if (cur[part] === null || typeof cur[part] !== 'object') cur[part] = {};
+      cur = cur[part] as Record<string, unknown>;
+    }
+    cur[parts[parts.length - 1]!] = value;
+  }
+  return out;
+}
+
+/** The value at a dotted path of a config object; undefined when a segment is missing. */
 function valueAtPath(data: unknown, path: string): unknown {
   let cur = data;
   for (const part of path.split('.')) {
@@ -1356,7 +1381,7 @@ export const adminCommands: Command[] = [
         (ctx.str('fields') ?? '').split(',').some((f) => f.trim() === 'value');
       if (wantsValue && !prefix) throw new UsageError('--raw / --field value need a <path>', ctx.command);
       // VM-1422: a path the config schema does not know is an error with the closest keys, before any call.
-      const schema = prefix ? configKeyCheck(prefix, ctx) : undefined;
+      if (prefix) configKeyCheck(prefix, ctx);
       const query = {
         ...(ctx.flag('effective') ? { effective: true } : {}),
         ...(ctx.flag('explain') ? { explain: true } : {}),
@@ -1388,8 +1413,14 @@ export const adminCommands: Command[] = [
       }
       // VM-1422: an unset key says so (and its default) instead of printing nothing.
       const shows = !ctx.json && ctx.str('field') === undefined && ctx.str('fields') === undefined;
-      if (prefix && schema && shows && virtual.value === undefined) {
-        const fallback = valueAtPath(schema.defaults, prefix);
+      if (prefix && shows && virtual.value === undefined) {
+        // The default from the master's explain (VM-1464: DEFAULT_CONFIG lives with the zod schemas).
+        const explained = doc.explain
+          ? doc
+          : global
+            ? await ctx.call('getConfig', { query: { explain: true } })
+            : await ctx.call('getProjectConfig', { params: { id: ctx.project() }, query: { explain: true } });
+        const fallback = valueAtPath(explainDefaults(explained), prefix);
         ctx.out(`${prefix}: not set (${doc.layer})`);
         if (fallback !== undefined) ctx.out(`  default: ${JSON.stringify(fallback)}`);
         return;
