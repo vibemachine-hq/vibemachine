@@ -326,7 +326,7 @@ describe('GitHub App permissions against what VibeMachine uses (VM-1420)', () =>
     issues: 'write',
     checks: 'read',
     statuses: 'read',
-    actions: 'read',
+    actions: 'write',
     workflows: 'write',
   };
   const EVENTS = ['push', 'pull_request', 'issues', 'status', 'workflow_job', 'workflow_run'];
@@ -356,7 +356,10 @@ describe('GitHub App permissions against what VibeMachine uses (VM-1420)', () =>
       ok: true,
       feature: 'clone, push, merge branches, tags and releases',
     });
-    expect(byName(r).get('actions')).toMatchObject({ required: 'read', feature: expect.stringMatching(/CI logs/) });
+    expect(byName(r).get('actions')).toMatchObject({
+      required: 'write',
+      feature: expect.stringMatching(/CI logs.*ci run/),
+    });
     expect(r.app_events?.every((e) => e.subscribed)).toBe(true);
     expect(r.permissions_note).toBeUndefined();
   });
@@ -365,7 +368,11 @@ describe('GitHub App permissions against what VibeMachine uses (VM-1420)', () =>
     const { actions: _gone, ...rest } = ALL;
     const g = scriptedGitHub({ installation: { permissions: rest, events: ['push', 'status'] } });
     const r = await new GitHubIntegrationAdapter({ fetch: g.fetch }).test(appCfg());
-    expect(byName(r).get('actions')).toMatchObject({ granted: null, required: 'read', ok: false });
+    expect(byName(r).get('actions')).toMatchObject({ granted: null, required: 'write', ok: false });
+    // Read only (VM-1470): starting workflows needs write, so it is reported too.
+    const ro = scriptedGitHub({ installation: { permissions: { ...ALL, actions: 'read' }, events: EVENTS } });
+    const r2 = await new GitHubIntegrationAdapter({ fetch: ro.fetch }).test(appCfg());
+    expect(byName(r2).get('actions')).toMatchObject({ granted: 'read', required: 'write', ok: false });
     expect(r.permissions?.filter((p) => !p.ok).map((p) => p.name)).toEqual(['actions']);
     expect(r.app_events?.filter((e) => !e.subscribed).map((e) => e.name)).toEqual([
       'pull_request',

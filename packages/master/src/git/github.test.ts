@@ -683,6 +683,166 @@ describe('GitHubProvider (VM-16)', () => {
     await expect(provider(denied.fetchFn).workflowRuns('shop')).rejects.toThrow('needs Actions read access');
   });
 
+  describe('CI runs: list, read, start (VM-1470)', () => {
+    const run = (id: number, extra: Record<string, unknown> = {}) => ({
+      id,
+      name: 'Nightly',
+      path: '.github/workflows/nightly.yml',
+      display_title: 'Nightly',
+      head_branch: 'develop',
+      head_sha: 'c'.repeat(40),
+      event: 'workflow_dispatch',
+      status: 'completed',
+      conclusion: 'failure',
+      html_url: `https://github.com/octo/shop/actions/runs/${id}`,
+      created_at: '2026-12-10T05:40:20Z',
+      run_started_at: '2026-12-10T05:40:30Z',
+      updated_at: '2026-12-10T06:23:33Z',
+      run_attempt: 1,
+      ...extra,
+    });
+
+    it('ciRuns lists runs in any state of one workflow and branch; a running one has no conclusion or duration', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/workflows/nightly.yml/runs': () => [
+          200,
+          { workflow_runs: [run(12, { status: 'in_progress', conclusion: null }), run(11)] },
+        ],
+      });
+      const runs = await provider(s.fetchFn).ciRuns('shop', {
+        workflow: '.github/workflows/nightly.yml',
+        branch: 'develop',
+        limit: 5,
+      });
+      expect(runs.map((r) => [r.id, r.status, r.conclusion, r.duration_s])).toEqual([
+        ['12', 'in_progress', null, null],
+        ['11', 'completed', 'failure', 2583],
+      ]);
+      expect(runs[1]).toMatchObject({
+        workflow: 'Nightly',
+        path: '.github/workflows/nightly.yml',
+        branch: 'develop',
+        event: 'workflow_dispatch',
+        url: 'https://github.com/octo/shop/actions/runs/11',
+        attempt: 1,
+        failed_jobs: [],
+      });
+      const q = new URL(s.calls.at(-1)!.url).searchParams;
+      expect(Object.fromEntries(q)).toEqual({ per_page: '5', branch: 'develop' });
+      // Without a workflow: every run of the repo.
+      const all = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [200, { workflow_runs: [run(1)] }] });
+      expect((await provider(all.fetchFn).ciRuns('shop')).map((r) => r.id)).toEqual(['1']);
+    });
+
+    it('ciRun reads one run with its failed jobs; unknown → null', async () => {
+      const s = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/runs/11': () => [200, run(11)],
+        'GET /repos/octo/shop/actions/runs/11/jobs': () => [
+          200,
+          {
+            jobs: [
+              { name: 'Nightly gate', conclusion: 'failure' },
+              { name: 'decide', conclusion: 'success' },
+            ],
+          },
+        ],
+      });
+      const r = await provider(s.fetchFn).ciRun('shop', '11');
+      expect(r).toMatchObject({ id: '11', conclusion: 'failure', failed_jobs: ['Nightly gate'] });
+      expect(await provider(s.fetchFn).ciRun('shop', '99')).toBeNull();
+    });
+
+    it('dispatchWorkflow starts the workflow on the ref and answers the run GitHub names', async () => {
+      const s = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/nightly.yml/dispatches': () => [
+          200,
+          { workflow_run_id: 13, run_url: 'https://api.github.com/repos/octo/shop/actions/runs/13' },
+        ],
+        'GET /repos/octo/shop/actions/runs/13': () => [200, run(13, { status: 'queued', conclusion: null })],
+      });
+      const r = await provider(s.fetchFn).dispatchWorkflow('shop', {
+        workflow: 'nightly.yml',
+        ref: 'develop',
+        inputs: { force: 'true' },
+      });
+      expect(r).toMatchObject({
+        workflow: 'nightly.yml',
+        ref: 'develop',
+        run: { id: '13', status: 'queued', conclusion: null },
+        runs_url: 'https://github.com/octo/shop/actions/workflows/nightly.yml',
+      });
+      expect(s.calls.find((c) => c.method === 'POST')!.body).toEqual({
+        ref: 'develop',
+        inputs: { force: 'true' },
+        return_run_details: true,
+      });
+    });
+
+    it('dispatchWorkflow on a server without run details: retried plain, the run looked up once', async () => {
+      const posts: unknown[] = [];
+      const s = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/nightly.yml/dispatches': (c) => {
+          posts.push(c.body);
+          return posts.length === 1
+            ? [422, { message: 'Invalid request. "return_run_details" is not a permitted key.' }]
+            : [204];
+        },
+        'GET /repos/octo/shop/actions/workflows/nightly.yml/runs': () => [
+          200,
+          {
+            workflow_runs: [
+              run(21, { status: 'queued', conclusion: null, created_at: new Date().toISOString() }),
+              run(20, { event: 'schedule' }),
+            ],
+          },
+        ],
+      });
+      const r = await provider(s.fetchFn).dispatchWorkflow('shop', { workflow: 'nightly.yml', ref: 'develop' });
+      expect(posts).toEqual([
+        { ref: 'develop', inputs: {}, return_run_details: true },
+        { ref: 'develop', inputs: {} },
+      ]);
+      expect(r.run?.id).toBe('21');
+    });
+
+    it("errors name the permission to add, the missing workflow or GitHub's refusal", async () => {
+      const denied = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/nightly.yml/dispatches': () => [
+          403,
+          { message: 'Resource not accessible by integration' },
+        ],
+        'GET /repos/octo/shop/actions/runs': () => [403, { message: 'Resource not accessible by integration' }],
+      });
+      await expect(
+        provider(denied.fetchFn).dispatchWorkflow('shop', { workflow: 'nightly.yml', ref: 'develop' }),
+      ).rejects.toThrow("needs the repository permission 'Actions: Read and write'");
+      await expect(provider(denied.fetchFn).ciRuns('shop')).rejects.toThrow(
+        "needs the repository permission 'Actions: Read'",
+      );
+      const missing = scripted(me);
+      await expect(
+        provider(missing.fetchFn).dispatchWorkflow('shop', { workflow: 'nope.yml', ref: 'develop' }),
+      ).rejects.toThrow('workflow nope.yml not found in shop');
+      const noTrigger = scripted({
+        ...me,
+        'POST /repos/octo/shop/actions/workflows/ci.yml/dispatches': () => [
+          422,
+          { message: "Workflow does not have 'workflow_dispatch' trigger" },
+        ],
+      });
+      const err = await provider(noTrigger.fetchFn)
+        .dispatchWorkflow('shop', { workflow: 'ci.yml', ref: 'develop' })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(GitProviderError);
+      expect(String(err)).toContain("Workflow does not have 'workflow_dispatch' trigger");
+    });
+  });
+
   describe('pipeline git steps (VM-1359)', () => {
     const MAIN = '1111111111111111111111111111111111111111';
     const TAGOBJ = '2222222222222222222222222222222222222222';

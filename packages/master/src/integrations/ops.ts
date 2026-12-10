@@ -164,6 +164,69 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       run: (cfg, args, t) => git(cfg).listComments!(repo(t), num(args)),
     },
     {
+      name: 'ci.runs',
+      kind: 'git',
+      summary: 'CI workflow runs of a repo in any state, newest first (GitHub Actions)',
+      write: false,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'workflow', type: 'string', required: false, description: 'only this workflow (file name or id)' },
+        { name: 'branch', type: 'string', required: false, description: 'only runs on this branch' },
+        { name: 'limit', type: 'integer', required: false, description: 'at most this many (default 20, max 100)' },
+      ],
+      has: (g) => !!g.ciRuns,
+      run: (cfg, args, t) =>
+        git(cfg).ciRuns!(repo(t), {
+          ...(typeof args.workflow === 'string' ? { workflow: args.workflow } : {}),
+          ...(typeof args.branch === 'string' ? { branch: args.branch } : {}),
+          ...(typeof args.limit === 'number' ? { limit: args.limit } : {}),
+        }),
+    },
+    {
+      name: 'ci.run',
+      kind: 'git',
+      summary: 'One CI workflow run: status, conclusion, duration, failed jobs',
+      write: false,
+      target: 'repo',
+      args: [repoArg, { name: 'id', type: 'string', required: true, description: "the host's run id" }],
+      has: (g) => !!g.ciRun,
+      run: async (cfg, args, t) => (await git(cfg).ciRun!(repo(t), String(args.id))) ?? null,
+    },
+    {
+      name: 'ci.dispatch',
+      kind: 'git',
+      summary: 'Start a workflow that has a manual trigger (workflow_dispatch) on a branch or tag',
+      write: true,
+      target: 'repo',
+      args: [
+        repoArg,
+        { name: 'workflow', type: 'string', required: true, description: 'workflow file name (nightly.yml) or id' },
+        { name: 'ref', type: 'string', required: false, description: "branch or tag (default: the repo's default)" },
+        {
+          name: 'inputs',
+          type: 'string',
+          required: false,
+          description: 'the workflow inputs as a JSON object of scalars, e.g. {"force":true}',
+        },
+      ],
+      has: (g) => !!g.dispatchWorkflow,
+      run: async (cfg, args, t) => {
+        const g = git(cfg);
+        const inputs = workflowInputs(args.inputs);
+        let ref = typeof args.ref === 'string' && args.ref.trim() ? args.ref.trim() : '';
+        if (!ref) {
+          ref = (await g.getRepo(repo(t)))?.defaultBranch ?? '';
+          if (!ref) throw HttpError.badRequest('give the ref: the repo has no default branch', { field: 'args.ref' });
+        }
+        return g.dispatchWorkflow!(repo(t), {
+          workflow: String(args.workflow),
+          ref,
+          ...(inputs ? { inputs } : {}),
+        });
+      },
+    },
+    {
       name: 'issue.comment',
       kind: 'git',
       summary: 'Comment on an issue',
@@ -177,6 +240,28 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
       },
     },
   ];
+}
+
+/** The `inputs` arg of `ci.dispatch`: a JSON object of scalars, as the strings GitHub takes (VM-1470). */
+export function workflowInputs(raw: unknown): Record<string, string> | undefined {
+  if (raw === undefined || raw === '') return undefined;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(String(raw));
+  } catch {
+    throw HttpError.badRequest('arg inputs must be a JSON object, e.g. {"force":true}', { field: 'args.inputs' });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw HttpError.badRequest('arg inputs must be a JSON object, e.g. {"force":true}', { field: 'args.inputs' });
+  }
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(parsed)) {
+    if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') {
+      throw HttpError.badRequest(`input ${k} must be a string, number or boolean`, { field: 'args.inputs' });
+    }
+    out[k] = String(v);
+  }
+  return out;
 }
 
 export class IntegrationOpsService {

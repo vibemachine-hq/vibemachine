@@ -59,8 +59,8 @@ export const GITHUB_APP_PERMISSIONS: readonly GitHubPermissionNeed[] = [
   },
   {
     name: 'actions',
-    required: 'read',
-    feature: 'CI logs and Actions follow-ups (workflow runs and jobs)',
+    required: 'write',
+    feature: 'CI logs and Actions follow-ups (workflow runs and jobs); starting workflows (vibem ci run)',
     kinds: ['git'],
   },
   {

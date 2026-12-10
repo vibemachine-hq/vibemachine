@@ -355,6 +355,44 @@ export interface WorkflowRunInfo {
   failed_jobs: string[];
 }
 
+/** A CI workflow run in any state (VM-1470: `vibem ci ls|run|wait`, the `ci.*` integration ops). */
+export interface CiRunInfo {
+  /** The host's id of the run. */
+  id: string;
+  /** The workflow's name (`Nightly`). */
+  workflow: string;
+  /** The workflow file in the repo (`.github/workflows/nightly.yml`); empty when the host does not say. */
+  path: string;
+  /** The run's title (often the head commit's message). */
+  title: string;
+  branch: string;
+  sha: string;
+  /** What started it: push, schedule, workflow_dispatch, … */
+  event: string;
+  /** queued, in_progress, waiting, requested, pending or completed (the host's word). */
+  status: string;
+  /** success, failure, cancelled, skipped, timed_out, … once completed, else null. */
+  conclusion: string | null;
+  url: string;
+  created_at: string;
+  started_at: string | null;
+  updated_at: string;
+  /** Seconds from start to the last update once completed, else null. */
+  duration_s: number | null;
+  attempt: number;
+  /** Names of the jobs that failed (one run read with `ciRun` and a failing conclusion; else empty). */
+  failed_jobs: string[];
+}
+
+/** A started workflow (VM-1470): the run when the host names it (at once or by a lookup right after), else null. */
+export interface CiDispatchResult {
+  workflow: string;
+  ref: string;
+  run: CiRunInfo | null;
+  /** The workflow's runs page, for when `run` is null. */
+  runs_url: string;
+}
+
 export interface GitProviderStatus {
   kind: GitProviderKind;
   ok: boolean;
@@ -513,6 +551,21 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
    * `branch` when given, completed at or after `since`; failing ones with their failed jobs' names.
    */
   workflowRuns?(repo: string, opts: { branch?: string; since?: string }): Promise<WorkflowRunInfo[]>;
+  /**
+   * CI workflow runs of a repo in any state, newest first (VM-1470: GitHub Actions): of one `workflow` (file name like
+   * `nightly.yml` or its id) and on `branch` when given, at most `limit` (default 20, max 100).
+   */
+  ciRuns?(repo: string, opts: { workflow?: string; branch?: string; limit?: number }): Promise<CiRunInfo[]>;
+  /** One CI workflow run with its failed jobs when it failed; null when the host does not know it. */
+  ciRun?(repo: string, id: string): Promise<CiRunInfo | null>;
+  /**
+   * Starts a workflow that has a manual trigger (GitHub: `workflow_dispatch`) on `ref` with `inputs` (VM-1470). Needs
+   * the host's permission to run workflows (GitHub: repository permission Actions: Read and write).
+   */
+  dispatchWorkflow?(
+    repo: string,
+    input: { workflow: string; ref: string; inputs?: Record<string, string> },
+  ): Promise<CiDispatchResult>;
   /**
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
    * `check_ci`); null when the ref does not exist.

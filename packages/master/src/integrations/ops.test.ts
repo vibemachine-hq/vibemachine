@@ -11,7 +11,7 @@ import { EventBus } from '../events/index.js';
 import { FakeGitProvider } from '../git/index.js';
 import { Redactor } from '../redact.js';
 import { InlineSecrets, SecretVault } from '../secrets/index.js';
-import { gitOps, IntegrationOpsService } from './ops.js';
+import { gitOps, IntegrationOpsService, workflowInputs } from './ops.js';
 import { IntegrationService } from './service.js';
 
 describe('git ops through a migrated git integration (VM-821)', () => {
@@ -193,5 +193,42 @@ describe('git ops through a migrated git integration (VM-821)', () => {
     const op = gitOps(() => git).find((o) => o.name === 'issue.comment')!;
     await op.run({} as never, { number: 4, body: 'Fixed in VM-1' }, { repo: 'shop-app' });
     expect(git.posted).toEqual([{ repo: 'shop-app', number: 4, body: 'Fixed in VM-1', close: false }]);
+  });
+
+  it('ci ops (VM-1470): list and read runs, start a workflow on the given ref or the repo default branch', async () => {
+    const calls: unknown[] = [];
+    const ci = {
+      ...git,
+      getRepo: async () => ({ defaultBranch: 'develop' }) as never,
+      ciRuns: async (repo: string, opts: unknown) => (calls.push(['ciRuns', repo, opts]), []),
+      ciRun: async (repo: string, id: string) => (calls.push(['ciRun', repo, id]), null),
+      dispatchWorkflow: async (repo: string, input: unknown) => (calls.push(['dispatch', repo, input]), { run: null }),
+    } as unknown as FakeGitProvider;
+    const byName = (n: string) => gitOps(() => ci).find((o) => o.name === n)!;
+    expect(['ci.runs', 'ci.run', 'ci.dispatch'].map((n) => [n, byName(n).write, byName(n).has(ci)])).toEqual([
+      ['ci.runs', false, true],
+      ['ci.run', false, true],
+      ['ci.dispatch', true, true],
+    ]);
+    expect(byName('ci.dispatch').has(git)).toBe(false);
+    const t = { repo: 'shop-app' };
+    await byName('ci.runs').run({} as never, { workflow: 'nightly.yml', limit: 3 }, t);
+    await byName('ci.run').run({} as never, { id: '42' }, t);
+    await byName('ci.dispatch').run({} as never, { workflow: 'nightly.yml', inputs: '{"force":true}' }, t);
+    await byName('ci.dispatch').run({} as never, { workflow: 'nightly.yml', ref: 'main' }, t);
+    expect(calls).toEqual([
+      ['ciRuns', 'shop-app', { workflow: 'nightly.yml', limit: 3 }],
+      ['ciRun', 'shop-app', '42'],
+      ['dispatch', 'shop-app', { workflow: 'nightly.yml', ref: 'develop', inputs: { force: 'true' } }],
+      ['dispatch', 'shop-app', { workflow: 'nightly.yml', ref: 'main' }],
+    ]);
+  });
+
+  it('workflowInputs takes a JSON object of scalars as strings', () => {
+    expect(workflowInputs(undefined)).toBeUndefined();
+    expect(workflowInputs('{"force":true,"n":2,"s":"x"}')).toEqual({ force: 'true', n: '2', s: 'x' });
+    expect(() => workflowInputs('[1]')).toThrow('JSON object');
+    expect(() => workflowInputs('nope')).toThrow('JSON object');
+    expect(() => workflowInputs('{"a":{"b":1}}')).toThrow('input a must be');
   });
 });
