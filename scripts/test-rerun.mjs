@@ -27,6 +27,31 @@ export function failedFiles(report, cwd = root) {
   return { files, unattributed: report.success === false && files.length === 0 };
 }
 
+/** Slowest test files by Vitest's per-file execution time (imports are excluded). */
+export function slowFiles(report, cwd = root) {
+  if (!report || !Array.isArray(report.testResults)) return [];
+  return report.testResults
+    .map((r) => {
+      const start = typeof r.startTime === 'number' ? r.startTime : Date.parse(r.startTime);
+      const end = typeof r.endTime === 'number' ? r.endTime : Date.parse(r.endTime);
+      return { file: relative(cwd, r.name), seconds: (end - start) / 1000 };
+    })
+    .filter((r) => Number.isFinite(r.seconds) && r.seconds >= 0)
+    .sort((a, b) => b.seconds - a.seconds);
+}
+
+function reportSlowFiles(report, cwd = root) {
+  const slow = slowFiles(report, cwd);
+  if (!slow.length) return;
+  console.log('\ntest: 10 slowest files (per-file test time; imports excluded):');
+  for (const { file, seconds } of slow.slice(0, 10)) console.log(`  ${seconds.toFixed(1)}s  ${file}`);
+  const overBudget = slow.filter((f) => f.seconds > 30);
+  if (overBudget.length) {
+    const names = overBudget.map((f) => `${f.file} (${f.seconds.toFixed(1)}s)`);
+    note(`unit test files over 30 s: ${names.join(', ')}`);
+  }
+}
+
 // vitest options that take the next argument as their value (anything else not starting with `-` is a file filter).
 const VALUE_OPTS = new Set([
   '-t',
@@ -107,6 +132,7 @@ function main(args) {
   const tmp = mkdtempSync(join(tmpdir(), 'vibem-test-rerun-'));
   try {
     const run1 = vitest(args, join(tmp, 'run1.json'));
+    reportSlowFiles(run1.report, process.cwd());
     if (run1.status === 0) return 0;
     const first = failedFiles(run1.report, process.cwd());
     if (!first || first.unattributed || !first.files.length) {

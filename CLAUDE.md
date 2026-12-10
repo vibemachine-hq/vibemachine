@@ -41,6 +41,11 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `VIBEM_TEST_CHUNK_FILES` (40) files, slow files first (`scripts/vitest-sequencer.mjs`); a new chunk starts fresh
   workers, which bounds what tests leak. Files needing a fresh process go in `ISOLATED` (`vitest.config.ts`).
   `VIBEM_TEST_SHUFFLE=<seed>` shuffles chunks and order (vitest's `--sequence.shuffle.files` does not apply).
+  New unit tests use the shared `memoryDb` template and fake clocks; build `buildApp()` once per file unless a test
+  changes the clock or global config. Use a real master + node or scenario world only for behavior that crosses the
+  node channel or starts real processes. Add rights checks as rows in `rights.e2e` / `scope-matrix`; never use fixed
+  sleeps. A test file taking over 20 s by itself is a finding to investigate. Keep files needing a fresh process in
+  `ISOLATED` and document why.
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a
   test alone, stretched by the load factor `VIBEM_E2E_LOAD` (default workers × 3 / CPUs, 1–4: ×3 with 8 workers on 8
