@@ -34,13 +34,24 @@ export interface RepoHistoryOptions {
 
 /**
  * Whether import provisions a new repo for an archived repo row (no remote given): every non-reference repo without a
- * remote, and those the source's provider hosted. Export bundles the history of exactly these (when they have one).
+ * remote, and those the source's built-in git hosted (task VM-1519; no `sourceKind` = an older archive: any
+ * provider). A repo of an external provider (GitHub, Gitea, …) is connected again by its URL instead. Export bundles
+ * the history of exactly these (when they have one).
  */
-export function provisionedOnImport(row: Record<string, unknown>, sourceProvider: string | null): boolean {
+export function provisionedOnImport(
+  row: Record<string, unknown>,
+  sourceProvider: string | null,
+  sourceKind?: string | null,
+): boolean {
   if (row.role === 'reference') return false;
   const remote = typeof row.remote === 'string' ? row.remote : '';
-  return !remote || (row.provider_access === true && sourceProvider !== null && sourceProvider !== 'none');
+  if (!remote) return true;
+  if (row.provider_access !== true || sourceProvider === null || sourceProvider === 'none') return false;
+  return sourceKind == null || sourceKind === BUILTIN_KIND;
 }
+
+/** Kind of the master's own git server: the only provider whose repos travel as bundles. */
+export const BUILTIN_KIND = 'builtin';
 
 const httpOnly = (remote: string) => /^https?:\/\//i.test(remote);
 

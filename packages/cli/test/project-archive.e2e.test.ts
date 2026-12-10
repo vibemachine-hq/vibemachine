@@ -10,8 +10,9 @@ import { startTestMaster, type TestMaster } from './master.js';
 let a: TestMaster;
 let b: TestMaster;
 beforeAll(async () => {
-  a = await startTestMaster();
-  b = await startTestMaster();
+  // The built-in git (VM-1519: only its repos are provisioned anew on import).
+  a = await startTestMaster({ providers: true });
+  b = await startTestMaster({ providers: true });
 });
 afterAll(async () => {
   await a.close();
@@ -61,8 +62,9 @@ describe('vibem project export / import (VM-23)', () => {
     const imp = await vibem(b, ['project', 'import', 'archive-demo.vibem-project.json.gz'], io);
     expect(imp.code, imp.err.join('\n')).toBe(0);
     expect(imp.out[0]).toMatch(/^imported archive-demo \([A-Z0-9]+, paused\)$/);
-    expect(imp.out.join('\n')).toContain('missing secrets (add them with vibem secret set): DEMO_TOKEN');
-    expect(imp.out.join('\n')).toContain('repo workspace (workspace): provisioned');
+    expect(imp.out).toContain('missing secrets (add them with vibem secret set or vibem secret import):');
+    expect(imp.out).toContain('  DEMO_TOKEN: run environment');
+    expect(imp.out.join('\n')).toContain('repo workspace (workspace): provisioned (new repo)');
     const target = b.db.repos.projects.getBySlug('archive-demo')!;
     expect(b.db.repos.tasks.list(target.id).map((t) => t.title)).toEqual(['First', 'Second']);
     expect(b.db.repos.memory.list(target.id).map((m) => m.title)).toEqual(['Use SQLite']);

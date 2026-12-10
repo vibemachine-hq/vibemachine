@@ -48,6 +48,8 @@ export const ProjectArchiveSecret = named(
     name: z.string(),
     /** Where it is used: `project` (scoped to the project), credentials, `reference`. */
     used_as: z.array(z.enum(['project', 'repo_credential', 'mirror_credential', 'reference'])),
+    /** Where exactly (task VM-1519): `repo app`, `mirror gh of repo app`, `mcp_servers search`, `project config`, … */
+    where: z.array(z.string()).optional(),
   }),
 );
 export type ProjectArchiveSecret = z.infer<typeof ProjectArchiveSecret>;
@@ -91,6 +93,12 @@ export const ProjectArchive = named(
       slug: z.string(),
       key_prefix: z.string(),
       git_provider: z.string().nullable(),
+      /**
+       * Kind of that provider (`builtin`, `gitea`, `github`, …; task VM-1519): only repos of the built-in git are
+       * bundled and provisioned anew on import; an external provider's repos are connected again by URL. Absent in
+       * older archives: their provider-hosted repos are provisioned anew as before.
+       */
+      git_provider_kind: z.string().nullable().optional(),
     }),
     options: z.object({ artifacts: z.boolean(), transcripts: z.boolean(), repos: z.boolean().optional() }),
     project: Row,
@@ -153,9 +161,10 @@ export const ProjectImportRepo = named(
     name: z.string(),
     role: z.string(),
     /**
-     * `provisioned`: the archived repo was hosted by the source's git provider; a new (empty) one is created on the
-     * target's provider (the workspace is seeded from the template). `kept`: an external remote, linked as before.
-     * `remote`: the remote given in `remotes`.
+     * `provisioned`: the archived repo was hosted by the source's built-in git (or, in older archives, any provider);
+     * a new one is created on the target's provider — filled from its bundle (`history`) or, without one, the
+     * workspace seeded from the template. `kept`: connected again to its remote (an external remote or a repo of an
+     * external git provider such as GitHub or Gitea, task VM-1519). `remote`: the remote given in `remotes`.
      */
     action: z.enum(['provisioned', 'kept', 'remote']),
     remote: z.string().nullable(),
@@ -175,8 +184,15 @@ export const ProjectImportResult = named(
     repos: z.array(ProjectImportRepo),
     /** Secret names the project uses that this master does not have: add them before runs need them. */
     missing_secrets: z.array(z.string()),
+    /** The same with where each is used (task VM-1519). */
+    missing_secret_uses: z.array(ProjectArchiveSecret).optional(),
     /** Global MCP servers and skills the config names that this master does not have. */
-    missing_refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),
+    missing_refs: z.object({
+      mcp_servers: z.array(z.string()),
+      skills: z.array(z.string()),
+      /** The source's external git provider (integration) when this master has none of that name (task VM-1519). */
+      git_providers: z.array(z.string()).optional(),
+    }),
     /** What was adapted (in-progress tasks reset, dropped credentials, …). */
     notes: z.array(z.string()),
   }),

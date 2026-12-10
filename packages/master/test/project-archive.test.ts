@@ -34,7 +34,8 @@ async function master(): Promise<Master> {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
-  const git = new FakeGitProvider();
+  // The built-in git (VM-1519: only its repos are provisioned anew on import).
+  const git = Object.assign(new FakeGitProvider(), { name: 'builtin' });
   const transcripts = new MemoryTranscriptStore();
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
@@ -165,7 +166,13 @@ describe('project export / import', () => {
     // Secret values never in the archive, names only.
     expect(text).not.toContain(SECRET_VALUE);
     expect(text.toLowerCase()).toContain('[redacted]');
-    expect(archive.secrets).toEqual([{ name: 'DEPLOY_TOKEN', used_as: ['project', 'reference'] }]);
+    expect(archive.secrets).toEqual([
+      {
+        name: 'DEPLOY_TOKEN',
+        used_as: ['project', 'reference'],
+        where: ['mcp_servers music-docs', 'run environment'],
+      },
+    ]);
     expect(archive.counts).toMatchObject({
       repos: 1,
       milestones: 1,
@@ -186,6 +193,7 @@ describe('project export / import', () => {
     const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, dry_run: true });
     expect(dry.status).toBe(201);
     expect(dry.body).toMatchObject({ dry_run: true, project: null, missing_secrets: ['DEPLOY_TOKEN'] });
+    expect(dry.body.missing_secret_uses).toEqual([archive.secrets[0]]);
     expect(dst.db.repos.projects.list().filter((p) => !p.internal)).toHaveLength(0);
 
     const imp = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive });

@@ -32,6 +32,14 @@ export async function readArchive(data: Uint8Array): Promise<ProjectArchive> {
   }
 }
 
+/** `provisioned` + history = bundled (task VM-1519); `kept` = connected to its remote. */
+function repoAction(x: ProjectImportResult['repos'][number]): string {
+  if (x.action === 'provisioned')
+    return x.history ? 'bundled (history pushed into a new repo)' : 'provisioned (new repo)';
+  if (x.action === 'kept') return 'connected';
+  return 'connected to the given remote';
+}
+
 export function importLines(r: ProjectImportResult): string[] {
   const counts = Object.entries(r.counts)
     .filter(([, n]) => n > 0)
@@ -42,12 +50,17 @@ export function importLines(r: ProjectImportResult): string[] {
       ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
       : 'dry run: nothing created',
     `entities: ${counts || 'none'}`,
-    ...r.repos.map(
-      (x) =>
-        `repo ${x.name} (${x.role}): ${x.action}${x.history ? ' with its history' : ''}${x.remote ? ` ${x.remote}` : ''}`,
-    ),
-    ...(r.missing_secrets.length
-      ? [`missing secrets (add them with vibem secret set): ${r.missing_secrets.join(', ')}`]
+    ...r.repos.map((x) => `repo ${x.name} (${x.role}): ${repoAction(x)}${x.remote ? ` ${x.remote}` : ''}`),
+    ...(r.missing_secret_uses?.length
+      ? [
+          'missing secrets (add them with vibem secret set or vibem secret import):',
+          ...r.missing_secret_uses.map((s) => `  ${s.name}: ${(s.where ?? s.used_as).join(', ')}`),
+        ]
+      : r.missing_secrets.length
+        ? [`missing secrets (add them with vibem secret set): ${r.missing_secrets.join(', ')}`]
+        : []),
+    ...(r.missing_refs.git_providers?.length
+      ? [`missing git providers (integrations): ${r.missing_refs.git_providers.join(', ')}`]
       : []),
     ...(r.missing_refs.mcp_servers.length ? [`missing MCP servers: ${r.missing_refs.mcp_servers.join(', ')}`] : []),
     ...(r.missing_refs.skills.length ? [`missing skills: ${r.missing_refs.skills.join(', ')}`] : []),

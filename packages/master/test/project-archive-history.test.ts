@@ -55,11 +55,13 @@ interface Master {
 const tmp = mkdtempSync(join(tmpdir(), 'vibem-history-it-'));
 let n = 0;
 
-async function master(maxBytes?: number): Promise<Master> {
+async function master(maxBytes?: number, kind = 'builtin'): Promise<Master> {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
   const git = new FakeGitProvider();
+  // The provider's kind (VM-1519): only the built-in git's repos travel as bundles.
+  (git as { name: string }).name = kind;
   const root = join(tmp, `m${++n}`);
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
@@ -228,4 +230,83 @@ describe('project archives with repo history (VM-774)', () => {
   });
 });
 
+describe('repos of an external git provider (VM-1519)', () => {
+  for (const kind of ['github', 'gitea']) {
+    it(`${kind}: no bundle even with repos; import connects them again by URL and names the missing provider`, async () => {
+      const ext = await master(undefined, kind);
+      try {
+        const p = (await ext.call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' })).body;
+        const remote = ext.db.repos.repos.getByName(p.id, 'workspace')!.remote;
+        const bare = barePath(ext, remote);
+        mkdirSync(bare, { recursive: true });
+        sh(bare, 'init', '--quiet', '--bare');
+        const work = mkdtempSync(join(tmp, 'work-'));
+        sh(work, 'init', '--quiet', '-b', 'main');
+        sh(work, 'commit', '--quiet', '--allow-empty', '-m', 'x');
+        sh(work, 'push', '--quiet', bare, 'main');
+        const archive = (await ext.call<ProjectArchive>('GET', '/projects/shop/export?repos=true')).body;
+        expect(archive.source).toMatchObject({ git_provider: kind, git_provider_kind: kind });
+        expect(archive.git_bundles).toEqual([]);
+        expect(archive.counts.repo_history).toBe(0);
+
+        const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, dry_run: true });
+        expect(dry.status).toBe(201);
+        expect(dry.body.repos).toEqual([{ name: 'workspace', role: 'workspace', action: 'kept', remote }]);
+        expect(dry.body.missing_refs.git_providers).toEqual([kind]);
+        expect(dry.body.notes.join('\n')).toContain(`git provider ${kind} (${kind}) is not on this master`);
+
+        const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, name: 'Shop copy' });
+        expect(done.status).toBe(201);
+        expect(done.body.repos[0]).toMatchObject({ action: 'kept', remote });
+        // Nothing provisioned or seeded on this master's git.
+        expect(dst.git.repos.size).toBe(0);
+        expect(dst.git.calls.filter((c) => c.startsWith('seedFiles'))).toEqual([]);
+      } finally {
+        await ext.app.close();
+        ext.db.close();
+      }
+    });
+  }
+
+  it('the built-in kind is recorded and keeps the bundle path', async () => {
+    await seed();
+    const archive = (await src.call<ProjectArchive>('GET', '/projects/shop/export?repos=true')).body;
+    expect(archive.source.git_provider_kind).toBe('builtin');
+    expect(archive.git_bundles).toHaveLength(1);
+    // An older archive (no kind) still provisions every provider-hosted repo.
+    const { git_provider_kind: _kind, ...source } = archive.source;
+    const old = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive: { ...archive, source },
+      dry_run: true,
+    });
+    expect(old.body.repos[0]).toMatchObject({ action: 'provisioned', history: true });
+  });
+});
+
 process.on('exit', () => rmSync(tmp, { recursive: true, force: true }));
+
+describe('the same external provider on the new master (VM-1519)', () => {
+  it('connects the repos with the integration of that name', async () => {
+    const { ProjectImporter } = await import('../src/projects/import.js');
+    const ext = await master(undefined, 'github');
+    try {
+      await ext.call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' });
+      const archive = (await ext.call<ProjectArchive>('GET', '/projects/shop/export?repos=true')).body;
+      const importer = new ProjectImporter({
+        db: dst.db,
+        projects: { create: () => Promise.reject(new Error('dry run creates nothing')) },
+        newId: () => 'x',
+        gitProviders: { get: (name: string) => (name === 'github' ? {} : undefined) },
+      });
+      const plan = await importer.import({ archive, dry_run: true }, 'owner');
+      expect(plan.repos[0]).toMatchObject({ action: 'kept' });
+      expect(plan.missing_refs.git_providers).toBeUndefined();
+      expect(plan.notes).toContain(
+        'git provider github (github): its repos are connected again with the provider of that name here',
+      );
+    } finally {
+      await ext.app.close();
+      ext.db.close();
+    }
+  });
+});

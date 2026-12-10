@@ -51,6 +51,8 @@ export interface ProjectExporterOptions {
   now?: () => string;
   /** Bundles repo history (task VM-774). */
   history?: Pick<RepoHistory, 'bundles'>;
+  /** Kind of the project's git provider (`builtin`, `github`, …; task VM-1519); undefined = unknown. */
+  providerKind?: (projectId: string) => string | undefined;
 }
 
 export class ProjectExporter {
@@ -69,7 +71,11 @@ export class ProjectExporter {
     if (!this.opts.history) throw HttpError.conflict('this master cannot export repo history');
     const hosted = this.opts.db.repos.repos
       .list(project.id)
-      .filter((r) => r.remote && provisionedOnImport(r as unknown as Record<string, unknown>, project.git_provider));
+      .filter(
+        (r) =>
+          r.remote &&
+          provisionedOnImport(r as unknown as Record<string, unknown>, project.git_provider, this.kindOf(project.id)),
+      );
     const bundles = await this.opts.history.bundles(hosted);
     const archive = this.export(project, options, actor);
     return {
@@ -78,6 +84,14 @@ export class ProjectExporter {
       counts: { ...archive.counts, repo_history: bundles.length },
       git_bundles: bundles,
     };
+  }
+
+  private kindOf(projectId: string): string | undefined {
+    try {
+      return this.opts.providerKind?.(projectId);
+    } catch {
+      return undefined;
+    }
   }
 
   export(project: Project, options: ProjectExportOptions = {}, actor = 'system'): ProjectArchive {
@@ -126,6 +140,7 @@ export class ProjectExporter {
     };
 
     const secrets = this.secrets(pid, entities, projectData);
+    const kind = this.kindOf(pid);
     const archive: ProjectArchive = {
       format: PROJECT_ARCHIVE_FORMAT,
       format_version: PROJECT_ARCHIVE_VERSION,
@@ -137,6 +152,7 @@ export class ProjectExporter {
         slug: project.slug,
         key_prefix: project.key_prefix,
         git_provider: project.git_provider,
+        ...(kind !== undefined ? { git_provider_kind: kind } : {}),
       },
       options: { artifacts: Boolean(options.artifacts), transcripts: Boolean(options.transcripts) },
       project: projectData,
@@ -181,27 +197,37 @@ export class ProjectExporter {
 
   /** Names of the secrets the project uses (scoped to it, repo credentials, `{{secret:…}}`). */
   private secrets(pid: string, entities: Record<ProjectArchiveEntity, Row[]>, project: Row): ProjectArchiveSecret[] {
-    const uses = new Map<string, Set<ProjectArchiveSecret['used_as'][number]>>();
-    const add = (name: unknown, as: ProjectArchiveSecret['used_as'][number]) => {
+    const uses = new Map<string, { as: Set<ProjectArchiveSecret['used_as'][number]>; where: Set<string> }>();
+    const add = (name: unknown, as: ProjectArchiveSecret['used_as'][number], where: string) => {
       if (typeof name !== 'string' || !name) return;
-      const set = uses.get(name) ?? new Set();
-      set.add(as);
-      uses.set(name, set);
+      const entry = uses.get(name) ?? { as: new Set(), where: new Set() };
+      entry.as.add(as);
+      entry.where.add(where);
+      uses.set(name, entry);
     };
     const { secrets } = this.opts.db.repos;
-    for (const s of secrets.listForProject(pid)) add(s.name, 'project');
+    for (const s of secrets.listForProject(pid)) add(s.name, 'project', 'run environment');
     for (const repo of entities.repos) {
-      add(repo.credential, 'repo_credential');
-      for (const m of (repo.mirrors as { credential?: string | null }[] | null) ?? []) {
-        add(m.credential, 'mirror_credential');
+      add(repo.credential, 'repo_credential', `repo ${String(repo.name)}`);
+      for (const m of (repo.mirrors as { name?: string; credential?: string | null }[] | null) ?? []) {
+        add(m.credential, 'mirror_credential', `mirror ${m.name ?? '?'} of repo ${String(repo.name)}`);
       }
     }
+    // `{{secret:NAME}}` references, named by the row that holds them (task VM-1519).
+    const refsIn = (value: unknown, where: string) => {
+      for (const m of JSON.stringify(value).matchAll(SECRET_REF)) add(m[1], 'reference', where);
+    };
+    refsIn(project, 'project config');
     const { runs: _runs, history: _history, ...configLike } = entities;
-    const text = JSON.stringify([project, configLike]);
-    for (const m of text.matchAll(SECRET_REF)) add(m[1], 'reference');
+    for (const [entity, rows] of Object.entries(configLike) as [string, Row[]][]) {
+      for (const row of rows) {
+        const label = row.name ?? row.key ?? row.title ?? row.id;
+        refsIn(row, `${entity} ${typeof label === 'string' ? label : '?'}`);
+      }
+    }
     return [...uses.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([name, set]) => ({ name, used_as: [...set].sort() }));
+      .map(([name, e]) => ({ name, used_as: [...e.as].sort(), where: [...e.where].sort() }));
   }
 
   /** Global (non-built-in) MCP servers and custom skills whose names the project's config mentions. */

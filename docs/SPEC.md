@@ -4321,6 +4321,11 @@ tags, base64) of every repo import would provision anew; the master fetches it w
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or
 passes `--remote`). Import verifies each bundle and pushes it into the repo provisioned for it instead of the template
 seed, before the branches are protected; a failed push undoes the project like any provisioning failure.
+Built-in repos only (task VM-1519, owner decision 2026-12-10): only repos of the master's built-in git are bundled
+and provisioned anew; repos of an external provider (GitHub, GitLab, Gitea, …) are connected again by URL and the
+project takes the provider of the same name on the target (missing: linked by URL only, named in
+`missing_refs.git_providers`). The archive records the provider's kind (`source.git_provider_kind`; older archives
+without it keep the previous rule). Missing secrets come with where they are used (`missing_secret_uses`).
 Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
 transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos

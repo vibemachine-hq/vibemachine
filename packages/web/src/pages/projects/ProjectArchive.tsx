@@ -139,14 +139,17 @@ export function ExportProjectCard({ project }: { project: Project }) {
 
 const REPO_ACTION: Record<ProjectImportResult['repos'][number]['action'], string> = {
   provisioned: 'new empty repo on this master’s git provider',
-  kept: 'linked to its remote as before',
+  kept: 'connected to its remote again',
   remote: 'linked to the given remote',
 };
 
 /** What a dry run (or the import) reported: repos, missing secrets and references, notes. */
 export function ImportPlan({ result }: { result: ProjectImportResult }) {
   const missing = [
-    ...result.missing_secrets.map((s) => `secret ${s}`),
+    ...(result.missing_secret_uses
+      ? result.missing_secret_uses.map((s) => `secret ${s.name} (${(s.where ?? s.used_as).join(', ')})`)
+      : result.missing_secrets.map((s) => `secret ${s}`)),
+    ...(result.missing_refs.git_providers ?? []).map((s) => `git provider ${s}`),
     ...result.missing_refs.mcp_servers.map((s) => `MCP server ${s}`),
     ...result.missing_refs.skills.map((s) => `skill ${s}`),
   ];

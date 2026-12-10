@@ -28,7 +28,7 @@ import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/bus.js';
 import type { TranscriptStore } from '../transcripts/store.js';
 import { searchRows } from '../transcripts/service.js';
-import { provisionedOnImport, type RepoHistory } from './history.js';
+import { BUILTIN_KIND, provisionedOnImport, type RepoHistory } from './history.js';
 import type { ProjectService, SecretLookup } from './service.js';
 
 type Row = Record<string, unknown>;
@@ -51,6 +51,8 @@ export interface ProjectImporterOptions {
   newId: () => string;
   /** Pushes archived repo history into provisioned repos (task VM-774). */
   history?: Pick<RepoHistory, 'verify' | 'push'>;
+  /** This master's git providers by name (task VM-1519: an external provider's repos connect to the same one). */
+  gitProviders?: { get(name: string): unknown };
 }
 
 /** Tables the archived entity arrays go into (artifacts are a manifest only: their content stays on the source). */
@@ -130,6 +132,7 @@ export class ProjectImporter {
     for (const n of mcpTaken) notes.push(`MCP server ${n} exists on this master: the archived one is not imported`);
     const counts = this.counts(archive, mcpTaken);
     const missing = this.missing(archive);
+    const gitProvider = input.git_provider ?? this.sameProvider(archive, repos, notes, missing.missing_refs);
     const histories = await this.planHistory(archive, repos, notes);
     const repoReport = repos.map((r) => ({
       name: r.input.name,
@@ -150,7 +153,7 @@ export class ProjectImporter {
         description: str(source.description) ?? '',
         kind,
         ...(keyPrefix ? { key_prefix: keyPrefix } : {}),
-        ...(input.git_provider ? { git_provider: input.git_provider } : {}),
+        ...(gitProvider ? { git_provider: gitProvider } : {}),
         repos: repos.map((r) => r.input),
       },
       actor,
@@ -224,6 +227,32 @@ export class ProjectImporter {
     return out;
   }
 
+  /**
+   * The provider of a project whose repos an external git provider hosted (task VM-1519): the integration of the same
+   * name here, so its repos keep provider access (tokens, merges, issues). None of that name: the repos stay linked by
+   * URL and the result names the missing provider.
+   */
+  private sameProvider(
+    archive: ProjectArchive,
+    repos: PlannedRepo[],
+    notes: string[],
+    missingRefs: ProjectImportResult['missing_refs'],
+  ): string | undefined {
+    const { git_provider: name, git_provider_kind: kind } = archive.source;
+    if (!name || kind == null || kind === BUILTIN_KIND || kind === 'none') return undefined;
+    if (!repos.some((r) => r.action === 'kept' && r.row.provider_access === true)) return undefined;
+    if (this.opts.gitProviders?.get(name)) {
+      notes.push(`git provider ${name} (${kind}): its repos are connected again with the provider of that name here`);
+      return name;
+    }
+    missingRefs.git_providers = [name];
+    notes.push(
+      `git provider ${name} (${kind}) is not on this master: its repos are linked by URL only; add the integration ` +
+        `(Settings › Integrations) and move the project to it (vibem project move-git <project> --to ${name})`,
+    );
+    return undefined;
+  }
+
   /** Re-links the archived repos (see the file comment). */
   private planRepos(archive: ProjectArchive, remotes: Record<string, string>, notes: string[]): PlannedRepo[] {
     const rows = archive.entities.repos;
@@ -241,8 +270,9 @@ export class ProjectImporter {
       const override = remotes[name];
       let action: PlannedRepo['action'];
       if (override !== undefined) action = 'remote';
-      else if (provisionedOnImport(row, archive.source.git_provider)) action = 'provisioned';
-      else action = 'kept';
+      else if (provisionedOnImport(row, archive.source.git_provider, archive.source.git_provider_kind)) {
+        action = 'provisioned';
+      } else action = 'kept';
       const target = action === 'remote' ? override : action === 'kept' ? remote : undefined;
       let credential = str(row.credential) ?? null;
       if (credential && (!target || (secrets && !secrets.get(credential)))) {
@@ -458,11 +488,15 @@ export class ProjectImporter {
     return out;
   }
 
-  private missing(archive: ProjectArchive): Pick<ProjectImportResult, 'missing_secrets' | 'missing_refs'> {
+  private missing(
+    archive: ProjectArchive,
+  ): Pick<ProjectImportResult, 'missing_secrets' | 'missing_secret_uses' | 'missing_refs'> {
     const secrets = this.opts.secrets;
     const { mcpCatalog, skills } = this.opts.db.repos;
+    const missingSecrets = secrets ? archive.secrets.filter((s) => !secrets.get(s.name)) : [];
     return {
-      missing_secrets: secrets ? archive.secrets.map((s) => s.name).filter((n) => !secrets.get(n)) : [],
+      missing_secrets: missingSecrets.map((s) => s.name),
+      missing_secret_uses: missingSecrets,
       missing_refs: {
         mcp_servers: archive.refs.mcp_servers.filter((n) => mcpCatalog.get(n) === undefined),
         skills: archive.refs.skills.filter((n) => !skills.byName(null, n)),
