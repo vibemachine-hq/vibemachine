@@ -4,7 +4,7 @@
 // (`controller:<project>`), the same API and scope checks the built-in vibem MCP server uses.
 import { editedMessageOf, type Run, type Task } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
-import { createWorld, until, type World } from './scenarios/world.js';
+import { createWorld, type World } from './scenarios/world.js';
 
 let world: World | undefined;
 afterEach(async () => {
@@ -15,14 +15,13 @@ afterEach(async () => {
 const CLAUDE = { provider: 'claude', model: 'claude-haiku-5-5', effort: 'low', max_run_minutes: 2 };
 
 async function status(w: World, id: string, wanted: string[]): Promise<Run> {
-  return until(
-    () => {
-      const r = w.db.repos.runs.get(id) as Run | undefined;
-      return r && wanted.includes(r.status) ? r : null;
-    },
-    30_000,
-    `run ${id} to be ${wanted.join('|')}`,
-  );
+  const end = Date.now() + 30_000;
+  let run = w.db.repos.runs.get(id) as Run | undefined;
+  while (run && !wanted.includes(run.status)) {
+    run = await w.waitForRunStateChange(id, run.status, end - Date.now());
+  }
+  if (!run) throw new Error(`run ${id} is missing`);
+  return run;
 }
 
 /** Polls an async condition (world's `until` is synchronous). */
