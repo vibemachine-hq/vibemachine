@@ -171,7 +171,13 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
       ] as const) {
         await page.goto(`${base()}${path}`);
         await settle(page);
-        expect(await main.evaluate((m) => m.scrollHeight > m.clientHeight * 1.5), `${name}: long enough`).toBe(true);
+        // The routed transcript renders after settle() under load: wait for it instead of measuring once (VM-1467).
+        await expect
+          .poll(() => main.evaluate((m) => m.scrollHeight > m.clientHeight * 1.5), {
+            message: `${name}: long enough`,
+            timeout: loadMs(10_000),
+          })
+          .toBe(true);
         for (const at of [0, 0.5, 1]) {
           await main.evaluate((m, f) => (m.scrollTop = (m.scrollHeight - m.clientHeight) * f), at);
           await expect(bar).toBeInViewport({ ratio: 1 });
@@ -272,9 +278,12 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
       await expect(composer).toBeInViewport();
       // Long: the page scrolls, and it opens at the end with the newest row right above the composer.
       const main = page.locator('#main');
-      expect(await main.evaluate((m) => m.scrollHeight > m.clientHeight * 2), 'transcript several screens long').toBe(
-        true,
-      );
+      await expect
+        .poll(() => main.evaluate((m) => m.scrollHeight > m.clientHeight * 2), {
+          message: 'transcript several screens long',
+          timeout: loadMs(10_000),
+        })
+        .toBe(true);
       await expect
         .poll(() => main.evaluate((m) => m.scrollHeight - m.clientHeight - m.scrollTop), { timeout: loadMs(5000) })
         .toBeLessThan(2);
