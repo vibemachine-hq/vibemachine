@@ -4,7 +4,7 @@
 import type { InboxItem, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -17,7 +17,7 @@ let app: FastifyInstance;
 let owner: string;
 let project: Project;
 
-beforeEach(async () => {
+beforeAll(async () => {
   mdb = memoryDb();
   const tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
@@ -30,7 +30,7 @@ beforeEach(async () => {
     git: new FakeGitProvider(),
   });
 });
-afterEach(async () => {
+afterAll(async () => {
   await app.close();
   mdb.close();
 });
