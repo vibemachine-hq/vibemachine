@@ -4479,3 +4479,26 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in the handoff, so runs and the controller see which tests failed without the owner pasting the log. The tail and
   highlights are cut on the master (timestamps and colours removed, at most five jobs and 96 KiB each) rather than
   handing over whole logs, which run to megabytes; the download redirect is followed without the token.
+- **2026-12-10 — Release notes since the previous release (task VM-1477).** Owner request: every release and
+  pre-release says what changed — a release since the previous release (all nightlies together), a nightly since the
+  previous pre-release. One generator (`scripts/release.mjs changes`) groups the commits between two refs by task key
+  into Security, Features, Fixes and Other and folds tests/CI/release chores into a count. A release no longer needs a
+  hand-written CHANGELOG.md section (one written by hand still wins): the Release workflow generates it, with the
+  `## Unreleased` notes on top, and commits it to develop afterwards, because the tag's commit on main cannot change
+  and the version bump is automatic (VM-1479). Task titles are only used where the task list is at hand (`--tasks`);
+  in GitHub Actions the commit subjects name the entries.
+- **2026-12-10 — Nightlies are GitHub pre-releases (task VM-1476).** Owner decision: every nightly published from
+  main keeps its own tag `X.Y.Z-nightly.YYYYMMDD` and gets a GitHub pre-release (never Latest) with the release files
+  and the notes since the previous pre-release, published by images.yml's *Nightly pre-release* job right after its
+  images, so it never exists without them. The moving git tag `nightly` is removed: the update check takes a
+  nightly's notes and commit from its pre-release (the image tag `nightly` stays). The newest 14 nightlies are kept;
+  older ones lose pre-release and git tag together (their GHCR images stay). A second main push on one day moves
+  that day's tag and replaces its pre-release rather than inventing a second version of the day.
+- **2026-12-10 — Versions move by themselves (task VM-1479).** Owner decisions: develop's package.json always carries
+  the version the next release gets. The release pipeline tags main and then moves develop to the next patch (git
+  `set_version`, one commit through the repo host; nothing when develop is ahead already), so nightlies take
+  package.json's version as it is (no next-patch arithmetic, except when main still carries a tagged version) and
+  pressing release again after a nightly releases the next patch. Minor and major versions are the owner's: the
+  `set-version` pipeline (approval) sets a higher version on develop. The files that carry the version are listed in
+  the pipelines (eight today) rather than discovered, so a new package must be added there. The one-line installer
+  uses the latest release's install.sh (`releases/latest/download/install.sh`), never main's; nightlies install by tag.

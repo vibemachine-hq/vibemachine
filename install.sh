@@ -2,14 +2,14 @@
 # VibeMachine installer (tasks VM-1332, VM-1333): installs a master, or a node that joins one, with Docker Compose
 # from the published images.
 #
-#   curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+#   curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 #   curl -fsSL …/install.sh | sh -s -- --version v0.5.0 --port 3100
 #   curl -fsSL …/install.sh | sh -s -- --role node --version v0.5.0 --master https://<master>:3100 --token <join token>
 #
 # Options:
 #   --role master|node  what to install (default master); the master's Nodes › Add node prints the node line
 #   --version <tag>   release to install: vX.Y.Z (default: the latest stable release), vX.Y.Z-rc.N, a nightly
-#                     X.Y.Z-nightly.YYYYMMDD or nightly (the newest), or main / sha-<short>;
+#                     X.Y.Z-nightly.YYYYMMDD or nightly (the newest nightly pre-release), or main / sha-<short>;
 #                     a node takes its master's (the Add node line pins it)
 #   --dir <path>      install directory (default /opt/vibemachine, a node /opt/vibemachine-node): compose files,
 #                     .env, the node's data dir
@@ -22,6 +22,22 @@
 #                     refused (exit 3, nothing changed) when the tag points at another image now; a re-run of the same
 #                     version keeps the pin, another version drops it
 #   --from-source     clone the release with git and build the images on this machine instead of pulling them
+#   --native          install standalone as systemd services instead of containers (VM-1484, run it as root, e.g.
+#                     `curl … | sudo sh -s -- --native`): downloads the release's bundle for this machine
+#                     (vibemachine-<version>-linux-<arch>.tar.gz), checks its .sha256 and runs its own installer;
+#                     --role master installs the master with its node (master+node), node a node. Runs go into Docker
+#                     containers: Docker Engine is installed for that (apt docker.io) unless it is there or --no-docker
+#                     (then runs use the host runtime, systemd units: weaker isolation). --memory-max <size> and
+#                     --user <user> go to the bundle's installer; --uninstall [--purge] removes a native install
+#   --update          update the install on this machine in place (VM-1485), Docker or native, master or node: found
+#                     from what is installed (--dir or --native pick one). To --version, else the newest release of
+#                     --channel stable (default) or prerelease (nightlies and release candidates too). Docker: the
+#                     target image pinned by its digest, a master backup, the target release's install.sh, health
+#                     check; a failure rolls back (the previous version with the backup restored). Native: the bundle
+#                     checked against its .sha256, then `vibem self-update` (backup, switch, restart, health check,
+#                     rollback). A node never goes ahead of its master's version; already on the target = nothing to
+#                     do. Exit 0 updated, 1 rolled back, 2 failed, 3 refused (nothing changed). --force skips the
+#                     master check and re-installs the same version
 #   --no-start        only write the files (edit .env, then run install.sh again or docker compose up -d)
 #   --uninstall       stop and remove the containers; data stays (--purge: also the data volumes and --dir)
 #
@@ -33,6 +49,8 @@
 set -eu
 
 REPO=vibemachine-hq/vibemachine
+# Where a release's files are (`<url>/download/<tag>/<file>`, file:// works in tests).
+RELEASES_URL="${VIBEM_INSTALL_RELEASES_URL:-https://github.com/$REPO/releases}"
 # Test hooks: where the compose files and the release list come from (file:// works), an extra compose file and the
 # compose project name (a test must never touch a real `vibem` project on the same Docker).
 RAW_URL="${VIBEM_INSTALL_RAW_URL:-https://raw.githubusercontent.com/$REPO}"
@@ -57,6 +75,13 @@ from_source=0
 no_start=0
 uninstall=0
 purge=0
+native=0
+no_docker=0
+memory_max=""
+svc_user=""
+update=0
+channel=""
+force=0
 
 say() { printf '%s\n' "$*"; }
 step() { printf '\n==> %s\n' "$*"; }
@@ -78,20 +103,36 @@ while [ $# -gt 0 ]; do
     --port) need_value "$@"; port="$2"; shift 2 ;;
     --host) need_value "$@"; host="$2"; shift 2 ;;
     --from-source) from_source=1; shift ;;
+    --native) native=1; shift ;;
+    --no-docker) no_docker=1; shift ;;
+    --memory-max) need_value "$@"; memory_max="$2"; shift 2 ;;
+    --user) need_value "$@"; svc_user="$2"; shift 2 ;;
     --no-start) no_start=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
+    --update) update=1; shift ;;
+    --channel) need_value "$@"; channel="$2"; shift 2 ;;
+    --force) force=1; shift ;;
     -h | --help) sed -n '/^set -eu/q;2,$p' "$0" 2>/dev/null || say "see https://github.com/$REPO/blob/main/install.sh"; exit 0 ;;
     *) die "unknown option $1 (--help lists them)" ;;
   esac
 done
 case "$port" in '' | *[!0-9]*) die "--port must be a number" ;; esac
+dir_given="$dir"
 case "$role" in
   master) dir="${dir:-/opt/vibemachine}"; PROJECT="${PROJECT:-vibem}" ;;
   node) dir="${dir:-/opt/vibemachine-node}"; PROJECT="${PROJECT:-vibem-node}" ;;
   *) die "--role is master or node" ;;
 esac
 [ "$purge" = 0 ] || [ "$uninstall" = 1 ] || die "--purge goes with --uninstall"
+case "$channel" in '' | stable | prerelease) ;; *) die "--channel is stable or prerelease" ;; esac
+if [ "$update" = 1 ]; then
+  [ "$uninstall" = 0 ] && [ -z "$digest" ] && [ "$no_start" = 0 ] ||
+    die "--update goes without --uninstall, --digest (it pins the target's digest itself) and --no-start"
+  [ -z "$version" ] || [ -z "$channel" ] || die "--update takes --version or --channel, not both"
+else
+  [ -z "$channel" ] && [ "$force" = 0 ] || die "--channel and --force go with --update"
+fi
 if [ -n "$digest" ]; then
   printf '%s' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || die "--digest is sha256:<64 hex digits>"
   [ "$from_source" = 0 ] || die "--digest pins a published image: not with --from-source"
@@ -118,6 +159,226 @@ version_ge() {
   [ "$(printf '%s\n%s\n' "$2" "$1" | sort -t. -k1,1n -k2,2n -k3,3n | head -n1)" = "$2" ]
 }
 
+# The newest release (`releases/latest`), or with `nightly` the newest nightly pre-release; empty when none is found.
+release_tag() {
+  t="$(mktemp)"
+  if [ "$1" = prerelease ]; then
+    # The newest release of any kind (GitHub lists them newest first): a nightly, a candidate or a release.
+    fetch "$API_URL/releases" "$t" 2>/dev/null || true
+    sed -n 's/.*"tag_name": *"\(v\{0,1\}[0-9][0-9.]*[^"]*\)".*/\1/p' "$t" | head -n1
+  elif [ "$1" = nightly ]; then
+    # VM-1476: no moving `nightly` git tag; GitHub lists releases newest first.
+    fetch "$API_URL/releases" "$t" 2>/dev/null || true
+    sed -n 's/.*"tag_name": *"\([0-9][0-9.]*-nightly\.[0-9]\{8\}\)".*/\1/p' "$t" | head -n1
+  else
+    fetch "$API_URL/releases/latest" "$t" 2>/dev/null || true
+    sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$t" | head -n1
+  fi
+  rm -f "$t"
+}
+
+# ver_gt <a> <b>: version a is newer than b (X.Y.Z[-pre], a leading v ignored; a pre-release such as a nightly is older
+# than its release; pre-releases of one version compare as text, nightly.YYYYMMDD by date).
+ver_gt() {
+  awk -v a="${1#v}" -v b="${2#v}" '
+    function core(s) { sub(/[-+].*/, "", s); return s }
+    function pre(s) { sub(/[+].*/, "", s); return index(s, "-") ? substr(s, index(s, "-") + 1) : "" }
+    BEGIN {
+      split(core(a), x, "."); split(core(b), y, ".")
+      for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+      pa = pre(a); pb = pre(b)
+      if (pa == pb) exit 1
+      if (pa == "") exit 0
+      if (pb == "") exit 1
+      exit !(pa > pb)
+    }'
+}
+is_semver() { printf '%s' "${1#v}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$'; }
+
+# master_version <url> [<node binary>]: the version the master's public GET /api/v1/version names, empty when it does
+# not answer. Only that public version is read, nothing is sent: the internal CA is not checked for it (the join pin
+# guards the node's own connection).
+master_version() {
+  if [ -n "${2:-}" ] && [ -x "$2" ]; then
+    NODE_TLS_REJECT_UNAUTHORIZED=0 "$2" -e "fetch(process.argv[1] + '/api/v1/version', { signal: AbortSignal.timeout(10000) })
+      .then((r) => r.json()).then((b) => console.log(b.version ?? ''), () => {})" "${1%/}" 2>/dev/null || true
+    return
+  fi
+  t="$(mktemp)"
+  if command -v curl >/dev/null 2>&1; then curl -fsSk --max-time 10 "${1%/}/api/v1/version" -o "$t" 2>/dev/null || true
+  elif command -v wget >/dev/null 2>&1; then wget -q --no-check-certificate -T 10 -O "$t" "${1%/}/api/v1/version" 2>/dev/null || true; fi
+  sed -n 's/.*"version": *"\([^"]*\)".*/\1/p' "$t" | head -n1
+  rm -f "$t"
+}
+# check_master <url> [<node binary>]: a node never goes ahead of its master (--force skips the check).
+check_master() {
+  [ "$force" = 0 ] || return 0
+  is_semver "$version" || { say "warning: $version is no release version: not compared with the master's"; return 0; }
+  mv="$(master_version "$@")"
+  [ -n "$mv" ] || die "cannot read the master's version at $1/api/v1/version (update the master first; --force skips the check)"
+  if ver_gt "$version" "$mv"; then
+    printf 'install.sh: the master at %s runs %s: a node never goes ahead of its master. Update the master first (or --version v%s). Nothing changed.\n' \
+      "$1" "$mv" "${mv#v}" >&2
+    exit 3
+  fi
+  say "Master at $1 runs $mv."
+}
+
+# get_bundle <prefix>: downloads $name.tar.gz of $version and its .sha256 into $work (next to <prefix>, not in /tmp:
+# the bundle's installer and its Node.js run from there, and /tmp is often noexec) and checks it.
+get_bundle() {
+  step "Downloading $name"
+  mkdir -p "$(dirname "$1")"
+  work="$(mktemp -d "$(dirname "$1")/.vibemachine-install.XXXXXX")"
+  trap 'rm -rf "$work"' EXIT
+  fetch "$RELEASES_URL/download/$version/$name.tar.gz" "$work/$name.tar.gz" ||
+    die "could not download $name.tar.gz of $version (releases before 0.5.1 have no bundles: pass --version)"
+  fetch "$RELEASES_URL/download/$version/$name.tar.gz.sha256" "$work/$name.tar.gz.sha256" ||
+    die "could not download $name.tar.gz.sha256 of $version"
+  (cd "$work" && sha256sum -c "$name.tar.gz.sha256" >/dev/null) || die "$name.tar.gz does not match its checksum: refused"
+  say "checksum ok"
+}
+
+# ── Update (VM-1485) ─────────────────────────────────────────────────────────
+# Which install: --native, --dir, or what this machine has (a native install.conf, a Docker install's .env).
+kind=""
+if [ "$update" = 1 ]; then
+  conf="${VIBEM_INSTALL_CONF:-/etc/vibemachine/install.conf}"
+  if [ "$native" = 1 ]; then
+    kind=native
+  elif [ -n "$dir_given" ]; then
+    kind=docker
+  else
+    [ ! -f "$conf" ] || kind=native
+    for d in /opt/vibemachine /opt/vibemachine-node; do
+      [ -f "$d/.env" ] || continue
+      [ -z "$kind" ] || die "more than one install here ($([ "$kind" = native ] && echo "$conf" || echo "$dir/.env"), $d/.env): pass --native or --dir <dir>"
+      kind=docker
+      dir="$d"
+    done
+  fi
+  [ -n "$kind" ] || die "no VibeMachine install found ($conf, /opt/vibemachine/.env, /opt/vibemachine-node/.env): pass --dir <dir> or --native"
+  if [ -z "$version" ]; then
+    version="$(release_tag "${channel:-latest}")"
+    [ -n "$version" ] || die "could not find the newest ${channel:-stable} release on GitHub; pass --version vX.Y.Z"
+  elif [ "$version" = nightly ]; then
+    version="$(release_tag nightly)"
+    [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD"
+  fi
+fi
+if [ "$kind" = native ]; then
+  [ "$(id -u)" = 0 ] || die "a native install updates as root (curl … | sudo sh -s -- --update)"
+  [ -f "$conf" ] || die "no native VibeMachine install here ($conf is missing)"
+  cv() { sed -n "s/^$1=//p" "$conf" | head -n1; }
+  prefix="$(cv VIBEM_INSTALL_PREFIX)"
+  current="$(cv VIBEM_INSTALL_VERSION)"
+  nrole="$(cv VIBEM_INSTALL_ROLE)"
+  arch="$(cv VIBEM_INSTALL_ARCH)"
+  nbin="$(cv VIBEM_INSTALL_BIN)"
+  [ -n "$prefix" ] && [ -n "$arch" ] && [ -x "${nbin:-/usr/local/bin}/vibem" ] || die "$conf does not describe a working install"
+  case "$version" in
+    v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
+    *) die "a native install updates to a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD), not $version" ;;
+  esac
+  say "VibeMachine $nrole (native, linux/$arch): ${current:-?} → ${version#v}"
+  if [ "${current#v}" = "${version#v}" ] && [ "$force" = 0 ]; then
+    say "Already on ${version#v}: nothing to do."
+    exit 0
+  fi
+  if [ "$nrole" = node ]; then
+    ndata="$(cv VIBEM_INSTALL_DATA)"
+    murl="$(sed -n 's/.*"master": *"\([^"]*\)".*/\1/p' "${ndata:-/var/lib/vibemachine}/node/node.json" 2>/dev/null | head -n1)"
+    [ -n "$murl" ] || die "no master URL in ${ndata:-/var/lib/vibemachine}/node/node.json"
+    check_master "$murl" "$prefix/current/node/bin/node"
+  fi
+  name="vibemachine-${version#v}-linux-$arch"
+  get_bundle "$prefix"
+  sum="$(awk '{ print $1; exit }' "$work/$name.tar.gz.sha256")"
+  step "Updating (vibem self-update: backup, switch, restart, health check, rollback on a failure)"
+  set -- self-update --to "$work/$name.tar.gz" --sha256 "$sum"
+  [ "$force" = 0 ] || set -- "$@" --force
+  # Test hook: a shorter wait for health than self-update's 120 s.
+  [ -z "${VIBEM_INSTALL_HEALTH_TIMEOUT:-}" ] || set -- "$@" --health-timeout "$VIBEM_INSTALL_HEALTH_TIMEOUT"
+  rc=0
+  "${nbin:-/usr/local/bin}/vibem" "$@" || rc=$?
+  case "$rc" in
+    0) say "Updated: ${current:-?} → ${version#v} (the previous release stays in $prefix/previous)." ;;
+    *) say "The update to ${version#v} did not go through (exit $rc): see above; ${current:-the previous release} runs (vibem self-update rolls back a failed start)." ;;
+  esac
+  exit "$rc"
+fi
+
+# ── Native (VM-1484) ─────────────────────────────────────────────────────────
+# The release's standalone bundle with its own installer (images/native/install.sh, docs/INSTALL-NATIVE.md).
+if [ "$native" = 1 ]; then
+  [ "$from_source" = 0 ] && [ -z "$digest" ] || die "--native installs a release bundle: not with --from-source or --digest"
+  [ "$(id -u)" = 0 ] || die "--native installs system services: run it as root (curl … | sudo sh -s -- --native …)"
+  prefix="${VIBEM_INSTALL_NATIVE_PREFIX:-/opt/vibemachine}"
+  if [ "$uninstall" = 1 ]; then
+    [ -x "$prefix/current/install.sh" ] || die "no native VibeMachine install in $prefix"
+    set -- --uninstall
+    [ "$purge" = 0 ] || set -- "$@" --purge
+    [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
+    exec "$prefix/current/install.sh" "$@"
+  fi
+  step "Checking this machine"
+  [ "$(uname -s)" = Linux ] || die "VibeMachine runs on Linux (this is $(uname -s))"
+  case "$(uname -m)" in
+    x86_64 | amd64) arch=amd64 ;;
+    aarch64 | arm64) arch=arm64 ;;
+    *) die "unsupported architecture $(uname -m): the bundles are built for amd64 and arm64" ;;
+  esac
+  command -v systemctl >/dev/null 2>&1 || say "warning: no systemd here: the services are installed but not started"
+  if [ -z "$version" ] || [ "$version" = nightly ]; then
+    want="${version:-latest}"
+    version="$(release_tag "$want")"
+    [ -n "$version" ] || die "could not find the $want release on GitHub; pass --version vX.Y.Z"
+  fi
+  case "$version" in
+    v[0-9]*.[0-9]*.[0-9]* | [0-9]*.[0-9]*.[0-9]*-nightly.[0-9]*) ;;
+    *) die "--native installs a release or a nightly (vX.Y.Z, X.Y.Z-nightly.YYYYMMDD), not $version" ;;
+  esac
+  name="vibemachine-${version#v}-linux-$arch"
+  say "VibeMachine $version (native, linux/$arch)"
+
+  # Docker for the runs (isolation): there already, installed now, or the host runtime.
+  if command -v docker >/dev/null 2>&1; then
+    say "Docker found: runs go into containers."
+  elif [ "$no_docker" = 1 ]; then
+    say "No Docker (--no-docker): runs use the host runtime (systemd units, weaker isolation than containers)."
+  elif command -v apt-get >/dev/null 2>&1; then
+    step "Installing Docker Engine for the runs (apt docker.io; --no-docker skips it)"
+    if DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null &&
+      DEBIAN_FRONTEND=noninteractive apt-get install -y -q docker.io >/dev/null; then
+      [ "$no_start" = 1 ] || systemctl enable --now docker >/dev/null 2>&1 || true
+      say "Docker $(docker --version 2>/dev/null | sed 's/^Docker version //; s/,.*//'): runs go into containers."
+    else
+      say "warning: installing docker.io failed: runs use the host runtime (systemd units, weaker isolation)."
+    fi
+  else
+    say "No Docker and no apt-get: runs use the host runtime (systemd units, weaker isolation)."
+    say "For containers install Docker Engine (https://docs.docker.com/engine/install/) and restart vibemachine-node."
+  fi
+
+  get_bundle "$prefix"
+  tar -C "$work" -xzf "$work/$name.tar.gz"
+
+  case "$role" in master) nrole="master+node" ;; *) nrole=node ;; esac
+  set -- --role "$nrole"
+  [ "$nrole" = node ] || set -- "$@" --port "$port"
+  [ -z "$svc_user" ] || set -- "$@" --user "$svc_user"
+  [ -z "$memory_max" ] || set -- "$@" --memory-max "$memory_max"
+  [ -z "$master_url" ] || set -- "$@" --master "$master_url"
+  [ -z "$join_token" ] || set -- "$@" --token "$join_token"
+  [ -z "$ca_sha" ] || set -- "$@" --ca-sha256 "$ca_sha"
+  [ -z "$node_name" ] || set -- "$@" --name "$node_name"
+  [ "$no_start" = 0 ] || set -- "$@" --no-start
+  [ "$prefix" = /opt/vibemachine ] || set -- "$@" --prefix "$prefix"
+  step "Installing ($nrole)"
+  sh "$work/$name/install.sh" "$@"
+  exit 0
+fi
+
 # ── Docker ───────────────────────────────────────────────────────────────────
 docker_hint() {
   id=""
@@ -139,6 +400,109 @@ if ! docker info >/dev/null 2>&1; then
   fi
 fi
 compose() { (cd "$dir" && $DOCKER compose "$@"); }
+
+# ── Update of a Docker install (VM-1485) ─────────────────────────────────────
+# The same steps as the self-update pipeline's `self` target helper (packages/master/src/pipelines/targets/self.ts),
+# run here instead of in a helper container, with its exit codes: the target release's install.sh on this install
+# (pinned to the digest its tag has now), a master backup first; a failed start goes back to the previous version
+# (its install.sh with --no-start, the backup restored, then started).
+if [ "$update" = 1 ]; then
+  [ -f "$dir/.env" ] || die "no VibeMachine install in $dir (--dir points at another one)"
+  envv() { sed -n "s/^$1=//p" "$dir/.env" | head -n1; }
+  role="$(envv COMPOSE_PROFILES)"
+  case "$role" in master | node) ;; *) die "$dir/.env names no role (COMPOSE_PROFILES=$role)" ;; esac
+  PROJECT="$(envv COMPOSE_PROJECT_NAME)"
+  current="$(envv VIBEM_INSTALL_VERSION)"
+  prev_digest="$(envv VIBEM_INSTALL_DIGEST)"
+  # install.sh as the install's own user, project, registry, run image and extra compose files.
+  SUDO_UID="$(envv VIBEM_UID)"
+  SUDO_GID="$(envv VIBEM_GID)"
+  export SUDO_UID="${SUDO_UID:-1000}" SUDO_GID="${SUDO_GID:-1000}" VIBEM_INSTALL_PROJECT="$PROJECT"
+  reg="$(envv VIBEM_REGISTRY)"
+  [ -z "$reg" ] || export VIBEM_REGISTRY="$reg"
+  run="$(envv VIBEM_RUN_IMAGE)"
+  [ -z "$run" ] || export VIBEM_RUN_IMAGE="$run"
+  extra="$(envv COMPOSE_FILE | sed -e 's#^docker-compose.yml:docker-compose.release.yml:\{0,1\}##' -e 's#^src/docker-compose.yml:\{0,1\}##')"
+  [ -z "$extra" ] || export VIBEM_INSTALL_EXTRA_COMPOSE="$extra"
+  src=""
+  [ "$(envv VIBEM_INSTALL_METHOD)" != install.sh-source ] || src=--from-source
+  set --
+  [ "$role" != master ] || set -- --port "$(envv VIBEM_PORT)"
+  say "VibeMachine $role (Docker, $dir): ${current:-?} → $version"
+  if [ "$current" = "$version" ] && [ "$force" = 0 ]; then
+    say "Already on $version: nothing to do."
+    exit 0
+  fi
+  [ "$role" != node ] || check_master "$(envv VIBEM_MASTER_URL)"
+
+  # The target image, pinned to the digest its tag has now (a published image; a local one is not pinned).
+  pin=""
+  if [ -z "$src" ]; then
+    tag="$(printf '%s' "$version" | tr -c 'A-Za-z0-9_.-' '-' | cut -c1-128)"
+    case "$tag" in [.-]*) tag="$(printf 'v%s' "$tag" | cut -c1-128)" ;; esac
+    image_name="${VIBEM_REGISTRY:-ghcr.io/vibemachine-hq}/vibemachine"
+    step "Pulling $image_name:$tag"
+    if ! $DOCKER pull -q "$image_name:$tag" >/dev/null 2>&1; then
+      $DOCKER image inspect "$image_name:$tag" >/dev/null 2>&1 || {
+        printf 'install.sh: could not pull %s: nothing changed\n' "$image_name:$tag" >&2
+        exit 3
+      }
+      say "Not in the registry: the local $image_name:$tag is used."
+    fi
+    new_digest="$($DOCKER image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image_name:$tag" |
+      sed -n "s#^$image_name@##p" | head -n1)"
+    if [ -n "$new_digest" ]; then pin="$new_digest"; say "Pinned to $pin."; else say "No registry digest (a local image): not pinned."; fi
+  fi
+
+  backup=""
+  if [ "$role" = master ]; then
+    c="$(compose ps -q master 2>/dev/null || true)"
+    [ -n "$c" ] || die "the master is not running: start it first (cd $dir && docker compose up -d), then update"
+    step "Backing up the master"
+    backup="$($DOCKER exec "$c" vibem-master backup | tail -n1)" || die "the master backup failed: nothing changed"
+    [ -n "$backup" ] || die "the master backup printed no path: nothing changed"
+    say "Backup: $backup (in the master's data volume)"
+  fi
+
+  utmp="$(mktemp -d)"
+  trap 'rm -rf "$utmp"' EXIT
+  installer() { # installer <version> [args]: install.sh of that release on this install
+    v="$1"
+    shift
+    f="$utmp/install-$(printf '%s' "$v" | tr -c 'A-Za-z0-9_.-' '-').sh"
+    fetch "$RAW_URL/$v/install.sh" "$f" || { say "could not download install.sh of $v from $RAW_URL" >&2; return 1; }
+    sh "$f" --dir "$dir" --role "$role" --version "$v" $src "$@"
+  }
+  step "Updating to $version"
+  rc=0
+  if [ -n "$pin" ]; then installer "$version" "$@" --digest "$pin" || rc=$?; else installer "$version" "$@" || rc=$?; fi
+  if [ "$rc" = 0 ]; then
+    say ""
+    say "Updated: ${current:-?} → $version.${backup:+ The backup from before: $backup.}"
+    exit 0
+  fi
+  if [ "$rc" = 3 ]; then
+    say "Refused: $image_name:$tag is not $pin any more (it moved during the update); nothing changed." >&2
+    exit 3
+  fi
+  say "" >&2
+  say "The update to $version failed (exit $rc)." >&2
+  if [ -z "$current" ] || [ "$current" = "$version" ]; then exit 2; fi
+  step "Rolling back to $current"
+  [ -z "$prev_digest" ] || set -- "$@" --digest "$prev_digest"
+  # The previous reference ran before: its digest is not checked again.
+  export VIBEM_INSTALL_VERIFY_DIGEST=0
+  installer "$current" "$@" --no-start || { say "the rollback failed: see above${backup:+; the backup: $backup}" >&2; exit 2; }
+  if [ -n "$backup" ]; then
+    say "Restoring $backup"
+    compose stop master >/dev/null 2>&1 || true
+    compose run --rm --no-deps -T master vibem-master restore "$backup" --force ||
+      { say "restoring the backup failed: see above (the backup: $backup)" >&2; exit 2; }
+  fi
+  installer "$current" "$@" || { say "$current did not start again: see above${backup:+; the backup: $backup}" >&2; exit 2; }
+  say "Rolled back: $current runs again${backup:+ with the backup from before the update restored}."
+  exit 1
+fi
 
 # ── Uninstall ────────────────────────────────────────────────────────────────
 if [ "$uninstall" = 1 ]; then
@@ -204,11 +568,12 @@ if [ -z "$version" ] && [ "$installed" = 1 ]; then
   version="$(sed -n 's/^VIBEM_INSTALL_VERSION=//p' "$dir/.env")"
 fi
 if [ -z "$version" ]; then
-  tmp="$(mktemp)"
-  fetch "$API_URL/releases/latest" "$tmp" 2>/dev/null || true
-  version="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$tmp" | head -n1)"
-  rm -f "$tmp"
+  version="$(release_tag latest)"
   [ -n "$version" ] || die "could not find the latest release on GitHub; pass --version vX.Y.Z (or main)"
+fi
+if [ "$version" = nightly ]; then
+  version="$(release_tag nightly)"
+  [ -n "$version" ] || die "could not find a nightly pre-release on GitHub; pass --version X.Y.Z-nightly.YYYYMMDD"
 fi
 say "VibeMachine $version"
 # The image tag of the version (VM-1403): a branch like feature/x is no Docker tag; [A-Za-z0-9_.-] only, at most 128,

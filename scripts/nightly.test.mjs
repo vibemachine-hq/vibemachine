@@ -8,10 +8,14 @@ const date = new Date('2026-12-09T02:00:07Z');
 
 describe('nightly version', () => {
   it('the next patch between releases, the rc core during an rc phase, the UTC date', () => {
-    expect(nightlyVersion('0.5.0', date)).toBe('0.5.1-nightly.20261209');
-    expect(nightlyVersion('0.9.9', date)).toBe('0.9.10-nightly.20261209');
+    // VM-1479: package.json's version as it is (the release moves develop to the next patch).
+    expect(nightlyVersion('0.5.1', date)).toBe('0.5.1-nightly.20261209');
+    expect(nightlyVersion('0.9.10', date)).toBe('0.9.10-nightly.20261209');
     expect(nightlyVersion('0.6.0-rc.1', date)).toBe('0.6.0-nightly.20261209');
-    expect(nightlyVersion('1.0.0', new Date('2026-12-31T23:59:59Z'))).toBe('1.0.1-nightly.20261231');
+    expect(nightlyVersion('1.0.1', new Date('2026-12-31T23:59:59Z'))).toBe('1.0.1-nightly.20261231');
+    // v0.5.0 is tagged and develop's bump has not reached main yet: never below the release.
+    expect(nightlyVersion('0.5.0', date, { released: true })).toBe('0.5.1-nightly.20261209');
+    expect(nightlyVersion('0.6.0-rc.1', date, { released: true })).toBe('0.6.0-nightly.20261209');
     expect(() => nightlyVersion('next', date)).toThrow(/not X.Y.Z/);
   });
 });

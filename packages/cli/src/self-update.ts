@@ -12,8 +12,8 @@
  *      `previous`, rewrites units and commands and restarts the units;
  *   5. waits until the services are healthy (master `GET /api/v1/health`; node: its health file written by an agent
  *      started after the restart and connected to the master);
- *   6. on a failure after the switch: points `current` back at the old release, removes the failed one, restarts the
- *      units and waits for health again. install.sh keeps two releases and would prune the one `previous` named before
+ *   6. on a failure after the switch: points `current` back at the old release, removes the failed one, restores the
+ *      master backup of step 3 (VM-1485), restarts the units and waits for health again. install.sh keeps two releases and would prune the one `previous` named before
  *      the update, so it is parked in the work directory first and put back as `previous` on a rollback or a failed
  *      install (task VM-669): after a rollback a second step back still works.
  *
@@ -421,6 +421,17 @@ export async function selfUpdate(opts: SelfUpdateOptions, sys: SelfUpdateSystem,
     }
     // The failed release's install.sh rewrote install.conf (its version among it): back to this install's own (VM-668).
     await sys.writeText(opts.confPath, restoredConf(confText, from));
+    // The new release may have migrated the database, which the old one does not read: the backup from before the
+    // update goes back first (VM-1485; `restore --force` keeps the replaced state in <data>/pre-restore-<time>/).
+    if (backup) {
+      log(`restoring the backup ${backup}`);
+      await sys.exec('systemctl', ['stop', 'vibemachine-master.service']);
+      const cmd = `${conf.bin}/vibem-master`;
+      const args = ['restore', backup, '--force'];
+      const r =
+        conf.user === 'root' ? await sys.exec(cmd, args) : await sys.exec('runuser', ['-u', conf.user, '--', cmd, ...args]);
+      if (r.code !== 0) log(`restoring ${backup} failed (exit ${r.code}): ${from} starts on the data as ${to} left it`);
+    }
     const again = sys.now();
     for (const u of unitsOf(conf)) {
       const r = await sys.exec('systemctl', ['restart', `${u}.service`]);

@@ -1,10 +1,11 @@
-# The release (tasks VM-1359, VM-1361, VM-1388, SPEC §17.45.2 `git`, docs/RELEASING.md): a tag on main, nothing merged
-# (owner decision 2026-12-09: develop → nightly-tested main → release tag; nightly-promote.yaml moves develop into
-# main). The version is package.json's on main; a version tagged before is refused, a red CI of main stops before
-# anything changes; then exactly that main commit is tagged v<version>. The tag starts images.yml and release.yml on
-# GitHub. Runs on the master through the project's repo host (its repo_host integration); nothing is pushed to a
-# branch. Manual only (the button, or the controller on the owner's request), and the owner approves every run in
-# the inbox.
+# The release (tasks VM-1359, VM-1361, VM-1388, VM-1479, SPEC §17.45.2 `git`, docs/RELEASING.md): a tag on main,
+# nothing merged (owner decision 2026-12-09: develop → nightly-tested main → release tag; nightly-promote.yaml moves
+# develop into main). The version is package.json's on main; a version tagged before is refused, a red CI of main
+# stops before anything changes; then exactly that main commit is tagged v<version>. The tag starts images.yml and
+# release.yml on GitHub. Then develop moves to the next patch (one commit through the repo host; nothing when develop
+# is past it already, e.g. after set-version.yaml), so the next nightlies and the next release carry it. Runs on the
+# master through the project's repo host (its repo_host integration); main is never pushed. Manual only (the button,
+# or the controller on the owner's request), and the owner approves every run in the inbox.
 #
 #   vibem pipeline add -f docs/pipelines/release.yaml -p <project>
 #   vibem pipeline test release -p <project>
@@ -28,3 +29,22 @@ steps:
         name: 'v{{steps.version.outputs.value}}'
         ref: '{{steps.main-green.outputs.sha}}'
         message: 'VibeMachine v{{steps.version.outputs.value}}'
+  # develop X.Y.Z → X.Y.(Z+1) in every file that carries the version (they are always equal, build-info.test.ts).
+  # A failure here leaves the release out: bump develop with set-version.yaml or rerun the run from this step.
+  - name: next-version
+    target:
+      git:
+        action: set_version
+        ref: develop
+        version: '{{steps.version.outputs.value}}'
+        bump: patch
+        message: 'chore(release): develop moves to the version after v{{steps.version.outputs.value}}'
+        files:
+          - package.json
+          - packages/shared/package.json
+          - packages/agent-adapters/package.json
+          - packages/node/package.json
+          - packages/master/package.json
+          - packages/cli/package.json
+          - packages/web/package.json
+          - packages/shared/src/constants.ts

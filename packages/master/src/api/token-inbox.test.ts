@@ -18,7 +18,7 @@ describe('joinTokenEntries', () => {
       'Or with Docker (from a checkout of the repo)',
     ]);
     expect(entries[2]!.value).toBe(
-      'curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh -s -- --role node ' +
+      'curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh -s -- --role node ' +
         '--version v0.5.0 --master https://192.0.2.10:3100 --token vbn_join_0123 --ca-sha256 sha256:ab',
     );
   });

@@ -9,10 +9,23 @@
 import type { MergeBranchInput } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { FakeGitProvider } from '../src/git/fake.js';
-import { PROMOTE_YAML, releaseMaster, stepStatus as status, type ReleaseMaster } from './release-pipeline.js';
+import {
+  PROMOTE_YAML,
+  releaseMaster,
+  SET_VERSION_YAML,
+  stepStatus as status,
+  versionFiles as files,
+  type ReleaseMaster,
+} from './release-pipeline.js';
 
 const DEV = 'd'.repeat(40);
 const MAIN = 'a'.repeat(40);
+
+const versionFiles = (v: string) => new Map(files(v).map((f) => [f.path, f.content]));
+const versions = () =>
+  [...git.files.get('vibemachine')!].map(([, c]) =>
+    /"version": "([^"]+)"|VERSION = '([^']+)'/.exec(c)!.slice(1).find(Boolean),
+  );
 
 let m: ReleaseMaster;
 let git: FakeGitProvider;
@@ -22,7 +35,7 @@ beforeEach(async () => {
   git.repos.set('vibemachine', { name: 'vibemachine' } as never);
   git.heads.set('vibemachine:develop', DEV);
   git.heads.set('vibemachine:main', MAIN);
-  git.files.set('vibemachine', new Map([['package.json', '{\n  "name": "vibemachine",\n  "version": "0.5.1"\n}\n']]));
+  git.files.set('vibemachine', versionFiles('0.5.1'));
   git.checks.set(`vibemachine:${MAIN}`, [{ name: 'CI', state: 'success', url: null, description: '' }]);
   git.checks.set(`vibemachine:${DEV}`, [{ name: 'Nightly gate', state: 'success', url: null, description: '' }]);
   // A fast-forward moves main to develop's head (the fake keeps no history of its own).
@@ -159,10 +172,14 @@ describe('release pipeline (VM-1361, VM-1388)', () => {
     const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
     expect(plan.status, JSON.stringify(plan.body)).toBe(200);
     const steps = plan.body.steps as { name: string; checks: { check: string; status: string; detail: string }[] }[];
-    expect(steps.map((s) => s.name)).toEqual(['version', 'new-version', 'main-green', 'tag']);
+    expect(steps.map((s) => s.name)).toEqual(['version', 'new-version', 'main-green', 'tag', 'next-version']);
     const check = (name: string) => steps.find((s) => s.name === name)!.checks.find((c) => c.check === 'git')!;
     expect(check('version')).toMatchObject({ status: 'ok', detail: expect.stringContaining('of main') });
     expect(check('main-green')).toMatchObject({ status: 'ok', detail: expect.stringContaining('1 checks green') });
+    expect(check('next-version')).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('develop in workspace on repo-host is 0.5.1 now; would set the patch after'),
+    });
     expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
   });
 
@@ -174,9 +191,24 @@ describe('release pipeline (VM-1361, VM-1388)', () => {
     expect(git.tagged).toEqual([{ repo: 'vibemachine', name: 'v0.5.1', ref: MAIN, message: 'VibeMachine v0.5.1' }]);
     expect(git.tags.get('vibemachine:v0.5.1')).toBe(MAIN);
     expect(first.logs.version).toContain('package.json version of main in workspace on repo-host: 0.5.1');
+    // VM-1479: develop moves to the next patch in every file, one commit after the tag.
+    expect(versions()).toEqual(Array(8).fill('0.5.2'));
+    expect(git.commits.get('vibemachine')).toEqual([
+      {
+        sha: expect.any(String),
+        message: 'chore(release): develop moves to the version after v0.5.1',
+        changed: [...git.files.get('vibemachine')!.keys()],
+      },
+    ]);
+    expect(first.steps.find((s) => s.name === 'next-version')!.outputs).toMatchObject({
+      version: '0.5.2',
+      previous: '0.5.1',
+      changed: 'true',
+    });
 
-    // main moves on without a version bump: refused before the tag.
+    // main moves on without a version bump (develop's bump has not reached it): refused before the tag.
     git.heads.set('vibemachine:main', 'f'.repeat(40));
+    git.files.set('vibemachine', versionFiles('0.5.1'));
     const second = await m.release(id);
     expect(second.status).toBe('failed');
     expect(status(second)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
@@ -199,5 +231,37 @@ describe('release pipeline (VM-1361, VM-1388)', () => {
       `CI of main (${MAIN.slice(0, 12)}) is not green: failing: CI; still running: Images`,
     );
     expect(git.tagged).toEqual([]);
+  });
+});
+
+describe('set-version pipeline (VM-1479)', () => {
+  it('sets a higher version on develop in every file with the owner approval; lower, equal or invalid ones change nothing', async () => {
+    const id = await m.addRelease(SET_VERSION_YAML);
+    expect((await m.call('GET', `/pipelines/${id}`, m.owner)).body).toMatchObject({
+      name: 'set-version',
+      approval: true,
+      triggers: [{ type: 'manual' }],
+    });
+    for (const [v, error] of [
+      ['0.5.1', '0.5.1 is not higher than the current version 0.5.1: nothing written'],
+      ['0.4.0', '0.4.0 is not higher than the current version 0.5.1: nothing written'],
+      ['0.6', 'version "0.6" is not a version X.Y.Z'],
+      ['', 'version "" is not a version X.Y.Z'],
+    ] as const) {
+      const run = await m.release(id, { name: 'set-version', vars: { VERSION: v } });
+      expect(run.status, v).toBe('failed');
+      expect(run.steps[0]!.error, v).toContain(error);
+    }
+    expect(git.commits.get('vibemachine')).toBeUndefined();
+    const ok = await m.release(id, { name: 'set-version', vars: { VERSION: '0.6.0' } });
+    expect(ok.status, JSON.stringify(ok.steps)).toBe('succeeded');
+    expect(versions()).toEqual(Array(8).fill('0.6.0'));
+    expect(git.commits.get('vibemachine')![0]!.message).toBe('chore(release): develop moves to version 0.6.0');
+
+    // The release of 0.5.1 afterwards leaves develop at 0.6.0 (past the next patch already).
+    const rel = await m.release(await m.addRelease());
+    expect(rel.status, JSON.stringify(rel.steps)).toBe('succeeded');
+    expect(git.tags.has('vibemachine:v0.6.0')).toBe(true); // the fake has one tree: main reads 0.6.0 too
+    expect(versions()).toEqual(Array(8).fill('0.6.1'));
   });
 });

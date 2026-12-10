@@ -122,6 +122,20 @@ export function releaseLabel(r: Pick<MasterRelease, 'kind' | 'tag' | 'version'>)
   return r.kind === 'nightly' ? `nightly ${r.version}` : r.tag;
 }
 
+const EXCERPT_LINES = 12;
+
+/**
+ * The start of a release's notes for the Updates item (VM-1477): no install instructions, no blank lines, at most
+ * EXCERPT_LINES lines; the rest is in Settings › Updates & backups.
+ */
+export function notesExcerpt(notes: string | null | undefined, max = EXCERPT_LINES): string[] {
+  if (!notes) return [];
+  const body = notes.split(/^## Install or update\b/m)[0]!;
+  const lines = body.split('\n').filter((l) => l.trim() !== '');
+  if (lines.length <= max) return lines;
+  return [...lines.slice(0, max), `… ${lines.length - max} more lines in Settings › Updates & backups.`];
+}
+
 /** The digest's title and body from its lines (pure), null when nothing is due. */
 export function renderDigest(
   offers: readonly ToolOffer[],
@@ -143,6 +157,8 @@ export function renderDigest(
         '(`updates.auto_apply`).',
     );
     if (r.url) lines.push(`Release: ${r.url}`);
+    const excerpt = notesExcerpt(r.notes);
+    if (excerpt.length) lines.push('', `What changed in ${releaseLabel(r)}:`, '', ...excerpt);
   }
   const groups = offerGroups(offers);
   if (groups.length) {

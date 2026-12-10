@@ -159,6 +159,8 @@ describe('the prerelease channel (VM-1360)', () => {
       config: { channel: 'prerelease' },
       source: fakeSource({
         tags: async () => ['v0.5.0', '0.5.1-nightly.20261208', '0.5.1-nightly.20261209', 'nightly', 'sha-bbbbbbbb'],
+        // No GitHub pre-release of the nightly (before VM-1476).
+        release: async () => null,
         commit,
         compare,
       }),
@@ -178,6 +180,29 @@ describe('the prerelease channel (VM-1360)', () => {
     });
     expect(s.latest?.notes).toBe('- fix(web): a fix (VM-1) (bbbbbbbb)\n- feat: older (dddddddd)');
     expect(c.available()?.tag).toBe('0.5.1-nightly.20261209');
+  });
+
+  it('a nightly with a GitHub pre-release shows its notes: the changes since the previous pre-release (VM-1477)', async () => {
+    const source = fakeSource({
+      tags: async () => ['v0.5.0', '0.5.1-nightly.20261209', '0.5.1-nightly.20261210', 'nightly'],
+      commit: async (ref) =>
+        ref === '0.5.1-nightly.20261210' ? { sha: SHA('c'), message: 'x', date: null, url: null } : null,
+      compare: vi.fn(async () => null),
+    });
+    const { c } = checker({ config: { channel: 'prerelease' }, source, build: { version: '0.5.0', commit: SHA('a') } });
+    const s = await c.check();
+    expect(s.latest).toMatchObject({
+      tag: '0.5.1-nightly.20261210',
+      kind: 'nightly',
+      nightly: '2026-12-10',
+      commit: SHA('c'),
+      notes: '## 0.5.1-nightly.20261210\n- fixes',
+      url: 'https://github.com/x/y/releases/tag/0.5.1-nightly.20261210',
+      published_at: '2026-12-08T10:00:00Z',
+    });
+    expect(source.calls).toContain('release 0.5.1-nightly.20261210');
+    expect(source.calls).not.toContain('commit nightly');
+    expect(source.compare).not.toHaveBeenCalled();
   });
 
   it('a release candidate on prerelease has its GitHub release; stable never offers it', async () => {

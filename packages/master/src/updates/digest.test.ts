@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { HealthItems } from '../inbox/health.js';
-import { heldToolUpdates, renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
+import { heldToolUpdates, notesExcerpt, renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
 
 let db: MasterDatabase;
 afterEach(() => db?.close());
@@ -218,6 +218,31 @@ describe('UpdateDigest: the master release (VM-1334)', () => {
     expect(d.context.split('\n')[0]).toBe(
       'VibeMachine v0.5.0 → nightly 0.5.1-nightly.20261209 (channel prerelease, nightly of 2026-12-09).',
     );
+  });
+
+  it('carries the start of the release notes, without the install instructions (VM-1477)', () => {
+    const notes = [
+      'Changes since v0.5.0.',
+      '',
+      '### Features',
+      '',
+      ...Array.from({ length: 14 }, (_, i) => `- feature ${i} (VM-${i})`),
+      '',
+      '## Install or update',
+      '',
+      'curl …',
+    ].join('\n');
+    const d = renderDigest([], [], {
+      current: '0.5.0',
+      release: { ...release, tag: 'v0.5.1', version: '0.5.1', notes },
+    })!;
+    const after = d.context.split('What changed in v0.5.1:\n\n')[1]!.split('\n');
+    expect(after.slice(0, 3)).toEqual(['Changes since v0.5.0.', '### Features', '- feature 0 (VM-0)']);
+    expect(after[13]).toBe(''); // then the closing line
+    expect(after[12]).toBe('… 4 more lines in Settings › Updates & backups.');
+    expect(d.context).not.toContain('Install or update');
+    expect(notesExcerpt('- one\n\n## Install or update\n\ncurl')).toEqual(['- one']);
+    expect(notesExcerpt(null)).toEqual([]);
   });
 
   it('opens one calm item for the release alone and resolves it when it is gone', () => {
