@@ -2,14 +2,50 @@
 // develop push; ci.yml runs on main pushes, pull requests and by hand; the nightly gate runs on a schedule and by hand
 // as the check `Nightly gate`; images.yml publishes on main pushes and v* tags. Read from the files' top-level `on:`
 // block (no YAML dependency at the repo root): event names and their indented settings.
+import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { GATE_CHECK } from './nightly.mjs';
 
-const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '.github', 'workflows');
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const dir = join(root, '.github', 'workflows');
 const read = (f) => readFileSync(join(dir, f), 'utf8');
+
+/** The text of job `name` (from its key to the next job). */
+function job(text, name) {
+  const start = text.indexOf(`\n  ${name}:\n`);
+  if (start < 0) throw new Error(`no job ${name}`);
+  const next = text.slice(start + 1).search(/\n {2}[a-z][\w-]*:\n/);
+  return next < 0 ? text.slice(start) : text.slice(start, start + 1 + next);
+}
+
+/** The final job fails unless each needed job's result is success (failed, cancelled and skipped all fail it). */
+function expectAllSucceeded(gate, names, stepIf) {
+  const step = gate.slice(gate.indexOf('- name: Result of the gate jobs'));
+  if (stepIf) expect(step).toMatch(stepIf);
+  for (const name of names) {
+    const v = name.toUpperCase();
+    expect(step).toContain(`${v}: \${{ needs.${name}.result }}`);
+    expect(step).toContain(`"${name}=$${v}"`);
+  }
+  expect(step).toContain('if [ "${r#*=}" != success ]; then');
+  expect(step).toContain('exit $bad');
+}
+
+/** Gate step names of scripts/gate.sh (its `known` list). */
+function gateSteps() {
+  const m = /known=",([a-z0-9,-]+),"/.exec(readFileSync(join(root, 'scripts', 'gate.sh'), 'utf8'));
+  return m[1].split(',');
+}
+
+/** Every gate step a workflow's jobs select, deduplicated. */
+function stepsOf(text) {
+  const out = new Set();
+  for (const m of text.matchAll(/VIBEM_GATE_STEPS: ([a-z0-9,-]+)/g)) for (const s of m[1].split(',')) out.add(s);
+  return [...out];
+}
 
 /** `{event: settings text}` of a workflow's top-level `on:` block. */
 function triggers(file) {
@@ -36,30 +72,68 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(t.push).toBe('branches: [main]\n');
   });
 
-  it('nightly.yml: a schedule and by hand, its gate job is the check nightly-promote waits for', () => {
+  it('nightly.yml: a schedule and by hand, its final job is the check nightly-promote waits for', () => {
     const t = triggers('nightly.yml');
     expect(Object.keys(t).sort()).toEqual(['schedule', 'workflow_dispatch']);
     expect(t.schedule).toMatch(/cron: '\d+ \d+ \* \* \*'/);
     const text = read('nightly.yml');
-    expect(text).toContain(`name: ${GATE_CHECK}\n`);
     expect(text).toMatch(/VIBEM_GATE_E2E: all/);
     expect(text).toMatch(/VIBEM_GATE_PERF: '0'/);
+    // The gate jobs run only when the decision says so (VM-1497); the final job needs all of them.
+    for (const name of ['static', 'test', 'e2e']) {
+      expect(job(text, name)).toMatch(/^ {4}needs: decide\n {4}if: needs\.decide\.outputs\.run == 'true'$/m);
+      expect(job(text, name)).not.toContain(`name: ${GATE_CHECK}\n`);
+    }
     // Never skipped (GitHub counts a skipped check as green, VM-1388): it always runs and, without a gate tonight,
-    // passes only after an earlier green gate.
-    const gate = text.slice(text.indexOf(`name: ${GATE_CHECK}\n`));
+    // passes only after an earlier green gate; with one, only when every gate job succeeded.
+    const gate = job(text, 'gate');
+    expect(gate).toContain(`name: ${GATE_CHECK}\n`);
+    expect(gate).toMatch(/^ {4}needs: \[decide, static, test, e2e\]$/m);
     expect(gate).toMatch(/^\s+if: always\(\) && github\.repository == 'vibemachine-hq\/vibemachine'$/m);
     expect(gate).toMatch(
       /if: needs\.decide\.outputs\.run != 'true'\n[^]*?if \[ "\$TESTED" = success \]; then [^\n]*exit 0; fi\n[^]*?exit 1\n/,
     );
-    const steps = gate.split(/\n {6}- name: /).slice(1);
-    expect(steps.length).toBeGreaterThan(5);
-    for (const step of steps.slice(1)) expect(step).toMatch(/\n {8}if: [^\n]*needs\.decide\.outputs\.run == 'true'/);
+    expectAllSucceeded(gate, ['static', 'test', 'e2e'], /if: needs\.decide\.outputs\.run == 'true'/);
     // No images and no tags any more: those follow main pushes (images.yml).
     const code = text
       .split('\n')
       .filter((l) => !/^\s*#/.test(l))
       .join('\n');
     expect(code).not.toMatch(/images\.yml|git push|packages: write|contents: write/);
+  });
+
+  it('ci.yml: static checks + build and unit tests in parallel behind the check Gate (VM-1497)', () => {
+    const text = read('ci.yml');
+    for (const name of ['static', 'test']) expect(job(text, name)).not.toMatch(/^ {4}needs:/m);
+    const gate = job(text, 'gate');
+    expect(gate).toMatch(/^ {4}name: Gate\n {4}needs: \[static, test\]\n {4}if: always\(\)$/m);
+    expectAllSucceeded(gate, ['static', 'test']);
+  });
+
+  it('the gate jobs together run every gate step: CI without e2e and perf, the Nightly without perf (VM-1497)', () => {
+    const all = gateSteps();
+    expect(all).toEqual(expect.arrayContaining(['install', 'test', 'build', 'e2e', 'audit', 'perf']));
+    expect(stepsOf(read('ci.yml')).sort()).toEqual(all.filter((s) => s !== 'e2e' && s !== 'perf').sort());
+    expect(stepsOf(read('nightly.yml')).sort()).toEqual(all.filter((s) => s !== 'perf').sort());
+    // The e2e suite needs the build in its own job.
+    expect(job(read('nightly.yml'), 'e2e')).toMatch(/VIBEM_GATE_STEPS: install,build,e2e\n/);
+  });
+
+  it('gate.sh: VIBEM_GATE_STEPS runs only the named steps; an unknown name fails (VM-1497)', () => {
+    const run = (steps) =>
+      spawnSync('bash', [join(root, 'scripts', 'gate.sh')], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, VIBEM_GATE_STEPS: steps, VIBEM_GATE_CI: '0', GITHUB_ACTIONS: '' },
+      });
+    const bad = run('files,nope');
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toMatch(/unknown step 'nope'/);
+    const ok = run('files');
+    expect(ok.status, ok.stdout + ok.stderr).toBe(0);
+    const summary = ok.stdout.slice(ok.stdout.indexOf('gate summary'));
+    expect(summary).toMatch(/ok {4}files/);
+    expect(summary).not.toMatch(/install|audit|perf|lint/);
   });
 
   it('images.yml: main pushes and v* tags publish; pull requests only build; no develop push, no workflow_call', () => {

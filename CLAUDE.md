@@ -22,6 +22,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged. `VIBEM_GATE_CI=1` is the
   CI mode of GitHub Actions (`.github/workflows/ci.yml`, VM-60): same steps without e2e and perf unless asked for.
+  `VIBEM_GATE_STEPS=install,lint,…` runs only the named steps (VM-1497): CI and the Nightly run the gate as parallel
+  jobs (static checks | unit tests | build + e2e) behind one final job that keeps the check name (`Gate`, `Nightly gate`).
 - UI e2e (task 73): `pnpm e2e` (after `pnpm build`) — Playwright (`e2e/`, pinned 1.64.1 = the host's cached headless
   Chromium 1248, no download) over every M4 screen at 1280/390 px against seeded throwaway masters (one per worker) on 3101–3119 ports;
   screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate, but the gate runs only the tests the change affects (VM-212: `scripts/e2e-select.mjs`,

@@ -16,7 +16,8 @@ The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested
   change (the full gate with e2e). GitHub runs no CI on develop pushes.
 - Every night `.github/workflows/nightly.yml` (01:00 UTC; by hand: Actions › Nightly › Run workflow, `force` to test
   a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
-  perf off) as the commit check **`Nightly gate`**. A head that passed it already is not tested again, a red one is
+  perf off; static checks, unit tests and build + e2e as parallel jobs, VM-1497) as the commit check **`Nightly gate`**
+  (the final job, red unless all three succeeded). A head that passed it already is not tested again, a red one is
   (a flaky failure gets its second night); the job summary says why (`scripts/nightly.mjs`). On a night without a gate
   the job still runs and only repeats the earlier result, because GitHub reports a skipped job's check as green: the
   newest `Nightly gate` check of a commit is green only after a green gate.

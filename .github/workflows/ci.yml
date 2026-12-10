@@ -2,6 +2,8 @@
 # prettier, lint, typecheck, unit tests, licence check, secret scan, public-tree deny-list, migrations, build and the
 # dependency audit (warn only). The UI e2e suite, the performance budgets (baseline: the 8 GB arm64 board) and the
 # host/Docker integration suites (scripts/*-it.sh) stay with the gate on the owner's machines.
+# Parallel jobs (task VM-1497): the static checks + build and the unit tests run side by side (VIBEM_GATE_STEPS picks
+# each job's gate steps); the final job `Gate` — the check name — is red when either failed, was cancelled or skipped.
 # Not on develop pushes (task VM-1386): runs merge into develop and VibeMachine's own test runs gate every change
 # there; develop is tested once a night by the full gate of .github/workflows/nightly.yml (check `Nightly gate`).
 # Actions are pinned by commit SHA (tag in the comment); no secrets are used.
@@ -25,10 +27,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  gate:
-    name: Gate
+  static:
+    name: Static checks and build
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,26 +39,56 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Node
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
+      - name: Node and pnpm
+        uses: ./.github/actions/setup
 
-      - name: pnpm (corepack, version from package.json)
-        run: |
-          corepack enable
-          pnpm --version
-          echo "PNPM_STORE=$(pnpm store path --silent)" >>"$GITHUB_ENV"
-
-      - name: pnpm store cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ env.PNPM_STORE }}
-          key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-
-
-      - name: Gate
+      - name: Gate (static checks, build)
         run: scripts/gate.sh
         env:
           VIBEM_GATE_CI: '1'
+          VIBEM_GATE_STEPS: install,files,format,lint,typecheck,licence,secrets,public-tree,migrations,build,audit
+
+  test:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node and pnpm
+        uses: ./.github/actions/setup
+
+      - name: Gate (unit tests)
+        run: scripts/gate.sh
+        env:
+          VIBEM_GATE_CI: '1'
+          VIBEM_GATE_STEPS: install,test
+
+  gate:
+    # The check name branch protection and the merge flow read: keep it. Never skipped (a skipped check counts as green).
+    name: Gate
+    needs: [static, test]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Result of the gate jobs
+        env:
+          STATIC: ${{ needs.static.result }}
+          TEST: ${{ needs.test.result }}
+        run: |
+          {
+            echo "### Gate: $([ "$STATIC" = success ] && [ "$TEST" = success ] && echo green || echo FAILED)"
+            echo "| job | result |"
+            echo "| --- | --- |"
+            echo "| static checks and build | $STATIC |"
+            echo "| unit tests | $TEST |"
+          } >>"$GITHUB_STEP_SUMMARY"
+          bad=0
+          for r in "static=$STATIC" "test=$TEST"; do
+            if [ "${r#*=}" != success ]; then echo "::error::gate job ${r%%=*}: ${r#*=}"; bad=1; fi
+          done
+          exit $bad
