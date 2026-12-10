@@ -1,8 +1,10 @@
-# GitHub Release of a vX.Y.Z tag (task VM-1335, docs/RELEASING.md). A pushed tag `v<package.json version>` builds and
-# publishes the images (images.yml, same push); this workflow checks the tag against package.json and CHANGELOG.md
-# (scripts/release.mjs assets), waits for that Images run to succeed and creates the GitHub Release with the
-# changelog section as notes and install.sh, docker-compose.yml, docker-compose.release.yml and SHA256SUMS as assets
-# (scripts/github-release.sh). A stable version is marked latest: install.sh resolves its default version from
+# GitHub Release of a vX.Y.Z tag (tasks VM-1335, VM-1477, docs/RELEASING.md). A pushed tag `v<package.json version>`
+# builds and publishes the images (images.yml, same push); this workflow checks the tag against package.json
+# (scripts/release.mjs assets), waits for that Images run to succeed and creates the GitHub Release with install.sh,
+# docker-compose.yml, docker-compose.release.yml and SHA256SUMS as assets (scripts/github-release.sh). Its notes are
+# the version's CHANGELOG.md section when one was written by hand, else what changed since the previous release
+# (all nightlies in between together; `release.mjs changes`, the Unreleased notes on top); a generated section is
+# then committed to develop's CHANGELOG.md (it reaches main with the next nightly-promote). A stable version is marked latest: install.sh resolves its default version from
 # releases/latest. Run it by hand (workflow_dispatch) for an existing tag; dry_run (the default there) prepares and
 # prints everything and publishes nothing. Actions are pinned by commit SHA (tag in the comment).
 name: Release
@@ -43,6 +45,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.TAG }}
+          # The whole history and every tag: the notes are the commits since the previous release tag.
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Node
@@ -51,7 +55,7 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      - name: Release files (tag = package.json version, changelog section, SHA256SUMS)
+      - name: Release files (tag = package.json version, notes, SHA256SUMS)
         run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"
 
       - name: Wait for the images and publish the release
@@ -60,3 +64,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+
+      # A generated section goes into develop's CHANGELOG.md (a hand-written one is there already). The Unreleased
+      # notes it carries leave that section. A rerun finds the section and changes nothing.
+      - name: Checkout develop
+        if: ${{ inputs.dry_run != true && hashFiles('release/changelog-section.md') != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: develop
+          path: develop
+
+      - name: CHANGELOG.md on develop
+        if: ${{ inputs.dry_run != true && hashFiles('release/changelog-section.md') != '' }}
+        run: scripts/changelog-develop.sh release/changelog-section.md develop

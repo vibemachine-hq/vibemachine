@@ -369,6 +369,36 @@ describe('notes between two refs (VM-1477)', () => {
   });
 });
 
+describe('changelog-develop.sh (VM-1477)', () => {
+  it("commits a release's generated section to the branch once, and a rerun changes nothing", () => {
+    const root = fixtureRepo();
+    const out = join(tmp(), 'release');
+    releaseAssets({ tag: 'v0.5.1', out, root, date: '2026-12-15' });
+    const bare = join(tmp(), 'origin.git');
+    execFileSync('git', ['clone', '-q', '--bare', root, bare]);
+    const work = join(tmp(), 'develop');
+    execFileSync('git', ['clone', '-q', bare, work]);
+    const run = () =>
+      spawnSync(join(ROOT, 'scripts/changelog-develop.sh'), [join(out, 'changelog-section.md'), work], {
+        encoding: 'utf8',
+        env: { ...process.env, TAG: 'v0.5.1', VIBEM_CHANGELOG_BRANCH: 'main' },
+      });
+    const first = run();
+    expect(first.stderr).toContain('CHANGELOG.md: section 0.5.1');
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain('0.5.1 section committed to main');
+    const pushed = execFileSync('git', ['--git-dir', bare, 'show', 'main:CHANGELOG.md'], { encoding: 'utf8' });
+    expect(sectionOf(pushed, '0.5.1')).toContain('- board filters (VM-10)');
+    expect(pushed).not.toContain('## Unreleased');
+    expect(
+      execFileSync('git', ['--git-dir', bare, 'log', '-1', '--format=%s', 'main'], { encoding: 'utf8' }).trim(),
+    ).toBe('docs(changelog): v0.5.1 release notes');
+    const again = run();
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain('has the 0.5.1 section already');
+  });
+});
+
 describe('github-release.sh', () => {
   /** A stub `gh` that logs its calls and answers `run list` with $GH_RUN and `release view` with $GH_VIEW. */
   const setup = () => {
