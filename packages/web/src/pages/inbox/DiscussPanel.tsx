@@ -7,7 +7,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { InboxItem } from '@vibem/shared';
 import { ExternalLink, Loader2, MessageSquare, SendHorizontal, Sparkles, Star, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { ago, clock } from '../../ui/format.js';
@@ -116,15 +116,20 @@ export function DiscussPanel({
     sent.current = item.id;
     if (!isDiscussed(item)) discuss.mutate();
   }, [item, query.isPlaceholderData, discuss]);
-  useEffect(() => {
+  // Esc closes. Registered while the panel commits, not after paint (VM-1468): the panel opens through a navigation the
+  // router renders in a transition, whose effects may run after the panel is on screen, and an Esc pressed in that
+  // gap was lost. The ref keeps one listener for the panel's life (onClose is a new function every render).
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !(e.target as HTMLElement | null)?.closest?.('[role="dialog"][aria-modal="true"]')) {
-        onClose();
+        closeRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, []);
   const end = useRef<HTMLDivElement>(null);
   const count = item?.thread.length ?? 0;
   // A block body: scrollIntoView() returns a Promise in current Chromium, and an effect must not return one (VM-1072).

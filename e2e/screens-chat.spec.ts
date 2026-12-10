@@ -827,9 +827,10 @@ test(
         await expect(page.getByTestId('attachment-thumb')).toHaveCount(0);
         const image = page.getByTestId('owner-image').first();
         await expect(image).toBeVisible();
-        expect(await image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(640);
-        await expect(page.getByRole('link', { name: /153012-build\.log/ })).toBeVisible();
+        // A lazy image fetched from the master: visible before its bytes arrive, so poll until it decoded (VM-1468).
         await image.scrollIntoViewIfNeeded();
+        await expect.poll(() => image.evaluate((el) => (el as HTMLImageElement).naturalWidth)).toBe(640);
+        await expect(page.getByRole('link', { name: /153012-build\.log/ })).toBeVisible();
         await check(page, w, info, 'chat-attachments-sent');
       },
     );
