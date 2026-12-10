@@ -273,6 +273,32 @@ master's built-in git server is the bundled git host. An install that ran the pr
   make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the
   provider, the container (`docker rm -f <project>-gitea-1`) and, after a backup, its volumes.
 
+## Moving to a new install
+
+A fresh install (another machine, or the same one after a new OS) starts empty. A full backup
+([`OPERATIONS.md`](OPERATIONS.md)) restores only as a whole master; to start clean and take projects and secrets
+along, export them on the old master and import them on the new one (owner token: `vibem login`):
+
+1. **Projects** (old master), one archive each, with the history of the repos the built-in git hosts:
+   `vibem project export <project> --repos -o <project>.vibem-project.json.gz`. External repos (GitHub, your own
+   Gitea, …) are not bundled; import connects them again by their remote.
+2. **Secrets** (old master): `vibem secret export -o secrets.vibem-secrets` reads a passphrase (at least 12
+   characters) from stdin (or `--passphrase-file`) and writes every vault secret — values and project scopes —
+   encrypted with it (scrypt + AES-256-GCM; file mode 0600). Settings › Secrets › Export does the same in the browser.
+   Without the passphrase the file shows nothing, not even the names. Keep the passphrase apart from the file; never
+   attach the file to a task or paste it into a chat. The master's own generated keys (notification answer buttons,
+   Web Push) stay behind: the new master makes new ones, so devices enable notifications again.
+3. **New master**: install it as above, then import the projects first —
+   `vibem project import <project>.vibem-project.json.gz` (`--dry-run` shows the plan) — so the secrets find them.
+4. **Secrets** (new master): `vibem secret import secrets.vibem-secrets --dry-run` lists what would be created,
+   which names exist already (skipped; `--replace` overwrites them) and which projects are missing (matched by slug;
+   the secret is stored without them). Then the same without `--dry-run`. A project imported later: run the import
+   again with `--replace` to scope its secrets. Projects whose secrets are still missing say so on import.
+5. Delete the secrets file when the new master runs.
+
+Both secret calls are owner-only (controllers and runs get 403) and recorded in the activity log by name
+(`secret.exported`, `secret.imported`).
+
 ## Next steps
 
 - More machines: [`INSTALL-NODE.md`](INSTALL-NODE.md).

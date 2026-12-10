@@ -346,6 +346,14 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('secret.put', NamedSecret))
   .define(v1('secret.deleted', NamedSecret))
   .define(v1('secret.renamed', loose({ from: z.string(), name: z.string(), used_by: z.array(z.string()) })))
+  // Vault moved between masters (VM-1481): names only, never values or the passphrase.
+  .define(v1('secret.exported', loose({ names: z.array(z.string()), count: z.number().int() })))
+  .define(
+    v1(
+      'secret.imported',
+      loose({ created: z.array(z.string()), replaced: z.array(z.string()), skipped: z.array(z.string()) }),
+    ),
+  )
   .define(v1('run.queued', loose({ run: Run })))
   // A step of the run's system log (task VM-54), for live views.
   .define(v1('run.log', loose({ run_id: z.string(), entry: RunLogEntry })))

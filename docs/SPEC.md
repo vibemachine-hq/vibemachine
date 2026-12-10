@@ -3115,6 +3115,12 @@ routing stays in Settings.
   `<data dir>/master.key` (generated with mode 0600 on first start — back it up with the database). Secret names are
   env var names (`[A-Za-z_][A-Za-z0-9_]{0,127}`); the name is bound into the ciphertext (AAD). With a wrong key the
   master still starts, logs the unreadable secret names and never returns garbage (reveal → 500).
+- Moving the vault (task VM-1481): the owner exports every vault secret (values, project scopes by id and slug) into
+  one file encrypted with a key scrypt derives from a passphrase (AES-256-GCM, the readable header as additional
+  data) and imports it on another master (`POST /secrets/export|import`, `vibem secret export|import`, Settings ›
+  Secrets). Owner only: never opened to controllers by `allow_all`, danger mode or an owner-action proposal; runs and
+  controllers get 403. Both are audited (`secret.exported`, `secret.imported`: names only). The file is not an
+  artifact and is never shown in a chat; the master keeps neither the passphrase nor the file.
 - Runs: non-root user in container, no host network, resource limits, no docker socket (only a filtered socket proxy
   when `docker_in_run.enabled`, label-scoped to the run), devices only if exposed + requested.
   *Docker-in-run (tasks 97/181):* the node serves each such run a unix socket of its own (session dir, or

@@ -148,6 +148,100 @@ export type UnusedSecrets = z.infer<typeof UnusedSecrets>;
 export const SecretCleanup = named('SecretCleanup', z.object({ dry_run: z.boolean().optional() }));
 export type SecretCleanup = z.infer<typeof SecretCleanup>;
 
+/*
+ * Moving the vault to another master (task VM-1481): the owner exports every vault secret into one file encrypted with
+ * a key derived from a passphrase (scrypt → AES-256-GCM) and imports it on the new master. Only the envelope below is
+ * readable without the passphrase: names, values, projects and the count are all inside `data`.
+ */
+
+/** Shortest passphrase the master accepts for a secrets file. */
+export const SECRETS_PASSPHRASE_MIN = 12;
+/** File suffix the CLI and the UI use: `secrets.vibem-secrets`. */
+export const SECRETS_FILE_SUFFIX = '.vibem-secrets';
+const Passphrase = z
+  .string()
+  .min(SECRETS_PASSPHRASE_MIN, `the passphrase needs at least ${SECRETS_PASSPHRASE_MIN} characters`)
+  .max(1024);
+
+/** The encrypted secrets file (JSON). `data` = base64url(iv 12 B | GCM tag 16 B | ciphertext); the AAD is the header. */
+export const SecretsFile = named(
+  'SecretsFile',
+  z.object({
+    format: z.literal('vibem-secrets'),
+    version: z.literal(1),
+    created_at: Timestamp,
+    kdf: z.object({
+      name: z.literal('scrypt'),
+      /** CPU/memory cost (a power of two), block size and parallelism; checked against limits on import. */
+      n: z.number().int().positive(),
+      r: z.number().int().positive(),
+      p: z.number().int().positive(),
+      salt: z.string().min(16).max(128),
+    }),
+    cipher: z.literal('aes-256-gcm'),
+    data: z.string().min(1),
+  }),
+  'Secrets file of `POST /secrets/export`: passphrase-encrypted vault secrets (names, values, project scopes)',
+);
+export type SecretsFile = z.infer<typeof SecretsFile>;
+
+/** `POST /secrets/export`. */
+export const SecretsExportRequest = named('SecretsExportRequest', z.object({ passphrase: Passphrase }));
+export type SecretsExportRequest = z.infer<typeof SecretsExportRequest>;
+
+export const SecretsExportResult = named(
+  'SecretsExportResult',
+  z.object({
+    file: SecretsFile,
+    /** Secrets in the file. */
+    count: z.number().int(),
+    /** Master-generated keys left out (a new master makes its own). */
+    skipped: z.array(SecretName),
+    /** Stored but not decryptable with this master's key: left out. */
+    unreadable: z.array(SecretName),
+  }),
+);
+export type SecretsExportResult = z.infer<typeof SecretsExportResult>;
+
+/** `POST /secrets/import`: `replace` overwrites existing names (default: they are skipped). */
+export const SecretsImportRequest = named(
+  'SecretsImportRequest',
+  z.object({
+    file: SecretsFile,
+    passphrase: z.string().min(1).max(1024),
+    dry_run: z.boolean().optional(),
+    replace: z.boolean().optional(),
+  }),
+);
+export type SecretsImportRequest = z.infer<typeof SecretsImportRequest>;
+
+export const SecretsImportItem = named(
+  'SecretsImportItem',
+  z.object({
+    name: SecretName,
+    action: z.enum(['create', 'replace', 'skip']),
+    /** Why it is skipped: `exists` (no `replace`) or `system` (a key the master generates itself). */
+    reason: z.enum(['exists', 'system']).optional(),
+    /** Slugs of the projects it is scoped to on this master. */
+    projects: z.array(z.string()),
+    /** Projects of the old master not found here (by slug, then id): the secret is imported without them. */
+    missing_projects: z.array(z.string()),
+  }),
+);
+export type SecretsImportItem = z.infer<typeof SecretsImportItem>;
+
+export const SecretsImportResult = named(
+  'SecretsImportResult',
+  z.object({
+    dry_run: z.boolean(),
+    items: z.array(SecretsImportItem),
+    created: z.number().int(),
+    replaced: z.number().int(),
+    skipped: z.number().int(),
+  }),
+);
+export type SecretsImportResult = z.infer<typeof SecretsImportResult>;
+
 // PushSubscription: schemas/push.ts (task 86).
 
 /**

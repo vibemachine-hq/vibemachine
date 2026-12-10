@@ -9,6 +9,7 @@ import { isDeployKeySecret } from '../git/ssh.js';
 import { clearDeletedRefs } from '../config/cleanup.js';
 import type { InlineSecrets } from '../secrets/inline.js';
 import { secretRenamedTo } from '../secrets/renamed.js';
+import { SecretTransfer } from '../secrets/transfer.js';
 import type { SecretVault } from '../secrets/vault.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
@@ -53,6 +54,7 @@ export function registerSecretRoutes(
   vault: SecretVault,
   events?: EventBus,
   inline?: InlineSecrets,
+  transfer: SecretTransfer = new SecretTransfer({ vault, repos: deps.repos, ...(events ? { events } : {}) }),
 ): void {
   const withUses = (list: Secret[]): Secret[] => (inline ? inline.withUses(list) : list);
   registerRoute(api, routes.listSecrets, deps, ({ query, principal }) =>
@@ -123,6 +125,11 @@ export function registerSecretRoutes(
     const deleted = atomic(() => inline.deleteUnused(unused, actorOf(principal)));
     return { unused_secrets: unused.filter((n) => !deleted.includes(n)), deleted_secrets: deleted };
   });
+  // Moving the vault to a new master (VM-1481): owner only, never opened to controllers (danger.ts never-lists).
+  registerRoute(api, routes.exportSecrets, deps, ({ body, principal }) =>
+    transfer.export(body.passphrase, actorOf(principal)),
+  );
+  registerRoute(api, routes.importSecrets, deps, ({ body, principal }) => transfer.import(body, actorOf(principal)));
   registerRoute(api, routes.deleteSecret, deps, ({ params, principal, expectVersion }) => {
     refuseSystemSecret(params.name, 'delete');
     const existing = vault.get(params.name);

@@ -459,6 +459,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   patchSecret: { operationId: 'patchSecret', method: 'PATCH', path: '/secrets/:name', body: true },
   deleteSecret: { operationId: 'deleteSecret', method: 'DELETE', path: '/secrets/:name', body: false },
   cleanupSecrets: { operationId: 'cleanupSecrets', method: 'POST', path: '/secrets/cleanup', body: true },
+  exportSecrets: { operationId: 'exportSecrets', method: 'POST', path: '/secrets/export', body: true },
+  importSecrets: { operationId: 'importSecrets', method: 'POST', path: '/secrets/import', body: true },
   getPreferences: { operationId: 'getPreferences', method: 'GET', path: '/preferences', body: false },
   patchPreferences: { operationId: 'patchPreferences', method: 'PATCH', path: '/preferences', body: true },
   getPushKey: { operationId: 'getPushKey', method: 'GET', path: '/push/key', body: false },

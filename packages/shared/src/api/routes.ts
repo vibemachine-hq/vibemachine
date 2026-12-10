@@ -354,6 +354,10 @@ import {
   SchedulePatch,
   Secret,
   SecretCleanup,
+  SecretsExportRequest,
+  SecretsExportResult,
+  SecretsImportRequest,
+  SecretsImportResult,
   SecretName,
   SecretPatch,
   SecretPut,
@@ -5325,6 +5329,32 @@ const nodeRoutes = defineRoutes({
     scopes: [O],
     body: SecretCleanup,
     response: UnusedSecrets,
+  },
+  exportSecrets: {
+    method: 'POST',
+    path: '/secrets/export',
+    summary:
+      'Export every vault secret (names, values, project scopes) into one file encrypted with a key derived from ' +
+      '`passphrase` (scrypt + AES-256-GCM), to move them to a new master (VM-1481); owner only, never opened to ' +
+      'controllers; event `secret.exported`',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SecretsExportRequest,
+    response: SecretsExportResult,
+    returnsSecret: true,
+  },
+  importSecrets: {
+    method: 'POST',
+    path: '/secrets/import',
+    summary:
+      'Import a secrets file of `POST /secrets/export` with its passphrase: existing names are skipped unless ' +
+      '`replace`, projects are matched by slug then id (missing ones reported), `dry_run` only plans; owner only; ' +
+      'event `secret.imported`',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SecretsImportRequest,
+    response: SecretsImportResult,
+    bodyLimit: 16 * 1024 * 1024,
   },
   getPreferences: {
     method: 'GET',

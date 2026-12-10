@@ -109,6 +109,11 @@ release is not healthy either — restore it with `vibem-master restore`). Paths
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
 Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs, it waits for the active ones to end): the restart ends its sessions.
 
+## Moving to a new install
+
+Projects and secrets move the same way for Docker and native installs: project exports with `--repos` and an
+encrypted secrets file (`vibem secret export|import`), see [`INSTALL.md`](INSTALL.md#moving-to-a-new-install).
+
 ## Uninstall
 
 ```sh

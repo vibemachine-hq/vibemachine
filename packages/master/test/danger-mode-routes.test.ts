@@ -124,6 +124,11 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
     const list = await call('GET', '/secrets', undefined, globalCtl);
     expect(list.status).toBe(200);
     expect(JSON.stringify(list.body)).not.toContain('v-123');
+    // The whole vault never leaves or enters through a controller (VM-1481).
+    const passphrase = 'correct horse battery';
+    expect((await call('POST', '/secrets/export', { passphrase }, globalCtl)).status).toBe(403);
+    const file = (await call('POST', '/secrets/export', { passphrase })).body.file;
+    expect((await call('POST', '/secrets/import', { file, passphrase, dry_run: true }, globalCtl)).status).toBe(403);
   });
 
   it('audits every write and every owner-only call with danger: true, failed ones too; plain reads are not', async () => {

@@ -164,7 +164,13 @@ export function allowAllOpens(route: { operationId: string; tags: readonly strin
 export const DANGER_MODE_NEVER_TAGS: ReadonlySet<string> = new Set(['auth', 'tokens']);
 
 /** Single operations never opened by danger mode. */
-export const DANGER_MODE_NEVER_OPS: ReadonlySet<string> = new Set(['setDangerSwitch', 'getInboxSecret']);
+export const DANGER_MODE_NEVER_OPS: ReadonlySet<string> = new Set([
+  'setDangerSwitch',
+  'getInboxSecret',
+  // The whole vault leaves or enters the master (VM-1481): the owner's alone.
+  'exportSecrets',
+  'importSecrets',
+]);
 
 /** Whether danger mode opens this owner-only route for the global controller. */
 export function dangerModeOpens(route: { operationId: string; tags: readonly string[] }): boolean {
