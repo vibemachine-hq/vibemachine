@@ -1,13 +1,13 @@
 // CLI e2e (task 197): job, gc, activity and completion commands against a real test master.
 import type { Job } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
 let jobs: NonNullable<TestMaster['app']['jobs']>;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
   jobs = m.app.jobs!;
   // A job that fails, and one that runs until it is cancelled.
@@ -19,7 +19,7 @@ beforeAll(async () => {
     });
   });
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 
@@ -132,6 +132,8 @@ describe('vibem job', () => {
     const items = (JSON.parse(byStatus.out.join('\n')) as { items: Job[] }).items;
     expect(items.map((j) => j.id)).toContain(failed.id);
     expect(items.every((j) => j.status === 'failed')).toBe(true);
+    // Two gc jobs, so one page of one has a next page.
+    for (let i = 0; i < 2; i++) expect((await vibem(['gc', '--wait'])).code).toBe(0);
     const filtered = await vibem(['job', 'ls', '--filter', 'kind=gc', '-n', '1']);
     expect(filtered.out).toHaveLength(1);
     expect(filtered.out[0]).toMatch(/ {2}gc {2}/);
@@ -229,6 +231,7 @@ describe('vibem activity', () => {
 
     const future = await vibem(['activity', '--since', '2999-01-01T00:00:00Z']);
     expect(future.out).toEqual([]);
+    expect((await vibem(['gc', '--wait'])).code).toBe(0);
     const jobEvents = await vibem(['activity', '--type', 'job']);
     expect(jobEvents.out.some((l) => /job\.(created|updated|finished)/.test(l))).toBe(true);
   });

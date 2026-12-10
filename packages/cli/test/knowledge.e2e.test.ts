@@ -1,16 +1,16 @@
 // CLI e2e (task 196): memory add/search/set/rm/export, state, prompt ls/show/edit/revert and search against a real
 // test master.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
   await vibem(['project', 'new', 'Know Proj']);
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 
