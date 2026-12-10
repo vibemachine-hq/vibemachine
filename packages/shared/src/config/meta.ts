@@ -2187,6 +2187,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'keep all',
       risk: 'careful',
     },
+    'activity.retention_days': {
+      label: 'Keep activity log',
+      description:
+        'Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); ' +
+        'the cleanup job deletes older ones. Empty = keep the whole log.',
+      control: days,
+      effect: 'immediate',
+      unit: 'days',
+      nullLabel: 'keep all',
+      risk: 'careful',
+    },
     'trash.retention_days': {
       label: 'Keep deleted projects',
       description: 'Days a deleted project stays restorable before it is purged for good.',

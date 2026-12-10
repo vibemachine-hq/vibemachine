@@ -1089,7 +1089,8 @@ Operations that outlast a request return **202** `{job_id, job}`; follow the job
   `<Type>EventV<n>` in `/openapi.json` (e.g. `TaskUpdatedEventV1`; registry `EVENT_PAYLOADS` in `@vibem/shared`).
   A breaking change bumps the version and ships a conversion to the previous one for a release; durable consumers
   (webhooks, automations) declare the versions they understand and get converted payloads.
-- Close codes: `4410` too far behind (> 10 000 events to replay) → reload state, reconnect without `since_seq`;
+- Close codes: `4410` too far behind (> 10 000 events to replay, or `since_seq` behind the oldest event the activity
+  log retention kept, VM-1505) → reload state, reconnect without `since_seq`;
   `1013` slow consumer → reconnect with the last seq. The server pings every 30 s.
 
 ## Error format

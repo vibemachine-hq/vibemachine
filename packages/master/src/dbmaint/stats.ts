@@ -56,7 +56,16 @@ const fixed = (text: string) => () => ({ text, bounded: true });
 
 /** The tables that grow with use and what bounds each (SPEC §15 "Database statistics"). */
 export const UNBOUNDED_TABLES: readonly UnboundedSpec[] = [
-  { table: 'events', label: 'activity log', retention: none() },
+  {
+    table: 'events',
+    label: 'activity log',
+    setting: 'activity.retention_days',
+    retention: (config) => {
+      if (!config) return { text: 'unknown (config invalid)', bounded: false };
+      const days = config.activity.retention_days;
+      return days === null ? { text: 'none (keep all)', bounded: false } : { text: `${days} days`, bounded: true };
+    },
+  },
   {
     table: 'entity_history',
     label: 'entity versions',

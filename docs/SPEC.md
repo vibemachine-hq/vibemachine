@@ -3702,7 +3702,10 @@ All traffic goes through the master → node tunnel (§17.10) with owner auth; n
   sample, it measures every table: rows (`count(*)`) and, when SQLite has `dbstat`, the bytes of the table with its
   indexes (a page walk: about 70 ms on a 94 MB database, so not every minute; without dbstat rows only). Each measured
   sample keeps the sizes (`{table: [rows, bytes]}`), which gives growth per day (from the oldest measurement in the
-  range, after an hour of history). The tables that grow with use are listed with what bounds them: `events`, `jobs`,
+  range, after an hour of history). The tables that grow with use are listed with what bounds them: `events`
+  (`activity.retention_days`, default 180 days, null = keep all; VM-1505: the daily `gc` job deletes older rows in
+  batches of 2 000, each its own short write, result `events_purged`; a WebSocket resume whose `since_seq` lies behind
+  the oldest kept event closes with `4410` like one too far behind; outbox consumers just continue after it), `jobs`,
   `job_logs`, `usage_buckets`, `run_usage`, `inbox_items`, `task_notes`, `automation_executions`, `telegram_messages`
   (none), `run_log` and `pipeline_run_logs` (kept with their run), `entity_history` (`history.retention_days`, per
   entity), the node/master/database histories (1m 24 h, 15m 30 days), `node_log_lines` (500 lines / 24 h per node),

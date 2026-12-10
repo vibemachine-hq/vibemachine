@@ -464,6 +464,7 @@ How long history, deleted projects and idle workshops are kept, and how the mast
 | --- | --- | --- | --- | --- |
 | `workshop.sleep_after_days` | Workshop sleeps after (days) | `14` | at once | Days without a run or message before a workshop goes dormant and its sessions end. Empty = never. |
 | `workshop.archive_after_days` | Archive dormant workshops after (days) | none (never) | at once | Days a workshop stays dormant before it is archived. Empty = never archive. |
+| `activity.retention_days` | Keep activity log (days) | `180` | at once | **careful**. Days to keep activity log entries (the events behind Activity, run and task timelines and the audit log); the cleanup job deletes older ones. Empty = keep the whole log. |
 | `trash.retention_days` | Keep deleted projects (days) | `7` | at once | **careful**. Days a deleted project stays restorable before it is purged for good. |
 | `transcripts.keep_per_mode` | Keep transcripts per mode | `100` | at once | **careful**. Finished runs whose transcripts are kept per mode in each project (the newest ones); the cleanup job deletes older transcripts and their provider session files. Runs linked to an open task and live sessions are always kept. Empty = keep all. |
 | `backups.interval_hours` | Back up every (h) | `24` | at once | **careful**. Hours between scheduled backups of the master (database, vault key, internal TLS, built-in git repos, artifacts, transcripts). Empty = no scheduled backups; `vibem backup` still takes one. |

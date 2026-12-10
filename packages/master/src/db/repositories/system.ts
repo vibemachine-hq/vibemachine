@@ -289,9 +289,20 @@ export function eventRepository({ db, newId, now }: RepoContext) {
       return filter.limit !== undefined ? query.limit(filter.limit).all() : query.all();
     },
 
-    /** Retention: removes events older than `ts`; returns how many were removed. */
-    deleteBefore(ts: string): number {
-      return db.delete(events).where(lt(events.ts, ts)).run().changes;
+    /**
+     * Retention: removes events older than `ts`, at most `limit` (the oldest first; VM-1505 deletes in batches so no
+     * statement holds the write lock long); returns how many were removed.
+     */
+    deleteBefore(ts: string, limit?: number): number {
+      if (limit === undefined) return db.delete(events).where(lt(events.ts, ts)).run().changes;
+      // The old rows sit at the head of the seq order: walking it stops after `limit` hits, no index on ts needed.
+      const batch = db
+        .select({ seq: events.seq })
+        .from(events)
+        .where(lt(events.ts, ts))
+        .orderBy(asc(events.seq))
+        .limit(limit);
+      return db.delete(events).where(inArray(events.seq, batch)).run().changes;
     },
   };
 }

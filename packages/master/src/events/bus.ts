@@ -198,6 +198,15 @@ export class EventBus {
     return this.listeners.size;
   }
 
+  /**
+   * Whether durable events right after `afterSeq` are gone (VM-1505: activity log retention deleted the head), so a
+   * resume from it would silently miss them.
+   */
+  pruned(afterSeq: number): boolean {
+    const oldest = this.repos.events.list({ order: 'asc', limit: 1 })[0]?.seq;
+    return oldest !== undefined && oldest > afterSeq + 1 && afterSeq > 0;
+  }
+
   /** Durable events with `seq > afterSeq`, oldest first, at most `limit` (the caller detects truncation). */
   replay(afterSeq: number, filter: EventFilter = {}, limit = REPLAY_LIMIT): EventEnvelope[] {
     const out: EventEnvelope[] = [];

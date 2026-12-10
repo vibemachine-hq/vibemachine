@@ -1245,6 +1245,13 @@ function build() {
        */
       auto_sleep_minutes: obj({ controller: AutoSleepMinutes, chat: AutoSleepMinutes }),
     }),
+    /**
+     * Activity log retention (VM-1505): the daily `gc` job deletes `events` older than `retention_days`, in batches;
+     * null = keep all.
+     */
+    activity: obj({
+      retention_days: z.number().int().positive().nullable(),
+    }),
     /** Deleted projects (decision 65, task 452). */
     trash: obj({
       /** Days a deleted project stays restorable before it is purged. */
@@ -1896,6 +1903,7 @@ export const DEFAULT_CONFIG: Config = {
   workshop: { sleep_after_days: 14, archive_after_days: null },
   runs: { background_hold_minutes: 10, leftover_grace_minutes: 5 },
   sessions: { auto_sleep_minutes: { controller: 30, chat: 30 } },
+  activity: { retention_days: 180 },
   trash: { retention_days: 7 },
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false },
