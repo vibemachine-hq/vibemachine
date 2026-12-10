@@ -4487,3 +4487,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `## Unreleased` notes on top, and commits it to develop afterwards, because the tag's commit on main cannot change
   and the version bump is automatic (VM-1479). Task titles are only used where the task list is at hand (`--tasks`);
   in GitHub Actions the commit subjects name the entries.
+- **2026-12-10 — Nightlies are GitHub pre-releases (task VM-1476).** Owner decision: every nightly published from
+  main keeps its own tag `X.Y.Z-nightly.YYYYMMDD` and gets a GitHub pre-release (never Latest) with the release files
+  and the notes since the previous pre-release, published by images.yml's *Nightly pre-release* job right after its
+  images, so it never exists without them. The moving git tag `nightly` is removed: the update check takes a
+  nightly's notes and commit from its pre-release (the image tag `nightly` stays). The newest 14 nightlies are kept;
+  older ones lose pre-release and git tag together (their GHCR images stay). A second main push on one day moves
+  that day's tag and replaces its pre-release rather than inventing a second version of the day.

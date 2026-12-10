@@ -45,10 +45,16 @@ then start the release pipeline and approve it (step 5).
   `.github/workflows/images.yml` (`scripts/image-release.mjs` with `nightlyVersion` of `scripts/nightly.mjs`).
   `X.Y.Z` is the next patch of `package.json`'s version (`0.5.0` → `0.5.1-nightly.…`, newer than `v0.5.0`, older than
   `v0.5.1`), or the rc's core during an rc phase; the date is the build's (UTC). Image tags `main`, `nightly`, the
-  version and `sha-<short>`, no GitHub release; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both
-  images are out the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD` move to that commit (install.sh `--version` and
-  the self-update of install.sh installs read the compose files and install.sh by that name; a second push on the same
-  day moves them again). Masters on the `prerelease` channel offer it.
+  version and `sha-<short>`; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both images are out the
+  job *Nightly pre-release* (VM-1476) tags the commit `X.Y.Z-nightly.YYYYMMDD` (install.sh `--version` and the
+  self-update of install.sh installs read the compose files and install.sh by that name) and publishes a GitHub
+  pre-release of it (never Latest: `v0.5.0` stays the latest release) with the same files as a release and the
+  changes since the previous pre-release as notes ([Release notes](#release-notes)). A second push on the same day
+  moves that day's tag and replaces its pre-release. Masters on the `prerelease` channel offer it with those notes.
+  The newest 14 nightlies are kept: `scripts/prune-nightlies.sh` (same job) deletes older nightly pre-releases with
+  their git tags, and older nightly tags without a pre-release (`VIBEM_NIGHTLY_KEEP`, `DRY_RUN=1` to see what it
+  would delete); releases, rcs and the images on GHCR stay. The moving git tag `nightly` of earlier builds is gone
+  (the image tag `nightly` stays).
 - Pre-1.0: bump Y for a release with new features or breaking changes, and Z for fixes only. Deprecations follow
   `docs/COMPATIBILITY.md`.
 
@@ -180,8 +186,8 @@ node scripts/release.mjs changes --from v0.5.0 --to origin/main [--tasks /tmp/do
     if there is one, else the generated notes with the `## Unreleased` notes on top;
   - CHANGELOG.md: the generated section is committed to develop after the release (`scripts/changelog-develop.sh`);
     the Unreleased notes it carried leave `## Unreleased`, notes added there later stay;
-  - a nightly pre-release body: `release.mjs assets --tag X.Y.Z-nightly.YYYYMMDD` writes the notes since the previous
-    pre-release (GitHub pre-releases of nightlies: task VM-1476);
+  - a nightly pre-release body: `release.mjs assets --tag X.Y.Z-nightly.YYYYMMDD` (images.yml, job *Nightly
+    pre-release*) writes the notes since the previous pre-release;
   - the master: Settings › Updates & backups and `vibem system update check` show the offered version's notes (its
     GitHub release body; a nightly without a pre-release: the commit subjects since the running build), and the
     Updates inbox item shows their first 12 lines.

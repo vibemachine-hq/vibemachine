@@ -524,7 +524,7 @@ export class MasterReleaseCheck {
         },
       };
     }
-    // Else its commit: the `nightly` git tag the workflow moves after publishing (best effort).
+    // Else its commit: the `nightly` git tag older workflows moved after publishing (best effort; gone since VM-1476).
     const head = await source.commit(NIGHTLY_REF).catch(() => null);
     const base = this.deps.build.commit;
     const cmp = head && base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;

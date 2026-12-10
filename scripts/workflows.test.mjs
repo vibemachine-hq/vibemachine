@@ -109,6 +109,35 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(text).toMatch(/^ {4}needs: \[meta, build\]\n {4}if: needs\.meta\.outputs\.push == 'true'$/m);
   });
 
+  it('images.yml: a published nightly becomes a GitHub pre-release with notes, old ones pruned (VM-1476)', () => {
+    const text = read('images.yml');
+    const job = text.slice(text.indexOf('\n  prerelease:\n'));
+    expect(job).toMatch(
+      /^ {4}needs: \[meta, merge\]\n {4}if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''$/m,
+    );
+    expect(job).toMatch(/^ {6}contents: write$/m);
+    expect(job).toMatch(/^ {10}fetch-depth: 0$/m);
+    const order = [
+      'git push -f origin "refs/tags/$TAG"',
+      'node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"',
+      'run: scripts/github-release.sh release',
+      "VIBEM_RELEASE_IMAGES_DONE: '1'",
+      'run: scripts/prune-nightlies.sh',
+    ].map((s) => job.indexOf(s));
+    expect(order.every((i) => i > 0)).toBe(true);
+    expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The moving git tag `nightly` is only removed, never pushed again.
+    expect(job).not.toMatch(/git tag -f nightly|refs\/tags\/nightly(?!\s*>|;)/);
+    expect(job).toContain('git push origin :refs/tags/nightly');
+  });
+
+  it('release.yml: notes since the previous release need the whole history; a generated section goes to develop (VM-1477)', () => {
+    const text = read('release.yml');
+    expect(text).toMatch(/^ {10}fetch-depth: 0$/m);
+    expect(text).toContain('run: scripts/changelog-develop.sh release/changelog-section.md develop');
+    expect(text).toMatch(/^ {10}ref: develop\n {10}path: develop$/m);
+  });
+
   it('no workflow runs on a develop push', () => {
     for (const f of ['ci.yml', 'nightly.yml', 'images.yml', 'release.yml']) {
       const push = triggers(f).push ?? '';

@@ -12,6 +12,7 @@ import {
   compareVersions,
   dropReleased,
   insertSection,
+  nightliesToPrune,
   parseSubject,
   previousTag,
   releaseAssets,
@@ -480,6 +481,25 @@ describe('github-release.sh', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('is not vX.Y.Z');
   });
+
+  it('publishes a nightly as a pre-release, never latest, without waiting when the images are done (VM-1476)', () => {
+    const { run, calls, out } = setup();
+    const r = run({ TAG: '0.5.1-nightly.20261211', VIBEM_RELEASE_IMAGES_DONE: '1' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('published before this step');
+    expect(calls().some((c) => c.startsWith('gh run list'))).toBe(false);
+    const create = calls().find((c) => c.startsWith('gh release create'));
+    expect(create).toContain(
+      'gh release create 0.5.1-nightly.20261211 --prerelease --latest=false --verify-tag --title VibeMachine 0.5.1-nightly.20261211',
+    );
+    expect(create).toContain(`${out}/assets/SHA256SUMS`);
+    // A second nightly of the day replaces the notes and assets, still a pre-release.
+    const again = setup();
+    expect(again.run({ TAG: '0.5.1-nightly.20261211', VIBEM_RELEASE_IMAGES_DONE: '1', GH_VIEW: '0' }).status).toBe(0);
+    expect(again.calls().find((c) => c.startsWith('gh release edit'))).toContain('--prerelease --latest=false');
+    expect(run({ TAG: '0.5.1-nightly.2026121' }).stderr).toContain('is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD');
+  });
 });
 
 describe('release.mjs CLI', () => {
@@ -491,5 +511,65 @@ describe('release.mjs CLI', () => {
     });
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain('no section for 0.0.1');
+  });
+});
+
+describe('nightly pruning (VM-1476)', () => {
+  it('keeps the newest nightlies by version and never touches releases', () => {
+    const tags = [
+      'v0.5.0',
+      'v0.6.0-rc.1',
+      'nightly',
+      '0.5.1-nightly.20261209',
+      '0.5.1-nightly.20261210',
+      '0.5.1-nightly.20261211',
+      '0.5.2-nightly.20261201',
+      '0.5.1-nightly.20261210',
+      '',
+    ];
+    expect(nightliesToPrune(tags, 2)).toEqual(['0.5.1-nightly.20261209', '0.5.1-nightly.20261210']);
+    expect(nightliesToPrune(tags, 14)).toEqual([]);
+    const many = Array.from({ length: 20 }, (_, i) => `0.5.1-nightly.202612${String(i + 1).padStart(2, '0')}`);
+    expect(nightliesToPrune(many)).toEqual(many.slice(0, 6));
+  });
+
+  it('prune-nightlies.sh deletes old pre-releases with their tags and old bare nightly tags', () => {
+    const root = fixtureRepo();
+    const bare = join(tmp(), 'origin.git');
+    execFileSync('git', ['clone', '-q', '--bare', root, bare]);
+    const work = join(tmp(), 'work');
+    execFileSync('git', ['clone', '-q', bare, work]);
+    // Nightlies on GitHub: 0.5.1-nightly.20261212 and 0.5.2-nightly.20261214 have a pre-release; the 1211 one only a tag.
+    const bin = join(tmp(), 'bin');
+    mkdirSync(bin);
+    const log = join(bin, 'calls.log');
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "release list") printf 'v0.5.1\\n0.5.2-nightly.20261214\\n0.5.1-nightly.20261212\\n' ;;\nesac\n`,
+    );
+    chmodSync(join(bin, 'gh'), 0o755);
+    const run = (env) =>
+      spawnSync('bash', [join(ROOT, 'scripts/prune-nightlies.sh')], {
+        cwd: work,
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+      });
+    const remoteTags = () =>
+      execFileSync('git', ['--git-dir', bare, 'tag', '-l'], { encoding: 'utf8' }).trim().split('\n').sort();
+    const dry = run({ VIBEM_NIGHTLY_KEEP: '1', DRY_RUN: '1' });
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toContain('would delete the tag 0.5.1-nightly.20261211');
+    expect(dry.stdout).toContain('would delete the pre-release and tag 0.5.1-nightly.20261212: gh release delete');
+    expect(remoteTags()).toContain('0.5.1-nightly.20261211');
+
+    const r = run({ VIBEM_NIGHTLY_KEEP: '1' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls).toContain('gh release delete 0.5.1-nightly.20261212 --cleanup-tag --yes');
+    expect(calls.some((c) => c.includes('0.5.2-nightly.20261214') && c.includes('delete'))).toBe(false);
+    expect(remoteTags()).not.toContain('0.5.1-nightly.20261211');
+    expect(remoteTags()).toEqual(expect.arrayContaining(['v0.5.0', 'v0.5.1', '0.5.2-nightly.20261214', 'nightly']));
+    expect(run({}).stdout).toContain('nothing to prune (keeping the newest 14)');
   });
 });

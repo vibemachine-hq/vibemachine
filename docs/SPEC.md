@@ -7293,7 +7293,7 @@ registry's bearer challenge) and the GitHub release notes, no token. `stable` = 
 version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
 release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
 release (a nightly with a GitHub pre-release, VM-1476: its notes, the changes since the previous pre-release,
-VM-1477; else its commit = the git tag `nightly`, its notes = the commit subjects since the running build; the
+VM-1477; a nightly without one: its commit = the git tag `nightly` if any, its notes = the commit subjects since the running build; the
 Updates item and Settings name the nightly's date; the Updates item carries the first 12 lines of the offered
 version's notes, Settings and `vibem system update check` all of them). Nightly flow (VM-1386, `docs/RELEASING.md`): no GitHub CI on
 develop pushes; `.github/workflows/nightly.yml` (01:00 UTC and by hand) runs the full gate (e2e all, perf off) on the
@@ -7302,7 +7302,10 @@ a night without a gate the job only repeats the earlier result, never skipped, s
 green); the `nightly-promote` pipeline (VM-1388, 07:00 owner time) merges exactly that develop commit into main when
 its newest `Nightly gate` is green (fast-forward where possible); a release only tags main (`release.yaml`); a push to main (CI runs there) publishes the pre-release images: version = the next
 patch of package.json's version (an rc phase: the rc's core) and the date, tagged `main`, `nightly`, the version and
-`sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the git tags `nightly` and the version move to that commit. The find is kept in
+`sha-<short>`, stamped `X.Y.Z-nightly.YYYYMMDD+<sha>`, then the commit gets the git tag of the version and a GitHub
+pre-release (VM-1476: never latest, the release files, the notes since the previous pre-release; a second push of
+the day moves the tag and replaces it; nightlies older than the newest 14 are deleted with their tags,
+`scripts/prune-nightlies.sh`; the moving git tag `nightly` is removed). The find is kept in
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the
 Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &

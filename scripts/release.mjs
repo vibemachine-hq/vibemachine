@@ -22,6 +22,8 @@
 //       otherwise, so a mistyped tag never publishes); its notes are the version's CHANGELOG.md section when there is
 //       one (hand-written), else generated since the previous release, written also to <dir>/changelog-section.md
 //       for CHANGELOG.md. A nightly tag X.Y.Z-nightly.YYYYMMDD gets the changes since the previous pre-release.
+//   node scripts/release.mjs prune-nightlies [--keep 14] < tags
+//       Of the tags on stdin, the nightlies to prune (VM-1476): all but the newest --keep by version, oldest first.
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -328,6 +330,20 @@ export function previousTag(tag, tags) {
   return best;
 }
 
+/** How many nightly pre-releases stay (VM-1476): older ones are deleted with their tags. */
+export const NIGHTLY_KEEP = 14;
+
+/**
+ * The nightly tags to prune (VM-1476): every `X.Y.Z-nightly.YYYYMMDD` but the newest `keep` by version, oldest first.
+ * Other tags are never touched.
+ * @param {string[]} tags release tags and git tags (duplicates allowed)
+ */
+export function nightliesToPrune(tags, keep = NIGHTLY_KEEP) {
+  const nightlies = [...new Set(tags.map((t) => t.trim()).filter((t) => NIGHTLY.test(t)))];
+  nightlies.sort((a, b) => compareVersions(b, a));
+  return nightlies.slice(Math.max(0, keep)).reverse();
+}
+
 /** The subjects of from..to (no merges), newest first. */
 export function subjectsBetween(from, to, root = ROOT) {
   const log = git(['log', '--no-merges', '--format=%s', `${from}..${to}`], root);
@@ -511,7 +527,17 @@ function main(argv) {
     for (const a of r.assets) console.log(`  ${a}`);
     return 0;
   }
-  console.error('usage: release.mjs changes|changelog|notes|assets [options] (see the header of scripts/release.mjs)');
+  if (cmd === 'prune-nightlies') {
+    // Tags on stdin, one per line; prints the ones to prune.
+    const keep = o.keep === undefined ? NIGHTLY_KEEP : Number(o.keep);
+    if (!Number.isInteger(keep) || keep < 1) throw new Error('--keep takes a whole number ≥ 1');
+    const list = nightliesToPrune(readFileSync(0, 'utf8').split('\n'), keep);
+    if (list.length) process.stdout.write(`${list.join('\n')}\n`);
+    return 0;
+  }
+  console.error(
+    'usage: release.mjs changes|changelog|notes|assets|prune-nightlies [options] (see the header of scripts/release.mjs)',
+  );
   return 64;
 }
 

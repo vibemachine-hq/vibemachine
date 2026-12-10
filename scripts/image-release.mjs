@@ -10,7 +10,7 @@
 //                     stable version (no pre-release suffix such as -rc.1).
 // `node scripts/image-release.mjs` reads the GitHub Actions environment (GITHUB_REF, GITHUB_SHA, GITHUB_EVENT_NAME)
 // and appends `key=value` lines to $GITHUB_OUTPUT (stdout without it); `nightly` is the pre-release version (empty
-// otherwise: images.yml moves the git tags `nightly` and that version only then). Exit 1 when a tag does not match the
+// otherwise: images.yml tags the commit with that version and publishes its pre-release only then). Exit 1 when a tag does not match the
 // package version, so a mistyped tag never publishes.
 // A release commit is also a main push (VM-1474): the release pipeline pushes main and the tag vX.Y.Z of one commit.
 // `--release-tags-from <remote>` looks the tag v<package version> up there (`git ls-remote`); when a main push's commit

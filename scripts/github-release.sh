@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# Publishes a GitHub Release for a vX.Y.Z tag (task VM-1335, .github/workflows/release.yml, docs/RELEASING.md).
-#   TAG=vX.Y.Z [DRY_RUN=1] scripts/github-release.sh <dir>
+# Publishes a GitHub Release for a vX.Y.Z tag (task VM-1335, .github/workflows/release.yml, docs/RELEASING.md) or
+# a nightly pre-release X.Y.Z-nightly.YYYYMMDD (task VM-1476, the prerelease job of .github/workflows/images.yml).
+#   TAG=<tag> [DRY_RUN=1] [VIBEM_RELEASE_IMAGES_DONE=1] scripts/github-release.sh <dir>
 # <dir> holds `node scripts/release.mjs assets --tag $TAG --out <dir>`: notes.md and assets/*.
 # 1. Waits for the Images workflow (images.yml) of the tag's push to finish: the release links images that must exist
 #    first. Fails when that run failed or did not finish within VIBEM_RELEASE_WAIT_MIN minutes (120).
+#    VIBEM_RELEASE_IMAGES_DONE=1 skips the wait: the caller runs after the images (a nightly, in images.yml itself).
 # 2. Creates the release (a stable vX.Y.Z is marked latest — install.sh resolves its default version from
-#    releases/latest; vX.Y.Z-rc.N is a pre-release) with the notes and the assets; a release that already exists
-#    (a rerun) gets its notes and assets replaced.
+#    releases/latest; vX.Y.Z-rc.N and nightlies are pre-releases, never latest) with the notes and the assets; a
+#    release that already exists (a rerun, a second nightly of a day) gets its notes and assets replaced.
 # DRY_RUN=1 waits for nothing and changes nothing: it prints what it would do. Needs `gh` with GH_TOKEN and GH_REPO.
 set -euo pipefail
 
@@ -17,7 +19,8 @@ WORKFLOW="${VIBEM_RELEASE_IMAGES_WORKFLOW:-images.yml}"
 WAIT_MIN="${VIBEM_RELEASE_WAIT_MIN:-120}"
 POLL_S="${VIBEM_RELEASE_POLL_S:-30}"
 
-[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { echo "github-release: $TAG is not vX.Y.Z" >&2; exit 1; }
+[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}$ ]] ||
+  { echo "github-release: $TAG is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD" >&2; exit 1; }
 [ -s "$dir/notes.md" ] || { echo "github-release: $dir/notes.md is missing" >&2; exit 1; }
 assets=()
 for f in install.sh docker-compose.yml docker-compose.release.yml SHA256SUMS; do
@@ -41,7 +44,8 @@ fi
 
 # 1. The images of this tag.
 deadline=$(( $(date +%s) + WAIT_MIN * 60 ))
-while :; do
+[ "${VIBEM_RELEASE_IMAGES_DONE:-0}" = "1" ] && echo "github-release: images of $TAG published before this step"
+while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
   # The newest run of the workflow for this commit and tag: "<status> <conclusion> <url>".
   run="$(gh run list --workflow "$WORKFLOW" --commit "$sha" --event push --limit 20 \
     --json status,conclusion,headBranch,url \

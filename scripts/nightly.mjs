@@ -7,7 +7,8 @@
 //      skipped job's check as green and the newest check is the one nightly-promote reads;
 //   3. the VibeMachine pipeline nightly-promote (VM-1388) merges develop into main once that check is green;
 //   4. a push to main publishes the pre-release images (.github/workflows/images.yml, scripts/image-release.mjs) under
-//      the version {@link nightlyVersion} gives and moves the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD`.
+//      the version {@link nightlyVersion} gives, tags the commit `X.Y.Z-nightly.YYYYMMDD` and publishes it as a GitHub
+//      pre-release with its notes (VM-1476/VM-1477).
 //
 // Version: `<X.Y.Z>-nightly.YYYYMMDD` (UTC date), where X.Y.Z is the version the next release gets at least: the next
 // patch of package.json's version between releases (0.5.0 → 0.5.1-nightly.20261209, newer than v0.5.0 and older than
@@ -26,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** The git tag on the newest nightly's commit (the master's update check reads it too). */
+/** The image tag of the newest nightly (a git tag of that name moved with it until VM-1476). */
 export const NIGHTLY_TAG = 'nightly';
 
 /**
