@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { imageRelease } from './image-release.mjs';
+import { imageRelease, tagCommit } from './image-release.mjs';
 
 const SHA = '0123456789abcdef0123456789abcdef01234567';
 const SCRIPT = resolve(dirname(fileURLToPath(import.meta.url)), 'image-release.mjs');
@@ -24,6 +24,7 @@ describe('image release metadata (VM-61)', () => {
       ident: '0.5.1-nightly.20261205+01234567',
       built_at: '2026-12-05T12:00:00.000Z',
       nightly: '0.5.1-nightly.20261205',
+      skip: false,
     });
     // During an rc phase: the rc's core.
     expect(imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.6.0-rc.1', now }).nightly).toBe(
@@ -32,6 +33,67 @@ describe('image release metadata (VM-61)', () => {
     expect(imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', event: 'workflow_dispatch' }).push).toBe(
       true,
     );
+  });
+
+  it('a main push of a release commit publishes nothing: the tag run does (VM-1474)', () => {
+    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
+    expect(r).toMatchObject({ tags: [], push: false, skip: true, nightly: '', release: false, version: '0.5.0' });
+    // The tag on an older commit (main moved on without a version bump): the nightly publishes as usual.
+    const later = imageRelease({
+      ref: 'refs/heads/main',
+      sha: SHA,
+      version: '0.5.0',
+      now,
+      releaseTagCommit: 'f'.repeat(40),
+    });
+    expect(later).toMatchObject({ push: true, skip: false, nightly: '0.5.1-nightly.20261205' });
+    // The tag's own run is unaffected.
+    const tag = imageRelease({ ref: 'refs/tags/v0.5.0', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
+    expect(tag).toMatchObject({ tags: ['sha-01234567', 'v0.5.0', 'latest'], push: true, skip: false });
+  });
+
+  it('tagCommit reads git ls-remote output, the peeled commit of an annotated tag first', () => {
+    const annotated = `f53cfcea4c615d1c2bbf14e32ef29760afee5e12\trefs/tags/v0.5.0\n${SHA}\trefs/tags/v0.5.0^{}\n`;
+    expect(tagCommit(annotated, 'v0.5.0')).toBe(SHA);
+    expect(tagCommit(`${SHA}\trefs/tags/v0.5.0\n`, 'v0.5.0')).toBe(SHA);
+    expect(tagCommit(`${SHA}\trefs/tags/v0.5.0-rc.1\n`, 'v0.5.0')).toBe('');
+    expect(tagCommit('', 'v0.5.0')).toBe('');
+  });
+
+  it('--release-tags-from looks the version tag up in a remote (VM-1474)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'image-release-remote-'));
+    try {
+      const version = JSON.parse(readFileSync(resolve(dirname(SCRIPT), '..', 'package.json'), 'utf8')).version;
+      const git = (...args) =>
+        execFileSync('git', ['-C', dir, ...args], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            GIT_AUTHOR_NAME: 't',
+            GIT_AUTHOR_EMAIL: 't@example.com',
+            GIT_COMMITTER_NAME: 't',
+            GIT_COMMITTER_EMAIL: 't@example.com',
+          },
+        }).trim();
+      git('init', '-q');
+      git('commit', '-q', '--allow-empty', '-m', 'one');
+      const first = git('rev-parse', 'HEAD');
+      git('commit', '-q', '--allow-empty', '-m', 'two');
+      const second = git('rev-parse', 'HEAD');
+      const run = (sha) => {
+        const env = { ...process.env, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, GITHUB_OUTPUT: '' };
+        return execFileSync('node', [SCRIPT, '--release-tags-from', dir], { env, encoding: 'utf8' });
+      };
+      expect(run(second)).toContain('skip=false\n'); // no tag yet
+      git('tag', '-a', '-m', 'release', `v${version}`, second);
+      const out = run(second);
+      expect(out).toContain('skip=true\n');
+      expect(out).toContain('push=false\n');
+      expect(out).toMatch(/^tags=$/m);
+      expect(run(first)).toContain('skip=false\n');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('develop pushes and other branches publish nothing (develop is tested by the nightly gate)', () => {

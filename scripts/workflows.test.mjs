@@ -73,6 +73,42 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     );
   });
 
+  it('images.yml: each publish job downloads exactly its own two digests (VM-1474)', () => {
+    const text = read('images.yml');
+    const images = /^\s+image: \[([^\]]+)\]$/m
+      .exec(text)[1]
+      .split(',')
+      .map((s) => s.trim());
+    const arches = [...text.matchAll(/^\s+- \{ arch: (\w+), runner:/gm)].map((m) => m[1]);
+    expect(images).toEqual(['vibemachine', 'vibemachine-run']);
+    expect(arches).toEqual(['amd64', 'arm64']);
+    const upload = /^\s+name: (digests.+)$/m.exec(text)[1];
+    const pattern = /^\s+pattern: (.+)$/m.exec(text)[1];
+    const fill = (tpl, image, arch) =>
+      tpl.replaceAll('${{ matrix.image }}', image).replaceAll('${{ matrix.platform.arch }}', arch);
+    const names = images.flatMap((image) => arches.map((arch) => fill(upload, image, arch)));
+    expect(new Set(names).size).toBe(4);
+    // download-artifact's pattern is a glob; '*' never matches '/', artifact names have none.
+    const glob = (p) => new RegExp(`^${p.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*')}$`);
+    for (const image of images) {
+      const re = glob(fill(pattern, image, 'unused'));
+      expect(names.filter((n) => re.test(n)).sort(), image).toEqual(arches.map((arch) => fill(upload, image, arch)));
+    }
+  });
+
+  it("images.yml: the runs of one commit are serialised and a release commit's main push skips (VM-1474)", () => {
+    const text = read('images.yml');
+    expect(text).toMatch(
+      /^concurrency:\n {2}group: images-\$\{\{ github\.event_name == 'pull_request' && github\.ref \|\| github\.sha \}\}\n {2}cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}$/m,
+    );
+    expect(text).toMatch(
+      /run: node scripts\/image-release\.mjs \$\{\{ github\.ref == 'refs\/heads\/main' && '--release-tags-from origin' \|\| '' \}\}/,
+    );
+    expect(text).toMatch(/^ {6}skip: \$\{\{ steps\.release\.outputs\.skip \}\}$/m);
+    expect(text).toMatch(/^ {4}needs: meta\n {4}if: needs\.meta\.outputs\.skip != 'true'$/m);
+    expect(text).toMatch(/^ {4}needs: \[meta, build\]\n {4}if: needs\.meta\.outputs\.push == 'true'$/m);
+  });
+
   it('no workflow runs on a develop push', () => {
     for (const f of ['ci.yml', 'nightly.yml', 'images.yml', 'release.yml']) {
       const push = triggers(f).push ?? '';
