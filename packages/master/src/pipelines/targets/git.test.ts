@@ -1,13 +1,13 @@
 /**
- * The git pipeline target (tasks VM-1359, VM-1361) on the fake git provider: merge, tag, check_ci, read_file,
- * check_tag, placeholders, dry-run.
+ * The git pipeline target (tasks VM-1359, VM-1361, VM-1479) on the fake git provider: merge, tag, check_ci,
+ * read_file, check_tag, set_version, placeholders, dry-run.
  */
 import { PipelineStep as PipelineStepSchema, type PipelineStep } from '@vibem/shared';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { stepContext } from '../../../test/pipeline-step-context.js';
 import { FakeGitProvider } from '../../git/fake.js';
 import { GitProviderError } from '../../git/provider.js';
-import { fileValue, GitTarget, verdict, type GitTargetOptions } from './git.js';
+import { fileValue, GitTarget, targetVersion, verdict, versionEdit, type GitTargetOptions } from './git.js';
 
 const PROJECT = '01JPROJ0000000000000000000';
 const DEV = 'd'.repeat(40);
@@ -271,6 +271,122 @@ describe('GitTarget', () => {
     });
   });
 
+  describe('set_version (VM-1479)', () => {
+    const FILES = ['package.json', 'packages/cli/package.json', 'packages/shared/src/constants.ts'];
+    const seed = (root = '0.5.0', cli = root, constant = root) =>
+      git.files.set(
+        'app',
+        new Map([
+          ['package.json', `{\n  "name": "vibemachine",\n  "version": "${root}",\n  "private": true\n}\n`],
+          [
+            'packages/cli/package.json',
+            `{\n  "name": "@vibem/cli",\n  "version": "${cli}",\n  "dependencies": { "x": "1.0.0" }\n}\n`,
+          ],
+          [
+            'packages/shared/src/constants.ts',
+            `/** The version. */\nexport const VERSION = '${constant}';\nexport const PROTOCOL_VERSION = 45;\n`,
+          ],
+        ]),
+      );
+    const bump = (over: Record<string, unknown> = {}) =>
+      step({
+        action: 'set_version',
+        ref: 'develop',
+        version: '{{steps.version.outputs.value}}',
+        bump: 'patch',
+        files: FILES,
+        ...over,
+      });
+    const released = (v: string) => ({ outputs: { version: { value: v } } });
+
+    it('the release moves develop to the next patch of the version it tagged, in one commit of every file', async () => {
+      seed('0.5.0');
+      const ctx = stepContext(bump(), released('0.5.0'));
+      const res = await target.run(ctx);
+      expect(res.exit_code).toBe(0);
+      expect(res.output).toMatch(/^version=0\.5\.1\nprevious=0\.5\.0\nsha=fake\d+\nchanged=true\n$/);
+      const files = git.files.get('app')!;
+      expect(files.get('package.json')).toBe(
+        '{\n  "name": "vibemachine",\n  "version": "0.5.1",\n  "private": true\n}\n',
+      );
+      expect(files.get('packages/cli/package.json')).toContain(
+        '"version": "0.5.1",\n  "dependencies": { "x": "1.0.0" }',
+      );
+      expect(files.get('packages/shared/src/constants.ts')).toContain(
+        "export const VERSION = '0.5.1';\nexport const PROTOCOL_VERSION = 45;",
+      );
+      const commits = git.commits.get('app')!;
+      expect(commits).toHaveLength(1);
+      expect(commits[0]).toMatchObject({ message: 'chore(release): version 0.5.1', changed: FILES });
+      expect(ctx.logged()).toContain('setting develop from 0.5.0 to 0.5.1 in workspace on github-hq');
+      // Run again (a rerun of the step): develop is past 0.5.0 already, nothing written.
+      const again = await target.run(stepContext(bump(), released('0.5.0')));
+      expect(again).toEqual({ exit_code: 0, output: 'version=0.5.1\nprevious=0.5.1\nsha=\nchanged=false\n' });
+      expect(git.commits.get('app')).toHaveLength(1);
+    });
+
+    it('a develop that is ahead already (a minor bump before the release) stays; an rc moves to its release', async () => {
+      seed('0.6.0');
+      const res = await target.run(stepContext(bump(), released('0.5.1')));
+      expect(res.output).toBe('version=0.6.0\nprevious=0.6.0\nsha=\nchanged=false\n');
+      expect(git.commits.get('app')).toBeUndefined();
+      expect(targetVersion('0.6.0-rc.1', '0.6.0-rc.1', 'patch')).toEqual({ to: '0.6.0' });
+      expect(targetVersion('0.5.0', '0.5.0', 'patch')).toEqual({ to: '0.5.1' });
+      expect(targetVersion('0.5.2', '0.5.1', 'patch')).toMatchObject({ skip: expect.stringContaining('0.5.2') });
+    });
+
+    it('set-version: exactly the given version, refused unless higher; an invalid one fails before reading', async () => {
+      seed('0.5.1');
+      const set = (v: string) =>
+        stepContext(
+          step({
+            action: 'set_version',
+            ref: 'develop',
+            version: '{{vars.version}}',
+            files: FILES,
+            message: 'chore(release): set version {{vars.version}} (VM-1479)',
+          }),
+          { env: { version: v } },
+        );
+      expect((await target.run(set('0.5.1'))).error).toBe(
+        '0.5.1 is not higher than the current version 0.5.1: nothing written',
+      );
+      expect((await target.run(set('0.4.9'))).error).toBe(
+        '0.4.9 is not higher than the current version 0.5.1: nothing written',
+      );
+      await expect(target.run(set('0.6'))).rejects.toThrow('version "0.6" is not a version X.Y.Z');
+      expect(git.commits.get('app')).toBeUndefined();
+      const ok = await target.run(set('0.6.0'));
+      expect(ok.output).toMatch(/^version=0\.6\.0\nprevious=0\.5\.1\n/);
+      expect(git.commits.get('app')![0]!.message).toBe('chore(release): set version 0.6.0 (VM-1479)');
+    });
+
+    it('files out of step fail the step and nothing is written; dry runs say what would happen', async () => {
+      seed('0.5.0', '0.4.0');
+      expect((await target.run(stepContext(bump(), released('0.5.0')))).error).toBe(
+        'files out of step with 0.5.0, nothing written: packages/cli/package.json is 0.4.0',
+      );
+      expect(git.commits.get('app')).toBeUndefined();
+      expect(versionEdit('a.ts', 'const X = 1;', '0.5.0', '0.5.1')).toEqual({ error: "a.ts has no VERSION = '…'" });
+      expect(versionEdit('a.json', '{}', '0.5.0', '0.5.1')).toEqual({ error: 'a.json has no "version"' });
+      seed('0.5.0');
+      expect((await target.dryRun(bump(), pipeline))[0]).toMatchObject({
+        status: 'ok',
+        detail:
+          'develop in workspace on github-hq is 0.5.0 now; would set the patch after {{steps.version.outputs.value}} in 3 files',
+      });
+      expect((await target.dryRun(bump({ version: '0.5.0' }), pipeline))[0]).toMatchObject({
+        status: 'ok',
+        detail: 'would set develop from 0.5.0 to 0.5.1 in 3 files in workspace on github-hq (one commit)',
+      });
+      expect((await target.dryRun(bump({ version: '0.4.0' }), pipeline))[0]?.detail).toContain('is 0.5.0 already');
+      expect((await target.dryRun(bump({ files: ['nope.json'] }), pipeline))[0]).toMatchObject({
+        status: 'error',
+        detail: 'workspace on github-hq: nope.json not found on develop',
+      });
+    });
+  });
+
   it('placeholders are filled from vars and earlier outputs; a filled value that is no ref fails', async () => {
     const ctx = stepContext(step({ action: 'tag', name: '{{steps.version.outputs.tag}}', ref: '{{vars.BRANCH}}' }), {
       env: { BRANCH: 'main' },
@@ -416,5 +532,16 @@ describe('GitTarget', () => {
     expect(parse({ action: 'check_ci', ref: 'develop', search: 50 })).toEqual(['git check_ci with search needs check']);
     expect(parse({ action: 'merge', from: 'a', into: 'b', search: 5 })).toEqual(['git merge takes no search']);
     expect(parse({ action: 'check_ci', ref: 'develop', check: 'g', search: 101 })).toHaveLength(1);
+    // VM-1479: set_version needs ref, version and files; versions or placeholders only.
+    const sv = { action: 'set_version', ref: 'develop', files: ['package.json'] };
+    expect(parse({ ...sv, version: '{{vars.version}}' })).toEqual([]);
+    expect(parse({ ...sv, version: '0.6.0', bump: 'patch', message: 'chore: x' })).toEqual([]);
+    expect(parse({ ...sv, version: 'latest' })).toEqual(['expected a version X.Y.Z or a placeholder']);
+    expect(parse({ action: 'set_version', ref: 'develop', version: '1.0.0' })).toEqual(['git set_version needs files']);
+    expect(parse({ ...sv, version: '1.0.0', bump: 'minor' })).toHaveLength(1);
+    expect(parse({ ...sv, version: '1.0.0', files: ['../x'] })).toEqual(['expected a repo-relative file path']);
+    expect(parse({ ...sv, version: '1.0.0', path: 'x' })).toEqual(['git set_version takes no path']);
+    expect(parse({ action: 'tag', name: 'v1', ref: 'main', files: ['a'] })).toEqual(['git tag takes no files']);
+    expect(parse({ action: 'check_ci', ref: 'main', version: '1.0.0' })).toEqual(['git check_ci takes no version']);
   });
 });

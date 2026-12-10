@@ -21,7 +21,20 @@ import { memoryDb } from './db.js';
 const ROOT = join(fileURLToPath(new URL('.', import.meta.url)), '../../..');
 export const RELEASE_YAML = readFileSync(join(ROOT, 'docs/pipelines/release.yaml'), 'utf8');
 export const PROMOTE_YAML = readFileSync(join(ROOT, 'docs/pipelines/nightly-promote.yaml'), 'utf8');
+export const SET_VERSION_YAML = readFileSync(join(ROOT, 'docs/pipelines/set-version.yaml'), 'utf8');
 const TERMINAL = ['succeeded', 'failed', 'cancelled', 'skipped', 'rejected'];
+
+/** The files that carry the version (release.yaml's next-version and set-version.yaml's step, VM-1479) at `v`. */
+export function versionFiles(v: string, name = 'vibemachine'): { path: string; content: string }[] {
+  return [
+    { path: 'package.json', content: `{\n  "name": "${name}",\n  "version": "${v}"\n}\n` },
+    ...['shared', 'agent-adapters', 'node', 'master', 'cli', 'web'].map((p) => ({
+      path: `packages/${p}/package.json`,
+      content: `{\n  "name": "@vibem/${p}",\n  "version": "${v}"\n}\n`,
+    })),
+    { path: 'packages/shared/src/constants.ts', content: `export const VERSION = '${v}';\n` },
+  ];
+}
 
 export interface ReleaseMaster {
   app: FastifyInstance;
@@ -35,8 +48,8 @@ export interface ReleaseMaster {
   ): Promise<{ status: number; body: Record<string, unknown> }>;
   /** Adds docs/pipelines/release.yaml (or another pipeline) to the project as shipped; its id. */
   addRelease(yaml?: string): Promise<string>;
-  /** One approved run of the release to its end. */
-  release(pipelineId: string): Promise<PipelineRunDetail>;
+  /** One approved run of the release (or another pipeline with approval: `name`, `vars`) to its end. */
+  release(pipelineId: string, opts?: { name?: string; vars?: Record<string, string> }): Promise<PipelineRunDetail>;
   /** One run of nightly-promote (started by hand, no approval) to its end. */
   promote(pipelineId: string): Promise<PipelineRunDetail>;
   close(): Promise<void>;
@@ -100,14 +113,14 @@ export async function releaseMaster(opts: { git: GitProvider; repo: string }): P
       expect(created.status, JSON.stringify(created.body)).toBe(201);
       return created.body.id as string;
     },
-    async release(pipelineId) {
-      const started = await call('POST', `/pipelines/${pipelineId}/run?project=shop`, ctl, {});
+    async release(pipelineId, { name = 'release', vars } = {}) {
+      const started = await call('POST', `/pipelines/${pipelineId}/run?project=shop`, ctl, vars ? { vars } : {});
       expect(started.status, JSON.stringify(started.body)).toBe(202);
       const run = started.body as unknown as PipelineRun;
       expect(run.status).toBe('waiting_approval');
       const card = db.repos.inbox
         .list({ status: 'open', type: 'approval' })
-        .find((i) => i.gate === 'pipeline' && i.title === 'Run pipeline release?');
+        .find((i) => i.gate === 'pipeline' && i.title === `Run pipeline ${name}?`);
       expect(card).toBeDefined();
       expect((await call('POST', `/inbox/${card!.id}/answer`, ctl, { option: 'approve' })).status).toBe(403);
       expect((await call('POST', `/inbox/${card!.id}/answer`, owner, { option: 'approve' })).status).toBe(200);

@@ -187,9 +187,22 @@ export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_
  * VM-1388): `from` as it was then when it moved on since (VM-1405: on hosts that merge a commit, else it refuses).
  * `check_ci` with `search` (VM-1405) takes the newest of the last `search` commits of `ref` whose `check` is green. Outputs `sha` (and `tag`, `merged`). VM-1361: `read_file` the file `path` on the branch `ref` (with `field` one value of a
  * JSON file, e.g. `version` of package.json) as output `value`; `check_tag` fails when the tag `name` exists already
- * (a release refuses a version tagged before). Project pipelines only; no `run`.
+ * (a release refuses a version tagged before). VM-1479: `set_version` writes a version into `files` on the branch
+ * `ref` in one commit (`"version"` of a JSON file, `VERSION = '…'` of a source file): `bump: patch` = the next patch
+ * of `version` unless the branch is there or beyond already (the release moves develop past the version it tagged);
+ * without `bump` exactly `version`, which must be higher than the branch's. Project pipelines only; no `run`.
  */
-export const PIPELINE_GIT_ACTIONS = ['merge', 'tag', 'check_ci', 'read_file', 'check_tag'] as const;
+export const PIPELINE_GIT_ACTIONS = ['merge', 'tag', 'check_ci', 'read_file', 'check_tag', 'set_version'] as const;
+/** The files `set_version` writes at most. */
+export const SET_VERSION_FILES_MAX = 50;
+const RepoPath = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine((v) => !v.startsWith('/') && !v.split('/').some((p) => p === '' || p === '.' || p === '..'), {
+    message: 'expected a repo-relative file path',
+  });
 export type PipelineGitAction = (typeof PIPELINE_GIT_ACTIONS)[number];
 /** A branch, tag or commit; placeholders (`{{steps.version.outputs.tag}}`) are filled and checked at run time. */
 const GitRefName = z
@@ -225,22 +238,33 @@ export const PipelineGitTarget = z
      * is green, instead of only the commit `ref` names; needs `check`.
      */
     search: z.int().min(1).max(100).optional(),
-    /** merge: the merge commit's subject; tag: makes it an annotated tag. */
+    /** merge: the merge commit's subject; tag: makes it an annotated tag; set_version: the commit's subject. */
     message: z.string().trim().min(1).max(2000).optional(),
     /** tag: the tag name. */
     name: GitRefName.optional(),
-    /** tag: what is tagged; check_ci: the commit checked (a branch, tag or commit); read_file: the branch read. */
+    /**
+     * tag: what is tagged; check_ci: the commit checked (a branch, tag or commit); read_file: the branch read;
+     * set_version: the branch written.
+     */
     ref: GitRefName.optional(),
     /** read_file: the repo-relative file path. */
-    path: z
+    path: RepoPath.optional(),
+    /**
+     * set_version (VM-1479): `X.Y.Z[-pre]` or a placeholder (`{{vars.version}}`, `{{steps.version.outputs.value}}`).
+     */
+    version: z
       .string()
       .trim()
       .min(1)
-      .max(500)
-      .refine((v) => !v.startsWith('/') && !v.split('/').some((p) => p === '' || p === '.' || p === '..'), {
-        message: 'expected a repo-relative file path',
+      .max(100)
+      .refine((v) => /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(v) || v.includes('{{'), {
+        message: 'expected a version X.Y.Z or a placeholder',
       })
       .optional(),
+    /** set_version: `patch` = the next patch of `version` (none when the branch is there or beyond already). */
+    bump: z.enum(['patch']).optional(),
+    /** set_version: the files that carry the version; the first is the JSON file whose `version` is the branch's. */
+    files: z.array(RepoPath).min(1).max(SET_VERSION_FILES_MAX).optional(),
     /** read_file: a dotted key of a JSON file (`version`, `engines.node`) whose value becomes the output `value`. */
     field: z
       .string()
@@ -262,21 +286,26 @@ export const PipelineGitTarget = z
         }
       }
     };
+    const setVersion = ['version', 'bump', 'files'] as const;
     if (t.action === 'merge') {
       need(['from', 'into']);
-      refuse(['name', 'ref', 'path', 'field', 'check', 'search']);
+      refuse(['name', 'ref', 'path', 'field', 'check', 'search', ...setVersion]);
     } else if (t.action === 'tag') {
       need(['name', 'ref']);
-      refuse(['from', 'into', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
+      refuse(['from', 'into', 'path', 'field', 'fast_forward', 'expect', 'check', 'search', ...setVersion]);
     } else if (t.action === 'read_file') {
       need(['ref', 'path']);
-      refuse(['from', 'into', 'name', 'message', 'fast_forward', 'expect', 'check', 'search']);
+      refuse(['from', 'into', 'name', 'message', 'fast_forward', 'expect', 'check', 'search', ...setVersion]);
     } else if (t.action === 'check_tag') {
       need(['name']);
       refuse(['from', 'into', 'ref', 'message', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
+      refuse([...setVersion]);
+    } else if (t.action === 'set_version') {
+      need(['ref', 'version', 'files']);
+      refuse(['from', 'into', 'name', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
     } else {
       need(['ref']);
-      refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect']);
+      refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect', ...setVersion]);
       if (t.search !== undefined && t.check === undefined) {
         ctx.addIssue({ code: 'custom', path: ['search'], message: 'git check_ci with search needs check' });
       }

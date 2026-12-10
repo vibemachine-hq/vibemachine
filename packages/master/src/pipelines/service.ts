@@ -917,6 +917,10 @@ export function summary(s: PipelineStep): string {
     if (g.action === 'tag') return `git tag ${g.name} at ${g.ref} (${on})`;
     if (g.action === 'read_file') return `git read ${g.path}${g.field ? ` ${g.field}` : ''} of ${g.ref} (${on})`;
     if (g.action === 'check_tag') return `git check_tag: ${g.name} must not exist yet (${on})`;
+    if (g.action === 'set_version') {
+      const to = g.bump === 'patch' ? `the patch after ${g.version}` : g.version;
+      return `git set_version: ${to} on ${g.ref} in ${g.files?.length ?? 0} files (${on}, one commit)`;
+    }
     return `git check_ci of ${g.ref} (${on})`;
   }
   return 'unknown target';
