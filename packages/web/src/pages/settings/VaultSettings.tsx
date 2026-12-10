@@ -14,6 +14,7 @@ import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill } from '../../ui/kit.js';
 import { useProjects } from '../../ui/projects.js';
 import { Button, Dialog } from '../controls.js';
+import { SecretsTransferButtons } from './SecretsTransfer.js';
 
 export const SECRETS_KEY = ['secrets', 'list'] as const;
 export const TOKENS_KEY = ['tokens', 'list'] as const;
@@ -112,10 +113,14 @@ export function Secrets({
   return (
     <div className="flex flex-col gap-3">
       {project ? null : (
-        <p className="max-w-[calc(72ch+1.5rem)] rounded-md border border-bd bg-s2 px-3 py-2 text-[12px] text-tx2">
-          Vault: AES-256-GCM · values are write-only and never shown again · redacted from transcripts and logs · master
-          key <span className="font-mono">master.key</span> in the data directory (back it up with the database)
-        </p>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-bd bg-s2 px-3 py-2">
+          <p className="max-w-[72ch] min-w-0 flex-1 text-[12px] text-tx2 max-md:basis-full">
+            Vault: AES-256-GCM · values are write-only and never shown again · redacted from transcripts and logs ·
+            master key <span className="font-mono">master.key</span> in the data directory (back it up with the
+            database) · Export/Import moves every secret to a new master in a passphrase-encrypted file
+          </p>
+          <SecretsTransferButtons />
+        </div>
       )}
       <Card>
         <CardHeader
