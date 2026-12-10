@@ -140,6 +140,18 @@ jobs:
           VIBEM_GATE_STEPS: install,build,e2e
           VIBEM_GATE_E2E: all
           VIBEM_GATE_PERF: '0'
+          # The Playwright JSON reports (e2e-select.mjs also writes duration, count and flaky tests to the job summary).
+          VIBEM_E2E_REPORTS_DIR: /var/tmp/VibeMachine-shots/e2e-reports
+
+      # Every night, failed or not (VM-1437): duration, count and flaky tests are in the reports.
+      - name: e2e JSON reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: nightly-e2e-reports-${{ needs.decide.outputs.sha }}
+          path: /var/tmp/VibeMachine-shots/e2e-reports
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: e2e screenshots and reports
         if: failure()

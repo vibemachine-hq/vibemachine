@@ -55,8 +55,10 @@ steps=(
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 # UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a
-# 3101–3119 port; needs the build, so not with --fast. Only the tests the change affects run (VM-212,
-# scripts/e2e-select.mjs + e2e/affected.json); VIBEM_GATE_E2E=all forces the full suite, =0 skips. Screenshots: /var/tmp/VibeMachine-shots/e2e.
+# 3101–3119 port; needs the build, so not with --fast. Tiers (VM-1437, scripts/e2e-select.mjs + e2e/affected.json): the
+# default `smoke` runs every @smoke test plus the tests the change affects (each once; smoke only when they cannot be
+# told, e.g. no diff); VIBEM_GATE_E2E=all runs the full suite (the GitHub Nightly gate), =0 skips. The summary line
+# names the tier, the test count and why. Screenshots: /var/tmp/VibeMachine-shots/e2e.
 [[ $fast -eq 0 && "${VIBEM_GATE_E2E:-1}" != "0" ]] && steps+=("e2e|node scripts/e2e-select.mjs --run")
 
 # VIBEM_GATE_STEPS: only the listed steps (task VM-1497).

@@ -4515,3 +4515,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Antigravity's FAQ forbade "automating account rotation" until 2026-11-30 and no longer mentions it; the docs task
   (VM-1525) keeps the "terms last checked" date so a returning restriction is noticed. The other conditions stand:
   unmodified `agy`, its token never leaves its own storage, the accounts are the owner's own.
+- **2026-12-10 — e2e in tiers: @smoke + affected by default, the full suite nightly (task VM-1437).** Supersedes the
+  VM-212 rule that test runs and merge runs force the full e2e suite. The gate's default e2e tier runs every `@smoke`
+  test plus the tests the change affects (each once); when the affected tests cannot be told it runs `@smoke` only.
+  The full suite (`VIBEM_GATE_E2E=all`) runs in the GitHub Nightly gate, whose failures the CI-failure intake
+  (VM-1382/VM-1402) files as tasks; its JSON reports are kept as a workflow artifact.

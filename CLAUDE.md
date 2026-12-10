@@ -26,11 +26,13 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   jobs (static checks | unit tests | build + e2e) behind one final job that keeps the check name (`Gate`, `Nightly gate`).
 - UI e2e (task 73): `pnpm e2e` (after `pnpm build`) — Playwright (`e2e/`, pinned 1.64.1 = the host's cached headless
   Chromium 1248, no download) over every M4 screen at 1280/390 px against seeded throwaway masters (one per worker) on 3101–3119 ports;
-  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate, but the gate runs only the tests the change affects (VM-212: `scripts/e2e-select.mjs`,
-  map `e2e/affected.json`, diff vs the merge base + uncommitted; no web/shared change → none; shared UI/infra, shared
-  types, an unmapped web file, no diff at all (a gate on `main` itself, e.g. before a deploy), an unknown merge base or a
-  selection that lists no test → full). The summary line of the e2e step says what ran, how many tests and why.
-  `VIBEM_GATE_E2E=all` forces the full suite — test runs and merge runs use it — `VIBEM_GATE_E2E=0` skips. Without the
+  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate in tiers (VM-1437, `scripts/e2e-select.mjs`): the
+  default tier `smoke` runs every `@smoke` test plus the tests the change affects (VM-212: map `e2e/affected.json`, diff
+  vs the merge base + uncommitted), each once; when the affected tests cannot be told (no web change, shared UI/infra,
+  shared types, an unmapped web file, no diff at all — a gate on the merge target itself —, an unknown merge base) it
+  runs `@smoke` only, and a smoke tier that lists no test falls back to the full suite. Test runs and merge runs use
+  the default tier; `VIBEM_GATE_E2E=all` (the full suite) is the GitHub Nightly gate's, `VIBEM_GATE_E2E=0` skips. The
+  summary line of the e2e step names the tier, how many tests ran and why. Without the
   pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
   overrides (task VM-92).
 - Test parallelism (task VM-530): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and the e2e/click-QA Playwright

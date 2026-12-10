@@ -42,7 +42,8 @@ export function gateSuccessor<T extends RoleRun>(runs: readonly T[], ended: Role
 export function gateTakeoverMessage(ended: Pick<Run, 'id' | 'status'>): string {
   return (
     `The gate session of this test pass (run ${ended.id}) ended ${ended.status} before it finished. You are the gate ` +
-    "session now: run the project's full test suites (unit, integration, e2e) and its quality gate once before you " +
+    "session now: run the project's full test suites (unit, integration) and its quality gate (its default e2e " +
+    'selection) once before you ' +
     'finish, and file what fails on the merge branch as tasks. Go on verifying your tasks as before.'
   );
 }
