@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ControllerPendingList, Project, Repo, Run } from '@vibem/shared';
 import { ArrowUpRight, ChevronDown, Pause, Pencil, Pin, Play } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { Link, Navigate, useLocation, useNavigate, useParams } from 'react-router';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
@@ -46,6 +46,7 @@ import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { DrainingLine, PendingPausePoints, useDraining, usePauseAfterCycle } from './pause-points/PausePoints.js';
 import { forceableOf, StartAnyway } from '../ui/StartAnyway.js';
 import { START_MODES, StartRunDialog, type StartMode } from './board/StartRun.js';
+import { useLiveSearchParams } from '../ui/searchParams.js';
 
 /** Tabs in DESIGN order; `task` = the backlog task that builds the screen. */
 export const PROJECT_TABS = [
@@ -290,7 +291,7 @@ function ProjectView({
 
 /** The view switch above the Lanes and Milestones views; the Board's own toolbar carries the same one. */
 function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: boolean }) {
-  const [params, setParams] = useSearchParams();
+  const [, setParams] = useLiveSearchParams();
   return (
     <Segmented<BoardTabView>
       label="View"
@@ -299,10 +300,12 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
       options={BOARD_VIEWS}
       labels={BOARD_VIEW_LABELS}
       onChange={(v) => {
-        const next = new URLSearchParams(params);
-        if (v === 'kanban') next.delete('view');
-        else next.set('view', v);
-        setParams(next);
+        setParams((prev) => {
+          const next = new URLSearchParams(prev);
+          if (v === 'kanban') next.delete('view');
+          else next.set('view', v);
+          return next;
+        });
       }}
     />
   );
@@ -314,7 +317,7 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
  * the grouped milestone table with the view switch in its toolbar (VM-1443).
  */
 function BoardTab({ project }: { project: Project }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const lanes = useLanes(project.id);
   const view = params.get('view');
   if (view !== 'lanes' && view !== 'milestones') return <BoardPage project={project} />;
@@ -333,9 +336,14 @@ function BoardTab({ project }: { project: Project }) {
             project={project}
             laneKey={laneSettings}
             onClose={() => {
-              const next = new URLSearchParams(params);
-              next.delete('lane_settings');
-              setParams(next, { replace: true });
+              setParams(
+                (prev) => {
+                  const next = new URLSearchParams(prev);
+                  next.delete('lane_settings');
+                  return next;
+                },
+                { replace: true },
+              );
             }}
           />
         ) : null}
@@ -358,7 +366,7 @@ function BoardTab({ project }: { project: Project }) {
  * chat; the old `?view=chats` and `/chats/<id>` links land here).
  */
 function ControllerTab({ project }: { project: Project }) {
-  const [params] = useSearchParams();
+  const [params] = useLiveSearchParams();
   return (
     <ControllerChats
       project={project}

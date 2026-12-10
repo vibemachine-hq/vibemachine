@@ -49,7 +49,7 @@ import {
   type ReactNode,
   type RefObject,
 } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { usePointerDrag, type DropHit } from '../../ui/dnd.js';
 import { ago, plural } from '../../ui/format.js';
@@ -124,6 +124,7 @@ import {
   type OwnerWait,
   type Zone,
 } from './model.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 export type BoardView = 'kanban' | 'list' | 'lanes';
 
@@ -233,7 +234,7 @@ export function BoardPage({
   /** Board › Lanes: under the swimlanes, the closed lanes folded to one line (VM-1458). */
   lanesFooter?: ReactNode;
 }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const lanes = useLanes(project.id);
   const maxLanes = useMaxLanes(project.id);
   const runs = useProjectRuns(project.id);
@@ -261,10 +262,15 @@ export function BoardPage({
   const projects = useProjectMap();
 
   const set = (key: string, value: string | null) => {
-    const next = new URLSearchParams(params);
-    if (value === null || value === '') next.delete(key);
-    else next.set(key, value);
-    setParams(next, { replace: key !== 'task' });
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (value === null || value === '') next.delete(key);
+        else next.set(key, value);
+        return next;
+      },
+      { replace: key !== 'task' },
+    );
   };
   // `?new=1` (command palette "Create task in …", task 385) opens the new-task form once.
   const wantsNew = params.get('new') === '1';
@@ -305,7 +311,7 @@ export function BoardPage({
     else move.mutate({ task, to: zone.target });
   };
 
-  const clearFilters = () => setParams(clearedFilters(params), { replace: true });
+  const clearFilters = () => setParams((prev) => clearedFilters(prev), { replace: true });
   const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
   const liveRuns = liveRunIndex(runs.data ?? [], runNames.node, runNames.nodeDown);
 

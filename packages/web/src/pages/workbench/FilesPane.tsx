@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { FilesDiff, FilesSearch, FilesTree, Node, Project, Repo, Run } from '@vibem/shared';
 import { ChevronLeft, ChevronRight, File, FileDiff, Folder, FolderOpen, Search } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link } from 'react-router';
 import { api, errorMessage } from '../../lib/api.js';
 import { DiffBlocks } from '../../transcript/Transcript.js';
 import { parseUnified, type DiffFile } from '../../transcript/diff.js';
@@ -32,6 +32,7 @@ import {
   type FilesState,
   type TreeEntry,
 } from './model.js';
+import { useLiveSearchParams } from '../../ui/searchParams.js';
 
 const field =
   'h-8 min-w-0 rounded-md border border-bd bg-bg px-2.5 text-[12px] text-tx placeholder:text-tx3 max-md:h-11';
@@ -39,11 +40,14 @@ const field =
 const STATUS_TONE: Record<string, Tone> = { A: 'green', M: 'teal', D: 'red', R: 'blue', '?': 'yellow' };
 
 export function FilesPane({ project }: { project: Project }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useLiveSearchParams();
   const state = parseFilesState(params);
   // Opening another file drops the line anchor of a search hit unless the patch sets one.
   const update = (patch: Partial<FilesState>, push = false) =>
-    setParams(filesParams({ ...state, ...('path' in patch ? { line: null } : {}), ...patch }), { replace: !push });
+    setParams(
+      (prev) => filesParams({ ...parseFilesState(prev), ...('path' in patch ? { line: null } : {}), ...patch }),
+      { replace: !push },
+    );
 
   const repos = useQuery({
     queryKey: reposKey(project.id),

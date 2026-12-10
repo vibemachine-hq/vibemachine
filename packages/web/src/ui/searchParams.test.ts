@@ -36,7 +36,7 @@ describe('pages with URL filters update from the live URL (VM-1449)', () => {
     'SearchPage.tsx',
     'NodesPage.tsx',
     'memory/MemoryPage.tsx',
-    // VM-1461; Board, ProjectPage and the Files pane belong to lane AL (project tabs).
+    // VM-1461, VM-1465.
     'JobsPage.tsx',
     'AccountsPage.tsx',
     'ProjectsPage.tsx',
@@ -47,6 +47,9 @@ describe('pages with URL filters update from the live URL (VM-1449)', () => {
     'milestones/MilestonesPage.tsx',
     'tools/ToolsSection.tsx',
     'settings/SettingsGroups.tsx',
+    'board/BoardPage.tsx',
+    'ProjectPage.tsx',
+    'workbench/FilesPane.tsx',
   ];
   it.each(pages)('%s', (page) => {
     const src = readFileSync(join(import.meta.dirname, '..', 'pages', page), 'utf8');
