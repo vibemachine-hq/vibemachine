@@ -676,6 +676,8 @@ export const TEST_MACHINE_MEMORY_MAX_MB = 4096;
 export const TEST_MACHINE_TTL_MAX_MIN = 240;
 /** Longest script in a test machine (s) and the default. */
 export const TEST_MACHINE_EXEC_MAX_S = 3600;
+/** Maximum test-machine script size (8 MiB UTF-8), fed over stdin rather than exec argv. */
+export const TEST_MACHINE_EXEC_MAX_BYTES = 8 * 1024 * 1024;
 export const TEST_MACHINE_EXEC_DEFAULT_S = 600;
 /** Test machines one run may have at once. */
 export const TEST_MACHINES_PER_RUN = 1;
@@ -738,7 +740,8 @@ export const NodeTestMachineExecMessage = z.object({
   script: z
     .string()
     .min(1)
-    .max(256 * 1024),
+    .max(TEST_MACHINE_EXEC_MAX_BYTES)
+    .refine((script) => new TextEncoder().encode(script).byteLength <= TEST_MACHINE_EXEC_MAX_BYTES),
   timeout_s: z.int().min(1).max(TEST_MACHINE_EXEC_MAX_S),
 });
 export type NodeTestMachineExecMessage = z.infer<typeof NodeTestMachineExecMessage>;

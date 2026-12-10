@@ -110,7 +110,7 @@ export const testMachineCommands: readonly Command[] = [
     path: ['test-machine', 'exec'],
     summary:
       'run a shell script as root inside a test machine and stream its output; the words after -- or, without them, ' +
-      'stdin: vibem test-machine exec <id> -- docker info',
+      'stdin (up to 8 MiB): vibem test-machine exec <id> -- docker info',
     args: [
       { name: 'id', required: true },
       { name: 'script', required: false, rest: true },

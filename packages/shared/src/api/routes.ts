@@ -4789,6 +4789,8 @@ const nodeRoutes = defineRoutes({
     scopes: [O, R],
     params: TestMachineParams,
     body: TestMachineExecRequest,
+    // JSON can expand control characters sixfold; the schema caps the script itself at 8 MiB UTF-8.
+    bodyLimit: 50 * 1024 * 1024,
     response: JobAccepted,
     status: 202,
   },

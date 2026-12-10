@@ -215,7 +215,7 @@ describe('test machines on the node (task VM-534)', () => {
     expect(docker.builds).toHaveLength(0);
   });
 
-  it('runs a script as root through the timeout wrapper, the script positional', async () => {
+  it('runs a script as root through the timeout wrapper, with the script on stdin', async () => {
     const docker = new FakeDocker();
     const tms = machines(docker);
     await tms.create(create);
@@ -228,8 +228,9 @@ describe('test machines on the node (task VM-534)', () => {
     expect(r).toMatchObject({ exit_code: 3, timed_out: false, cancelled: false, error: null });
     expect(lines).toEqual(['stdout:one', 'stdout:two', 'stderr:warn']);
     const cmd = docker.execs.at(-1)!.cmd;
-    expect(cmd.slice(0, 5)).toEqual(['sh', '-c', TEST_MACHINE_EXEC_WRAPPER, 'echo "$HOME"; exit 3', '30']);
+    expect(cmd.slice(0, 5)).toEqual(['sh', '-c', TEST_MACHINE_EXEC_WRAPPER, 'vibem', '30']);
     expect(docker.execs.at(-1)!.opts).toMatchObject({ user: '0:0' });
+    expect((docker.execs.at(-1)!.opts as { stdin: Buffer }).stdin.toString()).toBe('echo "$HOME"; exit 3');
 
     docker.execResult = { code: 124 };
     const slow = await tms.exec({ run_id: RUN, id: 'w1x2y3z4-1', script: 'sleep 99', timeout_s: 1 }, () => undefined);
@@ -239,6 +240,17 @@ describe('test machines on the node (task VM-534)', () => {
     await expect(
       tms.exec({ run_id: RUN2, id: 'w1x2y3z4-1', script: 'true', timeout_s: 1 }, () => undefined),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('feeds a 1 MiB script to the test machine without putting it in an exec argument', async () => {
+    const docker = new FakeDocker();
+    const tms = machines(docker);
+    await tms.create(create);
+    const script = `# ${'x'.repeat(1024 * 1024 - 2)}`;
+    await tms.exec({ run_id: RUN, id: 'w1x2y3z4-1', script, timeout_s: 30 }, () => undefined);
+    const exec = docker.execs.at(-1)!;
+    expect(exec.cmd).not.toContain(script);
+    expect((exec.opts as { stdin: Buffer }).stdin.toString()).toBe(script);
   });
 
   it('the reaper touches only this node’s vibem.kind=test-machine objects (never vibem-node or vibem-node-data)', async () => {

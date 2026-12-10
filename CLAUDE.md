@@ -191,7 +191,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - Test machines (task VM-534): where the owner allowed them (node `runtime.allow_test_machines`, project
   `test_machines.enabled`), a run gets a throwaway privileged machine with systemd and its own dockerd from a node:
   `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine rm <id>`
-  (removed at run end anyway). Use it for install/join checks (a fresh machine joining the master, VM-270);
+  (scripts up to 8 MiB are sent on stdin; the machine is removed at run end anyway). Use it for install/join checks
+  (a fresh machine joining the master, VM-270);
   `probe-it.sh` and `compose-smoke.sh` may later run through one.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file). Dev runs never run e2e, the
   full suite or the gate (VM-1031: their container refuses `playwright test`); test runs do, including the e2e specs

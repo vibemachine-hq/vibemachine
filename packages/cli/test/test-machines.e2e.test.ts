@@ -129,6 +129,10 @@ describe('vibem test-machine (task VM-534)', () => {
       const viaStdin = await vibem(['test-machine', 'exec', id], env, 'docker info\nfalse\n');
       expect(viaStdin.code).toBe(1);
       expect(machines.scripts).toEqual(['systemctl is-system-running', 'docker info\nfalse']);
+      const largeScript = `# ${'x'.repeat(1024 * 1024 - 2)}`;
+      const large = await vibem(['test-machine', 'exec', id], env, largeScript);
+      expect(large.code, large.err.join('\n')).toBe(0);
+      expect(machines.scripts.at(-1)).toBe(largeScript);
       expect((await vibem(['test-machine', 'exec', id], env, '  \n')).code).toBe(2);
 
       const rm = await vibem(['test-machine', 'rm', id], env);
