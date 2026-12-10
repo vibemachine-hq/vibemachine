@@ -516,6 +516,45 @@ describe('ClaudeCodeAdapter.parse (background tasks and wake-ups, task VM-240)',
     // A foreground Bash call is no background task.
     expect(ofKind(call('Bash', { command: 'ls' }), 'background_task')).toEqual([]);
   });
+
+  it("the CLI's task_started (backgrounded) and task_notification system events are a subagent job (VM-1501)", () => {
+    const sys = (ev: object) => adapter.parse(JSON.stringify({ type: 'system', ...ev }));
+    const started = {
+      subtype: 'task_started',
+      task_id: 'a1',
+      tool_use_id: 'toolu_A',
+      description: 'inventory',
+      subagent_type: 'general-purpose',
+      task_type: 'local_agent',
+    };
+    expect(sys({ ...started, is_backgrounded: true })).toEqual([
+      {
+        kind: 'background_task',
+        id: 'toolu_A',
+        status: 'started',
+        tool: 'Agent',
+        taskId: 'a1',
+        description: 'inventory',
+      },
+    ]);
+    // A foreground subagent ends with its tool call's result: no job.
+    expect(sys({ ...started, is_backgrounded: false })).toEqual([]);
+    expect(sys(started)).toEqual([]);
+    const note = {
+      subtype: 'task_notification',
+      task_id: 'a1',
+      tool_use_id: 'toolu_A',
+      output_file: '',
+      summary: 'ok',
+    };
+    expect(sys({ ...note, status: 'completed' })).toEqual([
+      { kind: 'background_task', id: 'toolu_A', status: 'completed', taskId: 'a1', summary: 'ok' },
+    ]);
+    expect(ofKind(sys({ ...note, status: 'failed' }), 'background_task')[0]!.status).toBe('failed');
+    expect(ofKind(sys({ ...note, status: 'stopped' }), 'background_task')[0]!.status).toBe('killed');
+    expect(sys({ ...note, status: 'running' })).toEqual([]);
+    expect(sys({ subtype: 'task_progress', task_id: 'a1', tool_use_id: 'toolu_A' })).toEqual([]);
+  });
 });
 
 describe('resume of a lost conversation (task VM-252)', () => {

@@ -421,7 +421,7 @@ interface ActiveRun {
      * Background jobs still running (VM-338; Bash/Agent `run_in_background`, Monitor) by their starting call's id: the
      * adapter's `background_task` events add them and their completion (or a kill) removes them.
      */
-    jobs: Map<string, { taskId?: string; command?: string }>;
+    jobs: Map<string, { taskId?: string; command?: string; agent?: boolean }>;
     /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
     holdMs: number;
     /** How long a finished session may outlive its closed stdin before it is stopped (VM-966). */
@@ -2576,9 +2576,19 @@ export class RunExecutor {
         } else if (input.wakeAt !== undefined) {
           input.logHold?.(`holding for a scheduled wake-up at ${new Date(input.wakeAt).toISOString()}`);
         }
-        const timer = setTimeout(() => {
+        const expire = () => {
           if (!input.holding) return;
           const jobs = input.jobs.size;
+          // Background subagents (VM-1501) report their end and wake the session: hold on for them, another `holdMs` at
+          // a time (the run's time limit bounds it), instead of stopping it.
+          const agents = [...input.jobs.values()].filter((j) => j.agent).length;
+          if (agents > 0 && agents === jobs) {
+            input.logHold?.(`${agents} background subagent(s) still running: holding ${holdText(input.holdMs)} more`);
+            const next = setTimeout(expire, input.holdMs);
+            next.unref?.();
+            input.holding = { until: this.now() + input.holdMs, timer: next };
+            return;
+          }
           if (jobs > 0) {
             input.logHold?.(`stopped waiting: ${jobs} background job(s) did not report completion; ending the session`);
           }
@@ -2590,7 +2600,8 @@ export class RunExecutor {
             input.logHold?.('stopping the session and its background processes');
             void entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
           }
-        }, until - now);
+        };
+        const timer = setTimeout(expire, until - now);
         timer.unref?.();
         input.holding = { until, timer };
         return;
@@ -2657,6 +2668,34 @@ export class RunExecutor {
     entry.leftover = { until, notice, stop, commands: [] };
   }
 
+  /**
+   * Output after the final result, stdin closed (VM-1501): a background task (a subagent, by default in the background
+   * now) finished and the CLI started a turn by itself. Working again disarms the exit timer; the turn's result arms
+   * it anew. Jobs are still noted, so the timer knows the subagents that run.
+   */
+  private afterFinalResult(entry: ActiveRun, events: AgentEvent[]): void {
+    const input = entry.input;
+    if (!input || entry.exited || entry.stopReason || entry.leftover?.killed) return;
+    for (const ev of events) noteWake(input, ev, this.now());
+    const results = events.filter((e) => e.kind === 'result').length;
+    if (results > 0) {
+      input.results += results;
+      if (!entry.leftover) {
+        input.logHold?.('the turn after the final result ended; waiting for the session to exit');
+        this.armLeftover(entry);
+      }
+      return;
+    }
+    const left = entry.leftover;
+    if (!left || !events.some((e) => e.kind === 'text' || e.kind === 'tool')) return;
+    clearTimeout(left.notice);
+    clearTimeout(left.stop);
+    entry.leftover = undefined;
+    input.logHold?.(
+      'working again after its final result (a background task woke it): the exit timer waits for the next result',
+    );
+  }
+
   /** The session outlived its closed stdin (VM-966): finish the jobs without a process, report what it waits for. */
   private async noticeLeftover(entry: ActiveRun): Promise<void> {
     const input = entry.input;
@@ -2678,6 +2717,18 @@ export class RunExecutor {
     const input = entry.input;
     const left = entry.leftover;
     if (!input || !left || entry.exited || entry.stopReason || !entry.handle || left.killed) return;
+    // Background subagents still running (VM-1501) wake the session when they finish: wait for them like for a turn,
+    // another grace at a time; the run's time limit bounds it.
+    const agents = [...input.jobs.values()].filter((j) => j.agent).length;
+    if (agents > 0) {
+      left.until = this.now() + input.leftoverMs;
+      left.stop = setTimeout(() => void this.stopLeftover(entry).catch(() => undefined), input.leftoverMs);
+      left.stop.unref?.();
+      input.logHold?.(
+        `${agents} background subagent(s) still running: waiting ${holdText(input.leftoverMs)} more for them`,
+      );
+      return;
+    }
     left.killed = true;
     clearTimeout(left.notice);
     const commands = await this.leftoverCommands(entry, input).catch(() => left.commands);
@@ -3497,6 +3548,8 @@ export class RunExecutor {
               clearTimeout(entry.input.quiet);
               entry.input.quiet = undefined;
             }
+          } else if (entry.input && !entry.interactive && entry.input.results > 0) {
+            this.afterFinalResult(entry, events);
           }
         }
         ended = await handle.wait();
@@ -4667,6 +4720,8 @@ function noteWake(input: NonNullable<ActiveRun['input']>, ev: AgentEvent, now: n
       const job = input.jobs.get(key) ?? {};
       if (ev.taskId) job.taskId = ev.taskId;
       if (ev.command) job.command = ev.command;
+      // A background subagent (VM-1501): no process of its own to look for, it reports its end.
+      if (ev.tool === 'Agent' || ev.tool === 'Task') job.agent = true;
       input.jobs.set(key, job);
     } else {
       input.jobs.delete(ev.id);
