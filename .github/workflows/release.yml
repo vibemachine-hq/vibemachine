@@ -64,6 +64,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           DRY_RUN: ${{ inputs.dry_run == true && '1' || '0' }}
+          # The native bundles of the Images run it waited for (VM-1484).
+          VIBEM_RELEASE_BUNDLES: '1'
 
       # A generated section goes into develop's CHANGELOG.md (a hand-written one is there already). The Unreleased
       # notes it carries leave that section. A rerun finds the section and changes nothing.

@@ -411,7 +411,7 @@ describe('github-release.sh', () => {
     const log = join(bin, 'calls.log');
     writeFileSync(
       join(bin, 'gh'),
-      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\nesac\n`,
+      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\n  "run download") for a in amd64 arm64; do echo "bundle $a" >"$7/vibemachine-0.5.0-linux-$a.tar.gz"; echo "x" >"$7/vibemachine-0.5.0-linux-$a.tar.gz.sha256"; done ;;\nesac\n`,
     );
     chmodSync(join(bin, 'gh'), 0o755);
     const run = (env) =>
@@ -480,6 +480,33 @@ describe('github-release.sh', () => {
     const r = run({ TAG: 'release-1' });
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('is not vX.Y.Z');
+  });
+
+  it('adds the native bundles of the Images run it waited for to the assets and SHA256SUMS (VM-1484)', () => {
+    const { run, calls, out } = setup();
+    const r = run({ GH_RUN: 'completed success https://github.example.com/run/7 4242', VIBEM_RELEASE_BUNDLES: '1' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(calls()).toContain(`gh run download 4242 -n native-bundles -D ${out}/assets`);
+    const create = calls().find((c) => c.startsWith('gh release create'));
+    for (const a of ['amd64', 'arm64']) {
+      expect(create).toContain(`${out}/assets/vibemachine-0.5.0-linux-${a}.tar.gz `);
+      expect(create).toContain(`${out}/assets/vibemachine-0.5.0-linux-${a}.tar.gz.sha256`);
+    }
+    const sums = readFileSync(join(out, 'assets', 'SHA256SUMS'), 'utf8')
+      .trim()
+      .split('\n');
+    expect(sums).toHaveLength(RELEASE_FILES.length + 2);
+    expect(sums.at(-1)).toBe(
+      `${createHash('sha256').update('bundle arm64\n').digest('hex')}  vibemachine-0.5.0-linux-arm64.tar.gz`,
+    );
+    // sums again (a rerun) adds nothing.
+    execFileSync(join(ROOT, 'scripts/release-bundles.sh'), ['sums', join(out, 'assets')]);
+    expect(
+      readFileSync(join(out, 'assets', 'SHA256SUMS'), 'utf8')
+        .trim()
+        .split('\n'),
+    ).toEqual(sums);
   });
 
   it('publishes a nightly as a pre-release, never latest, without waiting when the images are done (VM-1476)', () => {

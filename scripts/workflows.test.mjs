@@ -69,7 +69,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     const text = read('images.yml');
     // The git tags of the pre-release move only after the publish job, only for a main push.
     expect(text).toMatch(
-      /needs: \[meta, merge\]\n\s+if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''/,
+      /needs: \[meta, merge, bundles\]\n\s+if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''/,
     );
   });
 
@@ -113,7 +113,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     const text = read('images.yml');
     const job = text.slice(text.indexOf('\n  prerelease:\n'));
     expect(job).toMatch(
-      /^ {4}needs: \[meta, merge\]\n {4}if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''$/m,
+      /^ {4}needs: \[meta, merge, bundles\]\n {4}if: needs\.meta\.outputs\.push == 'true' && needs\.meta\.outputs\.nightly != ''$/m,
     );
     expect(job).toMatch(/^ {6}contents: write$/m);
     expect(job).toMatch(/^ {10}fetch-depth: 0$/m);
@@ -129,6 +129,23 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     // The moving git tag `nightly` is only removed, never pushed again.
     expect(job).not.toMatch(/git tag -f nightly|refs\/tags\/nightly(?!\s*>|;)/);
     expect(job).toContain('git push origin :refs/tags/nightly');
+  });
+
+  it('images.yml: native bundles of a release or nightly, before its pre-release (VM-1484)', () => {
+    const text = read('images.yml');
+    const job = text.slice(text.indexOf('\n  bundles:\n'), text.indexOf('\n  prerelease:\n'));
+    expect(job).toMatch(
+      /^ {4}needs: \[meta, merge\]\n {4}if: needs\.meta\.outputs\.push == 'true' && \(needs\.meta\.outputs\.release == 'true' \|\| needs\.meta\.outputs\.nightly != ''\)$/m,
+    );
+    expect(job).toContain(
+      'run: scripts/release-bundles.sh build "$NAMESPACE/vibemachine:$IMAGE_TAG" "$VERSION" bundles',
+    );
+    expect(job).toMatch(/name: native-bundles\n {10}path: bundles\/\*/);
+    const pre = text.slice(text.indexOf('\n  prerelease:\n'));
+    expect(pre).toMatch(/^ {4}needs: \[meta, merge, bundles\]$/m);
+    expect(pre.indexOf('name: native-bundles')).toBeLessThan(pre.indexOf('run: scripts/github-release.sh release'));
+    expect(pre).toContain('run: scripts/release-bundles.sh sums release/assets');
+    expect(read('release.yml')).toContain("VIBEM_RELEASE_BUNDLES: '1'");
   });
 
   it('release.yml: notes since the previous release need the whole history; a generated section goes to develop (VM-1477)', () => {

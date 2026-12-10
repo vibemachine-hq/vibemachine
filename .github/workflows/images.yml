@@ -312,13 +312,55 @@ jobs:
             echo "- \`${IMAGE}\` is **not public** (anonymous pull: HTTP ${code})" >>"$GITHUB_STEP_SUMMARY"
           fi
 
+  # Native bundles (VM-1484): vibemachine-<version>-linux-{amd64,arm64}.tar.gz + .sha256 cut from the published image of
+  # a release or a nightly (scripts/release-bundles.sh: both arches pulled by platform, nothing runs, so one runner
+  # makes both); the artifact `native-bundles` goes into the GitHub (pre-)release (release.yml through
+  # github-release.sh, the prerelease job below).
+  bundles:
+    name: Native bundles
+    needs: [meta, merge]
+    if: needs.meta.outputs.push == 'true' && (needs.meta.outputs.release == 'true' || needs.meta.outputs.nightly != '')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    env:
+      # The release's version (package.json's) or the nightly's, and the image tag that carries it.
+      VERSION: ${{ needs.meta.outputs.nightly || needs.meta.outputs.version }}
+      IMAGE_TAG: ${{ needs.meta.outputs.nightly || format('v{0}', needs.meta.outputs.version) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.meta.outputs.commit }}
+          persist-credentials: false
+
+      - name: Log in to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Cut the bundles
+        run: scripts/release-bundles.sh build "$NAMESPACE/vibemachine:$IMAGE_TAG" "$VERSION" bundles
+
+      - name: Upload the bundles
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-bundles
+          path: bundles/*
+          if-no-files-found: error
+          retention-days: 3
+
   # The pre-release of a main push (VM-1386, VM-1476): once both images are published, the commit gets its git tag
   # X.Y.Z-nightly.YYYYMMDD and a GitHub pre-release (never latest) with the notes since the previous pre-release
   # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. A second
   # main push on the same day moves that day's tag and replaces its pre-release.
   prerelease:
     name: Nightly pre-release
-    needs: [meta, merge]
+    needs: [meta, merge, bundles]
     if: needs.meta.outputs.push == 'true' && needs.meta.outputs.nightly != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -352,6 +394,15 @@ jobs:
 
       - name: Notes and release files
         run: node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"
+
+      - name: Native bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-bundles
+          path: release/assets
+
+      - name: Checksums of the bundles
+        run: scripts/release-bundles.sh sums release/assets
 
       - name: Publish the pre-release
         run: scripts/github-release.sh release

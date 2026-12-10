@@ -9,6 +9,8 @@
 # 2. Creates the release (a stable vX.Y.Z is marked latest — install.sh resolves its default version from
 #    releases/latest; vX.Y.Z-rc.N and nightlies are pre-releases, never latest) with the notes and the assets; a
 #    release that already exists (a rerun, a second nightly of a day) gets its notes and assets replaced.
+#    VIBEM_RELEASE_BUNDLES=1: then the native bundles of that run (artifact `native-bundles`, VM-1484) join the assets
+#    and SHA256SUMS. Every file in <dir>/assets is uploaded.
 # DRY_RUN=1 waits for nothing and changes nothing: it prints what it would do. Needs `gh` with GH_TOKEN and GH_REPO.
 set -euo pipefail
 
@@ -22,11 +24,17 @@ POLL_S="${VIBEM_RELEASE_POLL_S:-30}"
 [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ || "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}$ ]] ||
   { echo "github-release: $TAG is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD" >&2; exit 1; }
 [ -s "$dir/notes.md" ] || { echo "github-release: $dir/notes.md is missing" >&2; exit 1; }
-assets=()
 for f in install.sh docker-compose.yml docker-compose.release.yml SHA256SUMS; do
   [ -s "$dir/assets/$f" ] || { echo "github-release: $dir/assets/$f is missing" >&2; exit 1; }
-  assets+=("$dir/assets/$f")
 done
+list_assets() { # every file of the assets dir, the four release files first
+  assets=()
+  for f in install.sh docker-compose.yml docker-compose.release.yml SHA256SUMS; do assets+=("$dir/assets/$f"); done
+  for f in "$dir"/assets/*; do
+    case "$(basename "$f")" in install.sh | docker-compose.yml | docker-compose.release.yml | SHA256SUMS) ;; *) assets+=("$f") ;; esac
+  done
+}
+list_assets
 sha="${SHA:-$(git rev-parse "$TAG^{commit}")}"
 kind=(--latest)
 case "$TAG" in *-*) kind=(--prerelease --latest=false) ;; esac
@@ -34,6 +42,7 @@ case "$TAG" in *-*) kind=(--prerelease --latest=false) ;; esac
 if [ "$DRY_RUN" = "1" ]; then
   echo "github-release: dry run, nothing is published"
   echo "  would wait for $WORKFLOW on $sha ($TAG)"
+  [ "${VIBEM_RELEASE_BUNDLES:-0}" = "1" ] && echo "  would add the native bundles of that run (artifact native-bundles)"
   echo "  would run: gh release create $TAG ${kind[*]} --verify-tag --title \"VibeMachine $TAG\" --notes-file $dir/notes.md ${assets[*]}"
   echo "--- notes.md"
   cat "$dir/notes.md"
@@ -48,12 +57,18 @@ deadline=$(( $(date +%s) + WAIT_MIN * 60 ))
 while [ "${VIBEM_RELEASE_IMAGES_DONE:-0}" != "1" ]; do
   # The newest run of the workflow for this commit and tag: "<status> <conclusion> <url>".
   run="$(gh run list --workflow "$WORKFLOW" --commit "$sha" --event push --limit 20 \
-    --json status,conclusion,headBranch,url \
-    --jq "[.[] | select(.headBranch == \"$TAG\")][0] | \"\(.status) \(.conclusion) \(.url)\"" 2>/dev/null || true)"
-  read -r status conclusion url <<<"${run:-}" || true
+    --json status,conclusion,headBranch,url,databaseId \
+    --jq "[.[] | select(.headBranch == \"$TAG\")][0] | \"\(.status) \(.conclusion) \(.url) \(.databaseId)\"" 2>/dev/null || true)"
+  read -r status conclusion url run_id <<<"${run:-}" || true
   if [ "${status:-}" = "completed" ]; then
     if [ "$conclusion" = "success" ]; then
       echo "github-release: images of $TAG published ($url)"
+      if [ "${VIBEM_RELEASE_BUNDLES:-0}" = "1" ]; then
+        gh run download "$run_id" -n native-bundles -D "$dir/assets"
+        "$(dirname "$0")/release-bundles.sh" sums "$dir/assets"
+        list_assets
+        echo "github-release: native bundles of run $run_id added"
+      fi
       break
     fi
     echo "github-release: the $WORKFLOW run of $TAG ended '$conclusion' ($url): no release without its images" >&2
