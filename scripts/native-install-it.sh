@@ -3,7 +3,8 @@
 #   1. installs it as master (machine a): files, settings, commands, units; the master started with its unit's
 #      ExecStart, Environment and EnvironmentFile (no systemd in a plain container) becomes healthy and finds the
 #      bundled gitleaks (VM-906);
-#   2. installs it as node on machine b with --user vibemachine --master/--token: the system user is created, the node
+#   2. installs it as node on machine b through the one-liner (`install.sh --native`, VM-1484: the bundle from a release
+#      dir, its .sha256 checked, a bad one refused) with --user vibemachine --master/--token: the system user is created, the node
 #      joins as that user, its unit's command connects it and the master gets its heartbeats; the installed node finds
 #      the clone step script its build ships and clones a repo fresh with it (host runs, VM-972);
 #   3. upgrades machine a with a newer bundle: current moves, the previous release stays, data and settings stay;
@@ -157,9 +158,31 @@ join="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/tokens "$token" POST '{"sco
   node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).secret)')"
 echo "native-install-it: master healthy, join token issued" >&2
 
-# ── 2. node ──
-inside "$b" "/tmp/$name/install.sh --role node --user vibemachine --master http://$a:3100 --token $join --name native-b" |
-  sed 's/^/  b: /' >&2
+# ── 2. node, through the one-liner (VM-1484) ──
+# install.sh --native fetches the release's bundle (a file:// release dir here; a curl stand-in that copies, the slim
+# image has none), checks its .sha256 and runs the bundle's installer. A bundle that does not match is refused first.
+rel="v${name#vibemachine-}"
+rel="${rel%-linux-*}"
+inside "$b" "mkdir -p /srv/rel/download/$rel /srv/rel/download/v9.9.9"
+docker cp "$bundle" "$b:/srv/rel/download/$rel/$name.tar.gz"
+inside "$b" "cd /srv/rel/download/$rel && sha256sum $name.tar.gz > $name.tar.gz.sha256"
+bad="vibemachine-9.9.9-linux-$arch"
+inside "$b" "cp /srv/rel/download/$rel/$name.tar.gz /srv/rel/download/v9.9.9/$bad.tar.gz &&
+  echo '0000000000000000000000000000000000000000000000000000000000000000  $bad.tar.gz' > /srv/rel/download/v9.9.9/$bad.tar.gz.sha256"
+docker cp install.sh "$b:/tmp/oneliner.sh"
+# shellcheck disable=SC2016 # the stand-in's own variables
+printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done' \
+  'cp "${url#file://}" "$out"' >"$work/curl"
+chmod 755 "$work/curl"
+docker cp "$work/curl" "$b:/usr/local/bin/curl"
+if out="$(inside "$b" "VIBEM_INSTALL_RELEASES_URL=file:///srv/rel sh /tmp/oneliner.sh --native --no-docker --role node --version v9.9.9 --master http://$a:3100 --token x" 2>&1)"; then
+  fail "install.sh --native installed a bundle with a wrong checksum"
+fi
+case "$out" in *"does not match its checksum: refused"*) ;; *) fail "wrong checksum not refused clearly: $out" ;; esac
+inside "$b" "test ! -e /opt/vibemachine" || fail "a refused bundle left files"
+inside "$b" "VIBEM_INSTALL_RELEASES_URL=file:///srv/rel sh /tmp/oneliner.sh --native --no-docker --role node --version $rel \
+  --user vibemachine --master http://$a:3100 --token $join --name native-b" | sed 's/^/  b: /' >&2
+echo "native-install-it: install.sh --native installed the $rel bundle (checksum checked, a bad one refused)" >&2
 inside "$b" "test -f /var/lib/vibemachine/node/node.json" || fail "node did not join"
 [ "$(inside "$b" 'stat -c %U /var/lib/vibemachine/node/node.json')" = vibemachine ] || fail "node config not owned by the user"
 inside "$b" "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-node.service" || fail "unit user"
