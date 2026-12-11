@@ -31,7 +31,6 @@ import {
 import { NodeInventory } from './inventory.js';
 import { FilesRequest } from './files.js';
 import { DeviceKind, DeviceProtect, GPU_VENDORS } from './device.js';
-import { HealthCheckResult, NodeHealthCheck } from './deploy-target.js';
 import { Node, NodeHeartbeat } from './node.js';
 import { named } from './registry.js';
 import { RUN_LOG_OUTPUT_MAX, RunControlAction, RunLogState, RunLogStep } from './run.js';
@@ -1555,13 +1554,6 @@ export const NodeScriptRunMessage = z.object({
      */
     checkout: ScriptCheckout.optional(),
     /**
-     * Health checks to run after a successful command (protocol 32, VM-258): `http` from the node process, `command`
-     * in a container like the deploy's; results in `ScriptRunResult.health`. A failing check does not change the exit.
-     */
-    health_checks: z.array(NodeHealthCheck).max(10).optional(),
-    /** A deployment's environment variables (protocol 32, VM-259): container env below the deploy target's. */
-    env: z.record(z.string().regex(/^[A-Z_][A-Z0-9_]{0,63}$/), z.string().max(4000)).optional(),
-    /**
      * The project's tools in the container (protocol 40, VM-849: pipeline docker steps), as a deploy target gets them
      * (Nix profiles: the docker CLI and compose from `docker-client`), without any Docker socket of the node.
      */
@@ -1621,8 +1613,6 @@ export const ScriptRunResult = z.object({
   duration_ms: z.int().min(0),
   /** The commit each repo was checked out at (deployments record it, task 160). */
   commits: z.record(z.string(), z.string()).optional(),
-  /** Results of `health_checks` in their order (VM-258); absent when none were asked or the command failed. */
-  health: z.array(HealthCheckResult).optional(),
   /** Ended by `script.stop` (protocol 42, VM-1152). */
   stopped: z.boolean().optional(),
 });

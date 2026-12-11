@@ -4701,3 +4701,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   to hand it back (handoff, release); a holder not yet running drops it and the task returns to `ready`. Clients say
   which mode takes a type (`taskRoute`/`taskRouteText`, a code-change hint for side-mode types; a hint, never a
   block): the CLI now, the web forms and MCP with VM-1618.
+
+- **2026-12-11 — `script.run` drops the deploy-era health checks and environment (task VM-1590).** Follow-up of the
+  VM-1583 leftover review (§3.5, F6): `script.run.health_checks` (VM-258), `ScriptRunResult.health` and
+  `script.run.env` (VM-259) belonged to the removed environments/deploy model (VM-991); no master set them since
+  pipelines pass `session_env`. The fields, the node's health-check runner and the `NodeHealthCheck` /
+  `HealthCheckResult` schemas are removed. Mixed versions stay compatible: the schemas strip unknown keys, so an older
+  master's fields and an older node's `health` are dropped, not refused. Protocol numbers are unchanged (32 still
+  means `checkout`).

@@ -14,7 +14,6 @@ import {
   SCRIPT_SHARED_PROTOCOL,
   SCRIPT_TOOLS_PROTOCOL,
   type Node,
-  type NodeHealthCheck,
   type Project,
   type RegistryAccess,
   type ScriptCheckout,
@@ -84,7 +83,6 @@ export interface ScriptDispatch {
   memory_mb: number;
   deploy_target?: string;
   checkout?: ScriptCheckout;
-  health_checks?: NodeHealthCheck[];
   /** Only these repos (names) are checked out; absent = all. */
   repos?: readonly string[];
   /** A node by name instead of the first ready one. */
@@ -221,7 +219,7 @@ export class NodeScripts {
     const node = this.pickNode(
       what,
       params.deploy_target,
-      params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout || params.health_checks ? 32 : 17,
+      params.tools ? SCRIPT_TOOLS_PROTOCOL : params.checkout ? 32 : 17,
       params.node,
     );
     const id = params.id;
@@ -269,7 +267,6 @@ export class NodeScripts {
           repos,
           ...(params.deploy_target ? { deploy_target: params.deploy_target } : {}),
           ...(params.checkout ? { checkout: params.checkout } : {}),
-          ...(params.health_checks ? { health_checks: params.health_checks } : {}),
           ...(params.tools ? { tools: true } : {}),
           ...(shared ? { workspace_key: params.workspace_key } : {}),
         }),
