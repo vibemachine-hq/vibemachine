@@ -1,7 +1,7 @@
 // Project export / import (SPEC §17.16, API.md "Projects"; task VM-23): `vibem project export <slug>` saves the
 // archive (gzip-compressed when the file name ends in .gz, the default; `--repos` adds the repos' git history, task
 // VM-774), `vibem project import <file>` creates a new project from one on this master.
-import type { ProjectArchive, ProjectImportResult } from '@vibem/shared';
+import { PROJECT_ARCHIVE_PARTS, parseArchiveParts, type ProjectArchive, type ProjectImportResult } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { bytes } from './containers.js';
 
@@ -41,7 +41,7 @@ function repoAction(x: ProjectImportResult['repos'][number]): string {
   if (x.action === 'internal') {
     return x.history ? "the global controller's workspace (history replaces it)" : "the global controller's workspace";
   }
-  if (x.action === 'skipped') return 'skipped (the global controller keeps only its workspace)';
+  if (x.action === 'skipped') return 'not imported (the project keeps its own)';
   return 'connected to the given remote';
 }
 
@@ -53,10 +53,20 @@ export function importLines(r: ProjectImportResult): string[] {
   return [
     r.project?.internal
       ? `imported into the global controller (${r.project.slug}, ${r.project.key_prefix})`
-      : r.project
-        ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
-        : 'dry run: nothing created',
+      : r.project && r.changes
+        ? `imported into ${r.project.slug} (${r.project.key_prefix})`
+        : r.project
+          ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
+          : 'dry run: nothing created',
     `entities: ${counts || 'none'}`,
+    ...(r.parts ? [`parts: ${r.parts.join(', ')}`] : []),
+    ...(r.changes
+      ? [
+          r.changes.config.length ? 'config changes:' : 'config: unchanged',
+          ...r.changes.config.map((c) => `  ${c}`),
+          ...(r.changes.definition_of_done ? ['definition of done: replaced'] : []),
+        ]
+      : []),
     ...r.repos.map((x) => `repo ${x.name} (${x.role}): ${repoAction(x)}${x.remote ? ` ${x.remote}` : ''}`),
     ...(r.missing_secret_uses?.length
       ? [
@@ -95,11 +105,28 @@ export const projectArchiveCommands: readonly Command[] = [
         description: 'add the git history (bundles) of the repos the git provider hosts; import pushes it',
       },
       force: { type: 'boolean', description: 'overwrite an existing file' },
+      only: {
+        type: 'string',
+        value: '<parts>',
+        description: `only these parts, comma-separated (${PROJECT_ARCHIVE_PARTS.join(', ')}; default all)`,
+      },
+      skip: { type: 'string', value: '<parts>', description: 'every part but these, comma-separated' },
+      'open-tasks': { type: 'boolean', description: 'only the open tasks (not done, verified or cancelled)' },
     },
     async run(ctx) {
+      for (const flag of ['only', 'skip'] as const) {
+        try {
+          parseArchiveParts(ctx.str(flag) ?? '');
+        } catch (err) {
+          throw new UsageError(`--${flag}: ${(err as Error).message}`, ctx.command);
+        }
+      }
       const archive = await ctx.call('exportProject', {
         params: { id: ctx.arg('project') as string },
         query: {
+          ...(ctx.str('only') ? { only: ctx.str('only') } : {}),
+          ...(ctx.str('skip') ? { skip: ctx.str('skip') } : {}),
+          ...(ctx.flag('open-tasks') ? { open_tasks: true } : {}),
           ...(ctx.flag('artifacts') ? { artifacts: true } : {}),
           ...(ctx.flag('transcripts') ? { transcripts: true } : {}),
           ...(ctx.flag('repos') ? { repos: true } : {}),
@@ -130,7 +157,7 @@ export const projectArchiveCommands: readonly Command[] = [
         .map(([k, n]) => `${k} ${n}`)
         .join(', ');
       ctx.print({ file: target, size: data.byteLength, counts: archive.counts, secrets: archive.secrets }, () => [
-        `saved ${target} (${bytes(data.byteLength)})`,
+        `saved ${target} (${bytes(data.byteLength)})${archive.parts && archive.parts.length < PROJECT_ARCHIVE_PARTS.length ? `: ${archive.parts.join(', ')}` : ''}`,
         `entities: ${counts || 'none'}`,
         ...(archive.secrets.length
           ? [`secrets used (names only, values not exported): ${archive.secrets.map((s) => s.name).join(', ')}`]
@@ -158,6 +185,17 @@ export const projectArchiveCommands: readonly Command[] = [
         description: 'link a repo to this remote instead of provisioning it (repeatable)',
       },
       'dry-run': { type: 'boolean', description: 'only check the archive and show the plan' },
+      into: {
+        type: 'string',
+        value: '<project>',
+        description:
+          'into this existing project: config merged, rows it has (same name, key or title) kept, the rest added',
+      },
+      settings: {
+        type: 'string',
+        value: 'merge|replace',
+        description: 'with --into: merge the archived config into the project’s (default) or replace it',
+      },
     },
     async run(ctx) {
       const file = ctx.arg('file') as string;
@@ -171,9 +209,16 @@ export const projectArchiveCommands: readonly Command[] = [
       } catch (err) {
         throw new UsageError((err as Error).message, ctx.command);
       }
+      const settings = ctx.str('settings');
+      if (settings !== undefined && settings !== 'merge' && settings !== 'replace') {
+        throw new UsageError('--settings is merge or replace', ctx.command);
+      }
+      if (settings && !ctx.str('into')) throw new UsageError('--settings needs --into', ctx.command);
       const result = await ctx.call('importProject', {
         body: {
           archive,
+          ...(ctx.str('into') ? { into: ctx.str('into') } : {}),
+          ...(settings ? { settings } : {}),
           ...(ctx.str('name') ? { name: ctx.str('name') } : {}),
           ...(ctx.str('key-prefix') ? { key_prefix: ctx.str('key-prefix') } : {}),
           ...(ctx.str('git-provider') ? { git_provider: ctx.str('git-provider') } : {}),

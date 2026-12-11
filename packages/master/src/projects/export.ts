@@ -14,8 +14,12 @@ import {
   PROJECT_ARCHIVE_ENTITIES,
   PROJECT_ARCHIVE_FORMAT,
   PROJECT_ARCHIVE_VERSION,
+  PROJECT_ARCHIVE_PART_ENTITIES,
+  PROJECT_ARCHIVE_PARTS,
   VERSION,
+  parseArchiveParts,
   parseExternalSecretRef,
+  type ProjectArchivePart,
   type Project,
   type ProjectArchive,
   type ProjectArchiveEntity,
@@ -43,6 +47,29 @@ export interface ProjectExportOptions {
   transcripts?: boolean | undefined;
   /** Git bundles of the provider-hosted repos (task VM-774; {@link ProjectExporter.exportWithHistory}). */
   repos?: boolean | undefined;
+  /** Only these parts / every part but these, comma-separated (VM-1487). */
+  only?: string | undefined;
+  skip?: string | undefined;
+  /** Only the open tasks (VM-1487). */
+  open_tasks?: boolean | undefined;
+}
+
+/** Task statuses that are over: left out with `open_tasks`. */
+const CLOSED_TASK_STATUSES = new Set(['done', 'verified', 'cancelled']);
+
+/** The parts an export takes (VM-1487): `only`, else every part, minus `skip`; 400 for an unknown or empty choice. */
+export function exportParts(options: Pick<ProjectExportOptions, 'only' | 'skip'>): ProjectArchivePart[] {
+  let only: ProjectArchivePart[];
+  let skip: ProjectArchivePart[];
+  try {
+    only = options.only ? parseArchiveParts(options.only) : [...PROJECT_ARCHIVE_PARTS];
+    skip = options.skip ? parseArchiveParts(options.skip) : [];
+  } catch (err) {
+    throw new HttpError(400, 'validation_failed', (err as Error).message);
+  }
+  const parts = only.filter((p) => !skip.includes(p));
+  if (parts.length === 0) throw new HttpError(400, 'validation_failed', 'no part left to export');
+  return PROJECT_ARCHIVE_PARTS.filter((p) => parts.includes(p));
 }
 
 export interface ProjectExporterOptions {
@@ -107,10 +134,13 @@ export class ProjectExporter {
         .where(eq((table as unknown as typeof t.tasks).project_id, pid))
         .all() as Row[];
 
+    const parts = exportParts(options);
     const projectRow = db.select().from(t.projects).where(eq(t.projects.id, pid)).get() as Row | undefined;
     if (!projectRow) throw HttpError.notFound('project not found');
     // Trash bookkeeping is the source's own business.
     const { deletion: _deletion, deleted_at: _deletedAt, purge_at: _purgeAt, ...projectData } = projectRow;
+    // Without `settings` the project travels as its name and shape only (VM-1487).
+    if (!parts.includes('settings')) Object.assign(projectData, { config_overrides: {}, definition_of_done: '' });
 
     const prompts = db.select().from(t.prompts).where(eq(t.prompts.project_id, pid)).all() as Row[];
     const promptIds = prompts.map((p) => p.id as string);
@@ -149,6 +179,7 @@ export class ProjectExporter {
       artifacts: options.artifacts ? byProject(t.artifacts).map(({ store_ref: _ref, ...rest }) => rest) : [],
       runs: options.transcripts ? this.runs(pid) : [],
     };
+    this.pick(entities, parts, options, pid);
 
     const secrets = this.secrets(pid, entities, projectData);
     const kind = this.kindOf(pid);
@@ -167,7 +198,12 @@ export class ProjectExporter {
         // The global controller's workspace (VM-1542): import fills the target's internal project.
         ...(project.internal ? { internal: true } : {}),
       },
-      options: { artifacts: Boolean(options.artifacts), transcripts: Boolean(options.transcripts) },
+      options: {
+        artifacts: Boolean(options.artifacts),
+        transcripts: Boolean(options.transcripts),
+        ...(options.open_tasks ? { open_tasks: true } : {}),
+      },
+      parts,
       project: projectData,
       entities,
       secrets,
@@ -183,6 +219,42 @@ export class ProjectExporter {
     });
     // Last guard: a secret value pasted into a task, memory or transcript leaves as [redacted].
     return this.opts.redactor ? this.opts.redactor.redactValues(archive) : archive;
+  }
+
+  /**
+   * Keeps the chosen parts (VM-1487): the other entities go empty; open tasks only with `open_tasks` (their notes,
+   * follow-ups along); the milestones the tasks use stay even without `milestones`, so tasks and milestones fit; history
+   * keeps only rows of what travels.
+   */
+  private pick(
+    entities: Record<ProjectArchiveEntity, Row[]>,
+    parts: readonly ProjectArchivePart[],
+    options: ProjectExportOptions,
+    pid: string,
+  ): void {
+    const all = parts.length === PROJECT_ARCHIVE_PARTS.length;
+    const kept = new Set(parts.flatMap((p) => PROJECT_ARCHIVE_PART_ENTITIES[p]));
+    const milestones = entities.milestones;
+    for (const p of PROJECT_ARCHIVE_PARTS) {
+      for (const e of PROJECT_ARCHIVE_PART_ENTITIES[p]) if (!kept.has(e)) entities[e] = [];
+    }
+    if (options.open_tasks) {
+      entities.tasks = entities.tasks.filter((r) => !CLOSED_TASK_STATUSES.has(String(r.status)));
+    }
+    const taskIds = new Set(entities.tasks.map((r) => r.id));
+    entities.task_notes = entities.task_notes.filter((r) => taskIds.has(r.task_id));
+    entities.followups = entities.followups.filter((r) => taskIds.has(r.task_id));
+    if (!kept.has('milestones')) {
+      const used = new Set(entities.tasks.map((r) => r.milestone_id).filter(Boolean));
+      entities.milestones = milestones.filter((r) => used.has(r.id));
+    }
+    if (all && !options.open_tasks) return;
+    // History of what travels only (and of the project's settings with them).
+    const ids = new Set<unknown>(parts.includes('settings') ? [pid] : []);
+    for (const [entity, rows] of Object.entries(entities) as [ProjectArchiveEntity, Row[]][]) {
+      if (entity !== 'history') for (const r of rows) ids.add(r.id ?? r.name);
+    }
+    entities.history = entities.history.filter((r) => ids.has(r.entity_id));
   }
 
   /** Finished runs, each with its transcript entries (`transcript`). */

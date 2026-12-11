@@ -46,6 +46,55 @@ export const PROJECT_ARCHIVE_ENTITIES = [
 ] as const;
 export type ProjectArchiveEntity = (typeof PROJECT_ARCHIVE_ENTITIES)[number];
 
+/**
+ * Parts an export can pick (task VM-1487; default all). Repos always travel (a new project needs them). `settings` =
+ * the project's config and definition of done with its runbooks, schedules and pause points; `tasks` = tasks with their
+ * notes, follow-ups and pull request / issue links (and the milestones they use, even without `milestones`).
+ */
+export const PROJECT_ARCHIVE_PARTS = [
+  'settings',
+  'prompts',
+  'skills',
+  'mcp',
+  'automations',
+  'pipelines',
+  'lanes',
+  'milestones',
+  'tasks',
+  'memory',
+  'history',
+] as const;
+export const ProjectArchivePart = z.enum(PROJECT_ARCHIVE_PARTS);
+export type ProjectArchivePart = z.infer<typeof ProjectArchivePart>;
+
+/** Entities of each part (VM-1487); `repos`, `artifacts` and `runs` follow their own options. */
+export const PROJECT_ARCHIVE_PART_ENTITIES: Record<ProjectArchivePart, readonly ProjectArchiveEntity[]> = {
+  settings: ['runbooks', 'schedules', 'pause_points'],
+  prompts: ['prompts', 'prompt_versions'],
+  skills: ['skills'],
+  mcp: ['mcp_servers'],
+  automations: ['automations'],
+  pipelines: ['pipelines'],
+  lanes: ['lanes'],
+  milestones: ['milestones'],
+  tasks: ['tasks', 'task_notes', 'followups', 'git_links'],
+  memory: ['memories'],
+  history: ['history'],
+};
+
+/** `settings,prompts` → the parts; throws on an unknown one. */
+export function parseArchiveParts(list: string): ProjectArchivePart[] {
+  const out: ProjectArchivePart[] = [];
+  for (const raw of list.split(',')) {
+    const p = raw.trim();
+    if (!p) continue;
+    const part = ProjectArchivePart.safeParse(p);
+    if (!part.success) throw new Error(`unknown part ${p} (parts: ${PROJECT_ARCHIVE_PARTS.join(', ')})`);
+    if (!out.includes(part.data)) out.push(part.data);
+  }
+  return out;
+}
+
 const Row = z.record(z.string(), z.unknown());
 const Rows = z.array(Row);
 
@@ -113,7 +162,15 @@ export const ProjectArchive = named(
        */
       internal: z.boolean().optional(),
     }),
-    options: z.object({ artifacts: z.boolean(), transcripts: z.boolean(), repos: z.boolean().optional() }),
+    options: z.object({
+      artifacts: z.boolean(),
+      transcripts: z.boolean(),
+      repos: z.boolean().optional(),
+      /** Only the open tasks (not done, verified or cancelled; VM-1487). */
+      open_tasks: z.boolean().optional(),
+    }),
+    /** The parts it holds (VM-1487); absent = every part (older archives). */
+    parts: z.array(ProjectArchivePart).optional(),
     project: Row,
     entities: z
       .object(
@@ -147,6 +204,12 @@ export const ProjectExportQuery = z.object({
   transcripts: QueryFlag.optional(),
   /** Add the git history (bundles) of the repos the provider hosts (task VM-774). */
   repos: QueryFlag.optional(),
+  /** Only these parts, comma-separated (VM-1487; default all). */
+  only: z.string().max(400).optional(),
+  /** Every part but these, comma-separated (VM-1487). */
+  skip: z.string().max(400).optional(),
+  /** Only the open tasks (VM-1487). */
+  open_tasks: QueryFlag.optional(),
 });
 
 /** `POST /projects/import` */
@@ -164,6 +227,14 @@ export const ProjectImport = named(
     remotes: z.record(z.string(), z.string()).optional(),
     /** Only check the archive and report the plan; nothing is created. */
     dry_run: z.boolean().optional(),
+    /**
+     * Into this existing project (id or slug) instead of a new one (VM-1487): its repos stay; config merges (or, with
+     * `settings: replace`, is replaced); rows whose name or key it has are kept; tasks and memory with a title it has
+     * are skipped; the rest is added with new keys.
+     */
+    into: z.string().min(1).max(200).optional(),
+    /** How the archived config meets the existing project's (`into`): `merge` (default; the archive wins per key) or `replace`. */
+    settings: z.enum(['merge', 'replace']).optional(),
   }),
 );
 export type ProjectImport = z.input<typeof ProjectImport>;
@@ -210,6 +281,19 @@ export const ProjectImportResult = named(
     }),
     /** What was adapted (in-progress tasks reset, dropped credentials, …). */
     notes: z.array(z.string()),
+    /** The parts the archive holds (VM-1487). */
+    parts: z.array(ProjectArchivePart).optional(),
+    /**
+     * Import into an existing project (VM-1487): config keys it changes (`modes.dev.effort: "low" → "high"`), and per
+     * entity the archived rows it keeps out because the project has them (same name, key or title).
+     */
+    changes: z
+      .object({
+        config: z.array(z.string()),
+        definition_of_done: z.boolean(),
+        skipped: z.record(z.string(), z.int().nonnegative()),
+      })
+      .optional(),
   }),
 );
 export type ProjectImportResult = z.infer<typeof ProjectImportResult>;

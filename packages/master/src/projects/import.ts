@@ -41,6 +41,10 @@ export interface ProjectImportInput {
   git_provider?: string | undefined;
   remotes?: Record<string, string> | undefined;
   dry_run?: boolean | undefined;
+  /** An existing project (id or slug) to import into (VM-1487). */
+  into?: string | undefined;
+  /** How the archived config meets the existing project's: merge (default) or replace. */
+  settings?: 'merge' | 'replace' | undefined;
 }
 
 export interface ProjectImporterOptions {
@@ -139,6 +143,7 @@ export class ProjectImporter {
 
   async import(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
     if (input.archive.source.internal) return this.importInternal(input, actor);
+    if (input.into !== undefined) return this.importInto(input, actor);
     const { archive } = input;
     const notes: string[] = [];
     const source = archive.project;
@@ -172,7 +177,7 @@ export class ProjectImporter {
     }));
     checkRows(archive);
     if (input.dry_run) {
-      return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes };
+      return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
     }
 
     const kind = source.kind === 'workshop' ? 'workshop' : 'product';
@@ -223,7 +228,7 @@ export class ProjectImporter {
       summary: `project ${project.name} imported from ${archive.source.slug} (VibeMachine ${archive.source.version})`,
       data: { from: archive.source.slug, source_version: archive.source.version, counts },
     });
-    return { dry_run: false, project, counts, repos: repoReport, ...missing, notes };
+    return { dry_run: false, project, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
   }
 
   /**
@@ -287,7 +292,8 @@ export class ProjectImporter {
     });
     if (bundle)
       notes.push(`the global controller's workspace here takes the archived history (its branches are replaced)`);
-    if (input.dry_run) return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes };
+    if (input.dry_run)
+      return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
 
     const project = await internal.ensure();
     // A clash created meanwhile (first use between the check and now) still refuses before anything changes.
@@ -330,7 +336,157 @@ export class ProjectImporter {
       summary: `the global controller's workspace imported from VibeMachine ${archive.source.version}`,
       data: { from: archive.source.slug, source_version: archive.source.version, counts, internal: true },
     });
-    return { dry_run: false, project: updated, counts, repos: repoReport, ...missing, notes };
+    return { dry_run: false, project: updated, counts, repos: repoReport, ...missing, notes, ...partsOf(archive) };
+  }
+
+  /**
+   * Into an existing project (task VM-1487): its repos stay (archived repos and their history are not imported); the
+   * archived config merges into its config (the archive wins per key) or, with `settings: replace`, replaces it — only
+   * when the archive holds `settings`; rows whose name or key the project has (prompts, skills, runbooks, pipelines,
+   * automations, schedules, lanes, milestones) are kept as they are; tasks and memory with a title it has are skipped
+   * (links to them point at its own); the rest is added with new ids, task numbers after its own. A dry run reports
+   * exactly that (`changes`).
+   */
+  private async importInto(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+    const { archive } = input;
+    const given = (['name', 'key_prefix', 'git_provider', 'remotes'] as const).filter((k) => input[k] !== undefined);
+    if (given.length) throw invalid(`an import into an existing project takes no ${given.join(', ')}`);
+    const project = this.opts.db.repos.projects.resolve(input.into!);
+    if (!project) throw HttpError.notFound(`project ${input.into} not found`);
+    if (project.internal) throw HttpError.conflict("the global controller's project takes only its own archive");
+    checkRows(archive);
+    const notes: string[] = [];
+    const mcpTaken = archive.entities.mcp_servers
+      .map((m) => str(m.name))
+      .filter((n): n is string => Boolean(n) && this.opts.db.repos.mcpCatalog.get(n as string) !== undefined);
+    for (const n of mcpTaken) notes.push(`MCP server ${n} exists on this master: the archived one is not imported`);
+    const { skip, skipped } = this.existingRows(project, archive);
+    const counts = this.counts(archive, mcpTaken, []);
+    for (const [entity, n] of Object.entries(skipped)) counts[entity] = Math.max(0, (counts[entity] ?? 0) - n);
+    counts.repos = 0;
+    counts.git_links = 0;
+    const missing = this.missing(archive);
+    for (const [entity, n] of Object.entries(skipped)) {
+      if (n)
+        notes.push(
+          `${n} ${entity.replace(/_/g, ' ')} already in ${project.slug} (same name, key or title): kept as they are`,
+        );
+    }
+    if (archive.entities.repos.length)
+      notes.push(`${project.slug} keeps its own repos: the archived ones are not imported`);
+    if (archive.git_bundles?.length)
+      notes.push('the archived repo history is not pushed (the project keeps its repos)');
+
+    // Settings: merge or replace, only when the archive holds them.
+    const withSettings = !archive.parts || archive.parts.includes('settings');
+    const current = (project.config_overrides ?? {}) as Record<string, unknown>;
+    const archived = (archive.project.config_overrides as Record<string, unknown> | null) ?? {};
+    const mode = input.settings ?? 'merge';
+    const config = withSettings ? (mode === 'replace' ? archived : deepMerge(current, archived)) : undefined;
+    const archivedDod = str(archive.project.definition_of_done);
+    const dod =
+      withSettings && (mode === 'replace' || archivedDod) && (archivedDod ?? '') !== (project.definition_of_done ?? '')
+        ? (archivedDod ?? '')
+        : undefined;
+    const changes = {
+      config: config ? configChanges(current, config) : [],
+      definition_of_done: dod !== undefined,
+      skipped,
+    };
+    const repoReport: ProjectImportResult['repos'] = archive.entities.repos.map((r) => ({
+      name: String(r.name),
+      role: r.role === 'code' || r.role === 'reference' ? r.role : 'workspace',
+      action: 'skipped',
+      remote: this.opts.db.repos.repos.getByName(project.id, String(r.name))?.remote || null,
+    }));
+    const base = {
+      counts,
+      repos: repoReport,
+      ...missing,
+      notes,
+      changes,
+      ...(archive.parts ? { parts: archive.parts } : {}),
+    };
+    if (input.dry_run) return { dry_run: true, project: null, ...base };
+
+    const counter =
+      (
+        this.opts.db.db
+          .select({ n: t.projects.task_counter })
+          .from(t.projects)
+          .where(eq(t.projects.id, project.id))
+          .get() as { n: number } | undefined
+      )?.n ?? 0;
+    try {
+      this.opts.db.transaction(() =>
+        this.fill(project, archive, mcpTaken, [], notes, {
+          seqOffset: counter,
+          skip,
+          ...(config ? { config } : {}),
+          ...(dod !== undefined ? { definitionOfDone: dod } : {}),
+        }),
+      );
+    } catch (err) {
+      throw invalid(`the archive could not be imported: ${(err as Error).message}`);
+    }
+    const updated = this.opts.db.repos.projects.get(project.id) ?? project;
+    this.opts.events?.publish({
+      type: 'project.imported',
+      project_id: project.id,
+      actor,
+      summary: `${archive.source.slug} imported into ${project.name} (VibeMachine ${archive.source.version})`,
+      data: { from: archive.source.slug, source_version: archive.source.version, counts, into: true },
+    });
+    return { dry_run: false, project: updated, ...base };
+  }
+
+  /**
+   * Archived rows the project already has (VM-1487): named rows by name, lanes and milestones by key, tasks by title,
+   * memory by kind and title (case and spacing ignored). Maps each archived id (and task key) to the project's row.
+   */
+  private existingRows(
+    project: Project,
+    archive: ProjectArchive,
+  ): { skip: Map<string, string>; skipped: Record<string, number> } {
+    const { db } = this.opts.db;
+    const skip = new Map<string, string>();
+    const skipped: Record<string, number> = {};
+    const norm = (v: unknown) =>
+      String(v ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .toLowerCase();
+    const rowsOf = (table: SQLiteTable) =>
+      db
+        .select()
+        .from(table)
+        .where(eq((table as unknown as typeof t.tasks).project_id, project.id))
+        .all() as Row[];
+    const match = (entity: ProjectArchiveEntity, table: SQLiteTable, keyOf: (r: Row) => string) => {
+      const there = new Map(rowsOf(table).map((r) => [keyOf(r), r]));
+      for (const r of archive.entities[entity]) {
+        const hit = there.get(keyOf(r));
+        if (!hit || typeof r.id !== 'string') continue;
+        skip.set(r.id, hit.id as string);
+        if (entity === 'tasks' && typeof r.key === 'string') skip.set(r.key, hit.id as string);
+        skipped[entity] = (skipped[entity] ?? 0) + 1;
+      }
+    };
+    match('milestones', t.milestones, (r) => String(r.key));
+    match('lanes', t.lanes, (r) => String(r.key));
+    for (const [entity, table] of [
+      ['prompts', t.prompts],
+      ['skills', t.skills],
+      ['runbooks', t.runbooks],
+      ['pipelines', t.pipelines],
+      ['automations', t.automations],
+      ['schedules', t.schedules],
+    ] as const) {
+      match(entity, table, (r) => String(r.name));
+    }
+    match('tasks', t.tasks, (r) => norm(r.title));
+    match('memories', t.memories, (r) => `${String(r.kind)}:${norm(r.title)}`);
+    return { skip, skipped };
   }
 
   /** 409 naming the archived rows whose unique name or key the project already uses (VM-1542). */
@@ -484,8 +640,17 @@ export class ProjectImporter {
     mcpTaken: string[],
     repos: PlannedRepo[],
     notes: string[],
-    into: { internal?: boolean; seqOffset?: number } = {},
+    into: {
+      internal?: boolean;
+      seqOffset?: number;
+      /** Import into an existing project (VM-1487): archived id/key → the project's row that stands for it. */
+      skip?: ReadonlyMap<string, string>;
+      /** Its config and definition of done after the import (undefined = unchanged). */
+      config?: Record<string, unknown>;
+      definitionOfDone?: string;
+    } = {},
   ): void {
+    const skip = into.skip;
     const { db } = this.opts.db;
     const e = archive.entities;
     const ids = new Map<string, string>();
@@ -499,13 +664,30 @@ export class ProjectImporter {
       if (row && typeof r.id === 'string') ids.set(r.id, row.id);
     }
     for (const entity of WITH_ID) {
-      for (const row of e[entity]) if (typeof row.id === 'string') ids.set(row.id, this.opts.newId());
+      for (const row of e[entity]) {
+        if (typeof row.id === 'string') ids.set(row.id, skip?.get(row.id) ?? this.opts.newId());
+      }
     }
     // Task keys follow the new prefix with the archived numbers (after the tasks already there, VM-1542).
     const offset = into.seqOffset ?? 0;
     let maxSeq = 0;
+    // Into an existing project (VM-1487) the added tasks take the next numbers there, in their archived order.
+    const added = skip
+      ? new Map(
+          e.tasks
+            .filter((r) => !(typeof r.key === 'string' && skip.has(r.key)))
+            .sort((x, y) => Number(x.seq) - Number(y.seq))
+            .map((r, i) => [r, offset + i + 1] as const),
+        )
+      : undefined;
+    const seqOf = (r: Row) => added?.get(r) ?? Number(r.seq) + offset;
     for (const task of e.tasks) {
-      const seq = Number(task.seq) + offset;
+      const existing = typeof task.key === 'string' ? skip?.get(task.key) : undefined;
+      if (existing) {
+        ids.set(task.key as string, existing);
+        continue;
+      }
+      const seq = seqOf(task);
       maxSeq = Math.max(maxSeq, seq);
       if (typeof task.key === 'string') ids.set(task.key, formatTaskKey(project.key_prefix, seq));
     }
@@ -532,7 +714,7 @@ export class ProjectImporter {
         return {
           ...m,
           project_id: project.id,
-          ...(offset ? { seq: Number(r.seq) + offset } : {}),
+          ...(offset || added ? { seq: seqOf(r) } : {}),
           status,
           waiting_on: waiting,
           milestone_id: known(m.milestone_id),
@@ -624,6 +806,19 @@ export class ProjectImporter {
     if (reset) notes.push(`${reset} in-progress task(s) set back to ready (their runs stay on the source)`);
     if (unblocked) notes.push(`${unblocked} waiting task(s) set to blocked (their inbox items stay on the source)`);
 
+    if (skip?.size) {
+      // Rows the project has already stay out, with what hangs on them (VM-1487).
+      const there = new Set(skip.values());
+      for (const [entity, list] of Object.entries(rows) as [ProjectArchiveEntity, Row[]][]) {
+        rows[entity] = list.filter(
+          (r) =>
+            !there.has(r.id as string) &&
+            !there.has(r.prompt_id as string) &&
+            !(entity !== 'tasks' && there.has(r.task_id as string)) &&
+            !(entity === 'history' && (there.has(r.entity_id as string) || r.entity_id === project.id)),
+        );
+      }
+    }
     const insert = (entity: ProjectArchiveEntity, list: Row[]) => {
       const table = TABLES[entity];
       if (!table || list.length === 0) return;
@@ -684,26 +879,32 @@ export class ProjectImporter {
 
     // Project fields the create call does not take; the counter keeps the archived numbers free.
     const source = archive.project;
-    if (into.internal) {
-      // The internal project keeps its own name, status and priority; config and definition of done come along.
+    const existingProject = into.internal || skip !== undefined;
+    if (existingProject) {
+      // An existing project keeps its own name, status and priority (the internal one: config and definition of done
+      // come along; another one: as planned, VM-1487).
       const counter = (
         db.select({ n: t.projects.task_counter }).from(t.projects).where(eq(t.projects.id, project.id)).get() as
           { n: number } | undefined
       )?.n;
+      const config = into.internal
+        ? map((source.config_overrides as Record<string, unknown> | null) ?? {})
+        : into.config && map(into.config);
+      const dod = into.internal ? (str(source.definition_of_done) ?? '') : into.definitionOfDone;
       db.update(t.projects)
         .set({
-          config_overrides: map((source.config_overrides as Record<string, unknown> | null) ?? {}),
-          definition_of_done: str(source.definition_of_done) ?? '',
-          task_counter: Math.max(maxSeq, counter ?? 0, offset + (Number(source.task_counter) || 0)),
+          ...(config ? { config_overrides: config } : {}),
+          ...(dod !== undefined ? { definition_of_done: dod } : {}),
+          task_counter: Math.max(maxSeq, counter ?? 0, into.internal ? offset + (Number(source.task_counter) || 0) : 0),
         })
         .where(eq(t.projects.id, project.id))
         .run();
     }
     const status = source.status === 'archived' || source.status === 'done' ? source.status : 'paused';
-    if (source.status === 'active' && !into.internal) {
+    if (source.status === 'active' && !existingProject) {
       notes.push('the project arrives paused: resume it when its repos are ready');
     }
-    if (!into.internal)
+    if (!existingProject)
       db.update(t.projects)
         .set({
           status: status as Project['status'],
@@ -813,4 +1014,39 @@ function str(v: unknown): string | undefined {
 
 function optional(row: Row, ...keys: string[]): Record<string, string> {
   return Object.fromEntries(keys.filter((k) => str(row[k])).map((k) => [k, row[k] as string]));
+}
+
+/** `base` with `over` laid on top, objects merged key by key (arrays and values replaced). */
+export function deepMerge(base: Record<string, unknown>, over: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...base };
+  for (const [k, v] of Object.entries(over)) {
+    const b = out[k];
+    out[k] = isPlain(b) && isPlain(v) ? deepMerge(b, v) : v;
+  }
+  return out;
+}
+
+/** Changed config keys as `path: before → after` lines (VM-1487 preview), sorted. */
+export function configChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const walk = (a: unknown, b: unknown, path: string) => {
+    if (isPlain(a) && isPlain(b)) {
+      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) walk(a[k], b[k], path ? `${path}.${k}` : k);
+      return;
+    }
+    if (JSON.stringify(a) === JSON.stringify(b)) return;
+    const show = (v: unknown) => (v === undefined ? '(unset)' : JSON.stringify(v));
+    out.push(`${path}: ${show(a)} → ${show(b)}`);
+  };
+  walk(before, after, '');
+  return out.sort();
+}
+
+function isPlain(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+/** The archive's parts for the import result (VM-1487). */
+function partsOf(archive: ProjectArchive): Pick<ProjectImportResult, 'parts'> {
+  return archive.parts ? { parts: archive.parts } : {};
 }

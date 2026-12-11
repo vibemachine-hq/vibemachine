@@ -462,6 +462,123 @@ describe('project export / import', () => {
   });
 });
 
+describe('selective export and import into a project (VM-1487)', () => {
+  /** An existing project on the target with its own config, a task and a memory entry. */
+  async function target(): Promise<Project> {
+    const p = (await dst.call<Project>('POST', '/projects', { name: 'Target', key_prefix: 'TG' })).body;
+    expect(
+      (
+        await dst.call('PATCH', '/projects/target/config', {
+          modes: { dev: { effort: 'high' }, test: { effort: 'low' } },
+        })
+      ).status,
+    ).toBeLessThan(300);
+    expect((await dst.call('PUT', '/projects/target/prompts/rules', { body: 'target rules\n' })).status).toBe(200);
+    await dst.call('POST', '/projects/target/tasks', { title: 'Sync engine' });
+    return dst.db.repos.projects.get(p.id)!;
+  }
+
+  it('a settings-only archive changes only the settings of an existing project; merge or replace', async () => {
+    await seed();
+    const res = await src.call<ProjectArchive>('GET', '/projects/sync-music/export?only=settings');
+    expect(res.status).toBe(200);
+    const archive = res.body;
+    expect(archive.parts).toEqual(['settings']);
+    expect(archive.entities.tasks).toEqual([]);
+    expect(archive.entities.memories).toEqual([]);
+    expect(archive.entities.prompts).toEqual([]);
+    expect(archive.entities.history.every((h) => h.entity_id === archive.source.project_id)).toBe(true);
+    expect(archive.project.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
+
+    const before = await target();
+    const tasksBefore = dst.db.repos.tasks.list(before.id).length;
+    const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive,
+      into: 'target',
+      dry_run: true,
+    });
+    expect(dry.status).toBe(201);
+    expect(dry.body.parts).toEqual(['settings']);
+    expect(dry.body.changes?.config).toEqual(['modes.dev.effort: "high" → "low"']);
+    expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual(before.config_overrides);
+
+    const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, into: 'target' });
+    expect(done.status).toBe(201);
+    expect(done.body.project?.id).toBe(before.id);
+    const after = dst.db.repos.projects.get(before.id)!;
+    expect(after.config_overrides).toEqual({ modes: { dev: { effort: 'low' }, test: { effort: 'low' } } });
+    expect(after).toMatchObject({ name: 'Target', key_prefix: 'TG', status: before.status });
+    expect(dst.db.repos.tasks.list(before.id)).toHaveLength(tasksBefore);
+    expect((await dst.call<{ body: string }>('GET', '/projects/target/prompts/rules')).body.body).toBe(
+      'target rules\n',
+    );
+    expect(dst.db.repos.repos.list(before.id).map((r) => r.name)).toEqual(['workspace']);
+
+    const replaced = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive,
+      into: 'target',
+      settings: 'replace',
+    });
+    expect(replaced.body.changes?.config).toEqual(['modes.test: {"effort":"low"} → (unset)']);
+    expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
+  });
+
+  it('tasks only: milestones they use come along, titles already there are skipped, dependencies point at them', async () => {
+    const { tasks } = await seed();
+    src.db.repos.tasks.create({ project_id: tasks[0]!.project_id, title: 'Shipped', status: 'done' } as never);
+    const all = (await src.call<ProjectArchive>('GET', '/projects/sync-music/export?only=tasks')).body;
+    expect(all.parts).toEqual(['tasks']);
+    expect(all.entities.tasks).toHaveLength(3);
+    expect(all.entities.milestones).toHaveLength(1);
+    expect(all.entities.memories).toEqual([]);
+    expect(all.project.config_overrides).toEqual({});
+    const open = (await src.call<ProjectArchive>('GET', '/projects/sync-music/export?only=tasks&open_tasks=1')).body;
+    expect(open.options.open_tasks).toBe(true);
+    expect(open.entities.tasks.map((r) => r.title).sort()).toEqual(['Conflict resolution', 'Sync engine']);
+
+    const proj = await target();
+    const existing = dst.db.repos.tasks.list(proj.id).find((x) => x.title === 'Sync engine')!;
+    const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive: open,
+      into: 'target',
+      dry_run: true,
+    });
+    expect(dry.body.changes).toMatchObject({ config: [], skipped: { tasks: 1 } });
+    expect(dry.body.counts).toMatchObject({ tasks: 1, milestones: 1 });
+    const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: open, into: 'target' });
+    expect(done.status).toBe(201);
+    const list = dst.db.repos.tasks.list(proj.id);
+    expect(list).toHaveLength(2);
+    const child = list.find((x) => x.title === 'Conflict resolution')!;
+    expect(child.key).toBe('TG-2');
+    expect(child.parent_id).toBe(existing.id);
+    expect(child.depends_on).toEqual([existing.id]);
+    // The milestone came along for its task... which was skipped: it is still there for the next ones.
+    expect(dst.db.repos.milestones.list(proj.id)).toHaveLength(1);
+    expect(dst.db.repos.projects.get(proj.id)!.config_overrides).toEqual(proj.config_overrides);
+    // Importing again adds nothing.
+    const again = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: open, into: 'target' });
+    expect(again.body.changes?.skipped).toMatchObject({ tasks: 2, milestones: 1 });
+    expect(dst.db.repos.tasks.list(proj.id)).toHaveLength(2);
+    // A tasks-only archive also makes a new project.
+    const fresh = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: all, name: 'Only tasks' });
+    expect(fresh.status).toBe(201);
+    expect(dst.db.repos.tasks.list(fresh.body.project!.id)).toHaveLength(3);
+  });
+
+  it('refuses unknown parts, an empty choice and new-project options with into', async () => {
+    await seed();
+    expect((await src.call('GET', '/projects/sync-music/export?only=nope')).status).toBe(400);
+    expect((await src.call('GET', '/projects/sync-music/export?only=tasks&skip=tasks')).status).toBe(400);
+    const archive = (await src.call<ProjectArchive>('GET', '/projects/sync-music/export?skip=history')).body;
+    expect(archive.parts).not.toContain('history');
+    expect(archive.entities.history).toEqual([]);
+    await target();
+    expect((await dst.call('POST', '/projects/import', { archive, into: 'target', name: 'X' })).status).toBe(400);
+    expect((await dst.call('POST', '/projects/import', { archive, into: 'nope' })).status).toBe(404);
+  });
+});
+
 describe('remap', () => {
   it('replaces exact string values in nested JSON, nothing else', () => {
     const ids = new Map([

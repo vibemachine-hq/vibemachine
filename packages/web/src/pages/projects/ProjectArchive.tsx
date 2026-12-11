@@ -142,7 +142,7 @@ const REPO_ACTION: Record<ProjectImportResult['repos'][number]['action'], string
   kept: 'connected to its remote again',
   remote: 'linked to the given remote',
   internal: 'the global controller’s workspace on this master',
-  skipped: 'not imported (the global controller keeps only its workspace)',
+  skipped: 'not imported (the project keeps its own)',
 };
 
 /** What a dry run (or the import) reported: repos, missing secrets and references, notes. */

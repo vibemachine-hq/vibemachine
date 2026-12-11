@@ -79,6 +79,41 @@ describe('vibem project export / import (VM-23)', () => {
     expect(JSON.parse(again.out.join('\n'))).toMatchObject({ dry_run: false, project: { slug: 'copy' } });
   });
 
+  it('exports chosen parts and imports them into an existing project (VM-1487)', async () => {
+    const io = fakeIO();
+    expect((await vibem(a, ['project', 'new', 'Parts Demo'], io)).code).toBe(0);
+    expect((await vibem(a, ['task', 'add', 'Keep me', '-p', 'parts-demo'], io)).code).toBe(0);
+    expect((await vibem(a, ['task', 'add', 'Shared title', '-p', 'parts-demo'], io)).code).toBe(0);
+    expect((await vibem(a, ['memory', 'add', 'Not wanted', '--kind', 'decision', '-p', 'parts-demo'], io)).code).toBe(
+      0,
+    );
+    expect((await vibem(a, ['project', 'export', 'parts-demo', '--only', 'nope'], io)).code).toBe(2);
+    const exp = await vibem(a, ['project', 'export', 'parts-demo', '--only', 'tasks,settings', '-o', 'p.json'], io);
+    expect(exp.code, exp.err.join('\n')).toBe(0);
+    expect(exp.out[0]).toMatch(/^saved p\.json \(.*\): settings, tasks$/);
+
+    expect((await vibem(b, ['project', 'new', 'Parts Target'], io)).code).toBe(0);
+    expect((await vibem(b, ['task', 'add', 'Shared title', '-p', 'parts-target'], io)).code).toBe(0);
+    expect((await vibem(b, ['project', 'import', 'p.json', '--settings', 'merge'], io)).code).toBe(2);
+    const dry = await vibem(b, ['project', 'import', 'p.json', '--into', 'parts-target', '--dry-run'], io);
+    expect(dry.code, dry.err.join('\n')).toBe(0);
+    expect(dry.out).toContain('parts: settings, tasks');
+    expect(dry.out.join('\n')).toContain(
+      'note: 1 tasks already in parts-target (same name, key or title): kept as they are',
+    );
+    const imp = await vibem(b, ['project', 'import', 'p.json', '--into', 'parts-target'], io);
+    expect(imp.code, imp.err.join('\n')).toBe(0);
+    expect(imp.out[0]).toMatch(/^imported into parts-target \(/);
+    const target = b.db.repos.projects.getBySlug('parts-target')!;
+    expect(
+      b.db.repos.tasks
+        .list(target.id)
+        .map((t) => t.title)
+        .sort(),
+    ).toEqual(['Keep me', 'Shared title']);
+    expect(b.db.repos.memory.list(target.id)).toEqual([]);
+  });
+
   it('reads plain and gzip archives and parses --remote pairs', async () => {
     const plain = new TextEncoder().encode('{"format":"vibem-project-archive"}');
     expect((await readArchive(plain)).format).toBe('vibem-project-archive');
