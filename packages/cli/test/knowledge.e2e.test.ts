@@ -142,6 +142,32 @@ describe('vibem memory', () => {
     expect((await vibem(['memory', 'rm', first])).code).toBe(1);
   });
 
+  it('stale decisions (VM-1595): ls shows current ones, --all and --stale add them; set --current/--stale, add --until', async () => {
+    await vibem(['project', 'new', 'Mem Stale']);
+    const S = { env: { VIBEM_PROJECT: 'mem-stale' } };
+    const key = await newTask('mem-stale', 'Ship it');
+    const old = idOf((await vibem(['memory', 'add', '-k', 'decision', 'Ship on Fridays', '--task', key], S)).out);
+    const cur = idOf((await vibem(['memory', 'add', '-k', 'decision', 'Ship with tests'], S)).out);
+    const tmp = idOf(
+      (await vibem(['memory', 'add', '-k', 'decision', 'Release v0.5.0 re-tagged', '--until', '2020-01-01'], S)).out,
+    );
+    expect((await vibem(['task', 'cancel', key, '-m', 'not needed'], S)).code).toBe(0);
+    const ids = (out: string[]) => out.map((l) => l.split(/\s+/)[0]);
+    expect(ids((await vibem(['memory', 'ls', '--kind', 'decision'], S)).out)).toEqual([cur]);
+    const all = await vibem(['memory', 'ls', '--kind', 'decision', '--all'], S);
+    expect(ids(all.out).sort()).toEqual([old, cur, tmp].sort());
+    expect(all.out.find((l) => l.startsWith(old))).toContain(`stale: linked tasks finished: ${key} cancelled`);
+    expect(all.out.find((l) => l.startsWith(tmp))).toContain('stale: expired 2020-01-01T23:59:59.999Z');
+    expect(ids((await vibem(['memory', 'ls', '--retired'], S)).out).sort()).toEqual([old, tmp].sort());
+    // Search still finds a stale entry; un-stale keeps it current, --stale marks one by hand.
+    expect(ids((await vibem(['memory', 'search', 'fridays'], S)).out)).toEqual([old]);
+    expect((await vibem(['memory', 'set', old, '--current'])).out[0]).not.toMatch(/stale/);
+    expect((await vibem(['memory', 'show', old])).out).toContain('keep: never goes stale by itself');
+    expect((await vibem(['memory', 'set', cur, '--stale'])).out[0]).toContain('stale: marked stale by hand');
+    expect(ids((await vibem(['memory', 'ls', '--kind', 'decision'], S)).out)).toEqual([old]);
+    expect((await vibem(['memory', 'set', cur, '--stale', '--current'])).code).toBe(2);
+  });
+
   it('usage errors: missing --kind, title or project', async () => {
     expect((await vibem(['memory', 'add', 'x'], P)).code).toBe(2);
     expect((await vibem(['memory', 'add', '--kind', 'note'], P)).code).toBe(2);

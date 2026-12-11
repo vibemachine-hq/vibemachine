@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { restoreBackup } from '../backups/snapshot.js';
 import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
+import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -72,6 +73,17 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
     needed: hasLegacyRecords,
     up: (db) => {
       syncLegacyIntegrations(db);
+    },
+  },
+  {
+    // VM-1595 (SPEC §4.10): lane decisions leave current memory (linked to their lane, stale once it is closed;
+    // unlinked "Lane X opened" / "Lanes round" decisions stale); decisions of finished tasks go stale. Nothing deleted.
+    id: LANE_DECISIONS_MIGRATION_ID,
+    title: 'Lane decisions and decisions of finished tasks or closed lanes go stale',
+    infrastructure: false,
+    tables: ['memories'],
+    up: (db) => {
+      migrateLaneDecisions(db.repos);
     },
   },
 ];

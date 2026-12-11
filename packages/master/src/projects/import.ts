@@ -742,7 +742,14 @@ export class ProjectImporter {
       }),
       memories: e.memories.map((r) => {
         const m = map(r);
-        return { ...m, project_id: project.id, superseded_by: known(m.superseded_by) };
+        return {
+          ...m,
+          project_id: project.id,
+          superseded_by: known(m.superseded_by),
+          // VM-1595 links (older archives have none).
+          lane_id: known(m.lane_id),
+          until_task_id: known(m.until_task_id),
+        };
       }),
       prompts: e.prompts.map((r) => ({ ...map(r), scope: 'project', project_id: project.id })),
       prompt_versions: e.prompt_versions.map((r) => map(r)),

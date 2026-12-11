@@ -4624,3 +4624,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   have no access to the built-in registry any more. The built-in registry stays for project images (build/push, cleanup, usage) with its CA trust on nodes. Supersedes the
   registry join of 2026-12-01 (VM-268) and the registry/node-build parts of 2026-12-01 (VM-181), the build-only
   connection (VM-531) and the prebuild (VM-553) of 2026-12-03.
+- **2026-12-11 (owner) — Lanes write no decisions; decisions of finished tasks and closed lanes go stale (task
+  VM-1595).** Project memory filled with decisions nobody needed (51 of about 120 were "Lane X opened" / "Lanes round"
+  entries) and with decisions about cancelled or finished work, and run prompts got them. Opening, changing or closing
+  a lane now writes only history (the lane and its `lane.*` events with the justification), no memory entry. Memory
+  entries get a third state beside current and superseded: **stale** (out of run prompts and default lists, listed
+  with `include_stale` / `vibem memory ls --stale|--all`, still found by search, never deleted). VibeMachine marks an
+  entry stale when its expiry passed (`until` a date or a task done/cancelled), when it is a decision about a closed
+  lane, or when it is a decision whose linked tasks are all done or cancelled; the owner and controllers mark one
+  stale or make it current again (which keeps it current), runs cannot. Durable decisions linked to their task are
+  written with `keep`. The data migration `VM-1595-lane-decisions` links each lane's old decision to its lane, makes
+  the decisions of closed lanes and the unlinked "Lane X opened" / "Lanes round" decisions stale and sweeps every
+  project once (decisions of finished tasks go stale then); nothing is deleted. Supersedes the lane justification as
+  a `decision` memory entry (SPEC §17.35, task 474).

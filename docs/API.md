@@ -592,19 +592,28 @@ limits are the master's); the stdio `vibem-mcp` message tools (`input_run`, `ste
 ## Memory
 | Method | Path | Scopes | CLI |
 |---|---|---|---|
-| GET | /projects/:id/memory `?kind&tag&q&include_superseded` + list conventions (`filter[id]=` finds one entry of any age without a 404, the web's memory links, VM-697) | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--body]` |
-| POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID]` |
+| GET | /projects/:id/memory `?kind&tag&q&include_superseded&include_stale&retired` + list conventions (`filter[id]=` finds one entry of any age without a 404, the web's memory links, VM-697) | O C R | `vibem memory search ["<q>"] [--kind K] [--tag T] [--superseded] [--stale] [--retired] [--all] [--body]` |
+| POST | /projects/:id/memory | O C R | `vibem memory add --kind decision "<title>" -b … [--tag t]… [--task K]… [--supersedes ID] [--lane L] [--until <date\|KEY>] [--keep]` |
 | GET | /memory/:id → `Memory` (task VM-1422; 404 unknown) | O C R | `vibem memory show <id> [--field f]` |
 | PATCH/DELETE | /memory/:id | O C | `vibem memory set|rm` |
 | GET/PUT | /projects/:id/state | O C, R read | `vibem state [--set -\|file]` |
 | POST | /projects/:id/memory/export | O C | `vibem memory export` |
 
-- Entries: `{kind, title, body?, tags?, task_ids?, source?, supersedes?}`. Tags are labels (≤ 50 chars, ≤ 50),
+- Entries: `{kind, title, body?, tags?, task_ids?, source?, supersedes?, lane?, until?, keep?}`. Tags are labels (≤ 50 chars, ≤ 50),
   lower-cased and de-duplicated; `task_ids` (ULIDs or keys) must be tasks of the project; `source` defaults from the
   token (runs always `agent`, only the owner may write `owner`). `supersedes` sets the old entry's `superseded_by`
   (400 another project, 409 already superseded); `PATCH superseded_by` rejects self-references and cycles (400),
   `null` makes an entry current again, deleting the newer entry does too. Events `memory.created|updated|deleted`.
-- Lists hide superseded entries unless `include_superseded=1`; newest first. `q` is a full-text search (SQLite FTS5,
+- Stale entries (VM-1595, SPEC §4.10): `stale_at`/`stale_reason` set by VibeMachine (expiry passed, lane closed, every
+  linked task of a decision finished) or by hand. `lane` (key or id; 400 another project) links the lane the entry is
+  about; `until` is a date `YYYY-MM-DD` (end of that day UTC), a timestamp or a task key/id of the project (stored as
+  `until` / `until_task_id`; 400 otherwise); `keep: true` exempts it from going stale by itself. `PATCH` also takes
+  `lane|null`, `until|null`, `keep` and `stale`: `true` marks it stale (`marked stale by hand`; not the state),
+  `false` makes it current again and sets `keep` (O C; runs 403). `vibem memory set <id> --stale|--current
+  [--keep|--no-keep] [--until <date|KEY|none>] [--lane <L|none>]`.
+- Lists hide superseded entries unless `include_superseded=1` and stale ones unless `include_stale=1` (a search with
+  `q` includes stale ones); `retired=1` lists only superseded and stale entries; newest first. `vibem memory ls|search
+  --all` (every page) includes both. `q` is a full-text search (SQLite FTS5,
   unicode61 tokenizer: case- and diacritic-insensitive, Latin and Cyrillic) over title, tags and body: every word is
   prefix-matched and must occur; FTS operators in `q` are plain words; results are ranked best first (bm25, title
   weighs most, then tags, then body) and paged in that order.

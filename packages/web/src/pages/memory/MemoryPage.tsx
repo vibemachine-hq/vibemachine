@@ -165,6 +165,9 @@ export function MemoryPage({ project }: { project: Project }) {
           <Chip active={filter.superseded} onClick={() => set('superseded', filter.superseded ? null : '1')}>
             Superseded
           </Chip>
+          <Chip active={filter.stale} onClick={() => set('stale', filter.stale ? null : '1')}>
+            Stale
+          </Chip>
           <span className="flex-1" />
           <ExportButton project={project} />
           <Button onClick={() => setCreating({ supersedes: null })}>
@@ -270,6 +273,7 @@ export function MemoryPage({ project }: { project: Project }) {
 
 function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boolean; onOpen: () => void }) {
   const superseded = m.superseded_by !== null;
+  const stale = !superseded && Boolean(m.stale_at);
   return (
     <button
       type="button"
@@ -277,7 +281,7 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
       aria-current={active ? 'true' : undefined}
       className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-left ${
         active ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
-      } ${superseded ? 'opacity-60' : ''}`}
+      } ${superseded || stale ? 'opacity-60' : ''}`}
     >
       <span className="flex min-w-0 items-center gap-2">
         <Pill tone={KIND_TONE[m.kind as MemoryKindKey] ?? 'gray'}>{KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind}</Pill>
@@ -285,6 +289,7 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
           {m.title}
         </span>
         {superseded ? <Pill tone="gray">superseded</Pill> : null}
+        {stale ? <Pill tone="gray">stale</Pill> : null}
       </span>
       <span className="flex min-w-0 items-center gap-2 text-[11px] text-tx3">
         <span className="shrink-0" title={fullTime(m.created_at)}>
@@ -312,7 +317,7 @@ function EntryById({ id, project, onSupersede }: { id: string; project: Project;
     queryFn: async () => {
       const page = (await api.ops.listMemory({
         params: { id: project.id },
-        query: { include_superseded: true, 'filter[id]': id, limit: 1 } as never,
+        query: { include_superseded: true, include_stale: true, 'filter[id]': id, limit: 1 } as never,
       })) as MemoryPageData;
       return page.items.find((m) => m.id === id) ?? null;
     },
@@ -354,8 +359,14 @@ function EntryView({
       onDeleted();
     },
   });
+  // VM-1595: stale by hand, or current again (which keeps it from going stale by itself).
+  const staleness = useMutation({
+    mutationFn: (stale: boolean) => api.ops.updateMemory({ params: { id: m.id }, body: { stale } }),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ['memory'] }),
+  });
   const board = `/projects/${encodeURIComponent(project.slug)}/board`;
   const superseded = m.superseded_by !== null;
+  const stale = !superseded && Boolean(m.stale_at);
   return (
     <Card>
       <div className="flex flex-col gap-3 px-5 py-4 max-md:px-3">
@@ -365,6 +376,7 @@ function EntryView({
               {KIND_LABEL[m.kind as MemoryKindKey] ?? m.kind}
             </Pill>
             {superseded ? <Pill tone="gray">superseded</Pill> : null}
+            {stale ? <Pill tone="gray">stale</Pill> : null}
             <span className="text-[12px] text-tx3" title={fullTime(m.created_at)}>
               {`by ${m.source} · ${ago(m.created_at)}`}
             </span>
@@ -378,11 +390,22 @@ function EntryView({
               Edit
             </Button>
             {!superseded && m.kind !== 'run_summary' ? <Button onClick={onSupersede}>Supersede</Button> : null}
+            {!superseded && m.kind !== 'state' && m.kind !== 'run_summary' ? (
+              <Button disabled={staleness.isPending} onClick={() => staleness.mutate(!stale)}>
+                {stale ? 'Make current' : 'Mark stale'}
+              </Button>
+            ) : null}
             <Button kind="danger" label="Delete entry" onClick={() => setDeleting(true)}>
               <Trash2 size={13} aria-hidden="true" />
             </Button>
           </div>
         </header>
+        {staleness.error ? <Note tone="red">{errorMessage(staleness.error)}</Note> : null}
+        {stale ? (
+          <Note>
+            {`Stale since ${ago(m.stale_at!)}: ${m.stale_reason ?? 'no reason given'}. Runs no longer get it; search still finds it.`}
+          </Note>
+        ) : null}
         {superseded ? (
           <Note>
             Replaced by a newer entry.{' '}

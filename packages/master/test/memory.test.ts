@@ -225,6 +225,60 @@ describe('supersede', () => {
   });
 });
 
+describe('stale (VM-1595)', () => {
+  it('decisions of finished tasks go stale: hidden by default, listed with include_stale, searchable; un-stale keeps', async () => {
+    const done = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'ship the sync' })).body;
+    const open = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'keep syncing' })).body;
+    const old = await add({ kind: 'decision', title: 'Sync over websockets', task_ids: [done.key] });
+    const live = await add({ kind: 'decision', title: 'Sync retries forever', task_ids: [open.key] });
+    expect(await titles('?kind=decision')).toEqual(['Sync retries forever', 'Sync over websockets']);
+    expect((await call('POST', `/tasks/${done.id}/cancel`, {})).status).toBe(200);
+    // Settling the task swept the project: the decision is stale, the one linked to the open task current.
+    expect(await titles('?kind=decision')).toEqual(['Sync retries forever']);
+    const all = (await list('?kind=decision&include_stale=1')).items;
+    expect(all.map((m) => m.title)).toEqual(['Sync retries forever', 'Sync over websockets']);
+    expect(all.find((m) => m.id === old.id)).toMatchObject({
+      stale_reason: `linked tasks finished: ${done.key} cancelled`,
+      keep: false,
+    });
+    expect((await list('?retired=1')).items.map((m) => m.id)).toEqual([old.id]);
+    expect(await titles('?q=websockets')).toEqual(['Sync over websockets']); // search still finds it
+    const events = mdb.repos.events.list({ types: ['memory.updated'], limit: 10 });
+    expect(events.some((e) => (e.data as { fields: string[] }).fields.includes('stale_at'))).toBe(true);
+
+    // Runs cannot change staleness; the controller un-stales it and it stays current (keep).
+    expect((await call('PATCH', `/memory/${old.id}`, { stale: false }, runToken())).status).toBe(403);
+    const back = await call('PATCH', `/memory/${old.id}`, { stale: false }, ctl);
+    expect(back.body).toMatchObject({ stale_at: null, stale_reason: null, keep: true });
+    expect(await titles('?kind=decision')).toEqual(['Sync retries forever', 'Sync over websockets']);
+    // By hand: stale with a reason, keep cleared; current again.
+    const marked = await call('PATCH', `/memory/${live.id}`, { stale: true });
+    expect(marked.body).toMatchObject({ stale_reason: 'marked stale by hand', keep: false });
+    expect(marked.body.stale_at).not.toBeNull();
+    expect(await titles('?kind=decision')).toEqual(['Sync over websockets']);
+  });
+
+  it('until (a date or a task) and lane links are validated and expire the entry', async () => {
+    const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'release 0.5.0' })).body;
+    const past = await add({ kind: 'decision', title: 'Release v0.5.0 re-tagged', until: '2020-01-31' });
+    expect(past.until).toBe('2020-01-31T23:59:59.999Z');
+    const byTask = await add({ kind: 'note', title: 'Hold merges', until: t.key });
+    expect(byTask.until_task_id).toBe(t.id);
+    const later = await add({ kind: 'decision', title: 'Freeze', until: '2999-01-01T10:00:00Z' });
+    expect(later.until).toBe('2999-01-01T10:00:00.000Z');
+    expect(await titles()).toEqual(['Freeze', 'Hold merges']); // the past expiry went stale at listing
+    await call('POST', `/tasks/${t.id}/done`, {});
+    expect(await titles()).toEqual(['Freeze']);
+    for (const until of ['tomorrow', 'NOPE-1', '2026-13-45']) {
+      const res = await call<ErrorBody>('POST', '/projects/sync-music/memory', { kind: 'note', title: 'x', until });
+      expect(res.status, until).toBe(400);
+    }
+    const res = await call<ErrorBody>('POST', '/projects/sync-music/memory', { kind: 'note', title: 'x', lane: 'Z' });
+    expect(res.status).toBe(400);
+    expect((await call('PATCH', `/memory/${later.id}`, { until: null })).body).toMatchObject({ until: null });
+  });
+});
+
 describe('project state', () => {
   it('is one document: PUT replaces it (history kept as superseded entries), runs read it', async () => {
     const empty = await call<ProjectState>('GET', '/projects/sync-music/state');

@@ -268,6 +268,12 @@ const memory = {
   source: 'controller',
   created_at: TS,
   superseded_by: null,
+  stale_at: null,
+  stale_reason: null,
+  keep: false,
+  until: null,
+  until_task_id: null,
+  lane_id: null,
 };
 
 describe('entity schemas accept valid samples', () => {

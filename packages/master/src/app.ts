@@ -192,6 +192,7 @@ import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
 import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
+import { sweepStaleMemory } from './memory/stale.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
@@ -3983,7 +3984,11 @@ export async function buildApp({
           db,
           ...(bus ? { events: bus } : {}),
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
-          taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
+          taskSettled: (projectId, actor) => {
+            lanes.refresh(projectId, actor);
+            // Decisions whose tasks are all finished go stale (VM-1595); lane closes sweep on their own.
+            sweepStaleMemory({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }, projectId, actor);
+          },
           laneScope,
           pausedLanes,
           // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
@@ -4256,6 +4261,7 @@ export async function buildApp({
             git: gitProvider,
             gitFor: projectGit,
             identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            now,
             ...(bus ? { events: bus } : {}),
           }),
           taskService,

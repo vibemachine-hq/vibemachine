@@ -32,13 +32,14 @@ const m = {
 
 describe('memory model (task 69)', () => {
   it('URL filters and the list query', () => {
-    const f = parseMemoryFilter(new URLSearchParams('kinds=fact&q=%20sqlite%20&superseded=1'));
-    expect(f).toEqual({ kinds: ['fact'], chosen: true, q: ' sqlite ', superseded: true });
+    const f = parseMemoryFilter(new URLSearchParams('kinds=fact&q=%20sqlite%20&superseded=1&stale=1'));
+    expect(f).toEqual({ kinds: ['fact'], chosen: true, q: ' sqlite ', superseded: true, stale: true });
     expect(memoryListQuery(f, 'c')).toEqual({
       limit: 50,
       filter: { kind: 'fact' },
       q: 'sqlite',
       include_superseded: true,
+      include_stale: true,
       cursor: 'c',
     });
     // An older single-kind link still works; unknown kinds are dropped.

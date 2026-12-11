@@ -700,6 +700,13 @@ export const memories = sqliteTable(
     superseded_by: text('superseded_by').references((): AnySQLiteColumn => memories.id, {
       onDelete: 'set null',
     }),
+    /** VM-1595: stale (out of prompts, still searchable), why, never auto-stale, expiry and the lane it is about. */
+    stale_at: text('stale_at'),
+    stale_reason: text('stale_reason'),
+    keep: integer('keep', { mode: 'boolean' }).notNull().default(false),
+    until: text('until'),
+    until_task_id: text('until_task_id'),
+    lane_id: text('lane_id'),
   },
   (t) => [index('memories_project_kind_idx').on(t.project_id, t.kind)],
 );

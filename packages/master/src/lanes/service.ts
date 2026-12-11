@@ -2,7 +2,8 @@
  * Parallel lanes within a project (SPEC §17.35, task 474). Default one stream; once the owner raises
  * `parallel.max_lanes` (owner-only, decision 57) the project controller or the owner may open up to that many lanes.
  * A lane = name + task set (explicit tasks and/or a milestone/label filter) + owned path globs + optional model/node
- * preferences + a justification of its independence, recorded as a `decision` memory entry. Opening (and changing) a
+ * preferences + a justification of its independence, kept on the lane and in its `lane.opened` / `lane.updated` events
+ * (VM-1595: no `decision` memory entry; decisions about the lane go stale when it closes). Opening (and changing) a
  * lane refuses task sets shared with another open lane, unfinished task dependencies across lanes and overlapping
  * owned paths. A lane closes by hand or on its own once every task of its set is done or cancelled. The scheduler
  * side (one dev run per lane, serialized merges, conflicts pausing lanes) is task 475. An ordered lane (VM-863) keeps
@@ -26,6 +27,7 @@ import {
 import type { MasterDatabase, Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
+import { sweepStaleMemory } from '../memory/stale.js';
 
 /**
  * Dev task scope of a stream (task 475): a lane's tasks (`only`) or, for the main stream, the tasks of every open lane
@@ -486,27 +488,12 @@ export class LaneService {
         justification: input.justification.trim(),
         created_by: who.actor,
       });
-      const decision = this.repos.memory.create({
-        project_id: project.id,
-        kind: 'decision',
-        title: `Lane ${lane.key} opened: ${lane.name}`,
-        body: `${lane.justification}\n\nOwned paths: ${lane.owned_paths.join(', ')}`,
-        tags: ['lane'],
-        task_ids: this.tasksOf(lane)
-          .filter((t) => !FINISHED.has(t.status))
-          .map((t) => t.id)
-          .slice(0, 100),
-        source: who.kind,
+      // The justification is history (the lane and its event), not a memory decision (VM-1595).
+      const stored = lane;
+      this.publish('lane.opened', stored, who.actor, `lane ${stored.key} opened: ${stored.name}`, {
+        lane: stored,
+        justification: stored.justification,
       });
-      this.opts.events?.publish({
-        type: 'memory.created',
-        project_id: project.id,
-        actor: who.actor,
-        summary: `decision: ${decision.title}`,
-        data: decision,
-      });
-      const stored = this.repos.lanes.update(lane.id, { decision_id: decision.id })!;
-      this.publish('lane.opened', stored, who.actor, `lane ${stored.key} opened: ${stored.name}`, { lane: stored });
       return withSkipped(this.view(stored), skipped);
     });
   }
@@ -531,6 +518,9 @@ export class LaneService {
       this.checkIndependent(next, lane);
       const values = {
         ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.justification !== undefined && patch.justification.trim() !== lane.justification
+          ? { justification: patch.justification.trim() }
+          : {}),
         ...(listChanged && next.task_ids.join() !== lane.task_ids.join() ? { task_ids: next.task_ids } : {}),
         ...(patch.filter !== undefined ? { filter: next.filter } : {}),
         ...(patch.owned_paths !== undefined ? { owned_paths: next.owned_paths } : {}),
@@ -551,6 +541,7 @@ export class LaneService {
           id: updated.id,
           key: updated.key,
           fields,
+          justification: updated.justification,
         });
       }
       return withSkipped(this.view(updated), skipped);
@@ -573,6 +564,12 @@ export class LaneService {
         reason: why,
         auto,
       });
+      // Decisions about the lane go stale with it (VM-1595).
+      sweepStaleMemory(
+        { repos: this.repos, now: () => this.now(), ...(this.opts.events ? { events: this.opts.events } : {}) },
+        closed.project_id,
+        actor,
+      );
       return this.view(closed);
     });
   }
