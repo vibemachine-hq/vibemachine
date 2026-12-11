@@ -3881,6 +3881,11 @@ export async function buildApp({
             transcripts: transcriptStore,
             history: repoHistory,
             newId,
+            gitFor: projectGit,
+            // The global controller's workspace goes into the internal project (VM-1542).
+            ...(globalController
+              ? { internal: { current: () => globalController.project(), ensure: () => globalController.ensure() } }
+              : {}),
             ...(gitProviders ? { gitProviders } : {}),
             ...(secretVault ? { secrets: secretVault } : {}),
             ...(bus ? { events: bus } : {}),

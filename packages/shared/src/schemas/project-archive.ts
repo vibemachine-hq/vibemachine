@@ -107,6 +107,11 @@ export const ProjectArchive = named(
        * older archives: their provider-hosted repos are provisioned anew as before.
        */
       git_provider_kind: z.string().nullable().optional(),
+      /**
+       * The master's internal project (the global controller's workspace, task VM-1542): import fills this master's
+       * internal project instead of creating one. Absent = an ordinary project.
+       */
+      internal: z.boolean().optional(),
     }),
     options: z.object({ artifacts: z.boolean(), transcripts: z.boolean(), repos: z.boolean().optional() }),
     project: Row,
@@ -173,8 +178,10 @@ export const ProjectImportRepo = named(
      * a new one is created on the target's provider — filled from its bundle (`history`) or, without one, the
      * workspace seeded from the template. `kept`: connected again to its remote (an external remote or a repo of an
      * external git provider such as GitHub or Gitea, task VM-1519). `remote`: the remote given in `remotes`.
+     * `internal` (task VM-1542): the internal project's own workspace repo here takes the archived history (its
+     * branches and tags replace the ones there); `skipped`: an archived repo the internal project has no place for.
      */
-    action: z.enum(['provisioned', 'kept', 'remote']),
+    action: z.enum(['provisioned', 'kept', 'remote', 'internal', 'skipped']),
     remote: z.string().nullable(),
     /** A provisioned repo that gets the archive's git history (task VM-774) instead of the template seed. */
     history: z.boolean().optional(),

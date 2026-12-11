@@ -46,7 +46,7 @@ interface Master {
   git: FakeGitProvider;
   root: string;
   call: <T = Record<string, unknown>>(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     url: string,
     payload?: object,
   ) => Promise<{ status: number; body: T }>;
@@ -308,5 +308,83 @@ describe('the same external provider on the new master (VM-1519)', () => {
       await ext.app.close();
       ext.db.close();
     }
+  });
+});
+
+describe('the global controller workspace (VM-1542)', () => {
+  /** The internal project, created on first use by a message to the global controller. */
+  async function internal(m: Master): Promise<Project> {
+    // No node here: the session cannot start (409), the project exists after the call anyway.
+    await m.call('POST', '/controller', { text: 'hello' });
+    const project = m.db.repos.projects.list().find((p) => p.internal);
+    expect(project).toBeDefined();
+    return project!;
+  }
+  /** A commit on main of the internal workspace's bare repo (stands in for its template seed or its work). */
+  function commit(m: Master, project: Project, message: string): string {
+    const remote = m.db.repos.repos.list(project.id).find((r) => r.role === 'workspace')!.remote;
+    const bare = barePath(m, remote);
+    mkdirSync(bare, { recursive: true });
+    sh(bare, 'init', '--quiet', '--bare');
+    const work = mkdtempSync(join(tmp, 'work-'));
+    sh(work, 'init', '--quiet', '-b', 'main');
+    sh(work, 'commit', '--quiet', '--allow-empty', '-m', message);
+    sh(work, 'push', '--quiet', '--force', bare, 'main');
+    return sh(work, 'rev-parse', 'main');
+  }
+
+  it('exports the internal project and imports it into the internal project of a fresh master', async () => {
+    const gc = await internal(src);
+    const main = commit(src, gc, 'controller notes');
+    src.db.repos.memory.create({ project_id: gc.id, kind: 'decision', title: 'Release on Fridays', source: 'owner' });
+    const task = src.db.repos.tasks.create({ project_id: gc.id, title: 'Plan the reinstall' } as never);
+    expect((await src.call('PUT', `/projects/${gc.slug}/prompts/controller`, { body: 'be brief\n' })).status).toBe(200);
+
+    const res = await src.call<ProjectArchive>('GET', `/projects/${gc.slug}/export?repos=true`);
+    expect(res.status).toBe(200);
+    const archive = res.body;
+    expect(archive.source.internal).toBe(true);
+    expect(archive.git_bundles).toHaveLength(1);
+
+    // An ordinary project's options do not apply.
+    const named = await dst.call<{ error: { message: string } }>('POST', '/projects/import', { archive, name: 'X' });
+    expect(named.status).toBe(400);
+    expect(named.body.error.message).toMatch(/name cannot be set/);
+
+    const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, dry_run: true });
+    expect(dry.status).toBe(201);
+    expect(dry.body.repos).toEqual([expect.objectContaining({ role: 'workspace', action: 'internal', history: true })]);
+    expect(dst.db.repos.projects.list()).toEqual([]);
+
+    // A fresh master whose global controller was already used once: its template seed is replaced.
+    const target = await internal(dst);
+    const seeded = commit(dst, target, 'Seed workspace from the default template');
+    expect(seeded).not.toBe(main);
+    const own = dst.db.repos.tasks.create({ project_id: target.id, title: 'Already here' } as never);
+    const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive });
+    expect(done.status).toBe(201);
+    expect(done.body.project).toMatchObject({ id: target.id, internal: true });
+    expect(dst.db.repos.projects.list()).toHaveLength(1);
+    const remote = dst.db.repos.repos.list(target.id).find((r) => r.role === 'workspace')!.remote;
+    expect(sh(barePath(dst, remote), 'rev-parse', 'refs/heads/main')).toBe(main);
+    expect(dst.db.repos.memory.list(target.id).map((m) => m.title)).toEqual(['Release on Fridays']);
+    // Archived numbers continue after the task already there.
+    const tasks = dst.db.repos.tasks.list(target.id);
+    expect(tasks.map((t) => [t.key, t.title]).sort()).toEqual([
+      [own.key, 'Already here'],
+      [`${target.key_prefix}-2`, task.title],
+    ]);
+    expect(done.body.notes.join('\n')).toContain('task numbers continue after the 1 already here');
+    const next = (await dst.call<{ key: string }>('POST', `/projects/${target.slug}/tasks`, { title: 'next' })).body;
+    expect(next.key).toBe(`${target.key_prefix}-3`);
+    expect((await dst.call<{ body: string }>('GET', `/projects/${target.slug}/prompts/controller`)).body.body).toBe(
+      'be brief\n',
+    );
+
+    // Again: the prompt name is taken now, nothing changes.
+    const twice = await dst.call<{ error: { message: string } }>('POST', '/projects/import', { archive });
+    expect(twice.status).toBe(409);
+    expect(twice.body.error.message).toMatch(/already has prompts controller/);
+    expect(dst.db.repos.tasks.list(target.id)).toHaveLength(3);
   });
 });

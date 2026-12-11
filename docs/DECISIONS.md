@@ -4555,3 +4555,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   broke its token budget and its fingerprint list in the Nightly. They live in `CLAUDE.md` only; the VM-1498 prompt's
   fingerprint stays upgradable. Also: a backup with nothing to back up (or an unknown built-in repo) fails at once
   instead of retrying (`permanent`), so `vibem backup --wait` no longer polls through the retry delay.
+- **2026-12-11 — The global controller's workspace exports and imports into the internal project (task VM-1542).**
+  The reinstall (VM-1482) would lose it: export refused the internal project. It now exports (marked
+  `source.internal`) and imports only into the target's internal project, never as a second "internal" or an ordinary
+  project. Its workspace history replaces the target's branches by a forced push: on the fresh master of a reinstall
+  that is only the template seed, and an owner importing the global controller's archive asks for exactly that state.
+  Rows are added (task numbers continue), and a name/key clash refuses the whole import (409) instead of merging.

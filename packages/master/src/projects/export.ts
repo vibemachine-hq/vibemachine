@@ -5,7 +5,8 @@
  * synced issues) and the entity history; optionally the artifact
  * manifest and the finished runs with their transcripts. Rows are the database rows (column names = API field names).
  * Secret values never go in: only the names of the secrets the project uses, and every string is passed through the
- * vault's redactor as a last guard.
+ * vault's redactor as a last guard. The internal project (the global controller's workspace) exports too, marked
+ * `source.internal` (task VM-1542).
  */
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
@@ -97,7 +98,6 @@ export class ProjectExporter {
   }
 
   export(project: Project, options: ProjectExportOptions = {}, actor = 'system'): ProjectArchive {
-    if (project.internal) throw HttpError.conflict('the internal project is not exported');
     const { db } = this.opts.db;
     const pid = project.id;
     const byProject = <T extends SQLiteTable & { project_id: unknown }>(table: T): Row[] =>
@@ -164,6 +164,8 @@ export class ProjectExporter {
         key_prefix: project.key_prefix,
         git_provider: project.git_provider,
         ...(kind !== undefined ? { git_provider_kind: kind } : {}),
+        // The global controller's workspace (VM-1542): import fills the target's internal project.
+        ...(project.internal ? { internal: true } : {}),
       },
       options: { artifacts: Boolean(options.artifacts), transcripts: Boolean(options.transcripts) },
       project: projectData,

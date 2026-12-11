@@ -54,7 +54,24 @@ export interface ProjectImporterOptions {
   history?: Pick<RepoHistory, 'verify' | 'push'>;
   /** This master's git providers by name (task VM-1519: an external provider's repos connect to the same one). */
   gitProviders?: { get(name: string): unknown };
+  /**
+   * The master's internal project (task VM-1542): an archive of the internal project fills it instead of creating a
+   * project. `current` = it if it exists yet, `ensure` creates it on first use (the global controller's).
+   */
+  internal?: { current(): Project | undefined; ensure(): Promise<Project> };
+  /** The git provider of a project (pushes the internal workspace's history with its credential). */
+  gitFor?: { forProject(projectId: string): Pick<GitProvider, 'gitCredential'> };
 }
+
+/** Entities whose rows have a unique name (or key) per project: an import into an existing project must not clash. */
+const UNIQUE_NAMES: Partial<Record<ProjectArchiveEntity, { table: SQLiteTable; column: 'name' | 'key' }>> = {
+  milestones: { table: t.milestones, column: 'key' },
+  lanes: { table: t.lanes, column: 'key' },
+  prompts: { table: t.prompts, column: 'name' },
+  skills: { table: t.skills, column: 'name' },
+  runbooks: { table: t.runbooks, column: 'name' },
+  pipelines: { table: t.pipelines, column: 'name' },
+};
 
 /** Tables the archived entity arrays go into (artifacts are a manifest only: their content stays on the source). */
 const TABLES: Partial<Record<ProjectArchiveEntity, SQLiteTable>> = {
@@ -121,6 +138,7 @@ export class ProjectImporter {
   constructor(private readonly opts: ProjectImporterOptions) {}
 
   async import(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+    if (input.archive.source.internal) return this.importInternal(input, actor);
     const { archive } = input;
     const notes: string[] = [];
     const source = archive.project;
@@ -206,6 +224,139 @@ export class ProjectImporter {
       data: { from: archive.source.slug, source_version: archive.source.version, counts },
     });
     return { dry_run: false, project, counts, repos: repoReport, ...missing, notes };
+  }
+
+  /**
+   * An archive of the internal project (task VM-1542: the global controller's workspace) fills this master's internal
+   * project, created on first use, instead of becoming a new project: its rows are added (task numbers after the ones
+   * there), its config and definition of done replace the ones there, and the archived workspace history replaces the
+   * branches and tags of the internal workspace repo (a fresh master's holds only the template seed). Other repos have
+   * no place there and are skipped. Rows whose unique name or key the internal project already uses refuse the import
+   * (409) before anything changes.
+   */
+  private async importInternal(input: ProjectImportInput, actor: string): Promise<ProjectImportResult> {
+    const { archive } = input;
+    const given = (['name', 'key_prefix', 'git_provider', 'remotes'] as const).filter((k) => input[k] !== undefined);
+    if (given.length) {
+      throw invalid(
+        `an archive of the internal project goes into this master's internal project: ${given.join(', ')} cannot be set`,
+      );
+    }
+    const internal = this.opts.internal;
+    if (!internal) throw HttpError.conflict('this master has no global controller to import the internal project into');
+    const notes: string[] = [];
+    checkRows(archive);
+    const existing = internal.current();
+    if (existing) this.checkClashes(existing.id, archive);
+    const mcpTaken = archive.entities.mcp_servers
+      .map((m) => str(m.name))
+      .filter((n): n is string => Boolean(n) && this.opts.db.repos.mcpCatalog.get(n as string) !== undefined);
+    for (const n of mcpTaken) notes.push(`MCP server ${n} exists on this master: the archived one is not imported`);
+    const counts = this.counts(archive, mcpTaken, []);
+    const missing = this.missing(archive);
+
+    const workspace = archive.entities.repos.find((r) => r.role === 'workspace');
+    let bundle: ProjectArchiveBundle | undefined;
+    for (const b of archive.git_bundles ?? []) {
+      if (!archive.entities.repos.some((r) => r.name === b.repo)) {
+        throw invalid(`git_bundles: the archive has no repo ${b.repo}`);
+      }
+      if (b.repo !== workspace?.name) continue;
+      if (!this.opts.history) {
+        notes.push(`repo ${b.repo}: this master cannot push archived history; the workspace stays as it is`);
+        continue;
+      }
+      await this.opts.history.verify(b);
+      bundle = b;
+    }
+    const currentRemote = () =>
+      (existing && this.opts.db.repos.repos.list(existing.id).find((r) => r.role === 'workspace')?.remote) || null;
+    const repoReport: ProjectImportResult['repos'] = archive.entities.repos.map((r) => {
+      const role = r.role === 'code' || r.role === 'reference' ? r.role : 'workspace';
+      if (r !== workspace) {
+        notes.push(`repo ${String(r.name)}: the global controller keeps only its workspace; not imported`);
+        return { name: String(r.name), role, action: 'skipped' as const, remote: str(r.remote) ?? null };
+      }
+      return {
+        name: String(r.name),
+        role,
+        action: 'internal' as const,
+        remote: currentRemote(),
+        ...(bundle ? { history: true } : {}),
+      };
+    });
+    if (bundle)
+      notes.push(`the global controller's workspace here takes the archived history (its branches are replaced)`);
+    if (input.dry_run) return { dry_run: true, project: null, counts, repos: repoReport, ...missing, notes };
+
+    const project = await internal.ensure();
+    // A clash created meanwhile (first use between the check and now) still refuses before anything changes.
+    if (!existing) this.checkClashes(project.id, archive);
+    const ws = this.opts.db.repos.repos.list(project.id).find((r) => r.role === 'workspace');
+    const report = repoReport.find((r) => r.action === 'internal');
+    if (report) report.remote = ws?.remote || null;
+    if (bundle) {
+      if (!ws?.remote || !this.opts.gitFor) {
+        notes.push("no git provider hosts the global controller's workspace here: the archived history is not pushed");
+        if (report) delete report.history;
+      } else {
+        await this.opts.history!.push(bundle, ws.remote, this.opts.gitFor.forProject(project.id), { force: true });
+      }
+    }
+    const counter =
+      (
+        this.opts.db.db
+          .select({ n: t.projects.task_counter })
+          .from(t.projects)
+          .where(eq(t.projects.id, project.id))
+          .get() as { n: number } | undefined
+      )?.n ?? 0;
+    const seqOffset = counter;
+    if (seqOffset && archive.entities.tasks.length) {
+      notes.push(
+        `task numbers continue after the ${seqOffset} already here (archived N becomes ${project.key_prefix}-(N+${seqOffset}))`,
+      );
+    }
+    try {
+      this.opts.db.transaction(() => this.fill(project, archive, mcpTaken, [], notes, { internal: true, seqOffset }));
+    } catch (err) {
+      throw invalid(`the archive could not be imported: ${(err as Error).message}`);
+    }
+    const updated = this.opts.db.repos.projects.get(project.id) ?? project;
+    this.opts.events?.publish({
+      type: 'project.imported',
+      project_id: project.id,
+      actor,
+      summary: `the global controller's workspace imported from VibeMachine ${archive.source.version}`,
+      data: { from: archive.source.slug, source_version: archive.source.version, counts, internal: true },
+    });
+    return { dry_run: false, project: updated, counts, repos: repoReport, ...missing, notes };
+  }
+
+  /** 409 naming the archived rows whose unique name or key the project already uses (VM-1542). */
+  private checkClashes(projectId: string, archive: ProjectArchive): void {
+    const { db } = this.opts.db;
+    const clashes: string[] = [];
+    for (const [entity, u] of Object.entries(UNIQUE_NAMES) as [
+      ProjectArchiveEntity,
+      { table: SQLiteTable; column: 'name' | 'key' },
+    ][]) {
+      const rows = db
+        .select()
+        .from(u.table)
+        .where(eq((u.table as unknown as typeof t.tasks).project_id, projectId))
+        .all() as Row[];
+      const taken = new Set(rows.map((r) => r[u.column]));
+      for (const r of archive.entities[entity])
+        if (taken.has(r[u.column])) clashes.push(`${entity} ${String(r[u.column])}`);
+    }
+    if (clashes.length) {
+      throw HttpError.conflict(
+        `the global controller here already has ${clashes.join(', ')}: import its workspace into a fresh master, or ` +
+          'remove those first',
+        { reason: 'internal_clash', clashes },
+      );
+    }
   }
 
   /**
@@ -333,22 +484,28 @@ export class ProjectImporter {
     mcpTaken: string[],
     repos: PlannedRepo[],
     notes: string[],
+    into: { internal?: boolean; seqOffset?: number } = {},
   ): void {
     const { db } = this.opts.db;
     const e = archive.entities;
     const ids = new Map<string, string>();
     ids.set(archive.source.project_id, project.id);
+    const targetRepos = this.opts.db.repos.repos.list(project.id);
     for (const r of e.repos) {
-      const row = this.opts.db.repos.repos.getByName(project.id, r.name as string);
+      // The internal project's workspace is the archived workspace, whatever its name (VM-1542).
+      const row =
+        targetRepos.find((x) => x.name === r.name) ??
+        (into.internal && r.role === 'workspace' ? targetRepos.find((x) => x.role === 'workspace') : undefined);
       if (row && typeof r.id === 'string') ids.set(r.id, row.id);
     }
     for (const entity of WITH_ID) {
       for (const row of e[entity]) if (typeof row.id === 'string') ids.set(row.id, this.opts.newId());
     }
-    // Task keys follow the new prefix with the archived numbers.
+    // Task keys follow the new prefix with the archived numbers (after the tasks already there, VM-1542).
+    const offset = into.seqOffset ?? 0;
     let maxSeq = 0;
     for (const task of e.tasks) {
-      const seq = Number(task.seq);
+      const seq = Number(task.seq) + offset;
       maxSeq = Math.max(maxSeq, seq);
       if (typeof task.key === 'string') ids.set(task.key, formatTaskKey(project.key_prefix, seq));
     }
@@ -375,6 +532,7 @@ export class ProjectImporter {
         return {
           ...m,
           project_id: project.id,
+          ...(offset ? { seq: Number(r.seq) + offset } : {}),
           status,
           waiting_on: waiting,
           milestone_id: known(m.milestone_id),
@@ -526,18 +684,36 @@ export class ProjectImporter {
 
     // Project fields the create call does not take; the counter keeps the archived numbers free.
     const source = archive.project;
+    if (into.internal) {
+      // The internal project keeps its own name, status and priority; config and definition of done come along.
+      const counter = (
+        db.select({ n: t.projects.task_counter }).from(t.projects).where(eq(t.projects.id, project.id)).get() as
+          { n: number } | undefined
+      )?.n;
+      db.update(t.projects)
+        .set({
+          config_overrides: map((source.config_overrides as Record<string, unknown> | null) ?? {}),
+          definition_of_done: str(source.definition_of_done) ?? '',
+          task_counter: Math.max(maxSeq, counter ?? 0, offset + (Number(source.task_counter) || 0)),
+        })
+        .where(eq(t.projects.id, project.id))
+        .run();
+    }
     const status = source.status === 'archived' || source.status === 'done' ? source.status : 'paused';
-    if (source.status === 'active') notes.push('the project arrives paused: resume it when its repos are ready');
-    db.update(t.projects)
-      .set({
-        status: status as Project['status'],
-        priority: typeof source.priority === 'number' ? source.priority : 0,
-        config_overrides: map((source.config_overrides as Record<string, unknown> | null) ?? {}),
-        definition_of_done: str(source.definition_of_done) ?? '',
-        task_counter: Math.max(maxSeq, Number(source.task_counter) || 0),
-      })
-      .where(eq(t.projects.id, project.id))
-      .run();
+    if (source.status === 'active' && !into.internal) {
+      notes.push('the project arrives paused: resume it when its repos are ready');
+    }
+    if (!into.internal)
+      db.update(t.projects)
+        .set({
+          status: status as Project['status'],
+          priority: typeof source.priority === 'number' ? source.priority : 0,
+          config_overrides: map((source.config_overrides as Record<string, unknown> | null) ?? {}),
+          definition_of_done: str(source.definition_of_done) ?? '',
+          task_counter: Math.max(maxSeq, Number(source.task_counter) || 0),
+        })
+        .where(eq(t.projects.id, project.id))
+        .run();
 
     // Transcripts go to the store and the search index (after the run rows exist).
     const store = this.opts.transcripts;

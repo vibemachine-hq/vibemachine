@@ -37,6 +37,11 @@ function repoAction(x: ProjectImportResult['repos'][number]): string {
   if (x.action === 'provisioned')
     return x.history ? 'bundled (history pushed into a new repo)' : 'provisioned (new repo)';
   if (x.action === 'kept') return 'connected';
+  // The global controller's workspace (VM-1542).
+  if (x.action === 'internal') {
+    return x.history ? "the global controller's workspace (history replaces it)" : "the global controller's workspace";
+  }
+  if (x.action === 'skipped') return 'skipped (the global controller keeps only its workspace)';
   return 'connected to the given remote';
 }
 
@@ -46,9 +51,11 @@ export function importLines(r: ProjectImportResult): string[] {
     .map(([k, n]) => `${k} ${n}`)
     .join(', ');
   return [
-    r.project
-      ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
-      : 'dry run: nothing created',
+    r.project?.internal
+      ? `imported into the global controller (${r.project.slug}, ${r.project.key_prefix})`
+      : r.project
+        ? `imported ${r.project.slug} (${r.project.key_prefix}, ${r.project.status})`
+        : 'dry run: nothing created',
     `entities: ${counts || 'none'}`,
     ...r.repos.map((x) => `repo ${x.name} (${x.role}): ${repoAction(x)}${x.remote ? ` ${x.remote}` : ''}`),
     ...(r.missing_secret_uses?.length
@@ -134,7 +141,7 @@ export const projectArchiveCommands: readonly Command[] = [
   {
     path: ['project', 'import'],
     summary:
-      "import a project archive as a new project (SPEC §17.16): new ids, repos re-linked to this master's git provider; --dry-run shows the plan (owner)",
+      "import a project archive as a new project (SPEC §17.16): new ids, repos re-linked to this master's git provider; an archive of the global controller's workspace goes into this master's global controller; --dry-run shows the plan (owner)",
     args: [{ name: 'file', required: true }],
     options: {
       name: { type: 'string', value: '<name>', description: 'project name (default: the archived one)' },

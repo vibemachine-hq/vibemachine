@@ -4382,6 +4382,14 @@ the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
 credentials on the repos so the hold can name them.
+The global controller's workspace (task VM-1542): the internal project exports like any other (marked
+`source.internal`; `vibem project export global-controller --repos`). Its archive imports **into** the target's internal
+project (created on first use), never as a new project: `name`, `key_prefix`, `git_provider` and `remotes` are refused
+(400); its rows are added with task numbers after the ones there; its config and definition of done replace the ones
+there; the archived workspace history is pushed with force into the internal workspace repo (its branches and tags
+replace a fresh master's template seed); other archived repos are skipped (`action: skipped`, the workspace reports
+`internal`). Archived rows whose unique name or key the internal project already has (prompts, skills, runbooks,
+pipelines, milestones, lanes) refuse the import with 409 `details.reason: internal_clash` before anything changes.
 Web UI (task VM-773): Project settings › General has an **Export** card (artifact list and finished runs with
 transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › New › **Import an archive** takes a `.json`
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos

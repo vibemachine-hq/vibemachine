@@ -141,6 +141,8 @@ const REPO_ACTION: Record<ProjectImportResult['repos'][number]['action'], string
   provisioned: 'new empty repo on this master’s git provider',
   kept: 'connected to its remote again',
   remote: 'linked to the given remote',
+  internal: 'the global controller’s workspace on this master',
+  skipped: 'not imported (the global controller keeps only its workspace)',
 };
 
 /** What a dry run (or the import) reported: repos, missing secrets and references, notes. */
@@ -166,7 +168,11 @@ export function ImportPlan({ result }: { result: ProjectImportResult }) {
               <span className="font-mono">{r.name}</span>
               <Pill tone="tx3">{r.role}</Pill>
               <span className="text-tx2">
-                {r.history ? 'new repo on this master’s git provider with its history' : REPO_ACTION[r.action]}
+                {r.action === 'internal' && r.history
+                  ? 'the global controller’s workspace on this master, its branches replaced by the archived history'
+                  : r.history
+                    ? 'new repo on this master’s git provider with its history'
+                    : REPO_ACTION[r.action]}
               </span>
               {r.remote ? (
                 <span className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere] text-tx3">{r.remote}</span>
@@ -198,10 +204,12 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
   const [plan, setPlan] = useState<ProjectImportResult | null>(null);
+  // The global controller's workspace (VM-1542) goes into this master's internal project: no name, no prefix.
+  const internal = Boolean(file?.archive.source.internal);
   const body = (dry: boolean) => ({
     archive: file!.archive,
-    ...(name.trim() ? { name: name.trim() } : {}),
-    ...(prefix.trim() ? { key_prefix: prefix.trim().toUpperCase() } : {}),
+    ...(name.trim() && !internal ? { name: name.trim() } : {}),
+    ...(prefix.trim() && !internal ? { key_prefix: prefix.trim().toUpperCase() } : {}),
     ...(dry ? { dry_run: true } : {}),
   });
   const check = useMutation({
@@ -213,7 +221,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: PROJECTS_KEY });
       onClose();
-      if (r.project) void navigate(`/projects/${r.project.slug}/board`);
+      if (r.project) void navigate(r.project.internal ? '/controller' : `/projects/${r.project.slug}/board`);
     },
   });
   const pick = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -248,7 +256,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
           <Button onClick={onClose}>Cancel</Button>
           {plan ? (
             <Button kind="primary" disabled={busy} onClick={() => run.mutate()}>
-              {run.isPending ? 'Importing…' : 'Import project'}
+              {run.isPending ? 'Importing…' : internal ? 'Import into the global controller' : 'Import project'}
             </Button>
           ) : (
             <Button kind="primary" disabled={!file || busy} onClick={() => check.mutate()}>
@@ -284,7 +292,13 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
             {new Date(file.archive.exported_at).toLocaleString()} from VibeMachine {source.version}
           </p>
         ) : null}
-        {file ? (
+        {internal ? (
+          <p className="text-[12px] text-tx2">
+            The global controller’s workspace: it goes into the global controller here (its tasks, memory and prompts
+            are added, its workspace history replaces the one here).
+          </p>
+        ) : null}
+        {file && !internal ? (
           <div className="grid grid-cols-[minmax(0,1fr)_120px] gap-3 max-md:grid-cols-1">
             <label className={LABEL}>
               Name

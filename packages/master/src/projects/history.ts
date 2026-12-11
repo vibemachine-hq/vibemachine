@@ -19,6 +19,7 @@ import type { ProjectGit } from '../git/providers.js';
 import { parseCredential } from '../git/remote-creds.js';
 
 const REFSPECS = ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'];
+const PUSH_REFSPECS = ['refs/heads/*:refs/heads/*', 'refs/tags/*:refs/tags/*'];
 
 export interface RepoHistoryOptions {
   gitFor: Pick<ProjectGit, 'forProject'>;
@@ -129,7 +130,16 @@ export class RepoHistory {
   }
 
   /** Pushes a bundle's branches and tags into `remote` (a repo the import just provisioned) as the provider. */
-  async push(bundle: ProjectArchiveBundle, remote: string, git: Pick<GitProvider, 'gitCredential'>): Promise<void> {
+  /**
+   * Pushes a bundle's branches and tags into `remote`. `force` (task VM-1542: the internal project's existing workspace
+   * on the built-in git, whose template seed the archived history replaces) moves refs that do not fast-forward.
+   */
+  async push(
+    bundle: ProjectArchiveBundle,
+    remote: string,
+    git: Pick<GitProvider, 'gitCredential'>,
+    opts: { force?: boolean } = {},
+  ): Promise<void> {
     if (!(this.opts.allowRemote ?? httpOnly)(remote)) throw new Error(`repo ${bundle.repo}: no http(s) remote to push`);
     const creds = (await git.gitCredential?.()) ?? null;
     await this.inTemp(async (dir) => {
@@ -140,7 +150,15 @@ export class RepoHistory {
       await this.exec(['-c', 'protocol.file.allow=always', '-C', bare, 'fetch', '--quiet', file, ...REFSPECS]);
       const c = credentialArgs(creds);
       await this.exec(
-        [...c.args, '-C', bare, 'push', '--quiet', remote, 'refs/heads/*:refs/heads/*', 'refs/tags/*:refs/tags/*'],
+        [
+          ...c.args,
+          '-C',
+          bare,
+          'push',
+          '--quiet',
+          remote,
+          ...(opts.force ? ['+refs/heads/*:refs/heads/*', '+refs/tags/*:refs/tags/*'] : PUSH_REFSPECS),
+        ],
         c.env,
       ).catch((err) => {
         throw new Error(`pushing the history of repo ${bundle.repo} failed: ${(err as Error).message}`);
