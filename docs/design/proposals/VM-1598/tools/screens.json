@@ -1,0 +1,104 @@
+[
+ {
+  "label": "dashboard",
+  "path": "/",
+  "items": "#main section ul > li"
+ },
+ {
+  "label": "inbox",
+  "path": "/inbox",
+  "items": "article[data-inbox-card]"
+ },
+ {
+  "label": "inbox-project",
+  "path": "/inbox?project=vibe-machine",
+  "items": "article[data-inbox-card]"
+ },
+ {
+  "label": "projects",
+  "path": "/projects",
+  "items": "li[data-row]"
+ },
+ {
+  "label": "p-controller",
+  "path": "/projects/vibe-machine/controller",
+  "items": "section[aria-label=\"Transcript\"] [data-vkey]",
+  "content": "section[aria-label=\"Transcript\"]",
+  "contentEnd": "textarea"
+ },
+ {
+  "label": "board-kanban",
+  "path": "/projects/vibe-machine/board",
+  "items": "article[data-drag-item]"
+ },
+ {
+  "label": "board-list",
+  "path": "/projects/vibe-machine/board?view=list",
+  "items": "#main ul > li"
+ },
+ {
+  "label": "board-lanes",
+  "path": "/projects/vibe-machine/board?view=lanes",
+  "items": "[data-swim-col] > button"
+ },
+ {
+  "label": "board-milestones",
+  "path": "/projects/vibe-machine/board?view=milestones",
+  "items": "[data-milestone]"
+ },
+ {
+  "label": "task-drawer",
+  "path": "/projects/vibe-machine/board?task=VM-1592",
+  "content": "aside[aria-label=\"Task details\"] >> text=Fields",
+  "overlay": "aside[aria-label=\"Task details\"]"
+ },
+ {
+  "label": "runs",
+  "path": "/projects/vibe-machine/runs",
+  "items": "#main ul > li"
+ },
+ {
+  "label": "run-page",
+  "path": "/projects/vibe-machine/runs/{run}",
+  "items": "section[aria-label=\"Transcript\"] [data-vkey]",
+  "content": "section[aria-label=\"Transcript\"]",
+  "contentEnd": "textarea"
+ },
+ {
+  "label": "memory",
+  "path": "/projects/vibe-machine/memory",
+  "items": "#main ul > li"
+ },
+ {
+  "label": "workbench",
+  "path": "/projects/vibe-machine/workbench",
+  "content": "#main [data-testid=\"project-head\"] ~ div section, #main [data-testid=\"project-head\"] ~ section"
+ },
+ {
+  "label": "automation",
+  "path": "/projects/vibe-machine/automation",
+  "content": "#main [data-testid=\"project-head\"] ~ div section, #main [data-testid=\"project-head\"] ~ section"
+ },
+ {
+  "label": "p-settings",
+  "path": "/projects/vibe-machine/settings",
+  "content": "#main [data-testid=\"project-head\"] ~ div section, #main [data-testid=\"project-head\"] ~ section"
+ },
+ {
+  "label": "g-controller",
+  "path": "/controller",
+  "items": "section[aria-label=\"Transcript\"] [data-vkey]",
+  "content": "section[aria-label=\"Transcript\"]",
+  "contentEnd": "textarea"
+ },
+ {
+  "label": "nodes",
+  "path": "/nodes",
+  "items": "#main section"
+ },
+ {
+  "label": "settings",
+  "path": "/settings",
+  "content": "#main section"
+ }
+]
