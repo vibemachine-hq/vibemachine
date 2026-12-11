@@ -113,7 +113,7 @@ What fits the pattern "the first of two concurrent clones hangs, the second work
 H2 explains the carry-over through the shared network. H1 needs something stuck in the Docker daemon's attach path,
 which a node-agent restart would not clear either. **I rank H2 above H1 but cannot confirm either.**
 
-### 2.5 Evidence that may still exist (owner-only, perishable)
+### 2.5 Owner-only evidence: gone (answered 2026-12-11 10:12Z)
 
 - The master stores each node's log in its DB, keeping the **last 500 lines or 24 h**, across node restarts
   (`node_log_lines`, `NODE_LOG_KEEP_LINES = 500`, `packages/shared/src/schemas/node-log-rules.ts:9`).
@@ -122,6 +122,12 @@ which a node-agent restart would not clear either. **I rank H2 above H1 but cann
   `aborted_waiting` (`proxy-limiter.ts:148`) and `errors` show whether steamdeck's POSTs waited in the queue or broke
   mid-stream.
 - Asked the owner for both (inbox 01M9J5T39F4069ZYHY3XNCY0Y5, group `VM-1567-logs`).
+- **Answer (controller, 2026-12-11 10:12Z): the logs are gone.** `vibem node logs steamdeck --tail 500` returned only
+  20 lines, the newest from 2026-12-10: the node agent restarted at 08:40Z and the 07:15–07:45Z window is no longer
+  stored. No `/system/git-proxy` totals were relayed either. The main cause (the orphan sweeper, VM-1568) is already
+  found, so the owner did not chase the rest. H1 and H2 (§2.4) therefore stay open for good for this incident; they
+  can only be told apart on the next stall, which steps 2–3 of §5 make self-documenting. (The node log kept far fewer
+  than 500 lines across the restart, so "last 500 lines or 24 h" did not reach back even 3 h here.)
 
 ## 3. Options
 
@@ -154,8 +160,8 @@ Risk: it may never reproduce. It is the only way to test H2's network-creation r
 **C, with D as a lower-priority follow-up.** The sweeper bug (B) is real, confirmed and independent of the hang. Fix it
 first: it is cheap, and it stops healthy long clones from being killed. The root cause cannot be found from data a
 dev, test or research run can read, and the owner-only logs expire in hours. So the lasting fix is to make the next
-stall record its own evidence in the run's system log (C). If the owner pastes the 07:20Z node log, this proposal gets an
-addendum that confirms or drops H1/H2.
+stall record its own evidence in the run's system log (C). The 07:20Z node log is gone (§2.5), so no addendum will
+confirm or drop H1/H2 for this incident; C is the only remaining way to settle them.
 
 ## 5. Phased plan (each step ships alone)
 
@@ -177,14 +183,17 @@ addendum that confirms or drops H1/H2.
 4. **Concurrent-clone soak on a Docker test machine** (test, nodes): two runs of one project 0.5 s apart on an idle
    node, the project network absent, ×30, plus the same with the network present. Record pass/fail, durations and,
    on a hang, the snapshot from step 2. Verify: the IT script and its report in the handoff.
-5. **Addendum to this proposal** when the owner's logs arrive (follow-up on inbox 01M9J5T39F4069ZYHY3XNCY0Y5).
+5. ~~**Addendum to this proposal** when the owner's logs arrive.~~ Dropped: the logs had expired when the owner was
+   asked (§2.5, VM-1577); VM-1572 closed with it.
 
 ## 6. Open questions (owner)
 
-- Can you paste `vibem node logs steamdeck --tail 500` (07:15–07:45Z) and the `/system/git-proxy` totals into VM-1567
-  before they expire? (inbox 01M9J5T39F4069ZYHY3XNCY0Y5)
+- ~~Can you paste `vibem node logs steamdeck --tail 500` (07:15–07:45Z) and the `/system/git-proxy` totals into
+  VM-1567 before they expire?~~ Answered 2026-12-11: no, the window is gone (§2.5; inbox 01M9J5T39F4069ZYHY3XNCY0Y5).
 - Should runs or controllers get read access to their own node's log lines that mention their run ids? Each post-mortem
-  like this one now depends on an owner relay. Not asked separately: steps 2–3 make it mostly unnecessary.
+  like this one now depends on an owner relay. Not asked separately: steps 2–3 make it mostly unnecessary. This
+  incident shows the cost: the question went out about 2 h after the stall (09:10Z), already after the node restart
+  at 08:40Z, and the relay found nothing.
 
 ## 7. Sources
 
