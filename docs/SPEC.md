@@ -7126,9 +7126,9 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   the expected token cost; a step whose cap or account headroom is not enough is skipped with a note.
   *Implemented (VM-1190, §17.45.10):* modes `research` and `test` in project pipelines; `chat`, `account` and global
   pipelines are refused at save; the token cap and headroom skip are VM-1191 (§17.45.10).
-- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version, repo?,
-  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, path, field?, version, bump?,
-  files}`, run by the master through the project's repo host: the integration `integration` names (a name or a
+- **`git`** (VM-1359, `targets/git.ts`): `{action merge|tag|check_ci|read_file|check_tag|set_version|run_ci, repo?,
+  integration?, from, into, message?, fast_forward?, expect?, name, ref, check?, search?, on_not_green?, path, field?,
+  version, bump?, files, workflow, inputs?}` (`run_ci`, VM-1563), run by the master through the project's repo host: the integration `integration` names (a name or a
   role), default its `repo_host` role, which must be usable by the project (enabled, allowed for it, named by one of
   its roles or its git provider; the same check as integration ops); `repo` a project repo hosted there (default its
   only code repo there, else its workspace repo). The integration's credential never reaches the step's env or log
@@ -7152,12 +7152,18 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   GitLab commit statuses with its CI jobs — a job allowed to fail counts as green —, Bitbucket build statuses; the
   built-in host has none) is green, else the step fails naming the failing and still running ones (retries with a
   delay wait for running ones); none reported counts as green; outputs `sha`. With `check` (VM-1388) only the checks
-  of that name count, and a commit without one fails the step (`no check named …`); GitHub reads the newest check run
-  of each name, and reports a skipped one as green, which is why the nightly gate job is never skipped (§17.45.9).
+  of that name count, and a commit without one fails the step (`no check named …`); GitHub reports a skipped check
+  run as green, which is why the nightly gate job is never skipped (§17.45.9). Every run of the named check is read
+  (VM-1563; GitHub `filter=all`) and the newest **completed** one decides: a green run counts while a newer run of
+  the same check on the commit is still going (a second Nightly started by hand), a red one after a green one is red,
+  only running ones are `still running`.
   With `search: N` (1–100, needs `check`; VM-1405) the step looks at the last N commits of the branch `ref`, newest
   first (GitHub's, Gitea's, GitLab's and Bitbucket's commit lists, built-in first parents), and takes the newest whose `check` is green, logging each one
-  it passes over (red, running or missing); none green fails the step (`no green <check> on the last N commits …:
-  nothing to promote`); outputs `sha` (the green commit), `head` and `behind` (how many commits newer the head is). `read_file` (VM-1361): the file
+  it passes over (red, running or missing); none green fails the step (`no green <check> on the last N commits (newest
+  <sha>; head <sha>: <its verdict> <link to its newest run>): nothing to promote`). `on_not_green: end_run` (VM-1563;
+  default `fail`): a commit that is not green (with `search`: none green) ends the run instead — the step succeeds
+  without outputs, the later main steps are `skipped` with the reason as their error and the run **succeeds** (no
+  failed-pipeline item; nightly-promote on a night without a green gate); outputs `sha` (the green commit), `head` and `behind` (how many commits newer the head is). `read_file` (VM-1361): the file
   `path` (repo-relative) on the branch `ref`; with `field` (a dotted key, `version`, `engines.node`) the value of that
   key of the JSON file, which must be a string, number or boolean, else the whole file, which must be one line (at
   most 1000 characters); outputs `value` and `blob`; a missing file, invalid JSON or a missing field fails the step.
@@ -7167,7 +7173,11 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   commit through the repo host (`commitFiles`, never forced; a JSON file its first `"version"`, another file its first
   `VERSION = '…'`, each must hold the current version there, else nothing is written); `bump: patch` = the next patch
   of `version` (a pre-release: its X.Y.Z), nothing written when the branch is there or beyond already; without `bump`
-  exactly `version`, refused unless higher than the branch's; outputs `version`, `previous`, `sha`, `changed`. The
+  exactly `version`, refused unless higher than the branch's; outputs `version`, `previous`, `sha`, `changed`.
+  `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a file name such as `nightly.yml`
+  with a manual trigger — GitHub `workflow_dispatch`, the integration needs Actions: Read and write) on the branch
+  `ref` with `inputs` (≤ 20 strings); outputs `run_id` (empty when the host does not name the run yet) and `url`;
+  hosts without CI dispatch fail the step. The
   reference uses (docs/RELEASING.md, VM-1388, VM-1479):
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from

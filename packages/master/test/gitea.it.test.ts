@@ -431,12 +431,15 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       const promote = await m.addRelease(PROMOTE_YAML);
       const release = await m.addRelease();
 
-      // No Nightly gate on develop yet: nothing promoted; another green check does not count.
+      // No Nightly gate on develop yet: nothing promoted (no failure, VM-1563); another green check does not count.
       await status('develop', 'ci/other', 'success');
       const before = await head('main');
       const none = await m.promote(promote);
-      expect(none.status).toBe('failed');
-      expect(none.steps.find((s) => s.name === 'gate')!.error).toContain('no green Nightly gate on the last 3 commits');
+      expect(none.status).toBe('succeeded');
+      expect(stepStatus(none)).toMatchObject({ gate: 'succeeded', promote: 'skipped' });
+      expect(none.steps.find((s) => s.name === 'promote')!.error).toContain(
+        'no green Nightly gate on the last 3 commits',
+      );
       expect(await head('main')).toBe(before);
 
       // A green gate: main fast-forwards to the tested develop head (no merge commit).

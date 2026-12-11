@@ -185,14 +185,25 @@ export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_
  * only the checks of that name count and one must exist, VM-1388). `merge` with `fast_forward` moves `into` to `from`
  * where that is a fast-forward, and with `expect` merges exactly that commit of `from` (what a `check_ci` step checked,
  * VM-1388): `from` as it was then when it moved on since (VM-1405: on hosts that merge a commit, else it refuses).
- * `check_ci` with `search` (VM-1405) takes the newest of the last `search` commits of `ref` whose `check` is green. Outputs `sha` (and `tag`, `merged`). VM-1361: `read_file` the file `path` on the branch `ref` (with `field` one value of a
+ * `check_ci` with `search` (VM-1405) takes the newest of the last `search` commits of `ref` whose `check` is green; with
+ * `on_not_green: end_run` (VM-1563) none green ends the run as succeeded without the later steps. Outputs `sha` (and `tag`, `merged`). VM-1361: `read_file` the file `path` on the branch `ref` (with `field` one value of a
  * JSON file, e.g. `version` of package.json) as output `value`; `check_tag` fails when the tag `name` exists already
  * (a release refuses a version tagged before). VM-1479: `set_version` writes a version into `files` on the branch
  * `ref` in one commit (`"version"` of a JSON file, `VERSION = '…'` of a source file): `bump: patch` = the next patch
  * of `version` unless the branch is there or beyond already (the release moves develop past the version it tagged);
- * without `bump` exactly `version`, which must be higher than the branch's. Project pipelines only; no `run`.
+ * without `bump` exactly `version`, which must be higher than the branch's. VM-1563: `run_ci` starts the CI workflow
+ * `workflow` (a file name with a manual trigger, GitHub `workflow_dispatch`) on the branch `ref` with `inputs`; outputs
+ * `run_id` and `url` (empty when the host does not name the run yet). Project pipelines only; no `run`.
  */
-export const PIPELINE_GIT_ACTIONS = ['merge', 'tag', 'check_ci', 'read_file', 'check_tag', 'set_version'] as const;
+export const PIPELINE_GIT_ACTIONS = [
+  'merge',
+  'tag',
+  'check_ci',
+  'read_file',
+  'check_tag',
+  'set_version',
+  'run_ci',
+] as const;
 /** The files `set_version` writes at most. */
 export const SET_VERSION_FILES_MAX = 50;
 const RepoPath = z
@@ -238,6 +249,12 @@ export const PipelineGitTarget = z
      * is green, instead of only the commit `ref` names; needs `check`.
      */
     search: z.int().min(1).max(100).optional(),
+    /**
+     * check_ci (VM-1563): what a commit that is not green (with `search`: no green commit) does — `fail` the step
+     * (default), or `end_run`: the step succeeds, the later steps are skipped with the reason and the run succeeds
+     * (nightly-promote on a night without a green gate: nothing to promote is no failure).
+     */
+    on_not_green: z.enum(['fail', 'end_run']).optional(),
     /** merge: the merge commit's subject; tag: makes it an annotated tag; set_version: the commit's subject. */
     message: z.string().trim().min(1).max(2000).optional(),
     /** tag: the tag name. */
@@ -265,6 +282,18 @@ export const PipelineGitTarget = z
     bump: z.enum(['patch']).optional(),
     /** set_version: the files that carry the version; the first is the JSON file whose `version` is the branch's. */
     files: z.array(RepoPath).min(1).max(SET_VERSION_FILES_MAX).optional(),
+    /** run_ci (VM-1563): the workflow file started (`nightly.yml`). */
+    workflow: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9._-]+\.ya?ml$/, 'expected a workflow file name like nightly.yml')
+      .max(200)
+      .optional(),
+    /** run_ci: the workflow's inputs (strings; booleans as `true`/`false`). */
+    inputs: z
+      .record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_-]{0,99}$/), z.string().max(1000))
+      .refine((r) => Object.keys(r).length <= 20, { message: 'at most 20 inputs' })
+      .optional(),
     /** read_file: a dotted key of a JSON file (`version`, `engines.node`) whose value becomes the output `value`. */
     field: z
       .string()
@@ -287,22 +316,31 @@ export const PipelineGitTarget = z
       }
     };
     const setVersion = ['version', 'bump', 'files'] as const;
+    if (t.action !== 'run_ci') refuse(['workflow', 'inputs']);
     if (t.action === 'merge') {
       need(['from', 'into']);
-      refuse(['name', 'ref', 'path', 'field', 'check', 'search', ...setVersion]);
+      refuse(['name', 'ref', 'path', 'field', 'check', 'search', 'on_not_green', ...setVersion]);
     } else if (t.action === 'tag') {
       need(['name', 'ref']);
-      refuse(['from', 'into', 'path', 'field', 'fast_forward', 'expect', 'check', 'search', ...setVersion]);
+      refuse(['from', 'into', 'path', 'field', 'fast_forward', 'expect', 'check', 'search', 'on_not_green']);
+      refuse([...setVersion]);
     } else if (t.action === 'read_file') {
       need(['ref', 'path']);
-      refuse(['from', 'into', 'name', 'message', 'fast_forward', 'expect', 'check', 'search', ...setVersion]);
+      refuse(['from', 'into', 'name', 'message', 'fast_forward', 'expect', 'check', 'search', 'on_not_green']);
+      refuse([...setVersion]);
     } else if (t.action === 'check_tag') {
       need(['name']);
       refuse(['from', 'into', 'ref', 'message', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
+      refuse(['on_not_green']);
       refuse([...setVersion]);
+    } else if (t.action === 'run_ci') {
+      need(['workflow', 'ref']);
+      refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
+      refuse(['on_not_green', ...setVersion]);
     } else if (t.action === 'set_version') {
       need(['ref', 'version', 'files']);
       refuse(['from', 'into', 'name', 'path', 'field', 'fast_forward', 'expect', 'check', 'search']);
+      refuse(['on_not_green']);
     } else {
       need(['ref']);
       refuse(['from', 'into', 'name', 'message', 'path', 'field', 'fast_forward', 'expect', ...setVersion]);

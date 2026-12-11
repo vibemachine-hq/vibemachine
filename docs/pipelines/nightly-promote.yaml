@@ -4,8 +4,10 @@
 # merge commit; nothing is force-pushed. Exactly the tested commit is merged, also when develop moved on since the
 # check (VM-1405: runs merge into develop all day; the newer commits wait for the next night). The gate step looks at
 # the last 50 develop commits, newest first, and takes the first with a green gate. The push to main publishes the
-# pre-release images (images.yml: tags main, nightly, X.Y.Z-nightly.YYYYMMDD). No green gate among them fails the step
-# and leaves main alone; a commit that main contains already is a success without a commit. Runs on the master through
+# pre-release images (images.yml: tags main, nightly, X.Y.Z-nightly.YYYYMMDD). No green gate among them leaves main
+# alone and is no failure (VM-1563, `on_not_green: end_run`): the run succeeds, `promote` is skipped with the reason,
+# which names the head's gate and links its newest (red) run. A green gate counts while a newer Nightly on the same
+# commit still runs. A commit that main contains already is a success without a commit. Runs on the master through
 # the project's repo host (its repo_host integration, e.g. the GitHub App allowed to bypass main's protection). No
 # approval: the gate is the check. The cron is in the owner's time zone (`schedule.timezone`): late enough after
 # 01:00 UTC for the gate (at most 150 min) to have finished.
@@ -20,7 +22,7 @@ triggers: [{ type: schedule, cron: '0 7 * * *' }, { type: manual }]
 rules: { concurrency: skip }
 steps:
   - name: gate # the newest develop commit with a green `Nightly gate` check; its sha is what gets merged
-    target: { git: { action: check_ci, ref: develop, check: Nightly gate, search: 50 } }
+    target: { git: { action: check_ci, ref: develop, check: Nightly gate, search: 50, on_not_green: end_run } }
   - name: promote
     target:
       git:

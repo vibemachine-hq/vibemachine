@@ -1,5 +1,5 @@
 # The nightly gate of develop (task VM-1386, owner decision 2026-12-09: develop → nightly-tested main → release tag):
-# at 01:00 UTC (03:00 Kyiv) and on manual dispatch, the full quality gate (scripts/gate.sh in CI mode with the whole
+# at 01:17 UTC (fallback 02:47, VM-1563) and on manual dispatch, the full quality gate (scripts/gate.sh in CI mode with the whole
 # UI e2e suite, perf off) runs on the develop head as the job — and so the commit check — `Nightly gate`. The VibeMachine
 # pipeline nightly-promote (VM-1388) merges develop into main once that check is green; a push to main publishes the
 # pre-release images (images.yml). scripts/nightly.mjs decides first: a develop head that passed the `Nightly gate`
@@ -13,12 +13,22 @@
 name: Nightly
 
 on:
+  # GitHub's schedule is best effort (VM-1563): top-of-the-hour crons are delayed under load or dropped (the 2026-12-10
+  # 01:00 run came at 14:59, the 2026-12-11 one never). The night's run is at an odd minute; the second cron is a
+  # fallback (scripts/nightly.mjs FALLBACK_CRON) that tests only when no Nightly started tonight, as does a run with
+  # `fallback` (the master's nightly-dispatch pipeline, docs/pipelines/nightly-dispatch.yaml). Keep both in step with
+  # NIGHTLY_CRON / FALLBACK_CRON.
   schedule:
-    - cron: '0 1 * * *'
+    - cron: '17 1 * * *'
+    - cron: '47 2 * * *'
   workflow_dispatch:
     inputs:
       force:
         description: Test the develop head again even when it has a Nightly gate check already
+        type: boolean
+        default: false
+      fallback:
+        description: Only when no Nightly ran tonight yet (the master's fallback dispatch)
         type: boolean
         default: false
 
@@ -41,6 +51,8 @@ jobs:
     permissions:
       contents: read
       checks: read
+      # A fallback run lists tonight's Nightly runs (VM-1563).
+      actions: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
       sha: ${{ steps.decide.outputs.sha }}
@@ -64,6 +76,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           FORCE: ${{ inputs.force && 'true' || 'false' }}
+          FALLBACK: ${{ inputs.fallback && 'true' || 'false' }}
 
   static:
     name: Nightly static checks

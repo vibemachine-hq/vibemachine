@@ -51,6 +51,11 @@ export interface PipelineStepResult {
    * reason, logged and kept as the step's note; the step is `skipped`, `exit_code` is ignored.
    */
   skipped?: string;
+  /**
+   * The step succeeded and there is nothing more to do (VM-1563: `check_ci` with `on_not_green: end_run` and no green
+   * commit): the reason is logged, the later main steps are skipped with it and the run succeeds.
+   */
+  end_run?: string;
 }
 
 /** What `validate` and `dryRun` see of the pipeline (the current definition, not a run's version). */

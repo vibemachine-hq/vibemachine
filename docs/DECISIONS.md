@@ -4593,3 +4593,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   and the egress sidecar's tunnels use TCP keepalive. Trade-off: a pack request queued longer than 120 s in the
   master's git proxy (`git.proxy_queue_wait_s`, default 600 s) now fails as a `ref listing` stall instead of waiting;
   with 4 active slots and ~8 s clones that needs dozens of queued clones, and the run can be retried.
+- **2026-12-11 — The Nightly has fallbacks; nothing to promote is no failure (task VM-1563).** GitHub's schedule is best
+  effort: the 2026-12-10 01:00 Nightly started at 14:59 and the 2026-12-11 one never, so main was not promoted and
+  nightly-promote failed. The crons moved off the top of the hour (01:17 UTC) with a fallback at 02:47 UTC, and the
+  master's pipeline `nightly-dispatch` (new git action `run_ci`) starts one more with `fallback: true` before the
+  promotion; a fallback tests only when no Nightly started that night. nightly-promote ends as a success with
+  `promote` skipped when no commit has a green gate (`check_ci` `on_not_green: end_run`), and `check_ci` lets the
+  newest completed run of a named check decide, so a second Nightly still running on the same commit no longer hides
+  a green one.
