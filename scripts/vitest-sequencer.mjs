@@ -7,7 +7,6 @@ import { BaseSequencer } from 'vitest/node';
 
 /** Files measured slowest alone (VM-1490, 8-CPU node), slowest first. Keep it short; order matters, not precision. */
 export const KNOWN_SLOW = [
-  'packages/master/test/m3-acceptance.e2e.test.ts',
   'packages/master/test/scenarios.e2e.test.ts',
   'packages/master/test/scenarios-lanes.e2e.test.ts',
   'packages/master/test/run-lifecycle.e2e.test.ts',
