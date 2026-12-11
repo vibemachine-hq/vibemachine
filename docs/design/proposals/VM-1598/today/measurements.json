@@ -1,0 +1,4848 @@
+{
+ "dashboard": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "DashboardCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 118,
+   "page": [
+    {
+     "what": "Today at a glance",
+     "top": 120,
+     "h": 45
+    },
+    {
+     "what": "Needs you14 open",
+     "top": 181,
+     "h": 44
+    }
+   ],
+   "pageGaps": 29,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 225,
+   "contentPx": 720,
+   "contentPct": 72,
+   "itemsTotal": 21,
+   "itemsFull": 5,
+   "itemsPartly": 6,
+   "smallTargets": 4,
+   "scrollHeight": 2840,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 837,
+    "contentPct": 84
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "DashboardCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 118,
+   "page": [
+    {
+     "what": "Today at a glance",
+     "top": 120,
+     "h": 45
+    },
+    {
+     "what": "Needs you14 open",
+     "top": 181,
+     "h": 44
+    }
+   ],
+   "pageGaps": 29,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 225,
+   "contentPx": 642,
+   "contentPct": 70,
+   "itemsTotal": 21,
+   "itemsFull": 5,
+   "itemsPartly": 6,
+   "smallTargets": 4,
+   "scrollHeight": 2840,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 759,
+    "contentPct": 83
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "DashboardCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 118,
+   "page": [
+    {
+     "what": "Today at a glance",
+     "top": 120,
+     "h": 45
+    },
+    {
+     "what": "Needs you14 open",
+     "top": 181,
+     "h": 44
+    }
+   ],
+   "pageGaps": 29,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 225,
+   "contentPx": 637,
+   "contentPct": 70,
+   "itemsTotal": 21,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 4,
+   "scrollHeight": 3010,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 754,
+    "contentPct": 82
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "DashboardCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 118,
+   "page": [
+    {
+     "what": "Today at a glance",
+     "top": 120,
+     "h": 45
+    },
+    {
+     "what": "Needs you14 open",
+     "top": 181,
+     "h": 44
+    }
+   ],
+   "pageGaps": 29,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 225,
+   "contentPx": 566,
+   "contentPct": 67,
+   "itemsTotal": 21,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 4,
+   "scrollHeight": 3072,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 683,
+    "contentPct": 81
+   }
+  }
+ },
+ "inbox": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 434,
+   "page": [
+    {
+     "what": "4 need you10 FYI4 urgent4 staleClear Select",
+     "top": 65,
+     "h": 50
+    },
+    {
+     "what": "All14Needs me4FYI10",
+     "top": 127,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 183,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 235,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 291,
+     "h": 48
+    }
+   ],
+   "pageGaps": 200,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 487,
+   "contentPx": 458,
+   "contentPct": 46,
+   "itemsTotal": 14,
+   "itemsFull": 1,
+   "itemsPartly": 2,
+   "smallTargets": 1,
+   "scrollHeight": 4426,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 892,
+    "contentPct": 89
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 434,
+   "page": [
+    {
+     "what": "4 need you10 FYI4 urgent4 staleClear Select",
+     "top": 65,
+     "h": 50
+    },
+    {
+     "what": "All14Needs me4FYI10",
+     "top": 127,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 183,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 235,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 291,
+     "h": 48
+    }
+   ],
+   "pageGaps": 200,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 487,
+   "contentPx": 380,
+   "contentPct": 41,
+   "itemsTotal": 14,
+   "itemsFull": 1,
+   "itemsPartly": 1,
+   "smallTargets": 1,
+   "scrollHeight": 4426,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 814,
+    "contentPct": 88
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 471,
+   "page": [
+    {
+     "what": "4 need you10 FYI4 urgent",
+     "top": 65,
+     "h": 29
+    },
+    {
+     "what": "4 staleClear Select",
+     "top": 102,
+     "h": 50
+    },
+    {
+     "what": "All14Needs me4FYI10",
+     "top": 164,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 220,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 272,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 328,
+     "h": 48
+    }
+   ],
+   "pageGaps": 208,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 524,
+   "contentPx": 338,
+   "contentPct": 37,
+   "itemsTotal": 14,
+   "itemsFull": 1,
+   "itemsPartly": 1,
+   "smallTargets": 1,
+   "scrollHeight": 4667,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 809,
+    "contentPct": 88
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 471,
+   "page": [
+    {
+     "what": "4 need you10 FYI4 urgent",
+     "top": 65,
+     "h": 29
+    },
+    {
+     "what": "4 staleClear Select",
+     "top": 102,
+     "h": 50
+    },
+    {
+     "what": "All14Needs me4FYI10",
+     "top": 164,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 220,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 272,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 328,
+     "h": 48
+    }
+   ],
+   "pageGaps": 208,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 524,
+   "contentPx": 267,
+   "contentPct": 32,
+   "itemsTotal": 14,
+   "itemsFull": 0,
+   "itemsPartly": 1,
+   "smallTargets": 1,
+   "scrollHeight": 4795,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 738,
+    "contentPct": 87
+   }
+  }
+ },
+ "inbox-project": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 490,
+   "page": [
+    {
+     "what": "1 need you5 FYI1 urgent4 staleClear Select",
+     "top": 65,
+     "h": 50
+    },
+    {
+     "what": "All6Needs me1FYI5",
+     "top": 127,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 183,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 235,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 291,
+     "h": 48
+    },
+    {
+     "what": "Active filters",
+     "top": 351,
+     "h": 44
+    }
+   ],
+   "pageGaps": 212,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 543,
+   "contentPx": 402,
+   "contentPct": 40,
+   "itemsTotal": 6,
+   "itemsFull": 1,
+   "itemsPartly": 2,
+   "smallTargets": 2,
+   "scrollHeight": 2391,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 892,
+    "contentPct": 89
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 490,
+   "page": [
+    {
+     "what": "1 need you5 FYI1 urgent4 staleClear Select",
+     "top": 65,
+     "h": 50
+    },
+    {
+     "what": "All6Needs me1FYI5",
+     "top": 127,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 183,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 235,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 291,
+     "h": 48
+    },
+    {
+     "what": "Active filters",
+     "top": 351,
+     "h": 44
+    }
+   ],
+   "pageGaps": 212,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 543,
+   "contentPx": 324,
+   "contentPct": 35,
+   "itemsTotal": 6,
+   "itemsFull": 1,
+   "itemsPartly": 1,
+   "smallTargets": 2,
+   "scrollHeight": 2391,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 814,
+    "contentPct": 88
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 527,
+   "page": [
+    {
+     "what": "1 need you5 FYI1 urgent",
+     "top": 65,
+     "h": 29
+    },
+    {
+     "what": "4 staleClear Select",
+     "top": 102,
+     "h": 50
+    },
+    {
+     "what": "All6Needs me1FYI5",
+     "top": 164,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 220,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 272,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 328,
+     "h": 48
+    },
+    {
+     "what": "Active filters",
+     "top": 388,
+     "h": 44
+    }
+   ],
+   "pageGaps": 220,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 580,
+   "contentPx": 282,
+   "contentPct": 31,
+   "itemsTotal": 6,
+   "itemsFull": 0,
+   "itemsPartly": 1,
+   "smallTargets": 2,
+   "scrollHeight": 2565,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 809,
+    "contentPct": 88
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "InboxCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 527,
+   "page": [
+    {
+     "what": "1 need you5 FYI1 urgent",
+     "top": 65,
+     "h": 29
+    },
+    {
+     "what": "4 staleClear Select",
+     "top": 102,
+     "h": 50
+    },
+    {
+     "what": "All6Needs me1FYI5",
+     "top": 164,
+     "h": 48
+    },
+    {
+     "what": "Project | Sort",
+     "top": 220,
+     "h": 44
+    },
+    {
+     "what": "Status",
+     "top": 272,
+     "h": 44
+    },
+    {
+     "what": "Types",
+     "top": 328,
+     "h": 48
+    },
+    {
+     "what": "Active filters",
+     "top": 388,
+     "h": 44
+    }
+   ],
+   "pageGaps": 220,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 580,
+   "contentPx": 211,
+   "contentPct": 25,
+   "itemsTotal": 6,
+   "itemsFull": 0,
+   "itemsPartly": 1,
+   "smallTargets": 2,
+   "scrollHeight": 2646,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 738,
+    "contentPct": 87
+   }
+  }
+ },
+ "projects": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "ProjectsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 167,
+   "page": [
+    {
+     "what": "5 projects \u00b7 5 active \u00b7 0 paused New",
+     "top": 65,
+     "h": 36
+    },
+    {
+     "what": "All5 | Active5 | Paused0 | Done0 | Archived0",
+     "top": 113,
+     "h": 44
+    },
+    {
+     "what": "Trash0 | SortPriorityNameNewest",
+     "top": 163,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 220,
+   "contentPx": 725,
+   "contentPct": 73,
+   "itemsTotal": 5,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 12,
+   "scrollHeight": 1001,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 892,
+    "contentPct": 89
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "ProjectsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 167,
+   "page": [
+    {
+     "what": "5 projects \u00b7 5 active \u00b7 0 paused New",
+     "top": 65,
+     "h": 36
+    },
+    {
+     "what": "All5 | Active5 | Paused0 | Done0 | Archived0",
+     "top": 113,
+     "h": 44
+    },
+    {
+     "what": "Trash0 | SortPriorityNameNewest",
+     "top": 163,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 220,
+   "contentPx": 647,
+   "contentPct": 70,
+   "itemsTotal": 5,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 12,
+   "scrollHeight": 1001,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 814,
+    "contentPct": 88
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "ProjectsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 167,
+   "page": [
+    {
+     "what": "5 projects \u00b7 5 active \u00b7 0 paused New",
+     "top": 65,
+     "h": 36
+    },
+    {
+     "what": "All5 | Active5 | Paused0 | Done0",
+     "top": 113,
+     "h": 44
+    },
+    {
+     "what": "Archived0 | Trash0 | SortPriorityNameNewest",
+     "top": 163,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 220,
+   "contentPx": 642,
+   "contentPct": 70,
+   "itemsTotal": 5,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 12,
+   "scrollHeight": 1001,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 809,
+    "contentPct": 88
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "ProjectsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 167,
+   "page": [
+    {
+     "what": "5 projects \u00b7 5 active \u00b7 0 paused New",
+     "top": 65,
+     "h": 36
+    },
+    {
+     "what": "All5 | Active5 | Paused0 | Done0",
+     "top": 113,
+     "h": 44
+    },
+    {
+     "what": "Archived0 | Trash0 | SortPriorityNameNewest",
+     "top": 163,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 220,
+   "contentPx": 571,
+   "contentPct": 68,
+   "itemsTotal": 5,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 10,
+   "scrollHeight": 1001,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 738,
+    "contentPct": 87
+   }
+  }
+ },
+ "p-controller": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 327,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Controller \u00b7 3 chatsExplain the lane order policy stop vs skipDraft th",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "controller:vibe-machinesleepingnode offlinecontext106k / 150k(refresh)",
+     "top": 326,
+     "h": 101
+    }
+   ],
+   "pageGaps": 61,
+   "bottomNav": 53,
+   "bottomBar": 149,
+   "contentTop": 434,
+   "contentPx": 361,
+   "contentPct": 36,
+   "itemsTotal": 6,
+   "itemsFull": 6,
+   "itemsPartly": 6,
+   "smallTargets": 2,
+   "scrollHeight": 890,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 361,
+    "contentPct": 36
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 327,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Controller \u00b7 3 chatsExplain the lane order policy stop vs skipDraft th",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "controller:vibe-machinesleepingnode offlinecontext106k / 150k(refresh)",
+     "top": 326,
+     "h": 101
+    }
+   ],
+   "pageGaps": 61,
+   "bottomNav": 53,
+   "bottomBar": 149,
+   "contentTop": 434,
+   "contentPx": 283,
+   "contentPct": 31,
+   "itemsTotal": 6,
+   "itemsFull": 6,
+   "itemsPartly": 6,
+   "smallTargets": 2,
+   "scrollHeight": 812,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 283,
+    "contentPct": 31
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 327,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Controller \u00b7 3 chatsExplain the lane order policy stop vs skipDraft th",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "controller:vibe-machinesleepingnode offlinecontext106k / 150k(refresh)",
+     "top": 326,
+     "h": 101
+    }
+   ],
+   "pageGaps": 61,
+   "bottomNav": 53,
+   "bottomBar": 165,
+   "contentTop": 434,
+   "contentPx": 262,
+   "contentPct": 29,
+   "itemsTotal": 6,
+   "itemsFull": 6,
+   "itemsPartly": 6,
+   "smallTargets": 2,
+   "scrollHeight": 807,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 262,
+    "contentPct": 29
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 259,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14 | VibeMachine",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections | Controller \u00b7 3 chatsExplain the lane order policy stop vs skipDraft th",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "controller:vibe-machinesleepingnode offlinecontext106k / 150k(refresh)",
+     "top": 258,
+     "h": 101
+    }
+   ],
+   "pageGaps": 37,
+   "bottomNav": 53,
+   "bottomBar": 166,
+   "contentTop": 366,
+   "contentPx": 259,
+   "contentPct": 31,
+   "itemsTotal": 6,
+   "itemsFull": 6,
+   "itemsPartly": 6,
+   "smallTargets": 2,
+   "scrollHeight": 824,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "board-kanban": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 386,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Board | Task",
+     "top": 329,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 381,
+     "h": 36
+    },
+    {
+     "what": "Board columns",
+     "top": 429,
+     "h": 46
+    }
+   ],
+   "pageGaps": 95,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 494,
+   "contentPx": 451,
+   "contentPct": 45,
+   "itemsTotal": 37,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 15,
+   "scrollHeight": 890,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 451,
+    "contentPct": 45
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 386,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Board | Task",
+     "top": 329,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 381,
+     "h": 36
+    },
+    {
+     "what": "Board columns",
+     "top": 429,
+     "h": 46
+    }
+   ],
+   "pageGaps": 95,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 494,
+   "contentPx": 373,
+   "contentPct": 41,
+   "itemsTotal": 37,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 15,
+   "scrollHeight": 812,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 373,
+    "contentPct": 41
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 386,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Board | Task",
+     "top": 329,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 381,
+     "h": 36
+    },
+    {
+     "what": "Board columns",
+     "top": 429,
+     "h": 46
+    }
+   ],
+   "pageGaps": 95,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 494,
+   "contentPx": 368,
+   "contentPct": 40,
+   "itemsTotal": 37,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 15,
+   "scrollHeight": 807,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 368,
+    "contentPct": 40
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 406,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 293,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Board | Task",
+     "top": 349,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 401,
+     "h": 36
+    },
+    {
+     "what": "Board columns",
+     "top": 449,
+     "h": 46
+    }
+   ],
+   "pageGaps": 95,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 514,
+   "contentPx": 277,
+   "contentPct": 33,
+   "itemsTotal": 37,
+   "itemsFull": 2,
+   "itemsPartly": 3,
+   "smallTargets": 14,
+   "scrollHeight": 736,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 277,
+    "contentPct": 33
+   }
+  },
+  "998x448": {
+   "vh": 448,
+   "vw": 998,
+   "overflowX": 0,
+   "shellTop": 104,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 59
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 45
+    }
+   ],
+   "pageChrome": 298,
+   "page": [
+    {
+     "what": "VibeMachineactivevibe-machine \u00b7 prio 0 \u00b7 M5 Controllers and chats \u00b7 2 ",
+     "top": 124,
+     "h": 53
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 15",
+     "top": 185,
+     "h": 17
+    },
+    {
+     "what": "Project sections",
+     "top": 215,
+     "h": 40
+    },
+    {
+     "what": "KanbanListLanesMilestones1455 tasksFilters1455 tasksBoardTask",
+     "top": 267,
+     "h": 32
+    },
+    {
+     "what": "Lanes",
+     "top": 311,
+     "h": 28
+    },
+    {
+     "what": "To do3716 ready | In progress1 | Review1 | Done1416",
+     "top": 352,
+     "h": 40
+    }
+   ],
+   "pageGaps": 88,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 402,
+   "contentPx": 46,
+   "contentPct": 10,
+   "itemsTotal": 850,
+   "itemsFull": 0,
+   "itemsPartly": 4,
+   "smallTargets": 49,
+   "scrollHeight": 507,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 344,
+    "contentPct": 77
+   }
+  }
+ },
+ "board-list": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 322,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Task",
+     "top": 329,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 381,
+     "h": 36
+    }
+   ],
+   "pageGaps": 77,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 430,
+   "contentPx": 515,
+   "contentPct": 52,
+   "itemsTotal": 1455,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 6,
+   "scrollHeight": 155148,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 322,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Task",
+     "top": 329,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 381,
+     "h": 36
+    }
+   ],
+   "pageGaps": 77,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 430,
+   "contentPx": 437,
+   "contentPct": 48,
+   "itemsTotal": 1455,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 6,
+   "scrollHeight": 155148,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 322,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Task",
+     "top": 329,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 381,
+     "h": 36
+    }
+   ],
+   "pageGaps": 77,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 430,
+   "contentPx": 432,
+   "contentPct": 47,
+   "itemsTotal": 1455,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 6,
+   "scrollHeight": 155487,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 342,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 293,
+     "h": 48
+    },
+    {
+     "what": "1455 tasks | Filters | Task",
+     "top": 349,
+     "h": 40
+    },
+    {
+     "what": "Lanes",
+     "top": 401,
+     "h": 36
+    }
+   ],
+   "pageGaps": 77,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 450,
+   "contentPx": 341,
+   "contentPct": 40,
+   "itemsTotal": 1455,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 6,
+   "scrollHeight": 155639,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  },
+  "998x448": {
+   "vh": 448,
+   "vw": 998,
+   "overflowX": 0,
+   "shellTop": 104,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 59
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 45
+    }
+   ],
+   "pageChrome": 248,
+   "page": [
+    {
+     "what": "VibeMachineactivevibe-machine \u00b7 prio 0 \u00b7 M5 Controllers and chats \u00b7 2 ",
+     "top": 124,
+     "h": 53
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 15",
+     "top": 185,
+     "h": 17
+    },
+    {
+     "what": "Project sections",
+     "top": 215,
+     "h": 40
+    },
+    {
+     "what": "KanbanListLanesMilestones1455 tasksFilters1455 tasksTask",
+     "top": 267,
+     "h": 32
+    },
+    {
+     "what": "Lanes",
+     "top": 311,
+     "h": 28
+    }
+   ],
+   "pageGaps": 78,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 352,
+   "contentPx": 96,
+   "contentPct": 21,
+   "itemsTotal": 1455,
+   "itemsFull": 1,
+   "itemsPartly": 2,
+   "smallTargets": 40,
+   "scrollHeight": 133103,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 344,
+    "contentPct": 77
+   }
+  }
+ },
+ "board-lanes": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 560,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones1455 tasksFilters1455 tasksTask",
+     "top": 273,
+     "h": 96
+    },
+    {
+     "what": "Lane controls",
+     "top": 381,
+     "h": 115
+    },
+    {
+     "what": "lane ZAI, registry, notification and MCP integrationsidle42/43 doneSet",
+     "top": 509,
+     "h": 81
+    },
+    {
+     "what": "no actionable dev task in this lane: VM-1195 waits for VM-1219 (cancel",
+     "top": 590,
+     "h": 48
+    },
+    {
+     "what": "ready 1",
+     "top": 638,
+     "h": 30
+    }
+   ],
+   "pageGaps": 69,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 668,
+   "contentPx": 277,
+   "contentPct": 28,
+   "itemsTotal": 14,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 7,
+   "scrollHeight": 2654,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 560,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones1455 tasksFilters1455 tasksTask",
+     "top": 273,
+     "h": 96
+    },
+    {
+     "what": "Lane controls",
+     "top": 381,
+     "h": 115
+    },
+    {
+     "what": "lane ZAI, registry, notification and MCP integrationsidle42/43 doneSet",
+     "top": 509,
+     "h": 81
+    },
+    {
+     "what": "no actionable dev task in this lane: VM-1195 waits for VM-1219 (cancel",
+     "top": 590,
+     "h": 48
+    },
+    {
+     "what": "ready 1",
+     "top": 638,
+     "h": 30
+    }
+   ],
+   "pageGaps": 69,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 668,
+   "contentPx": 199,
+   "contentPct": 22,
+   "itemsTotal": 14,
+   "itemsFull": 2,
+   "itemsPartly": 3,
+   "smallTargets": 7,
+   "scrollHeight": 2654,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 560,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones1455 tasksFilters1455 tasksTask",
+     "top": 273,
+     "h": 96
+    },
+    {
+     "what": "Lane controls",
+     "top": 381,
+     "h": 115
+    },
+    {
+     "what": "lane ZAI, registry, notification and MCP integrationsidle42/43 doneSet",
+     "top": 509,
+     "h": 81
+    },
+    {
+     "what": "no actionable dev task in this lane: VM-1195 waits for VM-1219 (cancel",
+     "top": 590,
+     "h": 48
+    },
+    {
+     "what": "ready 1",
+     "top": 638,
+     "h": 30
+    }
+   ],
+   "pageGaps": 69,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 668,
+   "contentPx": 194,
+   "contentPct": 21,
+   "itemsTotal": 14,
+   "itemsFull": 2,
+   "itemsPartly": 3,
+   "smallTargets": 7,
+   "scrollHeight": 2654,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 580,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "KanbanListLanesMilestones1455 tasksFilters1455 tasksTask",
+     "top": 293,
+     "h": 96
+    },
+    {
+     "what": "Lane controls",
+     "top": 401,
+     "h": 115
+    },
+    {
+     "what": "lane ZAI, registry, notification and MCP integrationsidle42/43 doneSet",
+     "top": 529,
+     "h": 81
+    },
+    {
+     "what": "no actionable dev task in this lane: VM-1195 waits for VM-1219 (cancel",
+     "top": 610,
+     "h": 48
+    },
+    {
+     "what": "ready 1",
+     "top": 658,
+     "h": 30
+    }
+   ],
+   "pageGaps": 69,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 688,
+   "contentPx": 103,
+   "contentPct": 12,
+   "itemsTotal": 14,
+   "itemsFull": 1,
+   "itemsPartly": 1,
+   "smallTargets": 7,
+   "scrollHeight": 2674,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "board-milestones": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 370,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "LABEL | Milestone",
+     "top": 329,
+     "h": 44
+    },
+    {
+     "what": "SortPlan orderProgressDone by Dependency graph",
+     "top": 385,
+     "h": 48
+    },
+    {
+     "what": "Current1",
+     "top": 446,
+     "h": 32
+    }
+   ],
+   "pageGaps": 77,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 478,
+   "contentPx": 467,
+   "contentPct": 47,
+   "itemsTotal": 20,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 6,
+   "scrollHeight": 2402,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 370,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "LABEL | Milestone",
+     "top": 329,
+     "h": 44
+    },
+    {
+     "what": "SortPlan orderProgressDone by Dependency graph",
+     "top": 385,
+     "h": 48
+    },
+    {
+     "what": "Current1",
+     "top": 446,
+     "h": 32
+    }
+   ],
+   "pageGaps": 77,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 478,
+   "contentPx": 389,
+   "contentPct": 42,
+   "itemsTotal": 20,
+   "itemsFull": 2,
+   "itemsPartly": 3,
+   "smallTargets": 5,
+   "scrollHeight": 2402,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 422,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "LABEL | Milestone",
+     "top": 329,
+     "h": 44
+    },
+    {
+     "what": "Sort milestones",
+     "top": 385,
+     "h": 48
+    },
+    {
+     "what": "Dependency graph",
+     "top": 441,
+     "h": 44
+    },
+    {
+     "what": "Current1",
+     "top": 498,
+     "h": 32
+    }
+   ],
+   "pageGaps": 85,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 530,
+   "contentPx": 332,
+   "contentPct": 36,
+   "itemsTotal": 20,
+   "itemsFull": 1,
+   "itemsPartly": 2,
+   "smallTargets": 4,
+   "scrollHeight": 2472,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 442,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "KanbanListLanesMilestones",
+     "top": 293,
+     "h": 48
+    },
+    {
+     "what": "LABEL | Milestone",
+     "top": 349,
+     "h": 44
+    },
+    {
+     "what": "Sort milestones",
+     "top": 405,
+     "h": 48
+    },
+    {
+     "what": "Dependency graph",
+     "top": 461,
+     "h": 44
+    },
+    {
+     "what": "Current1",
+     "top": 518,
+     "h": 32
+    }
+   ],
+   "pageGaps": 85,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 550,
+   "contentPx": 241,
+   "contentPct": 29,
+   "itemsTotal": 20,
+   "itemsFull": 0,
+   "itemsPartly": 1,
+   "smallTargets": 3,
+   "scrollHeight": 2492,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "task-drawer": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 0,
+   "shell": [],
+   "pageChrome": 351,
+   "page": [
+    {
+     "what": "VM-1592ready",
+     "top": 0,
+     "h": 48
+    },
+    {
+     "what": "Workflow v2 design: merge per task, cycle size, automatic parallelism,",
+     "top": 48,
+     "h": 72
+    },
+    {
+     "what": "StartMark doneBack to backlogBlockCancel task",
+     "top": 120,
+     "h": 106
+    },
+    {
+     "what": "Run this task now\u2026",
+     "top": 226,
+     "h": 56
+    },
+    {
+     "what": "Pause after this",
+     "top": 282,
+     "h": 56
+    }
+   ],
+   "pageGaps": 13,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 351,
+   "contentPx": 647,
+   "contentPct": 65,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 16,
+   "scrollHeight": 2706
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 0,
+   "shell": [],
+   "pageChrome": 351,
+   "page": [
+    {
+     "what": "VM-1592ready",
+     "top": 0,
+     "h": 48
+    },
+    {
+     "what": "Workflow v2 design: merge per task, cycle size, automatic parallelism,",
+     "top": 48,
+     "h": 72
+    },
+    {
+     "what": "StartMark doneBack to backlogBlockCancel task",
+     "top": 120,
+     "h": 106
+    },
+    {
+     "what": "Run this task now\u2026",
+     "top": 226,
+     "h": 56
+    },
+    {
+     "what": "Pause after this",
+     "top": 282,
+     "h": 56
+    }
+   ],
+   "pageGaps": 13,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 351,
+   "contentPx": 569,
+   "contentPct": 62,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 15,
+   "scrollHeight": 2706
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 0,
+   "shell": [],
+   "pageChrome": 351,
+   "page": [
+    {
+     "what": "VM-1592ready",
+     "top": 0,
+     "h": 48
+    },
+    {
+     "what": "Workflow v2 design: merge per task, cycle size, automatic parallelism,",
+     "top": 48,
+     "h": 72
+    },
+    {
+     "what": "StartMark doneBack to backlogBlockCancel task",
+     "top": 120,
+     "h": 106
+    },
+    {
+     "what": "Run this task now\u2026",
+     "top": 226,
+     "h": 56
+    },
+    {
+     "what": "Pause after this",
+     "top": 282,
+     "h": 56
+    }
+   ],
+   "pageGaps": 13,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 351,
+   "contentPx": 564,
+   "contentPct": 62,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 15,
+   "scrollHeight": 2819
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 0,
+   "shell": [],
+   "pageChrome": 351,
+   "page": [
+    {
+     "what": "VM-1592ready",
+     "top": 0,
+     "h": 48
+    },
+    {
+     "what": "Workflow v2 design: merge per task, cycle size, automatic parallelism,",
+     "top": 48,
+     "h": 72
+    },
+    {
+     "what": "StartMark doneBack to backlogBlockCancel task",
+     "top": 120,
+     "h": 106
+    },
+    {
+     "what": "Run this task now\u2026",
+     "top": 226,
+     "h": 56
+    },
+    {
+     "what": "Pause after this",
+     "top": 282,
+     "h": 56
+    }
+   ],
+   "pageGaps": 13,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 351,
+   "contentPx": 493,
+   "contentPct": 58,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 14,
+   "scrollHeight": 2857
+  },
+  "998x448": {
+   "vh": 448,
+   "vw": 998,
+   "overflowX": 0,
+   "shellTop": 0,
+   "shell": [],
+   "pageChrome": 303,
+   "page": [
+    {
+     "what": "VM-1592ready",
+     "top": 0,
+     "h": 48
+    },
+    {
+     "what": "Workflow v2 design: merge per task, cycle size, automatic parallelism,",
+     "top": 48,
+     "h": 72
+    },
+    {
+     "what": "StartMark doneBack to backlogBlockCancel task",
+     "top": 120,
+     "h": 82
+    },
+    {
+     "what": "Run this task now\u2026",
+     "top": 202,
+     "h": 44
+    },
+    {
+     "what": "Pause after this",
+     "top": 246,
+     "h": 44
+    }
+   ],
+   "pageGaps": 13,
+   "bottomNav": 0,
+   "bottomBar": 0,
+   "contentTop": 303,
+   "contentPx": 145,
+   "contentPct": 32,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 59,
+   "scrollHeight": 2842
+  }
+ },
+ "runs": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 277,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "AllActiveSucceededFailedStopped",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "Mode | 50+ runs",
+     "top": 329,
+     "h": 44
+    }
+   ],
+   "pageGaps": 64,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 385,
+   "contentPx": 560,
+   "contentPct": 56,
+   "itemsTotal": 50,
+   "itemsFull": 6,
+   "itemsPartly": 6,
+   "smallTargets": 2,
+   "scrollHeight": 5275,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 277,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "AllActiveSucceededFailedStopped",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "Mode | 50+ runs",
+     "top": 329,
+     "h": 44
+    }
+   ],
+   "pageGaps": 64,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 385,
+   "contentPx": 482,
+   "contentPct": 52,
+   "itemsTotal": 50,
+   "itemsFull": 5,
+   "itemsPartly": 6,
+   "smallTargets": 2,
+   "scrollHeight": 5275,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 277,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "AllActiveSucceededFailedStopped",
+     "top": 273,
+     "h": 48
+    },
+    {
+     "what": "Mode | 50+ runs",
+     "top": 329,
+     "h": 44
+    }
+   ],
+   "pageGaps": 64,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 385,
+   "contentPx": 477,
+   "contentPct": 52,
+   "itemsTotal": 50,
+   "itemsFull": 4,
+   "itemsPartly": 5,
+   "smallTargets": 2,
+   "scrollHeight": 5357,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 297,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "AllActiveSucceededFailedStopped",
+     "top": 293,
+     "h": 48
+    },
+    {
+     "what": "Mode | 50+ runs",
+     "top": 349,
+     "h": 44
+    }
+   ],
+   "pageGaps": 64,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 405,
+   "contentPx": 386,
+   "contentPct": 46,
+   "itemsTotal": 50,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 2,
+   "scrollHeight": 5419,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "run-page": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 556,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "run d70g83t5designrunningnode offlineTerminalStop",
+     "top": 273,
+     "h": 84
+    },
+    {
+     "what": "Run facts",
+     "top": 363,
+     "h": 86
+    },
+    {
+     "what": "node pi5-master unreachable \u00b7 last seen 12 min ago: nothing new arrive",
+     "top": 454,
+     "h": 35
+    },
+    {
+     "what": "14 / 90 minends 18:02 \u00b7 config",
+     "top": 495,
+     "h": 18
+    },
+    {
+     "what": "TranscriptLiveLogArtifactsDetails",
+     "top": 525,
+     "h": 48
+    },
+    {
+     "what": "Read-only: this run is driven by the project loop. Send a note below t",
+     "top": 585,
+     "h": 70
+    }
+   ],
+   "pageGaps": 94,
+   "bottomNav": 53,
+   "bottomBar": 176,
+   "contentTop": 664,
+   "contentPx": 106,
+   "contentPct": 11,
+   "itemsTotal": 6,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 1136,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 556,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "run d70g83t5designrunningnode offlineTerminalStop",
+     "top": 273,
+     "h": 84
+    },
+    {
+     "what": "Run facts",
+     "top": 363,
+     "h": 86
+    },
+    {
+     "what": "node pi5-master unreachable \u00b7 last seen 13 min ago: nothing new arrive",
+     "top": 454,
+     "h": 35
+    },
+    {
+     "what": "15 / 90 minends 18:02 \u00b7 config",
+     "top": 495,
+     "h": 18
+    },
+    {
+     "what": "TranscriptLiveLogArtifactsDetails",
+     "top": 525,
+     "h": 48
+    },
+    {
+     "what": "Read-only: this run is driven by the project loop. Send a note below t",
+     "top": 585,
+     "h": 70
+    }
+   ],
+   "pageGaps": 94,
+   "bottomNav": 53,
+   "bottomBar": 176,
+   "contentTop": 664,
+   "contentPx": 28,
+   "contentPct": 3,
+   "itemsTotal": 6,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 1136,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 556,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "run d70g83t5designrunningnode offlineTerminalStop",
+     "top": 273,
+     "h": 84
+    },
+    {
+     "what": "Run facts",
+     "top": 363,
+     "h": 86
+    },
+    {
+     "what": "node pi5-master unreachable \u00b7 last seen 13 min ago: nothing new arrive",
+     "top": 454,
+     "h": 35
+    },
+    {
+     "what": "16 / 90 minends 18:02 \u00b7 config",
+     "top": 495,
+     "h": 18
+    },
+    {
+     "what": "TranscriptLiveLogArtifactsDetails",
+     "top": 525,
+     "h": 48
+    },
+    {
+     "what": "Read-only: this run is driven by the project loop. Send a note below t",
+     "top": 585,
+     "h": 70
+    }
+   ],
+   "pageGaps": 94,
+   "bottomNav": 53,
+   "bottomBar": 176,
+   "contentTop": 664,
+   "contentPx": 23,
+   "contentPct": 2,
+   "itemsTotal": 6,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 1151,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 508,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "run d70g83t5designrunningnode offlineTerminalStop",
+     "top": 293,
+     "h": 84
+    },
+    {
+     "what": "Run facts",
+     "top": 383,
+     "h": 86
+    },
+    {
+     "what": "node pi5-master unreachable \u00b7 last seen 14 min ago: nothing new arrive",
+     "top": 474,
+     "h": 35
+    },
+    {
+     "what": "17 / 90 minends 18:02 \u00b7 config",
+     "top": 515,
+     "h": 18
+    },
+    {
+     "what": "TranscriptLiveLogArtifactsDetails",
+     "top": 545,
+     "h": 48
+    },
+    {
+     "what": "Read-only: this run is driven by the project loop. Send a note below t | Steer | DIV",
+     "top": 605,
+     "h": 78
+    }
+   ],
+   "pageGaps": 18,
+   "bottomNav": 53,
+   "bottomBar": 176,
+   "contentTop": 615,
+   "contentPx": 0,
+   "contentPct": 0,
+   "itemsTotal": 6,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 1171,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "memory": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 400,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "LABEL",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "AllStateDecisionsFactsSummariesNotes",
+     "top": 325,
+     "h": 46
+    },
+    {
+     "what": "Run summaries and Notes are hidden: turn on their chip to see them.",
+     "top": 379,
+     "h": 17
+    },
+    {
+     "what": "SupersededExport nowNew",
+     "top": 404,
+     "h": 44
+    },
+    {
+     "what": "Sort by",
+     "top": 456,
+     "h": 44
+    }
+   ],
+   "pageGaps": 84,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 508,
+   "contentPx": 437,
+   "contentPct": 44,
+   "itemsTotal": 31,
+   "itemsFull": 7,
+   "itemsPartly": 8,
+   "smallTargets": 3,
+   "scrollHeight": 2433,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 400,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "LABEL",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "AllStateDecisionsFactsSummariesNotes",
+     "top": 325,
+     "h": 46
+    },
+    {
+     "what": "Run summaries and Notes are hidden: turn on their chip to see them.",
+     "top": 379,
+     "h": 17
+    },
+    {
+     "what": "SupersededExport nowNew",
+     "top": 404,
+     "h": 44
+    },
+    {
+     "what": "Sort by",
+     "top": 456,
+     "h": 44
+    }
+   ],
+   "pageGaps": 84,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 508,
+   "contentPx": 359,
+   "contentPct": 39,
+   "itemsTotal": 31,
+   "itemsFull": 6,
+   "itemsPartly": 6,
+   "smallTargets": 3,
+   "scrollHeight": 2433,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 450,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "LABEL",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "AllStateDecisionsFactsSummariesNotes",
+     "top": 325,
+     "h": 96
+    },
+    {
+     "what": "Run summaries and Notes are hidden: turn on their chip to see them.",
+     "top": 429,
+     "h": 17
+    },
+    {
+     "what": "SupersededExport nowNew",
+     "top": 454,
+     "h": 44
+    },
+    {
+     "what": "Sort by",
+     "top": 506,
+     "h": 44
+    }
+   ],
+   "pageGaps": 84,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 558,
+   "contentPx": 304,
+   "contentPct": 33,
+   "itemsTotal": 31,
+   "itemsFull": 5,
+   "itemsPartly": 6,
+   "smallTargets": 3,
+   "scrollHeight": 2483,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 488,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "LABEL",
+     "top": 293,
+     "h": 44
+    },
+    {
+     "what": "AllStateDecisionsFactsSummariesNotes",
+     "top": 345,
+     "h": 96
+    },
+    {
+     "what": "Run summaries and Notes are hidden: turn on their chip to see them.",
+     "top": 449,
+     "h": 35
+    },
+    {
+     "what": "SupersededExport nowNew",
+     "top": 491,
+     "h": 44
+    },
+    {
+     "what": "Sort by",
+     "top": 543,
+     "h": 44
+    }
+   ],
+   "pageGaps": 84,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 595,
+   "contentPx": 196,
+   "contentPct": 23,
+   "itemsTotal": 31,
+   "itemsFull": 3,
+   "itemsPartly": 4,
+   "smallTargets": 3,
+   "scrollHeight": 2520,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "workbench": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 325,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Workbench sections",
+     "top": 273,
+     "h": 40
+    },
+    {
+     "what": "workspaceinternal (code)main (default)live run d70g83t5 \u00b7 designlive r",
+     "top": 325,
+     "h": 96
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 433,
+   "contentPx": 512,
+   "contentPct": 51,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 7,
+   "scrollHeight": 890,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 512,
+    "contentPct": 51
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 325,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Workbench sections",
+     "top": 273,
+     "h": 40
+    },
+    {
+     "what": "workspaceinternal (code)main (default)live run d70g83t5 \u00b7 designlive r",
+     "top": 325,
+     "h": 96
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 433,
+   "contentPx": 434,
+   "contentPct": 47,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 7,
+   "scrollHeight": 812,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 434,
+    "contentPct": 47
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 325,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Workbench sections",
+     "top": 273,
+     "h": 40
+    },
+    {
+     "what": "workspaceinternal (code)main (default)live run d70g83t5 \u00b7 designlive r",
+     "top": 325,
+     "h": 96
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 433,
+   "contentPx": 429,
+   "contentPct": 47,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 7,
+   "scrollHeight": 807,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 429,
+    "contentPct": 47
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 345,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "Workbench sections",
+     "top": 293,
+     "h": 40
+    },
+    {
+     "what": "workspaceinternal (code)main (default)live run d70g83t5 \u00b7 designlive r",
+     "top": 345,
+     "h": 96
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 453,
+   "contentPx": 338,
+   "contentPct": 40,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 7,
+   "scrollHeight": 736,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 141,
+    "contentPx": 338,
+    "contentPct": 40
+   }
+  }
+ },
+ "automation": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 165,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    }
+   ],
+   "pageGaps": 44,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 273,
+   "contentPx": 672,
+   "contentPct": 67,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 2,
+   "scrollHeight": 1471,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 165,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    }
+   ],
+   "pageGaps": 44,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 273,
+   "contentPx": 594,
+   "contentPct": 65,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 2,
+   "scrollHeight": 1471,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 165,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    }
+   ],
+   "pageGaps": 44,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 273,
+   "contentPx": 589,
+   "contentPct": 64,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 2,
+   "scrollHeight": 1482,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 185,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    }
+   ],
+   "pageGaps": 44,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 293,
+   "contentPx": 498,
+   "contentPct": 59,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 2,
+   "scrollHeight": 1550,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "p-settings": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 277,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 12",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Settings sections",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 329,
+     "h": 44
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 385,
+   "contentPx": 560,
+   "contentPct": 56,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 6377,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 696,
+    "contentPct": 70
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 277,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 13",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Settings sections",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 329,
+     "h": 44
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 385,
+   "contentPx": 482,
+   "contentPct": 52,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 6377,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 618,
+    "contentPct": 67
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 277,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "Settings sections",
+     "top": 273,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 329,
+     "h": 44
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 385,
+   "contentPx": 477,
+   "contentPct": 52,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 6515,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 613,
+    "contentPct": 67
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 108,
+   "shell": [
+    {
+     "what": "VibeMachineCtrl K3healthlive",
+     "h": 53
+    },
+    {
+     "what": "Scheduler is off \u2014 runs start only manually (Run now).Turn on",
+     "h": 55
+    }
+   ],
+   "pageChrome": 297,
+   "page": [
+    {
+     "what": "VibeMachineNeeds you6PauseRun now",
+     "top": 120,
+     "h": 44
+    },
+    {
+     "what": "Running: test run \u00b7 3 runs: node pi5-master unreachable \u00b7 last seen 14",
+     "top": 168,
+     "h": 32
+    },
+    {
+     "what": "Project sections",
+     "top": 204,
+     "h": 45
+    },
+    {
+     "what": "VibeMachine",
+     "top": 261,
+     "h": 20
+    },
+    {
+     "what": "Settings sections",
+     "top": 293,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 349,
+     "h": 44
+    }
+   ],
+   "pageGaps": 68,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 405,
+   "contentPx": 386,
+   "contentPct": 46,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 3,
+   "scrollHeight": 6592,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 141,
+    "contentPx": 542,
+    "contentPct": 64
+   }
+  }
+ },
+ "g-controller": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "Global controllerCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 122,
+   "page": [
+    {
+     "what": "controller:globalrunningnode offlinecontext7k / 150k(refresh)Node pi5-",
+     "top": 66,
+     "h": 53
+    },
+    {
+     "what": "node offline",
+     "top": 119,
+     "h": 48
+    }
+   ],
+   "pageGaps": 21,
+   "bottomNav": 53,
+   "bottomBar": 165,
+   "contentTop": 175,
+   "contentPx": 605,
+   "contentPct": 61,
+   "itemsTotal": 7,
+   "itemsFull": 7,
+   "itemsPartly": 7,
+   "smallTargets": 0,
+   "scrollHeight": 945,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 605,
+    "contentPct": 61
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "Global controllerCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 122,
+   "page": [
+    {
+     "what": "controller:globalrunningnode offlinecontext7k / 150k(refresh)Node pi5-",
+     "top": 66,
+     "h": 53
+    },
+    {
+     "what": "node offline",
+     "top": 119,
+     "h": 48
+    }
+   ],
+   "pageGaps": 21,
+   "bottomNav": 53,
+   "bottomBar": 165,
+   "contentTop": 175,
+   "contentPx": 527,
+   "contentPct": 57,
+   "itemsTotal": 7,
+   "itemsFull": 7,
+   "itemsPartly": 7,
+   "smallTargets": 0,
+   "scrollHeight": 867,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 527,
+    "contentPct": 57
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "Global controllerCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 122,
+   "page": [
+    {
+     "what": "controller:globalrunningnode offlinecontext7k / 150k(refresh)Node pi5-",
+     "top": 66,
+     "h": 53
+    },
+    {
+     "what": "node offline",
+     "top": 119,
+     "h": 48
+    }
+   ],
+   "pageGaps": 21,
+   "bottomNav": 53,
+   "bottomBar": 181,
+   "contentTop": 175,
+   "contentPx": 506,
+   "contentPct": 55,
+   "itemsTotal": 7,
+   "itemsFull": 7,
+   "itemsPartly": 7,
+   "smallTargets": 0,
+   "scrollHeight": 862,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 506,
+    "contentPct": 55
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "Global controllerCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 122,
+   "page": [
+    {
+     "what": "controller:globalrunningnode offlinecontext7k / 150k(refresh)Node pi5-",
+     "top": 66,
+     "h": 53
+    },
+    {
+     "what": "node offline",
+     "top": 119,
+     "h": 48
+    }
+   ],
+   "pageGaps": 21,
+   "bottomNav": 53,
+   "bottomBar": 181,
+   "contentTop": 175,
+   "contentPx": 435,
+   "contentPct": 52,
+   "itemsTotal": 7,
+   "itemsFull": 7,
+   "itemsPartly": 7,
+   "smallTargets": 0,
+   "scrollHeight": 791,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 435,
+    "contentPct": 52
+   }
+  }
+ },
+ "nodes": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "NodesCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 166,
+   "page": [
+    {
+     "what": "0/1 ready",
+     "top": 65,
+     "h": 20
+    },
+    {
+     "what": "0 running \u00b7 no run slots while no node is ready \u00b7 4 on unreachable nod",
+     "top": 89,
+     "h": 39
+    },
+    {
+     "what": "vibem 0.5.2",
+     "top": 132,
+     "h": 20
+    },
+    {
+     "what": "Update packages\u2026 | Add node",
+     "top": 159,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 219,
+   "contentPx": 726,
+   "contentPct": 73,
+   "itemsTotal": 3,
+   "itemsFull": 3,
+   "itemsPartly": 3,
+   "smallTargets": 3,
+   "scrollHeight": 945,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 726,
+    "contentPct": 73
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "NodesCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 166,
+   "page": [
+    {
+     "what": "0/1 ready",
+     "top": 65,
+     "h": 20
+    },
+    {
+     "what": "0 running \u00b7 no run slots while no node is ready \u00b7 4 on unreachable nod",
+     "top": 89,
+     "h": 39
+    },
+    {
+     "what": "vibem 0.5.2",
+     "top": 132,
+     "h": 20
+    },
+    {
+     "what": "Update packages\u2026 | Add node",
+     "top": 159,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 219,
+   "contentPx": 648,
+   "contentPct": 70,
+   "itemsTotal": 3,
+   "itemsFull": 3,
+   "itemsPartly": 3,
+   "smallTargets": 3,
+   "scrollHeight": 867,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 648,
+    "contentPct": 70
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "NodesCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 166,
+   "page": [
+    {
+     "what": "0/1 ready",
+     "top": 65,
+     "h": 20
+    },
+    {
+     "what": "0 running \u00b7 no run slots while no node is ready \u00b7 4 on unreachable nod",
+     "top": 89,
+     "h": 39
+    },
+    {
+     "what": "vibem 0.5.2",
+     "top": 132,
+     "h": 20
+    },
+    {
+     "what": "Update packages\u2026 | Add node",
+     "top": 159,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 219,
+   "contentPx": 643,
+   "contentPct": 70,
+   "itemsTotal": 3,
+   "itemsFull": 3,
+   "itemsPartly": 3,
+   "smallTargets": 3,
+   "scrollHeight": 862,
+   "scrolled": {
+    "mainScrolls": false,
+    "stickyPx": 0,
+    "contentPx": 643,
+    "contentPct": 70
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "NodesCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 166,
+   "page": [
+    {
+     "what": "0/1 ready",
+     "top": 65,
+     "h": 20
+    },
+    {
+     "what": "0 running \u00b7 no run slots while no node is ready \u00b7 4 on unreachable nod",
+     "top": 89,
+     "h": 39
+    },
+    {
+     "what": "vibem 0.5.2",
+     "top": 132,
+     "h": 20
+    },
+    {
+     "what": "Update packages\u2026 | Add node",
+     "top": 159,
+     "h": 44
+    }
+   ],
+   "pageGaps": 43,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 219,
+   "contentPx": 572,
+   "contentPct": 68,
+   "itemsTotal": 3,
+   "itemsFull": 2,
+   "itemsPartly": 3,
+   "smallTargets": 3,
+   "scrollHeight": 837,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 738,
+    "contentPct": 87
+   }
+  }
+ },
+ "settings": {
+  "448x998": {
+   "vh": 998,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "SettingsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 261,
+   "page": [
+    {
+     "what": "SectionGeneral \u00b7 4 overridesSecurityPermissionsToolsAutomationsSkillsP",
+     "top": 65,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 121,
+     "h": 44
+    },
+    {
+     "what": "Settings/General",
+     "top": 177,
+     "h": 36
+    },
+    {
+     "what": "BasicAdvancedThe 30 settings most owners change; 352 more under Advanc",
+     "top": 225,
+     "h": 77
+    }
+   ],
+   "pageGaps": 60,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 314,
+   "contentPx": 631,
+   "contentPct": 63,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 9,
+   "scrollHeight": 5581,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 892,
+    "contentPct": 89
+   }
+  },
+  "448x920": {
+   "vh": 920,
+   "vw": 448,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "SettingsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 261,
+   "page": [
+    {
+     "what": "SectionGeneral \u00b7 4 overridesSecurityPermissionsToolsAutomationsSkillsP",
+     "top": 65,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 121,
+     "h": 44
+    },
+    {
+     "what": "Settings/General",
+     "top": 177,
+     "h": 36
+    },
+    {
+     "what": "BasicAdvancedThe 30 settings most owners change; 352 more under Advanc",
+     "top": 225,
+     "h": 77
+    }
+   ],
+   "pageGaps": 60,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 314,
+   "contentPx": 553,
+   "contentPct": 60,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 8,
+   "scrollHeight": 5581,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 814,
+    "contentPct": 88
+   }
+  },
+  "412x915": {
+   "vh": 915,
+   "vw": 412,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "SettingsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 261,
+   "page": [
+    {
+     "what": "SectionGeneral \u00b7 4 overridesSecurityPermissionsToolsAutomationsSkillsP",
+     "top": 65,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 121,
+     "h": 44
+    },
+    {
+     "what": "Settings/General",
+     "top": 177,
+     "h": 36
+    },
+    {
+     "what": "BasicAdvancedThe 30 settings most owners change; 352 more under Advanc",
+     "top": 225,
+     "h": 77
+    }
+   ],
+   "pageGaps": 60,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 314,
+   "contentPx": 548,
+   "contentPct": 60,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 8,
+   "scrollHeight": 5619,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 809,
+    "contentPct": 88
+   }
+  },
+  "390x844": {
+   "vh": 844,
+   "vw": 390,
+   "overflowX": 0,
+   "shellTop": 53,
+   "shell": [
+    {
+     "what": "SettingsCtrl K3healthlive",
+     "h": 53
+    }
+   ],
+   "pageChrome": 279,
+   "page": [
+    {
+     "what": "SectionGeneral \u00b7 4 overridesSecurityPermissionsToolsAutomationsSkillsP",
+     "top": 65,
+     "h": 44
+    },
+    {
+     "what": "DIV",
+     "top": 121,
+     "h": 44
+    },
+    {
+     "what": "Settings/General",
+     "top": 177,
+     "h": 36
+    },
+    {
+     "what": "BasicAdvancedThe 30 settings most owners change; 352 more under Advanc",
+     "top": 225,
+     "h": 95
+    }
+   ],
+   "pageGaps": 60,
+   "bottomNav": 53,
+   "bottomBar": 0,
+   "contentTop": 332,
+   "contentPx": 459,
+   "contentPct": 54,
+   "itemsTotal": 0,
+   "itemsFull": 0,
+   "itemsPartly": 0,
+   "smallTargets": 7,
+   "scrollHeight": 5677,
+   "scrolled": {
+    "mainScrolls": true,
+    "stickyPx": 0,
+    "contentPx": 738,
+    "contentPct": 87
+   }
+  }
+ }
+}
