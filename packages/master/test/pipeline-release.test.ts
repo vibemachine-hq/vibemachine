@@ -77,6 +77,31 @@ describe('nightly-promote pipeline (VM-1388)', () => {
     expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
   });
 
+  it('its dry-run resolves the gate while a second Nightly on the same commit still runs (VM-1564)', async () => {
+    const id = await m.addRelease(PROMOTE_YAML);
+    git.checks.set(`vibemachine:${DEV}`, [
+      { name: 'Nightly gate', state: 'pending', url: null, description: '' },
+      { name: 'Nightly gate', state: 'success', url: null, description: '', completed_at: '2026-12-11T08:50:59Z' },
+    ]);
+    const plan = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+    expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+    const steps = plan.body.steps as { name: string; checks: { check: string; status: string; detail: string }[] }[];
+    const gate = steps.find((s) => s.name === 'gate')!.checks.find((c) => c.check === 'git')!;
+    expect(gate).toMatchObject({ status: 'ok' });
+    expect(gate.detail).toContain(`${DEV.slice(0, 12)} (the head)`);
+    expect(plan.body.ok, JSON.stringify(plan.body)).toBe(true);
+    // A newer red run on the same commit is red: nothing to promote.
+    git.checks.set(`vibemachine:${DEV}`, [
+      { name: 'Nightly gate', state: 'success', url: null, description: '', completed_at: '2026-12-11T08:50:59Z' },
+      { name: 'Nightly gate', state: 'failure', url: null, description: '', completed_at: '2026-12-11T08:51:24Z' },
+    ]);
+    const red = await m.call('POST', `/pipelines/${id}/test`, m.owner, {});
+    const redSteps = red.body.steps as { name: string; checks: { check: string; status: string; detail: string }[] }[];
+    expect(redSteps.find((s) => s.name === 'gate')!.checks.find((c) => c.check === 'git')!.detail).toContain(
+      'failing: Nightly gate',
+    );
+  });
+
   it('promotes the tested develop head into main; a red or missing gate leaves main alone', async () => {
     const id = await m.addRelease(PROMOTE_YAML);
     const run = await m.promote(id);
