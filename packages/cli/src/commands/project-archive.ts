@@ -3,12 +3,7 @@
 // VM-774), `vibem project import <file>` creates a new project from one on this master. `vibem settings
 // export|import` does the same for the master's settings (task VM-1543).
 import { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from '@vibem/shared/light';
-import type {
-  ProjectArchive,
-  ProjectImportResult,
-  SettingsArchive,
-  SettingsImportResult,
-} from '@vibem/shared';
+import type { ProjectArchive, ProjectImportResult, SettingsArchive, SettingsImportResult } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { bytes } from './containers.js';
 
