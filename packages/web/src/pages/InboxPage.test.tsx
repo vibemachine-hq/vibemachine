@@ -552,13 +552,13 @@ describe('system health items (VM-145)', () => {
 
   it('self-test items are one family per check, not one for every doctor: key (VM-604)', () => {
     const h = (id: string, dedup_key: string) => item({ id, type: 'health', status: 'open', dedup_key });
-    const env1 = h('01JITEM000000000000000000D', 'doctor:environment.01JENV00000000000000000001');
-    const env2 = h('01JITEM000000000000000000E', 'doctor:environment.01JENV00000000000000000002');
+    const env1 = h('01JITEM000000000000000000D', 'doctor:account.01JACCT0000000000000000001');
+    const env2 = h('01JITEM000000000000000000E', 'doctor:account.01JACCT0000000000000000002');
     const off1 = h('01JITEM000000000000000000F', 'doctor:node.connection@01JNODE0000000000000000001');
     const off2 = h('01JITEM000000000000000000G', 'doctor:node.connection@01JNODE0000000000000000002');
     const clock = h('01JITEM000000000000000000H', 'doctor:node.clock@01JNODE0000000000000000001');
     const disk = h('01JITEM000000000000000000J', 'doctor:disk');
-    expect(checkPrefix(env1)).toBe('doctor:environment');
+    expect(checkPrefix(env1)).toBe('doctor:account');
     expect(checkPrefix(off1)).toBe('doctor:node.connection');
     expect(checkPrefix(clock)).toBe('doctor:node.clock');
     expect(checkPrefix(disk)).toBe('doctor:disk');

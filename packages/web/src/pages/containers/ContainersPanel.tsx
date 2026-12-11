@@ -148,7 +148,7 @@ export function ContainersPanel(
   const silent = known ? silentNodes(known) : [];
   const emptyText = scope.project
     ? // The body says what will appear, not the title again (VM-412).
-      `Runs, test stacks and environments of this project create them on ${silent.length ? 'the reachable nodes' : 'its nodes'}; they show here while they exist.`
+      `Runs, test stacks and browser sessions of this project create them on ${silent.length ? 'the reachable nodes' : 'its nodes'}; they show here while they exist.`
     : 'This node reported no containers, images or volumes.';
   const head = (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -217,7 +217,7 @@ export function ContainersPanel(
   if (scope.project && empty && known && (known.length === 0 || silent.length === known.length)) {
     return known.length === 0 ? (
       <EmptyState title="No node yet">
-        <p>Runs, test stacks and environments of this project start their containers on a node; add one to run them.</p>
+        <p>Runs, test stacks and browser sessions of this project start their containers on a node; add one to run them.</p>
         <div className="mt-3 flex justify-center">
           <Button kind="primary" onClick={() => setAddingNode(true)}>
             <Plus size={14} aria-hidden /> Add node

@@ -123,7 +123,7 @@ export function RegistrySettings({
         <span className="block max-w-[72ch]">
           {layer === 'project'
             ? "Where this project's images live. Override the platform registry to send them elsewhere."
-            : "Where built images live: project run images and environment-deploy images; VibeMachine's own images come from GHCR."}
+            : "Where built images live: project run images and images that pipelines build and deploy; VibeMachine's own images come from GHCR."}
         </span>
       </p>
       <ConfigTable
@@ -208,7 +208,7 @@ function WhatItAdds() {
       <h3 className="mb-1.5 text-[13px] font-semibold">What a registry adds</h3>
       <ul className="list-disc space-y-1 pl-4.5 text-tx2">
         <li>A node pulls a project's run image that another node built, instead of building it again.</li>
-        <li>Environment deploys pull the exact image that was tested; images survive a node reinstall.</li>
+        <li>Pipeline deploys pull the exact image that was tested; images survive a node reinstall.</li>
       </ul>
       <p className="mt-2 text-[12px] text-tx3">
         Without one nothing changes: every node builds and keeps its own images. The built-in registry needs no setup —

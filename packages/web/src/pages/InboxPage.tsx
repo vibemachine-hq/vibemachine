@@ -250,13 +250,13 @@ export function autoResolveLead(type: InboxItem['type'], iso: string, now = Date
   return sameDay(iso, new Date(now).toISOString()) ? 'default applies at ' : 'default applies ';
 }
 
-/** Self-test checks with one reading per object (`environment.<id>`, `account.<id>`, `tls.<name>`; doctor/checks.ts). */
-const PER_OBJECT_CHECKS = new Set(['environment', 'account', 'tls']);
+/** Self-test checks with one reading per object (`account.<id>`, `tls.<name>`; doctor/checks.ts). */
+const PER_OBJECT_CHECKS = new Set(['account', 'tls']);
 
 /**
  * The check family of a health item (task VM-447, "all N like this"): `guard:01M…` → `guard`. Self-test items
  * (`doctor:<check>[@<node>]`) are one family per check (VM-604): `doctor:node.connection@N1` → `doctor:node.connection`,
- * `doctor:environment.<id>` → `doctor:environment` — a node going offline never shares a family with an environment.
+ * `doctor:account.<id>` → `doctor:account` — a node going offline never shares a family with an account.
  */
 export function checkPrefix(item: Pick<InboxItem, 'dedup_key'>): string | null {
   const key = item.dedup_key;

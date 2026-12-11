@@ -1,6 +1,7 @@
 /**
  * The node's deploy targets (VM-257), read-only: what its hello listed from the owner's `deploy-targets.json` on the
- * host (SPEC §17.12) — the targets deployments may use there, and the entries the node refused with why. Editing
+ * host (SPEC §17.45.8) — the targets pipeline node steps with a `docker_target` may use there, and the entries the
+ * node refused with why. Editing
  * stays on the host: no master or run can widen a target.
  */
 import type { Node } from '@vibem/shared';
@@ -16,7 +17,8 @@ export function NodeDeployTargetsCard({ node: n }: { node: Node }) {
       ) : t.names.length === 0 && t.refused.length === 0 ? (
         <Note>
           None. The owner declares them on this node in <span className="font-mono">deploy-targets.json</span> (its data
-          dir); an environment with a target deploys only on a node that lists it.
+          dir); a pipeline node step with a <span className="font-mono">docker_target</span> runs only on a node that
+          lists it.
         </Note>
       ) : (
         <div className="flex flex-col gap-3 px-4 py-3 text-[13px]">

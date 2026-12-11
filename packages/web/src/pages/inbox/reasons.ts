@@ -103,7 +103,7 @@ export function reasonAction(item: ReasonItem, key: string): ReasonAction {
     placeholder: 'Say why; it goes to the thread and the waiting run…',
     chips:
       item.type === 'approval'
-        ? ['Wait for the freeze to end', 'Tests are not enough', 'Wrong environment']
+        ? ['Wait for the freeze to end', 'Tests are not enough', 'Wrong target']
         : key === 'discard'
           ? ['Not needed', 'Already done elsewhere']
           : [],

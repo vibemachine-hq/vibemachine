@@ -506,7 +506,7 @@ test-stack row has an accent left edge, 8 % accent tint and the pill "orphaned �
 table (base → project image, current pill, digest, node, size, last used, rebuild/delete) and Volumes table (kind tag,
 size, last used). `PrunePreview` dialog via Tweak `prune`. The node page "Docker" variant was not drawn: reuse the same
 table filtered by node plus an "Unmanaged" read-only group (no row actions, gray pill "unmanaged").
-Project → Containers: grouped table by kind (run, test stack, environment, browser, terminal, MCP install) with
+Project → Containers: grouped table by kind (run, test stack, browser, terminal, MCP install) with
 node, image, state pill, uptime, CPU/RAM meters, ports, created_by; row actions logs / terminal / stop / restart /
 remove; orphaned rows flagged with the accent. Below: Images (lineage base → project image, digest, size, last used,
 rebuild / delete) and Volumes (kind, size, last used). Node page gets the same in a "Docker" section, with an

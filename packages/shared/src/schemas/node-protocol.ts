@@ -117,7 +117,7 @@ export const NodeHelloInfo = named(
         docker: z.boolean().optional(),
         /**
          * Node deploy targets the owner declared in the node's `deploy-targets.json` (protocol 31, VM-231): a
-         * deployment to an environment with `deploy.target` runs only on a node that lists it.
+         * pipeline node step with a `docker_target` runs only on a node that lists it (SPEC §17.45.8).
          */
         deploy_targets: z.array(z.string().max(64)).max(64).optional(),
         /** The master's in-process node (task VM-448): it runs the master's own image, so it is never updated. */
@@ -128,7 +128,7 @@ export const NodeHelloInfo = named(
         smoke_run: z.boolean().optional(),
         /**
          * Entries of `deploy-targets.json` the node refused, with why (VM-257): shown on the node page and in the
-         * error of a deployment whose target no node has. `*` = the whole file.
+         * error of a pipeline step whose target no node has. `*` = the whole file.
          */
         deploy_targets_refused: z
           .array(z.object({ name: z.string().max(64), reason: z.string().max(500) }))
