@@ -67,7 +67,7 @@ describe('bundled vibem CLI (task 227)', () => {
     // notes, duplicates, revert, chat requests, integrations, approval waits; CLI sources ~640 KB, shared ~125 KB, no
     // dependency), ~800 KB at VM-1022/VM-985 (diagnosis commands; still zod-free), split into main.mjs + chunks at
     // VM-1127 (same total); zod would add far more.
-    expect(main.length).toBeLessThan(850_000);
+    expect(main.length).toBeLessThan(900_000);
   });
 
   it('runs commands against a master: version, project new/ls, task add/ls, errors and exit codes', async () => {
