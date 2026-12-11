@@ -140,7 +140,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
 
   await step(
     page,
-    'expected states log no failed request: no run image, unknown chat and project, global controller (VM-616)',
+    'expected states log no failed request: the registry page, unknown chat and project, global controller (VM-616)',
     async () => {
       // Stricter than watch(): every console error counts, "Failed to load resource" (a 4xx the UI handles) too.
       const strict: string[] = [];
@@ -155,17 +155,12 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
       page.on('response', onResponse);
       try {
         const screens: [string, string, () => Promise<void>][] = [
-          // The seeded master has no VIBEM_RUN_IMAGE.
+          // The registry page of a master without VIBEM_RUN_IMAGE: no run image card any more (VM-1581: VibeMachine's
+          // images come only from GHCR), the project registry card loads without a failed request.
           [
             '/settings/registry',
-            'vm616-registry-no-run-image',
-            () =>
-              expect(
-                page
-                  .locator('section', { hasText: 'Run images' })
-                  .getByText(/no run image \(VIBEM_RUN_IMAGE is not set\)/)
-                  .first(),
-              ).toBeVisible(),
+            'vm616-registry',
+            () => expect(page.getByText('Container registry').first()).toBeVisible(),
           ],
           [
             '/projects/shop/chats/01JNOSUCHCHAT0000000000000',
