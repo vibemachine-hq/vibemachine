@@ -60,6 +60,24 @@ function quiet(...streams) {
   for (const s of streams) s.on('error', () => s.destroy());
 }
 
+// Tunnels and forwards notice a dead peer (VM-1560): a half-open connection (the master restarted, a NAT entry gone)
+// otherwise stalls the run's git or CLI forever. TCP keepalive ends it within about a minute without cutting
+// connections that are merely idle; an upstream that does not accept within CONNECT_MS is given up.
+const KEEPALIVE_MS = 30000;
+const CONNECT_MS = 30000;
+function keepAlive(...sockets) {
+  for (const s of sockets) s.setKeepAlive(true, KEEPALIVE_MS);
+}
+function connectWithTimeout(port, host, onConnect) {
+  const up = connect(port, host, () => {
+    up.setTimeout(0);
+    onConnect && onConnect();
+  });
+  up.setTimeout(CONNECT_MS, () => up.destroy(new Error('connect timeout')));
+  keepAlive(up);
+  return up;
+}
+
 const server = createServer((req, res) => {
   quiet(req, res);
   let url;
@@ -111,7 +129,8 @@ server.on('connect', (req, socket, head) => {
     return;
   }
   let established = false;
-  const up = connect(target.port, target.host, () => {
+  keepAlive(socket);
+  const up = connectWithTimeout(target.port, target.host, () => {
     if (socket.destroyed) return up.destroy();
     established = true;
     socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
@@ -134,7 +153,8 @@ for (const f of forwards) {
   const fw = createTcpServer((client) => {
     quiet(client);
     log({ kind: 'forward', port: f.port, target: f.target });
-    const up = connect(t.port, t.host);
+    keepAlive(client);
+    const up = connectWithTimeout(t.port, t.host);
     quiet(up);
     client.pipe(up);
     up.pipe(client);

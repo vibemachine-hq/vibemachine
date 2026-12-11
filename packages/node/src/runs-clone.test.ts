@@ -459,6 +459,64 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(logs.join('\n')).toMatch(/has no clone step; the node prepares the repos/);
   });
 
+  it('VM-1560: two concurrent clones of the same repo both finish, and a third right after them', async () => {
+    const root = join(tmp, 'nodes');
+    const runtime = new ViewingRuntime('fake');
+    const calls: CloneStepRequest[] = [];
+    const ex = executor(runtime, new WorkspaceManager(root, undefined, { protocols: ['file'] }), {
+      cloneStep: hostCloneStep(calls),
+    });
+    const head = pushToRemote({ 'c.md': 'c\n' }, 'before the concurrent runs');
+    const [a, b, c] = ['01M8A00000000000000000CCR1', '01M8A00000000000000000CCR2', '01M8A00000000000000000CCR3'];
+    runtime.script({ output: codexOutput, exitCode: 0 });
+    runtime.script({ output: codexOutput, exitCode: 0 });
+    runtime.script({ output: codexOutput, exitCode: 0 });
+    // Half a second apart in production; here at once.
+    await Promise.all([ex.start(run(a!)), ex.start(run(b!))]);
+    await until(() => !!exitOf(a!) && !!exitOf(b!));
+    await ex.start(run(c!));
+    await until(() => !!exitOf(c!));
+    for (const id of [a!, b!, c!]) expect(exitOf(id)?.outcome, exitOf(id)?.reason ?? '').toBe('succeeded');
+    expect(calls.map((x) => x.run.id).sort()).toEqual([a, b, c]);
+    expect(runtime.views.map((v) => v.head)).toEqual([head, head, head]);
+    expect(runtime.views.every((v) => v.cloned)).toBe(true);
+  });
+
+  it('VM-1560: a clone step without progress fails fast with the stage; it does not block the next clone', async () => {
+    const root = join(tmp, 'nodes');
+    const runtime = new ViewingRuntime('fake');
+    const calls: CloneStepRequest[] = [];
+    const real = hostCloneStep(calls);
+    const hung = '01M8A00000000000000000HNG1';
+    const ex = executor(runtime, new WorkspaceManager(root, undefined, { protocols: ['file'] }), {
+      // The first run's clone hangs in the pack (a dead connection): it prints a progress marker, then nothing.
+      cloneStep: (req, line) => {
+        if (req.run.id !== hung) return real!(req, line);
+        line('vibem: clone: started 1 repo(s)');
+        line('vibem: clone: progress {"repo":"workspace","stage":"pack"}');
+        return new Promise((resolve) => req.signal.addEventListener('abort', () => resolve(143), { once: true }));
+      },
+      cloneWatch: { idleMs: 200 },
+    });
+    const next = '01M8A00000000000000000HNG2';
+    runtime.script({ output: codexOutput, exitCode: 0 });
+    const t0 = Date.now();
+    await ex.start(run(hung));
+    // The next run starts while the first one hangs.
+    await ex.start(run(next));
+    await until(() => !!exitOf(hung) && !!exitOf(next));
+    expect(Date.now() - t0).toBeLessThan(8000);
+    expect(exitOf(hung)?.outcome).toBe('failed');
+    expect(exitOf(hung)?.reason).toMatch(
+      /^clone failed \(workspace\): the clone step made no progress for 0 s \(workspace, stage: pack\); stopped/,
+    );
+    const failed = steps.find((s) => s.run_id === hung && s.step === 'workspace' && s.state === 'failed');
+    expect(failed?.output).toContain('the run can be retried');
+    expect(exitOf(next)?.outcome, exitOf(next)?.reason ?? '').toBe('succeeded');
+    // The hung run's agent never started; the next one did.
+    expect(runtime.views.map((v) => v.spec.runId)).toEqual([next]);
+  });
+
   it('a kept session (resume) keeps its clone and does not clone again; a new session clones', async () => {
     const root = join(tmp, 'nodes');
     const wm = new WorkspaceManager(root, undefined, { protocols: ['file'] });
