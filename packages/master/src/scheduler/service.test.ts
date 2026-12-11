@@ -162,6 +162,46 @@ describe('Scheduler (task 48)', () => {
     expect(mdb.repos.runs.list({ project_id: p.id }).map((r) => r.mode)).toEqual(['test']);
   });
 
+  it('review tasks behind a held merge (VM-1540): no test run starts, the status says why; after the merge it does', async () => {
+    node('pi', 5);
+    const p = project('held', { work: false });
+    const dev = mdb.repos.runs.create({
+      project_id: p.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    mdb.repos.runs.update(dev.id, {
+      status: 'succeeded',
+      started_at: new Date(now - 2 * HOUR).toISOString(),
+      ended_at: new Date(now - HOUR).toISOString(),
+    } as never);
+    const hold = mdb.repos.tasks.create({
+      project_id: p.id,
+      title: `Owner review before merging run ${dev.id} (untrusted input)`,
+      type: 'merge',
+      status: 'backlog',
+      untrusted: true,
+      labels: ['merge', 'untrusted'],
+    } as never);
+    for (const title of ['A', 'B', 'C', 'D', 'E']) {
+      mdb.repos.tasks.create({ project_id: p.id, title, status: 'review', depends_on: [hold.id] } as never);
+    }
+    for (const concurrent_test of [false, true]) {
+      mdb.repos.projects.update(p.id, { config_overrides: { parallel: { concurrent_test } } } as never);
+      const s = scheduler();
+      expect((await s.tick()).started).toEqual([]);
+      expect(s.status().projects.find((x) => x.slug === 'held')?.reason).toContain(
+        `test waits: review tasks wait for the owner's merge review ${hold.key}`,
+      );
+    }
+    expect(mdb.repos.runs.list({ project_id: p.id }).map((r) => r.mode)).toEqual(['dev']);
+    // The owner merges: the hold task is done and the next pass starts the test session.
+    mdb.repos.tasks.update(hold.id, { status: 'done' });
+    expect((await scheduler().tick()).started).toMatchObject([{ project: 'held', mode: 'test' }]);
+  });
+
   it('mode windows (VM-188): concurrent testing starts no explicit dev run while dev is closed', async () => {
     node('pi', 5);
     const p = project('conc');

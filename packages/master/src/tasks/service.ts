@@ -413,6 +413,14 @@ export class TaskService {
     return this.select(projectId, 'test', { runId, count: true }).count ?? 0;
   }
 
+  /**
+   * How many review tasks a new test run could take now (VM-1540): counted like {@link next} without a run, so tasks
+   * behind a held merge, an unmerged branch or a pending dependency do not count.
+   */
+  testableCount(projectId: string): number {
+    return this.select(projectId, 'test', { count: true }).count ?? 0;
+  }
+
   /** Whether a ready node has every device of `labels` usable and free for the project's runs (VM-2). */
   private devicesAvailable(projectId: string, labels: readonly string[]): boolean {
     const { devices, nodes } = this.repos;

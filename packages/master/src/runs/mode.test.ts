@@ -255,3 +255,83 @@ describe('selectMode over tasks and runs', () => {
     db.close();
   });
 });
+
+describe('tasks in review no test run can take (VM-1540)', () => {
+  it('make no test due on the counters, and the reason says why test waits', () => {
+    const held = "review tasks wait for the owner's merge review P-9";
+    const pick = (over: Partial<ModeInput>) => chooseMode({ ...base, testHeld: held, ...over });
+    // The review threshold, the count trigger and the max hours would each make a test due.
+    expect(pick({ review: 7, devRunsSinceTest: 3, lastTestAt: hoursAgo(9), untestedSince: hoursAgo(5) })).toEqual({
+      mode: 'dev',
+      reason: `dev task ready; test waits: ${held}`,
+    });
+    expect(pick({ dev: false, review: 2, devRunsSinceTest: 3 })).toEqual({
+      mode: null,
+      reason: `no work in any mode; test waits: ${held}`,
+    });
+    // A forced test still runs (the owner's choice).
+    expect(pick({ forced: 'test', review: 2 }).mode).toBe('test');
+  });
+
+  it('selectMode: review tasks behind a held merge wait for the owner; once it is merged a test is due again', () => {
+    const db = memoryDb();
+    const project = db.repos.projects.create({ slug: 'p', name: 'P' });
+    const r = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    db.repos.runs.update(r.id, { started_at: hoursAgo(2), ended_at: hoursAgo(1) } as never);
+    const hold = db.repos.tasks.create({
+      project_id: project.id,
+      title: 'Owner review before merging run X (untrusted input)',
+      type: 'merge',
+      status: 'backlog',
+      untrusted: true,
+      labels: ['merge', 'untrusted'],
+    } as never);
+    for (const title of ['A', 'B']) {
+      db.repos.tasks.create({ project_id: project.id, title, status: 'review', depends_on: [hold.id] } as never);
+    }
+    db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
+    const tasks = new TaskService({ db });
+    const alternation = { test_every_runs: 1, test_max_hours: 4, test_review_threshold: 2, review_gate: true };
+    const pick = () => selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW);
+    const why = `review tasks wait for the owner's merge review ${hold.key}`;
+    expect(pick()).toMatchObject({
+      mode: 'dev',
+      reason: `dev task ready; test waits: ${why}`,
+      inputs: { review: 2, test_work: false, test_held: why },
+    });
+    // Parallel test sessions count only what a test run can take (the scheduler's testBacklog).
+    expect(tasks.testableCount(project.id)).toBe(0);
+    // The owner merges: the hold task is done, the review tasks are test work again.
+    db.repos.tasks.update(hold.id, { status: 'done' });
+    const after = pick();
+    expect(after).toMatchObject({ mode: 'test', reason: '2 tasks in review (threshold 2)' });
+    expect(after.inputs?.test_held).toBeUndefined();
+    expect(tasks.testableCount(project.id)).toBe(2);
+    db.close();
+  });
+
+  it('other blockers are named from the test selection', () => {
+    const db = memoryDb();
+    const project = db.repos.projects.create({ slug: 'p', name: 'P' });
+    const dep = db.repos.tasks.create({ project_id: project.id, title: 'Dep', status: 'ready' } as never);
+    const t = db.repos.tasks.create({
+      project_id: project.id,
+      title: 'A',
+      status: 'review',
+      depends_on: [dep.id],
+    } as never);
+    const tasks = new TaskService({ db });
+    const alternation = { test_every_runs: null, test_max_hours: 4, test_review_threshold: 1, review_gate: true };
+    expect(selectMode({ repos: db.repos, tasks }, project.id, { alternation }, null, NOW)).toMatchObject({
+      mode: 'dev',
+      inputs: { test_held: `no task in review can be verified now: ${t.key} waits for ${dep.key} (ready)` },
+    });
+    db.close();
+  });
+});

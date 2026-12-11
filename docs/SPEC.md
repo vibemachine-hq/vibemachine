@@ -1801,6 +1801,14 @@ make a test due at once and hold the other streams (reason `oldest untested run 
 the choice and its inputs; the reason is recorded in the `run.queued` event (decision of 2026-11-26). Without work the
 reason names what ready dev tasks wait for (`no work in any mode; ready dev tasks wait: FIR-1 needs devices esp32 (none
 free on a ready node)` — a device, a GPU, a dependency; task VM-398), also in `GET /scheduler`.
+**Review tasks no test run can take (task VM-1540):** when tasks wait in review but none is test work (each waits for
+a merge held for the owner's review — its hold task, VM-856 —, an unmerged branch or a pending dependency), no test is
+due on the counters (threshold, count, hours) and no verify fallback starts one: such a run would end at once, and
+repeated empty runs raised "runs without progress" items. `inputs.test_held` and the reason (`dev task ready; test
+waits: review tasks wait for the owner's merge review VM-1532`; without dev work `no work in any mode; test waits: …`)
+say why, also in `GET /scheduler`; the held-merge approval card stays the one inbox item. Once the owner merges (the
+hold task is done) the next pass starts the test. Parallel test sessions (VM-333) count only review tasks a test run
+can take. An owner-forced test (`--mode test`) still runs.
 **Mode windows (task VM-188):** `schedule.mode_windows.{dev,test,merge}` (`HH:MM-HH:MM` lists in the owner time zone,
 inside the project's `work_windows`; empty = any time). The choice skips a mode outside its windows — a waiting merge
 task or a due test does not hold the project, the next mode with work runs (e.g. tests only at night, dev by day); with

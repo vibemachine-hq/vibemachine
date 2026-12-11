@@ -985,6 +985,11 @@ export const NextModeView = named(
         test_work: z.boolean(),
         /** Tasks in review. */
         review: z.int().min(0),
+        /**
+         * Why none of the tasks in review can be verified now (VM-1540: a merge held for the owner's review, an
+         * unmerged branch, a pending dependency); absent otherwise. Test is not due on the counters while it is set.
+         */
+        test_held: z.string().optional(),
         /** Dev runs that ended since the last test run started (running ones do not count, VM-771). */
         dev_runs_since_test: z.int().min(0),
         /** The last test run's start; without one (`ever_tested` false) the first dev run's start. */

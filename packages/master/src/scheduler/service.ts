@@ -1056,7 +1056,7 @@ export class Scheduler {
     if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
     // Something to verify (tasks in review, dev runs since the last test) — not merely ready `any`-mode tasks, which
     // could be the paused lane's own work.
-    const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+    const verify = canVerify(choice);
     if (verify) return { starts: [{ body: { mode: 'test' }, lane: null }] };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
@@ -1112,7 +1112,7 @@ export class Scheduler {
     if (room > 0 && !mainBusy && hasWork(null)) starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
     if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
     // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
-    const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+    const verify = canVerify(choice);
     if (verify && canTest) return { starts: [{ body: { mode: 'test' }, ...laneOpt(null) }] };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
@@ -1192,6 +1192,13 @@ function streamOf(mode: string, st: { body: RunStart; lane?: Lane | null }): Wai
   return m === 'dev' && st.lane ? { mode: m, lane: { id: st.lane.id, key: st.lane.key } } : { mode: m };
 }
 
+/**
+ * Something a test run could verify when dev cannot start (tasks in review, dev runs since the last test) — not while
+ * every task in review waits for something a test run cannot do (VM-1540: such a run ends at once).
+ */
+const canVerify = (choice: ModeChoice): boolean =>
+  !!choice.inputs && !choice.inputs.test_held && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+
 const runRef = (r: Pick<Run, 'id' | 'mode'>) => `${r.mode} run ${r.id.slice(-6).toUpperCase()}`;
 
 /**
@@ -1226,6 +1233,7 @@ export function waitReasons(input: {
     const i = choice.inputs;
     const testDue =
       i !== undefined &&
+      !i.test_held &&
       i.review > 0 &&
       i.review >= i.alternation.test_review_threshold &&
       (i.test_work || i.dev_runs_since_test > 0);
@@ -1233,7 +1241,7 @@ export function waitReasons(input: {
   } else if (choice.mode === 'merge' && !testing) {
     // The merge run is active; a due test follows it.
     const i = choice.inputs;
-    if (i && i.review > 0 && i.review >= i.alternation.test_review_threshold) {
+    if (i && !i.test_held && i.review > 0 && i.review >= i.alternation.test_review_threshold) {
       out.push(`test waits: ${runRef(mergeRun!)} running`);
     }
   } else if (choice.mode === 'test' && !testing) {

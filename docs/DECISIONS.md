@@ -4536,3 +4536,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   does not tell the project's App/owner apart reliably, and a writer can push code anyway. The untrusted-merge card says
   why each source is untrusted. The CI-failure intake follows the same rule: a fork's failed workflow job, even on a
   branch named `develop`, files no task (when its run cannot be read, only a failure at the branch head counts).
+- **2026-12-11 — No test run for review tasks no test run can take (task VM-1540).** Review tasks behind a merge held
+  for the owner's review (VM-856) made the scheduler start test runs that ended within seconds ("no actionable task"),
+  in waves stopped only by the stall cooldown, each wave raising "runs without progress" items (2026-12-10/11, holds
+  VM-1532/VM-1536). The mode choice now counts only review tasks a test run can take: with review tasks but no test work,
+  test is not due on the counters and waits with the reason (`inputs.test_held`), the held-merge card being the one item;
+  the next pass after the owner's merge starts the test. A test is no longer due merely because dev runs ended since the
+  last one while every review task is held — the suites run again with the next verifiable work.

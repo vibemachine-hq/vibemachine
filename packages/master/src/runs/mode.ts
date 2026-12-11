@@ -4,7 +4,8 @@
  * `test_every_runs` dev runs when that count trigger is set, or `test_max_hours` after the oldest untested dev run ended —
  * VM-771: untested work is never older than that, not "a test every n hours of wall clock") or when there is only test
  * work → `dev` when a dev task is actionable → nothing (no work in any mode). The counters come from the run history;
- * nothing extra is stored.
+ * nothing extra is stored. Tasks in review that no test run can take (VM-1540: behind a merge held for the owner's
+ * review, unmerged, waiting for a dependency) make no test due: the choice says why test waits instead.
  */
 import {
   inWorkWindows,
@@ -12,6 +13,7 @@ import {
   type Config,
   type NextModeView,
   type ScheduledMode,
+  type Task,
   type WorkMode,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -27,6 +29,11 @@ export interface ModeInput {
   test: boolean;
   /** Tasks in `review`. */
   review: number;
+  /**
+   * Why no task in review can be verified now although some are (VM-1540: a held merge, an unmerged branch, a pending
+   * dependency); set only then. Test is not due on the counters while it is set.
+   */
+  testHeld?: string | null;
   /**
    * Dev runs that ended after the last test run started (all ended ones when no test ran yet). A dev run still running
    * has produced nothing to test yet and does not count (VM-771).
@@ -86,11 +93,19 @@ export function chooseMode(i: ModeInput): ModeChoice {
 
 /** {@link chooseMode} without a forced mode, skipping modes outside their windows. */
 function chooseOpen(i: ModeInput): ModeChoice {
+  const choice = chooseUnheld(i);
+  // VM-1540: say why the tasks in review are not verified (`vibem run scheduler`, the next-mode view).
+  if (!i.testHeld || choice.mode === 'test') return choice;
+  return { ...choice, reason: `${choice.reason}; test waits: ${i.testHeld}` };
+}
+
+function chooseUnheld(i: ModeInput): ModeChoice {
   const open = (m: WorkMode) => !i.closed?.[m];
   if (i.merge && open('merge')) return { mode: 'merge', reason: 'a merge task is waiting' };
   const a = i.alternation;
-  // Something to test: tasks in review/test tasks, or dev runs since the last test (the suites run anyway).
-  if (open('test') && (i.test || i.devRunsSinceTest > 0)) {
+  // Something to test: tasks in review/test tasks, or dev runs since the last test (the suites run anyway) — not when
+  // every task in review waits for something a test run cannot do (VM-1540): such a run would end at once.
+  if (open('test') && !i.testHeld && (i.test || i.devRunsSinceTest > 0)) {
     if (i.review >= a.test_review_threshold) {
       return { mode: 'test', reason: `${i.review} tasks in review (threshold ${a.test_review_threshold})` };
     }
@@ -170,6 +185,7 @@ export function selectMode(
     alternation: config.alternation,
     ...(config.schedule ? { closed: closedModes(config.schedule, now) } : {}),
   };
+  if (input.review > 0 && !input.test) input.testHeld = heldReview(deps, projectId);
   const choice = chooseMode(input);
   // No work: say what the ready dev tasks wait for (a device, a GPU, a dependency — VM-398), else it reads like an
   // empty backlog. Only then: the explanation costs a pass over the project's tasks.
@@ -185,6 +201,7 @@ export function selectMode(
       dev_work: input.dev,
       test_work: input.test,
       review: input.review,
+      ...(input.testHeld ? { test_held: input.testHeld } : {}),
       dev_runs_since_test: input.devRunsSinceTest,
       last_test_at: input.lastTestAt,
       untested_since: input.untestedSince,
@@ -192,4 +209,32 @@ export function selectMode(
       alternation: config.alternation,
     },
   };
+}
+
+/** Open hold tasks of merges held for the owner's review (VM-856): type merge, labelled `untrusted`. */
+const isMergeHold = (t: Task | undefined): t is Task =>
+  !!t && t.type === 'merge' && t.labels.includes('untrusted') && !['done', 'cancelled'].includes(t.status);
+
+/**
+ * Why the project's tasks in review cannot be verified now (VM-1540), for a project with some in review and no test
+ * work: the owner's merge reviews they wait for (hold tasks, VM-856), else the test selection's own blockers.
+ */
+export function heldReview(
+  deps: { repos: Pick<Repositories, 'tasks'>; tasks: Pick<TaskService, 'next'> },
+  projectId: string,
+): string {
+  const holds = new Set<string>();
+  for (const t of deps.repos.tasks.list(projectId, { status: 'review' })) {
+    for (const id of t.depends_on) {
+      const dep = deps.repos.tasks.get(id);
+      if (isMergeHold(dep)) holds.add(dep.key);
+    }
+  }
+  if (holds.size > 0) {
+    const keys = [...holds];
+    return `review tasks wait for the owner's merge review ${keys.slice(0, 5).join(', ')}${keys.length > 5 ? ` and ${keys.length - 5} more` : ''}`;
+  }
+  const why = deps.tasks.next(projectId, 'test', { explain: true }).reason ?? '';
+  const blockers = why.match(/^no actionable test task[^:]*: (.+)$/s)?.[1];
+  return blockers ? `no task in review can be verified now: ${blockers}` : 'no task in review can be verified now';
 }

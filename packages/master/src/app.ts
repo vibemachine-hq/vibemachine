@@ -3077,8 +3077,10 @@ export async function buildApp({
       },
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
-      // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait.
-      testBacklog: (projectId: string) => unclaimedReview(db.repos, projectId),
+      // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait — ones a test run can take
+      // (VM-1540: not those behind a held merge or a pending dependency).
+      testBacklog: (projectId: string) =>
+        Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
       // Side modes (VM-112): a side run starts only when a task of its types is ready.
       sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
       // Design variants (VM-504): splits designs into variant subtasks and lists those to start, one run each.
