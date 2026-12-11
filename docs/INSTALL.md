@@ -327,7 +327,19 @@ along, export them on the old master and import them on the new one (owner token
    which names exist already (skipped; `--replace` overwrites them) and which projects are missing (matched by slug;
    the secret is stored without them). Then the same without `--dry-run`. A project imported later: run the import
    again with `--replace` to scope its secrets. Projects whose secrets are still missing say so on import.
-5. Delete the secrets file when the new master runs.
+5. **Integrations and accounts** (new master): they are not in any export. Write them down on the old master first
+   (`vibem integration ls --json`, `vibem account ls --json`, `vibem config get --global --json`), then add them
+   again with the same secret names (`--token-secret <NAME>`, `--secret <NAME>`); `vibem integration add … --test`
+   shows that the imported secret works.
+6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL and
+   keeps the project on the built-in provider until you move it:
+   `vibem project move-git <project> --to <integration> --dry-run`, then without `--dry-run`. Resume such a project
+   only after that.
+7. Delete the secrets file when the new master runs.
+
+Not in a project archive: task notes, project pipelines and the global controller's own workspace — re-create them
+by hand, or restore the full backup of the old master in a throwaway instance to read them. A project's archive must
+stay below the import limit of 64 MiB: without `--transcripts` it is much smaller.
 
 Both secret calls are owner-only (controllers and runs get 403) and recorded in the activity log by name
 (`secret.exported`, `secret.imported`).
