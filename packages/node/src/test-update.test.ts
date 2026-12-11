@@ -48,4 +48,27 @@ describe('test update knobs (VM-466)', () => {
     if (off instanceof Error) throw off;
     expect(off.arch).toBeNull();
   });
+
+  it('claim an older build until updated; a failing smoke restore goes back to it (VM-1593)', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'vibem-tu-'));
+    expect(testUpdateKnobs({ VIBEM_TEST_BUILD_COMMIT: 'abc1234' }, dir)).toBeInstanceOf(Error);
+    expect(testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_BUILD_COMMIT: 'not a sha' }, dir)).toBeInstanceOf(Error);
+    const k = testUpdateKnobs(
+      {
+        VIBEM_TESTING: '1',
+        VIBEM_TEST_BUILD_COMMIT: 'abc1234',
+        VIBEM_TEST_FAKE_SELF_UPDATE: '1',
+        VIBEM_TEST_FAIL_SMOKE: '1',
+      },
+      dir,
+    );
+    if (k instanceof Error) throw k;
+    expect(k.buildCommit()).toBe('abc1234');
+    expect(k.failSmoke).toBe(true);
+    await k.selfUpdate!({ image: 'ghcr.io/x/vibemachine:v1', registry: null, username: null, password: null });
+    expect(k.buildCommit()).toBeNull();
+    expect(k.finish(true).action).toBe('nothing');
+    expect(k.finish(false)).toMatchObject({ action: 'restoring' });
+    expect(k.buildCommit()).toBe('abc1234');
+  });
 });

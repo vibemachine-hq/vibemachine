@@ -46,8 +46,8 @@ import {
   type ConfigRefKind,
   nodeSetting,
   isSideMode,
-  imageTag,
   publishedImage,
+  masterUpdateHowTo,
 } from '@vibem/shared';
 import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
@@ -176,7 +176,7 @@ import {
   toolUpdateJob,
   toolUpdateRunner,
 } from './tools/updates.js';
-import { DockerEngine, npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
+import { npmRegistry, processMemory, realProbe as realNodeProbe, type ToolRegistry } from '@vibem/node';
 import { MilestoneService } from './milestones/index.js';
 import { registerInboxRoutes } from './api/inbox.js';
 import { registerChatFileRoutes, registerChatRequestRoutes } from './api/chat-requests.js';
@@ -192,6 +192,7 @@ import { ChatSecrets } from './runs/chat-secrets.js';
 import { InboxService } from './inbox/index.js';
 import { PIPELINE_GATE } from './inbox/service.js';
 import { MemoryService } from './memory/index.js';
+import { sweepStaleMemory } from './memory/stale.js';
 import { PromptService } from './prompts/index.js';
 import { registerPromptRoutes } from './api/prompts.js';
 import { registerMemoryRoutes } from './api/memory.js';
@@ -380,9 +381,7 @@ import {
   type ReleaseSource,
   type UpdatesConfig,
 } from './updates/release-check.js';
-import { MasterUpdater, masterUpdateStatus } from './updates/apply.js';
-import { ensureSelfUpdatePipeline } from './updates/self-update-pipeline.js';
-import { SelfTarget } from './pipelines/targets/self.js';
+import { masterUpdateStatus } from './updates/status.js';
 import { GitTarget } from './pipelines/targets/git.js';
 import { TOOLS_PROTOCOL } from './nodes/service.js';
 import { NodeLogService } from './nodes/node-log.js';
@@ -792,8 +791,6 @@ export async function buildApp({
   // The master update check (task VM-1334): a newer release of the master itself, shown in Settings and the digest.
   const updatesConfig = (): UpdatesConfig =>
     resolveConfig({ global: (db?.repos.config.get()?.data ?? {}) as ConfigOverrides }).config.updates;
-  // "Update now" (the self-update pipeline); set once the pipeline executor exists further down.
-  let masterUpdaterRef: MasterUpdater | undefined;
   const releaseCheck = db
     ? new MasterReleaseCheck({
         config: updatesConfig,
@@ -808,15 +805,6 @@ export async function buildApp({
             app.log.warn({ err }, 'updates digest');
           }
         },
-        onRelease: async (release) => {
-          if (!masterUpdaterRef?.info().configured) return;
-          const { run } = masterUpdaterRef.apply(
-            release.tag,
-            { kind: 'system', actor: 'system:auto-update' },
-            release.digest,
-          );
-          app.log.info({ tag: release.tag, run: run.id, status: run.status }, 'master update started (auto_apply)');
-        },
         log: (msg, err) => app.log.warn({ err }, msg),
       })
     : undefined;
@@ -828,7 +816,13 @@ export async function buildApp({
         now,
         master: () => {
           const release = releaseCheck?.available();
-          return release ? { current: masterBuildInfo.version, release } : null;
+          if (!release) return null;
+          const how = masterUpdateHowTo({
+            command: updatesConfig().command,
+            install: env.install ?? null,
+            tag: release.tag,
+          });
+          return { current: masterBuildInfo.version, release, command: how.command };
         },
       })
     : undefined;
@@ -3983,7 +3977,11 @@ export async function buildApp({
           db,
           ...(bus ? { events: bus } : {}),
           milestoneTouched: (id, actor) => milestones.refresh(id, actor),
-          taskSettled: (projectId, actor) => lanes.refresh(projectId, actor),
+          taskSettled: (projectId, actor) => {
+            lanes.refresh(projectId, actor);
+            // Decisions whose tasks are all finished go stale (VM-1595); lane closes sweep on their own.
+            sweepStaleMemory({ repos: db.repos, now, ...(bus ? { events: bus } : {}) }, projectId, actor);
+          },
           laneScope,
           pausedLanes,
           // A status set by the owner or a controller steers the running run holding the task (task VM-344); after
@@ -4256,6 +4254,7 @@ export async function buildApp({
             git: gitProvider,
             gitFor: projectGit,
             identity: (projectId) => projectConfigOf(db.repos, projectId).git.identity,
+            now,
             ...(bus ? { events: bus } : {}),
           }),
           taskService,
@@ -4574,17 +4573,6 @@ export async function buildApp({
               }),
             }
           : {};
-        // The self-update of an install.sh install on the master's own Docker (VM-1345); tests replace it.
-        const selfTarget = new SelfTarget({
-          install: env.install ?? null,
-          docker: new DockerEngine(),
-          backup: backups ? (log) => backups.backupNow('self-update', log) : undefined,
-          currentTag: () => imageTag(masterBuildInfo.image),
-          currentDigest: () => publishedImage(masterBuildInfo.image)?.digest ?? null,
-          selfContainer: process.env.HOSTNAME,
-          helperImage: process.env.VIBEM_SELF_UPDATE_HELPER_IMAGE?.trim() || undefined,
-          rawUrl: process.env.VIBEM_SELF_UPDATE_RAW_URL?.trim() || undefined,
-        });
         // Git steps (VM-1359): merge, tag and CI checks on the master through the project's repo host integration.
         const gitTarget = integrationOps
           ? {
@@ -4599,7 +4587,6 @@ export async function buildApp({
         stepTargets = {
           ...agentTarget,
           ...gitTarget,
-          self: selfTarget,
           ...(pipelineTargets ??
             (() => {
               const onNodes = nodeScripts ? nodeTargets(nodeScripts) : {};
@@ -4720,26 +4707,6 @@ export async function buildApp({
           registerPipelineHooks(api, pipelineTriggers);
         }
         registerPipelineRoutes(api, { repos: db.repos }, pipelines, pipelineRuns);
-        // "Update now" of the master (task VM-1334): the global self-update pipeline with TAG.
-        masterUpdaterRef = new MasterUpdater({ repos: db.repos, runs: pipelineRuns, install: env.install ?? null });
-        // An install.sh install gets that pipeline by itself (VM-1345): `self` steps, no SSH.
-        if (releaseCheck) {
-          app.addHook('onReady', async () => {
-            try {
-              const done = ensureSelfUpdatePipeline({
-                pipelines,
-                exists: () => !!db.repos.pipelines.getByName(null, 'self-update'),
-                install: env.install,
-                port: env.port,
-                createdBefore: () => releaseCheck.state().pipeline_created === true,
-                markCreated: () => releaseCheck.markPipelineCreated(),
-              });
-              if (done === 'created') app.log.info({ dir: env.install?.dir }, 'self-update pipeline created');
-            } catch (err) {
-              app.log.warn({ err }, 'self-update pipeline');
-            }
-          });
-        }
         // Web Push (task 86): subscriptions, test sends and the notifier on the event bus.
         const push = new PushService({
           repos: db.repos,
@@ -5109,6 +5076,16 @@ export async function buildApp({
           build: () => masterBuild,
           ...(bus ? { events: bus } : {}),
           ...(updateDigest ? { digest: updateDigest } : {}),
+          // follow_master (VM-1593): the node.update job (drain, swap, smoke, rollback); the service exists below.
+          ...(jobs
+            ? {
+                updateJobs: {
+                  latestJob: (nodeId: string) => nodeUpdates.latestJob(nodeId),
+                  enqueueAuto: (nodeId: string, target: { version: string; commit: string }) =>
+                    nodeUpdates.enqueueAuto(jobs, nodeId, target),
+                },
+              }
+            : {}),
         });
         // Manual node update (task VM-448): the master's published images (VM-1581), self-replace, verify.
         const allowInsecure = env.nodeSecretsInsecure === true;
@@ -5121,6 +5098,7 @@ export async function buildApp({
           // build has nothing to update to (VM-1581).
           refs: () => publishedNodeRefs(masterBuildInfo.image, env.runImage),
           ...(bus ? { events: bus } : {}),
+          ...(updateDigest ? { digest: updateDigest } : {}),
           allowInsecure,
           now,
         });
@@ -5133,7 +5111,7 @@ export async function buildApp({
           autoUpdater.tick(tz).catch((err: unknown) => api.log.warn({ err }, 'node auto-update failed'));
         };
         api.addHook('onReady', async () => {
-          autoUpdateTimer = setInterval(autoUpdateTick, 60_000);
+          autoUpdateTimer = setInterval(autoUpdateTick, autoUpdateTickMs(process.env));
           autoUpdateTimer.unref();
         });
         api.addHook('onClose', async () => clearInterval(autoUpdateTimer));
@@ -5296,33 +5274,19 @@ export async function buildApp({
         registerRoute(api, routes.getMasterStorage, { repos: db.repos }, () => storage.read());
         if (whatsNew)
           registerRoute(api, routes.getMasterUpdates, { repos: db.repos }, () => ({ items: whatsNew.list() }));
-        // The master update check and Update now (task VM-1334).
+        // The master update check and the command that installs a release (task VM-1334, VM-1582).
         if (releaseCheck) {
-          const updater = () =>
-            masterUpdaterRef ?? new MasterUpdater({ repos: db.repos, install: env.install ?? null });
           const status = () =>
             masterUpdateStatus({
               config: updatesConfig(),
               build: masterBuildInfo,
               check: releaseCheck,
-              apply: updater().info(),
+              install: env.install ?? null,
             });
           registerRoute(api, routes.getMasterUpdate, { repos: db.repos }, () => status());
           registerRoute(api, routes.checkMasterUpdate, { repos: db.repos }, async () => {
             await releaseCheck.check();
             return status();
-          });
-          registerRoute(api, routes.applyMasterUpdate, { repos: db.repos }, ({ body, principal }) => {
-            const tag = body.tag ?? releaseCheck.available()?.tag;
-            if (!tag) {
-              throw HttpError.conflict(
-                'no newer release is available (check first, or give the tag: vibem system update apply --tag <tag>)',
-              );
-            }
-            const kind = principal?.grant.kind === 'owner' ? 'owner' : 'controller';
-            // The digest the check found for that tag (VM-62): the pipeline deploys exactly that image.
-            const result = updater().apply(tag, { kind, actor: actorOf(principal) }, releaseCheck.digestOf(tag));
-            return { tag, ...result };
           });
         }
         if (dbStats) {
@@ -5827,3 +5791,12 @@ function setupPollMinutes(repos: Pick<Repositories, 'config'>): number {
 
 /** `2.1 GB` (stuck-placement items, VM-948). */
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+
+/**
+ * The node auto-update tick: every minute; a test master (`VIBEM_TESTING=1`) may shorten it with
+ * `VIBEM_TEST_AUTO_UPDATE_TICK_MS` (≥ 1000; cluster IT of VM-1593).
+ */
+export function autoUpdateTickMs(processEnv: NodeJS.ProcessEnv): number {
+  const ms = Number(processEnv.VIBEM_TEST_AUTO_UPDATE_TICK_MS);
+  return processEnv.VIBEM_TESTING === '1' && Number.isFinite(ms) && ms >= 1000 ? ms : 60_000;
+}

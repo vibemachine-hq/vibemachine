@@ -21,6 +21,7 @@ import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import { restoreBackup } from '../backups/snapshot.js';
 import { hasLegacyRecords, INTEGRATIONS_MIGRATION_ID, syncLegacyIntegrations } from '../integrations/legacy.js';
+import { LANE_DECISIONS_MIGRATION_ID, migrateLaneDecisions } from '../memory/stale.js';
 import { createMasterDatabase, type MasterDatabase } from './index.js';
 
 export interface DataMigration {
@@ -60,6 +61,8 @@ export class DataMigrationError extends Error {
   }
 }
 
+export const SELF_UPDATE_PIPELINE_MIGRATION_ID = 'VM-1582-self-update-pipeline';
+
 /** The data migrations of this build, in order. */
 export const DATA_MIGRATIONS: readonly DataMigration[] = [
   {
@@ -74,7 +77,37 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
       syncLegacyIntegrations(db);
     },
   },
+  {
+    // VM-1595 (SPEC §4.10): lane decisions leave current memory (linked to their lane, stale once it is closed;
+    // unlinked "Lane X opened" / "Lanes round" decisions stale); decisions of finished tasks go stale. Nothing deleted.
+    id: LANE_DECISIONS_MIGRATION_ID,
+    title: 'Lane decisions and decisions of finished tasks or closed lanes go stale',
+    infrastructure: false,
+    tables: ['memories'],
+    up: (db) => {
+      migrateLaneDecisions(db.repos);
+    },
+  },
+  {
+    // VM-1582 (SPEC §17.45.9): the self-update pipeline the master made on install.sh installs (VM-1345) used the
+    // `self` target, which is gone; it is removed with its runs. A `self-update` pipeline the owner wrote stays.
+    id: SELF_UPDATE_PIPELINE_MIGRATION_ID,
+    title: 'The self-update pipeline the master created (self steps) is removed',
+    infrastructure: false,
+    tables: ['pipelines', 'pipeline_runs'],
+    up: (db) => {
+      removeSystemSelfUpdatePipeline(db);
+    },
+  },
 ];
+
+/** Removes the global `self-update` pipeline created by `system` whose steps use the retired `self` target. */
+export function removeSystemSelfUpdatePipeline(db: Pick<MasterDatabase, 'repos'>): boolean {
+  const p = db.repos.pipelines.getByName(null, 'self-update');
+  if (!p || p.created_by !== 'system') return false;
+  const usesSelf = [...p.steps, ...p.rollback_steps].some((s) => 'self' in (s.target as object));
+  return usesSelf ? db.repos.pipelines.delete(p.id) : false;
+}
 
 export function dataMigrationRecords(sqlite: Database.Database): DataMigrationRecord[] {
   return (

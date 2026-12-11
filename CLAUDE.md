@@ -141,17 +141,10 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   test-only `scripts/native-systemctl-shim.sh`; the bundle gets this tree's build: `pnpm build` first), uninstall/purge. Runs inside runs too; systemd start itself
   needs a systemd machine.
 - Clean OS install check (task VM-1336): `VIBEM_IT_INSTALL_IMAGE=<master image> VIBEM_IT_INSTALL_RUN_IMAGE=<run image>
-  scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` and `self-update-it.sh` inside fresh
+  scripts/clean-docker-it.sh [debian:trixie ubuntu:24.04]` runs `install-it.sh` inside fresh
   OS containers (512 MB, Docker's CLI + Compose from download.docker.com) against this Docker engine (in runs through a
   TCP forwarder to the run's socket; no privileged containers, ~7 min); `VIBEM_IT_CLEAN_PLATFORM=linux/arm64` for the
   OS under QEMU. Without the image variables it installs the GHCR images of v<package version>.
-- Self-update of install.sh installs (task VM-1345): `VIBEM_IT_TEST_MACHINE=<id> scripts/self-update-install-it.sh`
-  (after a build) runs the `self` target's helper (`docker:27-cli` + the release's install.sh) in a docker:27-dind
-  (1.5 GB) on a test machine: a real install of a stand-in release, an update, a failed update rolled back with the
-  backup restored (~3 min); `--local` on a host whose Docker allows `--privileged`.
-- Self-update (task VM-1025): `scripts/self-update-it.sh` runs `scripts/self-update.sh` (the self-update pipeline's
-  host script) against a throwaway compose project `vibem-test-selfupdate` (alpine images with a real HEALTHCHECK,
-  32 MB): healthy update, unhealthy image (backup restore + previous tag), rollback. Runs inside runs too.
 - Cluster (task VM-265): `scripts/cluster-it.sh` starts a throwaway master (`vibem-test-cluster-master`, 384 MB, port
   3114) and the nodes of `packages/master/test/cluster.it.test.ts` (256 MB each) from `vibemachine:dev` with this
   tree's build copied in (no image build, no bind mounts; a base image whose node_modules lack a dependency of the tree

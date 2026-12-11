@@ -400,17 +400,16 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: ${knobs.message}`);
       return 1;
     }
-    if (knobs.protocol() !== null || knobs.selfUpdate || knobs.arch) {
+    if (knobs.protocol() !== null || knobs.selfUpdate || knobs.arch || knobs.buildCommit() || knobs.failSmoke) {
       io.err(
         `${new Date().toISOString()} TEST MODE: node update knobs (protocol ${knobs.protocol() ?? 'real'}, arch ` +
-          `${knobs.arch ?? 'real'})`,
+          `${knobs.arch ?? 'real'}, build ${knobs.buildCommit() ?? 'real'}${knobs.failSmoke ? ', failing smoke' : ''})`,
       );
     }
     const updater = knobs.selfUpdate
       ? {
           start: knobs.selfUpdate,
-          finish: () =>
-            Promise.resolve({ action: 'nothing' as const, container: 'test-node', detail: 'test mode: no containers' }),
+          finish: (ok: boolean) => Promise.resolve(knobs.finish(ok)),
         }
       : realUpdater;
     // An update the master offered when it refused this node's protocol (task VM-448): the node exits only after the
@@ -428,6 +427,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
             active_runs: caps.runs.activeRuns(),
             ...(knobs.protocol() !== null ? { proto: knobs.protocol()! } : {}),
             ...(knobs.arch ? { arch: knobs.arch } : {}),
+            ...(knobs.buildCommit() !== null ? { build_commit: knobs.buildCommit()! } : {}),
             // Only the first hello of this process: a later one is a reconnect, not a restart.
             ...(previousExit ? { previous_exit: takePreviousExit() } : {}),
           },
@@ -449,6 +449,20 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       nodeLog,
       selfUpdate: (input) => updater.start(input),
       updateFinish: (ok) => updater.finish(ok),
+      // VM-1593 test knob: the update smoke's hello run fails once the node was updated.
+      ...(knobs.failSmoke
+        ? {
+            smokeRun: async () => ({
+              ok: false,
+              runtime: 'replay',
+              image: null,
+              exit_code: 1,
+              output: [],
+              duration_ms: 0,
+              error: 'test mode: VIBEM_TEST_FAIL_SMOKE',
+            }),
+          }
+        : {}),
       onUpdateOffer: (offer) => {
         if (offered) return;
         offered = updater

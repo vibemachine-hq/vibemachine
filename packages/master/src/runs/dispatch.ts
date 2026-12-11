@@ -81,6 +81,7 @@ import type { DeviceService } from '../nodes/devices.js';
 import { liveLayers, PermissionService } from '../auth/permissions.js';
 import { permissionsSummary } from './permissions-summary.js';
 import { READ_PROXY_PREFIX, type GitReadProxy } from '../git/read-proxy.js';
+import { sweepStaleMemory } from '../memory/stale.js';
 import {
   claimedByOtherTests,
   supersededMerge,
@@ -1655,6 +1656,17 @@ export class NodeRunDispatcher implements RunDispatcher {
           error: err instanceof Error ? err.message : String(err),
         });
       }
+    }
+    // Entries whose subject is over (or whose expiry passed) go stale first and stay out of the prompt (VM-1595).
+    if (repos.memory && repos.lanes) {
+      sweepStaleMemory(
+        {
+          repos: { memory: repos.memory, tasks: repos.tasks, lanes: repos.lanes },
+          now: () => this.now(),
+          ...(this.opts.events ? { events: this.opts.events } : {}),
+        },
+        project.id,
+      );
     }
     const memory = repos.memory?.list(project.id, { current_only: true }) ?? [];
     // A test run sees the whole review queue (task 532), oldest first, so one session verifies all of it — beside dev

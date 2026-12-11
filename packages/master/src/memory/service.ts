@@ -22,9 +22,12 @@ import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
 import type { TaskActor } from '../tasks/index.js';
 import { renderMemoryExport } from './export.js';
+import { sweepStaleMemory } from './stale.js';
 
 export interface MemoryServiceOptions {
-  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks' | 'repos'> };
+  db: Pick<MasterDatabase, 'transaction'> & { repos: Pick<Repositories, 'memory' | 'tasks' | 'repos' | 'lanes'> };
+  /** Clock for stale marks and expiries (VM-1595); `Date.now` when omitted. */
+  now?: () => number;
   events?: EventBus;
   /** Git provider for the export into the workspace repo. */
   git?: GitProvider;
@@ -70,15 +73,36 @@ export class MemoryService {
     return m;
   }
 
+  private now(): number {
+    return this.opts.now?.() ?? Date.now();
+  }
+
+  /** Marks the project's entries whose subject is over as stale (VM-1595, {@link sweepStaleMemory}). */
+  sweep(projectId: string, actor = 'system'): Memory[] {
+    return sweepStaleMemory(
+      { repos: this.repos, now: () => this.now(), ...(this.opts.events ? { events: this.opts.events } : {}) },
+      projectId,
+      actor,
+    );
+  }
+
   /**
-   * Entries of a project: filtered by kind and tag, superseded entries hidden unless asked for; with `q` only
-   * full-text matches, ranked best first.
+   * Entries of a project: filtered by kind and tag, superseded and stale entries hidden unless asked for (`retired`:
+   * only those); with `q` only full-text matches (stale ones included), ranked best first. Expired entries are marked
+   * stale first.
    */
-  list(project: Project, query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded'>): RankedMemory[] {
+  list(
+    project: Project,
+    query: Pick<MemoryListQuery, 'kind' | 'tag' | 'q' | 'include_superseded' | 'include_stale' | 'retired'>,
+  ): RankedMemory[] {
+    this.sweep(project.id);
     const all = this.repos.memory.list(project.id, {
       ...(query.kind ? { kind: query.kind } : {}),
       ...(query.tag ? { tag: normTag(query.tag) } : {}),
-      current_only: !query.include_superseded,
+      ...(query.retired
+        ? { retired_only: true }
+        : // A search finds stale entries too (marked as such): stale means out of prompts, not gone.
+          { hide_superseded: !query.include_superseded, hide_stale: !query.include_stale && !query.q?.trim() }),
     });
     if (query.q === undefined || query.q.trim() === '') return all.map((memory) => ({ memory, rank: null }));
     const match = ftsQuery(query.q);
@@ -99,6 +123,9 @@ export class MemoryService {
     const source = sourceFor(who, input.source);
     const task_ids = this.taskIds(project.id, input.task_ids ?? []);
     const old = input.supersedes !== undefined ? this.supersedable(project.id, input.supersedes) : undefined;
+    const lane_id = input.lane !== undefined ? this.laneId(project.id, input.lane) : null;
+    const expiry =
+      input.until !== undefined ? this.expiry(project.id, input.until) : { until: null, until_task_id: null };
     return this.atomic(() => {
       // The project state is one document: a new state entry supersedes the current one.
       const previous =
@@ -111,6 +138,9 @@ export class MemoryService {
         tags: normTags(input.tags ?? []),
         task_ids,
         source,
+        keep: input.keep ?? false,
+        lane_id,
+        ...expiry,
       });
       for (const p of [...previous, ...(old ? [old] : [])]) {
         if (p.id !== created.id && p.superseded_by === null)
@@ -136,6 +166,27 @@ export class MemoryService {
     }
     if (patch.tags !== undefined) values.tags = normTags(patch.tags);
     if (patch.task_ids !== undefined) values.task_ids = this.taskIds(memory.project_id, patch.task_ids);
+    if (patch.lane !== undefined)
+      values.lane_id = patch.lane === null ? null : this.laneId(memory.project_id, patch.lane);
+    if (patch.until !== undefined) {
+      Object.assign(
+        values,
+        patch.until === null ? { until: null, until_task_id: null } : this.expiry(memory.project_id, patch.until),
+      );
+    }
+    if (patch.keep !== undefined) values.keep = patch.keep;
+    if (patch.stale === true && memory.stale_at === null) {
+      if (memory.kind === 'state') {
+        throw new HttpError(400, 'validation_failed', 'the project state cannot go stale', { field: 'stale' });
+      }
+      Object.assign(values, { stale_at: new Date(this.now()).toISOString(), stale_reason: 'marked stale by hand' });
+      if (patch.keep === undefined && memory.keep) values.keep = false;
+    }
+    if (patch.stale === false) {
+      // Current again, and it stays so: the auto-stale rules skip it from now on (until someone clears `keep`).
+      if (memory.stale_at !== null) Object.assign(values, { stale_at: null, stale_reason: null });
+      if (patch.keep === undefined) values.keep = true;
+    }
     if (patch.superseded_by !== undefined) {
       if (patch.superseded_by !== null) {
         if (patch.superseded_by === memory.id) {
@@ -230,6 +281,38 @@ export class MemoryService {
       }),
     );
     return { files: files.map((f) => f.path), commit: result.commit };
+  }
+
+  /** A lane of the project by key or id (400 otherwise). */
+  private laneId(projectId: string, ref: string): string {
+    const lane = this.repos.lanes.getByKey(projectId, ref.toUpperCase()) ?? this.repos.lanes.get(ref);
+    if (!lane || lane.project_id !== projectId) {
+      throw new HttpError(400, 'validation_failed', `${ref.slice(0, 64)} is not a lane of this project`, {
+        field: 'lane',
+      });
+    }
+    return lane.id;
+  }
+
+  /** `until`: a date (end of that day, UTC), a timestamp or a task of the project (VM-1595). */
+  private expiry(projectId: string, raw: string): { until: string | null; until_task_id: string | null } {
+    const v = raw.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(v)) {
+      const end = Date.parse(`${v}T23:59:59.999Z`);
+      if (!Number.isNaN(end)) return { until: new Date(end).toISOString(), until_task_id: null };
+    } else if (/^\d{4}-\d{2}-\d{2}T/.test(v)) {
+      const at = Date.parse(v);
+      if (!Number.isNaN(at)) return { until: new Date(at).toISOString(), until_task_id: null };
+    } else {
+      const t = this.repos.tasks.resolve(v);
+      if (t && t.project_id === projectId) return { until: null, until_task_id: t.id };
+    }
+    throw new HttpError(
+      400,
+      'validation_failed',
+      `until must be a date (YYYY-MM-DD), a timestamp or a task of this project: ${v.slice(0, 64)}`,
+      { field: 'until' },
+    );
   }
 
   private taskIds(projectId: string, refs: readonly string[]): string[] {

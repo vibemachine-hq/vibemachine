@@ -64,6 +64,8 @@ export interface NodeDue {
 export interface MasterDue {
   current: string;
   release: MasterRelease;
+  /** The command that installs it (config `updates.command` or the install.sh line, VM-1582), null when unknown. */
+  command?: string | null;
 }
 
 export interface Digest {
@@ -152,9 +154,11 @@ export function renderDigest(
       `VibeMachine ${/^\d/.test(master.current) ? `v${master.current}` : master.current} → ${releaseLabel(r)} ` +
         `(channel ${r.channel}` +
         `${r.nightly ? `, nightly of ${r.nightly}` : r.published_at ? `, published ${r.published_at.slice(0, 10)}` : ''}).`,
-      'Settings › Updates & backups shows the release notes; **Update now** there (or `vibem system update apply`) ' +
-        'runs the self-update pipeline: backup, update, health check, automatic rollback. Nothing installs by itself ' +
-        '(`updates.auto_apply`).',
+      master.command
+        ? `Install it on the host with: \`${master.command}\``
+        : 'Install it the way this master was deployed (OPERATIONS.md, Upgrade); config `updates.command` puts the ' +
+            'command here.',
+      'The master never updates itself (VM-1582). Settings › Updates & backups shows the release notes.',
     );
     if (r.url) lines.push(`Release: ${r.url}`);
     const excerpt = notesExcerpt(r.notes);

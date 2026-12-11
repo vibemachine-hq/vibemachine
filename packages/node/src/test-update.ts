@@ -8,8 +8,12 @@
  *   `<data dir>/test-self-update.json` (never the password) and answers like the real updater. The test then starts the
  *   container again, as the update helper would start the new one, and the node comes back on its real protocol.
  * - `VIBEM_TEST_ARCH=<arch>` makes the hello claim another architecture (task VM-531).
+ * - `VIBEM_TEST_BUILD_COMMIT=<sha>` makes the hello claim that build commit until it was updated (the marker exists): a
+ *   node behind the master that `follow_master` updates by itself (task VM-1593).
+ * - `VIBEM_TEST_FAIL_SMOKE=1` makes the update smoke's hello run fail once updated; the fake restore (`finish(false)`)
+ *   removes the marker, so the node claims its old build again after its restart (task VM-1593).
  */
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { NodeSelfUpdateMessage, NodeSelfUpdateResult } from '@vibem/shared';
 
@@ -22,6 +26,12 @@ export interface TestUpdateKnobs {
   selfUpdate: ((input: Omit<NodeSelfUpdateMessage, 'type' | 'request_id'>) => Promise<NodeSelfUpdateResult>) | null;
   /** The architecture the hello claims; null = the real one (VM-531). */
   arch: string | null;
+  /** The build commit the hello claims; null = the real one (VM-1593). */
+  buildCommit: () => string | null;
+  /** The update smoke's hello run fails (once updated) and the fake restore goes back to the old build (VM-1593). */
+  failSmoke: boolean;
+  /** The fake `node.update_finish`: `ok` = nothing to remove; else back to the old build (the marker goes). */
+  finish: (ok: boolean) => { action: 'nothing' | 'restoring'; container: string; detail: string };
 }
 
 /** The knobs from the env, or an Error when one is set without `VIBEM_TESTING=1`. */
@@ -29,12 +39,15 @@ export function testUpdateKnobs(env: NodeJS.ProcessEnv, dataDir: string): TestUp
   const proto = env.VIBEM_TEST_PROTOCOL?.trim();
   const fake = env.VIBEM_TEST_FAKE_SELF_UPDATE?.trim() === '1';
   const arch = env.VIBEM_TEST_ARCH?.trim() || null;
-  if ((proto || fake || arch) && env.VIBEM_TESTING !== '1') {
+  const commit = env.VIBEM_TEST_BUILD_COMMIT?.trim() || null;
+  const failSmoke = env.VIBEM_TEST_FAIL_SMOKE?.trim() === '1';
+  if ((proto || fake || arch || commit || failSmoke) && env.VIBEM_TESTING !== '1') {
     return new Error(
-      'VIBEM_TEST_PROTOCOL / VIBEM_TEST_FAKE_SELF_UPDATE / VIBEM_TEST_ARCH are test knobs; they are refused without ' +
-        'VIBEM_TESTING=1 — unset them on a real node',
+      'VIBEM_TEST_PROTOCOL / VIBEM_TEST_FAKE_SELF_UPDATE / VIBEM_TEST_ARCH / VIBEM_TEST_BUILD_COMMIT / ' +
+        'VIBEM_TEST_FAIL_SMOKE are test knobs; they are refused without VIBEM_TESTING=1 — unset them on a real node',
     );
   }
+  if (commit && !/^[0-9a-f]{7,40}$/.test(commit)) return new Error(`VIBEM_TEST_BUILD_COMMIT: not a commit: ${commit}`);
   if (arch && !/^[a-z0-9]{1,20}$/.test(arch)) return new Error(`VIBEM_TEST_ARCH: not an architecture: ${arch}`);
   const marker = join(dataDir, TEST_UPDATE_MARKER);
   const n = proto ? Number(proto) : NaN;
@@ -53,5 +66,12 @@ export function testUpdateKnobs(env: NodeJS.ProcessEnv, dataDir: string): TestUp
         }
       : null,
     arch,
+    buildCommit: () => (commit && !existsSync(marker) ? commit : null),
+    failSmoke,
+    finish: (ok) => {
+      if (ok || !failSmoke) return { action: 'nothing', container: 'test-node', detail: 'test mode: no containers' };
+      rmSync(marker, { force: true });
+      return { action: 'restoring', container: 'test-node', detail: 'test mode: back to the old build on restart' };
+    },
   };
 }

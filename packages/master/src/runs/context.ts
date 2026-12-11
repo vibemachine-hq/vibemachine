@@ -263,13 +263,16 @@ function memoryLine(m: Memory): string {
   return `- [${m.kind}] ${m.title}${body ? `: ${body.length > 400 ? `${body.slice(0, 400)}…` : body}` : ''}`;
 }
 
-/** Memory relevant to the task: linked to it or sharing a label, newest first; without a task the newest entries. */
+/**
+ * Memory relevant to the task: linked to it or sharing a label, newest first; without a task the newest entries.
+ * Superseded and stale entries (VM-1595) never.
+ */
 export function relevantMemory(memory: readonly Memory[], task: Task | null): Memory[] {
   const labels = new Set(task?.labels.map((l) => l.toLowerCase()) ?? []);
   const score = (m: Memory) =>
     !task ? 1 : m.task_ids.includes(task.id) ? 3 : m.tags.some((t) => labels.has(t.toLowerCase())) ? 2 : 0;
   return memory
-    .filter((m) => m.superseded_by === null && m.kind !== 'state' && m.kind !== 'run_summary')
+    .filter((m) => m.superseded_by === null && !m.stale_at && m.kind !== 'state' && m.kind !== 'run_summary')
     .map((m) => ({ m, s: score(m) }))
     .filter((x) => x.s > 0 || x.m.kind === 'decision')
     .sort((a, b) => b.s - a.s || b.m.created_at.localeCompare(a.m.created_at) || b.m.id.localeCompare(a.m.id))

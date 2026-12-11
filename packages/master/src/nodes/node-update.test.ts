@@ -393,6 +393,60 @@ describe('NodeUpdates job', () => {
     expect(mdb.repos.inbox.get(joined.id)?.status).toBe('open');
   });
 
+  it('automatic update (VM-1593): waits for active runs, success is a digest line, not an item', async () => {
+    const applied: string[][] = [];
+    const digest = { applied: (_n: unknown, lines: readonly string[]) => (applied.push([...lines]), null) };
+    const updates = new NodeUpdates({ ...deps(), digest });
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const run = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    mdb.repos.runs.update(run.id, { node_id: node.id, status: 'running' } as never);
+    let busyAtSwap: boolean | null = null;
+    const back = onSelfUpdate;
+    onSelfUpdate = () => {
+      busyAtSwap = mdb.repos.runs.get(run.id)!.status === 'running';
+      back();
+    };
+    const c = { ...ctx({ node_id: node.id, force: false, auto: true }), job: { id: 'JOB1' } as Job };
+    const done = updates.runner()(c);
+    // Drained: cordoned (no new runs), the swap waits for the run.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mdb.repos.nodes.get(node.id)).toMatchObject({ status: 'cordoned', cordon_reason: 'image_update' });
+    expect(selfUpdates).toEqual([]);
+    mdb.repos.runs.update(run.id, { status: 'succeeded' } as never);
+    await done;
+    expect(busyAtSwap).toBe(false);
+    expect(mdb.repos.nodes.get(node.id)?.status).toBe('ready');
+    expect(mdb.repos.inbox.list({})).toEqual([]);
+    expect(applied).toEqual([
+      [
+        `node agent 0.4.0 (aaaaaaaa, protocol ${PROTOCOL_VERSION}) → 0.4.0 (bbbbbbbb, protocol ${PROTOCOL_VERSION}) (follows the master)`,
+      ],
+    ]);
+    expect(events.find((e) => e.type === 'node.update')?.data).toMatchObject({ result: 'updated', auto: true });
+  });
+
+  it('automatic update (VM-1593): a failed smoke restores the old container and raises one item per node and build', async () => {
+    onSelfUpdate = () => {
+      clock += 5;
+      conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
+    };
+    onFinish = (ok) => {
+      if (!ok) conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock + 1, secure: true, inProcess: false };
+    };
+    const updates = new NodeUpdates(deps());
+    const auto = () => ({ ...ctx({ node_id: node.id, auto: true, target_commit: C_NEW }), job: { id: 'JOB2' } as Job });
+    await expect(updates.runner()(auto())).rejects.toThrow(/smoke failed/);
+    expect(finishes).toEqual([false]);
+    const items = () => mdb.repos.inbox.list({ status: 'open' });
+    expect(items().map((i) => i.title)).toEqual(['Automatic update of deck to 0.4.0 failed']);
+    expect(items()[0]!.context).toContain(
+      'This was an automatic update (`maintenance.auto_update: follow_master`, job JOB2)',
+    );
+    // The same build failing again (a manual retry, say) adds no second item.
+    await expect(updates.runner()(auto())).rejects.toThrow(/smoke failed/);
+    expect(items()).toHaveLength(1);
+  });
+
   it('reaches a node refused for its protocol through the update offer and lifts the cordon', async () => {
     conn = null;
     mismatch = { proto: 30, vibem_version: '0.3.9', commit: C_OLD, arch: 'amd64', at: 'x' };

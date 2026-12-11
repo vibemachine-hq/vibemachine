@@ -6,13 +6,12 @@
 # (inside a run the run's filtered socket, reached through a small TCP forwarder on a network of the run's own; on a
 # host the host's socket). Inside it then run, from a copy of this tree:
 #   - scripts/install-it.sh: install.sh errors, install with URL + setup code, first-run setup with that code, re-run,
-#     a node joining with the one line (CA pin), --uninstall keeps the data, --purge, --from-source (--no-start);
-#   - scripts/self-update-it.sh: the self-update script's healthy update, a bad image rolled back automatically (backup
-#     restored, previous tag), a rollback.
+#     a node joining with the one line (CA pin), --uninstall keeps the data, --purge, --from-source (--no-start).
+#     (The self-update script's suite went with the self-update pipeline, VM-1582.)
 #
 #   VIBEM_IT_INSTALL_IMAGE=<master image> VIBEM_IT_INSTALL_RUN_IMAGE=<run image> scripts/clean-docker-it.sh [os…]
 #
-# VIBEM_IT_CLEAN_LOGS=<dir> keeps the logs (<container>.prep|install-it|self-update-it.log); VIBEM_IT_CLEAN_KEEP=1
+# VIBEM_IT_CLEAN_LOGS=<dir> keeps the logs (<container>.prep|install-it.log); VIBEM_IT_CLEAN_KEEP=1
 # keeps the OS containers (remove them with docker rm -f; the network goes when the run ends).
 # Without VIBEM_IT_INSTALL_IMAGE the install pulls the GHCR images of v<package.json version> (once published).
 # VIBEM_IT_CLEAN_PLATFORM=linux/arm64 runs the OS containers for that platform (QEMU when foreign; the images the
@@ -119,7 +118,7 @@ EOF
   docker exec "$name" mkdir -p /src
   docker exec -i "$name" tar -xf - -C /src <"$work/tree.tar"
   docker exec "$name" sh -c 'cd /src && git init -q && git add -A && git -c user.name=it -c user.email=it@example.com commit -qm tree' >/dev/null
-  for suite in install-it self-update-it; do
+  for suite in install-it; do
     start=$SECONDS
     if docker exec -e VIBEM_IT_INSTALL_IMAGE="${VIBEM_IT_INSTALL_IMAGE:-}" \
       -e VIBEM_IT_INSTALL_RUN_IMAGE="${VIBEM_IT_INSTALL_RUN_IMAGE:-}" -e DOCKER_BUILDKIT=0 \

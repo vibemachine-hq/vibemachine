@@ -11,7 +11,7 @@ import { AUTO_UPDATE_CHANNELS } from './node-settings-meta.js';
 /**
  * Node auto-update state (task VM-438, part A of VM-199; `GET /nodes`, `GET /nodes/:id`): the node's channel
  * (`maintenance.auto_update`), the build it runs (from its hello; commit null = unknown), the target build of its
- * channel — `latest` = the master's own build, `stable` = the same only when it is a tagged release — once the registry
+ * channel — `latest` and `follow_master` (VM-1593) = the master's own build, `stable` = the same only when it is a tagged release — once the registry
  * has a pushed node image of it for the node's arch, else null, and whether an update is available, with why.
  */
 export const NodeAutoUpdate = named(
@@ -27,6 +27,20 @@ export const NodeAutoUpdate = named(
   }),
 );
 export type NodeAutoUpdate = z.infer<typeof NodeAutoUpdate>;
+
+/** A `follow_master` node whose update waits longer than this for its active runs counts as behind (VM-1593). */
+export const FOLLOW_MASTER_WAIT_MS = 2 * 3_600_000;
+
+/**
+ * Whether the node is about to update itself or doing so (VM-1593): channel `follow_master` with an update available
+ * or in flight, and not waiting longer than {@link FOLLOW_MASTER_WAIT_MS}. Such a node gets no "Behind the master"
+ * problem and no update banner.
+ */
+export function updatesItself(a: NodeAutoUpdate | null | undefined, now: number): boolean {
+  if (!a || a.channel !== 'follow_master') return false;
+  if (a.in_progress) return now - Date.parse(a.in_progress.since) < FOLLOW_MASTER_WAIT_MS;
+  return a.update_available;
+}
 
 /**
  * Manual node update (task VM-448; `GET /nodes`, `GET /nodes/:id`, computed on read): whether the node runs something

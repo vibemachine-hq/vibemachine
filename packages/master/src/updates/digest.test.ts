@@ -198,9 +198,16 @@ describe('UpdateDigest: the master release (VM-1334)', () => {
     )!;
     expect(d.title).toBe('Updates available: VibeMachine v0.5.0 · claude 2.1.334 on pi');
     expect(d.context.split('\n')[0]).toBe('VibeMachine v0.4.0 → v0.5.0 (channel stable, published 2026-12-08).');
-    expect(d.context).toContain('Update now');
+    expect(d.context).not.toContain('Update now');
+    expect(d.context).toContain('Install it the way this master was deployed');
     expect(d.context).toContain('Release: https://github.com/vibemachine-hq/vibemachine/releases/tag/v0.5.0');
     expect(d.context).toContain('\n\nTools (policy');
+  });
+
+  it('with the command that installs it (VM-1582)', () => {
+    const d = renderDigest([], [], { current: '0.4.0', release, command: 'deploy.sh --tag v0.5.0' })!;
+    expect(d.context).toContain('Install it on the host with: `deploy.sh --tag v0.5.0`');
+    expect(d.context).toContain('never updates itself');
   });
 
   it('a nightly says its channel and date (VM-1360)', () => {

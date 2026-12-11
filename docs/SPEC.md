@@ -142,7 +142,8 @@ one project.
   image and published run image (multi-arch, anonymous pull, no registry lookup or build); auto-update targets it at
   once. Runs pull a published master run image from where it is published first; the platform registry is the
   fallback for nodes that cannot reach it (only when the image was pushed there by hand, VM-1581). A node on another version than the
-  master's that auto-update does not move has the problem `behind_master` (why, and how to update). A master built
+  master's that auto-update does not move has the problem `behind_master` (why, and how to update); nodes follow the
+  master by default (`maintenance.auto_update: follow_master`, VM-1593). A master built
   from source (a local build) updates no node: `POST /nodes/:id/image-update` answers 409 `local_build` and its nodes
   are updated with the deploy scripts (VM-1581).
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
@@ -1105,7 +1106,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
-| `maintenance.auto_update` (off) | the node updates itself to its channel's target when idle, in its window (VM-199, below) |
+| `maintenance.auto_update` (follow_master) | the node updates itself to its channel's target: `follow_master` as soon as it has no active runs (VM-1593), `latest`/`stable` when idle, in its window (VM-199, below); `off` = only by hand |
 
 *Auto-update target (task VM-438, part A of VM-199):* nodes and the master carry a build stamp (`dist/build-info.json`:
 version, commit, dirty, `release` = the commit is tagged `v<version>`); the node's hello sends `build_commit`
@@ -1133,6 +1134,20 @@ refusal, or not back within 10 min (the helper rolled back, or the node is down)
 running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
 carries `in_progress {version, commit, since}` meanwhile; the node header shows `auto-update <channel> · up to date |
 <build> available | updating to <build> | no target yet` (the reason as tooltip).
+*Following the master (task VM-1593):* `follow_master` is the default channel of every node (new and existing; a
+node set to `off`, `latest` or `stable` keeps its setting). Its target is the master's own build like `latest`, but
+the trigger is the manual update's job: as soon as the target differs, the master queues `node.update` (params `auto:
+true`, `target_commit`, created by `system`) at any time of day — no window. The job drains the node (cordoned
+`image_update`: no new runs; it waits up to 6 h for its active runs), pulls the master's published images, swaps the
+container, smoke-tests it and restores the old container on failure, exactly as by hand. A success is a line of the
+updates digest (no inbox item); a failure is one item per node and build ("Automatic update of <node> to <version>
+failed", the job and the reason). The build an automatic or manual job aimed at (`target_commit`) and failed is not
+queued again by itself: the next attempt comes with a new master build, or someone updates the node by hand. While
+the job runs, `auto_update.in_progress` is the job (since it was queued); after a failure the state has no update
+available and the reason names the job. A node about to update itself has neither the `behind_master` problem nor the
+update banner/pill (`updatesItself` in `@vibem/shared`); both come back when it is `off`, its update failed, or its
+job has waited over 2 h for active runs (`FOLLOW_MASTER_WAIT_MS`). A master on a local build has no target (the
+reason says so), so nothing updates by itself.
 *Manual update (task VM-448, the update part of VM-5):* `POST /nodes/:id/image-update` / `vibem node update <node>`
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
@@ -1467,8 +1482,24 @@ login; the account is usable only on the nodes in `nodes[]`). Implemented in tas
 
 ### 4.10 Memory
 `id, project_id, kind (decision|fact|run_summary|state|note), title, body, tags[], task_ids[], source (agent|owner|
-controller|system), created_at, superseded_by` (`system` = written by VibeMachine, e.g. a generated run summary; task 301).
+controller|system), created_at, superseded_by, stale_at, stale_reason, keep, until, until_task_id, lane_id` (`system`
+= written by VibeMachine, e.g. a generated run summary; task 301).
 - `decision` = ADR (what, why, alternatives, who).
+- **Current, superseded, stale** (task VM-1595). Run prompts (relevant memory, the controller's "Recent decisions")
+  and default lists hold only *current* entries. *Superseded* = replaced by a newer entry (`superseded_by`). *Stale* =
+  its subject is over (`stale_at`, `stale_reason`): out of prompts and default lists, still listed with
+  `include_stale` (`vibem memory ls --stale`, `--all`), always found by a search, never deleted. VibeMachine marks an
+  entry stale when its expiry passed (`until`: a date or time; `until_task_id`: that task done or cancelled; any
+  kind), when it is a decision about a lane (`lane_id`) that closed, or when it is a decision linked to tasks
+  (`task_ids`, no open lane) and every one of them is done, cancelled or deleted. The project state, run summaries
+  and entries with `keep` never go stale by themselves. Checked when a task settles, a lane closes, a run's prompt
+  is built and memory is listed; each change is a `memory.updated` event with the fields `stale_at, stale_reason`.
+  The owner and controllers mark an entry stale by hand (`PATCH stale: true`) or make it current again
+  (`stale: false`, which also sets `keep` so it stays current); runs cannot. Durable decisions linked to the task that
+  made them are written with `keep` (`vibem memory add --keep`); one-off ones carry an expiry (`--until 2026-12-31`,
+  `--until VM-12`).
+- Lanes write no memory (VM-1595): a lane's justification lives on the lane and in its `lane.opened` /
+  `lane.updated` events, its close reason in `lane.closed`.
 - `state` = one compact "project state" document, regenerated by the controller every N runs or on demand.
 - Export: `vibem memory export` writes `docs/vibemachine/` (state, decisions, changelog) into the workspace repo so
   history is in git too. The DB is the source of truth.
@@ -5492,7 +5523,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   segment by segment (task VM-300): `**` overlaps everything below it; a literal segment meets a wildcard one only when
   it matches (`SearchPage.tsx` vs `NodesPage*` disjoint), two wildcard segments when their literal prefixes are
   compatible (`N*` vs `Nodes*` overlap, `Usage*` vs `Nodes*` not); a glob that ends first overlaps what lies below it
-  (`src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` only overlaps root `.md` files). The justification (≥ 10 characters) becomes a `decision` memory entry tagged `lane`.
+  (`src/a/**` and `src/b/**` are disjoint, `src/**` and `src/a/*.ts` overlap, `*.md` only overlaps root `.md` files). The justification (≥ 10 characters) is kept on the lane and in its `lane.opened` / `lane.updated` events (history),
+  not in memory (VM-1595; lanes opened before it carry the old entry as `decision_id`, stale once the lane closed).
   Keys `A`, `B`, … are never reused in a project; closing a lane returns its open tasks to the main stream.
   A lane's task set includes the subtasks of its tasks, recursively — also subtasks filed after it opened (VM-505: a
   parent with open subtasks is a container, so its subtasks are the lane's real work; before, they fell to the main
@@ -7006,8 +7038,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   needs. `docker_target` names a **node deploy target** the owner declared in the node's `deploy-targets.json`
   (§17.12, unchanged and still owner-only on the node): the container gets that target's filtered Docker socket, its
   env and the registry access (§17.12). An instance never deploys itself through its own node (the
-  node refuses such a target at load): VibeMachine updates itself through an `ssh` step or `vibem self-update`
-  (VM-1025).
+  node refuses such a target at load): VibeMachine is updated by the owner on its host
+  (§17.45.9, VM-1582) or `vibem self-update` (a native install).
 - **`ssh`** (VM-848): `{host, port (22), user, key_secret | password_secret, host_key (SHA256 fingerprint) | null,
   host_public_key (\`<type> <base64>\`) | null, via_node?}`. Connections start from the master (`via_node`: from a
   container on that node, for hosts only it reaches; project pipelines, VM-1151). The host key is **pinned**: the first connection (or the dry-run) records its
@@ -7327,25 +7359,15 @@ the instruction, inputs (typed, or picked from the vars and `<step>.` of the ste
 over 30 days (`GET /runs/stats?group_by=mode`: input + output + cache writes per ended run), with a warning when that
 is above the cap. The `account` field is not offered (refused at save, §17.45.10).
 
-#### 17.45.9 Updating VibeMachine itself (VM-1025)
-The self-update pipeline replaces the manual redeploy: `docs/pipelines/self-update.yaml` (global, approval on, manual
-trigger with `--var TAG=<tag>`) runs `scripts/self-update.sh` on the master's host through `ssh` steps (a node never
-deploys its own instance, §17.12): `backup` (`POST /backup` with an owner token from the vault, waits for the job),
-`update` (records the running tag as output `previous`, starts the update detached so the master's restart does not
-end it), `wait` (`resume_after_restart`: the update's result; the script itself rolls back an unhealthy start by
-restoring the backup with `vibem-master restore --force` and starting the previous tag), `health` and `web` (http
-checks, resumable, `on_failure: rollback`) and the rollback step `restore` (the same restore and previous tag,
-detached). The update is `docker compose up -d` of the master service with `VIBEM_TAG=<tag>` (the compose project,
-directory and files from the container's labels), after an optional pull of a registry image per tag; healthy means
-the image's own health check (`images/vibemachine/healthcheck.sh`). Installation-specific builds replace the update
-and rollback commands (`SELF_UPDATE_UPDATE_CMD`, `SELF_UPDATE_ROLLBACK_CMD`). Nodes keep their own update path
-(§17.12, the node page's Update node). Runbook: `docs/OPERATIONS.md` "Upgrade through a pipeline". Scenario:
-`packages/master/test/pipeline-self-update.test.ts` (a throwaway master restarted by every compose up: healthy
-update, unhealthy image, failed smoke check). Real Docker: `scripts/self-update-it.sh` (a throwaway compose project with health-checked
-images; runs inside runs).
-*Update check and Update now (VM-1334):* the master looks for a newer release of itself every
-`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|prerelease, `updates.auto_apply`
-false; global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
+#### 17.45.9 Updating VibeMachine itself (VM-1025, VM-1582)
+The master never updates itself (owner decision 2026-12-11, VM-1582): there is no self-update pipeline, no Update now
+and no automatic install. The owner updates a master from its host with the installation's own command — the
+`install.sh --update` line of an install.sh install (§ `docs/INSTALL.md`), a deployment's own deploy script with the
+release's tag — and the master's update check (below) tells the owner when there is something to install and which
+command does it. Nodes keep their own update path (§17.12, the node page's Update node, `follow_master`).
+*Update check (VM-1334):* the master looks for a newer release of itself every
+`updates.interval_hours` (6; config `updates.check` true, `updates.channel` stable|prerelease, `updates.command` null;
+global only): the image's tags on GHCR (`ghcr.io/vibemachine-hq/vibemachine`, an anonymous pull token from the
 registry's bearer challenge) and the GitHub release notes, no token. `stable` = the newest `vX.Y.Z` above the running
 version; `prerelease` (VM-1360; `main`, its old name, is read as it) = the newest by semver of the `vX.Y.Z` tags, the
 release candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, so never older than the newest
@@ -7366,52 +7388,14 @@ the day moves the tag and replaces it; nightlies older than the newest 14 are de
 `<data dir>/update-check.json` (a failed check keeps it and records the error); "available" is recomputed against the
 running build on every read, so an updated master stops offering its own version at once. A newer release leads the
 Updates digest item (§17.20, VM-486: one calm `update` item, low urgency, no health item) and Settings › Updates &
-backups shows it with its notes (`GET /system/update`, Check now = `POST /system/update/check`). **Update now**
-(`POST /system/update/apply`, `vibem system update apply`) starts the enabled global pipeline `self-update` with
-`TAG` = the release's tag and, when the check found it (VM-62), `DIGEST` = that tag's manifest digest (`sha256:<hex>`,
-the multi-arch index `docker pull` records), so the update deploys exactly the image the owner approved and a tag that
-moved since is refused (`scripts/self-update.sh` pulls `<image>:<tag>@<digest>`; an installation's own update command
-gets `VIBEM_DIGEST`): the owner's click is the approval; the global controller's request waits for the owner's
-approval card; `auto_apply` starts it by itself once per tag under the pipeline's own approval setting. Nothing
-updates by default. Without that pipeline Update now says so (the reason, the install method from
-`VIBEM_INSTALL_METHOD`/`VIBEM_INSTALL_DIR`).
-*install.sh installs (VM-1345):* a master installed with install.sh gets that pipeline by itself at start (created by
-`system`, approval on; once: a pipeline the owner deleted is not made again) with **`self`** steps — a target for
-global pipelines that works on the master's own installation through the Docker socket it has, no SSH: `backup` (its
-own backup service, output `backup`), `update` (output `previous` = the running image tag; starts the detached helper
-container `vibem-self-update-<run>` from `docker:27-cli` (`VIBEM_SELF_UPDATE_HELPER_IMAGE`; 256 MB, root, the host's
-Docker socket and the install dir at its host path) that downloads the release's `install.sh`
-(`VIBEM_SELF_UPDATE_RAW_URL`, default raw.githubusercontent.com) and runs `install.sh --version $TAG` on the install as
-its recorded user, project, registry, run image and extra compose files: compose files, `.env`, pull, `compose up -d`,
-the image's health check), `wait` (`resume_after_restart`: polls the helper, logs its output, answers its exit code — 0
-updated, 1 the update failed and was rolled back, 2 failed — and removes it) and `rollback` (the same rollback,
-detached). The helper's rollback: install.sh of the previous version with `--no-start`, `docker compose stop master`,
-`vibem-master restore <backup> --force` in a one-off master container, install.sh of the previous version. Then an
-`http` health check of the master (5 retries, `on_failure: rollback`) and the rollback step `restore` (`self:
-rollback`). *Digest pin (VM-1393):* with `DIGEST` (Update now passes the digest the check found) the helper runs
-`install.sh --digest $DIGEST`: install.sh pulls `<registry>/vibemachine:<tag>`, refuses with exit 3 before writing
-anything when the tag's digest is not `DIGEST` (the helper exits 3, `wait` fails with `… was refused: the tag no longer
-points at the approved image …; nothing changed`, output `result=refused`, no rollback), else writes
-`VIBEM_INSTALL_DIGEST` and `VIBEM_IMAGE=<registry>/vibemachine:<tag>@<digest>` into `.env` (the master/node image runs
-by digest; the run image stays the release's tag: the check knows only the master image's digest). A re-run of the same
-version keeps the pin, another version drops it. `update` also outputs `previous_digest` when the running image is
-pinned (`VIBEM_IMAGE`); the rollback (helper or `rollback` step) installs the previous version pinned to it again
-(`VIBEM_INSTALL_VERIFY_DIGEST=0`: no tag check for a reference that ran). A retried `update` never starts a second helper. `wait` fails with what happened (`the update to v0.5.2
-failed and was rolled back to v0.5.1 with the backup restored`; exit 2: `… could not be rolled back: see the step
-log`), which Settings › Updates shows as the run's error. The rollback restores the backup the run's own `backup` step
-took, so the restarted master finds the run rewound to `backup` running (VM-1395): the `self` target's reconcile
-finds the update helper of that run, takes `backup` and `previous` from its env and the run continues at `wait`, which
-records the helper's exit code and removes it; without the helper the run fails as interrupted. The rollback step's helper
-(`…-rollback`, after a failed health check) restores that backup too (VM-1400): it gets `UPDATE` (the TAG) and
-`FAILED_STEP` in its env, and the reconcile then ends the rewound run as it had ended — a target's reconcile may answer
-an *end* plan instead of a resume step (`PipelineReconcileEnd`): main steps before `FAILED_STEP` succeeded (self steps
-with their outputs), that one failed, later ones skipped, the rollback step succeeded with the helper's log, error `step
-health failed: rolled back to <previous> with the backup restored` (`… and the rollback … failed` when the helper exited
-non-zero). After the restart recovery the target's `recovered()` hook waits for every `vibem-self-update-*-rollback`
-helper in the background (up to 30 min) and removes it once it exited, whether or not its run was rewound. Scenario: `packages/master/test/master-update.test.ts`,
-`pipeline-self-reconcile.test.ts` (the rewound run), `pipeline-self-target.test.ts` (the helper's flow with stubs, `VIBEM_IT_SELF_UPDATE_DOCKER=1` in the real image); real
-Docker: `scripts/self-update-install-it.sh` (a dind on a test machine: a real install, an update, a failed update
-rolled back).
+backups shows it with its notes (`GET /system/update`, Check now = `POST /system/update/check`). Both show the command
+that installs it (`how {install, command, source}`, VM-1582): config `updates.command` with `{tag}` replaced by the
+release's image tag (e.g. `deploy.sh --tag {tag}`, source `config`), else on an install.sh install (`VIBEM_INSTALL_METHOD`
+`install.sh*`, `VIBEM_INSTALL_DIR`) its line `curl -fsSL …/install.sh | sudo sh -s -- --update --version <tag>` (with
+`--dir` when not `/opt/vibemachine`; source `install.sh`), else none (the item points at `docs/OPERATIONS.md` Upgrade).
+Settings offers it in a field with a copy button, `vibem system update check` prints it. The check records the tag's
+manifest digest (VM-62) with the release. Nothing installs by itself; a stored `updates.auto_apply` (older builds) is
+dropped when the config is read. Scenario: `packages/master/test/master-update.test.ts`.
 
 #### 17.45.10 Agent steps (VM-1190)
 An `agent` step starts a run of the pipeline's project (`RunService.start` with mode `research` or `test`, actor

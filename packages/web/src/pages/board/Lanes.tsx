@@ -715,7 +715,7 @@ export function OpenLaneDialog({
       <form onSubmit={submit} className="flex flex-col gap-3">
         <p className="text-[12px] text-tx3">
           A lane runs its own dev run beside the others. Its tasks may not depend on another lane&apos;s, and its owned
-          paths may not overlap theirs; the justification is recorded as a decision.
+          paths may not overlap theirs; the justification is kept in the lane history.
         </p>
         <label className="flex flex-col gap-1">
           <span className="text-tx3">Name</span>

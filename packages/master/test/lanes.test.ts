@@ -1,5 +1,6 @@
 // Parallel lanes (SPEC §17.35, task 474): owner-only parallel.max_lanes gate, independence checks (task sets, task
-// dependencies, owned paths), the justification as a decision, close by hand and on its own, run tokens read only.
+// dependencies, owned paths), the justification in the lane history (VM-1595: no decision memory), close by hand and
+// on its own, run tokens read only.
 import type { LaneView, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -215,16 +216,23 @@ describe('independence checks', () => {
 describe('lifecycle', () => {
   beforeEach(() => allowLanes(2));
 
-  it('records the justification as a decision, closes by hand, closes on its own when the set is finished', async () => {
+  it('keeps the justification in history (no decision), closes by hand and on its own when the set is finished', async () => {
     const a = await task({ title: 'a' });
     const b = await task({ title: 'b' });
     const opened = (
       await call('POST', L, { name: 'A', tasks: [a.key, b.key], owned_paths: ['a/**'], justification: why })
     ).body;
-    const decision = mdb.repos.memory.list(project.id, { kind: 'decision' }).find((m) => m.id === opened.decision_id);
-    expect(decision).toMatchObject({ title: 'Lane A opened: A', source: 'controller', tags: ['lane'] });
-    expect(decision?.body).toContain(why);
-    expect(mdb.repos.events.list({ types: ['lane.opened'], limit: 5 })).toHaveLength(1);
+    // VM-1595: open, change and close write no memory; the justification is on the lane and in its events.
+    expect(opened.decision_id).toBeNull();
+    const openedEvents = mdb.repos.events.list({ types: ['lane.opened'], limit: 5 });
+    expect(openedEvents).toHaveLength(1);
+    expect(openedEvents[0]?.data).toMatchObject({ justification: why });
+    const why2 = 'the web UI moved to its own package, still no shared files';
+    expect((await call('PATCH', `${L}/A`, { justification: why2 })).body).toMatchObject({ justification: why2 });
+    expect(mdb.repos.events.list({ types: ['lane.updated'], limit: 5 })[0]?.data).toMatchObject({
+      fields: ['justification'],
+      justification: why2,
+    });
 
     await call('POST', `/tasks/${a.id}/done`, {}, owner);
     expect((await call('GET', `${L}/A`)).body).toMatchObject({
@@ -251,6 +259,7 @@ describe('lifecycle', () => {
     expect(listed.status, JSON.stringify(listed.body)).toBe(200);
     const list = listed.body.items;
     expect(list.map((l) => l.key)).toEqual(['A', 'B']);
+    expect(mdb.repos.memory.list(project.id)).toEqual([]);
   });
 
   it('workshops have no lanes', async () => {

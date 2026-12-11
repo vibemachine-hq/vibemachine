@@ -4013,7 +4013,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `wait` step reads its result. A rollback restores the backup taken first, not only the previous image, because an
   older version cannot read a database a newer one migrated. The template is global and has approval on (an update
   of the platform is the owner's call); it is a file to edit (`docs/pipelines/self-update.yaml`), not a built-in
-  pipeline, because hosts, users and image sources are installation-specific.
+  pipeline, because hosts, users and image sources are installation-specific. *Superseded 2026-12-11 (VM-1582): the master never updates itself.*
 - **2026-12-07 — An agent step is a work run with the step instead of the task loop; its verdict is an explicit call
   (task VM-1190).** The run is a normal `research`/`test` run of the project (its mode's config, resources, network and
   credentials; placement and limits as any run) marked with `run.pipeline_step`, which replaces the harness and the
@@ -4262,7 +4262,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   problem). Update now starts the existing global `self-update` pipeline with `TAG` instead of a second update path,
   so backup, health check and rollback stay in one place; a global pipeline is the owner's, so the global
   controller's `vibem system update apply` starts the run itself but it waits for the owner's approval card.
-  `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on).
+  `updates.auto_apply` is off by default (owner plan 2026-12-08: notify, never auto-update unless turned on). *Superseded 2026-12-11 (VM-1582): the master never updates itself.*
 - **2026-12-08 — install.sh installs update themselves through a helper container that runs the release's install.sh
   (task VM-1345).** The master of an install.sh install has the host's Docker socket but no SSH to the host, and the
   update replaces the master's own container, so the work runs in a detached container the restart does not end
@@ -4271,7 +4271,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   out (compose files, `.env`, run image, health wait), and it is what the owner would run by hand. The steps are a
   new pipeline target `self` (global pipelines only) rather than hidden code, so the run, its approval card, logs,
   resume after the restart and the rollback step are the pipeline's like any deploy; the pipeline is created once at
-  start and stays the owner's to edit or delete.
+  start and stays the owner's to edit or delete. *Superseded 2026-12-11 (VM-1582): the master never updates itself.*
 
 - **2026-12-08 — Releases are cut by a tag push; the GitHub Release waits for the images and carries the changelog
   section (task VM-1335).** One trigger (`v<package version>`) for images.yml and release.yml keeps the image tags, the
@@ -4624,3 +4624,36 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   have no access to the built-in registry any more. The built-in registry stays for project images (build/push, cleanup, usage) with its CA trust on nodes. Supersedes the
   registry join of 2026-12-01 (VM-268) and the registry/node-build parts of 2026-12-01 (VM-181), the build-only
   connection (VM-531) and the prebuild (VM-553) of 2026-12-03.
+- **2026-12-11 (owner) — Lanes write no decisions; decisions of finished tasks and closed lanes go stale (task
+  VM-1595).** Project memory filled with decisions nobody needed (51 of about 120 were "Lane X opened" / "Lanes round"
+  entries) and with decisions about cancelled or finished work, and run prompts got them. Opening, changing or closing
+  a lane now writes only history (the lane and its `lane.*` events with the justification), no memory entry. Memory
+  entries get a third state beside current and superseded: **stale** (out of run prompts and default lists, listed
+  with `include_stale` / `vibem memory ls --stale|--all`, still found by search, never deleted). VibeMachine marks an
+  entry stale when its expiry passed (`until` a date or a task done/cancelled), when it is a decision about a closed
+  lane, or when it is a decision whose linked tasks are all done or cancelled; the owner and controllers mark one
+  stale or make it current again (which keeps it current), runs cannot. Durable decisions linked to their task are
+  written with `keep`. The data migration `VM-1595-lane-decisions` links each lane's old decision to its lane, makes
+  the decisions of closed lanes and the unlinked "Lane X opened" / "Lanes round" decisions stale and sweeps every
+  project once (decisions of finished tasks go stale then); nothing is deleted. Supersedes the lane justification as
+  a `decision` memory entry (SPEC §17.35, task 474).
+- **2026-12-11 (owner) — Nodes follow the master by default (task VM-1593).** After a master update every node stayed
+  behind until someone ran `vibem node update`. `maintenance.auto_update` gets `follow_master`, the default for new and
+  existing nodes (an explicit `off`, `latest` or `stable` stays): when the master's build changes, the master queues the
+  existing `node.update` job for the node at any time of day; the job drains it (cordon, wait for active runs), pulls
+  the master's published images, swaps the container, smoke-tests and rolls back on failure. A success is a digest
+  line; a failure is one inbox item per node and build and is not retried by itself (only with a new master build or
+  a manual update). The "Behind the master" problem and the update banner stay away while the node is about to update
+  itself and come back when it is `off`, failed, or has waited over 2 h for its runs. A master on a local build updates
+  no node (the node page says why). `latest`/`stable` keep their idle-and-window behaviour.
+- **2026-12-11 (owner) — The master never updates itself; no self-update pipeline (task VM-1582).** Prod is updated
+  one way only: the owner runs the installation's own deploy command on the host with the release's tag (used for
+  v0.5.1). The self-update pipeline is given up: `docs/pipelines/self-update.yaml`, `scripts/self-update.sh` and its
+  IT, Update now (`POST /system/update/apply`, `vibem system update apply`), `updates.auto_apply` (a stored value is
+  dropped when the config is read), the pipeline the master created on install.sh installs and the `self` pipeline
+  target with its restart reconcile (VM-1345, VM-1393, VM-1395, VM-1400) are removed. The update check stays (GHCR
+  every 6 h, Settings › Updates & backups, the Updates inbox item) and now shows the command that installs the
+  release: config `updates.command` with `{tag}` (a deployment's own script), else the `install.sh --update --version
+  <tag>` line of an install.sh install. Supersedes "Self-update pipeline lives in prod with approval on" (2026-12-07,
+  VM-1025), Update now as the self-update pipeline (2026-12-08, VM-1334), the install.sh self-update pipeline
+  (VM-1345) and the digest hand-off to the pipeline (VM-62; the check still records the digest).

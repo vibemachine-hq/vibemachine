@@ -1,8 +1,10 @@
 // Node auto-update, part C (task VM-440): when a node is updated, how success and failure end, with a real in-memory
 // database and a fake node channel.
+import type { Job } from '@vibem/shared';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { MasterDatabase } from '../db/index.js';
 import { memoryDb } from '../../test/db.js';
+import { autoUpdateState, withUpdateJob } from './auto-update.js';
 import { AUTO_UPDATE_PENDING_MS, AUTO_UPDATE_RETRY_MS, NodeAutoUpdater, autoUpdateKey } from './auto-updater.js';
 
 const C_OLD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
@@ -96,7 +98,7 @@ describe('NodeAutoUpdater (VM-440)', () => {
   });
 
   it('leaves alone: channel off, up to date, busy, outside its window, not ready, not connected', async () => {
-    const off = node('off', {});
+    const off = node('off', { 'maintenance.auto_update': 'off' });
     const done = node('done');
     live.set(done.id, { commit: C_NEW });
     const busy = node('busy');
@@ -155,5 +157,113 @@ describe('NodeAutoUpdater (VM-440)', () => {
     await updater.tick(TZ);
     expect(status(n.id)).toBe('ready');
     expect(healthOpen(n.id)[0]!.context).toMatch(/was not back on 0.4.0 \(bbbbbbbb\) within 10 min/);
+  });
+});
+
+describe('follow_master (VM-1593)', () => {
+  let jobs: Job[];
+  let build: { version: string; commit: string };
+  let follower: NodeAutoUpdater;
+  beforeEach(() => {
+    jobs = [];
+    build = { version: '0.4.0', commit: C_NEW };
+    follower = new NodeAutoUpdater({
+      repos: mdb.repos,
+      nodes: {
+        liveBuild: (id) => live.get(id) ?? null,
+        connected: (id) => live.has(id),
+        selfUpdate: () => Promise.reject(new Error('follow_master never self-updates directly')),
+      },
+      build: () => ({ ...build, dirty: false, release: false, image: IMAGE }),
+      events: { publish: (e) => (events.push({ type: e.type, summary: e.summary ?? '' }), undefined as never) },
+      now: () => now,
+      updateJobs: {
+        latestJob: (nodeId) => jobs.filter((j) => j.node_id === nodeId).at(-1) ?? null,
+        enqueueAuto: (nodeId, target) => {
+          const job = {
+            id: `J${jobs.length + 1}`,
+            node_id: nodeId,
+            status: 'queued',
+            params: { node_id: nodeId, auto: true, target_commit: target.commit },
+            created_at: new Date(now).toISOString(),
+          } as unknown as Job;
+          jobs.push(job);
+          return job;
+        },
+      },
+    });
+  });
+  const follow = (name: string) => node(name, {}); // the default channel
+  const finish = (status: Job['status']) => (jobs.at(-1)!.status = status);
+
+  it('the default channel: an idle or busy node gets the node.update job at once, any time of day; off never', async () => {
+    const idle = follow('idle');
+    mdb.repos.nodes.update(idle.id, { work_windows: ['Mon-Fri 09:00-17:00'] }); // 03:00: outside, still goes
+    const busy = follow('busy');
+    const p = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+    const run = mdb.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    mdb.repos.runs.update(run.id, { node_id: busy.id, status: 'running' } as never);
+    node('off', { 'maintenance.auto_update': 'off' });
+    await follower.tick(TZ);
+    // The busy node's job drains it (cordon, wait for its runs) before the swap: queued now as well.
+    expect(jobs.map((j) => [j.node_id, (j.params as { target_commit: string }).target_commit]).sort()).toEqual(
+      [
+        [idle.id, C_NEW],
+        [busy.id, C_NEW],
+      ].sort(),
+    );
+    expect(
+      events
+        .filter((e) => e.type === 'node.auto_update.started')
+        .map((e) => e.summary)
+        .sort(),
+    ).toEqual(['node busy follows the master to 0.4.0 (bbbbbbbb)', 'node idle follows the master to 0.4.0 (bbbbbbbb)']);
+    // A job in flight: nothing new.
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(2);
+  });
+
+  it('a failed automatic update is not retried for that build; a new master build tries once more', async () => {
+    const n = follow('deck');
+    await follower.tick(TZ);
+    finish('failed');
+    now += AUTO_UPDATE_RETRY_MS * 2;
+    await follower.tick(TZ);
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(1);
+    // A manual update that failed on the same build counts too (it aimed at it).
+    jobs.push({ ...jobs[0]!, id: 'MANUAL', params: { node_id: n.id, target_commit: C_NEW } } as Job);
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(2);
+    build = { version: '0.4.1', commit: 'c'.repeat(40) };
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(3);
+    expect((jobs[2]!.params as { target_commit: string }).target_commit).toBe('c'.repeat(40));
+    finish('succeeded');
+    live.set(n.id, { commit: 'c'.repeat(40) });
+    mdb.repos.nodes.update(n.id, { vibem_version: '0.4.1' });
+    await follower.tick(TZ);
+    expect(jobs).toHaveLength(3); // up to date
+  });
+
+  it('the node view: the job is the update in flight, a failed one blocks the build (behind)', () => {
+    const n = follow('deck');
+    const state = autoUpdateState({
+      node: mdb.repos.nodes.get(n.id)!,
+      live: live.get(n.id)!,
+      master: { ...build, dirty: false, image: IMAGE },
+    });
+    expect(state).toMatchObject({ channel: 'follow_master', update_available: true });
+    const job = {
+      id: 'J1',
+      status: 'running',
+      params: { target_commit: C_NEW },
+      created_at: '2026-12-02T03:00:00.000Z',
+    } as unknown as Job;
+    expect(withUpdateJob(state, job).in_progress).toEqual({ version: '0.4.0', commit: C_NEW, since: job.created_at });
+    const failed = withUpdateJob(state, { ...job, status: 'failed' });
+    expect(failed.update_available).toBe(false);
+    expect(failed.reason).toMatch(/^the automatic update to 0\.4\.0 \(bbbbbbbb\) failed \(job J1\)/);
+    expect(withUpdateJob(state, { ...job, status: 'failed', params: { target_commit: C_OLD } })).toEqual(state);
   });
 });

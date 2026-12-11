@@ -11,16 +11,41 @@ export interface MemoryInput {
   tags?: string[];
   task_ids?: string[];
   source: MemorySource;
+  keep?: boolean;
+  until?: string | null;
+  until_task_id?: string | null;
+  lane_id?: string | null;
 }
 
-export type MemoryUpdate = Partial<Pick<Memory, 'title' | 'body' | 'tags' | 'task_ids' | 'superseded_by'>>;
+export type MemoryUpdate = Partial<
+  Pick<
+    Memory,
+    | 'title'
+    | 'body'
+    | 'tags'
+    | 'task_ids'
+    | 'superseded_by'
+    | 'stale_at'
+    | 'stale_reason'
+    | 'keep'
+    | 'until'
+    | 'until_task_id'
+    | 'lane_id'
+  >
+>;
 
 export interface MemoryListFilter {
   kind?: MemoryKind;
   /** Entries carrying this tag. */
   tag?: string;
-  /** Hide entries that have been superseded. */
+  /** Hide entries that have been superseded or went stale (VM-1595). */
   current_only?: boolean;
+  /** Hide superseded entries only (stale ones stay listed). */
+  hide_superseded?: boolean;
+  /** Hide stale entries only (superseded ones stay listed). */
+  hide_stale?: boolean;
+  /** Only superseded or stale entries. */
+  retired_only?: boolean;
 }
 
 export function memoryRepository({ db, newId, now }: RepoContext) {
@@ -39,6 +64,12 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
           source: input.source,
           created_at: now(),
           superseded_by: null,
+          stale_at: null,
+          stale_reason: null,
+          keep: input.keep ?? false,
+          until: input.until ?? null,
+          until_task_id: input.until_task_id ?? null,
+          lane_id: input.lane_id ?? null,
         })
         .returning()
         .get();
@@ -56,10 +87,14 @@ export function memoryRepository({ db, newId, now }: RepoContext) {
         .where(and(eq(memories.project_id, projectId), filter.kind ? eq(memories.kind, filter.kind) : undefined))
         .orderBy(desc(memories.created_at), desc(memories.id))
         .all();
+      const hideSuperseded = filter.current_only || filter.hide_superseded;
+      const hideStale = filter.current_only || filter.hide_stale;
       return rows.filter(
         (m) =>
           (filter.tag === undefined || m.tags.includes(filter.tag)) &&
-          (!filter.current_only || m.superseded_by === null),
+          (!hideSuperseded || m.superseded_by === null) &&
+          (!hideStale || m.stale_at === null) &&
+          (!filter.retired_only || m.superseded_by !== null || m.stale_at !== null),
       );
     },
 

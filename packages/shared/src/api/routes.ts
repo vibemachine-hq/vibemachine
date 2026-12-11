@@ -2,7 +2,7 @@ import { integrationAlias } from '../deprecation.js';
 import { z } from 'zod';
 import { ATTACHMENT_BODY_LIMIT, TaskAttachmentsRequest } from '../schemas/attachment.js';
 import { MasterUpdateList } from '../schemas/master-update.js';
-import { MasterUpdateApplyRequest, MasterUpdateApplyResult, MasterUpdateStatus } from '../schemas/master-release.js';
+import { MasterUpdateStatus } from '../schemas/master-release.js';
 import { DbQueriesReset, DbStats, DbStatsQuery } from '../schemas/db-stats.js';
 import {
   INTEGRATION_SOURCES,
@@ -3955,8 +3955,8 @@ const coreRoutes = defineRoutes({
     path: '/system/update',
     summary:
       'The master update check (task VM-1334): the running build, the newest release of the channel on GHCR with its ' +
-      'release notes, whether it is newer, the last and next check and how Update now applies it (the global ' +
-      'self-update pipeline and its newest run)',
+      'release notes, whether it is newer, the last and next check and the command that installs it (`how`: config ' +
+      '`updates.command`, or the install.sh --update line; VM-1582: the master never updates itself)',
     tags: ['system'],
     scopes: [O, CG, C],
     response: MasterUpdateStatus,
@@ -3970,20 +3970,6 @@ const coreRoutes = defineRoutes({
     tags: ['system'],
     scopes: [O, CG],
     response: MasterUpdateStatus,
-  },
-  applyMasterUpdate: {
-    method: 'POST',
-    path: '/system/update/apply',
-    summary:
-      'Update the master (task VM-1334): starts the global self-update pipeline (VM-1025: backup, update, health, ' +
-      'rollback) with `TAG` = the given tag or the available release. The owner starting it is the approval; the ' +
-      "global controller's run waits for the owner's approval card. 409 when no release is available and no tag is " +
-      'given, or no enabled self-update pipeline exists',
-    tags: ['system'],
-    scopes: [O, CG],
-    body: MasterUpdateApplyRequest,
-    response: MasterUpdateApplyResult,
-    status: 202,
   },
   getDbStats: {
     method: 'GET',

@@ -18,7 +18,6 @@ import {
   COMMAND_KINDS,
   GIT_ACTION_FIELDS,
   GIT_ACTION_LABELS,
-  SELF_ACTION_LABELS,
   TARGET_KINDS,
   TARGET_LABELS,
   TRIGGER_LABELS,
@@ -931,11 +930,8 @@ function StepForm({
   const typical = useTypicalUsage(projectId, kind === 'agent' ? String(t.mode ?? 'test') : null);
   const cost = agentCostText(step, typical);
   // Script steps first (VM-1192): the agent check is the exception, listed apart.
-  // `self` (VM-1345) updates this master: global pipelines only.
   // `git` (VM-1359) acts on the project's repos: project pipelines only.
-  const kinds = TARGET_KINDS.filter(
-    (k) => k !== 'agent' && !(global && (k === 'node' || k === 'git')) && !(!global && k === 'self'),
-  );
+  const kinds = TARGET_KINDS.filter((k) => k !== 'agent' && !(global && (k === 'node' || k === 'git')));
   return (
     <div className="flex min-w-0 flex-col gap-3 border-t border-bd px-3 py-3 max-md:px-2">
       <Row label="Name">
@@ -1283,23 +1279,6 @@ function TargetFields({
             />
           </Row>
         </>
-      );
-    case 'self':
-      return (
-        <Row label="Action">
-          <select
-            aria-label="Self action"
-            value={String(t.action ?? 'backup')}
-            onChange={(e) => setT({ action: e.target.value })}
-            className={`${SELECT} md:w-96`}
-          >
-            {Object.entries(SELF_ACTION_LABELS).map(([k, label]) => (
-              <option key={k} value={k}>
-                {label}
-              </option>
-            ))}
-          </select>
-        </Row>
       );
     case 'git': {
       const action = String(t.action ?? 'merge');

@@ -1303,14 +1303,14 @@ function build() {
      * `vX.Y.Z-rc.N` and nightlies `X.Y.Z-nightly.YYYYMMDD` of develop, VM-1360; `main`, its old name, is read as
      * `prerelease` by {@link normalizeConfigLayer})
      * and the GitHub release notes, shows it in Settings › Updates & backups and in the Updates
-     * inbox item. `auto_apply` starts the self-update pipeline by itself (off: notify only). Master-wide: only the
-     * global value counts.
+     * inbox item with `command` (`{tag}` = the release's image tag; empty: the `install.sh --update` line of an
+     * install.sh install). Nothing installs by itself (VM-1582). Master-wide: only the global value counts.
      */
     updates: obj({
       check: z.boolean(),
       channel: z.enum(['stable', 'prerelease']),
       interval_hours: z.number().int().min(1).max(168),
-      auto_apply: z.boolean(),
+      command: z.string().max(500).nullable(),
     }),
     /** The self-test (SPEC §17.37, task VM-126): hours between scheduled runs (it also runs after each upgrade). */
     /**
@@ -1911,7 +1911,7 @@ export const DEFAULT_CONFIG: Config = {
   transcripts: { keep_per_mode: 100 },
   backups: { interval_hours: 24, keep: 7, path: null, transcripts: true, registry: false, parts: null },
   whats_new: { smoke_check: false },
-  updates: { check: true, channel: 'stable', interval_hours: 6, auto_apply: false },
+  updates: { check: true, channel: 'stable', interval_hours: 6, command: null },
   db_health: { growth_mb_per_day: 200, wal_mb: 512, write_p95_ms: 100, lock_failures: 0, samples: 5 },
   doctor: { interval_hours: 24, watch: { tick_minutes: 2, fail_after: 2, recover_after: 3 } },
   terminal: { merge: 'auto', network: 'full' },

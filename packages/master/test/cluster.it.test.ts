@@ -1282,4 +1282,189 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       await api('POST', `/runs/${again.body.id}/stop`, {});
     },
   );
+  it(
+    'follow_master: an outdated idle node updates itself, a busy one waits for its run, a failing smoke rolls back with one item and no retry (VM-1593)',
+    { timeout: 600_000 },
+    async () => {
+      // The nodes claim an older build (VIBEM_TEST_BUILD_COMMIT) until updated; the fake swap writes the marker and the
+      // test restarts the container as the update helper would. The master ticks auto-update every 5 s here.
+      const OLD = '0'.repeat(40);
+      const marker = '/data/node/test-self-update.json';
+      const knobs = [
+        `VIBEM_TEST_BUILD_COMMIT=${OLD}`,
+        'VIBEM_TEST_FAKE_SELF_UPDATE=1',
+        'VIBEM_NODE_DATA=/data/node',
+        'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=40000',
+      ];
+      interface FollowRow extends NodeRow {
+        build: string | null;
+        auto_update?: { channel: string; update_available: boolean; reason: string };
+      }
+      interface JobRow {
+        id: string;
+        kind: string;
+        status: string;
+        node_id: string | null;
+        params: Record<string, unknown>;
+        error: string | null;
+        created_by: string;
+      }
+      const row = async (name: string) =>
+        (await api<{ items: FollowRow[] }>('GET', '/nodes')).body.items.find((n) => n.name === name);
+      const updateJobs = async (nodeId: string) =>
+        (await api<{ items: JobRow[] }>('GET', '/jobs?limit=100')).body.items.filter(
+          (j) => j.kind === 'node.update' && j.node_id === nodeId,
+        );
+      const jobLines = async (id: string) =>
+        (await api<{ items: { line: string }[] }>('GET', `/jobs/${id}/logs?limit=300`)).body.items
+          .map((l) => l.line)
+          .join('\n');
+      const swapped = (c: string) => spawnSync('docker', ['exec', c, 'test', '-f', marker]).status === 0;
+      const restart = (c: string) => execFileSync('docker', ['restart', '-t', '2', c], { stdio: 'ignore' });
+      const ended = (id: string, c: string) =>
+        until(
+          async () => {
+            const j = (await api<JobRow>('GET', `/jobs/${id}`)).body;
+            return ['succeeded', 'failed', 'cancelled'].includes(j.status) ? j : undefined;
+          },
+          async () => `job ${id}:\n${await jobLines(id)}\nnode:\n${logs(c)}\n${await jobQueue()}`,
+          240_000,
+        );
+      const openItems = async () =>
+        (await api<{ items: { title: string; status: string }[] }>('GET', '/inbox?limit=100')).body.items;
+
+      // 1. Idle: joined behind the master, the default channel queues the update job at once; no item on success.
+      const t1 = await api<Created>('POST', '/nodes/tokens', { name: 'it-follow' });
+      expect(t1.status, JSON.stringify(t1.body)).toBe(201);
+      const c = startNode('follow', { token: t1.body.secret, ca: t1.body.ca_fingerprint! }, undefined, knobs);
+      const node = await until(
+        () => row('it-follow'),
+        () => logs(c),
+      );
+      const job1 = await until(
+        async () => (await updateJobs(node.id))[0],
+        async () => `${JSON.stringify(await row('it-follow'))}\n${logs(c)}\n${await jobQueue()}`,
+      );
+      expect(job1.params).toMatchObject({ auto: true, force: false });
+      expect(job1.created_by).toBe('system');
+      await until(
+        () => (swapped(c) ? true : undefined),
+        async () => `${await jobLines(job1.id)}\n${logs(c)}`,
+      );
+      restart(c);
+      const done1 = await ended(job1.id, c);
+      expect(done1.status, `${done1.error ?? ''}\n${await jobLines(job1.id)}`).toBe('succeeded');
+      // A success is a line of the updates digest (an item resolved from the start), no open item.
+      const items1 = (await openItems()).filter((i) => i.title.includes('it-follow'));
+      expect(items1.filter((i) => i.status === 'open')).toEqual([]);
+      expect(items1.map((i) => i.title)).toContainEqual(expect.stringMatching(/\(follows the master\) on it-follow$/));
+      const after1 = await row('it-follow');
+      expect(after1?.status).toBe('ready');
+      expect(after1?.auto_update).toMatchObject({ channel: 'follow_master', update_available: false });
+
+      // 2. Busy: back on the old build with auto-update off, a run on it, then follow_master again: the job cordons
+      // the node, waits for the run and swaps only after it ended.
+      vibem('node', 'set', 'it-follow', '--set', 'maintenance.auto_update=off');
+      execFileSync('docker', ['exec', c, 'rm', '-f', marker]);
+      restart(c);
+      await until(
+        async () => {
+          const n = await row('it-follow');
+          return n?.status === 'ready' && n.build?.includes(OLD.slice(0, 8)) ? n : undefined;
+        },
+        () => logs(c),
+      );
+      await ignoreHostLoad(node.id);
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Follow', key_prefix: 'FLW' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/follow.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const account = await api('POST', '/accounts', {
+        provider: 'codex',
+        name: 'codex-follow',
+        kind: 'api_key',
+        credential: 'replay-not-a-real-key',
+      });
+      expect(account.status, JSON.stringify(account.body)).toBe(201);
+      const run = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        node: 'it-follow',
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      await until(
+        async () =>
+          (await api<{ status: string }>('GET', `/runs/${run.body.id}`)).body.status === 'running' ? true : undefined,
+        () => logs(c),
+      );
+      vibem('node', 'set', 'it-follow', '--set', 'maintenance.auto_update=follow_master');
+      const job2 = await until(async () => (await updateJobs(node.id)).find((j) => j.id !== job1.id), jobQueue);
+      await until(
+        async () => (/waiting for 1 active run\(s\) to end/.test(await jobLines(job2.id)) ? true : undefined),
+        async () => `${await jobLines(job2.id)}\n${await jobQueue()}`,
+      );
+      expect((await api<NodeRow & { cordon_reason: string }>('GET', `/nodes/${node.id}`)).body).toMatchObject({
+        status: 'cordoned',
+        cordon_reason: 'image_update',
+      });
+      expect(swapped(c)).toBe(false);
+      const runEnd = await until(async () => {
+        const r = (await api<{ status: string; reason: string | null }>('GET', `/runs/${run.body.id}`)).body;
+        return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+      });
+      expect(runEnd.status, runEnd.reason ?? '').toBe('succeeded');
+      await until(
+        () => (swapped(c) ? true : undefined),
+        async () => `${await jobLines(job2.id)}\n${logs(c)}`,
+      );
+      restart(c);
+      const done2 = await ended(job2.id, c);
+      expect(done2.status, `${done2.error ?? ''}\n${await jobLines(job2.id)}`).toBe('succeeded');
+      expect((await row('it-follow'))?.status).toBe('ready');
+
+      // 3. A failing smoke: the old container is restored (back on the old build), exactly one item, not retried.
+      const t3 = await api<Created>('POST', '/nodes/tokens', { name: 'it-follow-bad' });
+      const bad = startNode('follow-bad', { token: t3.body.secret, ca: t3.body.ca_fingerprint! }, undefined, [
+        ...knobs,
+        'VIBEM_TEST_FAIL_SMOKE=1',
+      ]);
+      const badNode = await until(
+        () => row('it-follow-bad'),
+        () => logs(bad),
+      );
+      const job3 = await until(async () => (await updateJobs(badNode.id))[0], jobQueue);
+      await until(
+        () => (swapped(bad) ? true : undefined),
+        async () => `${await jobLines(job3.id)}\n${logs(bad)}`,
+      );
+      restart(bad);
+      await until(
+        async () => (/restoring the old container/.test(await jobLines(job3.id)) ? true : undefined),
+        async () => `${await jobLines(job3.id)}\n${logs(bad)}`,
+      );
+      // The update helper would bring the old container back now: the node claims its old build again.
+      restart(bad);
+      const done3 = await ended(job3.id, bad);
+      expect(done3.status).toBe('failed');
+      expect(done3.error).toMatch(/smoke failed: hello run/);
+      const failures = (await openItems()).filter(
+        (i) => i.status === 'open' && /^Automatic update of it-follow-bad to .+ failed$/.test(i.title),
+      );
+      expect(failures).toHaveLength(1);
+      // Several ticks later: no second job for the same build, the node view says why.
+      await new Promise((r) => setTimeout(r, 20_000));
+      expect(await updateJobs(badNode.id)).toHaveLength(1);
+      const badRow = await row('it-follow-bad');
+      expect(badRow?.auto_update?.update_available).toBe(false);
+      expect(badRow?.auto_update?.reason).toMatch(/^the automatic update to .+ failed \(job /);
+    },
+  );
 });

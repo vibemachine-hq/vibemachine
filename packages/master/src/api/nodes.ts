@@ -25,7 +25,7 @@ import { sendJoinTokenToInbox, viaOwnerInbox } from './token-inbox.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
-import { autoUpdateState, type MasterBuild } from '../nodes/auto-update.js';
+import { autoUpdateState, withUpdateJob, type MasterBuild } from '../nodes/auto-update.js';
 import type { NodeUpdates } from '../nodes/node-update.js';
 import { packagesUpdateJob } from '../nodes/packages-update.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
@@ -230,14 +230,18 @@ export function registerNodeRoutes(
       // Auto-update target and state (task VM-438): the master's build, the node's hello and the image build jobs.
       ...(build
         ? {
-            auto_update: {
-              ...autoUpdateState({
-                node,
-                live,
-                master: build(),
-              }),
-              in_progress: autoUpdatePending?.(node.id) ?? null,
-            },
+            // follow_master (VM-1593): its node.update job is the update in flight, a failed one blocks the build.
+            auto_update: withUpdateJob(
+              {
+                ...autoUpdateState({
+                  node,
+                  live,
+                  master: build(),
+                }),
+                in_progress: autoUpdatePending?.(node.id) ?? null,
+              },
+              updates?.latestJob(node.id) ?? null,
+            ),
           }
         : {}),
       ...(updates ? { update: updates.state(node) } : {}),

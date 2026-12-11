@@ -31,6 +31,7 @@ export type LaneUpdate = Partial<
     | 'model'
     | 'node'
     | 'decision_id'
+    | 'justification'
     | 'paused'
     | 'status'
     | 'closed_at'

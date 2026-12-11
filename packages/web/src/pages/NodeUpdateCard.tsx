@@ -5,7 +5,7 @@
  * an "update available" pill; the node page a banner on every tab and, on System, the latest update job with its log.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Job, JobLogLine, Node } from '@vibem/shared';
+import { updatesItself, type Job, type JobLogLine, type Node } from '@vibem/shared';
 import { Download } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router';
@@ -36,6 +36,8 @@ export function UpdatePill({ node: n }: { node: Node }) {
   const u = n.update;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
+  // A follow_master node about to update itself (VM-1593) needs nothing from the owner.
+  if (!running && updatesItself(n.auto_update, Date.now())) return null;
   return (
     <span
       className="inline-flex h-5 shrink-0 items-center rounded-full border px-2 text-[11px] font-[550] text-blue"
@@ -120,6 +122,7 @@ export function NodeUpdateBanner({ node: n }: { node: Node }) {
   const u = n.update;
   if (!u || (!u.available && !jobActive(u))) return null;
   const running = jobActive(u);
+  if (!running && updatesItself(n.auto_update, Date.now())) return null;
   const summary = updateSummary(u);
   return (
     <div
