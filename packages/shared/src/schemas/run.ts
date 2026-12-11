@@ -1076,6 +1076,8 @@ export const RUN_LOG_STEPS = [
   'push',
   'end',
   'merge',
+  /** The master's git proxy for the run (VM-1570): ref listings, pack transfers queued, admitted and ended. */
+  'git',
 ] as const;
 export const RunLogStep = named('RunLogStep', z.enum(RUN_LOG_STEPS));
 export type RunLogStep = z.infer<typeof RunLogStep>;

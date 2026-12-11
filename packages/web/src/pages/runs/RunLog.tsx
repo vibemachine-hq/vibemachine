@@ -41,6 +41,7 @@ export const STEP_LABELS: Record<RunLogStep, string> = {
   push: 'Push',
   end: 'End',
   merge: 'Merge',
+  git: 'Git proxy',
 };
 
 /** One row of the timeline: a finished step (its `started` entry folded in) or a step still running. */

@@ -305,6 +305,7 @@ import {
   registerGitReadProxy,
 } from './git/read-proxy.js';
 import { GitProxyLimiter } from './git/proxy-limiter.js';
+import { GitProxyTracer } from './git/proxy-trace.js';
 import { SshBridge, type SshUpstream } from './git/ssh-bridge.js';
 import { SshMerger, type SshMergeInput } from './git/ssh-merge.js';
 import {
@@ -1435,6 +1436,11 @@ export async function buildApp({
           void knownHosts?.recheck(remote, repo?.project ?? null);
         },
       }),
+      // The run's own trace of its clones, fetches and pushes (VM-1570): `vibem run log <run> --system`, step git.
+      new GitProxyTracer(
+        (runId, state, detail) => void runLog?.record(runId, { step: 'git', state, source: 'master', detail }),
+        now,
+      ),
     );
   }
   const outbox =

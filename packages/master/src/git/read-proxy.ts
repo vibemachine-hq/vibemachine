@@ -22,6 +22,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { checkPush, parseReceivePack, refusalResponse, withNoThin, type ReceivePackRequest } from './receive-pack.js';
 import { parseCredential } from './remote-creds.js';
 import { GitProxyBusyError, type GitProxyLimiter, type GitProxySlot } from './proxy-limiter.js';
+import type { GitProxyOpTrace, GitProxyTracer } from './proxy-trace.js';
 import type { SshBridge, SshUpstream } from './ssh-bridge.js';
 import { sshRemote } from './ssh.js';
 
@@ -273,6 +274,8 @@ export function registerGitReadProxy(
   limiter?: GitProxyLimiter,
   /** SSH remotes over the master's SSH bridge (VM-960); absent = SSH repos answer 404. */
   bridge?: SshBridge,
+  /** The per-run trace in the run's system log (VM-1570); absent = none. */
+  trace?: GitProxyTracer,
 ): void {
   void app.register(async (scope) => {
     scope.removeAllContentTypeParsers();
@@ -280,7 +283,8 @@ export function registerGitReadProxy(
     scope.route({
       method: ['GET', 'POST'],
       url: `${READ_PROXY_PREFIX}/*`,
-      handler: (request, reply) => serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter, bridge),
+      handler: (request, reply) =>
+        serve(request, reply, proxy, upstream, mayFetch, onAccess, push, limiter, bridge, trace),
     });
   });
 }
@@ -295,6 +299,7 @@ async function serve(
   push?: ProxyPushOptions,
   limiter?: GitProxyLimiter,
   bridge?: SshBridge,
+  trace?: GitProxyTracer,
 ): Promise<void> {
   const url = new URL(request.url, 'http://x');
   const m = PATH.exec(url.pathname);
@@ -347,15 +352,26 @@ async function serve(
       : fail(reply, 404, 'not_found', 'repository not found');
   }
   const target = found.ssh ? undefined : new URL(`${found.url.replace(/\/+$/, '')}${rest}${url.search}`);
+  const svc = isPush ? 'receive-pack' : 'upload-pack';
+  const node = grant.node === true;
   if (rest === '/info/refs') {
     // A full queue answers here already: git prints the plain-text body of a failed ref advertisement.
     const busy = limiter?.saturated();
-    if (busy) return busyReply(reply, busy.message);
+    if (busy) {
+      trace?.refsRefused(grant.runId, repo, svc, node, 'the proxy is busy (queue full)');
+      return busyReply(reply, busy.message);
+    }
     if (!isPush) onAccess?.({ run_id: grant.runId, project: found.project, repo, scope: grant.scope });
     if (found.ssh) return bridge!.serve(request, reply, found.ssh, true, undefined, { service });
+    const t0 = trace?.now();
+    const served = trace
+      ? (status: number | undefined, error?: string) =>
+          trace.refs(grant.runId, repo, svc, node, status, trace.now() - t0!, error)
+      : undefined;
     // A push's advertisement says `no-thin`: git then sends full objects the push checks can scan whole (VM-1271).
-    return forward(request, reply, target!, found.authorization, undefined, undefined, undefined, isPush);
+    return forward(request, reply, target!, found.authorization, undefined, served, undefined, isPush);
   }
+  const op = trace?.op(grant.runId, repo, svc, node);
   let slot: GitProxySlot | undefined;
   if (limiter) {
     const gone = new AbortController();
@@ -363,21 +379,35 @@ async function serve(
     reply.raw.once('close', onClose);
     try {
       slot = await limiter.acquire(
-        { run_id: grant.runId, project: found.project, repo, service: isPush ? 'receive-pack' : 'upload-pack' },
+        { run_id: grant.runId, project: found.project, repo, service: svc },
         gone.signal,
+        op ? (position, active) => op.queued(position, active) : undefined,
       );
+      op?.admitted();
     } catch (err) {
       if (err instanceof GitProxyBusyError) {
         request.log.warn({ git_proxy: { run_id: grant.runId, repo, reason: err.reason } }, 'git proxy busy');
+        op?.refused(
+          err.reason === 'queue_full'
+            ? 'the proxy is busy (queue full)'
+            : 'waited too long for a slot (git.proxy_queue_wait_s)',
+        );
         if (isPush) return busyPushReply(request, reply, err.message, push!.limits(grant.runId).maxBytes);
         return busyReply(reply, err.message, 'git-upload-pack');
       }
+      op?.gone();
       return; // the client is gone
     } finally {
       reply.raw.off('close', onClose);
     }
-    if (reply.raw.destroyed) return slot.release('error');
+    if (op) slot = tracedSlot(slot, op);
+    if (reply.raw.destroyed) return slot.release('gone');
     holdSlot(request, reply, slot);
+  } else if (op) {
+    // No limiter: the trace still follows the transfer to its end.
+    slot = tracedSlot(undefined, op);
+    const traced = slot;
+    reply.raw.once('close', () => traced.release(reply.raw.writableFinished ? 'ok' : 'gone'));
   }
   if (isPush) {
     // The checked push goes upstream over https with the master's credential, or over an SSH receive-pack channel with
@@ -399,7 +429,30 @@ async function serve(
     return servePush(request, reply, found, repo, grant.runId, grant.push!.branch, push!, send, grant.node);
   }
   if (found.ssh) return bridge!.serve(request, reply, found.ssh, false, slot);
-  forward(request, reply, target!, found.authorization, undefined, undefined, slot);
+  forward(
+    request,
+    reply,
+    target!,
+    found.authorization,
+    undefined,
+    op ? (status, error) => op.upstream(status, error) : undefined,
+    slot,
+  );
+}
+
+/** A slot (or none, without a limiter) whose bytes and end also go to the run's trace (VM-1570). */
+function tracedSlot(inner: GitProxySlot | undefined, op: GitProxyOpTrace): GitProxySlot {
+  return {
+    opTimeoutMs: inner?.opTimeoutMs ?? Infinity,
+    bytes: (direction, n) => {
+      inner?.bytes(direction, n);
+      op.bytes(direction, n);
+    },
+    release: (outcome = 'ok', reason) => {
+      inner?.release(outcome, reason);
+      op.ended(outcome, reason);
+    },
+  };
 }
 
 /**
@@ -468,7 +521,7 @@ function holdSlot(request: FastifyRequest, reply: FastifyReply, slot: GitProxySl
   timer.unref?.();
   reply.raw.once('close', () => {
     clearTimeout(timer);
-    slot.release(outcome ?? (reply.raw.writableFinished ? 'ok' : 'error'));
+    slot.release(outcome ?? (reply.raw.writableFinished ? 'ok' : 'gone'));
   });
 }
 
@@ -542,7 +595,7 @@ function forward(
   up.on('timeout', () => up.destroy(new Error('upstream timed out')));
   up.on('error', (err) => {
     done?.(undefined, err.message);
-    slot?.release('error');
+    slot?.release('error', err.message);
     if (!res.headersSent) res.writeHead(502);
     res.end();
   });

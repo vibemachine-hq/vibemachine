@@ -1829,6 +1829,12 @@ search on the platform page (VM-1020).
    chars; secret values masked on the node and redacted again on the master) and a fix `hint` for a failed step
    (from the error text, else the step's default). Entries stream as the ephemeral event `run.log {run_id, entry}`;
    `GET /runs/:id/log` serves them (`format=text` adds the plain text).
+   `git` (task VM-1570): the master's git proxy traces the run's clones, fetches and pushes as `info`/`warn` lines —
+   a ref listing served (HTTP status, ms) or refused (busy), a pack transfer queued (position, running), admitted
+   (waited), refused (queue full, waited too long), given up by the client while it waited, and ended (`ok`, `client
+   gone`, `error (<upstream error>)`, `timed out`; ms, bytes down and up). Lines name the repo and the service (`node`
+   for the node's own token, VM-963), never a token or URL; at most 12 per run and repo in 10 min, then one line says
+   the rest is left out. So a clone that hangs shows whether it reached the master and where it stopped.
 
 ### 6.2 Mode choice (per project, at run start)
 **Pause points** (task VM-95, opt-in; nothing pauses by itself without one): the owner — or a controller on the owner's
