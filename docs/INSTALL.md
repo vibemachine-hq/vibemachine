@@ -331,10 +331,13 @@ along, export them on the old master and import them on the new one (owner token
    which names exist already (skipped; `--replace` overwrites them) and which projects are missing (matched by slug;
    the secret is stored without them). Then the same without `--dry-run`. A project imported later: run the import
    again with `--replace` to scope its secrets. Projects whose secrets are still missing say so on import.
-5. **Integrations and accounts** (new master): they are not in any export. Write them down on the old master first
-   (`vibem integration ls --json`, `vibem account ls --json`, `vibem config get --global --json`), then add them
-   again with the same secret names (`--token-secret <NAME>`, `--secret <NAME>`); `vibem integration add … --test`
-   shows that the imported secret works.
+5. **Settings** (old master → new master): `vibem settings export -o vibemachine.vibem-settings.json` carries the
+   global config, integrations and AI accounts (secret names only), global prompts, skills, MCP servers, automations,
+   schedules, pipelines and node settings. On the new master, after the secrets: `vibem settings import
+   vibemachine.vibem-settings.json --dry-run`, then without `--dry-run`. Integrations restricted to projects arrive
+   disabled until those projects exist; node settings wait for the node to join: run the same import again after the
+   project imports and the node joins (what exists is kept). `vibem integration test <name>` shows that an imported
+   secret works.
 6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL and
    keeps the project on the built-in provider until you move it:
    `vibem project move-git <project> --to <integration> --dry-run`, then without `--dry-run`. Resume such a project

@@ -72,6 +72,12 @@ import {
 } from '../schemas/project-archive.js';
 import { ConfigSyncStatus } from '../schemas/config-sync.js';
 import {
+  SETTINGS_ARCHIVE_MAX_BYTES,
+  SettingsArchive,
+  SettingsImport,
+  SettingsImportResult,
+} from '../schemas/settings-archive.js';
+import {
   ProjectTemplate,
   ProjectTemplateCreate,
   ProjectTemplateSave,
@@ -806,6 +812,27 @@ const coreRoutes = defineRoutes({
     response: ProjectImportResult,
     status: 201,
     bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
+  },
+  exportSettings: {
+    method: 'GET',
+    path: '/settings/export',
+    summary:
+      "Export the master's settings for a new install (SPEC §17.16.1, VM-1543): global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines, node settings; secret names only",
+    tags: ['config'],
+    scopes: [O],
+    response: SettingsArchive,
+  },
+  importSettings: {
+    method: 'POST',
+    path: '/settings/import',
+    summary:
+      'Import a settings archive (SPEC §17.16.1, VM-1543): creates what is missing, keeps what exists; `dry_run` only reports',
+    tags: ['config'],
+    scopes: [O],
+    body: SettingsImport,
+    response: SettingsImportResult,
+    status: 201,
+    bodyLimit: SETTINGS_ARCHIVE_MAX_BYTES,
   },
   listTemplates: {
     method: 'GET',

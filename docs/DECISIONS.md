@@ -4567,3 +4567,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   key or title stays and the archived copy is dropped (the preview counts them); only the config is merged (archive
   wins per key) or, on request, replaced. Updating rows in place (prompt versions, pipeline definitions) was left out:
   it needs per-entity rules and a review UI the owner did not ask for; deleting and re-adding would lose their history.
+- **2026-12-11 — Master settings travel in their own archive (task VM-1543).** `vibem settings export|import` carries
+  the global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines and node
+  settings; users and tokens do not. Import only adds: what exists stays (a global prompt gets a new version, never
+  loses one). The task asked for integrations with a missing secret to "arrive disabled"; the integration service
+  refuses dangling secret names by design, so they are skipped with the reason instead and a second
+  import after the secrets file creates them. Integrations restricted to projects not yet imported arrive disabled
+  (restricting them to nothing would open them to every project). Danger switches never travel.

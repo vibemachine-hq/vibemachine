@@ -220,7 +220,8 @@ import { renameInLayers, type ConfigRef } from './config/refs.js';
 import { clearDeletedRefs } from './config/cleanup.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
-import { registerProjectArchiveRoutes } from './api/project-archive.js';
+import { registerProjectArchiveRoutes, registerSettingsArchiveRoutes } from './api/project-archive.js';
+import { SettingsArchiver } from './config/settings-archive.js';
 import { ProjectExporter } from './projects/export.js';
 import { ConfigSync } from './projects/config-sync.js';
 import { TemplateService } from './projects/template-service.js';
@@ -3860,6 +3861,22 @@ export async function buildApp({
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService)
         registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets, secretNeeds);
+      if (db && integrationService && configService) {
+        // Master settings export / import for a new install (SPEC §17.16.1, task VM-1543).
+        registerSettingsArchiveRoutes(
+          api,
+          { repos: db.repos },
+          new SettingsArchiver({
+            db,
+            integrations: integrationService,
+            config: configService,
+            prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
+            newId,
+            ...(secretVault ? { secrets: secretVault } : {}),
+            ...(bus ? { events: bus } : {}),
+          }),
+        );
+      }
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
         const repoHistory =

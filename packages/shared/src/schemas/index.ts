@@ -61,3 +61,4 @@ export * from './chat-request.js';
 export * from './master-update.js';
 export * from './master-release.js';
 export * from './db-stats.js';
+export * from './settings-archive.js';

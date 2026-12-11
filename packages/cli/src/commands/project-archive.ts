@@ -1,7 +1,16 @@
 // Project export / import (SPEC §17.16, API.md "Projects"; task VM-23): `vibem project export <slug>` saves the
 // archive (gzip-compressed when the file name ends in .gz, the default; `--repos` adds the repos' git history, task
-// VM-774), `vibem project import <file>` creates a new project from one on this master.
-import { PROJECT_ARCHIVE_PARTS, parseArchiveParts, type ProjectArchive, type ProjectImportResult } from '@vibem/shared';
+// VM-774), `vibem project import <file>` creates a new project from one on this master. `vibem settings
+// export|import` does the same for the master's settings (task VM-1543).
+import {
+  PROJECT_ARCHIVE_PARTS,
+  SETTINGS_ARCHIVE_FORMAT,
+  parseArchiveParts,
+  type ProjectArchive,
+  type ProjectImportResult,
+  type SettingsArchive,
+  type SettingsImportResult,
+} from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { bytes } from './containers.js';
 
@@ -229,4 +238,87 @@ export const projectArchiveCommands: readonly Command[] = [
       ctx.print(result, () => importLines(result));
     },
   },
+  {
+    path: ['settings', 'export'],
+    summary:
+      "export the master's settings for a new install (SPEC §17.16.1): global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines, node settings; secret names only (owner)",
+    options: {
+      output: {
+        type: 'string',
+        short: 'o',
+        value: '<file>',
+        description: 'target file (default vibemachine.vibem-settings.json; - for stdout)',
+      },
+      force: { type: 'boolean', description: 'overwrite an existing file' },
+    },
+    async run(ctx) {
+      const archive = await ctx.call('exportSettings', {});
+      const target = ctx.str('output') ?? 'vibemachine.vibem-settings.json';
+      const json = JSON.stringify(archive, null, 2);
+      if (target === '-') {
+        ctx.io.out(json);
+        return;
+      }
+      if (!ctx.io.writeBytes) throw new UsageError('this CLI build cannot write files', ctx.command);
+      try {
+        await ctx.io.writeBytes(target, Buffer.from(json, 'utf8'), { overwrite: ctx.flag('force') });
+      } catch (err) {
+        if (/EEXIST/.test((err as Error).message)) {
+          throw new UsageError(`${target} exists: pass --force or -o <file>`, ctx.command);
+        }
+        throw err;
+      }
+      const counts = Object.entries(archive.counts)
+        .filter(([, n]) => n > 0)
+        .map(([k, n]) => `${k} ${n}`)
+        .join(', ');
+      ctx.print({ file: target, counts: archive.counts, secrets: archive.secrets }, () => [
+        `saved ${target}`,
+        `entities: ${counts || 'none'}`,
+        ...(archive.secrets.length
+          ? [`secrets used (names only): ${archive.secrets.map((s) => s.name).join(', ')}`]
+          : []),
+      ]);
+    },
+  },
+  {
+    path: ['settings', 'import'],
+    summary:
+      'import a settings archive (SPEC §17.16.1): creates what this master lacks, keeps what it has; import the secrets file first; --dry-run shows the plan (owner)',
+    args: [{ name: 'file', required: true }],
+    options: { 'dry-run': { type: 'boolean', description: 'only show what would change' } },
+    async run(ctx) {
+      const file = ctx.arg('file') as string;
+      if (!ctx.io.readBytes) throw new UsageError('this CLI build cannot read binary files', ctx.command);
+      const data = file === '-' ? Buffer.from(await ctx.io.readStdin(), 'utf8') : await ctx.io.readBytes(file);
+      let archive: SettingsArchive;
+      try {
+        archive = (await readArchive(data)) as unknown as SettingsArchive;
+      } catch (err) {
+        throw new UsageError((err as Error).message.replace('project archive', 'settings archive'), ctx.command);
+      }
+      if ((archive as { format?: string }).format !== SETTINGS_ARCHIVE_FORMAT) {
+        throw new UsageError(`${file} is not a settings archive (vibem settings export)`, ctx.command);
+      }
+      const result = await ctx.call('importSettings', {
+        body: { archive, ...(ctx.flag('dry-run') ? { dry_run: true } : {}) },
+      });
+      ctx.print(result, () => settingsLines(result));
+    },
+  },
 ];
+
+/** `vibem settings import` in words. */
+export function settingsLines(r: SettingsImportResult): string[] {
+  return [
+    r.dry_run ? 'dry run: nothing changed' : 'settings imported',
+    ...(r.config.length ? ['config changes:', ...r.config.map((c) => `  ${c}`)] : ['config: unchanged']),
+    ...r.items.map(
+      (i) => `${i.entity} ${i.name}: ${i.action}${i.disabled ? ' (disabled)' : ''}${i.reason ? ` — ${i.reason}` : ''}`,
+    ),
+    ...(r.missing_secrets.length
+      ? [`missing secrets (import the secrets file first): ${r.missing_secrets.join(', ')}`]
+      : []),
+    ...r.notes.map((n) => `note: ${n}`),
+  ];
+}

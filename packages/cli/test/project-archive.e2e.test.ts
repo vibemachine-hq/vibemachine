@@ -114,6 +114,24 @@ describe('vibem project export / import (VM-23)', () => {
     expect(b.db.repos.memory.list(target.id)).toEqual([]);
   });
 
+  it('vibem settings export / import moves the global config (VM-1543)', async () => {
+    const io = fakeIO();
+    a.db.repos.config.put({ ...(a.db.repos.config.get()?.data ?? {}), modes: { dev: { effort: 'low' } } });
+    const exp = await vibem(a, ['settings', 'export', '-o', 'settings.json'], io);
+    expect(exp.code, exp.err.join('\n')).toBe(0);
+    expect(exp.out[0]).toBe('saved settings.json');
+    // A project archive is not a settings archive.
+    io.bytes.set('p.json', new TextEncoder().encode('{"format":"vibem-project-archive"}'));
+    expect((await vibem(b, ['settings', 'import', 'p.json'], io)).code).toBe(2);
+    const dry = await vibem(b, ['settings', 'import', 'settings.json', '--dry-run'], io);
+    expect(dry.code, dry.err.join('\n')).toBe(0);
+    expect(dry.out[0]).toBe('dry run: nothing changed');
+    expect(dry.out).toContain('  modes.dev.effort: (unset) → "low"');
+    const imp = await vibem(b, ['settings', 'import', 'settings.json'], io);
+    expect(imp.code, imp.err.join('\n')).toBe(0);
+    expect(b.db.repos.config.get()?.data).toMatchObject({ modes: { dev: { effort: 'low' } } });
+  });
+
   it('reads plain and gzip archives and parses --remote pairs', async () => {
     const plain = new TextEncoder().encode('{"format":"vibem-project-archive"}');
     expect((await readArchive(plain)).format).toBe('vibem-project-archive');

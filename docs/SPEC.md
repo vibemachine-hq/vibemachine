@@ -4411,6 +4411,26 @@ transcripts as checkboxes; downloads `<slug>.vibem-project.json`); Projects › 
 or the CLI's `.json.gz` (unpacked in the browser), an optional name and key prefix, runs a dry run first (counts, repos
 with what happens to each, missing secrets/MCP servers/skills, notes) and then imports and opens the new project's board.
 
+#### 17.16.1 Master settings export / import
+Task VM-1543: `GET /settings/export` / `POST /settings/import` (owner only; CLI `vibem settings export [-o file]`,
+`vibem settings import <file> [--dry-run]`) carry what a new install needs besides its projects and its vault: the
+global config layer (danger switches and their `*_until` never: they go on only with the password), the integrations
+(owner-made and migrated ones; built-in and env ones exist on every master) as `IntegrationCreate` bodies with their
+secret **names**, project restrictions by slug and an AI account's pool fields (priority, colour, plan), global prompts
+(current body), global skills, MCP servers (non-built-in), automations, schedules and pipelines, and the nodes'
+settings (labels, taints, work windows, resources, settings) by node name. Global memory is the internal project's
+(§17.16, VM-1542). Format `vibem-settings-archive` v1; `secrets` lists the names used with where.
+Import creates what this master lacks and keeps what it has, item by item (`created`, `updated`, `unchanged`,
+`exists`, `skipped` with a reason): integrations go through the integration service (its checks and legacy records); one
+whose secret is not in the vault is `skipped` (the service refuses dangling names) — import the secrets file first and
+the settings again; one restricted to projects not here yet is created **disabled** with the projects that are; a
+global prompt with another body gets a new version; rows of a name that exists stay; pipelines arrive disabled; node
+settings apply to a joined node of that name (else `skipped`: join it, import again). The config merges into this
+master's (the archive wins per key) and is applied last, after the integrations it may name (`limits.account_order`,
+notification channels); a refused config is a note, the rest stays imported. The dry run reports the same (config
+changes as `path: before → after`). Order on a fresh master: secrets → settings → projects → settings again (for
+restrictions and nodes). References to projects or nodes by id inside automations or schedules are kept as they are.
+
 ### 17.17 Context providers
 Context assembly (§6.3) asks registered `ContextProvider`s for task-relevant snippets within the token budget:
 built-ins memory search, last run summaries, **repo map** (file tree + symbol outline, cached per commit),

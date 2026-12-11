@@ -44,6 +44,8 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   purgeProject: { operationId: 'purgeProject', method: 'POST', path: '/projects/:id/purge', body: false },
   exportProject: { operationId: 'exportProject', method: 'GET', path: '/projects/:id/export', body: false },
   importProject: { operationId: 'importProject', method: 'POST', path: '/projects/import', body: true },
+  exportSettings: { operationId: 'exportSettings', method: 'GET', path: '/settings/export', body: false },
+  importSettings: { operationId: 'importSettings', method: 'POST', path: '/settings/import', body: true },
   listTemplates: { operationId: 'listTemplates', method: 'GET', path: '/templates', body: false },
   getTemplate: { operationId: 'getTemplate', method: 'GET', path: '/templates/:name', body: false },
   createTemplate: { operationId: 'createTemplate', method: 'POST', path: '/templates', body: true },
