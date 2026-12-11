@@ -5737,7 +5737,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
   of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
   checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
-  turns it off.
+  turns it off. An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
+  failed less than 24 h ago has no line (task VM-1620, VM-1594): the failed-update item covers it, so an item the owner
+  closed does not come back for an update known to fail. A newer master build, a new (manual) update job or the end
+  of the 24 h brings it back; the node's other parts (OS updates, a reboot) stay. A finished `node.update` job
+  refreshes the digest at once.
   *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
   report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
   update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows
