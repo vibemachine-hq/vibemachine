@@ -159,6 +159,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   it runs in runs with `docker_in_run` too (network of its own, containers by name). The nodes have no Docker: their
   runs use the node's test-only replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>`, task
   VM-266; refused without the first) — a recorded Codex transcript in an empty workspace, no provider calls.
+  `VIBEM_TEST_FAKE_RUNTIME=scripted` (VM-1546) instead runs the testkit's mock CLIs as node child processes in real
+  cloned workspaces (`replay-dev`: commit, push through the git proxy, `vibem task review`; `replay-test`: `vibem task
+  verify`; `VIBEM_TEST_SCRIPTED_<MODE>` overrides): dev run → merge → test run on a joined node without a provider.
   Scenarios: join with the CA pin (a wrong pin → `ca_mismatch`), join tokens ls/rm, placement on a chosen and on a
   free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node), the image
   prebuild for a joined arch (VM-553, `vibem node image build --all-arches`).

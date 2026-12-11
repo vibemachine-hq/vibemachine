@@ -23,6 +23,9 @@
 # Runtime: the nodes have no Docker. Their runs use the node's test-only replay mode (VIBEM_TESTING=1 +
 # VIBEM_TEST_FAKE_RUNTIME=/app/test-fixtures/codex.jsonl, task VM-266): each session replays a recorded Codex
 # transcript from packages/agent-adapters/test/fixtures in an empty workspace — no provider CLI, no limits spent.
+# The scripted node (VIBEM_TEST_FAKE_RUNTIME=scripted, task VM-1546) runs the mock CLIs of agent-adapters/testkit as
+# child processes in real cloned workspaces: its dev run commits, pushes through the git proxy and sends the task to
+# review, the master merges, a test run verifies — dev → merge → test on a joined node without a provider.
 #
 # Foreign-arch scenario (task VM-198): VIBEM_IT_FOREIGN_ARCH=amd64 (or arm64) adds a node of that architecture
 # (vibem-test-cluster-node-<arch>, 384 MB) that joins with the CA pin and takes a replayed run. On an arm64 host it runs
@@ -189,6 +192,11 @@ for pkg in shared node agent-adapters; do
   cp -r "packages/$pkg/dist" "$dest/"
   cp "packages/$pkg/package.json" "$dest/" # its exports map may have changed (VM-762)
 done
+# The mock provider CLIs and their scenarios (replay-dev/replay-test) of the scripted replay mode (VM-1546).
+cp -r packages/agent-adapters/testkit "$work/root$(real agent-adapters)/"
+# This tree's vibem CLI: what the scripted sessions call (`vibem next`, `task review`, `task verify`).
+mkdir -p "$work/root/app/cli/dist"
+cp -r packages/cli/dist/bundle "$work/root/app/cli/dist/"
 cp images/vibemachine/entrypoint.sh "$work/root/usr/local/bin/vibem-entrypoint"
 # The role-aware healthcheck (task VM-454); the nodes run it with a short interval (cluster.it.test.ts).
 cp images/vibemachine/healthcheck.sh "$work/root/usr/local/bin/vibem-healthcheck"
@@ -232,11 +240,13 @@ if ! it_in_run; then
   fi
   publish=(-p "127.0.0.1:${port}:3100")
 fi
+# VIBEM_GIT_BASE_URL: the built-in git's clone URLs name the master on the cluster network, which the nodes (and the
+# scripted replay's sessions, VM-1546) reach; the default 127.0.0.1 is the node container itself.
 id="$(docker create --name "$master" --network "$net" --label "it.cluster=vibem${suffix}" \
   --memory 384m --memory-swap 384m --pids-limit 256 "${publish[@]}" \
   -e VIBEM_ROLE=master -e VIBEM_SCHEDULER_LOCK=off -e VIBEM_LOG_LEVEL=warn \
   -e VIBEM_NODE_LOST_AFTER_S=30 -e VIBEM_TESTING=1 -e VIBEM_TEST_NODE_UPDATE_IMAGES=present \
-  -e VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x "$image")"
+  -e VIBEM_TEST_NODE_UPDATE_MISSING_ARCH=s390x -e "VIBEM_GIT_BASE_URL=http://${master}:3100" "$image")"
 docker cp - "$id:/" <"$work/overlay.tar"
 docker start "$id" >/dev/null
 

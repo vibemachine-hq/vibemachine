@@ -68,6 +68,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
@@ -250,6 +251,12 @@ export interface RunExecutorOptions {
    * `VIBEM_CLONE_PLAN`, then exits); host runs run the same script as a node child process. Tests inject one.
    */
   cloneStep?: (req: CloneStepRequest, line: (text: string) => void) => Promise<number | null>;
+  /**
+   * The runtime runs sessions as node child processes, not containers (the test-only scripted replay mode, VM-1546):
+   * the clone step and the master's git proxy work as for host runs (the script as a child process, the proxy's TLS
+   * name resolved by git itself), since there is no container to start or to give a hosts entry.
+   */
+  sessionsInProcess?: boolean;
   /**
    * Id/digest and labels of the run image (version stamping, task 156): the provider CLI version comes from the
    * image's `io.vibemachine.versions` label when the data dir has no `tools/<provider>/current`.
@@ -598,6 +605,20 @@ export class RunExecutor {
 
   private sessionCa(): string | undefined {
     return this.opts.masterCa && /^https:/i.test(this.opts.masterUrl) ? this.opts.masterCa : undefined;
+  }
+
+  /**
+   * Where git finds the master's CA for the read proxy: the session's own file (in the container, the host unit), or —
+   * for sessions that are node child processes (VM-1546), which see no such file — a node-side copy.
+   */
+  private async proxyCaFile(): Promise<string> {
+    const ca = this.sessionCa();
+    if (!this.opts.sessionsInProcess || !ca) return RUN_MASTER_CA_PATH;
+    const dir = join(tmpdir(), `vibem-node-ca-${process.pid}`);
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, 'master-ca.pem');
+    await writeFile(file, ca);
+    return file;
   }
 
   /** Session env for that CA: the vibem CLI pins it (`VIBEM_CA_FILE`); other Node clients trust it as an extra CA. */
@@ -2983,15 +3004,18 @@ export class RunExecutor {
       ssh = await this.sshProxy(secrets);
       // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
       // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
+      // Sessions that are node child processes (a host run; the scripted replay mode, VM-1546) reach the proxy and
+      // clone as the node does.
+      const onHost = entry.host === true || this.opts.sessionsInProcess === true;
       const proxyBase = readProxyPath(secrets)
         ? await readProxyBase({
             masterUrl: this.opts.masterUrl,
             ca: this.sessionCa(),
             restricted: run.network.policy !== 'full',
-            host: entry.host === true,
+            host: onHost,
             certNames: () => this.masterCertNames(),
             resolve: this.opts.resolveHost ?? resolveHost,
-            ...(entry.host ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
+            ...(onHost ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
           })
         : undefined;
       if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
@@ -3000,7 +3024,7 @@ export class RunExecutor {
       // The run clones its repos itself (task VM-952, VM-805): with the master's git proxy (the run's own read token)
       // and a way to run the clone step; else (an older master, a runtime without the run image) the node prepares
       // them as before.
-      const cloneRunner = this.cloneStepFor(entry.host === true);
+      const cloneRunner = this.cloneStepFor(onHost);
       const prepInput: PrepareInput = {
         projectSlug: run.project_slug,
         sessionId: run.id,
@@ -3014,7 +3038,7 @@ export class RunExecutor {
         ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
         // The master's proxy serves SSH remotes (VM-960): SSH repos go through it and clone in the run (VM-961).
         ...(readProxy && secrets[READ_PROXY_SSH_ENV] === '1' ? { readProxySsh: true } : {}),
-        ...(readProxy && proxyBase?.tls ? { readProxyCaFile: RUN_MASTER_CA_PATH } : {}),
+        ...(readProxy && proxyBase?.tls ? { readProxyCaFile: await this.proxyCaFile() } : {}),
         ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
@@ -3023,7 +3047,7 @@ export class RunExecutor {
       };
       // The clone container runs the run image: resolved before the workspace when the run clones.
       let resolvedBase: string | undefined;
-      if (prepInput.clone && !entry.host && !run.image) resolvedBase = await this.runImage(run, secrets, report);
+      if (prepInput.clone && !onHost && !run.image) resolvedBase = await this.runImage(run, secrets, report);
       begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare(prepInput);
       if (ws.clone && cloneRunner && this.opts.workspace.afterClone) {

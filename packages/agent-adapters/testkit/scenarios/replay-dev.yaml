@@ -1,0 +1,24 @@
+# Scripted replay (VM-1546): the dev session of a node in the test-only scripted mode (VIBEM_TESTING=1 +
+# VIBEM_TEST_FAKE_RUNTIME=scripted). Like a real agent in the cloned workspace: takes the run's task, adds one file,
+# commits it on the run branch, pushes the branch through the master's git proxy and sends the task to review, so the
+# merge and a test run follow without a provider.
+name: replay-dev
+turns:
+  - steps:
+      - text: Taking the run's task (scripted replay).
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+          && (vibem task start "$(cat "$HOME/.vibem-task")" || true) && cat "$HOME/.vibem-task"
+      - shell: >-
+          mkdir -p .vibem-replay
+          && printf 'Scripted replay change of %s in run %s.\n' "$(cat "$HOME/.vibem-task")" "$VIBEM_RUN_ID"
+          > ".vibem-replay/$VIBEM_RUN_ID.md"
+          && git add .vibem-replay && git commit -q -m "test: scripted replay change ($(cat "$HOME/.vibem-task"))"
+          && git log --oneline -1
+      - shell: git push -q origin HEAD && echo pushed
+      - shell: >-
+          vibem handoff "$(cat "$HOME/.vibem-task")" "Scripted replay: .vibem-replay/$VIBEM_RUN_ID.md committed and pushed."
+          && vibem task review "$(cat "$HOME/.vibem-task")" -m "Scripted replay change pushed."
+      - vibem: 'summary "Scripted replay: one change committed, pushed and sent to review."'
+      - text: Committed, pushed and sent the task to review.
+    usage: { input: 1000, output: 200, cost_usd: 0 }

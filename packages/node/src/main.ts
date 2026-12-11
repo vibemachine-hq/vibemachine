@@ -28,7 +28,15 @@ import {
   saveNodeConfig,
 } from './config.js';
 import { TranscriptSpool } from './spool.js';
-import { fakeRunMode, loadFakeRunMode, ReplayRuntime, replayTools, replayWorkspace } from './test-runtime.js';
+import {
+  fakeRunMode,
+  loadFakeRunMode,
+  ReplayRuntime,
+  replayTools,
+  replayWorkspace,
+  scriptedRuntime,
+  scriptedTools,
+} from './test-runtime.js';
 import { closeTerminals } from './terminals.js';
 import { cliBundleSource, NodeDataDir, nodeDataDirPath } from './data-dir.js';
 import type { TunnelResolver } from './tunnel.js';
@@ -222,7 +230,21 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       return 1;
     }
     let replay: Partial<Parameters<typeof nodeCapabilities>[0]> = {};
-    if (fake) {
+    if (fake && 'scripted' in fake) {
+      // Scripted replay (task VM-1546): mock provider CLIs as node child processes in real, cloned session workspaces.
+      io.err(
+        `${new Date().toISOString()} TEST MODE: runs play scripted mock sessions (VIBEM_TEST_FAKE_RUNTIME=scripted); ` +
+          'no provider is called',
+      );
+      replay = {
+        runtime: scriptedRuntime(join(nodeDataDirPath(io.env), 'scripted'), io.env),
+        sessionsInProcess: true,
+        toolRegistry: scriptedTools.registry,
+        toolInstaller: scriptedTools.installer,
+        imageInfo: () => Promise.reject(new Error('scripted replay mode: no images')),
+        hostRuntime: null,
+      };
+    } else if (fake) {
       const mode = await loadFakeRunMode(fake).catch((err: Error) => err);
       if (mode instanceof Error) {
         io.err(`vibem-node: cannot read the replay transcript ${fake.file}: ${mode.message}`);
