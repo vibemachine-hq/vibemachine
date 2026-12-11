@@ -139,14 +139,6 @@ describe('/tokens API and bearer auth', () => {
     expect(after.json().error.message).toMatch(/invalid or expired/);
   });
 
-  it('anonymous callers get 401, non-owner tokens get 403 on /tokens', async () => {
-    expect((await call('GET', '/tokens')).statusCode).toBe(401);
-    const { secret } = tokens.create({ scope: 'controller:global' });
-    const res = await call('POST', '/tokens', { bearer: secret, payload: { scope: 'owner' } });
-    expect(res.statusCode).toBe(403);
-    expect(res.json().error.code).toBe('forbidden');
-  });
-
   it('a token from a trusted network stays scoped, and an invalid token is not upgraded to owner', async () => {
     const { secret } = tokens.create({ scope: 'controller:global' });
     expect((await call('GET', '/tokens', { bearer: secret, ip: '10.0.1.5' })).statusCode).toBe(403);

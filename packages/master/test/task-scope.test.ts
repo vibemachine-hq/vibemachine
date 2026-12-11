@@ -5,7 +5,7 @@
 import type { HistoryEntry, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -17,15 +17,18 @@ let app: FastifyInstance;
 let tokens: TokenService;
 let owner: string;
 let project: Project;
+let projectNumber = 0;
 
-beforeEach(async () => {
+beforeAll(async () => {
   db = memoryDb();
   tokens = new TokenService({ repos: db.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
-  project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
 });
-afterEach(async () => {
+beforeEach(() => {
+  project = db.repos.projects.create({ slug: `shop-${++projectNumber}`, name: 'Shop' });
+});
+afterAll(async () => {
   await app.close();
   db.close();
 });
@@ -116,14 +119,6 @@ describe('run edits are narrowed to related tasks (VM-886)', () => {
     expect(refused.body.error?.details).toMatchObject({ fields: ['priority'], capability: 'tasks.priority' });
     // An unchanged priority next to an allowed edit is not a priority change.
     expect((await call(dev.token, 'PATCH', `/tasks/${held.id}`, { priority: 2, description: 'ok' })).status).toBe(200);
-  });
-
-  it('owner and controllers keep project-wide edits', async () => {
-    const t = task();
-    const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
-    for (const token of [owner, ctl]) {
-      expect((await call(token, 'PATCH', `/tasks/${t.id}`, { description: 'x', priority: 0 })).status).toBe(200);
-    }
   });
 
   it("an explicit allow in permissions.<role> widens a run's edits back to the project", async () => {

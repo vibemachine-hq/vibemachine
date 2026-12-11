@@ -8,6 +8,7 @@ import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
 import { SecretVault } from '../secrets/vault.js';
 import { HttpError } from '../errors.js';
+import { PROVISION_AGENT_REQUESTS } from '../nodes/provision-agent.js';
 import { RunLogService } from './run-log.js';
 import { automaticStart, RunService, type RunDispatcher } from './service.js';
 
@@ -132,6 +133,104 @@ describe('RunService.start', () => {
     const why = 'claude-free by balanced: claude-free 0.20 (5h 20%, 7d ?) · claude-full 0.70 (5h 70%, 7d ?)';
     expect(run.stamps.account_reason).toBe(why);
     expect(mdb.repos.runLog.list(run.id).map((e) => e.detail)).toContain(`account choice: ${why}`);
+  });
+
+  it('a switched-off account does not stop its active run; force cannot place another run until it is re-enabled (VM-739)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    const acc = accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    const active = await svc.start(project, { mode: 'dev' }, 'owner');
+    mdb.repos.runs.update(active.id, { status: 'running' });
+
+    accounts.update(accounts.load(acc.id), { enabled: false }, 'owner');
+    expect(mdb.repos.runs.get(active.id)?.status).toBe('running');
+    for (const body of [{ mode: 'dev' }, { mode: 'dev', force: true }] as const) {
+      await expect(svc.start(project, body, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    }
+    expect(accounts.explain({ provider: 'claude', projectId: project.id, nodeId: pi.id })).toContain(
+      'claude-main disabled',
+    );
+
+    accounts.update(accounts.load(acc.id), { enabled: true }, 'owner');
+    const next = await svc.start(project, { mode: 'dev' }, 'owner');
+    expect(next.account_id).toBe(acc.id);
+  });
+
+  it('only the owner can force a run past an allocatable request refusal; the run records the overcommit (VM-177)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    mdb.repos.nodes.update(pi.id, { resources: { allocatable: { cpus: 3, memory_mb: 4096 } } } as never);
+    project = mdb.repos.projects.update(project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'claude', model: 'claude-sonnet-5-5', effort: 'low' } },
+        resources: { limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } },
+      },
+    })!;
+    mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      node_id: pi.id,
+      status: 'running',
+      resources: {
+        limits: { cpus: 1, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+        requests: { cpus: 1, memory_mb: 3000, pids: 1024, disk_gb: 20 },
+      },
+    } as never);
+
+    await expect(svc.start(project, { mode: 'dev' }, 'owner')).rejects.toMatchObject({
+      statusCode: 409,
+      details: { forceable: true, force_node: 'pi' },
+    });
+    await expect(svc.start(project, { mode: 'dev', force: true }, 'controller:alpha')).rejects.toMatchObject({
+      statusCode: 403,
+    });
+    const forced = await svc.start(project, { mode: 'dev', force: true }, 'owner');
+    expect(forced.stamps.overcommit).toContain('not enough allocatable resources');
+    expect(mdb.repos.events.list({ type: 'run.queued', run_id: forced.id })[0]?.summary).toContain(
+      'started anyway by owner, node overcommitted: not enough allocatable resources',
+    );
+  });
+
+  it('reserves the smaller provisioning-agent request while active dev requests fill the node (VM-179, VM-303)', async () => {
+    const pi = node('pi');
+    connected.add(pi.id);
+    accounts.create(
+      { provider: 'claude', name: 'claude-main', kind: 'subscription', secret: 'CLAUDE_SETUP_TOKEN' },
+      'owner',
+    );
+    mdb.repos.nodes.update(pi.id, { resources: { allocatable: { memory_mb: 6014 } } } as never);
+    for (let i = 0; i < 2; i++) {
+      mdb.repos.runs.create({
+        project_id: project.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+        node_id: pi.id,
+        status: 'running',
+        resources: {
+          limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
+          requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
+        },
+      } as never);
+    }
+    await expect(svc.startChat(project, { text: 'hi' }, 'owner')).rejects.toMatchObject({ statusCode: 409 });
+    const light = await svc.startChat(project, { text: 'provision it' }, 'owner', {
+      requests: PROVISION_AGENT_REQUESTS,
+    });
+    expect(light.resources?.requests).toMatchObject({ cpus: 0.5, memory_mb: 512 });
+    expect(light.resources?.limits.memory_mb).toBe(6014);
+    expect(light.stamps.overcommit ?? null).toBeNull();
   });
 
   it('preview (task VM-499): mode and why, profile, node and lane of the start; nothing created; same refusals', async () => {

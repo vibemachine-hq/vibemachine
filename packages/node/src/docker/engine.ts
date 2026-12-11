@@ -5,7 +5,7 @@
  * other way (`Tty: false`).
  */
 import { request, type IncomingMessage } from 'node:http';
-import { Transform, pipeline, type Duplex, type Readable } from 'node:stream';
+import { Readable, Transform, pipeline, type Duplex } from 'node:stream';
 
 export class DockerApiError extends Error {
   constructor(
@@ -66,12 +66,21 @@ export class DockerEngine {
   }
 
   /** Uploads a tar archive into a container (`PUT /containers/{id}/archive`). */
-  async putArchive(id: string, path: string, tar: Buffer): Promise<void> {
+  async putArchive(id: string, path: string, tar: Buffer | Readable): Promise<void> {
     const res = await this.raw('PUT', `/containers/${id}/archive?path=${encodeURIComponent(path)}`, tar, {
       'content-type': 'application/x-tar',
     });
     const text = await readAll(res);
     if ((res.statusCode ?? 500) >= 400) throw new DockerApiError(res.statusCode ?? 500, `archive: ${text.trim()}`);
+  }
+
+  /** Downloads a path as a Docker tar stream (`GET /containers/{id}/archive`). */
+  async getArchive(id: string, path: string): Promise<Readable> {
+    const res = await this.raw('GET', `/containers/${id}/archive?path=${encodeURIComponent(path)}`, undefined, {}, 0);
+    if ((res.statusCode ?? 500) >= 400) {
+      throw new DockerApiError(res.statusCode ?? 500, `archive: ${(await readAll(res)).trim()}`);
+    }
+    return res;
   }
 
   /**
@@ -180,32 +189,66 @@ export class DockerEngine {
     id: string,
     cmd: readonly string[],
     onData: (stream: 'stdout' | 'stderr', chunk: Buffer) => void,
-    opts: { user?: string; env?: readonly string[]; idleMs?: number } = {},
+    opts: { user?: string; env?: readonly string[]; idleMs?: number; stdin?: Buffer } = {},
   ): Promise<number | null> {
     const created = await this.json<{ Id: string }>('POST', `/containers/${encodeURIComponent(id)}/exec`, {
       AttachStdout: true,
       AttachStderr: true,
+      ...(opts.stdin ? { AttachStdin: true } : {}),
       Cmd: cmd,
       ...(opts.user ? { User: opts.user } : {}),
       ...(opts.env ? { Env: opts.env } : {}),
     });
-    const res = await this.raw(
-      'POST',
-      `/exec/${created.Id}/start`,
-      JSON.stringify({ Detach: false, Tty: false }),
-      { 'content-type': 'application/json' },
-      opts.idleMs ?? 0,
-    );
-    if ((res.statusCode ?? 500) >= 400) {
-      throw new DockerApiError(res.statusCode ?? 500, `exec: ${(await readAll(res)).trim()}`);
-    }
     const decoder = new FrameDecoder((stream, payload) => onData(stream, Buffer.from(payload)));
-    await new Promise<void>((resolve, reject) => {
-      res.on('data', (c: Buffer) => decoder.push(c));
-      res.on('end', resolve);
-      res.on('close', resolve);
-      res.on('error', reject);
-    });
+    if (opts.stdin) {
+      const body = JSON.stringify({ Detach: false, Tty: false });
+      const socket = await new Promise<Duplex>((resolve, reject) => {
+        const req = request({
+          socketPath: this.socketPath,
+          method: 'POST',
+          path: `/exec/${created.Id}/start`,
+          headers: {
+            Connection: 'Upgrade',
+            Upgrade: 'tcp',
+            'content-type': 'application/json',
+            'content-length': Buffer.byteLength(body),
+          },
+        });
+        req.on('upgrade', (_res, sock, head) => {
+          if (head.length) decoder.push(head);
+          resolve(sock);
+        });
+        req.on('response', (res: IncomingMessage) => {
+          void readAll(res).then((text) => reject(new DockerApiError(res.statusCode ?? 500, `exec: ${text.trim()}`)));
+        });
+        req.on('error', reject);
+        req.end(body);
+      });
+      await new Promise<void>((resolve, reject) => {
+        socket.on('data', (chunk: Buffer) => decoder.push(chunk));
+        socket.on('end', resolve);
+        socket.on('close', resolve);
+        socket.on('error', reject);
+        socket.end(opts.stdin);
+      });
+    } else {
+      const res = await this.raw(
+        'POST',
+        `/exec/${created.Id}/start`,
+        JSON.stringify({ Detach: false, Tty: false }),
+        { 'content-type': 'application/json' },
+        opts.idleMs ?? 0,
+      );
+      if ((res.statusCode ?? 500) >= 400) {
+        throw new DockerApiError(res.statusCode ?? 500, `exec: ${(await readAll(res)).trim()}`);
+      }
+      await new Promise<void>((resolve, reject) => {
+        res.on('data', (c: Buffer) => decoder.push(c));
+        res.on('end', resolve);
+        res.on('close', resolve);
+        res.on('error', reject);
+      });
+    }
     const info = await this.json<{ ExitCode?: number | null; Running?: boolean }>('GET', `/exec/${created.Id}/json`);
     return info.Running ? null : (info.ExitCode ?? null);
   }
@@ -447,7 +490,7 @@ export class DockerEngine {
   private raw(
     method: string,
     path: string,
-    body: string | Buffer | undefined,
+    body: string | Buffer | Readable | undefined,
     headers: Record<string, string>,
     timeoutMs = this.timeoutMs,
   ): Promise<IncomingMessage> {
@@ -456,13 +499,17 @@ export class DockerEngine {
         socketPath: this.socketPath,
         method,
         path,
-        headers: body === undefined ? {} : { ...headers, 'content-length': Buffer.byteLength(body) },
+        headers:
+          body === undefined || body instanceof Readable
+            ? headers
+            : { ...headers, 'content-length': Buffer.byteLength(body) },
         timeout: timeoutMs,
       });
       req.on('response', resolve);
       req.on('timeout', () => req.destroy(new Error(`docker ${method} ${path.split('?')[0]} timed out`)));
       req.on('error', reject);
-      req.end(body);
+      if (body instanceof Readable) pipeline(body, req, (err) => err && reject(err));
+      else req.end(body);
     });
   }
 }

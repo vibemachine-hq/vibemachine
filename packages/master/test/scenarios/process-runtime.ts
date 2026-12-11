@@ -25,7 +25,7 @@ export class ProcessRuntime implements Runtime {
     inspect: true,
   };
   readonly started: RuntimeSpec[] = [];
-  private readonly instances = new Map<string, RuntimeInstance & { child: ChildProcess }>();
+  private readonly instances = new Map<string, RuntimeInstance & { child: ChildProcess; closed: boolean }>();
   private counter = 0;
 
   constructor(private readonly opts: ProcessRuntimeOptions) {}
@@ -66,13 +66,15 @@ export class ProcessRuntime implements Runtime {
       stdio: ['pipe', 'pipe', 'pipe'],
       detached: true,
     });
-    const instance: RuntimeInstance & { child: ChildProcess } = {
+    const instance: RuntimeInstance & { child: ChildProcess; closed: boolean } = {
       id,
       runId: spec.runId,
       state: 'running',
       labels: { ...spec.labels },
       child,
+      closed: false,
     };
+    child.once('close', () => (instance.closed = true));
     this.instances.set(id, instance);
 
     const queue: string[] = [];
@@ -153,16 +155,22 @@ export class ProcessRuntime implements Runtime {
     );
   }
 
-  /** Kills every process group still running (afterEach). */
-  killAll(): void {
-    for (const i of this.instances.values()) {
-      if (i.state === 'running' && i.child.pid) {
-        try {
-          process.kill(-i.child.pid, 'SIGKILL');
-        } catch {
-          // gone
-        }
+  /** Kills every process group still running and waits for its main process to exit (afterEach). */
+  async killAll(): Promise<void> {
+    const running = [...this.instances.values()].filter((i) => !i.closed);
+    const exited = running.map((i) =>
+      i.child.exitCode !== null
+        ? Promise.resolve()
+        : new Promise<void>((resolve) => i.child.once('exit', () => resolve())),
+    );
+    for (const i of running) {
+      if (!i.child.pid) continue;
+      try {
+        process.kill(-i.child.pid, 'SIGKILL');
+      } catch {
+        // gone
       }
     }
+    await Promise.all(exited);
   }
 }

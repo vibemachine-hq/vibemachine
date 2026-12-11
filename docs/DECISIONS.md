@@ -861,13 +861,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   free, and `vibem config set prompt_builder.dev.full_gate never` is the "build" command (no separate `vibem prompt
   build`). Block texts are code (tested, versioned with VibeMachine); owners who want different wording edit the
   mode prompt in the prompt store as before, which then replaces the built-in blocks.
-- 2026-11-26 (task 56, M3 acceptance): the fake-provider acceptance is `packages/master/test/m3-acceptance.e2e.test.ts`
-  (in the gate, ~2.5 min of which 1 min is the shortest stall cooldown): 5 tasks reach `done` unattended with dev/test
-  alternation, test verification, a stall + cooldown, a simulated limit, a merge run on a forced conflict and a gated
-  approval. The real variant `m3-real.e2e.test.ts` (`VIBEM_IT_DOCKER=1 VIBEM_IT_REAL=codex`) runs one task through the
-  real loop in Docker with Codex `gpt-6-luna`/low and the owner's node login: passed 2026-11-26 with 3 tiny runs (dev
-  15.4k/0.5k tokens + commit, dev 14.2k/0.7k → review, test 10.8k/0.3k → verified, merged to main). A full 5-task real
-  loop would cost ~12 runs, beyond "a few per session"; the fake variant covers the mechanics.
+- 2026-12-10 (task VM-1491, supersedes the 2026-11-26 task 56 M3 acceptance): the fake-provider loop behavior is
+  covered by focused scenarios in `packages/master/test/scenarios.e2e.test.ts`: dev/test verification, stall, usage
+  limits, merge conflicts and a one-task gated deploy. Do not retain the aggregate five-task acceptance test; it
+  repeated those cases and waited through a real-minute stall cooldown. The real variant `m3-real.e2e.test.ts`
+  (`VIBEM_IT_DOCKER=1 VIBEM_IT_REAL=codex`) runs one task through the real loop in Docker with Codex
+  `gpt-6-luna`/low and the owner's node login: passed 2026-11-26 with 3 tiny runs (dev 15.4k/0.5k tokens + commit,
+  dev 14.2k/0.7k → review, test 10.8k/0.3k → verified, merged to main). A full 5-task real loop would cost ~12 runs,
+  beyond "a few per session"; the focused fake scenarios cover the mechanics.
 - 2026-11-26 (task 56): two loop fixes the acceptance found. (1) A merge task the merge run hands to `review` is
   verified by a **test run** like any other task (`tasks/next?mode=test` includes merge tasks in review; ready merge
   tasks still go only to merge runs) — before, it stayed in review forever and the project idled. (2) A run's **own
@@ -4515,3 +4516,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Antigravity's FAQ forbade "automating account rotation" until 2026-11-30 and no longer mentions it; the docs task
   (VM-1525) keeps the "terms last checked" date so a returning restriction is noticed. The other conditions stand:
   unmodified `agy`, its token never leaves its own storage, the accounts are the owner's own.
+
+- **2026-12-10 — Test-machine file transfer uses streamed Docker archives (VM-1534).** The run-scoped API transfers Docker tar archives over protocol 46 in bounded chunks with acknowledgements, enforcing run ownership before node access. This keeps large files out of exec arguments and avoids buffering the archive in the master.
+
+- **2026-12-10 — Test-machine CLI file copy streams one file at a time (VM-1535).** `vibem test-machine cp <local> <id>:/path` and its reverse use the streamed run-scoped archive API; local files are packed/unpacked as a single USTAR entry without buffering the payload.

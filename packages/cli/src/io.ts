@@ -14,6 +14,10 @@ export interface CliIO {
   /** Binary files (artifacts, task 155). */
   readBytes?(path: string): Promise<Uint8Array>;
   writeBytes?(path: string, data: Uint8Array, opts?: { overwrite?: boolean }): Promise<void>;
+  /** Streams local files without buffering them in the CLI heap (test-machine cp, VM-1535). */
+  openRead?(path: string): Promise<AsyncIterable<Uint8Array>>;
+  writeStream?(path: string, source: AsyncIterable<Uint8Array>, opts?: { overwrite?: boolean }): Promise<void>;
+  fileSize?(path: string): Promise<number>;
   /** Writes raw bytes to stdout (`vibem artifact get <id> -o -`). */
   writeStdout?(data: Uint8Array): Promise<void>;
   /** WHATWG fetch for binary bodies (default: the global fetch). */
@@ -29,8 +33,11 @@ export interface CliIO {
 /** The real process IO. */
 export async function processIO(): Promise<CliIO> {
   const fs = await import('node:fs/promises');
+  const fsSync = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
+  const stream = await import('node:stream');
+  const { pipeline } = await import('node:stream/promises');
   for (const stream of [process.stdout, process.stderr]) quietOnEpipe(stream, (code) => process.exit(code));
   // Run sessions get the master's internal CA (task VM-34): requests to an https master trust it, pinned.
   const ca = await readPinnedCa(process.env);
@@ -56,6 +63,15 @@ export async function processIO(): Promise<CliIO> {
       await fs.mkdir(path.dirname(p), { recursive: true });
       await fs.writeFile(p, data, { mode: 0o644, flag: opts?.overwrite ? 'w' : 'wx' });
     },
+    openRead: (p) => Promise.resolve(fsSync.createReadStream(p)),
+    writeStream: async (p, source, opts) => {
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      await pipeline(
+        stream.Readable.from(source),
+        fsSync.createWriteStream(p, { mode: 0o644, flags: opts?.overwrite ? 'w' : 'wx' }),
+      );
+    },
+    fileSize: async (p) => (await fs.stat(p)).size,
     writeStdout: (data) =>
       new Promise<void>((resolve, reject) => process.stdout.write(data, (err) => (err ? reject(err) : resolve()))),
     hostname: () => os.hostname(),

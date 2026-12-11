@@ -42,4 +42,18 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
     ownRun(principal, params.id);
     return tms.remove(tms.run(params.id), params.tm, actorOf(principal));
   });
+  api.register((scope, _opts, done) => {
+    scope.addContentTypeParser('*', (_request, payload, callback) => callback(null, payload));
+    registerRoute(scope, routes.copyIntoTestMachine, deps, async ({ params, query, principal, request }) => {
+      ownRun(principal, params.id);
+      const source = request.body as AsyncIterable<Uint8Array>;
+      return tms.copyIn(tms.run(params.id), params.tm, query.path, source);
+    });
+    registerRoute(scope, routes.copyOutOfTestMachine, deps, async ({ params, query, principal, reply }) => {
+      ownRun(principal, params.id);
+      const archive = await tms.copyOut(tms.run(params.id), params.tm, query.path);
+      return reply.type('application/x-tar').header('cache-control', 'no-store').send(archive) as never;
+    });
+    done();
+  });
 }

@@ -4,6 +4,7 @@ import { createServer, type Server } from 'node:http';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { DockerEngine } from './engine.js';
 
@@ -11,11 +12,14 @@ describe('DockerEngine images (VM-298)', () => {
   let dir: string;
   let daemon: Server;
   let seen: { method: string; url: string; auth: string | undefined }[];
+  let uploaded: Buffer[];
+  let archive = Buffer.from('archive');
   let engine: DockerEngine;
 
   beforeEach(async () => {
     dir = mkdtempSync(join(tmpdir(), 'vibem-engine-'));
     seen = [];
+    uploaded = [];
     daemon = createServer((req, res) => {
       seen.push({ method: req.method!, url: req.url!, auth: req.headers['x-registry-auth'] as string | undefined });
       const url = new URL(req.url!, 'http://d');
@@ -32,6 +36,16 @@ describe('DockerEngine images (VM-298)', () => {
         return void res.end(JSON.stringify(known ? { Id: 'sha256:x' } : { message: 'No such image' }));
       }
       if (url.pathname.endsWith('/tag')) return void res.writeHead(201).end();
+      if (url.pathname.endsWith('/archive') && req.method === 'PUT') {
+        const chunks: Buffer[] = [];
+        req.on('data', (chunk: Buffer) => chunks.push(Buffer.from(chunk)));
+        req.on('end', () => {
+          uploaded.push(Buffer.concat(chunks));
+          res.writeHead(200).end();
+        });
+        return;
+      }
+      if (url.pathname.endsWith('/archive') && req.method === 'GET') return void res.writeHead(200).end(archive);
       res.writeHead(404).end('{}');
     });
     await new Promise<void>((resolve) => daemon.listen(join(dir, 'd.sock'), resolve));
@@ -69,5 +83,18 @@ describe('DockerEngine images (VM-298)', () => {
       `/images/create?fromImage=ghcr.io%2Fvibemachine-hq%2Fvibemachine-run&tag=${encodeURIComponent(digest)}`,
       `/images/create?fromImage=localhost%3A5000%2Fvibemachine&tag=${encodeURIComponent(digest)}`,
     ]);
+  });
+
+  it('streams Docker archive uploads and downloads', async () => {
+    const data = Buffer.alloc(1024 * 1024, 17);
+    await engine.putArchive('machine', '/tmp', Readable.from([data.subarray(0, 400_000), data.subarray(400_000)]));
+    expect(uploaded).toEqual([data]);
+    expect(seen.at(-1)?.url).toBe('/containers/machine/archive?path=%2Ftmp');
+    archive = Buffer.from('downloaded tar');
+    const stream = await engine.getArchive('machine', '/path with space');
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks)).toEqual(archive);
+    expect(seen.at(-1)?.url).toBe('/containers/machine/archive?path=%2Fpath%20with%20space');
   });
 });

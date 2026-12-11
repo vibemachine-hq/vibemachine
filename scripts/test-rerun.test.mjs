@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { errorLine, failedTests, flakyFailures, flakyTests, githubReport } from './e2e-select.mjs';
-import { classify, failedFiles, rerunOptions } from './test-rerun.mjs';
+import { classify, failedFiles, rerunOptions, slowFiles } from './test-rerun.mjs';
 
 const report = (files, success = false) => ({
   success,
@@ -45,6 +45,22 @@ describe('vitest rerun of failed files (VM-530)', () => {
       'flips',
       '--bail=1',
       '--silent',
+    ]);
+  });
+  it('orders per-file durations from the JSON report and ignores missing timings', () => {
+    const r = slowFiles(
+      {
+        testResults: [
+          { name: '/repo/slow.test.ts', startTime: 1000, endTime: 32000 },
+          { name: '/repo/fast.test.ts', startTime: 1000, endTime: 4000 },
+          { name: '/repo/no-time.test.ts' },
+        ],
+      },
+      '/repo',
+    );
+    expect(r).toEqual([
+      { file: 'slow.test.ts', seconds: 31 },
+      { file: 'fast.test.ts', seconds: 3 },
     ]);
   });
 });

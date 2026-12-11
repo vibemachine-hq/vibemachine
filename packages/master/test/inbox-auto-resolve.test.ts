@@ -210,36 +210,17 @@ describe('expiry', () => {
     expect((await getItem(item.id)).answer?.by).toBe('owner');
   });
 
-  it('review: confirming resolves the item, another answer creates a Revisit assumption task', async () => {
-    const mk = async (title: string) =>
-      (
-        await call('POST', '/inbox', {
-          type: 'question',
-          title,
-          options,
-          default: 'a',
-          auto_resolve_after: 5,
-          project_id: project.id,
-        })
-      ).body;
-    const confirm = await mk('confirm me');
-    const differ = await mk('differ');
-    clock += 5 * MIN;
-    expect(sweep()).toBe(2);
-
-    const ok = await call('POST', `/inbox/${confirm.id}/answer`, { option: 'a' });
-    expect(ok.status).toBe(200);
-    expect(ok.body.status).toBe('resolved');
-
-    const other = await call('POST', `/inbox/${differ.id}/answer`, { option: 'b', text: 'ask me' });
-    expect(other.body).toMatchObject({ status: 'answered', answer: { option: 'b', by: 'owner' } });
-    const tasks = (await call<{ items: Task[] }>('GET', '/projects/sync-music/tasks')).body.items;
-    expect(tasks.map((t) => t.title)).toEqual(['Revisit assumption: differ']);
-    // Resolved items cannot be answered again.
-    expect((await call('POST', `/inbox/${confirm.id}/answer`, { option: 'a' })).status).toBe(409);
-  });
-
   it('review of an auto-resolved question: one revisit naming the linked tasks; cancelled work gets a note (VM-1425)', async () => {
+    const confirm = (
+      await call('POST', '/inbox', {
+        type: 'question',
+        title: 'confirm me',
+        options,
+        default: 'a',
+        auto_resolve_after: 5,
+        project_id: project.id,
+      })
+    ).body;
     const live = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'live work' })).body;
     const gone = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'gone work' })).body;
     const mk = async (title: string, task: Task) =>
@@ -257,9 +238,11 @@ describe('expiry', () => {
     const used = await mk('used default', live);
     const cancelled = await mk('cancelled work', gone);
     clock += 5 * MIN;
-    expect(sweep()).toBe(2);
+    expect(sweep()).toBe(3);
     mdb.repos.tasks.update(gone.id, { status: 'cancelled' });
 
+    const confirmed = await call('POST', `/inbox/${confirm.id}/answer`, { option: 'a' });
+    expect(confirmed.body.status).toBe('resolved');
     await call('POST', `/inbox/${used.id}/answer`, { option: 'b' });
     const after = await call('POST', `/inbox/${cancelled.id}/answer`, { option: 'b' });
     const revisits = mdb.repos.tasks.list(project.id).filter((t) => t.title.startsWith('Revisit assumption'));

@@ -351,6 +351,7 @@ one project.
   which clones the workspace from the git remote (work the lost session did not push stays on the dead node). A node
   that comes back reports its live sessions in `hello`; any the master already ended is stopped there (kill), so two
   runs never work one task.
+- Node protocol 46 adds streamed test-machine file transfers (`test_machine.copy.*`): 45 KiB chunks use per-chunk acknowledgements for backpressure, while tar data stays out of JSON payloads larger than the channel limit. The run-scoped API checks that the machine belongs to the active run before opening a Docker archive stream (VM-1534).
 - The master accepts node protocol N and N-1 (`welcome.proto` = the node's version); anything else → node is
   cordoned (`cordon_reason: protocol_mismatch`), UI offers "update node"; its next compatible hello uncordons it
   (event "node <name> is back: protocol N", task VM-450).
@@ -6140,6 +6141,7 @@ only privileged containers a run can obtain.
   `POST /runs/:id/test-machines {node, memory_mb (512–4096, default 3072), ttl_min (1–240, default the run's time
   left)}` → 201 `TestMachine {id, run_id, node_id, node, arch, status, container, volume, image, memory_mb,
   created_at, expires_at}`; `GET /runs/:id/test-machines` → `{items, errors}` (asked from every connected node);
+  `PUT /runs/:id/test-machines/:tm/files?path=<container path>` streams a Docker tar archive into the machine; `GET` streams the archive out as `application/x-tar` (node protocol 46, chunk acknowledgements/backpressure). Both require an active run and a machine owned by it; run tokens are limited to their own run. CLI `vibem test-machine cp <local-file> <id>:/absolute/path` (or reverse) packs/unpacks one regular file as a streamed Docker archive.
   `POST /runs/:id/test-machines/:tm/exec {script, timeout_s (≤ 3600, default 600)}` → 202 `JobAccepted` of a
   `test_machine.exec` job whose log is the output (`out| ` / `err| ` lines, redacted like `node.exec`, §17.41);
   `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>` → `{job, lines, more}` (a run token cannot read jobs

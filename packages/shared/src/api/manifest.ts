@@ -409,6 +409,18 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   getTestMachines: { operationId: 'getTestMachines', method: 'GET', path: '/runs/:id/test-machines', body: false },
   createTestMachine: { operationId: 'createTestMachine', method: 'POST', path: '/runs/:id/test-machines', body: true },
   execTestMachine: { operationId: 'execTestMachine', method: 'POST', path: '/runs/:id/test-machines/:tm/exec', body: true },
+  copyIntoTestMachine: {
+    operationId: 'copyIntoTestMachine',
+    method: 'PUT',
+    path: '/runs/:id/test-machines/:tm/files',
+    body: false,
+  },
+  copyOutOfTestMachine: {
+    operationId: 'copyOutOfTestMachine',
+    method: 'GET',
+    path: '/runs/:id/test-machines/:tm/files',
+    body: false,
+  },
   getTestMachineExec: { operationId: 'getTestMachineExec', method: 'GET', path: '/runs/:id/test-machines/:tm/exec/:job', body: false },
   bootstrapTestMachine: { operationId: 'bootstrapTestMachine', method: 'POST', path: '/runs/:id/test-machines/:tm/bootstrap', body: false },
   removeTestMachine: { operationId: 'removeTestMachine', method: 'DELETE', path: '/runs/:id/test-machines/:tm', body: false },

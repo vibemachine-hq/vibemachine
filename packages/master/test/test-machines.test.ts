@@ -92,6 +92,7 @@ const LONG = Array.from({ length: 10_000 }, (_, i) => String.fromCharCode(33 + (
 
 class FakeMachines implements TestMachineHandler {
   machines: NodeTestMachine[] = [];
+  archive = Buffer.alloc(0);
   calls: string[] = [];
   reaped: string[][] = [];
   async create(input: { id: string; run_id: string; memory_mb: number; expires_at: string }) {
@@ -139,6 +140,14 @@ class FakeMachines implements TestMachineHandler {
       error: null,
     };
   }
+  async copyIn(_input: { run_id: string; id: string; path: string }, tar: AsyncIterable<Uint8Array>) {
+    const parts: Buffer[] = [];
+    for await (const part of tar) parts.push(Buffer.from(part));
+    this.archive = Buffer.concat(parts);
+  }
+  async copyOut() {
+    return (await import('node:stream')).Readable.from([this.archive]);
+  }
   async remove(runId: string, id?: string) {
     this.calls.push(`remove ${runId}${id ? ` ${id}` : ''}`);
     const gone = this.machines.filter((m) => m.run_id === runId && (!id || m.id === id));
@@ -183,6 +192,34 @@ async function enable(node = 'deck') {
 }
 
 describe('test machines (task VM-534)', () => {
+  it('streams archives for the owning run and refuses sibling-run access', async () => {
+    const fake = new FakeMachines();
+    await connectNode('deck', fake);
+    await enable();
+    const run = newRun();
+    const sibling = newRun();
+    const created = await api<TestMachine>('POST', `/runs/${run.id}/test-machines`, { node: 'deck' }, run.token);
+    expect(created.status).toBe(201);
+    const path = `/runs/${run.id}/test-machines/${created.body.id}/files?path=/tmp`;
+    const data = Buffer.alloc(3 * 1024 * 1024 + 17, 0x5a);
+    const upload = await fetch(`http://127.0.0.1:${port}/api/v1${path}`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${run.token}`, 'content-type': 'application/x-tar', connection: 'close' },
+      body: data,
+    });
+    expect(upload.status).toBe(200);
+    expect(fake.archive).toEqual(data);
+    const denied = await fetch(`http://127.0.0.1:${port}/api/v1${path.replace(run.id, sibling.id)}`, {
+      headers: { authorization: `Bearer ${run.token}`, connection: 'close' },
+    });
+    expect(denied.status).toBe(403);
+    const download = await fetch(`http://127.0.0.1:${port}/api/v1${path}`, {
+      headers: { authorization: `Bearer ${run.token}`, connection: 'close' },
+    });
+    expect(download.status).toBe(200);
+    expect(download.headers.get('content-type')).toContain('application/x-tar');
+    expect(Buffer.from(await download.arrayBuffer())).toEqual(data);
+  });
   it('both owner-only opt-ins gate them; a controller can change neither (danger switches: danger.test.ts)', async () => {
     const fake = new FakeMachines();
     await connectNode('deck', fake);

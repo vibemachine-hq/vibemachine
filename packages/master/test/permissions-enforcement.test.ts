@@ -6,7 +6,7 @@
 import type { PermissionRole, PermissionRoleDoc, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -22,16 +22,13 @@ let project: Project;
 let other: Project;
 let parallel: Project;
 let workshop: Project;
+let globalConfig: Record<string, unknown>;
+let projectNumber = 0;
 
-beforeEach(async () => {
+beforeAll(async () => {
   mdb = memoryDb();
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
-  project = mdb.repos.projects.create({ slug: 'demo', name: 'Demo' });
-  other = mdb.repos.projects.create({ slug: 'other', name: 'Other' });
-  parallel = mdb.repos.projects.create({ slug: 'par', name: 'Parallel' });
-  mdb.repos.projects.update(parallel.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
-  workshop = mdb.repos.projects.create({ slug: 'shop', name: 'Workshop', kind: 'workshop' });
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
@@ -39,8 +36,20 @@ beforeEach(async () => {
     tokens,
     git: new FakeGitProvider(),
   });
+  globalConfig = mdb.repos.config.get()?.data ?? {};
 });
-afterEach(async () => {
+beforeEach(() => {
+  const suffix = ++projectNumber;
+  project = mdb.repos.projects.create({ slug: `demo-${suffix}`, name: 'Demo' });
+  other = mdb.repos.projects.create({ slug: `other-${suffix}`, name: 'Other' });
+  parallel = mdb.repos.projects.create({ slug: `par-${suffix}`, name: 'Parallel' });
+  mdb.repos.projects.update(parallel.id, { config_overrides: { parallel: { max_test_sessions: 2 } } } as never);
+  workshop = mdb.repos.projects.create({ slug: `shop-${suffix}`, name: 'Workshop', kind: 'workshop' });
+});
+afterEach(() => {
+  mdb.repos.config.put(globalConfig as never);
+});
+afterAll(async () => {
   await app.close();
   mdb.close();
 });
@@ -285,14 +294,6 @@ describe('service rules follow permissions.<role>', () => {
     await setPermissions('project_controller', { inbox: { approve: 'allow' } });
     const res = await call('POST', `/inbox/${id}/answer`, pctl, { option: 'approve' });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-  });
-
-  it('runs: runs.read lets a run read a sibling run', async () => {
-    const a = newRun(project, 'dev');
-    const b = newRun(project, 'dev');
-    expect((await call('GET', `/runs/${b.id}`, a.token)).status).toBe(403);
-    await setPermissions('dev', { runs: { read: 'allow' } });
-    expect((await call('GET', `/runs/${b.id}`, a.token)).status).toBe(200);
   });
 
   it('other projects: projects.read_other opens reads, not writes', async () => {

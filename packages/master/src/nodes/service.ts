@@ -93,6 +93,8 @@ import {
   nodeSetting,
   OWNER_ONLY_NODE_SETTINGS,
   TEST_MACHINE_PROTOCOL,
+  TEST_MACHINE_COPY_PROTOCOL,
+  TEST_MACHINE_COPY_CHUNK_BYTES,
   MCP_SIDECAR_PROTOCOL,
   type NodeMcpSidecarSpec,
   nodeSettingIssue,
@@ -2050,6 +2052,108 @@ export class NodeService {
       message,
       onOutput ? (_percent, lines, stream) => onOutput(stream ?? 'stdout', lines) : undefined,
     );
+  }
+
+  /** Streams one archive into a node-owned test machine, awaiting each chunk's write acknowledgement. */
+  async testMachineCopyIn(
+    nodeId: string,
+    input: { run_id: string; id: string; path: string },
+    source: AsyncIterable<Uint8Array>,
+  ): Promise<void> {
+    const conn = this.connectionFor(nodeId, TEST_MACHINE_COPY_PROTOCOL, 'test-machine file copy');
+    let requestId = '';
+    const acks = new Map<number, () => void>();
+    const result = this.request<NodeCommandResultMessage>(
+      nodeId,
+      TEST_MACHINE_COPY_PROTOCOL,
+      'test-machine file copy',
+      30 * 60_000,
+      (request_id) => {
+        requestId = request_id;
+        return { type: 'test_machine.copy.start', request_id, ...input, direction: 'in' };
+      },
+      (_percent, lines) => {
+        for (const line of lines) {
+          const match = /^tmcopy-ack:(\d+)$/.exec(line);
+          if (match) {
+            const seq = Number(match[1]);
+            acks.get(seq)?.();
+            acks.delete(seq);
+          }
+        }
+      },
+    );
+    let seq = 0;
+    try {
+      for await (const part of source) {
+        const chunk = Buffer.from(part);
+        for (let at = 0; at < chunk.length; at += TEST_MACHINE_COPY_CHUNK_BYTES) {
+          const data = chunk.subarray(at, at + TEST_MACHINE_COPY_CHUNK_BYTES);
+          const ack = new Promise<void>((resolve) => acks.set(seq, resolve));
+          this.send(conn.socket, {
+            type: 'test_machine.copy.input',
+            request_id: requestId,
+            seq,
+            data: data.toString('base64'),
+          });
+          await Promise.race([
+            ack,
+            result.then(() => {
+              throw new Error('test machine ended before acknowledging the archive chunk');
+            }),
+          ]);
+          seq++;
+        }
+      }
+      this.send(conn.socket, { type: 'test_machine.copy.finish', request_id: requestId });
+      const done = await result;
+      if (!done.ok) throw new Error(done.error?.message ?? 'the node could not copy the archive');
+    } catch (err) {
+      this.send(conn.socket, { type: 'test_machine.copy.abort', request_id: requestId });
+      throw err;
+    }
+  }
+
+  /** Streams a test-machine Docker archive to `onChunk`, awaiting backpressure before acknowledging each chunk. */
+  async testMachineCopyOut(
+    nodeId: string,
+    input: { run_id: string; id: string; path: string },
+    onChunk: (chunk: Buffer) => void | Promise<void>,
+  ): Promise<void> {
+    const conn = this.connectionFor(nodeId, TEST_MACHINE_COPY_PROTOCOL, 'test-machine file copy');
+    let requestId = '';
+    let failure: Error | undefined;
+    const result = this.request<NodeCommandResultMessage>(
+      nodeId,
+      TEST_MACHINE_COPY_PROTOCOL,
+      'test-machine file copy',
+      30 * 60_000,
+      (request_id) => {
+        requestId = request_id;
+        return { type: 'test_machine.copy.start', request_id, ...input, direction: 'out' };
+      },
+      (_percent, lines) => {
+        for (const line of lines) {
+          const match = /^tmcopy:(\d+):([A-Za-z0-9+/=]+)$/.exec(line);
+          if (!match) continue;
+          const seq = Number(match[1]);
+          void Promise.resolve(onChunk(Buffer.from(match[2]!, 'base64')))
+            .then(() => this.send(conn.socket, { type: 'test_machine.copy.ack', request_id: requestId, seq }))
+            .catch((err: unknown) => {
+              failure = err instanceof Error ? err : new Error(String(err));
+              this.send(conn.socket, { type: 'test_machine.copy.abort', request_id: requestId });
+            });
+        }
+      },
+    );
+    try {
+      const done = await result;
+      if (failure) throw failure;
+      if (!done.ok) throw new Error(done.error?.message ?? 'the node could not copy the archive');
+    } catch (err) {
+      this.send(conn.socket, { type: 'test_machine.copy.abort', request_id: requestId });
+      throw err;
+    }
   }
 
   /** Sends `test_machine.exec_cancel` for a running script (no answer expected; task VM-534). */
