@@ -218,20 +218,22 @@ or the `deck` verb breaks the button anyway), F4, F7, F5a, and finally F5b and F
 
 | # | Task | Repo | Milestone | Risk |
 |---|---|---|---|---|
-| F1 | internal docs: drop the Gitea mirror/backup text; archive GITHUB-MIRROR/GITHUB-MOVE; history-rewrite "done" banner; `vX.Y.Z` examples; remove `testfile` | internal | M8 | none |
-| F2 | Retire the `prod-deploy` button pipeline and `prod-deploy-ssh.sh` (+ owner host steps) | internal | M8 | low (owner step) |
-| F3 | DECISIONS 2026-12-11 retirement entry + public doc leftovers (RELEASING, PUBLISHING, SPEC mirror example, SPEC v0.5.0 merge note, CONTRIBUTING `develop`, flow citations) | workspace | M8 | none |
-| F4 | Heavy suite text: CLAUDE.md, SPEC, `it-services.mjs` messages, gitlab contract comment | workspace | M12 | none |
-| F5a | Immutable nightly tags; drop the moving `nightly` git tag fallback (`NIGHTLY_REF`) | workspace | M8 | low (CI) |
-| F5b | A release tag retags the tested `sha-<short>` images instead of rebuilding; drop the VM-1474 skip | workspace | M8 | medium (CI, build stamp) |
-| F6 | Node protocol: drop the unused `health_checks`/`health` and `env` script fields, and the node's health-check runner | workspace | M19 | medium (node protocol, cluster-it) |
-| F7 | Environments leftovers in web/shared/CLI text, kinds and docs | workspace | M19 | low |
+| F1 (VM-1584) | internal docs: drop the Gitea mirror/backup text; archive GITHUB-MIRROR/GITHUB-MOVE; history-rewrite "done" banner; `vX.Y.Z` examples; remove `testfile` | internal | M8 | none |
+| F2 (VM-1585) | Retire the `prod-deploy` button pipeline and `prod-deploy-ssh.sh` (+ owner host steps) | internal | M8 | low (owner step) |
+| F3 (VM-1586) | DECISIONS 2026-12-11 retirement entry + public doc leftovers (RELEASING, PUBLISHING, SPEC mirror example, SPEC v0.5.0 merge note, CONTRIBUTING `develop`, flow citations) | workspace | M8 | none |
+| F4 (VM-1587) | Heavy suite text: CLAUDE.md, SPEC, `it-services.mjs` messages, gitlab contract comment | workspace | M12 | none |
+| F5a (VM-1588) | Immutable nightly tags; drop the moving `nightly` git tag fallback (`NIGHTLY_REF`) | workspace | M8 | low (CI) |
+| F5b (VM-1589) | A release tag retags the tested `sha-<short>` images instead of rebuilding; drop the VM-1474 skip | workspace | M8 | medium (CI, build stamp) |
+| F6 (VM-1590) | Node protocol: drop the unused `health_checks`/`health` and `env` script fields, and the node's health-check runner | workspace | M19 | medium (node protocol, cluster-it) |
+| F7 (VM-1591) | Environments leftovers in web/shared/CLI text, kinds and docs | workspace | M19 | low |
 
-Controller requests (rights a research run lacks): **C1** fix `prompt_builder.merge.extra` (`main` → the repo's
-`merge_to`, drop the VM-237 note); **C2** cancel or rescope VM-1182; and a check of the global prompts and saved
-global pipelines for the same leftovers (research runs cannot read the global layer).
+Filed as VM-1584…VM-1591 (backlog, label `followup`). Controller requests (rights a research run lacks): **C1** (01M9JWSNAPSVMQNH5BGV4JZP6F) fix `prompt_builder.merge.extra` (`main` → the repo's
+`merge_to`, drop the VM-237 note); **C2** (01M9JWSNMM2WBBR07Z613KWA70) cancel or rescope VM-1182; and a check of the global prompts and saved
+global pipelines for the same leftovers (research runs cannot read the global layer; 01M9JWSNWBMG2YEXGK95AVWR37).
 
 ## 7. Open questions (owner)
+
+Asked as inbox group `VM-1583-retired` (01M9JWT47PGDTEWHBHQBH5GAP3, 01M9JWT4G0MESFNDJY5HY5KDJR; both default a).
 
 - **Q1.** VM-1561 is cancelled, but its code was merged on 2026-12-11 (`2fcccd98`: diverged-mirror detection, an
   owner-approved "Reset mirror to source", one-way `force` mirrors). Keep it as a generic push-mirror feature
