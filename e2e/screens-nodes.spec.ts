@@ -620,9 +620,10 @@ test('nodes: list, join tokens, problems, node update and packages', async ({ pa
         data: { settings: { 'maintenance.auto_update': value } },
       });
     try {
+      // The default is follow_master (VM-1593); off shows nothing in the header.
+      expect((await set('off')).ok()).toBe(true);
       await page.goto(`${base()}/nodes/${nodeId}`);
       await settle(page);
-      // Off (the default): nothing in the header.
       await expect(page.getByTestId('auto-update')).toHaveCount(0);
       expect((await set('latest')).ok()).toBe(true);
       await page.reload();
