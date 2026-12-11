@@ -588,3 +588,33 @@ describe('vibem history', () => {
     expect((await vibem(['history', 'undo', '--actor', 'owner', '--since', 'yesterday'])).code).toBe(2);
   });
 });
+
+describe('the mode that takes a task type (VM-1617)', () => {
+  it('task add/set --type say which mode takes it; a research task asking for code gets a hint, no block', async () => {
+    await project('Route Proj');
+    const env = { VIBEM_PROJECT: 'route-proj' };
+    const audit = await vibem(
+      ['task', 'add', 'Audit and remove leftovers', '--type', 'research', '--milestone', 'none'],
+      {
+        env,
+      },
+    );
+    expect(audit.code, audit.err.join('\n')).toBe(0);
+    expect(audit.out.slice(1)).toEqual([
+      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
+      expect.stringMatching(/^hint: a research task goes to a research run, .* files them as dev tasks/),
+    ]);
+    const k = keyOf(audit.out);
+    const set = await vibem(['task', 'set', k, '--type', 'chore'], { env });
+    expect(set.code, set.err.join('\n')).toBe(0);
+    expect(set.out.slice(1)).toEqual(['mode: chore → dev run']);
+    // Without --type nothing more is said; a research question without code wording gets no hint.
+    expect((await vibem(['task', 'add', 'Plain', '--milestone', 'none'], { env })).out).toHaveLength(1);
+    const question = await vibem(['task', 'add', 'Compare two caches', '--type', 'research', '--milestone', 'none'], {
+      env,
+    });
+    expect(question.out.slice(1)).toEqual([
+      'mode: research → research run: writes only docs/proposals/**, docs/research/**',
+    ]);
+  });
+});

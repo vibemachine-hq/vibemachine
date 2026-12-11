@@ -235,6 +235,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '908f8958f52c98ff90f504826a7347dca5c297ba1b0b2187a630e52060b6c923', // task VM-1074 (read an item's or task's state before asking the owner)
     '2141327df0e5d472f6e739a9f3013d0f7eeda4e9df78fb0cab3b4e8d6d9fdd97', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '9e79541f3287145e1763579ede7f71438dca16a491dbe6cb4fdd0e2d1233be8f', // task VM-1310 (secret-scan: allow marker on fake test values)
+    'eb6baa10b180df247a904e6204076a202404bcfbc48c80929bef448fbcb25c18', // task VM-1617 (code a task asks for: file dev tasks)
   ],
   design: [
     '2175021843b436261645a2823ec527c7cd7391cd2e9e9d7794f2944588c79381', // task VM-521 (design side mode)
@@ -257,6 +258,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     '7387367b8a2144bab09a0b0826fb8696341abf20031bf354d82ddd58f8ee597a', // task VM-1074 (read an item's or task's state before asking the owner)
     '06dd9e42f064a61e2a8565269153328bcbb3b2de3feb7ee56e9349829d548180', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     '9f061c78fe181253418288ea4679cf54a8d88ed24711a49fab684024e2a15417', // task VM-1310 (secret-scan: allow marker on fake test values)
+    '3839a71aa920295aa319fe893d4c1ee1292de513b5b8fc2d544a3507eae443fc', // task VM-1617 (code a task asks for: file dev tasks)
   ],
   controller: [
     '21ecad1a697f5ff4de2e8151021b0873981be09da50418996e95ac5d7e3109e3',

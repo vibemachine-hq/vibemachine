@@ -4691,3 +4691,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `vibem --version` in the image and a master on `latest` or `sha-<short>` show the nightly stamp. The VM-1474 skip of
   a main push whose commit carries the release tag is removed: the release no longer pushes main and the tag
   together.
+
+- **2026-12-11 — A task's type picks its mode; side runs file code as dev tasks; type changes hand tasks back (tasks
+  VM-1596, VM-1617).** Owner request after VM-1583 (created as research, changed to chore while a research run held
+  it). Defined behaviour instead of a run's judgement: a research or design task whose acceptance needs code (or
+  other changes outside the mode's `write_paths`) is analysed or designed by its side run, which files the
+  implementation as dev tasks and hands over with "implementation filed as <KEYS>" (harness rule; a refused
+  `task start` repeats it). A type change of a held task steers a work run whose mode no longer takes the new type
+  to hand it back (handoff, release); a holder not yet running drops it and the task returns to `ready`. Clients say
+  which mode takes a type (`taskRoute`/`taskRouteText`, a code-change hint for side-mode types; a hint, never a
+  block): the CLI now, the web forms and MCP with VM-1618.

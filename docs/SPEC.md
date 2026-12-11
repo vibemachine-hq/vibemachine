@@ -1900,6 +1900,20 @@ same list (`SIDE_MODES`) with their own config, task type, paths and harness.
 - **Routing.** While the side mode is enabled, `ready` tasks of its types go only to its runs (any task `mode`);
   dev and test runs never take them, a test run still verifies one in `review`. Disabled: dev runs take them as
   before. `vibem run start --task <research task>` starts a research run; `--mode research` forces one.
+- **Code a side task asks for (VM-1596/VM-1617).** A side run writes only its paths. When its task's acceptance needs
+  changes outside them (code, tests, other docs, removals, migrations), the harness rule (research and design) is:
+  finish the analysis or design, file the implementation as dev tasks (feature/bug/chore, milestone, acceptance,
+  `depends_on`, the task key as the link back) and hand the task over with "implementation filed as <KEYS>". A side
+  run's refused `task start` of another type (`a <mode> run starts only …`) names the rule (`details.hint`).
+- **Type changes (VM-1617).** A task's type decides the mode that takes it (`taskRoute` in `@vibem/shared`: an enabled
+  side mode whose `task_types` list it, `merge`, else `dev`). Changing the type of a task an active work run holds
+  hands it back when that run's mode no longer takes it (a side run for a type its mode does not list, a dev run for
+  a type a side mode takes now; test, merge and chat runs keep it): a running holder is steered to write its handoff
+  and `vibem task release` it; a holder not running yet drops it, and an `in_progress` task no other run holds is
+  released to `ready` (`task.released`) for the mode that takes it now. `vibem task add|set --type` print
+  `mode: <type> → <mode> run[: writes only <paths>]` from the effective project config and, for a side-mode type
+  whose title, description or acceptance asks for code changes, removals or migrations, a hint (no block); the web
+  task forms and MCP results follow (VM-1618).
 - **Path guard.** When a side run ends with pushed commits, every changed path must match `write_paths`; otherwise
   (or when the node could not list a pushed repo's paths) the run ends `failed` with the paths in its reason, a
   `run.path_guard` event is published, nothing is merged and the branch stays for review. Docs-only branches merge

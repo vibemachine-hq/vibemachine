@@ -19,6 +19,7 @@ import {
   type TaskPatch,
   type TaskPreview,
   type TaskStatus,
+  type TaskType,
   STATUS_REASON_MIN,
   TASK_KEY_PATTERN,
   TASK_LOOKUP_MAX,
@@ -1584,7 +1585,52 @@ export class TaskService {
     ) {
       this.waitForDesign(updated, who);
     }
-    return statusSet ? this.setStatus(updated, patch.status!, patch.reason!.trim(), who) : updated;
+    if (statusSet) return this.setStatus(updated, patch.status!, patch.reason!.trim(), who);
+    return updated.type !== task.type ? this.handBackOnTypeChange(updated, task.type, who) : updated;
+  }
+
+  /** The mode that takes tasks of a type in a project (VM-1596): an enabled side mode's, merge, else dev. */
+  private routeModeOf(projectId: string, type: TaskType): RunMode {
+    return (
+      this.sideModesOf(projectId).find((r) => r.types.includes(type))?.mode ?? (type === 'merge' ? 'merge' : 'dev')
+    );
+  }
+
+  /**
+   * A type change while a run holds the task (VM-1596/VM-1617): a work run whose mode no longer takes the new type
+   * hands it back — a side run for a type its mode does not list, a dev run for a type a side mode takes now (test,
+   * merge and chat runs keep it). A running holder is steered to write its handoff and release the task; one not
+   * running yet (queued, starting, idle) drops it, and a task in progress that no other run holds goes back to ready,
+   * so the mode that takes it now picks it up.
+   */
+  private handBackOnTypeChange(task: Task, fromType: TaskType, who: TaskActor): Task {
+    const to = this.routeModeOf(task.project_id, task.type);
+    const self = who.kind === 'run' ? who.runId : null;
+    const out = (mode: RunMode) => (isSideMode(mode) ? mode !== to : mode === 'dev' && isSideMode(to));
+    const holders = this.activeHolders(task).filter((r) => r.id !== self && out(r.mode));
+    if (holders.length === 0) return task;
+    const by = who.kind === 'run' ? `${who.mode} run ${who.runId}` : who.kind;
+    const reason = `type changed from ${fromType} to ${task.type}: a ${to} run takes it now`;
+    let steered = 0;
+    for (const run of holders) {
+      if (run.status === 'running') {
+        this.opts.steerRun?.(
+          run.id,
+          `[VibeMachine] The ${by} changed ${task.key}'s type from ${fromType} to ${task.type}: a ${to} run takes ` +
+            `it now, not this ${run.mode} run. Hand it back: commit what you have, write its handoff with your notes ` +
+            `so far (\`vibem handoff ${task.key} "…"\`), release it (\`vibem task release ${task.key} -m "${reason}"\`) ` +
+            'and take your next task with `vibem next`.',
+        );
+        steered++;
+      } else {
+        this.repos.runs.update(run.id, { task_ids: run.task_ids.filter((id) => id !== task.id) });
+      }
+    }
+    const handedBack = new Set(holders.map((r) => r.id));
+    const kept = this.activeHolders(task).some((r) => !handedBack.has(r.id) && r.id !== self);
+    if (steered > 0 || kept || task.status !== 'in_progress') return task;
+    // Nobody works on it any more: released for the mode that takes it now (the system's release, any actor).
+    return this.doAct(task, 'release', who, reason, { force: true });
   }
 
   /**
@@ -1845,12 +1891,18 @@ export class TaskService {
       mode === 'merge' ? ['merge'] : (this.sideModesOf(task.project_id).find((r) => r.mode === mode)?.types ?? [mode]);
     if (types.includes(task.type)) return;
     if (this.granted(who, 'tasks.start', task.project_id)) return;
+    // The rule of the side harnesses (VM-1596): code a side task asks for is filed as dev tasks, not done here.
+    const rule = isSideMode(mode)
+      ? `; if your ${mode} task needs this work, finish your analysis, file the implementation as dev tasks ` +
+        '(`vibem task add … --type feature|bug|chore --milestone … --acc …`) and hand over with "implementation ' +
+        'filed as <KEYS>"'
+      : '';
     throw new HttpError(
       403,
       'forbidden',
       `a ${mode} run starts only ${types.join('/')} tasks; ${task.key} is a ${task.type} task — take your work with ` +
-        '`vibem next`',
-      { action: 'start', mode, types: [...types] },
+        `\`vibem next\`${rule}`,
+      { action: 'start', mode, types: [...types], ...(rule ? { hint: rule.slice(2) } : {}) },
     );
   }
 

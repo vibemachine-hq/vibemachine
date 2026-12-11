@@ -11,7 +11,17 @@ import type {
   TaskAction,
   TaskLane,
 } from '@vibem/shared';
-import { formatTaskNext, formatTaskNote, quoteUntrusted, TASK_ACTIONS, untrustedTitle } from '@vibem/shared/light';
+import {
+  codeChangeHint,
+  formatTaskNext,
+  formatTaskNote,
+  quoteUntrusted,
+  TASK_ACTIONS,
+  taskRoute,
+  taskRouteText,
+  untrustedTitle,
+  type SideModeRouting,
+} from '@vibem/shared/light';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import { drainLines, fixupsOpt } from './admin.js';
 import type { Context } from '../context.js';
@@ -78,6 +88,29 @@ async function laneKeys(ctx: Context, project: string): Promise<Map<string, stri
 }
 /** ULID → key of the tasks/milestone a task refers to (resolved for the text output; unknown ids stay as they are). */
 type RefKeys = Map<string, string>;
+
+/**
+ * Which mode takes the task's type in its project (VM-1596/VM-1617), and for a side mode the hint when its text asks
+ * for code changes: `mode: research → research run: writes only …`. Read from the effective project config; never
+ * fails the command (no line when it cannot be read).
+ */
+async function routeLines(
+  ctx: Context,
+  t: Pick<Task, 'project_id' | 'type' | 'title' | 'description' | 'acceptance'>,
+): Promise<string[]> {
+  try {
+    const doc = await ctx.call('getProjectConfig', {
+      params: { id: t.project_id },
+      query: { effective: '1' },
+    } as never);
+    const modes = (doc.effective as { modes?: Record<string, Partial<SideModeRouting>> } | undefined)?.modes;
+    const route = taskRoute(t.type, modes);
+    const hint = codeChangeHint(t.type, [t.title, t.description ?? '', ...(t.acceptance ?? [])].join('\n'), route);
+    return [`mode: ${taskRouteText(t.type, route)}`, ...(hint ? [hint] : [])];
+  } catch {
+    return [];
+  }
+}
 const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 
 async function refKeys(ctx: Context, t: Task): Promise<RefKeys> {
@@ -602,10 +635,13 @@ export const taskCommands: Command[] = [
       // Neither given nor inherited (VM-340: parent, asking task, the run's task): say so, unless `--milestone none`.
       // A subtask is in its parent's lane on its own (VM-1046): say where, so nobody asks a controller to place it.
       const joined = t.lane ? [`lane: ${laneText(t.lane)}${t.parent_id ? " — joined its parent's lane" : ''}`] : [];
-      const hint =
-        t.milestone_id === null && !('milestone_id' in body)
+      const hint = [
+        ...(t.milestone_id === null && !('milestone_id' in body)
           ? ['hint: no milestone — pass --milestone <key> (see vibem milestone ls) or set one with vibem task set']
-          : [];
+          : []),
+        // The mode that takes a chosen type (VM-1617).
+        ...('type' in body ? await routeLines(ctx, t) : []),
+      ];
       if (attachments.length === 0) {
         ctx.print(t, () => [`created ${taskLine(t)}`, ...joined, ...hint]);
         return;
@@ -682,7 +718,8 @@ export const taskCommands: Command[] = [
       // A note with any edit (task VM-854), recorded in the task history.
       if (reason) body.reason = reason;
       const t = await ctx.call('updateTask', { params: { id: key }, body: body as never });
-      ctx.print(t, () => [taskLine(t)]);
+      const route = body.type !== undefined ? await routeLines(ctx, t) : [];
+      ctx.print(t, () => [taskLine(t), ...route]);
     },
   },
   {

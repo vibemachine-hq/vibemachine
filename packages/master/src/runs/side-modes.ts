@@ -66,6 +66,11 @@ export const SIDE_MODE_HARNESS: Record<SideMode, (o: { writePaths: readonly stri
   (\`file:line\`) or commit.
 - Write only under ${writePaths.map((p) => `\`${p}\``).join(', ')}. A run that changes anything else is refused when it
   ends: nothing of it is merged. Findings that are not documents go to memory (\`vibem memory add … --kind fact\`).
+- A task whose acceptance needs changes outside these paths (code, tests, other docs, removals, migrations) is still
+  yours to analyse, never to work around (VM-1596): finish the analysis, file the implementation as dev tasks (type
+  feature, bug or chore; \`--milestone\`, \`--acc\` criteria, \`--dep\` where order matters, your task's key in the
+  description as the link back), and hand your task over with "implementation filed as <KEYS>" (then review it as
+  usual). A task whose type changes to a dev type while you hold it is handed back (you get a steer).
 - File the follow-ups your proposal needs (any type, your priority; several at once with \`vibem task bulk\`): they land
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).
@@ -115,6 +120,10 @@ project's dev and test runs.
   ends: nothing of it is merged. Never touch product code, tests or other docs.
 - Implementation tasks your design needs (any type; several at once with \`vibem task bulk\`) land in \`backlog\` for
   the reviewer; as \`ready\` only when your task allows it (\`allows tasks: yes\`).
+- A task whose acceptance also asks for code (building the screen, removals, migrations) is still yours to design,
+  never to implement (VM-1596): draw it, file the implementation as dev tasks (\`--milestone\`, \`--acc\` criteria,
+  \`--dep\` where order matters, the task key in the description as the link back) and say "implementation filed as
+  <KEYS>" in the handoff. A task whose type changes to a dev type while you hold it is handed back (you get a steer).
 - Draw every state the screen has: empty, loading, filled, error, dialogs, long and non-Latin text; at 1280 px (desktop)
   and 390 px (phone) wide, without horizontal scrolling on the phone.
 - English only in the UI text. Plausible content, never real personal data.
