@@ -18,13 +18,13 @@ const ID = '01M9841QFTFPR8PNW6DTQHQ0VP';
 const questions = ChatRequestQuestionsSpec.parse({
   title: 'Inbox: 2 decisions',
   questions: [
-    { id: 'nightly_heavy', question: 'Nightly heavy suite?', options: ['Not yet', 'Now'] },
+    { id: 'heavy_suite', question: 'Heavy suite now?', options: ['Not yet', 'Now'] },
     { id: 'smoke_accounts', question: 'Smoke accounts?', options: ['Later', 'Now'] },
     { id: 'notes', question: 'Anything else?' },
   ],
 });
 const answer = {
-  answers: { nightly_heavy: { selected: ['Not yet'] }, smoke_accounts: { selected: [], other: 'VM-861 first' } },
+  answers: { heavy_suite: { selected: ['Not yet'] }, smoke_accounts: { selected: [], other: 'VM-861 first' } },
 };
 
 describe('parseChatRequestMessage (VM-1150)', () => {
@@ -35,7 +35,7 @@ describe('parseChatRequestMessage (VM-1150)', () => {
       kind: 'questions',
       verb: 'answered',
       title: 'Inbox: 2 decisions',
-      summary: 'nightly_heavy: Not yet · smoke_accounts: Other: VM-861 first · 1 unanswered',
+      summary: 'heavy_suite: Not yet · smoke_accounts: Other: VM-861 first · 1 unanswered',
       answer,
       before: '',
     });
@@ -95,13 +95,13 @@ describe('parseChatRequestMessage (VM-1150)', () => {
 describe('chatRequestAnswerLines (VM-1150)', () => {
   it('questions: one line per question in spec order, labelled by the question', () => {
     expect(chatRequestAnswerLines('questions', answer, questions)).toEqual([
-      { label: 'Nightly heavy suite?', value: 'Not yet' },
+      { label: 'Heavy suite now?', value: 'Not yet' },
       { label: 'Smoke accounts?', value: 'Other: VM-861 first' },
       { label: 'Anything else?', value: 'unanswered' },
     ]);
     // Without the stored request (Run page): the ids.
     expect(chatRequestAnswerLines('questions', answer)).toEqual([
-      { label: 'nightly_heavy', value: 'Not yet' },
+      { label: 'heavy_suite', value: 'Not yet' },
       { label: 'smoke_accounts', value: 'Other: VM-861 first' },
     ]);
   });

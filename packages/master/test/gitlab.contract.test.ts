@@ -2,8 +2,8 @@
 //  - in the normal gate on fixtures (fixtures/integrations/gitlab-*.json). The ones in the tree are synthetic —
 //    scripted from GitLab's documented REST v4 answers (GitLab 17.5) — and went through the same recorder and
 //    scrubber as real recordings;
-//  - live against GitLab CE in a container (heavy, 4 GB: never the gate or an ordinary run; the nightly runbook of
-//    VM-1149 or a machine that fits it):
+//  - live against GitLab CE in a container (heavy, 4 GB: never the gate or an ordinary run; on demand on a machine or
+//    from a runbook that fits it):
 //      [VIBEM_FIXTURES_RECORD=1] node scripts/it-services.mjs run gitlab --heavy -- \
 //        pnpm vitest run packages/master/test/gitlab.contract.test.ts
 //    (VIBEM_IT_GITLAB_URL/TOKEN/SCOPED_TOKEN/OWNER from the kit's provisioning), or against gitlab.com with a test

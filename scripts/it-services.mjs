@@ -7,7 +7,7 @@
 //   node scripts/it-services.mjs up <svc...> [--env-file F]      start, wait, provision; prints `export VAR=…` lines
 //   node scripts/it-services.mjs down <svc...> | --all           remove them (and the run's network once empty)
 //   node scripts/it-services.mjs run <svc...> -- <command...>    up, run the command with the env, always down
-//   options: --heavy (allow services marked heavy: GitLab CE, Harbor — nightly from a runbook that reserves them,
+//   options: --heavy (allow services marked heavy: GitLab CE, Harbor — on demand, from a runbook that reserves them,
 //            requires.resources; in a run every service must fit its Docker-in-run budget, VIBEM_DOCKER_MEM_MB /
 //            VIBEM_DOCKER_MAX_PIDS, task VM-860)
 //
@@ -472,7 +472,7 @@ async function harborProvision(ctx, prep) {
  * The catalog. `port` = the service's own port, `testPort` = its port on the host (3101–3119), `ready` = an HTTP path
  * that answers when it is up (`tcp` = a TCP connect suffices), `provision` = test identity → extra env.
  * `privileged` services cannot start in runs (the run's Docker proxy refuses them): use a test machine
- * (`vibem test-machine create`, task VM-534). `heavy` ones need --heavy (nightly on a node that fits them, VM-860).
+ * (`vibem test-machine create`, task VM-534). `heavy` ones need --heavy (on demand on a node that fits them, VM-860).
  */
 export const SERVICES = {
   gitea: {
@@ -874,7 +874,7 @@ export function refusal(svc, def, { heavy }) {
     return `${svc} needs a privileged container, which runs may not start: use a test machine (vibem test-machine create, VM-534)`;
   if (def.heavy && !heavy)
     return (
-      `${svc} is heavy (${def.memory}, ${def.pids ?? '?'} pids): it runs nightly from a runbook that reserves it ` +
+      `${svc} is heavy (${def.memory}, ${def.pids ?? '?'} pids): it runs on demand from a runbook that reserves it ` +
       `(requires.resources, VM-860), not in the gate; pass --heavy to start it anyway`
     );
   return null;
@@ -906,7 +906,7 @@ export function runBudget(env = process.env) {
 export function budgetRefusal(svcs, budget) {
   if (!budget) return null;
   const how =
-    'heavy suites run from a runbook that reserves them (requires.resources: memory_mb, pids), e.g. nightly; ' +
+    'heavy suites run on demand from a runbook that reserves them (requires.resources: memory_mb, pids); ' +
     'light ones fit docker_in_run.mem_limit_mb';
   const need = svcs.reduce((n, s) => n + memoryMb(SERVICES[s]?.memory), 0);
   if (need > budget.memMb) {

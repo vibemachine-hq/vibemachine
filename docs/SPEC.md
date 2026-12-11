@@ -6460,8 +6460,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `machine_account` are never available. Test reports the version (`/version`), names group/project tokens and refuses
   an owner namespace the token cannot see. Contract suite on fixtures (synthetic until re-recorded) and live against
   GitLab CE (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run
-  packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — nightly through the
-  heavy runbook (VM-1149), never in the gate.
+  packages/master/test/gitlab.contract.test.ts`; the kit provisions the tokens and a group) — on demand on a machine
+  or from a runbook that fits it, never in the gate (the gate replays the contract fixtures).
 - **Bitbucket Cloud (task VM-1160)**: the `bitbucket` adapter (kind git; no URL: api.bitbucket.org/2.0 only, Data
   Center is not supported; setting `owner` = the workspace slug, required). Auth `basic` = the account name (or the
   e-mail of an Atlassian API token) + the app password / API token; auth `token` = a workspace, project or repository
@@ -6568,7 +6568,7 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   gitlab.com test account or a GitLab CE with its registry on, never the gate. The kit's `gitlab` service (VM-1220)
   turns GitLab CE's registry on (plain http next to it, external_url = the tests' address so the token realm is
   reachable), creates `vibem-it/vibemachine-images` and exports these variables: `node scripts/it-services.mjs run
-  gitlab --heavy -- pnpm vitest run packages/master/test/gitlab-registry.contract.test.ts` (nightly, VM-1149).
+  gitlab --heavy -- pnpm vitest run packages/master/test/gitlab-registry.contract.test.ts` (on demand, heavy).
 - **Notification adapters on the core (M16, task VM-838)**: the `notify` facet is a `NotificationChannel`
   (`packages/shared/src/extensions/notification.ts`; a message carries key, title, body, urgency, deep link, answer
   actions with an optional one-tap `url`, emphasised `notes` and provider `hints`; a result may carry provider
@@ -6939,7 +6939,7 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
 2. **Self-hosted providers in containers** inside test runs (docker_in_run, `scripts/it-docker.sh`, memory-capped,
    `vibem-test-*`): Gitea, Forgejo, `registry:2`, ntfy, Conduit (Matrix), Mailpit (SMTP), Vault dev mode, k3d or kind,
    Portainer CE, sshd, docker-in-docker, Ollama with a tiny model, Plane. Light services run in test runs that touch
-   the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only nightly on a node that fits them, with memory and pids
+   the area; heavy ones (GitLab CE, Harbor: ~4 GB+) only on demand on a node that fits them, with memory and pids
    requests (VM-860). Fixtures for item 1 are recorded against these where possible.
    **Light and heavy (VM-860).** Light = Gitea, Forgejo, `registry:2`, ntfy, Conduit, Mailpit, Vault, Portainer, sshd
    (≤ 512 MB, ≤ 256 pids each): they fit the default `docker_in_run.mem_limit_mb` and may run in any test run or dev run
@@ -6950,8 +6950,7 @@ service `packages/master/src/integrations/live-smoke.ts` (API.md "Integrations";
    node whose allocatable resources hold the run and its services (otherwise `no_placement` names what is short); an
    idle session keeps the services' share. Dispatch raises the run's Docker-in-run memory budget to the reserved memory
    and its per-container pids cap (default 1024) to the reserved pids (`docker_in_run.max_pids`; the node's
-   `runtime.docker_in_run_max_mb` still caps the memory). Nightly = a project schedule with action `runbook` and the
-   runbook's policy `auto`. In a run the node exports the budget as `VIBEM_DOCKER_MEM_MB` / `VIBEM_DOCKER_MAX_PIDS`;
+   `runtime.docker_in_run_max_mb` still caps the memory). In a run the node exports the budget as `VIBEM_DOCKER_MEM_MB` / `VIBEM_DOCKER_MAX_PIDS`;
    `it-services.mjs` refuses services that would not fit it (the proxy would refuse the memory, and a pids cap below
    the service's would be lowered silently and end in an unexplained exit 134) and, when a service or the suite fails,
    names a pids limit hit (the cgroup's `pids.events`, or exit 134 = SIGABRT) instead of leaving a bare exit code. The

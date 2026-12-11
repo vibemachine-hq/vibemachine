@@ -100,8 +100,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
 - GitHub/GitLab/Bitbucket adapters (VM-830/831/1160): contracts replay `fixtures/integrations/github-*.json` /
   `gitlab-*.json` / `bitbucket-*.json` (synthetic until re-recorded). Live: `VIBEM_IT_GITHUB_TOKEN`/`_SCOPED_TOKEN`/`_OWNER`
   for GitHub; `VIBEM_IT_BITBUCKET_USER`/`_TOKEN`/`_SCOPED_TOKEN`/`_WORKSPACE` for Bitbucket Cloud; GitLab CE only
-  heavy (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run packages/master/test/gitlab.contract.test.ts`,
-  nightly runbook VM-1149); `VIBEM_FIXTURES_RECORD=1` re-records.
+  heavy, on demand (`node scripts/it-services.mjs run gitlab --heavy -- pnpm vitest run packages/master/test/gitlab.contract.test.ts`
+  on a machine or from a runbook that fits it); `VIBEM_FIXTURES_RECORD=1` re-records.
 - SSH remotes (task 323): `scripts/ssh-it.sh` builds `vibem-test-sshgit:dev` (alpine sshd + git), starts a throwaway
   `vibem-test-ssh` (64 MB, port 3117), runs `packages/node/test/ssh.it.test.ts`, `packages/master/test/ssh-bridge.it.test.ts` and the pipeline ssh steps
   (`packages/master/test/pipeline-ssh.it.test.ts`, VM-848) against it and removes it; in runs also the ssh/http steps
@@ -177,8 +177,8 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   `packages/master/test/integration-contract.ts` on fixtures recorded with `test/http-fixtures.ts`
   (`VIBEM_FIXTURES_RECORD=1` re-records, scrubbed at record time). Light services (≤ 512 MB) may run in any run that
   needs them; the gate starts none. Heavy ones (GitLab CE; `--heavy`) never run in the gate or an ordinary test run:
-  only from a runbook that reserves them (`vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`, nightly via
-  a `runbook` schedule; task VM-860); in a run the script refuses what does not fit the node-set budget
+  on demand from a runbook that reserves them (`vibem runbook add … --reserve-memory 6144 --reserve-pids 4096`; task
+  VM-860); in a run the script refuses what does not fit the node-set budget
   (`VIBEM_DOCKER_MEM_MB`/`VIBEM_DOCKER_MAX_PIDS`). Live smoke of cloud providers runs on the master:
   `vibem integration smoke` (test-account tokens `SMOKE_*` in the vault; never in the gate).
 - Inside runs (task VM-109): with `docker_in_run` on, `gitea-it.sh`, `ssh-it.sh` and `ntfy-it.sh` run in the run
