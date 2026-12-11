@@ -31,6 +31,11 @@ const CLONE_FAILED_EXIT = 86;
  * clone fails with the stage it was in.
  */
 const STALL_MS = Math.max(1, Number(process.env.VIBEM_CLONE_STALL_S) || 120) * 1000;
+/**
+ * Grace between a stall and the kill (VM-1569): the `stall` marker lets the node capture what the step is doing (git's
+ * remote helper, its sockets) while git still hangs. `VIBEM_CLONE_SNAPSHOT_S` (default 5, 0 = kill at once).
+ */
+const SNAPSHOT_MS = Math.max(0, Number(process.env.VIBEM_CLONE_SNAPSHOT_S ?? 5) || 0) * 1000;
 /** Hard cap of one git command, whatever its progress. */
 const GIT_MAX_MS = 30 * 60_000;
 /** At most one `progress` marker per this many ms while git moves (the node's own no-progress backstop reads them). */
@@ -106,11 +111,15 @@ function git(repo, args, cwd, stage = 'local') {
     const started = Date.now();
     let timer;
     const arm = () => {
+      // Stalled: git is killed after the snapshot grace, whatever it prints meanwhile.
+      if (stalled) return;
       clearTimeout(timer);
       timer = setTimeout(
         () => {
           stalled = true;
-          killGroup(child.pid);
+          if (!SNAPSHOT_MS) return killGroup(child.pid);
+          say(`stall ${JSON.stringify({ repo, stage: current })}`);
+          timer = setTimeout(() => killGroup(child.pid), SNAPSHOT_MS);
         },
         Math.min(STALL_MS, Math.max(0, GIT_MAX_MS - (Date.now() - started))),
       );

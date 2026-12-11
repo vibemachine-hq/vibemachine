@@ -69,8 +69,21 @@ export type CloneEvent =
   | { kind: 'warning'; text: string }
   /** git is moving (at most every 15 s) and the stage it is in (VM-1560): `ref listing`, `pack`, `checkout`. */
   | { kind: 'progress'; repo: string | null; stage: string }
+  /**
+   * The clone script's watchdog found git stalled (VM-1569) and kills it after a short grace: the node captures its stall
+   * snapshot meanwhile.
+   */
+  | { kind: 'stall'; repo: string | null; stage: string }
   | { kind: 'ok'; ms: number }
-  | { kind: 'failed'; ms: number; repo: string | null; error: string; hint: string };
+  | {
+      kind: 'failed';
+      ms: number;
+      repo: string | null;
+      error: string;
+      hint: string;
+      /** The node's stall snapshot (VM-1569), added to a stalled clone's `failed` marker by the node. */
+      snapshot?: string;
+    };
 
 /** A clone step marker line, or undefined for any other line (the command's own output). */
 export function parseCloneLine(line: string): CloneEvent | undefined {
@@ -90,21 +103,28 @@ export function parseCloneLine(line: string): CloneEvent | undefined {
       }
       case 'warning':
         return { kind: 'warning', text: tail };
-      case 'progress': {
+      case 'progress':
+      case 'stall': {
         const info = JSON.parse(tail) as { repo?: string | null; stage?: string };
-        return { kind: 'progress', repo: info.repo ?? null, stage: String(info.stage ?? '') };
+        return { kind: word, repo: info.repo ?? null, stage: String(info.stage ?? '') };
       }
       case 'ok':
         return { kind: 'ok', ms: Number.parseInt(tail, 10) || 0 };
       case 'failed': {
         const sp = tail.indexOf(' ');
-        const info = JSON.parse(tail.slice(sp + 1)) as { repo?: string | null; error?: string; hint?: string };
+        const info = JSON.parse(tail.slice(sp + 1)) as {
+          repo?: string | null;
+          error?: string;
+          hint?: string;
+          snapshot?: unknown;
+        };
         return {
           kind: 'failed',
           ms: Number.parseInt(tail.slice(0, sp), 10) || 0,
           repo: info.repo ?? null,
           error: String(info.error ?? 'clone failed'),
           hint: String(info.hint ?? ''),
+          ...(typeof info.snapshot === 'string' && info.snapshot ? { snapshot: info.snapshot } : {}),
         };
       }
       default:
@@ -154,6 +174,7 @@ export class CloneStepTracker {
         this.warnings.push(ev.text);
         break;
       case 'progress':
+      case 'stall':
         break;
       case 'ok': {
         const cloned = this.repos.filter((r) => !r.kept);
@@ -175,7 +196,7 @@ export class CloneStepTracker {
         this.failure = cloneFailureReason(ev);
         this.report('failed', {
           detail: this.failure,
-          output: [ev.error, ev.hint].filter(Boolean).join('\n'),
+          output: [ev.error, ev.hint, ev.snapshot].filter(Boolean).join('\n'),
           ms: ev.ms,
         });
         break;
@@ -213,31 +234,68 @@ export interface CloneWatchLimits {
   idleMs?: number;
   /** Silence of a clone step that never reported progress (a run image older than VM-1560). Default 35 min. */
   legacyIdleMs?: number;
+  /** Budget of the stall snapshot (VM-1569) before the step is stopped. Default 5 s. */
+  snapshotMs?: number;
 }
 
 export const CLONE_WATCH_DEFAULTS: Required<CloneWatchLimits> = {
   startMs: 5 * 60_000,
   idleMs: 4 * 60_000,
   legacyIdleMs: 35 * 60_000,
+  snapshotMs: 5000,
 };
 
-type CloneRunner<R extends { signal: AbortSignal }> = (req: R, line: (text: string) => void) => Promise<number | null>;
+/**
+ * Set by a clone runner once its step runs (VM-1569): captures what the step's container or process tree is doing
+ * (`captureCloneSnapshot` in clone-snapshot.ts). The watchdog calls it when the step stalls, before it is stopped.
+ */
+export interface CloneProbe {
+  snapshot?: () => Promise<string>;
+}
+
+type CloneRunner<R extends { signal: AbortSignal; probe?: CloneProbe }> = (
+  req: R,
+  line: (text: string) => void,
+) => Promise<number | null>;
+
+const STALL_HINT =
+  "The clone stalled (a dead connection to the master's git proxy, a stuck sidecar or Docker); the run can be retried. If it repeats on one node, check that node's network to the master.";
+
+/** A `failed` marker line with the snapshot added to its JSON (the line unchanged when it does not parse). */
+function withSnapshot(text: string, snapshot: string): string {
+  const at = text.indexOf(`${CLONE_MARKER}failed `);
+  if (at < 0) return text;
+  const rest = text.slice(at + CLONE_MARKER.length + 'failed '.length);
+  const sp = rest.indexOf(' ');
+  try {
+    const info = JSON.parse(rest.slice(sp + 1)) as Record<string, unknown>;
+    return `${text.slice(0, at)}${CLONE_MARKER}failed ${rest.slice(0, sp)} ${JSON.stringify({ ...info, snapshot })}`;
+  } catch {
+    return text;
+  }
+}
 
 /**
  * A clone step with the node's no-progress backstop (VM-1560): clones hung until the run was killed (exit 143 after
  * ~11 min) and every later clone with them. When the step stays silent past its limit the wrapper aborts it (the
  * container is stopped, the host process killed) and feeds a `failed` marker naming the repo and stage it was last in,
  * so the run fails at once with that reason. The caller's own signal still stops it as before.
+ *
+ * Stall snapshot (VM-1569): before that stop, and when the clone script reports a `stall` (it kills git after a short
+ * grace), the runner's {@link CloneProbe} captures what the step is doing; the text joins the step's `failed` marker.
+ * The capture is bounded by `snapshotMs`; a failing capture only goes to `log`.
  */
-export function watchCloneStep<R extends { signal: AbortSignal }>(
+export function watchCloneStep<R extends { signal: AbortSignal; probe?: CloneProbe }>(
   runner: CloneRunner<R>,
   limits: CloneWatchLimits = {},
   now: () => number = Date.now,
+  log?: (msg: string) => void,
 ): CloneRunner<R> {
   const l = { ...CLONE_WATCH_DEFAULTS, ...limits };
   return async (req, line) => {
     const t0 = now();
     const ctl = new AbortController();
+    const probe: CloneProbe = {};
     const forward = () => ctl.abort(req.signal.reason);
     if (req.signal.aborted) forward();
     else req.signal.addEventListener('abort', forward, { once: true });
@@ -248,6 +306,32 @@ export function watchCloneStep<R extends { signal: AbortSignal }>(
     let stage = '';
     let failure: string | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let snapshot: Promise<string | undefined> | undefined;
+    /** The step's own `failed` marker, held until the snapshot it waits for is there. */
+    let held: string | undefined;
+    const capture = (): Promise<string | undefined> => {
+      if (snapshot) return snapshot;
+      const take = probe.snapshot;
+      if (!take) return (snapshot = Promise.resolve(undefined));
+      let budget: ReturnType<typeof setTimeout> | undefined;
+      snapshot = Promise.race([
+        Promise.resolve()
+          .then(take)
+          .catch((err: unknown) => {
+            log?.(`clone stall snapshot failed: ${(err as Error)?.message ?? String(err)}`);
+            return undefined;
+          }),
+        new Promise<undefined>((r) => {
+          // A little over the capture's own budget: it reports parts that did not answer itself.
+          budget = setTimeout(() => {
+            log?.(`clone stall snapshot: no answer within ${l.snapshotMs + 1000} ms`);
+            r(undefined);
+          }, l.snapshotMs + 1000);
+          budget.unref?.();
+        }),
+      ]).finally(() => clearTimeout(budget));
+      return snapshot;
+    };
     const arm = () => {
       clearTimeout(timer);
       const ms = !started ? l.startMs : progress ? l.idleMs : l.legacyIdleMs;
@@ -263,13 +347,15 @@ export function watchCloneStep<R extends { signal: AbortSignal }>(
         failure = !started
           ? `the clone step did not start: no output for ${s} s (container start, session secrets or the entrypoint hung)`
           : `the clone step made no progress for ${s} s (${where}); stopped`;
-        ctl.abort(new Error(failure));
+        const reason = new Error(failure);
+        // Snapshot first, then the stop: the processes and sockets are what the stall looked like.
+        void capture().then(() => ctl.abort(reason));
       }, ms);
       timer.unref?.();
     };
     arm();
     try {
-      const code = await runner({ ...req, signal: ctl.signal }, (text) => {
+      const code = await runner({ ...req, signal: ctl.signal, probe }, (text) => {
         if (ended) return;
         const ev = parseCloneLine(text);
         if (ev?.kind === 'started') started = true;
@@ -277,21 +363,34 @@ export function watchCloneStep<R extends { signal: AbortSignal }>(
           progress = started = true;
           repo = ev.repo;
           stage = ev.stage;
+        } else if (ev?.kind === 'stall') {
+          void capture();
         } else if (ev?.kind === 'repo') {
           repo = null;
           stage = '';
         } else if (ev?.kind === 'ok' || ev?.kind === 'failed') {
           ended = true;
+          if (ev.kind === 'failed' && snapshot) {
+            held = text;
+            return;
+          }
         }
         if (!failure) arm();
         line(text);
       });
+      if (held !== undefined) {
+        const snap = await capture();
+        line(snap ? withSnapshot(held, snap) : held);
+        return code;
+      }
       if (failure && !ended) {
+        const snap = await capture();
         line(
           `${CLONE_MARKER}failed ${now() - t0} ${JSON.stringify({
             repo,
             error: failure,
-            hint: "The clone stalled (a dead connection to the master's git proxy, a stuck sidecar or Docker); the run can be retried. If it repeats on one node, check that node's network to the master.",
+            hint: STALL_HINT,
+            ...(snap ? { snapshot: snap } : {}),
           })}`,
         );
         return CLONE_FAILED_EXIT;

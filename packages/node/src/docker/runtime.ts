@@ -23,6 +23,7 @@ import type {
 import { egressHost, projectNetworkName, VIBEM_LABELS } from '@vibem/shared/node';
 import { EGRESS_PROXY_SCRIPT } from '../egress/script.js';
 import { DockerApiError, DockerEngine, FrameDecoder, tarFiles, type ContainerSummary } from './engine.js';
+import { captureCloneSnapshot, dockerSnapshotSource, type CloneSnapshotOptions } from '../clone-snapshot.js';
 
 /** The label keys the runtime enforces (the full contract is `VIBEM_LABELS`, SPEC §17.28). */
 export const RUN_LABELS = VIBEM_LABELS;
@@ -377,6 +378,18 @@ export class DockerRuntime implements Runtime {
       return project ? projectNetworkName(project) : undefined;
     }
     return spec.network && PROJECT_NETWORK.test(spec.network) ? spec.network : undefined;
+  }
+
+  /**
+   * The stall snapshot of a clone container (VM-1569): its processes (`docker top`), TCP sockets (`/proc/net/tcp*` by
+   * exec), networks with their endpoints and age, and how many of this node's sessions hold each network.
+   */
+  cloneSnapshot(id: string, opts: CloneSnapshotOptions = {}): Promise<string> {
+    const ms = opts.timeoutMs ?? 5000;
+    return captureCloneSnapshot(
+      dockerSnapshotSource(this.engine, id, (name) => this.netUsers.get(name), ms),
+      opts,
+    );
   }
 
   /** {@link ensureProjectNetwork} and count one more user until {@link releaseProjectNetwork}. */

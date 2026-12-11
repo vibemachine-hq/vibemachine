@@ -10,6 +10,7 @@ import {
   CloneStepTracker,
   cloneExitReason,
   watchCloneStep,
+  type CloneProbe,
   type CloneWatchLimits,
 } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
@@ -72,14 +73,16 @@ import { dockerArch } from './arch.js';
 import { ImageBuildError, type ProjectImages } from './images.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
 import { codexRateWindows } from './codex-limits.js';
-import { runContainerName, runNetworkName, STEP_LABEL } from './docker/runtime.js';
+import { runContainerName, runNetworkName, STEP_LABEL, type DockerRuntime } from './docker/runtime.js';
+import { captureCloneSnapshot, hostSnapshotSource } from './clone-snapshot.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
 import { DeployDockerProxy } from './docker/deploy-proxy.js';
 import type { DeployTarget, DeployTargetSource } from './docker/deploy-targets.js';
@@ -642,7 +645,7 @@ export class RunExecutor {
   private cloneStepFor(host: boolean): RunExecutorOptions['cloneStep'] {
     const runner = this.rawCloneStep(host);
     // Every clone step gets the node's no-progress backstop (VM-1560): a stalled clone fails fast with its stage.
-    return runner ? watchCloneStep(runner, this.opts.cloneWatch) : undefined;
+    return runner ? watchCloneStep(runner, this.opts.cloneWatch, Date.now, this.opts.log) : undefined;
   }
 
   private rawCloneStep(host: boolean): RunExecutorOptions['cloneStep'] {
@@ -711,6 +714,12 @@ export class RunExecutor {
       user: ws.user,
       ...(plan.egress ? { egress: plan.egress } : plan.network ? { network: plan.network } : {}),
     });
+    const snapshotOf = (this.opts.runtime as { cloneSnapshot?: DockerRuntime['cloneSnapshot'] }).cloneSnapshot;
+    if (req.probe && typeof snapshotOf === 'function') {
+      const secrets = Object.values(req.secrets);
+      // The stall snapshot (VM-1569): processes, sockets and networks of this container before it is stopped.
+      req.probe.snapshot = () => snapshotOf.call(this.opts.runtime, handle.id, { secrets });
+    }
     const stop = () => void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
     req.signal.addEventListener('abort', stop, { once: true });
     // Aborted while the container was starting (the no-progress backstop, VM-1560): the listener would never fire.
@@ -727,27 +736,38 @@ export class RunExecutor {
   /** The clone step of a host run (task VM-952): the run image's script as a node child process, same env. */
   private cloneOnHost(script: string, req: CloneStepRequest, line: (text: string) => void): Promise<number | null> {
     return new Promise((resolve) => {
-      const child = execFile(
-        process.execPath,
-        [script, req.ws.clone!.path],
-        {
-          cwd: req.ws.dir,
-          env: {
-            PATH: process.env.PATH ?? '/usr/bin:/bin',
-            HOME: process.env.HOME ?? '/tmp',
-            ...req.ws.env,
-            ...containerSecrets(req.secrets),
-          },
-          maxBuffer: 16 << 20,
-          signal: req.signal,
+      const child = spawn(process.execPath, [script, req.ws.clone!.path], {
+        cwd: req.ws.dir,
+        env: {
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+          HOME: process.env.HOME ?? '/tmp',
+          ...req.ws.env,
+          ...containerSecrets(req.secrets),
         },
-        (err, stdout, stderr) => {
-          for (const l of `${stdout}\n${stderr}`.split('\n')) if (l.trim()) line(l);
-          const code = (err as { code?: unknown } | null)?.code;
-          resolve(err ? (typeof code === 'number' ? code : CLONE_FAILED_EXIT) : 0);
-        },
-      );
-      child.stdin?.end();
+        stdio: ['ignore', 'pipe', 'pipe'],
+        signal: req.signal,
+      });
+      // Streamed (VM-1569): the watchdog sees the script's `stall` marker while its git still hangs.
+      const ended = [child.stdout, child.stderr].map((stream) => {
+        const rl = createInterface({ input: stream, crlfDelay: Infinity });
+        rl.on('line', (l) => {
+          if (l.trim()) line(l);
+        });
+        return new Promise<void>((r) => rl.once('close', () => r()));
+      });
+      if (child.pid !== undefined && req.probe) {
+        const pid = child.pid;
+        const secrets = Object.values(req.secrets);
+        req.probe.snapshot = () => captureCloneSnapshot(hostSnapshotSource(pid), { secrets });
+      }
+      let settled = false;
+      const done = (code: number) => {
+        if (settled) return;
+        settled = true;
+        void Promise.all(ended).then(() => resolve(code));
+      };
+      child.on('error', () => done(CLONE_FAILED_EXIT));
+      child.on('close', (code) => done(code ?? CLONE_FAILED_EXIT));
     });
   }
 
@@ -4083,6 +4103,8 @@ export interface CloneStepRequest {
   /** `host:ip` of the master's read proxy name (VM-580), as for the run's container. */
   extraHost?: string;
   signal: AbortSignal;
+  /** Set by the runner (VM-1569): the stall snapshot the node's watchdog takes before it stops a stalled step. */
+  probe?: CloneProbe;
 }
 
 /**

@@ -2,7 +2,8 @@
 // real git through the master's git proxy (a real proxy in front of a real smart HTTP server), using the session git
 // config the node writes (proxy rewrite + credential helper reading the token from the env). Also the node's side: the
 // markers, the step it reports and the run's failure reason.
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
 import { createServer, request as httpRequest, type Server } from 'node:http';
 import type { Socket } from 'node:net';
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -21,9 +22,11 @@ import {
   parseCloneLine,
   watchCloneStep,
   writeClonePlan,
+  type CloneProbe,
   type ClonePlan,
   type ClonePlanRepo,
 } from './clone-plan.js';
+import { captureCloneSnapshot, hostSnapshotSource } from './clone-snapshot.js';
 import { credentialHelperScript, deadPushUrl, readProxyRewrites, sessionGitConfig } from './workspace.js';
 
 const SCRIPT = fileURLToPath(new URL('../../../images/vibemachine-run/vibem-clone.mjs', import.meta.url));
@@ -393,6 +396,60 @@ describe('clone step stalls and concurrency (VM-1560)', () => {
     }
   });
 
+  it("a stalled clone's snapshot shows git's remote helper with an established socket (VM-1569)", async () => {
+    const relay = await stallingRelay('refs');
+    try {
+      const gitconfig = await sessionConfig(['shop-code'], relay.url);
+      const path = await writeClonePlan(meta, {
+        version: 1,
+        branch: BRANCH,
+        repos: [repo('shop-code', { role: 'workspace', dir: ws })],
+      });
+      // The host runner as the node runs it: streamed lines, the snapshot of the script's process tree.
+      const runner = (req: { signal: AbortSignal; probe?: CloneProbe }, line: (t: string) => void) =>
+        new Promise<number | null>((resolve) => {
+          const child = spawn(process.execPath, [SCRIPT, path], {
+            env: { ...gitEnv(gitconfig), VIBEM_CLONE_STALL_S: '1', VIBEM_CLONE_SNAPSHOT_S: '5' },
+            stdio: ['ignore', 'pipe', 'pipe'],
+            signal: req.signal,
+          });
+          req.probe!.snapshot = () => captureCloneSnapshot(hostSnapshotSource(child.pid!));
+          const rl = createInterface({ input: child.stderr });
+          rl.on('line', line);
+          const read = new Promise((r) => rl.once('close', r));
+          child.on('close', (code) => void read.then(() => resolve(code)));
+          child.on('error', () => undefined);
+        });
+      const out: string[] = [];
+      const logs: string[] = [];
+      const code = await watchCloneStep(runner, {}, Date.now, (m) => logs.push(m))(
+        { signal: new AbortController().signal },
+        (t) => out.push(t),
+      );
+      expect(code).toBe(CLONE_FAILED_EXIT);
+      expect(
+        out.some((l) => parseCloneLine(l)?.kind === 'stall'),
+        out.join('\n'),
+      ).toBe(true);
+      const failed = out.map(parseCloneLine).find((e) => e?.kind === 'failed') as
+        { error: string; snapshot?: string } | undefined;
+      expect(failed?.error).toContain('stalled: no progress for 1 s');
+      expect(failed?.snapshot, logs.join('\n')).toMatch(/git's remote helper is running \(\S*git-remote-http\)/);
+      expect(failed?.snapshot).toMatch(/[1-9]\d* established TCP connection/);
+      const port = new URL(relay.url).port;
+      expect(failed?.snapshot).toMatch(new RegExp(`→ 127\\.0\\.0\\.1:${port} ESTABLISHED`));
+      // The step output the run shows (vibem run log --system) carries it.
+      let output = '';
+      const t = new CloneStepTracker((state, extra) => {
+        if (state === 'failed') output = extra.output ?? '';
+      });
+      for (const l of out) t.feed(l);
+      expect(output).toContain('Stall snapshot (taken by the node before the clone was stopped):');
+    } finally {
+      await relay.close();
+    }
+  });
+
   it('two concurrent clones of the same repo both finish, and a third right after them', async () => {
     const gitconfig = await sessionConfig(['shop-code']);
     const session = async (name: string) => {
@@ -536,6 +593,87 @@ describe("the node's no-progress backstop of the clone step (VM-1560)", () => {
     });
     expect(await ok({ signal: new AbortController().signal }, (t) => done.push(t))).toBe(0);
     expect(done).toEqual(['vibem: clone: started 1 repo(s)', 'vibem: clone: ok 5']);
+  });
+});
+
+describe('the stall snapshot in the backstop (VM-1569)', () => {
+  /** A hung step whose probe records whether it was stopped before the snapshot ran. */
+  const hungWithProbe =
+    (lines: string[], snapshot: (stopped: boolean) => Promise<string>) =>
+    (req: { signal: AbortSignal; probe?: CloneProbe }, line: (t: string) => void): Promise<number | null> => {
+      req.probe!.snapshot = () => snapshot(req.signal.aborted);
+      for (const l of lines) line(l);
+      return new Promise((resolve) => req.signal.addEventListener('abort', () => resolve(143), { once: true }));
+    };
+  const failedOf = (out: string[]) =>
+    out.map(parseCloneLine).find((e) => e?.kind === 'failed') as
+      { repo: string | null; error: string; snapshot?: string } | undefined;
+  const PROGRESS = ['vibem: clone: started 1 repo(s)', 'vibem: clone: progress {"repo":"workspace","stage":"pack"}'];
+
+  it('the backstop takes the snapshot before it stops the step; the step output carries it', async () => {
+    const seen: boolean[] = [];
+    const out: string[] = [];
+    const step = watchCloneStep(
+      hungWithProbe(PROGRESS, (stopped) => {
+        seen.push(stopped);
+        return Promise.resolve('Stall snapshot: git-remote-https ESTABLISHED');
+      }),
+      { idleMs: 30 },
+    );
+    expect(await step({ signal: new AbortController().signal }, (t) => out.push(t))).toBe(CLONE_FAILED_EXIT);
+    expect(seen).toEqual([false]);
+    expect(failedOf(out)?.snapshot).toBe('Stall snapshot: git-remote-https ESTABLISHED');
+    let output = '';
+    const t = new CloneStepTracker((state, extra) => {
+      if (state === 'failed') output = extra.output ?? '';
+    });
+    for (const l of out) t.feed(l);
+    expect(output.split('\n')).toEqual([
+      expect.stringMatching(/made no progress/),
+      expect.stringMatching(/^The clone stalled/),
+      'Stall snapshot: git-remote-https ESTABLISHED',
+    ]);
+  });
+
+  it("the script's stall marker: its own failed marker waits for the snapshot and carries it", async () => {
+    const out: string[] = [];
+    let release!: () => void;
+    const step = watchCloneStep((req: { signal: AbortSignal; probe?: CloneProbe }, line) => {
+      req.probe!.snapshot = () => new Promise((r) => (release = () => r('snap: sh in read')));
+      line(PROGRESS[0]!);
+      line('vibem: clone: stall {"repo":"workspace","stage":"ref listing"}');
+      line('vibem: clone: failed 1200 {"repo":"workspace","error":"git clone stalled","hint":"retry"}');
+      setTimeout(() => release(), 20);
+      return Promise.resolve(CLONE_FAILED_EXIT);
+    });
+    expect(await step({ signal: new AbortController().signal }, (t) => out.push(t))).toBe(CLONE_FAILED_EXIT);
+    expect(out.filter((l) => parseCloneLine(l)?.kind === 'failed')).toHaveLength(1);
+    expect(failedOf(out)).toMatchObject({
+      repo: 'workspace',
+      error: 'git clone stalled',
+      snapshot: 'snap: sh in read',
+    });
+    // The marker is not part of the transcript.
+    expect(new CloneStepTracker(() => undefined).feed(out[1]!)).toBe(true);
+  });
+
+  it('a failing or hanging capture only logs: the stall is reported and stopped as before', async () => {
+    for (const snapshot of [
+      () => Promise.reject(new Error('docker: 500')),
+      () => new Promise<string>(() => undefined),
+    ]) {
+      const out: string[] = [];
+      const logs: string[] = [];
+      const step = watchCloneStep(hungWithProbe(PROGRESS, snapshot), { idleMs: 20, snapshotMs: 10 }, Date.now, (m) =>
+        logs.push(m),
+      );
+      const t0 = Date.now();
+      expect(await step({ signal: new AbortController().signal }, (t) => out.push(t))).toBe(CLONE_FAILED_EXIT);
+      expect(Date.now() - t0).toBeLessThan(3000);
+      expect(failedOf(out)?.error).toMatch(/made no progress/);
+      expect(failedOf(out)?.snapshot).toBeUndefined();
+      expect(logs).toEqual([expect.stringMatching(/clone stall snapshot( failed: docker: 500|: no answer within)/)]);
+    }
   });
 });
 

@@ -1733,6 +1733,16 @@ search on the platform page (VM-1020).
    fails on its own: nothing on the node serialises clones, so a stalled one never holds up the next. The egress
    sidecar's tunnels and TCP forwards use TCP keepalive and a 30 s connect timeout, so a half-open connection to the
    master ends instead of stalling a run.
+   *Stall snapshot (task VM-1569):* before a stalled step is stopped the node captures, best-effort and within 5 s,
+   what it was doing: its processes (`docker top` with state and wait channel; a host run's process tree from `/proc`),
+   its TCP sockets (`/proc/net/tcp*` by exec: addresses, state, send/receive queues), and for a container its
+   networks with IP, MAC, age, endpoints (address or MAC clashes flagged) and how many of the node's sessions hold
+   each. A one-line verdict says whether git's remote helper hung on an open connection or no git ran at all (the
+   entrypoint still in `read`: the session secrets never arrived). The script's own stall kill prints
+   `vibem: clone: stall {repo, stage}` and waits `VIBEM_CLONE_SNAPSHOT_S` (default 5, 0 = none) before it kills git,
+   so the node captures the hanging git; the node's backstop captures before its stop. The text (redacted, at most
+   6000 characters) is added to the `failed` marker (`snapshot`) and shown in the output of the failed `workspace`
+   step (`vibem run log --system`); a failing capture is only logged by the node.
    *Node-prepared sessions (task VM-955):* where the run cannot clone itself — a master without the proxy, a run
    image without the clone step (it prints no marker), a host run without the script, an SSH remote under a master
    whose proxy does not serve SSH (no `VIBEM_GIT_READ_PROXY_SSH`) — the node clones each repo **fresh into the
