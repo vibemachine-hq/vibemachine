@@ -29,6 +29,7 @@ const responses: Record<string, unknown> = {
     {
       Id: 'sha256:img1',
       RepoTags: ['vibem-proj-demo:abc', 'vibem-proj-demo:latest'],
+      RepoDigests: ['reg.example/vibem-proj-demo@sha256:' + 'a'.repeat(64)],
       Created: 1_764_000_000,
       Size: 512 * 1024 * 1024,
       Labels: { 'vibem.managed': 'true', 'vibem.kind': 'image_build', 'vibem.project': '01JPROJECT0000000000000000' },
@@ -83,7 +84,8 @@ describe('collectInventory (task 180)', () => {
       containers: 1,
       size_bytes: 512 * 1024 * 1024,
     });
-    expect(inv.images[1]).toMatchObject({ tags: [], managed: false, containers: 0 });
+    expect(inv.images[0]?.digests).toEqual(['reg.example/vibem-proj-demo@sha256:' + 'a'.repeat(64)]);
+    expect(inv.images[1]).toMatchObject({ tags: [], digests: [], managed: false, containers: 0 });
     expect(inv.volumes.map((v) => [v.name, v.managed, v.created_at])).toEqual([
       ['vibem-dev-data', false, '2026-11-25T10:00:00.000Z'],
       ['vibem-cache-demo', true, null],

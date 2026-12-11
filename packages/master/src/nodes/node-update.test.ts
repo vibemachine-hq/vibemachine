@@ -102,6 +102,24 @@ describe('updateOffer', () => {
     expect(nodeRunImages({ images: [inv.images[0]!] }, RUN_LOCAL)?.hasMaster).toBe(false);
     expect(nodeRunImages(null, RUN_LOCAL)).toBeNull();
   });
+
+  it('finds a digest-pinned master run image by its digest (VM-1578)', () => {
+    const hex = 'a'.repeat(64);
+    const pinned = `ghcr.io/x/vibemachine-run:v1.2.3@sha256:${hex}`;
+    const pulled = {
+      tags: ['ghcr.io/x/vibemachine-run:v1.2.3'],
+      digests: [`ghcr.io/x/vibemachine-run@sha256:${hex}`],
+      labels: {},
+    };
+    expect(nodeRunImages({ images: [pulled] }, pinned)?.hasMaster).toBe(true);
+    // A digest-pinned pull may leave no tag at all.
+    expect(nodeRunImages({ images: [{ ...pulled, tags: [] }] }, pinned)?.hasMaster).toBe(true);
+    // Same tag, other digest: not the master's image.
+    const other = { ...pulled, digests: [`ghcr.io/x/vibemachine-run@sha256:${'b'.repeat(64)}`] };
+    expect(nodeRunImages({ images: [other] }, pinned)?.hasMaster).toBe(false);
+    // A node older than VM-1578 reports no digests: its tag decides.
+    expect(nodeRunImages({ images: [{ tags: pulled.tags, labels: {} }] }, pinned)?.hasMaster).toBe(true);
+  });
 });
 
 describe('NodeUpdates job', () => {
@@ -115,7 +133,7 @@ describe('NodeUpdates job', () => {
   let builds: { target: string; nodeId: string }[];
   let builders: Node[];
   let events: { type: string; summary: string; data: Record<string, unknown> }[];
-  let inventoryImages: { tags: string[]; labels: Record<string, string> }[];
+  let inventoryImages: { tags: string[]; digests?: string[]; labels: Record<string, string> }[];
   let clock: number;
   let step: number;
   let onSelfUpdate: () => void;
@@ -373,6 +391,41 @@ describe('NodeUpdates job', () => {
       },
     ]);
     expect(result).toMatchObject({ images: { node: ghcr, run: ghcrRun } });
+  });
+
+  it('smoke on a digest-pinned published run image matches it by digest (VM-1578)', async () => {
+    const hex = 'c'.repeat(64);
+    const ghcr = `ghcr.io/x/vibemachine:v1.2.3@sha256:${'d'.repeat(64)}`;
+    const ghcrRun = `ghcr.io/x/vibemachine-run:v1.2.3@sha256:${hex}`;
+    const run = async (image: { tags: string[]; digests: string[] }) => {
+      onSelfUpdate = () => {
+        clock += 5;
+        conn = { proto: PROTOCOL_VERSION, commit: C_NEW, at: clock, secure: true, inProcess: false };
+        inventoryImages.push({ ...image, labels: {} });
+      };
+      onFinish = (ok) => {
+        if (!ok) conn = { proto: PROTOCOL_VERSION, commit: C_OLD, at: clock + 1, secure: true, inProcess: false };
+      };
+      const updates = new NodeUpdates({ ...deps(), runImage: ghcrRun, refs: () => publishedNodeRefs(ghcr, ghcrRun)! });
+      return updates.runner()(ctx({ node_id: node.id }));
+    };
+    // The node pulled the pinned ref: Docker keeps the plain tag and the digest, never `tag@digest`.
+    const result = (await run({
+      tags: ['ghcr.io/x/vibemachine-run:v1.2.3'],
+      digests: [`ghcr.io/x/vibemachine-run@sha256:${hex}`],
+    })) as Record<string, unknown>;
+    expect(result.smoke).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'run image', ok: true })]));
+    expect(finishes).toEqual([true]);
+
+    inventoryImages = [];
+    finishes = [];
+    await expect(
+      run({
+        tags: ['ghcr.io/x/vibemachine-run:v1.2.3'],
+        digests: [`ghcr.io/x/vibemachine-run@sha256:${'e'.repeat(64)}`],
+      }),
+    ).rejects.toThrow(/smoke failed: run image .* missing/);
+    expect(finishes).toEqual([false]);
   });
 
   it('builds a missing image on a node of the arch (the node itself first)', async () => {

@@ -137,6 +137,11 @@ export const InventoryImage = named(
   z.object({
     id: z.string().max(128),
     tags: z.array(z.string().max(512)).max(64),
+    /**
+     * Docker RepoDigests (`repo@sha256:<hex>`, task VM-1578): how a digest-pinned image (`repo:tag@sha256:<hex>`) is
+     * found in the inventory. Absent from nodes older than VM-1578.
+     */
+    digests: z.array(z.string().max(512)).max(64).optional(),
     size_bytes: z.number().min(0),
     created_at: Timestamp,
     /** Containers (any state) using the image. */

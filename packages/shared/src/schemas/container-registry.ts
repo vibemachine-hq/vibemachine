@@ -309,6 +309,24 @@ export function registryRunImageRef(access: Pick<RegistryAccess, 'base_image'>, 
   return `${namespace}${/:[^:]+$/.test(name) ? name : `${name}:latest`}`.toLowerCase();
 }
 
+/**
+ * Whether an image of a node's inventory is the image `ref` names (task VM-1578). A ref pinned by digest
+ * (`ghcr.io/x/vibemachine-run:v1.2.3@sha256:<hex>`, task VM-62) is never a Docker RepoTag: it matches an image whose
+ * RepoDigests carry that digest. A node older than VM-1578 reports no digests: then its tag part (`…:v1.2.3`) is
+ * matched. A plain ref (`vibemachine-run:prod-<sha>`, `reg:5000/vibemachine-run:dev`) matches a RepoTag.
+ */
+export function imageMatchesRef(
+  image: { tags: readonly string[]; digests?: readonly string[] | null },
+  ref: string,
+): boolean {
+  const trimmed = ref.trim();
+  const pin = /^(.*)@(sha256:[0-9a-f]{64})$/.exec(trimmed);
+  if (!pin) return image.tags.includes(trimmed);
+  const [, named, digest] = pin;
+  if (image.digests) return image.digests.some((d) => d.endsWith(`@${digest}`));
+  return !!named && image.tags.includes(named);
+}
+
 /** Where VibeMachine's release images are published (task VM-61). */
 export const PUBLISHED_IMAGE_REGISTRY = 'ghcr.io/vibemachine-hq';
 

@@ -26,6 +26,7 @@ import {
   NODE_UPDATE_LOG_TAIL,
   NODE_UPDATE_OFFER_VERSION,
   PROTOCOL_VERSION,
+  imageMatchesRef,
   publishedImage,
   type Device,
   type Job,
@@ -141,14 +142,14 @@ export function updateOffer(input: UpdateOfferInput): NodeUpdateState {
 
 /** The run images a node has (task VM-448): from its inventory. */
 export function nodeRunImages(
-  inventory: { images: { tags: string[]; labels: Record<string, string> }[] } | null | undefined,
+  inventory: { images: { tags: string[]; digests?: string[]; labels: Record<string, string> }[] } | null | undefined,
   masterRunImage: string | null,
 ): { tags: string[]; hasMaster: boolean } | null {
   if (!inventory) return null;
   const tags = inventory.images
     .map((i) => i.labels['vibem.run-image'])
     .filter((t): t is string => typeof t === 'string' && t.length > 0);
-  const hasMaster = !!masterRunImage && inventory.images.some((i) => i.tags.includes(masterRunImage));
+  const hasMaster = !!masterRunImage && inventory.images.some((i) => imageMatchesRef(i, masterRunImage));
   return { tags: [...new Set(tags)], hasMaster };
 }
 
@@ -717,7 +718,7 @@ export class NodeUpdates {
       detail: fresh && inv ? `${inv.containers.length} containers, ${inv.images.length} images` : 'no fresh inventory',
     });
     if (this.deps.runImage) {
-      const has = !!inv?.images.some((i) => i.tags.includes(this.deps.runImage!));
+      const has = !!inv?.images.some((i) => imageMatchesRef(i, this.deps.runImage!));
       checks.push({ name: 'run image', ok: has, detail: has ? this.deps.runImage : `${this.deps.runImage} missing` });
     }
     checks.push(await this.helloRun(node, dockerBefore));

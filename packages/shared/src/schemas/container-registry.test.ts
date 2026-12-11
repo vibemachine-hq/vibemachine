@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { imageTag, publishedImage, registryRunImageRef } from './container-registry.js';
+import { imageMatchesRef, imageTag, publishedImage, registryRunImageRef } from './container-registry.js';
 
 const DIGEST = 'a'.repeat(64);
 
@@ -66,5 +66,28 @@ describe('publishedImage (VM-1333)', () => {
         'ghcr.io/vibemachine-hq/vibemachine-run:v0.5.0',
       ),
     ).toBe('10.0.1.5:3200/vibemachine/vibemachine-run:v0.5.0');
+  });
+});
+
+describe('imageMatchesRef (VM-1578)', () => {
+  const hex = 'f'.repeat(64);
+  const pinned = `ghcr.io/x/vibemachine-run:v1.2.3@sha256:${hex}`;
+  it('matches a digest-pinned ref by digest, not by tag', () => {
+    expect(imageMatchesRef({ tags: [], digests: [`ghcr.io/x/vibemachine-run@sha256:${hex}`] }, pinned)).toBe(true);
+    expect(
+      imageMatchesRef(
+        { tags: ['ghcr.io/x/vibemachine-run:v1.2.3'], digests: [`ghcr.io/x/vibemachine-run@sha256:${'0'.repeat(64)}`] },
+        pinned,
+      ),
+    ).toBe(false);
+    expect(imageMatchesRef({ tags: [pinned], digests: [] }, pinned)).toBe(false);
+  });
+  it('falls back to the tag part without digests (nodes before VM-1578)', () => {
+    expect(imageMatchesRef({ tags: ['ghcr.io/x/vibemachine-run:v1.2.3'] }, pinned)).toBe(true);
+    expect(imageMatchesRef({ tags: ['ghcr.io/x/vibemachine-run:v1.2.2'] }, pinned)).toBe(false);
+  });
+  it('matches a plain ref by tag', () => {
+    expect(imageMatchesRef({ tags: ['vibemachine-run:prod-abc'], digests: [] }, 'vibemachine-run:prod-abc')).toBe(true);
+    expect(imageMatchesRef({ tags: ['vibemachine-run:prod-abc'] }, 'vibemachine-run:prod-abd')).toBe(false);
   });
 });
