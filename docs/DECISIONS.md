@@ -4670,3 +4670,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   heavy GitLab suite (VM-1149) is dropped; the live GitLab contract runs on demand, while GitHub Nightly runs the gate
   and e2e with replayed contracts only. Closed-lane decisions, one-off v0.5.0 decisions, the M5 pause and the main
   history rewrite are done/history.
+
+- **2026-12-11 — A health check that comes back within 6 h reopens its item (task VM-1619, VM-1594).** The owner
+  found the inbox noisy: one check flapping made 95 items in three days and usage-limit waits came back with every
+  reset. `HealthItems.raise` now reopens the key's item when it recovered less than 6 h ago (counter in the title,
+  latest facts, `inbox.updated`, no new notification) instead of creating one; only after a quiet cool-down is a
+  failure a new episode with its own item and push. Hysteresis before an item opens stays per check (agent memory:
+  3 min, VM-686). Chosen over a new column: the episode count lives in a hidden context marker like the limit and
+  budget markers.

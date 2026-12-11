@@ -129,7 +129,7 @@ describe('stuck placement items (VM-948)', () => {
     mdb.repos.nodes.update(master.id, { status: 'ready' } as never);
     expect((await s.tick()).started.map((x) => x.mode)).toEqual(['design']);
     expect(open()).toEqual([]);
-    expect(items()[0]!.context).toMatch(/Recovered after .+: a design run started\.$/);
+    expect(items()[0]!.context).toMatch(/Recovered after .+: a design run started\./);
 
     // A new episode that ends because the work is gone resolves too.
     for (const r of mdb.repos.runs.list({ project_id: a.id })) runs.end(r as Run, 'succeeded', 'done', 'test');
