@@ -258,6 +258,8 @@ describe('repos of an external git provider (VM-1519)', () => {
         const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, name: 'Shop copy' });
         expect(done.status).toBe(201);
         expect(done.body.repos[0]).toMatchObject({ action: 'kept', remote });
+        // The missing provider stays the project's (VM-1544): the project needs it until it exists here.
+        expect(done.body.project?.git_provider).toBe(kind);
         // Nothing provisioned or seeded on this master's git.
         expect(dst.git.repos.size).toBe(0);
         expect(dst.git.calls.filter((c) => c.startsWith('seedFiles'))).toEqual([]);

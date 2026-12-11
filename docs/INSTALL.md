@@ -338,10 +338,11 @@ along, export them on the old master and import them on the new one (owner token
    disabled until those projects exist; node settings wait for the node to join: run the same import again after the
    project imports and the node joins (what exists is kept). `vibem integration test <name>` shows that an imported
    secret works.
-6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL and
-   keeps the project on the built-in provider until you move it:
-   `vibem project move-git <project> --to <integration> --dry-run`, then without `--dry-run`. Resume such a project
-   only after that.
+6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL. With the
+   integration of that name here (settings import first) they are connected at once; without it the project names
+   the missing provider and its runs are held (inbox item "needs secrets"). Add the integration, then connect the
+   repos: `vibem project move-git <project> --to <integration> --dry-run`, then without `--dry-run`. Resume such a
+   project only after that.
 7. Delete the secrets file when the new master runs.
 
 Task notes, project pipelines (they arrive disabled: enable each with `vibem pipeline set <name> --enable` once its

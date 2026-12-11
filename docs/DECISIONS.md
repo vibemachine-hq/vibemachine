@@ -4574,3 +4574,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   refuses dangling secret names by design, so they are skipped with the reason instead and a second
   import after the secrets file creates them. Integrations restricted to projects not yet imported arrive disabled
   (restricting them to nothing would open them to every project). Danger switches never travel.
+- **2026-12-11 — An imported project keeps a missing git provider's name (task VM-1544).** Importing an archive whose
+  external provider is not on this master used to leave the project on the built-in git, so nothing held its runs.
+  It now keeps the archived provider name: the needs-secrets hold (VM-1517) names it until the integration exists.
+  The repos stay without provider access meanwhile (no other provider's credential reaches them), and `move-git` onto
+  the project's own provider is allowed when it changes some repo's access (it connects them; same provider, so the
+  PR/issue links stay). The hold clears when the integration exists, before `move-git`: the import note and the
+  install guide name both steps.

@@ -216,6 +216,10 @@ export class ProjectImporter {
       const row = r.pending && this.opts.db.repos.repos.getByName(created.id, r.input.name);
       if (row) this.opts.db.repos.repos.update(row.id, { ...r.pending });
     }
+    // The archived git provider that is not here yet (VM-1544) stays the project's: the project needs it (runs held, one
+    // inbox item) until the integration exists and `move-git` onto it connects the repos.
+    const pendingProvider = input.git_provider ? undefined : missing.missing_refs.git_providers?.[0];
+    if (pendingProvider) projects.update(created.id, { git_provider: pendingProvider });
     for (const r of repoReport) {
       const row = this.opts.db.repos.repos.getByName(created.id, r.name);
       r.remote = row?.remote || null;
@@ -569,8 +573,8 @@ export class ProjectImporter {
     }
     missingRefs.git_providers = [name];
     notes.push(
-      `git provider ${name} (${kind}) is not on this master: its repos are linked by URL only; add the integration ` +
-        `(Settings › Integrations) and move the project to it (vibem project move-git <project> --to ${name})`,
+      `git provider ${name} (${kind}) is not on this master: its repos are linked by URL only and its runs wait; add ` +
+        `the integration (Settings › Integrations), then connect the repos (vibem project move-git <project> --to ${name})`,
     );
     return undefined;
   }
