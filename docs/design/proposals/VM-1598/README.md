@@ -122,7 +122,7 @@ landscape the desktop layout applies (width ≥ 768): the card tops start at 402
 
 **A bug found on the way** (not a layout choice): at ≤ 448 px the project "Running" line draws the node-down text
 ("… unreachable · last seen 7 min ago") under the "research running · design running" toggle, so the two texts
-overlap (visible on every project tab screenshot). Filed as a bug (see Tasks).
+overlap (visible on every project tab screenshot). Filed as **VM-1612** (backlog, M23).
 
 ## Proposal
 One frame for every phone page, and one rule for every page toolbar. Artboards (each starts with the measured
@@ -245,7 +245,7 @@ e2e rules), and its numbers checked with `tools/measure.mjs`.
 | 9 | **Runs, Memory, Lanes and Milestones toolbars on phones**: one row + sheet each; compact rows; lane controls into the lane ⋮; milestones as rows. | M | 3 |
 | 10 | **Phones in landscape**: the phone frame for touch screens under 500 px tall (rail + bar + strip); Board columns side by side. | S | 3, 4 |
 | 11 | **Swipe on task cards** (only if Q3 = yes): right = next status, left = Move… sheet, undo toast like the Inbox. | S | 5 |
-| 12 | **Bug: the project "Running" line overlaps** the node-down text and the runs toggle at ≤ 448 px. Independent of the redesign, filed now; task 2 replaces the line on phones. | S | — |
+| 12 | **Bug VM-1612 (filed, backlog): the project "Running" line overlaps** the node-down text and the runs toggle at ≤ 448 px. Independent of the redesign; task 2 replaces the line on phones. | S | — |
 
 Tasks 1–5 alone bring the board from 3 to 7 cards.
 
