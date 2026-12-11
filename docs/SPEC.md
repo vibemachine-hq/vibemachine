@@ -142,7 +142,8 @@ one project.
   image and published run image (multi-arch, anonymous pull, no registry lookup or build); auto-update targets it at
   once. Runs pull a published master run image from where it is published first; the platform registry is the
   fallback for nodes that cannot reach it (only when the image was pushed there by hand, VM-1581). A node on another version than the
-  master's that auto-update does not move has the problem `behind_master` (why, and how to update). A master built
+  master's that auto-update does not move has the problem `behind_master` (why, and how to update); nodes follow the
+  master by default (`maintenance.auto_update: follow_master`, VM-1593). A master built
   from source (a local build) updates no node: `POST /nodes/:id/image-update` answers 409 `local_build` and its nodes
   are updated with the deploy scripts (VM-1581).
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
@@ -1105,7 +1106,7 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 | `runtime.allow_full_access` (false) | owner-only: full-access projects' runs may come here (§3.4, task VM-36) |
 | `preferred_projects` | +8 in placement for runs of those projects |
 | `maintenance.prune_window` | once a day inside the window (owner time zone) the master queues an applied `docker.prune` (containers + images, no volumes) |
-| `maintenance.auto_update` (off) | the node updates itself to its channel's target when idle, in its window (VM-199, below) |
+| `maintenance.auto_update` (follow_master) | the node updates itself to its channel's target: `follow_master` as soon as it has no active runs (VM-1593), `latest`/`stable` when idle, in its window (VM-199, below); `off` = only by hand |
 
 *Auto-update target (task VM-438, part A of VM-199):* nodes and the master carry a build stamp (`dist/build-info.json`:
 version, commit, dirty, `release` = the commit is tagged `v<version>`); the node's hello sends `build_commit`
@@ -1133,6 +1134,20 @@ refusal, or not back within 10 min (the helper rolled back, or the node is down)
 running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
 carries `in_progress {version, commit, since}` meanwhile; the node header shows `auto-update <channel> · up to date |
 <build> available | updating to <build> | no target yet` (the reason as tooltip).
+*Following the master (task VM-1593):* `follow_master` is the default channel of every node (new and existing; a
+node set to `off`, `latest` or `stable` keeps its setting). Its target is the master's own build like `latest`, but
+the trigger is the manual update's job: as soon as the target differs, the master queues `node.update` (params `auto:
+true`, `target_commit`, created by `system`) at any time of day — no window. The job drains the node (cordoned
+`image_update`: no new runs; it waits up to 6 h for its active runs), pulls the master's published images, swaps the
+container, smoke-tests it and restores the old container on failure, exactly as by hand. A success is a line of the
+updates digest (no inbox item); a failure is one item per node and build ("Automatic update of <node> to <version>
+failed", the job and the reason). The build an automatic or manual job aimed at (`target_commit`) and failed is not
+queued again by itself: the next attempt comes with a new master build, or someone updates the node by hand. While
+the job runs, `auto_update.in_progress` is the job (since it was queued); after a failure the state has no update
+available and the reason names the job. A node about to update itself has neither the `behind_master` problem nor the
+update banner/pill (`updatesItself` in `@vibem/shared`); both come back when it is `off`, its update failed, or its
+job has waited over 2 h for active runs (`FOLLOW_MASTER_WAIT_MS`). A master on a local build has no target (the
+reason says so), so nothing updates by itself.
 *Manual update (task VM-448, the update part of VM-5):* `POST /nodes/:id/image-update` / `vibem node update <node>`
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a

@@ -41,6 +41,14 @@ same images and swaps its container; a master on a local build updates its nodes
 accepts nodes one protocol version older; a node too old is cordoned with a "protocol mismatch" problem until it is
 updated.
 
+Nodes follow a master on published images by themselves (node setting `maintenance.auto_update: follow_master`, the
+default): after the master's version changes, each node is cordoned (no new runs), waits for its active runs, pulls the
+master's images, swaps its container and is smoke-tested; a failed smoke restores the old container and opens one
+inbox item ("Automatic update of <node> to <version> failed") with the job. That build is not tried again by itself:
+update the node by hand to retry, or it tries with the next master version. A node whose update waits more than 2 h
+for its runs shows "Behind the master". Set `maintenance.auto_update` to `off` on a node to update it only by hand
+(`vibem node set <node> --set maintenance.auto_update=off`); a master built from source updates no node.
+
 To go back, check out the previous version, rebuild and start it, and restore the backup taken before the upgrade:
 a database migrated by a newer version is not supported by an older one.
 

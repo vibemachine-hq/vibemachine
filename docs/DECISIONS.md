@@ -4637,3 +4637,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the decisions of closed lanes and the unlinked "Lane X opened" / "Lanes round" decisions stale and sweeps every
   project once (decisions of finished tasks go stale then); nothing is deleted. Supersedes the lane justification as
   a `decision` memory entry (SPEC §17.35, task 474).
+- **2026-12-11 (owner) — Nodes follow the master by default (task VM-1593).** After a master update every node stayed
+  behind until someone ran `vibem node update`. `maintenance.auto_update` gets `follow_master`, the default for new and
+  existing nodes (an explicit `off`, `latest` or `stable` stays): when the master's build changes, the master queues the
+  existing `node.update` job for the node at any time of day; the job drains it (cordon, wait for active runs), pulls
+  the master's published images, swaps the container, smoke-tests and rolls back on failure. A success is a digest
+  line; a failure is one inbox item per node and build and is not retried by itself (only with a new master build or
+  a manual update). The "Behind the master" problem and the update banner stay away while the node is about to update
+  itself and come back when it is `off`, failed, or has waited over 2 h for its runs. A master on a local build updates
+  no node (the node page says why). `latest`/`stable` keep their idle-and-window behaviour.
