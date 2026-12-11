@@ -341,8 +341,8 @@ along, export them on the old master and import them on the new one (owner token
    only after that.
 7. Delete the secrets file when the new master runs.
 
-Not in a project archive: task notes, project pipelines and the global controller's own workspace — re-create them
-by hand, or restore the full backup of the old master in a throwaway instance to read them. A project's archive must
+Task notes, project pipelines (they arrive disabled: enable each with `vibem pipeline set <name> --enable` once its
+secrets and targets are there) and waiting follow-ups travel in the archive. A project's archive must
 stay below the import limit of 64 MiB: without `--transcripts` it is much smaller.
 
 Both secret calls are owner-only (controllers and runs get 403) and recorded in the activity log by name
