@@ -4601,3 +4601,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `promote` skipped when no commit has a green gate (`check_ci` `on_not_green: end_run`), and `check_ci` lets the
   newest completed run of a named check decide, so a second Nightly still running on the same commit no longer hides
   a green one.
+- **2026-12-11 — A diverged mirror is reset only with the owner's approval or as a one-way mirror (task VM-1561).**
+  The internal → Gitea backup push failed with `fetch first`: two commits (a deploy change and its revert, net diff
+  empty) were pushed straight to the Gitea `main` on 2026-12-10, after the GitHub cutover had made Gitea a push-only
+  backup. Mirror pushes still never force by default. A diverged branch now fails the push with the commits a reset
+  would drop and an owner-only "Mirror diverged" item whose **Reset mirror to source** force-pushes with a lease on the
+  head shown (CLI `push-mirror --reset <sha>`). A mirror marked `force` (one-way, for backups nobody should write to)
+  resets on its own. Every reset is in the activity log with the dropped commits (`repo.mirror_reset`).

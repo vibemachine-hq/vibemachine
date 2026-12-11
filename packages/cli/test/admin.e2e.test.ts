@@ -217,6 +217,19 @@ describe('vibem repo', () => {
       'bk  https://git.example.com/b.git  anonymous  auto',
     );
     expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--private', '--public'])).code).toBe(2);
+    // A one-way mirror (VM-1561) overwrites a diverged branch; --no-force asks again.
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--force'])).out).toContain(
+      'bk  https://git.example.com/b.git  anonymous  auto  one-way (force)',
+    );
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--no-force'])).out).toContain(
+      'bk  https://git.example.com/b.git  anonymous  auto',
+    );
+    expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'bk', ...p, '--force', '--no-force'])).code).toBe(2);
+    const sha = 'c'.repeat(40);
+    const reset = await vibem(['repo', 'push-mirror', 'workspace', 'bk', ...p, '--reset', sha, '--json']);
+    expect(reset.code).toBe(0);
+    expect(JSON.parse(reset.out.join('\n'))).toMatchObject({ job: { params: { mirror: 'bk', reset_from: sha } } });
+    expect((await vibem(['repo', 'push-mirror', 'workspace', 'bk', ...p, '--reset', 'abc'])).code).toBe(2);
     expect((await vibem(['repo', 'mirror', 'set', 'workspace', 'vbt', ...p])).code).toBe(2);
     const missing = await vibem(['repo', 'mirror', 'set', 'workspace', 'nope', ...p, '--auto']);
     expect(missing.code).toBe(2);

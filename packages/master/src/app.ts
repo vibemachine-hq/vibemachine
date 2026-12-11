@@ -328,6 +328,8 @@ import {
   MIRROR_GATE,
   MIRROR_SCAN_GATE,
   MIRROR_SCAN_OPTIONS,
+  MIRROR_RESET_GATE,
+  MIRROR_RESET_OPTIONS,
   MIRROR_PUSH_JOB,
   mirrorPushRunner,
   mirrorScanConfig,
@@ -1918,6 +1920,22 @@ export async function buildApp({
               });
             } catch (err) {
               app.log.warn({ err }, 'mirror scan item could not be created');
+            }
+          }),
+        // A diverged mirror branch (task VM-1561): an owner-only item offering the reset.
+        askReset: ({ project_id, title, context }) =>
+          queueMicrotask(() => {
+            try {
+              inboxService?.raiseInternalApproval({
+                projectId: project_id,
+                title,
+                context,
+                actor: 'system',
+                gate: MIRROR_RESET_GATE,
+                options: MIRROR_RESET_OPTIONS,
+              });
+            } catch (err) {
+              app.log.warn({ err }, 'mirror reset item could not be created');
             }
           }),
         fileTask: (projectId, input) =>

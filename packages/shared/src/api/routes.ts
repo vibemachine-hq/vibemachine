@@ -1036,11 +1036,22 @@ const coreRoutes = defineRoutes({
   pushRepoMirror: {
     method: 'POST',
     path: '/projects/:id/repos/:repo/mirrors/:mirror/push',
-    summary: 'Push a branch (default merge_to) of a repo to one of its mirrors, as a job (owner only, task 335)',
+    summary:
+      'Push a branch (default merge_to) of a repo to one of its mirrors, as a job; `reset_from` overwrites a diverged mirror branch (owner only, tasks 335/VM-1561)',
     tags: ['repos'],
     scopes: [O],
     params: RepoParams.extend({ mirror: z.string().min(1).max(63) }),
-    body: z.object({ branch: z.string().min(1).max(255).optional() }),
+    body: z.object({
+      branch: z.string().min(1).max(255).optional(),
+      /**
+       * Reset a diverged mirror branch (task VM-1561): the mirror head the owner saw (the failed push lists it with
+       * the commits it drops). The push overwrites the mirror's branch only while it is still at this commit.
+       */
+      reset_from: z
+        .string()
+        .regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/, 'expected a full commit hash')
+        .optional(),
+    }),
     response: JobAccepted,
     status: 202,
   },

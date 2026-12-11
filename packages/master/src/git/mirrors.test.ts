@@ -18,6 +18,8 @@ import type { GitleaksRunner } from './mirror-scan.js';
 import { generateDeployKey } from './ssh.js';
 import {
   MIRROR_PUSH_JOB,
+  MIRROR_RESET_GATE,
+  MIRROR_RESET_OPTIONS,
   MIRROR_SCAN_GATE,
   MIRROR_SCAN_OPTIONS,
   mirrorHealthKey,
@@ -265,15 +267,67 @@ describe('mirror_push job (task 335)', () => {
       git('-C', other, 'push', '--quiet', 'origin', 'main'); // the mirror is ahead now
       git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'two');
       git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'main');
-      const nonFf = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' })).then(
+      // VM-1561: a diverged mirror fails at once with the commits a reset drops, before the scan.
+      const mirrorHead = git('-C', other, 'rev-parse', 'HEAD');
+      const diverged = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' })).then(
+        () => null,
+        (e: Error & { permanent?: boolean; result?: Record<string, unknown> }) => e,
+      );
+      expect(diverged?.permanent).toBe(true);
+      expect(diverged?.message).toMatch(
+        new RegExp(`^mirror gh main has diverged: it is at ${mirrorHead.slice(0, 12)}, which has 1 commit\\(s\\)`),
+      );
+      expect(diverged?.message).toMatch(new RegExp(`- ${mirrorHead.slice(0, 12)} \\S+ t: x`));
+      expect(diverged?.message).toContain(`vibem repo push-mirror code gh --reset ${mirrorHead}`);
+      expect(diverged?.result).toMatchObject({
+        status: 'diverged',
+        mirror_sha: mirrorHead,
+        dropped_count: 1,
+        dropped: [{ sha: mirrorHead, author: 't', subject: 'x' }],
+      });
+      // A reset from a head the mirror has left is refused; the mirror is untouched.
+      const moved = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main', reset_from: 'f'.repeat(40) })).then(
         () => null,
         (e: Error) => e.message,
       );
-      expect(nonFf).toMatch(/^push of main to mirror gh \(http:\/\/[^)]+\) failed: git push failed: /);
-      expect(nonFf).toMatch(/rejected/);
-      expect(nonFf).toMatch(
-        /Hint: The mirror's main has commits the source does not have, and mirror pushes never force/,
+      expect(moved).toMatch(/^reset of main on mirror gh refused: the mirror moved to /);
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(mirrorHead);
+      // The owner's reset from the head shown overwrites it and logs what it dropped.
+      logs.length = 0;
+      const resetDone = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main', reset_from: mirrorHead }));
+      const newHead = git('-C', work, 'rev-parse', 'HEAD');
+      expect(resetDone).toMatchObject({
+        status: 'pushed',
+        sha: newHead,
+        reset: { from: mirrorHead, dropped_count: 1 },
+      });
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(newHead);
+      expect(logs).toContain(
+        `dropped: ${mirrorHead.slice(0, 12)} ${git('-C', other, 'log', '-1', '--format=%cI').slice(0, 16)} t: x`,
       );
+      const resetEvent = mdb.repos.events.list({ type: 'repo.mirror_reset' })[0];
+      expect(resetEvent?.summary).toBe(
+        `code main on mirror gh reset from ${mirrorHead.slice(0, 12)} to ${newHead.slice(0, 12)}: 1 commit(s) dropped`,
+      );
+      expect(resetEvent?.data).toMatchObject({ from: mirrorHead, dropped_count: 1, job_id: 'J1' });
+      // A one-way mirror (force) resets on its own, with the same report.
+      git('-C', other, 'fetch', '--quiet', 'origin');
+      git('-C', other, 'reset', '--quiet', '--hard', 'origin/main');
+      git('-C', other, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'y');
+      git('-C', other, 'push', '--quiet', 'origin', 'main');
+      git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'three');
+      git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'main');
+      mdb.repos.repos.update(repo.id, {
+        mirrors: [{ name: 'gh', url: `${dst.url}/mirror.git`, credential: 'DST', auto: false, force: true }],
+      });
+      expect(mdb.repos.repos.get(repo.id)!.mirrors[0]!.force).toBe(true);
+      expect(await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' }))).toMatchObject({
+        status: 'pushed',
+        reset: { dropped_count: 1, dropped: [{ subject: 'y' }] },
+      });
+      expect(git('-C', join(dstRoot, 'mirror.git'), 'rev-parse', 'main')).toBe(git('-C', work, 'rev-parse', 'HEAD'));
+      git('-C', work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '--allow-empty', '-m', 'four');
+      git('-C', work, 'push', '--quiet', join(srcRoot, 'code.git'), 'main');
       secrets.DST = 'dst:wrong-pw';
       const denied = await run(ctx({ repo_id: repo.id, mirror: 'gh', branch: 'main' })).then(
         () => null,
@@ -517,6 +571,79 @@ describe('mirror push failures (task VM-59)', () => {
       },
     } as never);
     expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
+  });
+});
+
+describe('diverged mirrors (task VM-1561)', () => {
+  it('a diverged push asks the owner once with the dropped commits; "reset" pushes again from the head shown', () => {
+    const queued: Record<string, unknown>[] = [];
+    const items: { project_id: string; title: string; context: string }[] = [];
+    const health = new HealthItems({ repos: mdb.repos, events });
+    const triggers = new MirrorTriggers({
+      repos: mdb.repos,
+      jobs: {
+        enqueue: (input) => {
+          queued.push(input.params as Record<string, unknown>);
+          return { job: { id: 'J' } as never, created: true };
+        },
+      },
+      ask: () => undefined,
+      askReset: (input) => {
+        items.push(input);
+        mdb.repos.inbox.create({ ...input, type: 'approval', gate: MIRROR_RESET_GATE, created_by: 'system' } as never);
+      },
+      health,
+    });
+    const repo = mdb.repos.repos.create({
+      project_id: projectId,
+      name: 'code',
+      remote: 'https://h/o/code.git',
+      mirrors: [{ name: 'gitea', url: 'https://gitea.example.com/o/code.git', auto: true, public: false }],
+    });
+    const mirrorSha = 'c'.repeat(40);
+    const job = mdb.repos.jobs.create({
+      kind: MIRROR_PUSH_JOB,
+      scope: 'project',
+      project_id: projectId,
+      runs_on: 'master',
+      params: { repo_id: repo.id, mirror: 'gitea', branch: 'main' },
+      created_by: 'system',
+    } as never);
+    const result = {
+      status: 'diverged',
+      sha: 'a'.repeat(40),
+      mirror_sha: mirrorSha,
+      dropped_count: 2,
+      dropped: [
+        { sha: mirrorSha, author: 'Someone', date: '2026-12-10T12:35:16+00:00', subject: 'Revert "deploy: x"' },
+        { sha: 'd'.repeat(40), author: 'Someone', date: '2026-12-10T12:35:04+00:00', subject: 'deploy: x' },
+      ],
+    };
+    mdb.repos.jobs.update(job.id, { status: 'failed', result } as never);
+    const finished = () =>
+      triggers.onEvent({
+        type: 'job.finished',
+        data: { job: { ...job, status: 'failed', result, error: 'mirror gitea main has diverged' } },
+      } as never);
+    finished();
+    finished(); // one open item per repo/mirror/branch
+    expect(items).toHaveLength(1);
+    expect(items[0]!.title).toBe('Mirror diverged: code main on gitea');
+    expect(items[0]!.context).toContain(`(job ${job.id})`);
+    expect(items[0]!.context).toContain('**2 commit(s)**');
+    expect(items[0]!.context).toContain('- `cccccccccccc` 2026-12-10 Someone: Revert "deploy: x"');
+    expect(items[0]!.context).toContain(`Mirror head: \`${mirrorSha}\``);
+    // Not a health item: the reset item says what to do.
+    expect(mdb.repos.inbox.list({ status: 'open', type: 'health' })).toEqual([]);
+    const item = mdb.repos.inbox.list({ status: 'open', type: 'approval' })[0]!;
+    const answer = (by: string, option: string) =>
+      triggers.onEvent({ type: 'inbox.answered', data: { ...item, answer: { option, by } } } as never);
+    answer('owner', 'leave');
+    answer('agent', 'reset');
+    expect(queued).toEqual([]);
+    answer('owner', 'reset');
+    expect(queued).toEqual([{ repo_id: repo.id, mirror: 'gitea', branch: 'main', reset_from: mirrorSha }]);
+    expect(MIRROR_RESET_OPTIONS.map((o) => o.key)).toEqual(['reset', 'leave']);
   });
 });
 

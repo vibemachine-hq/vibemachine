@@ -628,6 +628,22 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
       loose({ repo_id: Ulid, repo: z.string(), mirror: z.string(), branch: z.string(), sha: z.string() }),
     ),
   )
+  // A diverged mirror branch overwritten with the source's (task VM-1561): what it dropped.
+  .define(
+    v1(
+      'repo.mirror_reset',
+      loose({
+        repo_id: Ulid,
+        repo: z.string(),
+        mirror: z.string(),
+        branch: z.string(),
+        sha: z.string(),
+        from: z.string(),
+        dropped_count: z.number(),
+        dropped: z.array(loose({ sha: z.string(), subject: z.string() })),
+      }),
+    ),
+  )
   .define(
     v1(
       'repo.pushed',

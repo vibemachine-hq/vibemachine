@@ -51,7 +51,7 @@ import { refuseAnsweredAsk } from './refs.js';
 import type { EventBus } from '../events/index.js';
 import { MERGE_SCAN_GATE } from '../git/merge-scan.js';
 import { MERGE_HOLD_GATE } from '../runs/merge.js';
-import { MIRROR_SCAN_GATE } from '../git/mirrors.js';
+import { MIRROR_RESET_GATE, MIRROR_SCAN_GATE } from '../git/mirrors.js';
 import type { TaskActor, TaskService } from '../tasks/index.js';
 import { DUPLICATE_NOTICE_KEEP, DUPLICATE_NOTICE_REOPEN, isDuplicateNotice } from '../tasks/duplicate-notice.js';
 import {
@@ -114,6 +114,7 @@ const INTERNAL_GATES = new Set([
   'package_install',
   CONFIRM_GATE,
   MIRROR_SCAN_GATE,
+  MIRROR_RESET_GATE,
   MERGE_SCAN_GATE,
   PIPELINE_GATE,
   ISSUE_INTAKE_GATE,
@@ -121,9 +122,16 @@ const INTERNAL_GATES = new Set([
 ]);
 /**
  * Gates only the owner answers, whatever danger switch is on: confirmations, blocked mirror pushes (VM-869) and
- * pipeline runs (VM-989), merges held for untrusted input (VM-856).
+ * pipeline runs (VM-989), merges held for untrusted input (VM-856), resets of diverged mirrors (VM-1561).
  */
-const OWNER_ONLY_GATES = new Set([CONFIRM_GATE, MIRROR_SCAN_GATE, MERGE_SCAN_GATE, PIPELINE_GATE, MERGE_HOLD_GATE]);
+const OWNER_ONLY_GATES = new Set([
+  CONFIRM_GATE,
+  MIRROR_SCAN_GATE,
+  MIRROR_RESET_GATE,
+  MERGE_SCAN_GATE,
+  PIPELINE_GATE,
+  MERGE_HOLD_GATE,
+]);
 
 /** Actor of answers applied by auto-resolve (SPEC §17.24). */
 export const AUTO_ACTOR = 'auto';

@@ -5314,7 +5314,18 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   `remote:` lines (up to 2000 characters) and adds a hint for the usual causes (credential refused, token without
   write access, non-fast-forward, branch protection/ruleset, GitHub push protection, repo not found). A push that
   fails for good raises a `health` item at once (key `mirror:<repo id>:<mirror>`, with the error and the retry
-  command); the mirror's next successful push (`repo.mirrored`) resolves it. Setting up a public GitHub mirror:
+  command); the mirror's next successful push (`repo.mirrored`) resolves it.
+  **Diverged mirrors** (task VM-1561): when the mirror's branch has commits the source lacks (someone pushed to the
+  mirror directly), the job fails at once before the scan (result `{status: diverged, mirror_sha, dropped[{sha,
+  author, date, subject}] (≤ 50), dropped_count}`; the mirror's branch is fetched into the cache to list them) and opens
+  one owner-only approval item per repo/mirror/branch instead of a health item, "Mirror diverged: <repo> <branch> on
+  <mirror>" (gate `mirror_reset`, raised by the master only) listing the commits a reset drops, with **Reset mirror to
+  source** (pushes again with `reset_from` = the head shown) and **Leave diverged**. `reset_from` (also `vibem repo
+  push-mirror … --reset <mirror sha>`) overwrites the mirror's branch with `--force-with-lease` on that head: a mirror
+  that moved since is refused with the new list. A one-way mirror (`force: true`, only `true` is stored; Repos page
+  **One-way mirror** switch and `one-way` pill, `vibem repo mirror add|set … --force`, `set … --no-force`) resets on
+  its own the same way. Every reset is logged as `repo.mirror_reset {repo, mirror, branch, sha, from, dropped,
+  dropped_count, job_id}` and the job log lists the dropped commits. Tags are never reset. Setting up a public GitHub mirror:
   `docs/PUBLISHING.md`. Managing mirrors (task VM-870): the Repos page's Mirrors section per repo (owner: add / edit /
   remove, the `auto` switch, credential picked from the vault or pasted, "Push now" with a branch; last scan, last push
   and the last push result per mirror; a note with a link to the gates setting when `push_public` is gated; read-only

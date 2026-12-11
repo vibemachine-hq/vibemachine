@@ -328,6 +328,10 @@ export function answerDestination(
       // A public mirror push blocked by its pre-push scan (VM-869): owner only, whatever the danger switch.
       return 'Only you can answer this. Fix and retry files a task for a dev run; Allow this once pushes with exactly these findings accepted (recorded in Activity); Mark false positive adds them to the project setting mirrors.scan_allow and pushes again; Leave blocked does nothing.';
     }
+    if (item.gate === 'mirror_reset') {
+      // A mirror branch that diverged from its source (VM-1561): owner only.
+      return 'Only you can answer this. Reset mirror to source force-pushes the source branch over the mirror, dropping the listed commits (only while the mirror is still at the head shown; recorded in Activity); Leave diverged does nothing.';
+    }
     return item.gate
       ? `${who} Approving runs the "${item.gate}" gate action of this project.`
       : `${who} Approve marks the task done; Reject sends it back to ready with your text as the rejection note.`;
