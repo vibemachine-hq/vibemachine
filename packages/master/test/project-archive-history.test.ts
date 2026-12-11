@@ -270,6 +270,33 @@ describe('repos of an external git provider (VM-1519)', () => {
     });
   }
 
+  it('an older archive (no kind) of a Gitea project connects its repos by URL; its bundle is not pushed (VM-1545)', async () => {
+    const ext = await master(undefined, 'home-gitea');
+    try {
+      await ext.call<Project>('POST', '/projects', { name: 'Shop', key_prefix: 'SH' });
+      const archive = (await ext.call<ProjectArchive>('GET', '/projects/shop/export')).body;
+      const remote = archive.entities.repos[0]!.remote as string;
+      // As a master before VM-1519 wrote it: no kind, the provider-hosted repo bundled.
+      const { git_provider_kind: _kind, ...source } = archive.source;
+      const old = {
+        ...archive,
+        source,
+        options: { ...archive.options, repos: true },
+        git_bundles: [{ repo: 'workspace', refs: ['refs/heads/main'], bytes: 4, data: 'AAAA' }],
+      };
+      const plan = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: old, dry_run: true });
+      expect(plan.status).toBe(201);
+      expect(plan.body.repos).toEqual([{ name: 'workspace', role: 'workspace', action: 'kept', remote }]);
+      expect(plan.body.missing_refs.git_providers).toEqual(['home-gitea']);
+      const notes = plan.body.notes.join('\n');
+      expect(notes).toContain('older archive: workspace was hosted by home-gitea, not the built-in git');
+      expect(notes).toContain('repo workspace: the archived history is not pushed');
+    } finally {
+      await ext.app.close();
+      ext.db.close();
+    }
+  });
+
   it('the built-in kind is recorded and keeps the bundle path', async () => {
     await seed();
     const archive = (await src.call<ProjectArchive>('GET', '/projects/shop/export?repos=true')).body;

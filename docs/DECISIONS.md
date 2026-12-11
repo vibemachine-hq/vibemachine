@@ -4581,3 +4581,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   the project's own provider is allowed when it changes some repo's access (it connects them; same provider, so the
   PR/issue links stay). The hold clears when the integration exists, before `move-git`: the import note and the
   install guide name both steps.
+- **2026-12-11 — Older archives: only `builtin` is the built-in git (task VM-1545).** Archives from before VM-1519
+  record no provider kind, and import used to provision every provider-hosted repo anew from them, silently moving a
+  Gitea repo into the new master's built-in git (against the owner decision of VM-1519). The built-in git's provider is
+  always named `builtin`, so an archive without the kind now counts only that name as built-in: other providers' repos
+  are connected again by URL, their bundles are not pushed, and a note names them (`--remote` links elsewhere).

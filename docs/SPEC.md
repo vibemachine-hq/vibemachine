@@ -4375,8 +4375,9 @@ Built-in repos only (task VM-1519, owner decision 2026-12-10): only repos of the
 and provisioned anew; repos of an external provider (GitHub, GitLab, Gitea, …) are connected again by URL and the
 project takes the provider of the same name on the target (missing: linked by URL only, named in
 `missing_refs.git_providers`; the project keeps that name as its provider, so it needs it and is held — see below —
-until the integration exists; `move-git` onto that name then gives the repos it hosts its access, VM-1544). The archive records the provider's kind (`source.git_provider_kind`; older archives
-without it keep the previous rule). Missing secrets come with where they are used (`missing_secret_uses`).
+until the integration exists; `move-git` onto that name then gives the repos it hosts its access, VM-1544). The archive records the provider's kind (`source.git_provider_kind`); in an older
+archive without it only the provider named `builtin` was the built-in git — repos of any other provider are connected
+again by URL and their bundles are not pushed, with a note naming them (VM-1545). Missing secrets come with where they are used (`missing_secret_uses`).
 Needs secrets (task VM-1517): a project whose secrets or git provider are missing on this master (repo/mirror
 credentials, secret settings and `{{secret:…}}` references of its config, its MCP servers and automations) is held —
 the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming each and where it is used; controller

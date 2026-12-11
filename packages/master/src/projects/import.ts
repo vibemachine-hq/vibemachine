@@ -564,9 +564,18 @@ export class ProjectImporter {
     notes: string[],
     missingRefs: ProjectImportResult['missing_refs'],
   ): string | undefined {
-    const { git_provider: name, git_provider_kind: kind } = archive.source;
-    if (!name || kind == null || kind === BUILTIN_KIND || kind === 'none') return undefined;
-    if (!repos.some((r) => r.action === 'kept' && r.row.provider_access === true)) return undefined;
+    const { git_provider: name, git_provider_kind: recorded } = archive.source;
+    // An older archive records no kind (VM-1545): only the provider named `builtin` was the built-in git.
+    const kind = recorded ?? (name === BUILTIN_KIND ? BUILTIN_KIND : 'kind not recorded');
+    if (!name || kind === BUILTIN_KIND || kind === 'none' || name === 'none') return undefined;
+    const kept = repos.filter((r) => r.action === 'kept' && r.row.provider_access === true);
+    if (!kept.length) return undefined;
+    if (recorded == null) {
+      notes.push(
+        `older archive: ${kept.map((r) => r.input.name).join(', ')} ${kept.length > 1 ? 'were' : 'was'} hosted by ` +
+          `${name}, not the built-in git: connected again by URL, not moved here (--remote <repo>=<url> links elsewhere)`,
+      );
+    }
     if (this.opts.gitProviders?.get(name)) {
       notes.push(`git provider ${name} (${kind}): its repos are connected again with the provider of that name here`);
       return name;
