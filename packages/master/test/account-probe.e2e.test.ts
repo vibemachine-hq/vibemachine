@@ -118,6 +118,7 @@ describe('POST /accounts/:id/refresh-limits (task 541)', () => {
     });
     expect(created.status).toBe(201);
     runtime.script({ output: [rateLine(0.16), okLine], exitCode: 0 });
+    const asked = secretsAsked.length;
     const res = await call<AccountRefreshResult>('POST', '/accounts/claude-main/refresh-limits', {});
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: 'ok', reason: null, node_name: 'pi' });
@@ -127,7 +128,7 @@ describe('POST /accounts/:id/refresh-limits (task 541)', () => {
     ]);
     expect(res.body.account.provider_limits?.windows).toHaveLength(2);
     // The credential reached the container only through secrets.request on the probe id.
-    expect(secretsAsked).toHaveLength(1);
+    expect(secretsAsked).toHaveLength(asked + 1);
     expect(runtime.started.at(-1)!.env.CLAUDE_CODE_OAUTH_TOKEN).toBe('sk-ant-oat01-probe');
     const stored = await call<Account>('GET', '/accounts/claude-main');
     expect(stored.body.provider_limits?.windows.find((w) => w.name === 'five_hour')?.utilization).toBe(0.16);
@@ -136,6 +137,17 @@ describe('POST /accounts/:id/refresh-limits (task 541)', () => {
   });
 
   it('a refused credential: failed with the reason, nothing stored', async () => {
+    // Its own account: the tests of this file share one master and run in any order (VM-1528).
+    expect(
+      (await call('POST', '/secrets', { name: 'CLAUDE_REFUSED_TOKEN', value: 'sk-ant-oat01-refused' })).status,
+    ).toBe(201);
+    const created = await call<Account>('POST', '/accounts', {
+      provider: 'claude',
+      name: 'claude-refused',
+      kind: 'subscription',
+      secret: 'CLAUDE_REFUSED_TOKEN',
+    });
+    expect(created.status).toBe(201);
     runtime.script({
       output: [
         JSON.stringify({
@@ -147,11 +159,12 @@ describe('POST /accounts/:id/refresh-limits (task 541)', () => {
       ],
       exitCode: 1,
     });
-    const res = await call<AccountRefreshResult>('POST', '/accounts/claude-main/refresh-limits', {});
+    const res = await call<AccountRefreshResult>('POST', '/accounts/claude-refused/refresh-limits', {});
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('failed');
     expect(res.body.reason).toMatch(/Invalid API key/);
     expect(res.body.windows).toEqual([]);
+    expect((await call<Account>('GET', '/accounts/claude-refused')).body.provider_limits ?? null).toBeNull();
   });
 
   it('a node login that is on no node: 409 node_unavailable; an unknown node: 404', async () => {
@@ -172,6 +185,9 @@ describe('POST /accounts/:id/refresh-limits (task 541)', () => {
   });
 
   it('secrets.request for an id that is no pending probe gets nothing', async () => {
-    await expect(agent.requestSecrets('01PROBE00000000000000000XX')).rejects.toThrow();
+    // A well-formed id (a malformed one is a bad message: the master drops the connection and the node reconnects,
+    // which failed the next test of this file under --sequence.shuffle, VM-1528).
+    await expect(agent.requestSecrets('01PRBE0000000000000000000X')).rejects.toThrow();
+    expect(agent.state).toBe('connected');
   });
 });
