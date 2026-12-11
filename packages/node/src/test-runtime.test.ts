@@ -95,7 +95,7 @@ describe('replay mode (VM-266)', () => {
         await scriptedTools.registry.latest('@openai/codex'),
         tool,
       );
-      expect(await scriptedTools.installer.smoke(tool, 'codex')).toMatch(/mock/);
+      expect(await scriptedTools.installer.smoke(tool, 'codex')).toMatch(/^0\.0\.0-mock \(.*mock.*\)$/);
       // A stand-in `vibem` (the run's CLI mount) that answers `next` and logs every call.
       const cli = join(root, 'cli');
       await mkdir(join(cli, 'bin'), { recursive: true });

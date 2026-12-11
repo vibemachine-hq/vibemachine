@@ -76,11 +76,13 @@ function startNode(
   foreign?: { platform: string; image: string; overlay: string },
   /** More `KEY=value` env of the node (test knobs). */
   extraEnv: string[] = [],
+  /** Memory of the container (default 256m, a foreign node 384m). */
+  memory?: string,
 ): string {
   const name = `${env.VIBEM_IT_CLUSTER_NODE_PREFIX}-${n}${env.VIBEM_IT_CLUSTER_SUFFIX ?? ''}`;
   const master = `https://${env.VIBEM_IT_CLUSTER_MASTER}:3100`;
   // The foreign node has no tini and none of the VibeMachine image's ENV; QEMU and an unwarmed JIT need more memory.
-  const mem = foreign ? '384m' : '256m';
+  const mem = memory ?? (foreign ? '384m' : '256m');
   const extra = foreign
     ? [
         '--platform',
@@ -247,6 +249,14 @@ interface Created {
   secret: string;
   ca_fingerprint: string | null;
 }
+interface RunRow {
+  id: string;
+  mode: string;
+  status: string;
+  reason: string | null;
+  node_id: string;
+}
+
 interface NodeRow {
   id: string;
   name: string;
@@ -749,6 +759,154 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(masterLog).not.toContain('node channel error');
       expect(masterLog).not.toContain(value);
       execFileSync('docker', ['rm', '-f', '-v', container], { stdio: 'ignore' });
+    },
+  );
+
+  it(
+    'scripted replay: a dev run on a joined node commits, pushes through the git proxy and sends its task to review; the branch merges and a test run verifies it (VM-1546)',
+    { timeout: 420_000 },
+    async () => {
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-scripted' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      // Sessions are node child processes of the mock CLIs in real, cloned workspaces (no provider, no Docker).
+      const container = startNode(
+        'scripted',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME=scripted'],
+        '512m',
+      );
+      const node = await until(
+        async () => {
+          const r = await api<{ items: NodeRow[] }>('GET', '/nodes');
+          const n = r.body.items.find((i) => i.name === 'it-scripted');
+          return n?.status === 'ready' ? n : undefined;
+        },
+        () => logs(container),
+      );
+      await ignoreHostLoad(node.id);
+      expect((await api('PATCH', `/nodes/${node.id}`, { labels: { scripted: '1' } })).status).toBe(200);
+      await until(
+        () => (inspectHealth(container)?.Status === 'healthy' ? true : undefined),
+        () => `${JSON.stringify(inspectHealth(container))}\n${logs(container)}`,
+      );
+      // A project on the master's built-in git (the images' default provider); its runs only on the scripted node.
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Scripted', key_prefix: 'SCR' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      const profile = { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 10 };
+      const onScripted = { require: { scripted: '1' }, prefer: {} };
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: profile, test: profile, merge: profile },
+        mcp: { dev: [], test: [], merge: [] },
+        placement: { dev: onScripted, test: onScripted, merge: onScripted },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const accounts = await api<{ items: { name: string }[] }>('GET', '/accounts');
+      if (!accounts.body.items?.some((a) => a.name === 'codex-replay')) {
+        const account = await api('POST', '/accounts', {
+          provider: 'codex',
+          name: 'codex-replay',
+          kind: 'api_key',
+          credential: 'replay-not-a-real-key',
+        });
+        expect(account.status, JSON.stringify(account.body)).toBe(201);
+      }
+      const task = await api<{ key: string; id: string }>('POST', `/projects/${slug}/tasks`, {
+        title: 'Scripted replay change',
+      });
+      expect(task.status, JSON.stringify(task.body)).toBe(201);
+      const ended = async (id: string) =>
+        until(
+          async () => {
+            const r = (await api<RunRow>('GET', `/runs/${id}`)).body;
+            return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+          },
+          () => logs(container),
+          180_000,
+        );
+
+      // Dev: the session commits on the run branch, pushes it through the proxy and sends the task to review.
+      const dev = await api<RunRow>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        task: task.body.key,
+        node: 'it-scripted',
+      });
+      expect(dev.status, JSON.stringify(dev.body)).toBe(201);
+      const devEnd = await ended(dev.body.id);
+      const transcript = async (id: string) =>
+        JSON.stringify((await api('GET', `/runs/${id}/transcript?format=raw`)).body).slice(-4000);
+      expect(devEnd.status, `${devEnd.reason}\n${await transcript(dev.body.id)}`).toBe('succeeded');
+      expect(devEnd.node_id).toBe(node.id);
+      // The session's own `git push` exited 0. The run may not push to the remote itself (no push_allow `origin`): its
+      // pushurl is the master's git proxy (VM-806), else a dead URL.
+      const repo = await api<{ push_allow: string[] }>('GET', `/projects/${slug}/repos/workspace`);
+      expect(repo.body.push_allow ?? []).not.toContain('origin');
+      const raw = await api<{ items: { line?: string }[] }>('GET', `/runs/${dev.body.id}/transcript?format=raw`);
+      const push = raw.body.items
+        .map((i) => {
+          try {
+            return JSON.parse(i.line ?? '') as {
+              type?: string;
+              item?: { type?: string; command?: string; exit_code?: number | null; aggregated_output?: string };
+            };
+          } catch {
+            return {};
+          }
+        })
+        .find((e) => e.type === 'item.completed' && e.item?.command?.includes('git push'));
+      expect(push?.item, await transcript(dev.body.id)).toMatchObject({ exit_code: 0, aggregated_output: 'pushed\n' });
+      // The task went to review; the master merges the branch into main (its built-in git).
+      await until(
+        async () => {
+          const t = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
+          return ['review', 'done'].includes(t.status) ? t : undefined;
+        },
+        async () => `task never reached review: ${JSON.stringify((await api('GET', `/tasks/${task.body.key}`)).body)}`,
+      );
+      // The built-in git's main holds the session's file (owner token over smart HTTP).
+      const repoUrl = new URL(`/git/${slug}-workspace.git`, url);
+      repoUrl.username = 'x';
+      repoUrl.password = token;
+      const onMain = () => {
+        const r = spawnSync('git', ['ls-remote', repoUrl.href, 'refs/heads/main'], { encoding: 'utf8' });
+        const sha = r.status === 0 ? r.stdout.split('\t')[0] : '';
+        if (!sha) return undefined;
+        const dir = join(tmpdir(), `vibem-scripted-${process.pid}`);
+        execFileSync('rm', ['-rf', dir]);
+        execFileSync('git', ['clone', '-q', '--depth', '1', repoUrl.href, dir]);
+        const files = execFileSync('git', ['-C', dir, 'ls-files'], { encoding: 'utf8' });
+        execFileSync('rm', ['-rf', dir]);
+        return files.includes(`.vibem-replay/${dev.body.id}.md`) ? true : undefined;
+      };
+      await until(
+        onMain,
+        async () => `never merged: ${JSON.stringify((await api('GET', `/runs/${dev.body.id}/log`)).body).slice(-3000)}`,
+        120_000,
+      );
+
+      // Test: the scheduler's test run or one started here; it verifies the task on the merged workspace.
+      const testRun = await until(
+        async () => {
+          const runs = (await api<{ items: RunRow[] }>('GET', `/projects/${slug}/runs?limit=20`)).body.items ?? [];
+          const own = runs.find((r) => r.mode === 'test');
+          if (own) return own;
+          const started = await api<RunRow>('POST', `/projects/${slug}/runs`, {
+            mode: 'test',
+            task: task.body.key,
+            node: 'it-scripted',
+          });
+          return started.status === 201 ? started.body : undefined;
+        },
+        () => logs(container),
+      );
+      const testEnd = await ended(testRun.id);
+      expect(testEnd.status, `${testEnd.reason}\n${await transcript(testRun.id)}`).toBe('succeeded');
+      expect(testEnd.node_id).toBe(node.id);
+      const done = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
+      expect(done.status, await transcript(testRun.id)).toBe('done');
+      removeContainer(container);
     },
   );
 

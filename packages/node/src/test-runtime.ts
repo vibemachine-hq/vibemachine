@@ -178,6 +178,9 @@ export function scriptedRuntime(root: string, env: Readonly<Record<string, strin
   });
 }
 
+/** Tool version of the mock CLIs in the scripted mode (the tool manager takes semver only). */
+export const SCRIPTED_TOOL_VERSION = '0.0.0-mock';
+
 /** The mock CLI a tool package installs as (`@openai/codex` → codex, `@anthropic-ai/claude-code` → claude). */
 function mockTool(pkg: string): 'claude' | 'codex' {
   return /claude/i.test(pkg) ? 'claude' : 'codex';
@@ -188,7 +191,7 @@ function mockTool(pkg: string): 'claude' | 'codex' {
  * `yaml` dependency, so the install is self-contained), smoke-tested like a real install (`--version`).
  */
 export const scriptedTools: { registry: ToolRegistry; installer: ToolInstaller } = {
-  registry: { latest: () => Promise.resolve('mock') },
+  registry: { latest: () => Promise.resolve(SCRIPTED_TOOL_VERSION) },
   installer: {
     async install(pkg, _version, dir) {
       const kit = (await import('@vibem/agent-adapters/testkit')) as {
@@ -196,10 +199,15 @@ export const scriptedTools: { registry: ToolRegistry; installer: ToolInstaller }
       };
       kit.installMockTools(dir, { tools: [mockTool(pkg)] });
     },
+    // The mocks print `codex-cli mock` / `mock (Claude Code)`; the tool manager wants the semver it installed.
     smoke: (dir, bin) =>
       new Promise((resolve, reject) =>
         execFile(join(dir, 'bin', bin), ['--version'], { timeout: 30_000 }, (err, stdout) =>
-          err ? reject(err) : resolve(stdout),
+          err
+            ? reject(err)
+            : /\bmock\b/.test(stdout)
+              ? resolve(`${SCRIPTED_TOOL_VERSION} (${stdout.trim()})`)
+              : reject(new Error(`not the mock CLI: ${stdout.trim().slice(0, 200)}`)),
         ),
       ),
   },
