@@ -2,14 +2,12 @@
 // archive (gzip-compressed when the file name ends in .gz, the default; `--repos` adds the repos' git history, task
 // VM-774), `vibem project import <file>` creates a new project from one on this master. `vibem settings
 // export|import` does the same for the master's settings (task VM-1543).
-import {
-  PROJECT_ARCHIVE_PARTS,
-  SETTINGS_ARCHIVE_FORMAT,
-  parseArchiveParts,
-  type ProjectArchive,
-  type ProjectImportResult,
-  type SettingsArchive,
-  type SettingsImportResult,
+import { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from '@vibem/shared/light';
+import type {
+  ProjectArchive,
+  ProjectImportResult,
+  SettingsArchive,
+  SettingsImportResult,
 } from '@vibem/shared';
 import { UsageError, type Command } from '../command.js';
 import { bytes } from './containers.js';

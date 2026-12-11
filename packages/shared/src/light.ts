@@ -11,6 +11,7 @@ export * from './native-bundles.js';
 export * from './deprecation.js';
 export * from './wait.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
+export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
 export { formatTaskNext, formatTaskNote } from './format/next.js';

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROJECT_ARCHIVE_PARTS, parseArchiveParts } from './archive-parts.js';
 import type { JsonObject } from './common.js';
 import { KeyPrefix, NameText, QueryFlag, Timestamp } from './common.js';
 import { named } from './registry.js';
@@ -46,26 +47,9 @@ export const PROJECT_ARCHIVE_ENTITIES = [
 ] as const;
 export type ProjectArchiveEntity = (typeof PROJECT_ARCHIVE_ENTITIES)[number];
 
-/**
- * Parts an export can pick (task VM-1487; default all). Repos always travel (a new project needs them). `settings` =
- * the project's config and definition of done with its runbooks, schedules and pause points; `tasks` = tasks with their
- * notes, follow-ups and pull request / issue links (and the milestones they use, even without `milestones`).
- */
-export const PROJECT_ARCHIVE_PARTS = [
-  'settings',
-  'prompts',
-  'skills',
-  'mcp',
-  'automations',
-  'pipelines',
-  'lanes',
-  'milestones',
-  'tasks',
-  'memory',
-  'history',
-] as const;
 export const ProjectArchivePart = z.enum(PROJECT_ARCHIVE_PARTS);
 export type ProjectArchivePart = z.infer<typeof ProjectArchivePart>;
+export { PROJECT_ARCHIVE_PARTS, parseArchiveParts };
 
 /** Entities of each part (VM-1487); `repos`, `artifacts` and `runs` follow their own options. */
 export const PROJECT_ARCHIVE_PART_ENTITIES: Record<ProjectArchivePart, readonly ProjectArchiveEntity[]> = {
@@ -81,19 +65,6 @@ export const PROJECT_ARCHIVE_PART_ENTITIES: Record<ProjectArchivePart, readonly 
   memory: ['memories'],
   history: ['history'],
 };
-
-/** `settings,prompts` → the parts; throws on an unknown one. */
-export function parseArchiveParts(list: string): ProjectArchivePart[] {
-  const out: ProjectArchivePart[] = [];
-  for (const raw of list.split(',')) {
-    const p = raw.trim();
-    if (!p) continue;
-    const part = ProjectArchivePart.safeParse(p);
-    if (!part.success) throw new Error(`unknown part ${p} (parts: ${PROJECT_ARCHIVE_PARTS.join(', ')})`);
-    if (!out.includes(part.data)) out.push(part.data);
-  }
-  return out;
-}
 
 const Row = z.record(z.string(), z.unknown());
 const Rows = z.array(Row);

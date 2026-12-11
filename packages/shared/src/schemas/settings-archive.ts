@@ -9,7 +9,8 @@ import { named } from './registry.js';
  * master's rows (integrations: their API view); secret values never, only names. Order on a fresh master: secrets →
  * settings → projects.
  */
-export const SETTINGS_ARCHIVE_FORMAT = 'vibem-settings-archive';
+import { SETTINGS_ARCHIVE_FORMAT } from './archive-parts.js';
+export { SETTINGS_ARCHIVE_FORMAT };
 export const SETTINGS_ARCHIVE_VERSION = 1;
 export const SETTINGS_ARCHIVE_MAX_BYTES = 16 * 1024 * 1024;
 
