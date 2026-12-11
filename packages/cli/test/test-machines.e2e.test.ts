@@ -164,7 +164,11 @@ describe('vibem test-machine (task VM-534)', () => {
       expect(machines.archive.length).toBeGreaterThan(file.length);
       const downloaded = await vibem(['test-machine', 'cp', `${id}:/tmp/large file.bin`, 'downloaded file.bin'], env);
       expect(downloaded.code, downloaded.err.join('\n')).toBe(0);
-      expect(downloaded.io.bytes.get('downloaded file.bin')).toEqual(file);
+      // Buffer.compare, not toEqual: vitest's deep equality walks the 50 MiB byte by byte (~47 s of CPU, past the
+      // test's budget on a loaded runner, VM-1554).
+      const got = downloaded.io.bytes.get('downloaded file.bin');
+      expect(got?.length).toBe(file.length);
+      expect(got && Buffer.compare(got, file), 'downloaded bytes differ from the uploaded file').toBe(0);
 
       const sibling = m.db.repos.runs.create({
         project_id: project.id,
