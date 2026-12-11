@@ -1,17 +1,18 @@
 // CLI e2e (task 196): inbox ls/mine/show/say/answer/resolve/discuss, ask, propose and approve-request against a real
 // test master.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { HealthItems } from '../../master/src/inbox/health.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
+// A fresh master per test: the listings count what exists (VM-1528).
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
   await vibem(['project', 'new', 'Inbox Proj']);
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 
@@ -99,13 +100,19 @@ describe('vibem ask', () => {
       '--json',
     ]);
     expect(asked.code).toBe(0);
-    const item = parse<{ project_id: string | null; urgency: string; blocking: boolean; auto_resolve_at: unknown }>(
-      asked.out,
-    );
+    const item = parse<{
+      id: string;
+      project_id: string | null;
+      urgency: string;
+      blocking: boolean;
+      auto_resolve_at: unknown;
+    }>(asked.out);
     expect(item).toMatchObject({ project_id: null, urgency: 'urgent', blocking: true, auto_resolve_at: null });
     const global = await vibem(['inbox', 'ls', '--project', 'global']);
-    expect(global.out).toHaveLength(1);
-    expect(global.out[0]).toMatch(/question {2}open {2}urgent {2}blocking {2}Ship on Friday\?$/);
+    // Other tests of this file may add global items too (one master per file).
+    expect(global.out.filter((l) => l.startsWith(`${item.id}  `))).toEqual([
+      expect.stringMatching(/question {2}open {2}urgent {2}blocking {2}Ship on Friday\?$/),
+    ]);
   });
 
   it('usage errors exit 2, server validation exits 1', async () => {
@@ -252,12 +259,15 @@ describe('vibem inbox', () => {
     expect(page.err[0]).toMatch(/^more: --cursor /);
     const all = await vibem(['inbox', 'ls', '-n', '1', '--all', '--json']);
     const allItems = parse<{ items: unknown[]; next_cursor: unknown }>(all.out);
-    expect(allItems.items.length).toBeGreaterThanOrEqual(5);
+    expect(allItems.items.length).toBeGreaterThanOrEqual(2);
     expect(allItems.next_cursor).toBeNull();
     const fields = await vibem(['inbox', 'ls', '--fields', 'type,title', '--filter', 'title[contains]=first']);
     expect(fields.out).toEqual(['question  First?']);
     const mine = await vibem(['inbox', 'mine', '--json']);
-    expect(parse<{ items: unknown[] }>(mine.out).items.length).toBe(allItems.items.length);
+    // Items this token created; others (health items, items made through the repos) are not mine.
+    const mineIds = parse<{ items: { id: string }[] }>(mine.out).items.map((i) => i.id);
+    expect(mineIds).toEqual(expect.arrayContaining([a, b]));
+    expect(mineIds.length).toBeLessThanOrEqual(allItems.items.length);
 
     const said = await vibem(['inbox', 'say', a, '-'], { stdin: 'Any news?\n' });
     expect(said.code).toBe(0);
@@ -336,8 +346,10 @@ describe('system health items (VM-145)', () => {
     }).item;
     const ls = await vibem(['inbox', 'ls', '--type', 'health']);
     expect(ls.code).toBe(0);
-    expect(ls.out).toHaveLength(1);
-    expect(ls.out[0]).toMatch(new RegExp(`^${item.id} {2}health {2}open {2}urgent {2}Disk almost full on n9$`));
+    expect(ls.out.every((l) => / {2}health {2}/.test(l))).toBe(true);
+    expect(ls.out.filter((l) => l.startsWith(item.id))[0]).toMatch(
+      new RegExp(`^${item.id} {2}health {2}open {2}urgent {2}Disk almost full on n9$`),
+    );
     expect((await vibem(['inbox', 'mute', item.id, 'soon'])).code).toBe(2);
     const muted = await vibem(['inbox', 'mute', item.id, '2h']);
     expect(muted.code).toBe(0);

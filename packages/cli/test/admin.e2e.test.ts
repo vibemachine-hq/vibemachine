@@ -30,7 +30,8 @@ describe('vibem project', () => {
     expect(created.out[0]).toMatch(/^created sync-music {2}SM {2}active {2}P\d {2}Sync Music$/);
     await vibem(['project', 'new', 'Other App']);
     const ls = await vibem(['project', 'ls']);
-    expect(ls.out.map((l) => l.split('  ')[0]).sort()).toEqual(['other-app', 'sync-music']);
+    // Other tests of this file add projects too (one master per file).
+    expect(ls.out.map((l) => l.split('  ')[0])).toEqual(expect.arrayContaining(['other-app', 'sync-music']));
     const filtered = await vibem(['project', 'ls', '--filter', 'slug=other-app', '--json']);
     expect((JSON.parse(filtered.out.join('\n')) as { items: { slug: string }[] }).items.map((p) => p.slug)).toEqual([
       'other-app',

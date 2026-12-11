@@ -1,14 +1,15 @@
 // CLI e2e (task VM-122): `vibem doctor` against a real test master — runs the self-test, prints fixes, exit codes.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
+// A fresh master per test: the checks count what exists (VM-1528).
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 

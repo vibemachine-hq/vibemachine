@@ -1,15 +1,16 @@
 // `vibem admin db …` (task VM-461) against a real test master: copies, integrity, migrations, node status, secret
 // scan and SQL (read, dry run, write).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
+// A fresh master per test: the checks count what exists (VM-1528).
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 

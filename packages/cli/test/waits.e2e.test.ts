@@ -97,9 +97,10 @@ describe('vibem node wait', () => {
     const never = await vibem(['node', 'wait', 'ghost', '--timeout', '5']);
     expect(never.code).toBe(1);
     expect(never.err.at(-1)).toBe('vibem: not reached after 5s: node ghost not joined yet');
-    const status = await vibem(['node', 'wait', 'deck', '--status', 'cordoned', '--timeout', '5']);
+    m.db.repos.nodes.create({ name: 'pier', arch: 'amd64' } as never);
+    const status = await vibem(['node', 'wait', 'pier', '--status', 'cordoned', '--timeout', '5']);
     expect(status.code).toBe(1);
-    expect(status.out).toEqual(['node deck ready']);
+    expect(status.out).toEqual(['node pier ready']);
   });
 });
 
