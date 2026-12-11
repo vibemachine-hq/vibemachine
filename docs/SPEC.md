@@ -1685,6 +1685,17 @@ search on the platform page (VM-1020).
    before. A **kept session** (an interactive turn, a resume, a takeover of it) has `state.json` and keeps its clone:
    no plan, nothing cloned or fetched; only a new session clones. SSH repos clone in the run through the proxy too
    (task VM-961, §4.2 read proxy).
+   *Stalled clones (task VM-1560):* the script runs every git command with `--progress` under a no-progress watchdog:
+   `VIBEM_CLONE_STALL_S` (default 120) seconds without a byte from git kill git with its process group and fail the
+   step with the stage it was in — `ref listing` (no answer to the ref advertisement or negotiation), `pack` /
+   `pack (resolving deltas)`, `checkout` — and a hint; a command is capped at 30 min. A pack request that waits longer than that in the master's
+   git proxy queue (`git.proxy_queue_wait_s`, §4.2) fails the same way in `ref listing`. While git moves the script prints
+   `vibem: clone: progress {repo, stage}` (at most every 15 s). The node wraps every clone step in a backstop: no
+   output for 5 min before the first marker, or for 4 min after a progress marker (35 min for an image without them),
+   stops the step and fails the run with `the clone step made no progress … (<repo>, stage: <stage>)`. Each clone
+   fails on its own: nothing on the node serialises clones, so a stalled one never holds up the next. The egress
+   sidecar's tunnels and TCP forwards use TCP keepalive and a 30 s connect timeout, so a half-open connection to the
+   master ends instead of stalling a run.
    *Node-prepared sessions (task VM-955):* where the run cannot clone itself — a master without the proxy, a run
    image without the clone step (it prints no marker), a host run without the script, an SSH remote under a master
    whose proxy does not serve SSH (no `VIBEM_GIT_READ_PROXY_SSH`) — the node clones each repo **fresh into the

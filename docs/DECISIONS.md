@@ -4586,3 +4586,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Gitea repo into the new master's built-in git (against the owner decision of VM-1519). The built-in git's provider is
   always named `builtin`, so an archive without the kind now counts only that name as built-in: other providers' repos
   are connected again by URL, their bundles are not pushed, and a note names them (`--remote` links elsewhere).
+- **2026-12-11 — Clones fail on 120 s without progress, not at the run's kill (task VM-1560).** On steamdeck every
+  clone hung until the run was killed (exit 143 after ~11 min): no git command of the clone step had a timeout below
+  30 min and a stalled connection never ends by itself. The clone script now kills git after `VIBEM_CLONE_STALL_S`
+  (120 s) without progress and names the stage; the node stops a silent step itself (4 min after a progress marker),
+  and the egress sidecar's tunnels use TCP keepalive. Trade-off: a pack request queued longer than 120 s in the
+  master's git proxy (`git.proxy_queue_wait_s`, default 600 s) now fails as a `ref listing` stall instead of waiting;
+  with 4 active slots and ~8 s clones that needs dozens of queued clones, and the run can be retried.

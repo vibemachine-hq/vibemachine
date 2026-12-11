@@ -77,7 +77,8 @@ function stageOf(current, text) {
 }
 
 const STAGE_TEXT = {
-  'ref listing': 'listing the remote refs (no answer from the git proxy)',
+  'ref listing':
+    'listing the remote refs (no answer from the git proxy: a dead connection, or a long wait in its queue)',
   pack: 'receiving the pack',
   'pack (resolving deltas)': 'resolving deltas of the pack',
   checkout: 'checking out files',
