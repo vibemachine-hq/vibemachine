@@ -163,7 +163,6 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   updateNode: 'nodes.manage',
   nodeDiskGc: 'nodes.manage',
   pruneNode: 'nodes.manage',
-  buildNodeImage: 'nodes.manage',
   updateNodeImage: 'nodes.manage',
   addNodeMount: 'nodes.manage',
   removeNodeMount: 'nodes.manage',
@@ -177,10 +176,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   checkNodeTools: 'nodes.manage',
   createNodeJoinToken: 'nodes.manage',
   createProvisionToken: 'nodes.manage',
-  getNodeImages: 'nodes.manage',
   getRegistryUsage: 'nodes.manage',
   cleanupRegistry: 'nodes.manage',
-  prebuildNodeImages: 'nodes.manage',
   testRegistry: 'nodes.manage',
   // Config and prompts
   getProjectConfig: 'config.read',

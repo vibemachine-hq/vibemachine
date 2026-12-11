@@ -239,14 +239,9 @@ import {
 import { PausePoint, PausePointCreate } from '../schemas/pause-point.js';
 import { NodeUpdateRequest } from '../schemas/node.js';
 import {
-  NodeImageBuildRequest,
-  NodeImagesStatus,
-  NodeImagePrebuildResult,
   RegistryCleanupRequest,
   RegistryTestRequest,
   RegistryTestResult,
-  NodeImageBootstrap,
-  NodeImageBootstrapRequest,
   RegistryUsage,
 } from '../schemas/container-registry.js';
 import { LANE_STATUSES, LaneClose, LaneCreate, LanePatch, LaneView } from '../schemas/lane.js';
@@ -4308,29 +4303,15 @@ const nodeRoutes = defineRoutes({
     params: NodeParams,
     response: NodeAccountsWiped,
   },
-  buildNodeImage: {
-    method: 'POST',
-    path: '/nodes/:id/image-build',
-    summary:
-      "Build the node image natively on this node from the master's build context and push " +
-      '<registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-277); optionally the ' +
-      'multi-arch manifest <version> once every architecture is there. 409 node_outdated for nodes before protocol 30',
-    tags: ['nodes'],
-    scopes: [O, CG],
-    params: NodeParams,
-    body: NodeImageBuildRequest,
-    response: JobAccepted,
-    status: 202,
-  },
   updateNodeImage: {
     method: 'POST',
     path: '/nodes/:id/image-update',
     summary:
-      "Update the node to the master's image, as a job node.update (task VM-448): the node and run images for its arch " +
-      'from the registry (built on a node of that arch when missing), drain (unless force), the node replaces its own ' +
-      'container — also a node cordoned for a protocol mismatch, through the update offer on its next connect — then ' +
-      "the job waits for it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), " +
-      'in_process, not_connected, update_running',
+      "Update the node to the master's image, as a job node.update (task VM-448): the published node and run images " +
+      'the master runs (VM-1581: never built), drain (unless force), the node replaces its own container — also a ' +
+      'node cordoned for a protocol mismatch, through the update offer on its next connect — then the job waits for ' +
+      "it to reconnect on the master's protocol and runs the smoke. 409 up_to_date (without force), in_process, " +
+      'not_connected, update_running, local_build (the master runs an unpublished build)',
     tags: ['nodes'],
     scopes: [O, CG],
     params: NodeParams,
@@ -4348,43 +4329,6 @@ const nodeRoutes = defineRoutes({
     scopes: [O, CG],
     body: RegistryTestRequest,
     response: RegistryTestResult,
-  },
-  createNodeImageBootstrap: {
-    method: 'POST',
-    returnsSecret: true,
-    path: '/registry/node-image-bootstrap',
-    summary:
-      'A line the owner runs on a machine that is not a node (e.g. the first amd64 one): it builds the node image ' +
-      "natively from the master's source and pushes it into the built-in registry with a scoped token valid 2 h " +
-      '(task VM-292); 409 when the registry is not the built-in one or the master has no build context',
-    tags: ['nodes'],
-    scopes: [O],
-    body: NodeImageBootstrapRequest,
-    response: NodeImageBootstrap,
-    status: 201,
-  },
-  getNodeImages: {
-    method: 'GET',
-    path: '/registry/node-images',
-    summary:
-      'The node image of every architecture (amd64, arm64 and those of joined nodes) for this version in the platform ' +
-      'registry: current, missing, building or failed, with the latest build job and the nodes that can build it ' +
-      "(task VM-279); `target=run`: the master's run image `vibemachine-run:<tag of VIBEM_RUN_IMAGE>` instead (VM-314)",
-    tags: ['nodes'],
-    scopes: [O, CG],
-    query: z.object({ target: z.enum(['node', 'run']).optional() }),
-    response: NodeImagesStatus,
-  },
-  prebuildNodeImages: {
-    method: 'POST',
-    path: '/registry/node-images/prebuild',
-    summary:
-      "Queue the builds of the master's node image (and run image) for every architecture of a joined node that lacks " +
-      'them in the registry, each on a connected node of that arch, as node.image_build jobs (task VM-553); the master ' +
-      'also does this after it starts and every 10 min while registry.prebuild_node_images is on',
-    tags: ['nodes'],
-    scopes: [O, CG],
-    response: NodeImagePrebuildResult,
   },
   getRegistryUsage: {
     method: 'GET',

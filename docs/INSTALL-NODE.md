@@ -56,9 +56,7 @@ VIBEM_MASTER_URL=https://192.0.2.10:3100 VIBEM_JOIN_TOKEN=<token> VIBEM_JOIN_CA_
 A node runs the master's version. With a master on published images:
 
 - **Runs** start on the master's run image `ghcr.io/vibemachine-hq/vibemachine-run:<version>`. A node pulls it from
-  GHCR first; the master's built-in registry is the **fallback** for a node that cannot reach `ghcr.io` (the image
-  must be in it: Settings › Registry › Node images, or `vibem node image build <node> --run`). Without either the run
-  starts on the node's own run image and the run log says why.
+  GHCR. Without it the run starts on the node's own run image and the run log says why.
 - **Updates**: after the master moved to a new release, *Update node* on the node's page (`vibem node update <node>`)
   moves the node to the master's published image — nothing to build, nothing in the registry needed. With the node's
   auto-update channel (`maintenance.auto_update`: `stable` or `latest`) the node does that by itself while idle in its
@@ -67,8 +65,8 @@ A node runs the master's version. With a master on published images:
   `curl -fsSL …/install.sh | sudo sh -s -- --update` updates a Docker or standalone node in place, keeping its join
   settings; it refuses a version newer than its master's ([`INSTALL.md`](INSTALL.md#updating)).
 
-A master built from source keeps the registry path: node images are built into the master's registry
-(`vibem node image build`) and updates pull them from there.
+A master built from source (a local build) updates no node: *Update node* answers that nodes are updated with the
+deploy scripts, and nothing is built on nodes.
 
 ## Optional: foreign-architecture test containers (QEMU binfmt)
 

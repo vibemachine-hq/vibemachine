@@ -36,8 +36,8 @@ docker exec vibem-master-1 vibem doctor
 Upgrade when no runs are active (or accept that active runs end as `lost`; their tasks go back to the queue and their
 work branches are salvaged by the node). Rebuild the run image with every upgrade: runs use the tools and helpers of the
 version that built it. Nodes in containers are upgraded the same way on their machine
-(`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (the
-master has the node image built or pulled for the node's architecture and the node swaps its container). A master
+(`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (on a master that runs published images the node pulls the
+same images and swaps its container; a master on a local build updates its nodes with the deploy scripts only). A master
 accepts nodes one protocol version older; a node too old is cordoned with a "protocol mismatch" problem until it is
 updated.
 

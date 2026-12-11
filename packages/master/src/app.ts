@@ -8,10 +8,8 @@ import {
   ARTIFACT_MAX_BYTES,
   DEFAULT_CONFIG,
   MASTER_LOG_KEEP_LINES,
-  IMAGE_BUILD_PROTOCOL,
   PROTOCOL_VERSION,
   buildIdent,
-  buildTag,
   REGISTRY_AUTH_ENV,
   REGISTRY_IMAGES_PROTOCOL,
   REGISTRY_KEEP_DEFAULT,
@@ -51,18 +49,10 @@ import {
   imageTag,
   publishedImage,
 } from '@vibem/shared';
-import { BUILTIN_NAMESPACE, RegistryService } from './registry/service.js';
-import {
-  NODE_IMAGE_BUILD_JOB,
-  NodeImageBuilds,
-  RUN_IMAGE_BUILD_PROTOCOL,
-  runImageTag,
-} from './registry/node-image-build.js';
+import { RegistryService } from './registry/service.js';
 import { NODE_UPDATE_JOB, NodeUpdates, publishedNodeRefs } from './nodes/node-update.js';
 import { httpRegistryCatalog, type RegistryCatalog } from './registry/catalog.js';
 import { cleanupDue, REGISTRY_CLEANUP_JOB, RegistryCleanup } from './registry/cleanup.js';
-import { NodeImageStatus } from './registry/node-images.js';
-import { NodeImagePrebuild, PREBUILD_FIRST_DELAY_MS, PREBUILD_INTERVAL_MS } from './registry/node-image-prebuild.js';
 import { NodeAutoUpdater } from './nodes/auto-updater.js';
 import { RegistryTokens } from './registry/builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN, inProcessFetch, registerBuiltinRegistry } from './registry/builtin/http.js';
@@ -70,15 +60,11 @@ import type { BuiltinRegistryDeps } from './registry/facet.js';
 import type { WebpushDeps } from './integrations/notify-webpush.js';
 import { RegistryStore } from './registry/builtin/store.js';
 import { builtinRegistryHost } from './registry/builtin/host.js';
-import { NodeImageBootstrapper } from './registry/build-script.js';
-import { registerBuildScriptRoutes } from './api/build-script.js';
 import { projectConfigOf } from './runs/side-modes.js';
 import { sideStuckItem, sideStuckKey } from './scheduler/side-stuck.js';
 import { PLACEMENT_WAIT_PREFIX, placementWaitItem, placementWaitKey } from './scheduler/placement-wait.js';
 import { PlacementWaitFixes } from './scheduler/placement-wait-fixes.js';
 import { LimitDrift } from './runs/limit-drift.js';
-import { httpTagLookup, type RegistryTagLookup } from './registry/tags.js';
-import { httpManifestLists, type RegistryManifestLists } from './registry/manifest-list.js';
 import { existsSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import websocket from '@fastify/websocket';
@@ -382,12 +368,7 @@ import {
   scheduledPruneParams,
   type NodeChannelInfo,
 } from './nodes/index.js';
-import {
-  registerDeviceRoutes,
-  registerNodeHistoryRoute,
-  registerNodeRoutes,
-  registerNodeSourceRoute,
-} from './api/nodes.js';
+import { registerDeviceRoutes, registerNodeHistoryRoute, registerNodeRoutes } from './api/nodes.js';
 import { MorningDigest } from './inbox/morning-digest.js';
 import { heldToolUpdates, UpdateDigest } from './updates/digest.js';
 import { WhatsNew } from './updates/whats-new.js';
@@ -421,7 +402,7 @@ import { ProbeService } from './nodes/probes.js';
 import { provisionAgentMessage, PROVISION_AGENT_REQUESTS } from './nodes/provision-agent.js';
 import { DeviceService, requiredDevices } from './nodes/devices.js';
 import { NodeUpdatePlans } from './nodes/update-plan.js';
-import { dockerNodeImageSource, normalArch, nodeSourceTarball, type NodeImageSource } from './nodes/node-image.js';
+import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
 import { ProvisionService } from './nodes/provision.js';
@@ -528,8 +509,6 @@ export interface AppDeps {
   nixpkgsSource?: NixpkgsSource;
   /** DNS lookups of the preview Check DNS action (tests: a fake; task 271). */
   previewResolver?: DnsResolver;
-  /** Tag lookups in the container registry (tests: a fake; task VM-279); HTTP when omitted. */
-  registryTags?: RegistryTagLookup;
   /** The master's build stamp (tests: a build of a known commit, VM-533); `dist/build-info.json` when omitted. */
   buildInfo?: BuildInfo;
   /**
@@ -539,8 +518,6 @@ export interface AppDeps {
   releaseSource?: ReleaseSource;
   /** File for what the update check found (`server.ts`: `<data dir>/update-check.json`); in memory when omitted. */
   releaseStateFile?: string;
-  /** Multi-arch manifest writer of node image builds (VM-456); tests pass a fake. */
-  registryManifestLists?: RegistryManifestLists;
   /** Registry catalog for the cleanup and usage (task VM-317); the OCI distribution API when omitted. */
   registryCatalog?: RegistryCatalog;
   /** Start the scheduler (SPEC §7, task 48): `server.ts` from `VIBEM_SCHEDULER`; off when omitted (tests). */
@@ -664,11 +641,9 @@ export async function buildApp({
   nixpkgsSource,
   nodeImageSource,
   previewResolver,
-  registryTags,
   buildInfo,
   releaseSource,
   releaseStateFile,
-  registryManifestLists,
   registryCatalog,
   scheduler: schedulerEnabled = false,
   sampleMaster = false,
@@ -693,8 +668,6 @@ export async function buildApp({
 }: AppDeps): Promise<FastifyInstance> {
   // The master's build stamp, read once (VM-533: tags and "current" follow its commit).
   const masterBuildInfo = buildInfo ?? loadBuildInfo();
-  // The tag stem of the master's node images: `<version>-<short sha>`, the bare version without a commit (VM-533).
-  const masterNodeTag = buildTag(masterBuildInfo) ?? masterBuildInfo.version;
   const startedAt = now();
   const tlsMaterial = nodeTls?.ensure();
   let polyglot: PolyglotServer | undefined;
@@ -939,18 +912,20 @@ export async function buildApp({
   const permissionService = db ? new PermissionService(db.repos) : undefined;
   app.decorate('permissions', permissionService);
   let registryServiceRef: RegistryService | undefined;
-  // Manual node updates (task VM-448) check and build images through these.
-  let nodeImagesRef: NodeImageStatus | undefined;
-  let imageBuildsRef: NodeImageBuilds | undefined;
   if (provision) {
     // The node image for provisioned machines without a registry (task 514).
     registerBootstrapRoutes(app, provision, {
       name: nodeImageName,
       source: nodeImageSource ?? dockerNodeImageSource(),
       joinTokenLive: (secret) => tokenService?.resolve(secret)?.grant.kind === 'join',
-      // The registry service is built further down (it needs the git providers); read when a machine asks.
-      // The image of the master's own commit (`<version>-<short sha>-<arch>`, VM-533), never a moving alias.
-      registryPull: (arch, host) => registryServiceRef?.nodeImagePull(arch, masterNodeTag, host) ?? null,
+      // A joining machine pulls the published image the master runs (VM-1581: multi-arch, anonymous, no CA); a master
+      // on a local build has none to offer — the script then loads the image from the master or pulls.
+      registryPull: () => {
+        const published = publishedImage(masterBuildInfo.image);
+        return published
+          ? { image: published.ref, registry: published.registry, username: null, password: null }
+          : null;
+      },
       ...(bus ? { events: bus } : {}),
     });
   }
@@ -1367,19 +1342,8 @@ export async function buildApp({
     registerBuiltinRegistry(app, {
       ...builtinRegistry,
       apiGrant: (secret) => tokenService?.resolve(secret)?.grant,
-      nodeImageRepo: () => registryServiceRef?.nodeImageRepository() ?? `${BUILTIN_NAMESPACE}/vibemachine`,
       log: (msg, data) => app.log.info(data, msg),
     });
-  }
-  // The owner's node image build line (VM-292): the script and the build context for its token.
-  let nodeImageBootstrapRef: NodeImageBootstrapper | undefined;
-  if (builtinRegistry) {
-    registerBuildScriptRoutes(
-      app,
-      () => nodeImageBootstrapRef,
-      () => nodeSourceTarball(process.env),
-      bus,
-    );
   }
   // The master's own registry clients reach the built-in registry in process, with a short-lived token of their own.
   const registryFetch = inProcessFetch(
@@ -1396,12 +1360,6 @@ export async function buildApp({
       origin: BUILTIN_REGISTRY_ORIGIN,
     };
   }
-  // Multi-arch manifests of node and run images (VM-456): the master writes them itself, so its token may push.
-  const registryPushFetch = inProcessFetch(
-    () => (builtinRegistry ? app : undefined),
-    () =>
-      `Bearer ${builtinRegistry!.tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull', 'push'], ttlMs: 300_000 })}`,
-  );
   // Read-only git proxy (tasks VM-236/VM-237/VM-804): every run fetches its project's repos (the global controller:
   // every project's) through the master with a per-run read token; provider and repo credentials stay here.
   const gitReadProxy = db ? new GitReadProxy() : undefined;
@@ -5098,20 +5056,6 @@ export async function buildApp({
         });
         registryServiceRef = registryService;
         registerRoute(api, routes.testRegistry, { repos: db.repos }, ({ body }) => registryService.test(body));
-        // Node images per architecture in the registry (task VM-279).
-        const nodeImages = new NodeImageStatus({
-          registry: registryService,
-          lookup: registryTags ?? httpTagLookup({ fetch: registryFetch }),
-          ...(secretVault ? { vault: secretVault } : {}),
-          nodes: { list: () => db.repos.nodes.list() },
-          jobs: db.repos.jobs ?? { list: () => [] },
-          build: () => masterBuildInfo,
-          runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
-        });
-        nodeImagesRef = nodeImages;
-        registerRoute(api, routes.getNodeImages, { repos: db.repos }, ({ query }) =>
-          nodeImages.status(query.target ?? 'node'),
-        );
         // Registry cleanup and usage (task VM-317): project images beyond current + previous, daily at 03:30.
         const registryCleanup = new RegistryCleanup({
           repos: db.repos,
@@ -5125,34 +5069,6 @@ export async function buildApp({
         registerRoute(api, routes.getRegistryUsage, { repos: db.repos }, ({ query }) =>
           registryCleanup.usage(query.refresh === true),
         );
-        if (builtinRegistry && nodeTls) {
-          const bootstrapper = new NodeImageBootstrapper({
-            registry: registryService,
-            tokens: builtinRegistry.tokens,
-            ca: () => (tlsMaterial ? nodeTls.ca() : null),
-            sourceTarball: () => nodeSourceTarball(process.env),
-            build: masterBuildInfo,
-            address: {
-              runMasterUrl: process.env.VIBEM_RUN_MASTER_URL?.trim() || undefined,
-              publicHosts: env.publicHosts,
-              listenPort: env.port,
-              certHosts: () => (tlsMaterial ? nodeTls.addressNames() : []),
-            },
-            now,
-          });
-          nodeImageBootstrapRef = bootstrapper;
-          registerRoute(api, routes.createNodeImageBootstrap, { repos: db.repos }, ({ request, principal }) => {
-            const created = bootstrapper.create(request.headers.host);
-            bus?.publish({
-              type: 'registry.build_line_created',
-              actor: actorOf(principal),
-              summary: `node image build line created (expires ${created.expires_at})`,
-              data: { image: created.image, expires_at: created.expires_at },
-            });
-            const { warning: _w, ...line } = created;
-            return line;
-          });
-        }
         registerRoute(api, routes.cleanupRegistry, { repos: db.repos }, ({ body, principal }) => {
           if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
           return registryCleanup.request(jobs, body, actorOf(principal));
@@ -5183,115 +5099,6 @@ export async function buildApp({
           });
           app.addHook('onClose', async () => clearInterval(cleanupTimer));
         }
-        if (nodeService) {
-          // Node image build job (task VM-277): build on a node, push to the registry.
-          const sourceTarball = () => nodeSourceTarball(process.env);
-          const imageBuilds = new NodeImageBuilds({
-            registry: registryService,
-            nodes: nodeService,
-            ...(secretVault ? { vault: secretVault } : {}),
-            sourceTarball,
-            build: masterBuildInfo,
-            ...(env.runImage ? { runImage: env.runImage } : {}),
-            // A node refused for its protocol builds its own update image over a build-only connection (VM-531).
-            buildOnlyNode: (id, want) => {
-              const node = nodeService.load(id);
-              const channel = nodeService.buildChannel(node.id);
-              if (!channel) {
-                throw HttpError.conflict(`node ${node.name} has no build-only connection`, {
-                  reason: 'node_unavailable',
-                });
-              }
-              if (channel.proto < want.minProto) {
-                throw HttpError.conflict(
-                  `node ${node.name} speaks protocol ${channel.proto}; update it to ${want.what}`,
-                  {
-                    reason: 'node_outdated',
-                  },
-                );
-              }
-              if (want.credentials && env.nodeSecretsInsecure !== true && !nodeService.channelSecure(node.id)) {
-                throw HttpError.conflict(
-                  `node ${node.name} is connected over plain ws://; registry credentials only travel over TLS or loopback`,
-                  { reason: 'insecure' },
-                );
-              }
-              return node;
-            },
-            manifestLists: registryManifestLists ?? httpManifestLists({ fetch: registryPushFetch }),
-          });
-          imageBuildsRef = imageBuilds;
-          if (jobs) jobs.register(NODE_IMAGE_BUILD_JOB, imageBuilds.runner());
-          registerNodeSourceRoute(api, sourceTarball, bus);
-          registerRoute(api, routes.buildNodeImage, { repos: db.repos }, ({ params, body, principal }) => {
-            if (!jobs) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
-            return imageBuilds.enqueue(jobs, params.id, body, actorOf(principal));
-          });
-          // Prebuild of the master's images for every joined arch after a deploy (task VM-553).
-          const prebuildOn = () => {
-            const global = (db.repos.config.get()?.data ?? {}) as ConfigOverrides;
-            return resolveConfig({ global }).config.registry.prebuild_node_images;
-          };
-          const prebuild = jobs
-            ? new NodeImagePrebuild({
-                nodes: () => db.repos.nodes.list(),
-                inProcess: (id) => nodeService.inProcess(id),
-                builders: (arch, target) =>
-                  nodeService
-                    .connectedNodes()
-                    .filter(
-                      (n) =>
-                        normalArch(n.arch) === arch &&
-                        (nodeService.protocolOf(n.id) ?? 0) >=
-                          (target === 'run' ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL) &&
-                        (env.nodeSecretsInsecure === true || nodeService.channelSecure(n.id)),
-                    ),
-                exists: async (repo, tag) => {
-                  const l = await nodeImages.exists(repo, tag);
-                  return l.error ? { found: null, error: l.error } : { found: l.info !== null };
-                },
-                jobs: db.repos.jobs ?? { list: () => [] },
-                enqueue: (nodeId, body, actor, opts) => imageBuilds.enqueue(jobs, nodeId, body, actor, opts),
-                build: () => masterBuildInfo,
-                runTag: () => (env.runImage ? runImageTag(env.runImage) : null),
-                now,
-              })
-            : null;
-          registerRoute(api, routes.prebuildNodeImages, { repos: db.repos }, async ({ principal }) => {
-            if (!prebuild) throw new HttpError(503, 'unavailable', 'jobs are not available on this master');
-            const pass = await prebuild.pass(actorOf(principal));
-            return { automatic: prebuildOn(), ...pass };
-          });
-          if (prebuild) {
-            const prebuildTick = async () => {
-              if (!prebuildOn()) return;
-              try {
-                const pass = await prebuild.pass();
-                const queued = pass.items.filter((i) => i.state === 'queued');
-                if (queued.length) {
-                  app.log.info(
-                    { images: queued.map((i) => `${i.image} on ${i.node_name}`) },
-                    'node image prebuild queued',
-                  );
-                }
-              } catch (err) {
-                app.log.warn({ err }, 'node image prebuild failed');
-              }
-            };
-            let prebuildFirst: NodeJS.Timeout | undefined;
-            let prebuildTimer: NodeJS.Timeout | undefined;
-            app.addHook('onReady', async () => {
-              prebuildFirst = setTimeout(() => void prebuildTick(), PREBUILD_FIRST_DELAY_MS);
-              prebuildFirst.unref();
-              prebuildTimer = setInterval(() => void prebuildTick(), PREBUILD_INTERVAL_MS);
-              prebuildTimer.unref();
-            });
-            app.addHook('onClose', async () => {
-              clearTimeout(prebuildFirst);
-              clearInterval(prebuildTimer);
-            });
-          }
-        }
       }
       if (db && nodeService) {
         const masterBuild = masterBuildInfo;
@@ -5300,80 +5107,21 @@ export async function buildApp({
           repos: db.repos,
           nodes: nodeService,
           build: () => masterBuild,
-          pull: (arch, version) => registryServiceRef?.nodeImagePull(arch, version) ?? null,
           ...(bus ? { events: bus } : {}),
-          allowInsecure: env.nodeSecretsInsecure === true,
           ...(updateDigest ? { digest: updateDigest } : {}),
         });
-        // Manual node update (task VM-448): images via the registry, self-replace, verify.
+        // Manual node update (task VM-448): the master's published images (VM-1581), self-replace, verify.
         const allowInsecure = env.nodeSecretsInsecure === true;
         const nodeUpdates = new NodeUpdates({
           repos: db.repos,
           nodes: nodeService,
           build: () => ({ ...masterBuild, version: masterBuild.version ?? VERSION }),
           ...(env.runImage ? { runImage: env.runImage } : {}),
-          refs: (arch) => {
-            // A master on a published release image (VM-1333): the node moves to the same published images.
-            const published = publishedNodeRefs(masterBuildInfo.image, env.runImage);
-            if (published) return published;
-            // The master's commit tag (VM-533): an update pulls exactly the master's build, never a moving alias.
-            const pull = registryServiceRef?.nodeImagePull(arch, masterNodeTag, undefined, [
-              'vibemachine',
-              'vibemachine-run',
-            ]);
-            if (!pull) return null;
-            const runImage = env.runImage
-              ? pull.image.replace(/\/vibemachine:[^/]*$/, `/vibemachine-run:${runImageTag(env.runImage)}-${arch}`)
-              : null;
-            return {
-              image: pull.image,
-              run_image: runImage ? runImage.toLowerCase() : null,
-              run_image_local: env.runImage ?? null,
-              registry: pull.registry,
-              username: pull.username,
-              password: pull.password,
-            };
-          },
-          exists: async (repo, tag) => {
-            if (!nodeImagesRef) return { found: null, error: 'no registry' };
-            const l = await nodeImagesRef.exists(repo, tag);
-            return l.error ? { found: null, error: l.error } : { found: l.info !== null };
-          },
-          buildImage: async (target, nodeId, ctx, opts) => {
-            if (!imageBuildsRef) throw new Error('node image builds are not available on this master');
-            const node = nodeService.load(nodeId);
-            const r = (await imageBuildsRef.runner()({
-              ...ctx,
-              params: {
-                node_id: nodeId,
-                push: true,
-                manifest: false,
-                arches: [normalArch(nodeService.mismatchOf(nodeId)?.arch ?? node.arch)],
-                ...(target === 'run' ? { target: 'run' } : {}),
-                ...(opts?.buildOnly ? { build_only: true } : {}),
-              },
-            })) as { image?: unknown } | undefined;
-            if (typeof r?.image !== 'string') throw new Error('the image build returned no image');
-            return r.image;
-          },
-          builders: (arch, target) =>
-            nodeService
-              .connectedNodes()
-              .filter(
-                (n) =>
-                  normalArch(n.arch) === arch &&
-                  (nodeService.protocolOf(n.id) ?? 0) >=
-                    (target === 'run' ? RUN_IMAGE_BUILD_PROTOCOL : IMAGE_BUILD_PROTOCOL) &&
-                  (allowInsecure || nodeService.channelSecure(n.id)),
-              ),
+          // A master on a published release image (VM-1333): the node moves to the same published images; a local
+          // build has nothing to update to (VM-1581).
+          refs: () => publishedNodeRefs(masterBuildInfo.image, env.runImage),
           ...(bus ? { events: bus } : {}),
           allowInsecure,
-          // Test only (cluster tests, task VM-466): nodes there have no Docker to build or pull the images.
-          assumeImagesPresent:
-            process.env.VIBEM_TESTING === '1' && process.env.VIBEM_TEST_NODE_UPDATE_IMAGES === 'present',
-          ...(process.env.VIBEM_TESTING === '1' && process.env.VIBEM_TEST_NODE_UPDATE_MISSING_ARCH?.trim()
-            ? { testMissingArch: normalArch(process.env.VIBEM_TEST_NODE_UPDATE_MISSING_ARCH) }
-            : {}),
           now,
         });
         // Runs in the node update queue (VM-1130); `jobs` hands the registration and the enqueues to it.

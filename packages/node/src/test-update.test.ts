@@ -38,24 +38,14 @@ describe('test update knobs (VM-466)', () => {
     expect(k.protocol()).toBeNull();
   });
 
-  it('claim another arch and fake the image build (VM-531)', async () => {
+  it('claims another arch (VM-531)', () => {
     expect(testUpdateKnobs({ VIBEM_TEST_ARCH: 's390x' }, '/x')).toBeInstanceOf(Error);
-    expect(testUpdateKnobs({ VIBEM_TEST_FAKE_IMAGE_BUILD: '1' }, '/x')).toBeInstanceOf(Error);
     expect(testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_ARCH: 's390x; rm' }, '/x')).toBeInstanceOf(Error);
-    const k = testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_ARCH: 's390x', VIBEM_TEST_FAKE_IMAGE_BUILD: '1' }, '/x');
+    const k = testUpdateKnobs({ VIBEM_TESTING: '1', VIBEM_TEST_ARCH: 's390x' }, '/x');
     if (k instanceof Error) throw k;
     expect(k.arch).toBe('s390x');
-    const lines: string[] = [];
-    const r = await k.imageBuild!({ image: 'reg/ns/vibemachine', version: '0.4.0-3ecb144f', push: true } as never, {
-      progress: (_p, l) => lines.push(...l),
-      fetchSource: () => Promise.resolve(),
-      signal: new AbortController().signal,
-    });
-    expect(r).toMatchObject({ image: 'reg/ns/vibemachine:0.4.0-3ecb144f-s390x', arch: 's390x', pushed: true });
-    expect(lines.join('\n')).toMatch(/fake image build of reg\/ns\/vibemachine:0.4.0-3ecb144f-s390x/);
     const off = testUpdateKnobs({}, '/x');
     if (off instanceof Error) throw off;
     expect(off.arch).toBeNull();
-    expect(off.imageBuild).toBeNull();
   });
 });

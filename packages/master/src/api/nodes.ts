@@ -10,7 +10,6 @@ import {
   type NodeToolChange,
   type PruneRequest,
 } from '@vibem/shared';
-import { createReadStream } from 'node:fs';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { WebSocket } from 'ws';
 import { HttpError } from '../errors.js';
@@ -28,7 +27,6 @@ import { registerRoute, type RegisterDeps } from './register.js';
 import { TOOLS_PROTOCOL } from '../nodes/service.js';
 import { autoUpdateState, type MasterBuild } from '../nodes/auto-update.js';
 import type { NodeUpdates } from '../nodes/node-update.js';
-import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 import { packagesUpdateJob } from '../nodes/packages-update.js';
 import { ENDED_RUN_STATUSES } from '../runs/service.js';
 import {
@@ -237,7 +235,6 @@ export function registerNodeRoutes(
                 node,
                 live,
                 master: build(),
-                jobs: deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? [],
               }),
               in_progress: autoUpdatePending?.(node.id) ?? null,
             },
@@ -500,43 +497,4 @@ export function registerNodeHistoryRoute(
   history: NodeResourceHistory,
 ): void {
   registerRoute(api, routes.getNodeHistory, deps, ({ params, query }) => history.list(nodes.load(params.id).id, query));
-}
-
-/**
- * `GET /nodes/source.tar.gz` (task VM-277): the master's own build context for a joined node that builds the node
- * image (`image.build`); bearer = the node's own token (other tokens 403). 404 when the master has none. Audited as
- * `node.source_served`.
- */
-export function registerNodeSourceRoute(
-  api: FastifyInstance,
-  sourceTarball: () => string | null,
-  events?: EventBus,
-): void {
-  api.get('/nodes/source.tar.gz', async (request, reply) => {
-    const grant = request.principal?.grant;
-    if (!grant) {
-      throw new HttpError(
-        401,
-        'unauthorized',
-        request.invalidToken ? 'invalid or expired API token' : 'authentication required',
-      );
-    }
-    if (grant.kind !== 'node') throw new HttpError(403, 'forbidden', 'the build context is served to nodes only');
-    const path = sourceTarball();
-    if (!path) throw HttpError.notFound('this master has no build context to serve (not running from its image)');
-    events?.publish({
-      type: 'node.source_served',
-      actor: `node:${grant.node}`,
-      node_id: grant.node,
-      summary: 'node image build context sent to a node',
-      data: { node_id: grant.node },
-    });
-    return reply
-      .headers({
-        'cache-control': 'no-store',
-        'content-disposition': 'attachment; filename="vibem-node-source.tar.gz"',
-      })
-      .type('application/gzip')
-      .send(createReadStream(path));
-  });
 }

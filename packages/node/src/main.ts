@@ -400,10 +400,10 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       io.err(`vibem-node: ${knobs.message}`);
       return 1;
     }
-    if (knobs.protocol() !== null || knobs.selfUpdate || knobs.arch || knobs.imageBuild) {
+    if (knobs.protocol() !== null || knobs.selfUpdate || knobs.arch) {
       io.err(
         `${new Date().toISOString()} TEST MODE: node update knobs (protocol ${knobs.protocol() ?? 'real'}, arch ` +
-          `${knobs.arch ?? 'real'}${knobs.imageBuild ? ', fake image builds' : ''})`,
+          `${knobs.arch ?? 'real'})`,
       );
     }
     const updater = knobs.selfUpdate
@@ -444,9 +444,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       // Inventory, Docker actions, tunnel (task 158), account wipes and the secrets policy (task 214) — shared with
       // the in-process node of a master+node master (task 254).
       ...caps,
-      ...(knobs.imageBuild ? { imageBuild: knobs.imageBuild } : {}),
       ...(io.connect ? { connect: io.connect } : cfg.ca ? { connect: pinnedWebSocketFactory(cfg.ca) } : {}),
-      ...(cfg.ca ? { masterCa: cfg.ca } : {}),
       watchdog,
       nodeLog,
       selfUpdate: (input) => updater.start(input),

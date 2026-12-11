@@ -1678,7 +1678,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   over TLS/loopback, like session secrets. The test pushes one fixed tag (`vibem-registry-test:latest`) and leaves it
   in the registry: deleting a package needs the registry's own API, and VM-209 brings the Gitea packages API. A
   pasted token is stored as `REGISTRY_TOKEN`, not as a bare `SECRET`.
-- **2026-12-01 — Joining machines pull the node image from the registry with a read-only token (task VM-268).** The
+- **2026-12-01 — Joining machines pull the node image from the registry with a read-only token (task VM-268).** *(Superseded by 2026-12-11, VM-1581.)* The
   write token (`registry.secret`) never goes to a machine being provisioned. A separate `registry.pull_secret` holds
   a read-only token; without one the pull is anonymous (public packages). The script fetches the location and login
   at run time from `GET /bootstrap/node-registry/<arch>`, authenticated by the join token it already holds, so
@@ -1686,7 +1686,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   JSON: the script runs under plain `sh` on fresh machines that may lack `jq`/`python3`. Image names are per
   architecture (`vibemachine:<version>-<arch>`); a multi-arch manifest tag may come with VM-269 but is not needed to
   select by architecture.
-- **2026-12-01 — Machines never build the node image themselves; the build-on-target path is removed (task VM-181).**
+- **2026-12-01 — Machines never build the node image themselves; the build-on-target path is removed (task VM-181).** *(Registry and node-build parts superseded by 2026-12-11, VM-1581.)*
   Owner decision 2026-11-30 after the Steam Deck check: Debian's Docker 26.1 / buildx 0.13 could not load the
   source tarball from stdin ("no http response from session"), the GitHub fallbacks had neither the commit nor the
   tag, and a 10–30 min build on a machine being provisioned is fragile anyway. The entry of 2026-11-30 above is
@@ -2346,7 +2346,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   alias. Cleanup keeps the master's commit and the newest other build per architecture plus whatever an alias names.
   The run image keeps its `<instance>-<sha>` tag from the deploy scripts. SPEC §17.40 "Build identity".
 - **2026-12-03 — A node refused for its protocol builds its own update image over a build-only connection (task
-  VM-531).** After a protocol bump the only node of a foreign architecture is cordoned for the mismatch and was the only
+  VM-531).** *(Superseded by 2026-12-11, VM-1581.)* After a protocol bump the only node of a foreign architecture is cordoned for the mismatch and was the only
   machine that could build its new image natively (rule 4), so `node update` failed with "no amd64 builder". Instead of
   a new message the master holds the refused node's next connection open for `image.build` alone: the build existed
   since protocol 30 and nodes handle it before `welcome`, so nodes of older protocols (back to 30) take part without an
@@ -2519,7 +2519,7 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   cgroup limit; heap in the heartbeat and its problem/health item. Owner request (via controller): the default node
   limit is 512 MB everywhere (compose, the provisioned `docker run`, docs; join commands use the compose file). This
   supersedes VM-551's "256 MB stays". Existing nodes keep their limit until their container is recreated.
-- **2026-12-03 — The master prebuilds its node and run images for joined architectures, on by default (task VM-553).**
+- **2026-12-03 — The master prebuilds its node and run images for joined architectures, on by default (task VM-553).** *(Superseded by 2026-12-11, VM-1581.)*
   Part 3 of VM-531: after a deploy the master queues `node.image_build` for every architecture of a joined remote node
   whose image of the master's commit is not in the registry, on a connected node of that arch, while it still speaks
   the previous protocol. Chosen over a deploy hook: deploys are installation-specific (companion scripts) and the
@@ -4608,3 +4608,19 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   would drop and an owner-only "Mirror diverged" item whose **Reset mirror to source** force-pushes with a lease on the
   head shown (CLI `push-mirror --reset <sha>`). A mirror marked `force` (one-way, for backups nobody should write to)
   resets on its own. Every reset is in the activity log with the dropped commits (`repo.mirror_reset`).
+- **2026-12-11 (owner) — VibeMachine's own images come only from GHCR; nodes no longer build them (task VM-1581).**
+  The master, node and run images are the published, digest-pinned `ghcr.io/vibemachine-hq/vibemachine[-run]:vX@sha256:…`.
+  Building them on nodes into the platform registry is given up: `vibem node image build` (with `--all-arches`),
+  `build-line` and `ls`, `POST /nodes/:id/image-build`, `GET /registry/node-images`, `POST
+  /registry/node-images/prebuild`, `POST /registry/node-image-bootstrap`, `GET /nodes/source.tar.gz` and `GET
+  /bootstrap/build-node-image/<token>[/source.tar.gz]` are removed, and so are the master image's
+  `/app/node-source.tar.gz`, the prebuild pass and `registry.prebuild_node_images`, the `node.image_build` job and the
+  `image.build` / `image.build_cancel` protocol messages with the node's handler, the build-only connection, and the
+  Node images cards (Settings › Registry, the node page). `node update` and auto-update hand the node the published
+  refs the master runs itself (`VIBEM_IMAGE`, `VIBEM_RUN_IMAGE`), pulled anonymously, without a registry lookup or
+  build; a master on a local build answers 409 `local_build` (auto-update: the same reason, nothing done) and its
+  nodes are updated with the deploy scripts. `GET /bootstrap/node-registry/<arch>` returns the master's published ref
+  (anonymous, no CA) and 404 on a local build (the script then loads the image from the master or pulls); join tokens
+  have no access to the built-in registry any more. The built-in registry stays for project images (build/push, cleanup, usage) with its CA trust on nodes. Supersedes the
+  registry join of 2026-12-01 (VM-268) and the registry/node-build parts of 2026-12-01 (VM-181), the build-only
+  connection (VM-531) and the prebuild (VM-553) of 2026-12-03.

@@ -38,7 +38,6 @@ beforeAll(async () => {
     tokens,
     apiGrant: (s) =>
       s === OWNER ? { kind: 'owner' } : s === NODE ? { kind: 'node' } : s === JOIN ? { kind: 'join' } : undefined,
-    nodeImageRepo: () => 'vibemachine/vibemachine',
   });
   // Retries EADDRINUSE: another worker may take the port between the check and the bind (VM-730).
   const port = await listenOnTestPort((p) => app.listen({ port: p, host: '127.0.0.1' }));
@@ -99,16 +98,16 @@ describe('built-in registry: base and auth', () => {
     expect((await fetch(`${base}/v2/`, { headers: { authorization: basic('wrong') } })).status).toBe(401);
   });
 
-  it('a join token pulls only the node image; a node token pulls and pushes but never deletes', async () => {
+  it('a join token gets nothing (VM-1581); a node token pulls and pushes but never deletes', async () => {
     const img = await pushImage('vibemachine/vibemachine', '1.0.0-arm64');
     await pushImage('vibemachine/proj-run', 'k1');
     const join = { authorization: basic(JOIN) };
     expect((await fetch(`${base}/v2/vibemachine/vibemachine/manifests/1.0.0-arm64`, { headers: join })).status).toBe(
-      200,
+      401,
     );
-    expect((await fetch(`${base}/v2/vibemachine/proj-run/manifests/k1`, { headers: join })).status).toBe(403);
+    expect((await fetch(`${base}/v2/vibemachine/proj-run/manifests/k1`, { headers: join })).status).toBe(401);
     const push = await fetch(`${base}/v2/vibemachine/vibemachine/blobs/uploads/`, { method: 'POST', headers: join });
-    expect(push.status).toBe(403);
+    expect(push.status).toBe(401);
     const node = { authorization: basic(NODE) };
     expect((await fetch(`${base}/v2/vibemachine/other/blobs/uploads/`, { method: 'POST', headers: node })).status).toBe(
       202,

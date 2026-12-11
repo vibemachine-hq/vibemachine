@@ -58,7 +58,6 @@ import { NodeSystemCard } from './NodeSystemCard.js';
 import { NodeLogsCard } from './NodeLogsCard.js';
 import { NodeHistoryCard } from './NodeHistoryCard.js';
 import { NodeSettingsCard } from './NodeSettingsCard.js';
-import { NodeImageCard } from './NodeImageCard.js';
 import { NodePackagesCard, UpdateAllPackagesButton } from './NodePackagesCard.js';
 import { NodeToolsTab } from './tools/NodeToolsTab.js';
 import { NodeUpdateBanner, NodeUpdateCard, UpdatePill } from './NodeUpdateCard.js';
@@ -752,14 +751,13 @@ function NodeDetail() {
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           <div className="flex min-w-0 flex-col gap-4">
             <NodeSystemCard node={n} />
-            {/* A card like System and Node image (VM-705), not a bare heading over a dashed box. */}
+            {/* A card like System (VM-705), not a bare heading over a dashed box. */}
             <section aria-label="Docker" className="min-w-0">
               <ContainersPanel nodeId={n.id} card="Docker" />
             </section>
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             <NodeUpdateCard node={n} />
-            <NodeImageCard node={n} />
             <NodeDeployTargetsCard node={n} />
           </div>
         </div>

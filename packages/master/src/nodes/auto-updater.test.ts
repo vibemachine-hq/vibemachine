@@ -7,7 +7,7 @@ import { AUTO_UPDATE_PENDING_MS, AUTO_UPDATE_RETRY_MS, NodeAutoUpdater, autoUpda
 
 const C_OLD = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
 const C_NEW = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
-const IMAGE = 'reg.example/vibemachine/vibemachine:0.4.0-arm64';
+const IMAGE = `ghcr.io/vibemachine-hq/vibemachine:v0.4.0@sha256:${'b'.repeat(64)}`;
 const TZ = 'UTC';
 // Wednesday 2026-12-02 03:00 UTC.
 const T0 = Date.parse('2026-12-02T03:00:00.000Z');
@@ -15,7 +15,6 @@ const T0 = Date.parse('2026-12-02T03:00:00.000Z');
 let mdb: MasterDatabase;
 let now: number;
 let live: Map<string, { commit: string | null }>;
-let secure: boolean;
 let calls: { nodeId: string; input: Record<string, unknown> }[];
 let answer: () => Promise<unknown>;
 let events: { type: string; summary: string }[];
@@ -25,28 +24,20 @@ beforeEach(() => {
   mdb = memoryDb();
   now = T0;
   live = new Map();
-  secure = true;
   calls = [];
   events = [];
   answer = () => Promise.resolve({ container: 'vibem-node', from_image: 'a', to_image: IMAGE, helper: 'h' });
-  const job = mdb.repos.jobs.create({ kind: 'node.image_build', scope: 'node', created_by: 'owner' });
-  mdb.repos.jobs.update(job.id, {
-    status: 'succeeded',
-    result: { pushed: true, arch: 'arm64', image: IMAGE, commit: C_NEW } as never,
-  });
   updater = new NodeAutoUpdater({
     repos: mdb.repos,
     nodes: {
       liveBuild: (id) => live.get(id) ?? null,
       connected: (id) => live.has(id),
-      channelSecure: () => secure,
       selfUpdate: (nodeId, input) => {
         calls.push({ nodeId, input: input as unknown as Record<string, unknown> });
         return answer() as never;
       },
     },
-    build: () => ({ version: '0.4.0', commit: C_NEW, dirty: false, release: false }),
-    pull: () => ({ registry: 'reg.example', username: 'pull', password: 'pw' }),
+    build: () => ({ version: '0.4.0', commit: C_NEW, dirty: false, release: false, image: IMAGE }),
     events: { publish: (e) => (events.push({ type: e.type, summary: e.summary ?? '' }), undefined as never) },
     now: () => now,
   });
@@ -64,12 +55,10 @@ const healthOpen = (id: string) =>
   mdb.repos.inbox.list({}).filter((i) => i.dedup_key === autoUpdateKey(id) && i.status === 'open');
 
 describe('NodeAutoUpdater (VM-440)', () => {
-  it('updates an idle node in its window: cordoned, node.self_update with the pull credentials, then back on the target', async () => {
+  it('updates an idle node in its window: cordoned, node.self_update of the published image (anonymous), then back on the target', async () => {
     const n = node('pi');
     await updater.tick(TZ);
-    expect(calls).toEqual([
-      { nodeId: n.id, input: { image: IMAGE, registry: 'reg.example', username: 'pull', password: 'pw' } },
-    ]);
+    expect(calls).toEqual([{ nodeId: n.id, input: { image: IMAGE, registry: null, username: null, password: null } }]);
     expect(status(n.id)).toBe('cordoned');
     expect(updater.pendingOf(n.id)).toMatchObject({ version: '0.4.0', commit: C_NEW });
     expect(events.map((e) => e.type)).toEqual(['node.auto_update.started']);
@@ -86,27 +75,24 @@ describe('NodeAutoUpdater (VM-440)', () => {
     });
   });
 
-  it('a master on a published image: the node pulls it anonymously, even over plain ws:// (VM-1333)', async () => {
-    const ghcr = 'ghcr.io/vibemachine-hq/vibemachine:v0.4.0';
-    secure = false;
-    const published = new NodeAutoUpdater({
+  it('a master on a local build updates no node (VM-1581)', async () => {
+    const local = new NodeAutoUpdater({
       repos: mdb.repos,
       nodes: {
         liveBuild: (id) => live.get(id) ?? null,
         connected: (id) => live.has(id),
-        channelSecure: () => secure,
         selfUpdate: (nodeId, input) => {
           calls.push({ nodeId, input: input as unknown as Record<string, unknown> });
           return answer() as never;
         },
       },
-      build: () => ({ version: '0.4.0', commit: C_NEW, dirty: false, release: true, image: ghcr }),
-      pull: () => ({ registry: 'reg.example', username: 'pull', password: 'pw' }),
+      build: () => ({ version: '0.4.0', commit: C_NEW, dirty: false, release: true, image: 'vibemachine:dev' }),
       now: () => now,
     });
-    const n = node('pi', { 'maintenance.auto_update': 'stable' });
-    await published.tick(TZ);
-    expect(calls).toEqual([{ nodeId: n.id, input: { image: ghcr, registry: null, username: null, password: null } }]);
+    const n = node('pi');
+    await local.tick(TZ);
+    expect(calls).toEqual([]);
+    expect(status(n.id)).toBe('ready');
   });
 
   it('leaves alone: channel off, up to date, busy, outside its window, not ready, not connected', async () => {
@@ -162,19 +148,12 @@ describe('NodeAutoUpdater (VM-440)', () => {
     expect(healthOpen(n.id)).toEqual([]);
   });
 
-  it('not back on the target in time: failed, uncordoned; plain ws:// with a password: not sent', async () => {
+  it('not back on the target in time: failed, uncordoned', async () => {
     const n = node('pi');
     await updater.tick(TZ);
     now += AUTO_UPDATE_PENDING_MS + 1000;
     await updater.tick(TZ);
     expect(status(n.id)).toBe('ready');
     expect(healthOpen(n.id)[0]!.context).toMatch(/was not back on 0.4.0 \(bbbbbbbb\) within 10 min/);
-
-    const plain = node('plain');
-    secure = false;
-    await updater.tick(TZ);
-    expect(calls.map((c) => c.nodeId)).toEqual([n.id]);
-    expect(status(plain.id)).toBe('ready');
-    expect(healthOpen(plain.id)[0]!.context).toMatch(/registry credentials only travel over TLS or loopback/);
   });
 });

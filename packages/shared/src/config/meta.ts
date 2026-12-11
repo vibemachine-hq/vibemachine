@@ -1193,7 +1193,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.kind': {
       label: 'Registry kind',
       description:
-        'Where built images live (run images, images pipeline steps build, the node image per architecture). builtin = ' +
+        'Where images projects build live (run images, images pipeline steps build; VibeMachine itself comes from ' +
+        'GHCR). builtin = ' +
         "the master's own registry on its port, TLS with the internal CA (default); none = each node keeps the images " +
         'it builds; gitea = the Packages registry of a Gitea git provider; ' +
         'external = any OCI registry (GHCR, Docker Hub, Harbor, …). Settings › Registry has a Test.',
@@ -1250,22 +1251,12 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'registry.pull_secret': {
       label: 'Registry pull token',
       description:
-        'Vault secret with a read-only token that machines joining as nodes use to pull the node image. Empty = they ' +
-        'pull anonymously (public packages); the write token never leaves the master for a join.',
+        'Vault secret with a read-only token for pulls from the registry. Empty = anonymous pulls (public packages); ' +
+        'the write token never leaves the master for a pull.',
       control: { kind: 'secret' },
       effect: 'immediate',
       risk: 'careful',
       nullLabel: 'anonymous pull',
-    },
-    'registry.prebuild_node_images': {
-      label: 'Prebuild node images',
-      description:
-        "After a deploy, build the master's node image (and run image) for every architecture of a joined node that " +
-        'the registry lacks, on a connected node of that architecture, while the nodes still run the previous ' +
-        'version. A later node update then finds its images instead of building them. Off = they are built when a ' +
-        'node updates.',
-      control: sw,
-      effect: 'immediate',
     },
     'resources.limits.cpus': {
       label: 'CPU limit per run',
@@ -2528,7 +2519,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.registry': {
       label: 'Container registry',
       description:
-        'The registry integration for run, deploy and node images (kind registry). Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'The registry integration for run and deploy images (kind registry). Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
       control: text,
       effect: 'immediate',
       nullLabel: 'not set',

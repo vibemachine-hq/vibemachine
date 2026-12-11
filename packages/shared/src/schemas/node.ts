@@ -74,8 +74,6 @@ export const NodeUpdateResult = named(
     from: z.object({ version: z.string(), commit: z.string().nullable(), proto: z.int().nullable() }),
     to: z.object({ version: z.string(), commit: z.string().nullable(), proto: z.int() }),
     images: z.object({ node: z.string().nullable(), run: z.string().nullable() }),
-    /** Images the job had to build first (`<ref>` per target). */
-    built: z.array(z.object({ target: z.enum(['node', 'run']), image: z.string(), on: z.string() })),
     smoke: z.array(NodeUpdateCheck),
   }),
 );

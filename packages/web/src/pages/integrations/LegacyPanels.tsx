@@ -14,7 +14,6 @@ import { AccountsPage } from '../AccountsPage.js';
 import { McpSettings } from '../mcp/McpSettings.js';
 import { GitSettings } from '../settings/GitSettings.js';
 import { ConfigGroup, useGlobalSettingsEditing } from '../settings/GlobalSettings.js';
-import { NodeImagesCard } from '../settings/NodeImagesCard.js';
 import { NotificationChannels } from '../settings/NotificationsSettings.js';
 import { RegistrySettings } from '../settings/RegistrySettings.js';
 import { RegistryUsageCard } from '../settings/RegistryUsageCard.js';
@@ -55,8 +54,6 @@ export function LegacyPanel({ tab, onAdd }: { tab: string; onAdd?: () => void })
             <>
               <RegistrySettings rows={rows} editing={editing} layer="global" />
               <RegistryUsageCard />
-              <NodeImagesCard />
-              <NodeImagesCard target="run" />
             </>
           )}
         </ConfigPanel>
