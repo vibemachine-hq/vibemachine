@@ -9,9 +9,9 @@
  *   candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop (`.github/workflows/nightly.yml`),
  *   so never older than the newest stable. A release or rc has its GitHub release notes (since the previous release,
  *   VM-1477); a nightly published as a GitHub pre-release (VM-1476) has its notes too (since the previous
- *   pre-release); an older nightly without one: its commit is the git tag `nightly` (moved by the workflow once its
- *   images are out) and its notes are the commit subjects since the running build. Newer = a higher version than the
- *   running build's (build metadata `+<sha>` ignored).
+ *   pre-release); a nightly whose pre-release has no notes: its commit is its own immutable git tag
+ *   `X.Y.Z-nightly.YYYYMMDD` (VM-1588: no moving `nightly` tag) and its notes are the commit subjects since the running
+ *   build. Newer = a higher version than the running build's (build metadata `+<sha>` ignored).
  * - "Available" is recomputed against the running build on every read, so a master that was just updated stops
  *   offering its own version before the next check.
  * Nothing is installed by the check, nor by anything else in the master (VM-1582: the owner runs the update command).
@@ -40,8 +40,6 @@ const MANIFEST_ACCEPT = [
 const STABLE_TAG = /^v(\d+\.\d+\.\d+)$/;
 const RC_TAG = /^v(\d+\.\d+\.\d+-rc\.\d+)$/;
 const NIGHTLY_TAG = /^(\d+\.\d+\.\d+-nightly\.(\d{4})(\d{2})(\d{2}))$/;
-/** The git tag on the newest nightly's commit (`.github/workflows/nightly.yml`). */
-export const NIGHTLY_REF = 'nightly';
 
 export interface UpdatesConfig {
   check: boolean;
@@ -74,7 +72,7 @@ export interface ReleaseSource {
     tag: string,
     signal?: AbortSignal,
   ): Promise<{ notes: string | null; url: string | null; published_at: string | null; commit: string | null } | null>;
-  /** The commit a ref (a branch or tag such as `nightly`) points at; null when there is no such ref. */
+  /** The commit a ref (a branch or a tag such as `0.5.1-nightly.20261209`) points at; null when there is no such ref. */
   commit(ref: string, signal?: AbortSignal): Promise<SourceCommit | null>;
   /** How `head` relates to `base` (null: unknown, e.g. `base` is no commit of the repo) and the commits in between. */
   compare(
@@ -507,8 +505,8 @@ export class MasterReleaseCheck {
         },
       };
     }
-    // Else its commit: the `nightly` git tag older workflows moved after publishing (best effort; gone since VM-1476).
-    const head = await source.commit(NIGHTLY_REF).catch(() => null);
+    // Else the commit of its own git tag (immutable, VM-1588) and the commits since the running build.
+    const head = await source.commit(newest.tag).catch(() => null);
     const base = this.deps.build.commit;
     const cmp = head && base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;
     return {

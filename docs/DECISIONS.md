@@ -4670,3 +4670,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   heavy GitLab suite (VM-1149) is dropped; the live GitLab contract runs on demand, while GitHub Nightly runs the gate
   and e2e with replayed contracts only. Closed-lane decisions, one-off v0.5.0 decisions, the M5 pause and the main
   history rewrite are done/history.
+
+- **2026-12-11 — Nightly tags are immutable (task VM-1588).** The release flow of 2026-12-10 keeps nightlies on
+  immutable `X.Y.Z-nightly.YYYYMMDD` tags. `scripts/image-release.mjs` looks the day's nightly tag up with the release
+  tag; when it is on another commit, a second main push of that day publishes its images as `sha-<short>`, `main` and
+  `nightly` only, with no dated image tag, git tag or pre-release, and a notice in the run. The prerelease job never
+  forces a tag. The update check no longer falls back to the moving git tag `nightly`: a nightly whose pre-release has
+  no notes takes its commit from its own tag. Supersedes "a second main push on one day moves that day's tag" of the
+  2026-12-10 pre-release entry (VM-1476).

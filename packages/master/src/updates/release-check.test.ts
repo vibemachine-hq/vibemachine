@@ -138,7 +138,7 @@ describe('the prerelease channel (VM-1360)', () => {
     expect(v(['main', 'latest'])).toBeUndefined();
   });
 
-  it('a nightly: its commit from the nightly git tag, notes from the compare, the date', async () => {
+  it('a nightly without pre-release notes: its commit from its own tag, notes from the compare, the date', async () => {
     const compare = vi.fn(async () => ({
       status: 'ahead' as const,
       commits: [
@@ -156,8 +156,8 @@ describe('the prerelease channel (VM-1360)', () => {
     const { c } = checker({
       config: { channel: 'prerelease' },
       source: fakeSource({
-        tags: async () => ['v0.5.0', '0.5.1-nightly.20261208', '0.5.1-nightly.20261209', 'nightly', 'sha-bbbbbbbb'],
-        // No GitHub pre-release of the nightly (before VM-1476).
+        tags: async () => ['v0.5.0', '0.5.1-nightly.20261208', '0.5.1-nightly.20261209', 'sha-bbbbbbbb'],
+        // No GitHub pre-release of the nightly (yet).
         release: async () => null,
         commit,
         compare,
@@ -165,7 +165,9 @@ describe('the prerelease channel (VM-1360)', () => {
       build: { version: '0.5.0+aaaaaaaa', commit: SHA('a') },
     });
     const s = await c.check();
-    expect(commit).toHaveBeenCalledWith('nightly');
+    // The nightly's own immutable tag, never a moving `nightly` tag (VM-1588).
+    expect(commit).toHaveBeenCalledWith('0.5.1-nightly.20261209');
+    expect(commit).not.toHaveBeenCalledWith('nightly');
     expect(compare).toHaveBeenCalledWith(SHA('a'), SHA('b'));
     expect(s.latest).toMatchObject({
       version: '0.5.1-nightly.20261209',
@@ -182,7 +184,7 @@ describe('the prerelease channel (VM-1360)', () => {
 
   it('a nightly with a GitHub pre-release shows its notes: the changes since the previous pre-release (VM-1477)', async () => {
     const source = fakeSource({
-      tags: async () => ['v0.5.0', '0.5.1-nightly.20261209', '0.5.1-nightly.20261210', 'nightly'],
+      tags: async () => ['v0.5.0', '0.5.1-nightly.20261209', '0.5.1-nightly.20261210'],
       commit: async (ref) =>
         ref === '0.5.1-nightly.20261210' ? { sha: SHA('c'), message: 'x', date: null, url: null } : null,
       compare: vi.fn(async () => null),
@@ -199,7 +201,6 @@ describe('the prerelease channel (VM-1360)', () => {
       published_at: '2026-12-08T10:00:00Z',
     });
     expect(source.calls).toContain('release 0.5.1-nightly.20261210');
-    expect(source.calls).not.toContain('commit nightly');
     expect(source.compare).not.toHaveBeenCalled();
   });
 
@@ -413,17 +414,17 @@ describe('githubReleaseSource', () => {
 
   it('a GitHub error is an error, not "no release"', async () => {
     const fetch = vi.fn(async () => new Response('rate limited', { status: 403 }));
-    await expect(githubReleaseSource({ fetch }).commit('nightly')).rejects.toThrow('answered 403');
+    await expect(githubReleaseSource({ fetch }).commit('0.5.1-nightly.20261209')).rejects.toThrow('answered 403');
   });
 
-  it('a ref that does not exist is null (no nightly yet)', async () => {
+  it('a ref that does not exist is null', async () => {
     const fetch = vi.fn(async (url: string) =>
-      url.endsWith('/commits/nightly')
+      url.endsWith('/commits/0.5.1-nightly.20261209')
         ? new Response('{}', { status: 422 })
         : Response.json({ sha: SHA('b'), html_url: 'u', commit: { message: 'm', committer: { date: 'd' } } }),
     );
     const source = githubReleaseSource({ fetch });
-    expect(await source.commit('nightly')).toBeNull();
+    expect(await source.commit('0.5.1-nightly.20261209')).toBeNull();
     expect(await source.commit('develop')).toEqual({ sha: SHA('b'), message: 'm', date: 'd', url: 'u' });
   });
 });

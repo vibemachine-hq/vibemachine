@@ -25,6 +25,7 @@ describe('image release metadata (VM-61)', () => {
       built_at: '2026-12-05T12:00:00.000Z',
       nightly: '0.5.1-nightly.20261205',
       skip: false,
+      notice: '',
     });
     // During an rc phase: the rc's core.
     expect(imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.6.0-rc.1', now }).nightly).toBe(
@@ -51,6 +52,26 @@ describe('image release metadata (VM-61)', () => {
     // The tag's own run is unaffected.
     const tag = imageRelease({ ref: 'refs/tags/v0.5.0', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
     expect(tag).toMatchObject({ tags: ['sha-01234567', 'v0.5.0', 'latest'], push: true, skip: false });
+  });
+
+  it("a second main push on one day leaves that day's nightly tag alone: no dated tag, no pre-release (VM-1588)", () => {
+    const other = 'e'.repeat(40);
+    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now, nightlyTagCommit: other });
+    expect(r).toMatchObject({
+      tags: ['sha-01234567', 'main', 'nightly'],
+      push: true,
+      skip: false,
+      nightly: '',
+      version: '0.5.1-nightly.20261205',
+      ident: '0.5.1-nightly.20261205+01234567',
+    });
+    expect(r.notice).toBe(
+      '0.5.1-nightly.20261205 is already tagged on eeeeeeee: 01234567 is published as sha-01234567, main and nightly, without a pre-release',
+    );
+    // A re-run of the commit that owns the tag publishes as usual.
+    const again = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now, nightlyTagCommit: SHA });
+    expect(again).toMatchObject({ nightly: '0.5.1-nightly.20261205', notice: '' });
+    expect(again.tags).toContain('0.5.1-nightly.20261205');
   });
 
   it('tagCommit reads git ls-remote output, the peeled commit of an annotated tag first', () => {
@@ -92,6 +113,15 @@ describe('image release metadata (VM-61)', () => {
       expect(out).toContain('push=false\n');
       expect(out).toMatch(/^tags=$/m);
       expect(run(first)).toContain('skip=false\n');
+      // Today's nightly tag on another commit (VM-1588): no pre-release; on this commit (a re-run): as usual.
+      const day = /^nightly=(.+)$/m.exec(run(first))?.[1];
+      expect(day).toMatch(/-nightly\.\d{8}$/);
+      git('tag', day, second);
+      const taken = run(first);
+      expect(taken).toMatch(/^nightly=$/m);
+      expect(taken).toContain(`::notice::${day} is already tagged on ${second.slice(0, 8)}`);
+      git('tag', '-f', day, first);
+      expect(run(first)).toContain(`nightly=${day}\n`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

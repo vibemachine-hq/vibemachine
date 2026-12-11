@@ -57,8 +57,9 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
   job *Nightly pre-release* (VM-1476) tags the commit `X.Y.Z-nightly.YYYYMMDD` (install.sh `--version` and the
   self-update of install.sh installs read the compose files and install.sh by that name) and publishes a GitHub
   pre-release of it (never Latest: the newest stable release stays Latest) with the same files as a release and the
-  changes since the previous pre-release as notes ([Release notes](#release-notes)). A second push on the same day
-  moves that day's tag and replaces its pre-release. Masters on the `prerelease` channel offer it with those notes.
+  changes since the previous pre-release as notes ([Release notes](#release-notes)). Nightly tags are immutable
+  (VM-1588): a second main push on the same day leaves that day's tag and pre-release untouched; its images get only
+  `sha-<short>`, `main` and `nightly`, and the *Release metadata* job says so in a notice. Masters on the `prerelease` channel offer it with those notes.
   The newest 14 nightlies are kept: `scripts/prune-nightlies.sh` (same job) deletes older nightly pre-releases with
   their git tags, and older nightly tags without a pre-release (`VIBEM_NIGHTLY_KEEP`, `DRY_RUN=1` to see what it
   would delete); releases, rcs and the images on GHCR stay. The moving git tag `nightly` of earlier builds is gone

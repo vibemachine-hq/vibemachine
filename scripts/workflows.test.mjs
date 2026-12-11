@@ -201,7 +201,7 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(job).toMatch(/^ {6}contents: write$/m);
     expect(job).toMatch(/^ {10}fetch-depth: 0$/m);
     const order = [
-      'git push -f origin "refs/tags/$TAG"',
+      'git push origin "refs/tags/$TAG"',
       'node scripts/release.mjs assets --tag "$TAG" --out release --repo "$GITHUB_REPOSITORY"',
       'run: scripts/github-release.sh release',
       "VIBEM_RELEASE_IMAGES_DONE: '1'",
@@ -209,6 +209,8 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     ].map((s) => job.indexOf(s));
     expect(order.every((i) => i > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // Nightly tags are immutable (VM-1588): never forced.
+    expect(job).not.toMatch(/git tag -f|git push -f|--force/);
     // The moving git tag `nightly` is only removed, never pushed again.
     expect(job).not.toMatch(/git tag -f nightly|refs\/tags\/nightly(?!\s*>|;)/);
     expect(job).toContain('git push origin :refs/tags/nightly');

@@ -17,12 +17,19 @@
 // carries it, that run publishes nothing (`skip=true`, `push=false`): the tag's run publishes the commit's images, and
 // the two never write the same `sha-<short>`. images.yml also serialises both runs (one concurrency group per commit),
 // so a main run that started before the tag was pushed finishes before the tag run moves `sha-<short>` to the release.
+// Nightly tags are immutable (VM-1588, release flow of 2026-12-10): the same option looks the day's nightly tag
+// X.Y.Z-nightly.YYYYMMDD up too; when it is on another commit (a second main push that day) the build publishes
+// `sha-<short>`, `main` and `nightly` only, with `nightly` empty: no dated image tag, no git tag, no pre-release, and a
+// `notice` says so. The same commit (a re-run) publishes as usual.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildIdent } from './build-info.mjs';
 import { NIGHTLY_TAG, nightlyVersion } from './nightly.mjs';
+
+/** The git tags `git ls-remote` lists for `tag` (an annotated tag's peeled line included). */
+const lsRemoteRefs = (tag) => [`refs/tags/${tag}`, `refs/tags/${tag}^{}`];
 
 /** The branch whose pushes are the pre-release (VM-1386). */
 export const PRERELEASE_BRANCH = 'main';
@@ -46,14 +53,26 @@ export function tagCommit(out, tag) {
 
 /**
  * Tags and build stamp of one image build.
- * @param {{ref: string, sha: string, version: string, event?: string, now?: Date, releaseTagCommit?: string}} input
- *   `releaseTagCommit`: the commit of the tag v<version> ('' when it does not exist or was not looked up)
+ * @param {{ref: string, sha: string, version: string, event?: string, now?: Date, releaseTagCommit?: string,
+ *   nightlyTagCommit?: string}} input
+ *   `releaseTagCommit`: the commit of the tag v<version> ('' when it does not exist or was not looked up);
+ *   `nightlyTagCommit`: the commit of the git tag of this build's nightly version ({@link nightlyVersion} of `now`;
+ *   '' when it does not exist or was not looked up)
  * @returns {{commit: string, short: string, tags: string[], push: boolean, release: boolean, version: string,
- *   ident: string, built_at: string, nightly: string, skip: boolean}} `version`: the stamped version (a pre-release's
- *   nightly version); `nightly`: the pre-release version, '' for anything else; `skip`: a main push of a release
- *   commit, built and published by its tag's run only (VM-1474)
+ *   ident: string, built_at: string, nightly: string, skip: boolean, notice: string}} `version`: the stamped version
+ *   (a pre-release's nightly version); `nightly`: the pre-release to publish, '' for anything else (also when that
+ *   day's nightly tag is on another commit, VM-1588); `skip`: a main push of a release commit, built and published by
+ *   its tag's run only (VM-1474); `notice`: why a main push publishes no pre-release ('' otherwise)
  */
-export function imageRelease({ ref, sha, version, event = 'push', now = new Date(), releaseTagCommit = '' }) {
+export function imageRelease({
+  ref,
+  sha,
+  version,
+  event = 'push',
+  now = new Date(),
+  releaseTagCommit = '',
+  nightlyTagCommit = '',
+}) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? '')) throw new Error(`not a full commit sha: ${sha}`);
   const short = sha.slice(0, 8);
   const tags = [`sha-${short}`];
@@ -61,6 +80,7 @@ export function imageRelease({ ref, sha, version, event = 'push', now = new Date
   let push = false;
   let stamped = version;
   let nightly = '';
+  let notice = '';
   if (ref.startsWith('refs/tags/')) {
     const tag = ref.slice('refs/tags/'.length);
     if (tag !== `v${version}`) {
@@ -85,12 +105,20 @@ export function imageRelease({ ref, sha, version, event = 'push', now = new Date
       built_at: now.toISOString(),
       nightly: '',
       skip: true,
+      notice: `${short} carries v${version}: its tag's run publishes it`,
     };
   } else if (ref === `refs/heads/${PRERELEASE_BRANCH}`) {
     push = event === 'push' || event === 'workflow_dispatch';
-    nightly = nightlyVersion(version, now, { released: !!releaseTagCommit });
-    stamped = nightly;
-    tags.push(PRERELEASE_BRANCH, NIGHTLY_TAG, nightly);
+    const day = nightlyVersion(version, now, { released: !!releaseTagCommit });
+    stamped = day;
+    tags.push(PRERELEASE_BRANCH, NIGHTLY_TAG);
+    if (nightlyTagCommit && nightlyTagCommit !== sha) {
+      // Nightly tags are immutable (VM-1588): today's pre-release stays on the commit it was cut from.
+      notice = `${day} is already tagged on ${nightlyTagCommit.slice(0, 8)}: ${short} is published as sha-${short}, main and nightly, without a pre-release`;
+    } else {
+      nightly = day;
+      tags.push(nightly);
+    }
   }
   // Pull requests and other branches build and smoke-test only.
   const ident = buildIdent({ version: stamped, commit: sha, dirty: false });
@@ -105,6 +133,7 @@ export function imageRelease({ ref, sha, version, event = 'push', now = new Date
     built_at: now.toISOString(),
     nightly,
     skip: false,
+    notice,
   };
 }
 
@@ -113,27 +142,34 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let out;
   try {
     const at = process.argv.indexOf('--release-tags-from');
+    const now = new Date();
     let releaseTagCommit = '';
+    let nightlyTagCommit = '';
     if (at > 0) {
       const remote = process.argv[at + 1];
       if (!remote) throw new Error('--release-tags-from needs a remote');
-      const tag = `v${version}`;
-      const listed = execFileSync('git', ['ls-remote', '--tags', remote, `refs/tags/${tag}`, `refs/tags/${tag}^{}`], {
-        encoding: 'utf8',
-      });
-      releaseTagCommit = tagCommit(listed, tag);
+      const lookUp = (tag) =>
+        tagCommit(
+          execFileSync('git', ['ls-remote', '--tags', remote, ...lsRemoteRefs(tag)], { encoding: 'utf8' }),
+          tag,
+        );
+      releaseTagCommit = lookUp(`v${version}`);
+      nightlyTagCommit = lookUp(nightlyVersion(version, now, { released: !!releaseTagCommit }));
     }
     out = imageRelease({
       ref: process.env.GITHUB_REF ?? '',
       sha: process.env.GITHUB_SHA ?? '',
       version,
       event: process.env.GITHUB_EVENT_NAME ?? 'push',
+      now,
       releaseTagCommit,
+      nightlyTagCommit,
     });
   } catch (err) {
     console.error(`::error::${err.message}`);
     process.exit(1);
   }
+  if (out.notice) console.log(`::notice::${out.notice}`);
   const lines = Object.entries(out).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(' ') : String(v)}`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `${lines.join('\n')}\n`);
   console.log(lines.join('\n'));

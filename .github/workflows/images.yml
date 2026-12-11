@@ -12,7 +12,9 @@
 #                     images are published the commit gets the git tag `X.Y.Z-nightly.YYYYMMDD` (install.sh and the
 #                     install.sh self-update fetch a version's files by its tag name) and a GitHub pre-release with
 #                     the notes since the previous pre-release and the release files (VM-1476/VM-1477, job
-#                     prerelease); the newest 14 nightlies are kept.
+#                     prerelease); the newest 14 nightlies are kept. Nightly tags are immutable (VM-1588): a second
+#                     main push on the same day gets sha-<short>, main and nightly only, no dated tag and no
+#                     pre-release (the meta job's notice says so).
 #   vX.Y.Z + latest   a git tag vX.Y.Z equal to package.json's version (latest only for a stable version)
 # scripts/image-release.mjs computes the tags and the build stamp (labels revision/version via scripts/build-info.mjs).
 # Every pushed image carries SBOM and provenance attestations (BuildKit, provenance mode=max). Pull requests that touch
@@ -356,8 +358,9 @@ jobs:
 
   # The pre-release of a main push (VM-1386, VM-1476): once both images are published, the commit gets its git tag
   # X.Y.Z-nightly.YYYYMMDD and a GitHub pre-release (never latest) with the notes since the previous pre-release
-  # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. A second
-  # main push on the same day moves that day's tag and replaces its pre-release.
+  # (VM-1477) and the release files; then nightlies older than the newest 14 are deleted with their tags. The tag is
+  # never moved (VM-1588): the meta job leaves `nightly` empty for a second main push on the same day, so this job only
+  # runs for the commit that owns the tag (a re-run finds it in place and pushes nothing new).
   prerelease:
     name: Nightly pre-release
     needs: [meta, merge, bundles]
@@ -385,11 +388,12 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
 
-      # The moving git tag `nightly` of earlier builds is removed: masters find the newest nightly by its pre-release.
+      # Never forced (VM-1588): an existing tag must already be on this commit. The moving git tag `nightly` of earlier
+      # builds is removed: masters find the newest nightly by its pre-release.
       - name: Tag X.Y.Z-nightly.YYYYMMDD
         run: |
-          git tag -f "$TAG" "$SHA"
-          git push -f origin "refs/tags/$TAG"
+          git tag "$TAG" "$SHA" 2>/dev/null || test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$SHA"
+          git push origin "refs/tags/$TAG"
           if git ls-remote --exit-code --tags origin refs/tags/nightly >/dev/null; then git push origin :refs/tags/nightly; fi
 
       - name: Notes and release files
