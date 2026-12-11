@@ -122,8 +122,8 @@ export function RegistrySettings({
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
         <span className="block max-w-[72ch]">
           {layer === 'project'
-            ? "Where this project's images live. Override the platform registry to send them elsewhere; the node image always stays in the platform registry."
-            : 'Where built images live: project run images, environment-deploy images and the node image per architecture.'}
+            ? "Where this project's images live. Override the platform registry to send them elsewhere."
+            : "Where built images live: project run images and environment-deploy images; VibeMachine's own images come from GHCR."}
         </span>
       </p>
       <ConfigTable
