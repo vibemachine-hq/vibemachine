@@ -457,6 +457,7 @@ export const CONFIG_SHAPE: ConfigShape = {
       },
       "assumption": true
     },
+    "assumption_cards": true,
     "pause_in_quiet_hours": true,
     "stale": true,
     "stale_resolve_minutes": true

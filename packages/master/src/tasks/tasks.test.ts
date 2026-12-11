@@ -303,10 +303,11 @@ describe('task status machine (task 19)', () => {
     const h = await call<Task>('POST', `/tasks/${t.key}/handoff`, { text: 'second' }, dev);
     expect(h.body.handoff).toBe('second');
     await call('POST', `/tasks/${t.key}/assumptions`, { text: 'uses port 3100' }, dev);
-    const a = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text: 'English UI' }, dev);
-    // Each assumption carries the marker of its agent-decision inbox item (task VM-97).
+    const a = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text: 'English UI', risky: true }, dev);
+    // Each assumption carries the marker of its agent-decision inbox item (task VM-97); only a risky one is an open
+    // card, the other is recorded confirmed (VM-1621).
     expect(a.body.assumptions).toEqual([
-      expect.stringMatching(/^uses port 3100 \(inbox \w{26}; open until answered\)$/),
+      expect.stringMatching(/^Answered: uses port 3100 \(inbox \w{26}; recorded without a card\)$/),
       expect.stringMatching(/^English UI \(inbox \w{26}; open until answered\)$/),
     ]);
     expect((await call('POST', `/tasks/${t.key}/assumptions`, { text: 'x' })).status).toBe(403);

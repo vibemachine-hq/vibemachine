@@ -247,11 +247,12 @@ export function registerTaskRoutes(
   registerRoute(api, routes.getTaskNotes, deps, ({ params }) => ({
     items: service.notes(service.load(params.id)).items,
   }));
-  // Every assumption also becomes a low-urgency `assumption` inbox item (task VM-97) when the inbox is wired.
+  // Every assumption also becomes an `assumption` inbox item (task VM-97) when the inbox is wired: a card when risky or
+  // per `inbox.assumption_cards`, else recorded as confirmed (task VM-1621).
   registerRoute(api, routes.addAssumption, deps, ({ params, body, principal, expectVersion }) => {
     const task = expectVersion(service.load(params.id));
     return inbox
-      ? inbox.recordAssumption(task, body.text, who(principal)).task
+      ? inbox.recordAssumption(task, body.text, who(principal), { risky: body.risky === true }).task
       : service.addAssumption(task, body.text, who(principal));
   });
   registerRoute(api, routes.bulkTasks, deps, ({ body, principal }) =>

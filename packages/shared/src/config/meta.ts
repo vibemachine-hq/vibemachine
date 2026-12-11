@@ -1756,6 +1756,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       nullLabel: 'never',
     },
+    'inbox.assumption_cards': {
+      label: 'Agent decisions as inbox cards',
+      description:
+        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
+        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
+        'where you can still change them. All = a card for each one; Off = none.',
+      control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
+      effect: 'immediate',
+      related: ['inbox.auto_resolve_minutes.assumption'],
+    },
     'inbox.pause_in_quiet_hours': {
       label: 'Pause auto-resolve during quiet hours',
       description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',

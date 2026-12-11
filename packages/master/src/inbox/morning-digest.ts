@@ -75,7 +75,18 @@ export interface ProjectFacts {
   conflicts: DigestLine[];
   failed_runs: DigestLine[];
   milestones: DigestLine[];
+  /** Agent decisions of the period (`vibem assume`, task VM-1621): most have no inbox card, this is where they show. */
+  assumptions?: DigestLine[];
 }
+
+/** Lines of a project's section. */
+const projectLines = (p: ProjectFacts) =>
+  p.done.length +
+  p.merged.length +
+  p.conflicts.length +
+  p.failed_runs.length +
+  p.milestones.length +
+  (p.assumptions?.length ?? 0);
 
 /** A cause, or `unknown` for requests filed before causes were stored (task VM-888). */
 export type RequestCauseKey = ControllerRequestCause | 'unknown';
@@ -149,9 +160,7 @@ const usd = (n: number) => `$${n < 10 ? n.toFixed(2) : n.toFixed(0)}`;
 /** Whether anything happened in the period (open items alone are not news). */
 export function digestHasNews(f: DigestFacts): boolean {
   return (
-    f.projects.some(
-      (p) => p.done.length + p.merged.length + p.conflicts.length + p.failed_runs.length + p.milestones.length > 0,
-    ) ||
+    f.projects.some((p) => projectLines(p) > 0) ||
     f.accounts.length > 0 ||
     f.nodes.length > 0 ||
     f.health.length > 0 ||
@@ -166,7 +175,7 @@ export function renderMorningDigest(
   sinceLabel: string,
 ): { title: string; context: string; summary: string } | null {
   if (!digestHasNews(f)) return null;
-  const sum = (k: keyof Omit<ProjectFacts, 'slug' | 'name'>) => f.projects.reduce((n, p) => n + p[k].length, 0);
+  const sum = (k: keyof Omit<ProjectFacts, 'slug' | 'name'>) => f.projects.reduce((n, p) => n + (p[k]?.length ?? 0), 0);
   const waitingTotal = Object.values(f.waiting).reduce((a, b) => a + b, 0);
   const head = [
     sum('done') ? plural(sum('done'), 'task') + ' done' : null,
@@ -174,6 +183,7 @@ export function renderMorningDigest(
     sum('conflicts') ? plural(sum('conflicts'), 'merge problem') : null,
     sum('failed_runs') ? plural(sum('failed_runs'), 'run') + ' failed' : null,
     sum('milestones') ? plural(sum('milestones'), 'milestone') + ' done' : null,
+    sum('assumptions') ? plural(sum('assumptions'), 'agent decision') : null,
     f.nodes.length || f.accounts.length ? plural(f.nodes.length + f.accounts.length, 'system change') : null,
     waitingTotal + f.blocked_tasks.length ? `${waitingTotal + f.blocked_tasks.length} waiting for you` : null,
   ].filter(Boolean);
@@ -203,14 +213,14 @@ export function renderMorningDigest(
   }
 
   for (const p of f.projects) {
-    if (p.done.length + p.merged.length + p.conflicts.length + p.failed_runs.length + p.milestones.length === 0)
-      continue;
+    if (projectLines(p) === 0) continue;
     lines.push('', `### [${linkText(p.name)}](/projects/${encodeURIComponent(p.slug)})`);
     group('Tasks done', p.done);
     group('Merged', p.merged);
     group('Merge conflicts and failures', p.conflicts);
     group('Failed or limited runs', p.failed_runs);
     group('Milestones done', p.milestones);
+    group('Agent decisions (confirmed unless you change them)', p.assumptions ?? []);
   }
 
   if (f.accounts.length || f.nodes.length || f.health.length) {
@@ -332,7 +342,16 @@ export class MorningDigest {
       if (!p) return null;
       let f = facts.get(p.id);
       if (!f) {
-        f = { slug: p.slug, name: p.name, done: [], merged: [], conflicts: [], failed_runs: [], milestones: [] };
+        f = {
+          slug: p.slug,
+          name: p.name,
+          done: [],
+          merged: [],
+          conflicts: [],
+          failed_runs: [],
+          milestones: [],
+          assumptions: [],
+        };
         facts.set(p.id, f);
       }
       return f;
@@ -414,6 +433,9 @@ export class MorningDigest {
       const line = { text: `${slug ? `${slug} · ` : ''}${item.title}`, url: `/inbox?item=${item.id}` };
       if (inPeriod(item.created_at)) {
         if (item.type === 'health') health.push(line);
+        // Agent decisions have their own lines per project (task VM-1621); most never were an inbox card.
+        else if (item.type === 'assumption')
+          of(item.project_id)?.assumptions?.push({ text: item.title, url: line.url });
         else if (item.type !== 'update') newItems++;
       }
       if (item.status === 'open' && WAITING_TYPES.has(item.type)) {

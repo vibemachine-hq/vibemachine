@@ -385,13 +385,24 @@ const textCommand = (name: 'handoff' | 'assume', summary: string): Command => ({
     { name: 'key', required: true },
     { name: 'text', required: true },
   ],
+  ...(name === 'assume'
+    ? {
+        options: {
+          risky: {
+            type: 'boolean' as const,
+            description: 'risky or hard to undo: the owner gets an inbox card (task VM-1621)',
+          },
+        },
+      }
+    : {}),
   write: true,
   async run(ctx) {
     const text = (await textArg(ctx, ctx.arg('text'))) as string;
     if (!text.trim()) throw new UsageError('empty text', ctx.command);
+    const risky = name === 'assume' && ctx.flag('risky');
     const t = await ctx.call(name === 'handoff' ? 'writeHandoff' : 'addAssumption', {
       params: { id: ctx.arg('key') as string },
-      body: { text },
+      body: { text, ...(risky ? { risky: true } : {}) },
     });
     ctx.print(t, () => [
       name === 'handoff'
@@ -829,7 +840,7 @@ export const taskCommands: Command[] = [
       ctx.print(r, () => [`summary saved for run ${run}`, ...(r.continue ? ['', r.continue.message] : [])]);
     },
   },
-  textCommand('assume', 'record an assumption for the owner to review (runs; text, - or @file)'),
+  textCommand('assume', 'record an assumption on the task, a card for the owner with --risky (runs; text, - or @file)'),
   {
     path: ['verdict'],
     summary: "a pipeline agent step's result (its run only): pass|fail, with the evidence in one line",

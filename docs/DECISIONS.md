@@ -4684,3 +4684,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   update was known to fail. The digest now leaves out a node's agent line for 24 h after its last `node.update` to the
   master's build failed; the failed-update item is the one place for it. A newer build, a manual retry or the end of
   the 24 h brings the line back.
+
+- **2026-12-11 — Agent decisions are inbox cards only when risky (task VM-1621, VM-1594).** 153 assumption cards
+  reached the prod inbox, nearly all auto-confirmed unread after 48 h. New setting `inbox.assumption_cards`
+  (`risky_only` default, `all`, `off`): only `vibem assume --risky` (risky or hard to undo) opens a card; the others
+  are recorded already confirmed (Archive, still changeable), on the task and in the morning digest's per-project
+  "Agent decisions" lines. The item is kept rather than dropped so Change and the task's answered-assumption line work
+  as before. The default dev prompt is unchanged (its token budget); the `vibem-protocol` skill and the CLI help name
+  `--risky`.
