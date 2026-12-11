@@ -33,7 +33,7 @@ import { UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { detail, line, oneLine } from '../output.js';
 import { execLines, parseStep } from './doctor.js';
-import { follow } from './ops.js';
+import { follow, nextPoll, WAIT_POLL_MS } from './ops.js';
 import { timeArg } from './tasks.js';
 import { raw } from '../raw.js';
 
@@ -122,6 +122,7 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
   let seq = 0;
+  let interval = WAIT_POLL_MS;
   const drain = async () => {
     for (;;) {
       const page = await ctx.call('listJobLogs', {
@@ -152,7 +153,9 @@ export async function streamExec(ctx: Context, jobId: string, timeoutS: number):
       ctx.io.err(`vibem: job ${jobId} is still ${job.status} (vibem job logs ${jobId}; vibem job cancel ${jobId})`);
       return 1;
     }
-    await sleep(500);
+    // From 1 s up to 5 s (VM-1562): each round is two requests, and a long command must not burn a run's guard.
+    await sleep(interval);
+    interval = nextPoll(interval);
   }
 }
 

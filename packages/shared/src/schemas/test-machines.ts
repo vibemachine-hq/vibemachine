@@ -134,9 +134,21 @@ export const TestMachineExecJobResult = named(
 );
 export type TestMachineExecJobResult = z.infer<typeof TestMachineExecJobResult>;
 
+/** Longest long-poll of `GET /runs/:id/test-machines/:tm/exec/:job` (`wait_s`, VM-1562). */
+export const TEST_MACHINE_EXEC_WAIT_MAX_S = 30;
+
 export const TestMachineExecLogQuery = named(
   'TestMachineExecLogQuery',
-  z.object({ after: z.coerce.number().int().min(0).default(0) }).strict(),
+  z
+    .object({
+      after: z.coerce.number().int().min(0).default(0),
+      /**
+       * Long-poll (VM-1562): wait up to this many seconds for a line after `after` or the job's end before answering,
+       * so following a script costs a request per output burst or `wait_s`, not one every half second. 0 = at once.
+       */
+      wait_s: z.coerce.number().int().min(0).max(TEST_MACHINE_EXEC_WAIT_MAX_S).default(0),
+    })
+    .strict(),
 );
 
 /** `GET /runs/:id/test-machines/:tm/exec/:job`: the job and its log lines after `after` (output lines `out| `/`err| `). */

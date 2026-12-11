@@ -6250,8 +6250,10 @@ only privileged containers a run can obtain.
   `PUT /runs/:id/test-machines/:tm/files?path=<container path>` streams a Docker tar archive into the machine; `GET` streams the archive out as `application/x-tar` (node protocol 46, chunk acknowledgements/backpressure). Both require an active run and a machine owned by it; run tokens are limited to their own run. CLI `vibem test-machine cp <local-file> <id>:/absolute/path` (or reverse) packs/unpacks one regular file as a streamed Docker archive.
   `POST /runs/:id/test-machines/:tm/exec {script, timeout_s (≤ 3600, default 600)}` → 202 `JobAccepted` of a
   `test_machine.exec` job whose log is the output (`out| ` / `err| ` lines, redacted like `node.exec`, §17.41);
-  `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>` → `{job, lines, more}` (a run token cannot read jobs
-  otherwise); `DELETE /runs/:id/test-machines/:tm` → `{id, node, container, volume}`. The run must be `starting` or
+  `GET /runs/:id/test-machines/:tm/exec/:job?after=<seq>&wait_s=<0–30>` → `{job, lines, more}` (a run token cannot read jobs
+  otherwise; `wait_s` long-polls until new lines, the job's end or the timeout, VM-1562: `vibem test-machine exec` follows
+  with 25 s waits and backs off 1 s → 5 s against a master without it; other CLI follow loops poll at 1 s growing to 5 s, so
+  a run's `api_calls` guard is not spent on waiting); `DELETE /runs/:id/test-machines/:tm` → `{id, node, container, volume}`. The run must be `starting` or
   `running` (409 `run_not_active`); the node is the one the run names (any node; the run can live elsewhere); one
   machine per run (409 `limit`).
 - **Network**: the machine sits on the node's default bridge so it reaches the master over the LAN like a real

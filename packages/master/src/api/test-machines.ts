@@ -30,9 +30,24 @@ export function registerTestMachineRoutes(api: FastifyInstance, deps: RegisterDe
     ownRun(principal, params.id);
     return tms.exec(tms.run(params.id), params.tm, body, actorOf(principal));
   });
-  registerRoute(api, routes.getTestMachineExec, deps, ({ params, query, principal }) => {
+  registerRoute(api, routes.getTestMachineExec, deps, async ({ params, query, principal, reply }) => {
     ownRun(principal, params.id);
-    return tms.execLog(tms.run(params.id), params.tm, params.job, query.after ?? 0);
+    // A long-poll (VM-1562) ends early when the client goes away (the response closes before it was sent).
+    const gone = new AbortController();
+    const onClose = () => gone.abort();
+    reply.raw.once('close', onClose);
+    try {
+      return await tms.execLog(
+        tms.run(params.id),
+        params.tm,
+        params.job,
+        query.after ?? 0,
+        (query.wait_s ?? 0) * 1000,
+        gone.signal,
+      );
+    } finally {
+      reply.raw.off('close', onClose);
+    }
   });
   registerRoute(api, routes.bootstrapTestMachine, deps, ({ params, principal, request }) => {
     ownRun(principal, params.id);

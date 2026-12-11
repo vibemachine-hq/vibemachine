@@ -55,7 +55,9 @@ describe('vibem gc', () => {
     expect(last).toMatch(/^[0-9A-Z]{26} {2}gc {2}succeeded {2}100% {2}attempt 1\/3 {2}done$/);
     expect(waited.out.length).toBeGreaterThanOrEqual(2);
     expect(new Set(waited.out).size).toBe(waited.out.length); // only changes are printed
-    expect(waited.io.clock.slept.every((ms) => ms === 500)).toBe(true);
+    // From 1 s, ×1.5 up to 5 s (VM-1562: no polling every half second).
+    expect(waited.io.clock.slept.every((ms) => ms >= 1000 && ms <= 5000)).toBe(true);
+    expect(waited.io.clock.slept[0]).toBe(1000);
     const id = last.split('  ')[0]!;
 
     const json = await vibem(['gc', '-w', '--json']);
@@ -84,7 +86,7 @@ describe('vibem gc', () => {
     expect(res.code).toBe(1);
     expect(res.out[0]).toMatch(/ {2}gc {2}queued {2}0%/);
     expect(res.err[0]).toMatch(/is still queued after 2s \(vibem job show /);
-    expect(res.io.clock.slept).toEqual([500, 500, 500, 500]);
+    expect(res.io.clock.slept).toEqual([1000, 1500]);
     // The same key returns the same job; cancelling the slow job lets it run.
     const again = await vibem(['gc', '--key', 'timeout-test', '--json']);
     const gcId = (JSON.parse(again.out.join('\n')) as { job_id: string }).job_id;

@@ -7,8 +7,14 @@ import { clean, detail, line, oneLine } from '../output.js';
 import { raw } from '../raw.js';
 import { bytes } from './containers.js';
 
-/** Poll interval of `--wait` (the master publishes progress at most once a second). */
-export const WAIT_POLL_MS = 500;
+/**
+ * First poll interval of `--wait` (the master publishes progress at most once a second); it grows ×1.5 up to
+ * {@link WAIT_POLL_MAX_MS} (VM-1562: a long job polled every half second burnt a run's api_calls guard).
+ */
+export const WAIT_POLL_MS = 1000;
+export const WAIT_POLL_MAX_MS = 5000;
+/** The next poll interval after `ms` (VM-1562): ×1.5, at most {@link WAIT_POLL_MAX_MS}. */
+export const nextPoll = (ms: number) => Math.min(Math.round(ms * 1.5), WAIT_POLL_MAX_MS);
 const DEFAULT_WAIT_TIMEOUT_S = 600;
 const TERMINAL = new Set(['succeeded', 'failed', 'cancelled']);
 
@@ -65,7 +71,8 @@ const waitOptions = {
 } as const;
 
 /**
- * Follows a job until it ends: polls `GET /jobs/:id` every WAIT_POLL_MS (bounded by `--timeout`), prints a progress
+ * Follows a job until it ends: polls `GET /jobs/:id` from every WAIT_POLL_MS up to every WAIT_POLL_MAX_MS (bounded by
+ * `--timeout`), prints a progress
  * line whenever it changes (stderr with --json; none with `quiet`, for commands that print their own result) and
  * finally the job. Exit 0 when it succeeded, else 1.
  */
@@ -112,6 +119,7 @@ export async function follow(
   const progress = (line: string) => (ctx.json ? ctx.io.err(line) : ctx.out(line));
   let job = start;
   let last = '';
+  let interval = WAIT_POLL_MS;
   for (let poll = 0; ; poll++) {
     const current = jobLine(job);
     if (current !== last && !opts.quiet) progress(current);
@@ -122,7 +130,8 @@ export async function follow(
       if (ctx.json) ctx.print(job, () => []);
       return 1;
     }
-    await sleep(WAIT_POLL_MS);
+    await sleep(interval);
+    interval = nextPoll(interval);
     job = await ctx.call('getJob', { params: { id: job.id } });
   }
   if (ctx.json && !opts.noPrint) ctx.print(job, () => []);
