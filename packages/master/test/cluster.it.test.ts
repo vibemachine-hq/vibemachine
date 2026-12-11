@@ -1354,7 +1354,10 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       restart(c);
       const done1 = await ended(job1.id, c);
       expect(done1.status, `${done1.error ?? ''}\n${await jobLines(job1.id)}`).toBe('succeeded');
-      expect((await openItems()).map((i) => i.title).filter((t) => t.includes('it-follow'))).toEqual([]);
+      // A success is a line of the updates digest (an item resolved from the start), no open item.
+      const items1 = (await openItems()).filter((i) => i.title.includes('it-follow'));
+      expect(items1.filter((i) => i.status === 'open')).toEqual([]);
+      expect(items1.map((i) => i.title)).toContainEqual(expect.stringMatching(/\(follows the master\) on it-follow$/));
       const after1 = await row('it-follow');
       expect(after1?.status).toBe('ready');
       expect(after1?.auto_update).toMatchObject({ channel: 'follow_master', update_available: false });
