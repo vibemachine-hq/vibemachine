@@ -163,8 +163,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   cloned workspaces (`replay-dev`: commit, push through the git proxy, `vibem task review`; `replay-test`: `vibem task
   verify`; `VIBEM_TEST_SCRIPTED_<MODE>` overrides): dev run → merge → test run on a joined node without a provider.
   Scenarios: join with the CA pin (a wrong pin → `ca_mismatch`), join tokens ls/rm, placement on a chosen and on a
-  free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node), the image
-  prebuild for a joined arch (VM-553, `vibem node image build --all-arches`).
+  free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node), a node
+  update of an old-protocol node to the stand-in published image the master claims (`VIBEM_IMAGE`, VM-1581: VibeMachine
+  images come only from GHCR, nodes never build them).
   **Node tasks are verified with it, and it runs only for node work** (owner decision 2026-11-30): tasks labelled
   `nodes` or in a nodes lane, or changes under `packages/node/**`, `packages/master/src/nodes/**`,
   `packages/master/src/runs/placement*`, `packages/master/src/runs/resources*`, `packages/cli/src/commands/nodes.ts`

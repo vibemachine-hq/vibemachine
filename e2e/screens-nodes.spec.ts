@@ -298,7 +298,7 @@ test('nodes: add a machine, provision it and remove one being added', { tag: '@s
   expect(w.problems).toEqual([]);
 });
 
-test('nodes: list, join tokens, problems, node update, packages and the image build', async ({ page }, info) => {
+test('nodes: list, join tokens, problems, node update and packages', async ({ page }, info) => {
   test.setTimeout(180_000);
   const w = watch(page);
   await step(
@@ -628,14 +628,14 @@ test('nodes: list, join tokens, problems, node update, packages and the image bu
       await page.reload();
       await settle(page);
       const state = page.getByTestId('auto-update');
-      // This seeded master has no node image of its build in the registry: no target, the tooltip says why.
+      // This seeded master runs no published image (VM-1581): no target, the tooltip says why.
       await expect(state).toContainText('auto-update latest · no target yet');
-      expect(await state.getAttribute('title')).toMatch(/nothing to update to|no node image|without a build stamp/);
-      // What the node answers once a target exists (stubbed: the seeded master builds no node images).
+      expect(await state.getAttribute('title')).toMatch(/nothing to update to|local build|without a build stamp/);
+      // What the node answers once a target exists (stubbed: the seeded master runs a local build).
       const target = {
         version: '0.4.1',
         commit: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
-        image: 'reg/vibemachine:0.4.1-arm64',
+        image: 'ghcr.io/vibemachine-hq/vibemachine:v0.4.1',
       };
       let extra: Record<string, unknown> = {
         update_available: true,
@@ -773,8 +773,8 @@ test('nodes: list, join tokens, problems, node update, packages and the image bu
     });
     await page.route(`**/api/v1/jobs/${jobId}/logs**`, async (r) => {
       const lines = [
-        'updating deck from 0.3.9 (aaaaaaaa, protocol 30) to 0.4.0 (bbbbbbbb, protocol 33): 192.0.2.10:3100/vibemachine/vibemachine:0.4.0-amd64 and run image 192.0.2.10:3100/vibemachine/vibemachine-run:prod-bbbbbbbbbbbb-amd64',
-        'node image 192.0.2.10:3100/vibemachine/vibemachine:0.4.0-amd64 is in the registry',
+        'updating deck from 0.3.9 (aaaaaaaa, protocol 30) to 0.4.0 (bbbbbbbb, protocol 33): ghcr.io/vibemachine-hq/vibemachine:v0.4.0 and run image ghcr.io/vibemachine-hq/vibemachine-run:v0.4.0',
+        'published images: the node pulls them from ghcr.io',
         'deck was refused for protocol 30: the update offer goes out when it connects again (its restart policy brings it back within a minute)',
         'the update offer went out: the node pulls the images and replaces its container',
       ];
@@ -792,103 +792,6 @@ test('nodes: list, join tokens, problems, node update, packages and the image bu
     await expect(page.getByText('60% · waiting for the node to come back')).toBeVisible();
     await check(page, w, info, 'node-update-running');
   });
-  await step(
-    page,
-    'node detail: Node image card — disabled reason, build dialog with the 409, a running build (task VM-278)',
-    async () => {
-      const nodes = await api<{ items: Item[] }>(page, '/nodes');
-      const id = nodes.items[0]!.id;
-      // The seeded heartbeat goes stale during a long suite (the card would say offline): a fresh one, protocol as set.
-      let proto = 27;
-      await page.route(`**/api/v1/nodes/${id}`, async (r) => {
-        if (r.request().method() !== 'GET') return r.fallback();
-        const res = await r.fetch();
-        const n = (await res.json()) as {
-          status: string;
-          last_heartbeat: { at: string; system: { vibem: { protocol: number } } };
-        };
-        n.status = 'ready';
-        n.last_heartbeat.at = new Date().toISOString();
-        n.last_heartbeat.system.vibem.protocol = proto;
-        await r.fulfill({ response: res, json: n });
-      });
-      // Protocol 27: the action is disabled with the reason.
-      await page.goto(`${base()}/nodes/${id}/system`);
-      await settle(page);
-      const card = page.locator('section', { hasText: 'Node image' }).filter({ hasText: 'Build node image on' });
-      await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
-      await expect(card.getByText(/speaks protocol 27; building needs 30 or newer/)).toBeVisible();
-      await expect(card.getByText('No build on this node yet.')).toBeVisible();
-      await card.scrollIntoViewIfNeeded();
-      await check(page, w, info, 'node-image-disabled');
-      await card.screenshot({ path: join(SHOTS, info.project.name, 'node-image-disabled-card.png') });
-
-      // A current node (protocol 30): enabled; the master refuses (not connected, no build context).
-      proto = 30;
-      await page.reload();
-      await settle(page);
-      const build = card.getByRole('button', { name: 'Build node image on pi5-master' });
-      await expect(build).toBeEnabled();
-      await build.click();
-      const dialog = page.getByRole('dialog', { name: 'Build node image on pi5-master?' });
-      await expect(dialog.getByRole('checkbox')).toBeChecked();
-      await dialog.getByRole('button', { name: 'Start build' }).click();
-      await expect(dialog.locator('p.text-red')).toBeVisible();
-      await check(page, w, info, 'node-image-dialog-error');
-      await dialog.screenshot({ path: join(SHOTS, info.project.name, 'node-image-dialog-error-close.png') });
-      await dialog.getByRole('button', { name: 'Cancel' }).click();
-
-      // The run image (VM-314): same dialog with the run tag; the master refuses as well.
-      await card.getByRole('button', { name: 'Build run image on pi5-master' }).click();
-      const runDialog = page.getByRole('dialog', { name: 'Build run image on pi5-master?' });
-      await expect(runDialog.getByText(/vibemachine-run:<run tag>-/)).toBeVisible();
-      await runDialog.getByRole('button', { name: 'Start build' }).click();
-      await expect(runDialog.locator('p.text-red')).toBeVisible();
-      await check(page, w, info, 'node-image-run-dialog');
-      await runDialog.screenshot({ path: join(SHOTS, info.project.name, 'node-image-run-dialog.png') });
-      await runDialog.getByRole('button', { name: 'Cancel' }).click();
-
-      // A running build of this node: progress, link to the job, the action waits.
-      const now = new Date().toISOString();
-      await page.route('**/api/v1/jobs?*', async (r) => {
-        if (!r.request().url().includes('node.image_build')) return r.fallback();
-        await r.fulfill({
-          json: {
-            items: [
-              {
-                id: '01JOB00000000000000IMGBLD',
-                kind: 'node.image_build',
-                status: 'running',
-                scope: 'node',
-                node_id: id,
-                progress: {
-                  percent: 42,
-                  message: '#9 [build 7/12] RUN pnpm --filter @vibem/web build — a long step name',
-                },
-                error: null,
-                result: null,
-                created_at: now,
-                started_at: now,
-                ended_at: null,
-              },
-            ],
-            next_cursor: null,
-          },
-        });
-      });
-      await page.reload();
-      await settle(page);
-      await expect(card.getByText('A build is running on this node.')).toBeVisible();
-      await expect(card.getByRole('link', { name: 'Open job' })).toHaveAttribute(
-        'href',
-        '/activity/jobs?job=01JOB00000000000000IMGBLD',
-      );
-      await expect(card.getByRole('button', { name: 'Build node image on pi5-master' })).toBeDisabled();
-      await expect(card.getByRole('button', { name: 'Build run image on pi5-master' })).toBeDisabled();
-      await check(page, w, info, 'node-image-running');
-      await card.screenshot({ path: join(SHOTS, info.project.name, 'node-image-running-card.png') });
-    },
-  );
   expect(w.problems).toEqual([]);
 });
 

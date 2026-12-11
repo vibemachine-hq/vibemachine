@@ -1,7 +1,7 @@
 /**
  * The panels the Integrations tabs took over (task VM-1038, SPEC §17.44.7): until the adapters move (M14–M17) the
  * legacy records stay the source of truth, so each tab hosts the page that edits them — Git: git providers, remote
- * test, SSH host keys and the `git.*` keys; Registry: the registry setting, usage and node images; Notifications: web
+ * test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage; Notifications: web
  * push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Config cards share one Save bar.
  */
 import type { ReactNode } from 'react';
