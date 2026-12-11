@@ -10,7 +10,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
-import { remap } from '../src/projects/import.js';
+import { configChanges, deepMerge, remap } from '../src/projects/import.js';
 import { MemoryTranscriptStore } from '../src/transcripts/index.js';
 import { memoryDb } from './db.js';
 
@@ -519,7 +519,7 @@ describe('selective export and import into a project (VM-1487)', () => {
       into: 'target',
       settings: 'replace',
     });
-    expect(replaced.body.changes?.config).toEqual(['modes.test: {"effort":"low"} → (unset)']);
+    expect(replaced.body.changes?.config).toEqual(['modes.test.effort: "low" → (unset)']);
     expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
   });
 
@@ -591,5 +591,23 @@ describe('remap', () => {
       n: 1,
       nested: { k: 'SM-1 text' },
     });
+  });
+});
+
+describe('config merge and its preview (VM-1487)', () => {
+  it('merges objects key by key, replaces values and arrays; lists leaf changes', () => {
+    const before = { modes: { dev: { effort: 'high' } }, labels: ['a'] };
+    const merged = deepMerge(before, { modes: { dev: { model: 'm' } }, labels: ['b'], parallel: { max_lanes: 3 } });
+    expect(merged).toEqual({
+      modes: { dev: { effort: 'high', model: 'm' } },
+      labels: ['b'],
+      parallel: { max_lanes: 3 },
+    });
+    expect(configChanges(before, merged)).toEqual([
+      'labels: ["a"] → ["b"]',
+      'modes.dev.model: (unset) → "m"',
+      'parallel.max_lanes: (unset) → 3',
+    ]);
+    expect(configChanges(before, before)).toEqual([]);
   });
 });

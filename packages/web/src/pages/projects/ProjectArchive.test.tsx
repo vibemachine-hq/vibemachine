@@ -74,9 +74,13 @@ describe('project archive in the web UI (VM-773)', () => {
     expect(html).toContain('Finished runs with transcripts');
     expect(html).toContain('Repo history (git bundles)');
     expect(html).toContain('Export project');
-    // What the archive really holds (VM-1257): no environments (gone since VM-991), pipelines named as not included.
+    // What the archive really holds (VM-1257): no environments (gone since VM-991); pipelines travel since VM-1541.
     expect(html).not.toContain('environments');
-    for (const part of ['lanes', 'runbooks', 'schedules', 'pause points', 'history']) expect(html).toContain(part);
-    expect(html).toContain('Pipelines are not in it');
+    for (const part of ['lanes', 'runbooks', 'schedules', 'pause points', 'pipelines', 'history']) {
+      expect(html).toContain(part);
+    }
+    // Parts to pick (VM-1487).
+    expect(html).toContain('Settings (config, runbooks, schedules)');
+    expect(html).toContain('Open tasks only');
   });
 });

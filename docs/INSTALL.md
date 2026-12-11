@@ -314,7 +314,11 @@ along, export them on the old master and import them on the new one (owner token
 
 1. **Projects** (old master), one archive each, with the history of the repos the built-in git hosts:
    `vibem project export <project> --repos -o <project>.vibem-project.json.gz`. External repos (GitHub, your own
-   Gitea, …) are not bundled; import connects them again by their remote.
+   Gitea, …) are not bundled; import connects them again by their remote. The global controller's workspace too:
+   `vibem project export global-controller --repos -o global-controller.vibem-project.json.gz` (its import goes into
+   the new master's global controller). Parts only: `--only settings,prompts` or `--skip history` (`--open-tasks`
+   leaves finished tasks behind); `vibem project import <file> --into <project>` adds an archive to an existing
+   project (its config merges, `--settings replace` replaces it; what it has already stays; `--dry-run` first).
 2. **Secrets** (old master): `vibem secret export -o secrets.vibem-secrets` reads a passphrase (at least 12
    characters) from stdin (or `--passphrase-file`) and writes every vault secret — values and project scopes —
    encrypted with it (scrypt + AES-256-GCM; file mode 0600). Settings › Secrets › Export does the same in the browser.

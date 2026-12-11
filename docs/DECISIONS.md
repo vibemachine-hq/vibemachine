@@ -4561,3 +4561,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   project. Its workspace history replaces the target's branches by a forced push: on the fresh master of a reinstall
   that is only the template seed, and an owner importing the global controller's archive asks for exactly that state.
   Rows are added (task numbers continue), and a name/key clash refuses the whole import (409) instead of merging.
+- **2026-12-11 — Selective archives and import into an existing project (task VM-1487).** Parts are coarse (settings,
+  prompts, skills, mcp, automations, pipelines, lanes, milestones, tasks, memory, history) and repos always travel, so
+  any archive still makes a new project. Import into an existing project never overwrites rows: what it has by name,
+  key or title stays and the archived copy is dropped (the preview counts them); only the config is merged (archive
+  wins per key) or, on request, replaced. Updating rows in place (prompt versions, pipeline definitions) was left out:
+  it needs per-entity rules and a review UI the owner did not ask for; deleting and re-adding would lose their history.

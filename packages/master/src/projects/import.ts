@@ -1030,8 +1030,11 @@ export function deepMerge(base: Record<string, unknown>, over: Record<string, un
 export function configChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
   const out: string[] = [];
   const walk = (a: unknown, b: unknown, path: string) => {
-    if (isPlain(a) && isPlain(b)) {
-      for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) walk(a[k], b[k], path ? `${path}.${k}` : k);
+    // An unset side of an object is walked as empty: one line per leaf key (`parallel.max_lanes: (unset) → 3`).
+    const ao = a === undefined && isPlain(b) ? {} : a;
+    const bo = b === undefined && isPlain(a) ? {} : b;
+    if (isPlain(ao) && isPlain(bo)) {
+      for (const k of new Set([...Object.keys(ao), ...Object.keys(bo)])) walk(ao[k], bo[k], path ? `${path}.${k}` : k);
       return;
     }
     if (JSON.stringify(a) === JSON.stringify(b)) return;

@@ -4382,6 +4382,22 @@ the scheduler starts nothing and manual starts answer 409 `needs_secrets` naming
 and chat sessions still start — and one inbox item lists them. It clears by itself once all exist and comes back when
 a used secret is deleted (`GET /projects/:id/secret-needs`, `vibem project show`). Import keeps the names of missing
 credentials on the repos so the hold can name them.
+Parts (task VM-1487): `?only=` / `?skip=` (CLI `--only` / `--skip`, the Export card's checkboxes) pick `settings`
+(config, definition of done, runbooks, schedules, pause points), `prompts` (with versions), `skills`, `mcp`,
+`automations`, `pipelines`, `lanes`, `milestones`, `tasks` (with notes, follow-ups, pull request/issue links;
+`open_tasks` / `--open-tasks` leaves done, verified and cancelled ones behind), `memory`, `history`; repos always
+travel. The archive lists them in `parts` (absent = all, older archives). Without `settings` the project row carries
+no config; without `milestones` the milestones its tasks use come along anyway, so tasks and milestones fit; history
+keeps only rows of what travels. A settings-only archive is a reusable template: import it as a new project.
+Import into an existing project (`into: <project>`, CLI `--into`, the Import dialog's "Import into"): its repos stay
+(archived repos and history are not imported); with `settings` in the archive its config merges with the archived one
+(the archive wins per key) or, `settings: replace`, is replaced, and a non-empty archived definition of done replaces
+its own; prompts, skills, runbooks, pipelines, automations and schedules of a name it has, lanes and milestones of a
+key it has, tasks of a title it has and memory of a kind and title it has are kept as they are (links of the added
+rows point at them); the rest is added with new ids, tasks with the next numbers there in archived order. Its name,
+status and priority stay. The dry run reports `changes {config: ["path: before → after"], definition_of_done,
+skipped {entity: n}}` and the counts of what is added; `name`, `key_prefix`, `git_provider` and `remotes` are 400 with
+`into`, the internal project 409.
 The global controller's workspace (task VM-1542): the internal project exports like any other (marked
 `source.internal`; `vibem project export global-controller --repos`). Its archive imports **into** the target's internal
 project (created on first use), never as a new project: `name`, `key_prefix`, `git_provider` and `remotes` are refused
