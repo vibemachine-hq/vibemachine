@@ -52,6 +52,20 @@ describe('updateOffer', () => {
     expect(s.reason).toContain(`protocol ${PROTOCOL_VERSION - 1}`);
   });
 
+  it('a nightly master (VM-1616): its nodes report X.Y.Z, the commit decides', () => {
+    const nightly = { ...master, version: '0.4.0-nightly.20261211' };
+    expect(updateOffer({ ...base, master: nightly })).toMatchObject({ available: false, reason: 'up to date' });
+    // An abbreviated stamp of the same commit is the same build.
+    const short = { ...base, live: { ...base.live, commit: C_NEW.slice(0, 12) } };
+    expect(updateOffer({ ...short, master: nightly })).toMatchObject({ available: false, reason: 'up to date' });
+    const older = updateOffer({ ...base, master: nightly, live: { ...base.live, commit: C_OLD } });
+    expect(older.available).toBe(true);
+    expect(older.reason).toBe('build aaaaaaaa ≠ bbbbbbbb');
+    expect(updateOffer({ ...base, master: { ...nightly, version: '0.5.0-nightly.20261211' } }).reason).toBe(
+      'version 0.4.0 ≠ 0.5.0-nightly.20261211',
+    );
+  });
+
   it('offers the run image alone when the node lacks the master run image', () => {
     const s = updateOffer({ ...base, runImages: { tags: ['prod-aaaa'], hasMaster: false } });
     expect(s).toMatchObject({ available: true, node: null, run_image: { from: 'prod-aaaa', to: 'prod-bbbb' } });
@@ -123,6 +137,7 @@ describe('updateOffer', () => {
 });
 
 describe('NodeUpdates job', () => {
+  let masterBuild: typeof master;
   let mdb: MasterDatabase;
   let node: Node;
   let conn: { proto: number; commit: string | null; at: number; secure: boolean; inProcess: boolean } | null;
@@ -202,7 +217,7 @@ describe('NodeUpdates job', () => {
         }) as never,
       refreshInventory: async () => conn !== null,
     },
-    build: () => master,
+    build: () => masterBuild,
     runImage: RUN_LOCAL,
     refs: () => (localBuild ? null : { image: IMAGE, run_image: RUN, registry: 'ghcr.io' }),
     events: {
@@ -229,6 +244,7 @@ describe('NodeUpdates job', () => {
   };
 
   beforeEach(() => {
+    masterBuild = master;
     mdb = memoryDb();
     node = mdb.repos.nodes.create({ name: 'deck', arch: 'amd64' });
     node = mdb.repos.nodes.update(node.id, { vibem_version: '0.4.0' })!;
@@ -298,6 +314,17 @@ describe('NodeUpdates job', () => {
     const items = mdb.repos.inbox.list({});
     expect(items.map((i) => i.title)).toEqual([`deck updated ${PROTOCOL_VERSION} → ${PROTOCOL_VERSION}, smoke ok`]);
     expect(items[0]?.node_id).toBe(node.id);
+  });
+
+  it('a nightly master (VM-1616): the node back on its commit passes the build smoke check', async () => {
+    masterBuild = { ...master, version: '0.4.0-nightly.20261211' };
+    const result = (await new NodeUpdates(deps()).runner()(ctx({ node_id: node.id, force: false }))) as {
+      result: string;
+      smoke: { name: string; ok: boolean }[];
+    };
+    expect(result.smoke.find((s) => s.name === 'build')?.ok).toBe(true);
+    expect(result.result).toBe('updated');
+    expect(finishes).toEqual([true]);
   });
 
   it('takes the published refs the master runs; a local build has none (VM-1333, VM-1581)', async () => {

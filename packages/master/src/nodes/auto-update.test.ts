@@ -69,6 +69,21 @@ describe('autoUpdateState (VM-438)', () => {
     }
   });
 
+  it('a nightly master (VM-1616): the node on its commit is up to date, though it reports X.Y.Z', () => {
+    const nightly = { ...master, version: '0.4.0-nightly.20261211' };
+    expect(autoUpdateState({ node: node('latest'), live: { commit: C1 }, master: nightly })).toMatchObject({
+      update_available: false,
+      reason: 'up to date',
+    });
+    expect(autoUpdateState({ node: node(undefined), live: { commit: C1.slice(0, 8) }, master: nightly })).toMatchObject(
+      { update_available: false, reason: 'up to date' },
+    );
+    expect(autoUpdateState({ node: node('latest'), live: { commit: C2 }, master: nightly })).toMatchObject({
+      update_available: true,
+      reason: 'runs 0.4.0 (22222222); 0.4.0-nightly.20261211 (11111111) is available',
+    });
+  });
+
   it('up to date on the target build; an unknown build or an offline node', () => {
     expect(autoUpdateState({ node: node('latest'), live: { commit: C1 }, master })).toMatchObject({
       update_available: false,

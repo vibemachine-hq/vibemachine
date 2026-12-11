@@ -20,6 +20,30 @@ export interface MasterBuild {
 
 const short = (commit: string) => commit.slice(0, 8);
 
+/** Two commits are the same one, also when one is abbreviated (a build stamp keeps 7–40 hex digits). */
+export function sameCommit(a: string, b: string): boolean {
+  const n = Math.min(a.length, b.length);
+  return n >= 7 && a.slice(0, n).toLowerCase() === b.slice(0, n).toLowerCase();
+}
+
+/**
+ * Whether a node runs the master's build (VM-1616). A node reports package.json's version (`X.Y.Z`, its hello) and
+ * its build commit; a master on a nightly image reports the nightly's (`X.Y.Z-nightly.YYYYMMDD`). So the commits
+ * decide when both are known; else the versions, the master's without its nightly suffix.
+ */
+export function runsMasterBuild(
+  node: { version: string; commit: string | null },
+  master: { version: string; commit: string | null },
+): boolean {
+  if (node.commit && master.commit) return sameCommit(node.commit, master.commit);
+  return sameVersion(node.version, master.version);
+}
+
+/** A node's version (package.json's) is the master's, a nightly master's without its `-nightly.YYYYMMDD` (VM-1616). */
+export function sameVersion(nodeVersion: string, masterVersion: string): boolean {
+  return nodeVersion === masterVersion || nodeVersion === masterVersion.replace(/-nightly\.\d{8}$/, '');
+}
+
 export interface AutoUpdateInput {
   node: Pick<Node, 'arch' | 'vibem_version' | 'settings'>;
   /** Connected with a hello; `commit` from it (null = unknown: built from sources or an older node). */
@@ -62,7 +86,8 @@ export function autoUpdateState({ node, live, master }: AutoUpdateInput): NodeAu
     reason,
   });
   if (!live) return at('not connected', false);
-  if (current.version === target.version && current.commit === target.commit) return at('up to date', false);
+  // The commit is the build: a nightly master's version is not the one its nodes report (VM-1616).
+  if (current.commit && sameCommit(current.commit, target.commit)) return at('up to date', false);
   const from = current.commit ? `${current.version} (${short(current.commit)})` : `${current.version} (build unknown)`;
   return at(`runs ${from}; ${target.version} (${short(target.commit)}) is available`, true);
 }

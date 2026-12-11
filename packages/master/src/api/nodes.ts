@@ -251,7 +251,7 @@ export function registerNodeRoutes(
       problems: nodeProblems(full, {
         now: Date.now(),
         statusSince: since.get(node.id) ?? null,
-        ...(build ? { masterVersion: build().version } : {}),
+        ...(build ? { masterVersion: build().version, masterCommit: build().commit } : {}),
       }),
     };
   };

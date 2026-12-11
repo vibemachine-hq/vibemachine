@@ -13,6 +13,7 @@ import {
   type NodeHeartbeat,
   type NodeProblem,
 } from '@vibem/shared';
+import { runsMasterBuild } from './auto-update.js';
 
 /** A heartbeat older than this counts as unreachable (as the web's `HEARTBEAT_STALE_MS`). */
 export const PROBLEM_STALE_MS = 120_000;
@@ -47,6 +48,8 @@ export interface NodeProblemsContext {
   statusSince?: string | null;
   /** The master's version (VM-1333): a node on another one that is not being updated says why. */
   masterVersion?: string | null;
+  /** The master's build commit (VM-1616): a node on the same commit runs its build, whatever the versions say. */
+  masterCommit?: string | null;
 }
 
 /**
@@ -367,7 +370,10 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
   const behind =
     !!ctx.masterVersion &&
     !!n.vibem_version &&
-    n.vibem_version !== ctx.masterVersion &&
+    !runsMasterBuild(
+      { version: n.vibem_version, commit: n.auto_update?.current?.commit ?? null },
+      { version: ctx.masterVersion, commit: ctx.masterCommit ?? null },
+    ) &&
     n.role !== 'master+node' &&
     n.cordon_reason !== 'protocol_mismatch' &&
     !following &&

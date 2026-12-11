@@ -47,7 +47,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
-import type { MasterBuild } from './auto-update.js';
+import { sameCommit, sameVersion, type MasterBuild } from './auto-update.js';
 import type { NodeService, ProtocolMismatch } from './service.js';
 import type { UpdateDigest } from '../updates/digest.js';
 
@@ -145,10 +145,10 @@ export function updateOffer(input: UpdateOfferInput): NodeUpdateState {
   }
   const reasons: string[] = [];
   if (live.proto !== PROTOCOL_VERSION) reasons.push(`protocol ${live.proto} ≠ ${PROTOCOL_VERSION}`);
-  if (input.node.vibem_version !== master.version) {
+  if (!sameVersion(input.node.vibem_version, master.version)) {
     reasons.push(`version ${input.node.vibem_version} ≠ ${master.version}`);
   }
-  if (master.commit && live.commit && live.commit !== master.commit) {
+  if (master.commit && live.commit && !sameCommit(live.commit, master.commit)) {
     reasons.push(`build ${short(live.commit)} ≠ ${short(master.commit)}`);
   }
   const node = reasons.length
@@ -632,7 +632,8 @@ export class NodeUpdates {
     const version = this.deps.repos.nodes.get(node.id)?.vibem_version ?? '';
     checks.push({
       name: 'build',
-      ok: version === master.version && (!master.commit || commit === master.commit),
+      // A nightly master's version carries its date, the node's not (VM-1616): the commit is the build.
+      ok: sameVersion(version, master.version) && (!master.commit || (!!commit && sameCommit(commit, master.commit))),
       detail: buildLabel({ version, commit }),
     });
     if (!dockerBefore) {

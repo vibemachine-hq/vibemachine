@@ -153,6 +153,21 @@ describe('behind_master (VM-1333)', () => {
       problems(node({ auto_update: { update_available: false, in_progress: { version: '0.5.0' } } } as Partial<Node>)),
     ).toEqual([]);
   });
+  it('a nightly master (VM-1616): not for a node on its commit or, commits unknown, on its X.Y.Z', () => {
+    const C = 'c'.repeat(40);
+    const off = { channel: 'off', reason: 'off', current: { version: '0.4.0', commit: C } };
+    const onCommit = (commit: string) =>
+      nodeProblems(node({ auto_update: { ...off, current: { version: '0.4.0', commit } } } as Partial<Node>), {
+        now: NOW,
+        masterVersion: '0.4.0-nightly.20261211',
+        masterCommit: C,
+      }).filter((p) => p.code === 'behind_master');
+    expect(onCommit(C)).toEqual([]);
+    expect(onCommit('d'.repeat(40)).map((p) => p.title)).toEqual(['Behind the master — 0.4.0']);
+    expect(problems(node(), '0.4.0-nightly.20261211')).toEqual([]);
+    expect(problems(node(), '0.5.0-nightly.20261211')).toHaveLength(1);
+  });
+
   it('follow_master (VM-1593): not while it is about to update itself; after a failure or 2 h of waiting for runs', () => {
     const all = (n: Node) => nodeProblems(n, { now: NOW, masterVersion: '0.5.0' }).map((p) => p.code);
     const follow = (over: object) =>
