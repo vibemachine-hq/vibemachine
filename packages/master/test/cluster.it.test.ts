@@ -763,8 +763,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
   );
 
   it(
-    'scripted replay: a dev run on a joined node commits, pushes through the git proxy and sends its task to review; the branch merges and a test run verifies it (VM-1546)',
-    { timeout: 420_000 },
+    'scripted replay: a dev run on a joined node commits, pushes through the git proxy and sends its task to review; the branch merges and a test run verifies it (VM-1546); concurrent clones of one repo (VM-1560)',
+    { timeout: 720_000 },
     async () => {
       const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-node-scripted' });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -906,6 +906,29 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
       expect(testEnd.node_id).toBe(node.id);
       const done = (await api<{ status: string }>('GET', `/tasks/${task.body.key}`)).body;
       expect(done.status, await transcript(testRun.id)).toBe('done');
+
+      // VM-1560: two runs cloning the same repo on the node at once both get their workspace, and a third right after.
+      const cloneRun = async (title: string) => {
+        const t = await api<{ key: string }>('POST', `/projects/${slug}/tasks`, { title, allow_duplicate: true });
+        expect(t.status, JSON.stringify(t.body)).toBe(201);
+        const r = await api<RunRow>('POST', `/projects/${slug}/runs`, {
+          mode: 'dev',
+          task: t.body.key,
+          node: 'it-scripted',
+        });
+        expect(r.status, JSON.stringify(r.body)).toBe(201);
+        return r.body.id;
+      };
+      const clonedOk = async (id: string) => {
+        const end = await ended(id);
+        const log = JSON.stringify((await api('GET', `/runs/${id}/log?format=text`)).body);
+        expect(end.reason ?? '', log.slice(-3000)).not.toMatch(/clone/);
+        expect(log).toMatch(/workspace (ok|warn)/);
+        expect(end.status, `${end.reason}\n${await transcript(id)}`).toBe('succeeded');
+      };
+      const pair = await Promise.all([cloneRun('Concurrent clone A'), cloneRun('Concurrent clone B')]);
+      for (const id of pair) await clonedOk(id);
+      await clonedOk(await cloneRun('Clone after the pair'));
       removeContainer(container);
     },
   );
