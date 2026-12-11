@@ -217,7 +217,9 @@ export function ContainersPanel(
   if (scope.project && empty && known && (known.length === 0 || silent.length === known.length)) {
     return known.length === 0 ? (
       <EmptyState title="No node yet">
-        <p>Runs, test stacks and browser sessions of this project start their containers on a node; add one to run them.</p>
+        <p>
+          Runs, test stacks and browser sessions of this project start their containers on a node; add one to run them.
+        </p>
         <div className="mt-3 flex justify-center">
           <Button kind="primary" onClick={() => setAddingNode(true)}>
             <Plus size={14} aria-hidden /> Add node
