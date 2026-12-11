@@ -1296,10 +1296,10 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       let decisions = 0;
       for (const g of await groups.all()) {
         const cards = await g.locator('article, [data-testid="fyi-bundle"]').allInnerTexts();
-        const first = cards.findIndex((c) => /agent decision/.test(c));
+        const first = cards.findIndex((c) => /^agent decision/.test(c));
         if (first < 0) continue;
         decisions++;
-        expect(cards.slice(first).every((c) => /agent decision/.test(c))).toBe(true);
+        expect(cards.slice(first).every((c) => /^agent decision/.test(c))).toBe(true);
       }
       expect(decisions).toBeGreaterThan(0);
       // The Agent decisions type chip (VM-929: one chip row at every width).
