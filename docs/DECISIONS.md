@@ -4709,3 +4709,33 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   `HealthCheckResult` schemas are removed. Mixed versions stay compatible: the schemas strip unknown keys, so an older
   master's fields and an older node's `health` are dropped, not refused. Protocol numbers are unchanged (32 still
   means `checkout`).
+
+- **2026-12-11 — A health check that comes back within 6 h reopens its item (task VM-1619, VM-1594).** The owner
+  found the inbox noisy: one check flapping made 95 items in three days and usage-limit waits came back with every
+  reset. `HealthItems.raise` now reopens the key's item when it recovered less than 6 h ago (counter in the title,
+  latest facts, `inbox.updated`, no new notification) instead of creating one; only after a quiet cool-down is a
+  failure a new episode with its own item and push. Hysteresis before an item opens stays per check (agent memory:
+  3 min, VM-686). Chosen over a new column: the episode count lives in a hidden context marker like the limit and
+  budget markers.
+
+- **2026-12-11 — No repeat "Updates available" for a node update known to fail (task VM-1620, VM-1594).** The Updates
+  item for "node agent 0.5.0 (master 0.5.1)" came back three times in a day after the owner closed it, while the
+  update was known to fail. The digest now leaves out a node's agent line for 24 h after its last `node.update` to the
+  master's build failed; the failed-update item is the one place for it. A newer build, a manual retry or the end of
+  the 24 h brings the line back.
+
+- **2026-12-11 — Agent decisions are inbox cards only when risky (task VM-1621, VM-1594).** 153 assumption cards
+  reached the prod inbox, nearly all auto-confirmed unread after 48 h. New setting `inbox.assumption_cards`
+  (`risky_only` default, `all`, `off`): only `vibem assume --risky` (risky or hard to undo) opens a card; the others
+  are recorded already confirmed (Archive, still changeable), on the task and in the morning digest's per-project
+  "Agent decisions" lines. The item is kept rather than dropped so Change and the task's answered-assumption line work
+  as before. The default dev prompt is unchanged (its token budget); the `vibem-protocol` skill and the CLI help name
+  `--risky`.
+
+- **2026-12-11 (owner) — The global controller is called "Controller" in the UI and comes first in the menu (task
+  VM-1599).** Owner: "Let's call it just Controller, and keep Project controller as it is"; it should be easier to
+  reach, especially on a phone, without a new button or floating chat. Every text a person reads (menu, page, chat,
+  inbox and notification texts, settings labels, the permission role label) says Controller; internal ids
+  (`global_controller`, `controller:global`, the `global-controller` project), agent prompts and API docs keep their
+  names. It is the first sidebar entry and the first row of the phone's More page. A run another controller stopped
+  now reads "stopped by project controller" next to "stopped by Controller".

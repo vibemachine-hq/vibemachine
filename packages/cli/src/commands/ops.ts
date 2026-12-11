@@ -371,7 +371,7 @@ export const opsCommands: Command[] = [
     options: {
       node: { type: 'string', value: '<node>', description: 'the node (required without --project)' },
       project: { type: 'string', value: '<slug>', description: 'only objects of this project' },
-      volumes: { type: 'boolean', description: 'also throwaway volumes (test stacks, environments, …)' },
+      volumes: { type: 'boolean', description: 'also throwaway volumes (test stacks, MCP installs, jobs, browsers)' },
       'no-images': { type: 'boolean', description: 'keep images' },
       'no-containers': { type: 'boolean', description: 'keep containers' },
       'older-than': { type: 'string', value: '<days>', description: 'only objects created more than <days> days ago' },

@@ -299,6 +299,28 @@ describe('morning digest item (task VM-200)', () => {
     expect(digest().tick()).toBeNull();
   });
 
+  it("lists the night's agent decisions per project, cards or not, and they are news on their own (VM-1621)", () => {
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    at('2026-12-02T23:00:00.000Z');
+    const quiet = db.repos.inbox.create({ project_id: p.id, type: 'assumption', title: 'Kept the old cache format' });
+    db.repos.inbox.update(quiet.id, { status: 'expired', answer: { option: 'ok', text: null, by: 'auto', at: '' } });
+    const card = db.repos.inbox.create({ project_id: p.id, type: 'assumption', title: 'Dropped the v1 endpoint' });
+    at('2026-12-03T08:30:00.000Z');
+    const facts = digest().collect('2026-12-02T08:30:00.000Z', '2026-12-03T08:30:00.000Z');
+    expect(facts.projects[0]!.assumptions).toHaveLength(2);
+    expect(facts.projects[0]!.assumptions).toEqual(
+      expect.arrayContaining([
+        { text: 'Kept the old cache format', url: `/inbox?item=${quiet.id}` },
+        { text: 'Dropped the v1 endpoint', url: `/inbox?item=${card.id}` },
+      ]),
+    );
+    expect(facts.new_items).toBe(0);
+    const item = digest().tick()!;
+    expect(item.title).toBe('Morning digest: 2 agent decisions');
+    expect(item.context).toContain('**Agent decisions (confirmed unless you change them)** (2)');
+    expect(item.context).toContain(`[Kept the old cache format](/inbox?item=${quiet.id})`);
+  });
+
   it('renders nothing for an empty period, and long lists end with a count', () => {
     const empty: DigestFacts = {
       since: '',

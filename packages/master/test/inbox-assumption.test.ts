@@ -67,13 +67,24 @@ const getItem = async (id: string) => (await call('GET', `/inbox/${id}`)).body;
 const listInbox = async (q = '') =>
   (await call<{ items: InboxItem[] }>('GET', `/inbox?type=assumption${q}`)).body.items;
 
-/** A task started by a run that records `text` as an assumption; returns the task, the item and the run. */
-async function assume(text = 'Used SQLite WAL mode for the sync cache\nWAL keeps readers off the writer.') {
+/**
+ * A task started by a run that records `text` as an assumption; returns the task, the item and the run. `risky` (the
+ * default here) asks for an inbox card (VM-1621); with null (no flag), `inbox.assumption_cards: risky_only` records it quietly.
+ */
+async function assume(
+  text = 'Used SQLite WAL mode for the sync cache\nWAL keeps readers off the writer.',
+  risky: boolean | null = true,
+) {
   const run = runToken();
   const t = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'sync cache', allow_duplicate: true }))
     .body;
   expect((await call('POST', `/tasks/${t.key}/start`, undefined, run.token)).status).toBe(200);
-  const res = await call<Task>('POST', `/tasks/${t.key}/assumptions`, { text }, run.token);
+  const res = await call<Task>(
+    'POST',
+    `/tasks/${t.key}/assumptions`,
+    { text, ...(risky === null ? {} : { risky }) },
+    run.token,
+  );
   expect(res.status).toBe(200);
   const items = await listInbox();
   const item = items.find((i) => i.task_ids.includes(t.id))!;
@@ -258,5 +269,46 @@ describe('auto-confirm', () => {
     clock += 365 * 24 * HOUR;
     app.inbox!.expireDue();
     expect((await getItem(never.id)).status).toBe('open');
+  });
+});
+
+describe('cards (VM-1621: inbox.assumption_cards)', () => {
+  it('by default only a risky assumption is a card; the others are recorded confirmed, unannounced', async () => {
+    const { task, item } = await assume('Kept the old cache format\nNothing depends on it.', null);
+    expect(item).toMatchObject({
+      type: 'assumption',
+      title: 'Kept the old cache format',
+      status: 'expired',
+      answer: { option: 'ok', by: 'auto' },
+      auto_resolve_at: null,
+      task_ids: [task.id],
+    });
+    expect(item.thread[0]!.text).toMatch(/without an inbox card .*daily digest/);
+    // Nothing announced: no inbox event for it in the log (pushes follow inbox.created).
+    expect(mdb.repos.events.list({ types: ['inbox'] }).filter((e) => JSON.stringify(e.data).includes(item.id))).toEqual(
+      [],
+    );
+    expect(await listInbox('&status=open')).toEqual([]);
+    expect(task.assumptions[0]).toBe(
+      `${ANSWERED_ASSUMPTION_PREFIX}Kept the old cache format\nNothing depends on it. (inbox ${item.id}; recorded without a card)`,
+    );
+    // Still reviewable from the Archive: Change asks for a revisit like an auto-confirmed card.
+    const res = await call('POST', `/inbox/${item.id}/answer`, { option: 'change', text: 'Migrate the cache' });
+    expect(res.status).toBe(200);
+    const after = await getTask(task.key);
+    expect(after.assumptions[0]).toContain(`(inbox ${item.id}; changed by the owner: Migrate the cache; revisit in`);
+    // risky: false is the same as no flag.
+    expect((await assume('not risky', false)).item.status).toBe('expired');
+    expect((await assume('risky one', true)).item.status).toBe('open');
+  });
+
+  it('all = a card for each, off = none (even risky); per project', async () => {
+    expect((await call('PATCH', '/config', { inbox: { assumption_cards: 'all' } })).status).toBe(200);
+    expect((await assume('plain', null)).item.status).toBe('open');
+    expect((await call('PATCH', '/projects/sync-music/config', { inbox: { assumption_cards: 'off' } })).status).toBe(
+      200,
+    );
+    expect((await assume('risky but off', true)).item.status).toBe('expired');
+    expect((await call('PATCH', '/config', { inbox: { assumption_cards: 'bogus' } })).status).toBe(400);
   });
 });

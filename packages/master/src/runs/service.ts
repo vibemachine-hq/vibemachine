@@ -351,12 +351,12 @@ export function harnessRefusal(provider: string, protocol: number | undefined): 
 }
 
 /**
- * Who stopped a run, for people (VM-1424): `owner`, `controller` (a project's), `global controller`, `run <id>`,
+ * Who stopped a run, for people (VM-1424): `owner`, `project controller`, `Controller` (the global one, VM-1599), `run <id>`,
  * `the master` (system); anything else as it is.
  */
 export function stopActorText(actor: string): string {
-  if (actor === 'controller:global') return 'global controller';
-  if (actor.startsWith('controller:')) return 'controller';
+  if (actor === 'controller:global') return 'Controller';
+  if (actor.startsWith('controller:')) return 'project controller';
   if (actor.startsWith('run:')) return `run ${actor.slice(4)}`;
   if (actor === 'system') return 'the master';
   return actor;

@@ -892,7 +892,8 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       ]) {
         const res = await page.request.post(`${base()}/api/v1/tasks/${bundled.key}/assumptions`, {
           headers: { authorization: `Bearer ${bot.secret}` },
-          data: { text: `${t} (${tag})` },
+          // risky: a card in the inbox (VM-1621; plain ones are recorded without one).
+          data: { text: `${t} (${tag})`, risky: true },
         });
         expect(res.ok(), await res.text()).toBe(true);
         const all = await (
@@ -1480,7 +1481,7 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
                 project_id: null,
                 project_name: null,
                 until: new Date(Date.now() + 90 * 60_000).toISOString(),
-                banner: 'Danger mode: the global controller acts as you on the host',
+                banner: 'Danger mode: the Controller acts as you on the host',
                 node: null,
               },
             ],
@@ -1568,7 +1569,8 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
         allow_duplicate: true,
       });
       const texts = ['Kept raw payloads for replay', 'Used idempotency keys', 'Hashed signatures in logs'];
-      for (const t of texts) await post(page, `/tasks/${task.key}/assumptions`, { text: `${t} (${tag})` }, bot.secret);
+      for (const t of texts)
+        await post(page, `/tasks/${task.key}/assumptions`, { text: `${t} (${tag})`, risky: true }, bot.secret);
       const all = (await (
         await page.request.get(`${base()}/api/v1/inbox?status=open&type=assumption&project=${slug}&limit=200`)
       ).json()) as { items: Item[] };

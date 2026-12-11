@@ -6,9 +6,9 @@
 import type { InboxItem, InboxMessage } from '@vibem/shared';
 import { letterOf } from './answers.js';
 
-/** "Shop controller" for a project item, "Global controller" for a global one. */
+/** "Shop controller" for a project item, "Controller" for a global one. */
 export function controllerName(projectName: string | null): string {
-  return projectName ? `${projectName} controller` : 'Global controller';
+  return projectName ? `${projectName} controller` : 'Controller';
 }
 
 /** Whether the owner already asked the controller to discuss the item (the thread holds the request, task 79). */

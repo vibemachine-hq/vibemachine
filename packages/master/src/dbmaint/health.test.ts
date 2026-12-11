@@ -64,7 +64,7 @@ describe('DbHealthWatch (VM-1138)', () => {
     expect(items()[0]!.status).toBe('open');
     feed(w, {}, 1);
     expect(items()[0]!.status).toBe('resolved');
-    expect(items()[0]!.context).toMatch(/Recovered after .+: 4 MiB, under 512 MiB\.$/);
+    expect(items()[0]!.context).toMatch(/Recovered after .+: 4 MiB, under 512 MiB\./);
     // The next episode is a new item.
     feed(w, { wal_mb: 600 }, 5);
     expect(items().filter((i) => i.status === 'open')).toHaveLength(1);

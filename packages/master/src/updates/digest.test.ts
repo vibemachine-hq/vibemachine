@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import { HealthItems } from '../inbox/health.js';
-import { heldToolUpdates, notesExcerpt, renderDigest, UpdateDigest, UPDATES_KEY } from './digest.js';
+import {
+  heldToolUpdates,
+  NODE_UPDATE_FAILED_HOLD_MS,
+  notesExcerpt,
+  renderDigest,
+  UpdateDigest,
+  UPDATES_KEY,
+} from './digest.js';
 
 let db: MasterDatabase;
 afterEach(() => db?.close());
@@ -106,6 +113,64 @@ describe('UpdateDigest (VM-486)', () => {
     const item = t.digest.refresh()!;
     expect(item.title).toBe('Updates available: codex 0.180.0 on pi · node agent 0.3.0 (master 0.4.0) on pi');
     expect(item.context).toContain(`update the node agent: node page → Update (\`/nodes/${pi.id}\`)`);
+  });
+
+  it('no repeat agent offer while the last update to this build failed (VM-1620)', () => {
+    const t = setup();
+    let now = Date.parse('2026-12-11T09:00:00.000Z');
+    let commit = 'c0ffee1';
+    const digest = new UpdateDigest({
+      repos: db.repos,
+      now: () => now,
+      masterVersion: '0.5.1',
+      get masterCommit() {
+        return commit;
+      },
+    });
+    const deck = t.node('steamdeck', { vibem_version: '0.5.0' } as never);
+    const update = (status: 'failed' | 'queued', target: Record<string, string>) => {
+      const job = db.repos.jobs.create({
+        kind: 'node.update',
+        scope: 'node',
+        node_id: deck.id,
+        params: { node_id: deck.id, ...target },
+        created_by: 'owner',
+      });
+      db.repos.jobs.update(job.id, {
+        status,
+        ...(status === 'failed' ? { ended_at: new Date(now).toISOString() } : {}),
+      });
+      return job;
+    };
+    expect(digest.refresh()!.title).toBe('Updates available: node agent 0.5.0 (master 0.5.1) on steamdeck');
+    // The update to this build fails: the failed-update item covers it, the offer goes.
+    update('failed', { target_commit: 'c0ffee1', target_version: '0.5.1' });
+    expect(digest.failedUpdate(deck.id)).not.toBeNull();
+    expect(digest.refresh()!.status).toBe('resolved');
+    // Replay of 2026-12-11: three later checks (heartbeats, a restart) bring no item back.
+    for (let i = 0; i < 3; i++) {
+      now += 2 * 3_600_000;
+      expect(digest.refresh()).toBeNull();
+    }
+    expect(t.open()).toEqual([]);
+    // OS updates of the same node still show; only the agent part is held.
+    db.repos.nodes.update(deck.id, { last_heartbeat: { system: { updates: osUpdates(2) } } } as never);
+    expect(digest.refresh()!.title).toBe('Updates available: 2 OS updates on steamdeck');
+    db.repos.nodes.update(deck.id, { last_heartbeat: null } as never);
+    digest.refresh();
+    // A newer master build brings it back.
+    commit = 'beef002';
+    expect(digest.refresh()!.title).toMatch(/node agent 0\.5\.0/);
+    commit = 'c0ffee1';
+    expect(digest.refresh()).toMatchObject({ status: 'resolved' });
+    // So does a manual retry (a new job) …
+    const retry = update('queued', { target_commit: 'c0ffee1' });
+    expect(digest.refresh()!.title).toMatch(/node agent 0\.5\.0/);
+    // … that fails again holds it anew, until the end of the hold.
+    db.repos.jobs.update(retry.id, { status: 'failed', ended_at: new Date(now).toISOString() });
+    expect(digest.refresh()).toMatchObject({ status: 'resolved' });
+    now += NODE_UPDATE_FAILED_HOLD_MS;
+    expect(digest.refresh()!.title).toMatch(/node agent 0\.5\.0/);
   });
 
   it('successful automatic updates: one resolved summary item per day, no announcement', () => {

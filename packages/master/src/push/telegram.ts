@@ -135,7 +135,7 @@ export class TelegramChannel {
   private async reply(text: string): Promise<void> {
     const c = this.configured();
     if (!c) return;
-    const body = text.trim() || '(The global controller finished without a reply.)';
+    const body = text.trim() || '(The Controller finished without a reply.)';
     await this.api.call(c.token, 'sendMessage', {
       chat_id: c.chatId,
       text: body.length > TG_TEXT_MAX ? `${body.slice(0, TG_TEXT_MAX)}…` : body,
@@ -316,7 +316,7 @@ export class TelegramChannel {
 
   /** Answers as the owner; returns why it did not (null = answered). */
   private tryAnswer(item: InboxItem, input: InboxAnswerRequest): string | null {
-    if (this.controllerApproval(item)) return 'Approve this in VibeMachine: the global controller asked for it.';
+    if (this.controllerApproval(item)) return 'Approve this in VibeMachine: the Controller asked for it.';
     if (item.type === 'approval') {
       if (!approvalsAllowed(notificationSettings(this.deps.repos), 'telegram'))
         return 'Approvals are answered in VibeMachine.';

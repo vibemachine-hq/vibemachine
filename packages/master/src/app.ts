@@ -814,6 +814,7 @@ export async function buildApp({
         repos: db.repos,
         events: bus,
         now,
+        masterCommit: masterBuildInfo.commit,
         master: () => {
           const release = releaseCheck?.available();
           if (!release) return null;

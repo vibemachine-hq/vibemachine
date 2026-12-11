@@ -744,7 +744,7 @@ function Breakdown({
     if (breakdown === 'project') {
       const p = k.project_id ? projectMap.get(k.project_id) : undefined;
       return {
-        text: p ? (p.internal ? 'Global controller' : p.name) : (k.project_id?.slice(-6) ?? '—'),
+        text: p ? (p.internal ? 'Controller' : p.name) : (k.project_id?.slice(-6) ?? '—'),
         sub: p && !p.internal ? p.slug : null,
         href: p ? (p.internal ? '/controller' : `/projects/${encodeURIComponent(p.slug)}`) : null,
       };
@@ -937,7 +937,7 @@ function TopRuns({ win, slug, project }: { win: UsageWindow; slug: string; proje
                         const d = runDuration(r);
                         return [
                           r.id,
-                          p ? (p.internal ? 'Global controller' : p.name) : r.project_id,
+                          p ? (p.internal ? 'Controller' : p.name) : r.project_id,
                           r.mode,
                           r.model,
                           r.status,
@@ -976,9 +976,7 @@ function TopRuns({ win, slug, project }: { win: UsageWindow; slug: string; proje
                 <span className="flex min-w-0 flex-1 items-center gap-2">
                   <ModePill mode={r.mode} />
                   {/* The project's name, as in Breakdown and the sidebar (VM-433). */}
-                  <span className="truncate">
-                    {p ? (p.internal ? 'Global controller' : p.name) : r.project_id.slice(-6)}
-                  </span>
+                  <span className="truncate">{p ? (p.internal ? 'Controller' : p.name) : r.project_id.slice(-6)}</span>
                   <span className="truncate font-mono text-[12px] text-tx3 max-md:hidden">{r.model}</span>
                 </span>
                 {/* Fixed columns, so durations, tokens, costs and statuses line up row to row (VM-433). */}

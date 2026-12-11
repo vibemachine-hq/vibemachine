@@ -1110,7 +1110,7 @@ function StatTiles({ node: n }: { node: Node }) {
   );
 }
 
-/** The node's pending OS updates (task VM-37) on the Overview; applying them goes through the global controller. */
+/** The node's pending OS updates (task VM-37) on the Overview; applying them goes through the Controller. */
 function PendingUpdatesCard({ node: n }: { node: Node }) {
   const u = n.last_heartbeat?.system?.updates;
   if (!u || u.source === 'unavailable' || (u.count === 0 && !u.reboot_required)) return null;
@@ -1119,8 +1119,8 @@ function PendingUpdatesCard({ node: n }: { node: Node }) {
     <Card>
       <CardHeader title="Pending updates" right={u.manager ? <Tag>{u.manager}</Tag> : null} />
       <p className="border-b border-bd px-4 py-2 text-[12px] text-tx2">
-        Checked {ago(u.checked_at)} (read-only, every 6 h). Ask the global controller to apply them: you approve the
-        exact commands.
+        Checked {ago(u.checked_at)} (read-only, every 6 h). Ask the Controller to apply them: you approve the exact
+        commands.
       </p>
       <ul className="divide-y divide-bd">
         {shown.map((p) => (

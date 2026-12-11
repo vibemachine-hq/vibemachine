@@ -1,8 +1,7 @@
 /**
  * Docker prune with preview (SPEC §17.28, task 247): a `docker.prune` job removes the managed objects nobody needs any
  * more from a node's last inventory — stopped containers (not of active runs), images without containers (the
- * newest image of each project stays), and volumes of throwaway kinds (test stacks, environments, MCP installs, jobs,
- * browsers). Unmanaged objects, data volumes (unlabelled, e.g. `vibem-dev-data`) and objects a run labelled
+ * newest image of each project stays), and volumes of throwaway kinds (test stacks, MCP installs, jobs, browsers). Unmanaged objects, data volumes (unlabelled, e.g. `vibem-dev-data`) and objects a run labelled
  * `vibem.keep=true` (VM-1019: the node removes kept run images after their TTL) are never touched. `dry_run`
  * (the default) only lists them in the job log and result. Removal goes through {@link DockerActionService}, so each
  * removal is authorised and audited like a manual `vibem container rm`.
@@ -24,7 +23,7 @@ import type { DockerActionService } from './docker-actions.js';
 import type { NodeService } from './service.js';
 
 /** Volume kinds a prune may remove (their data is disposable by design). */
-export const PRUNABLE_VOLUME_KINDS = new Set(['test_stack', 'environment', 'mcp_install', 'job', 'browser']);
+export const PRUNABLE_VOLUME_KINDS = new Set(['test_stack', 'mcp_install', 'job', 'browser']);
 const STOPPED = new Set(['exited', 'created', 'dead']);
 const ACTIVE_RUN = new Set(['queued', 'starting', 'running']);
 

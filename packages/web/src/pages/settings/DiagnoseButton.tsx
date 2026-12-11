@@ -1,5 +1,5 @@
 /**
- * "Diagnose with controller" (SPEC §17.37, task VM-30): sends the global controller a brief about a failing check, a
+ * "Diagnose with controller" (SPEC §17.37, task VM-30): sends the Controller a brief about a failing check, a
  * node, a run or a job (`POST /diagnose`) and opens its chat, where it explains the cause and proposes a fix plan
  * that the owner approves.
  */
@@ -28,7 +28,7 @@ export function DiagnoseButton({
       <Button
         onClick={() => diagnose.mutate()}
         disabled={diagnose.isPending}
-        title="Ask the global controller to find the cause and propose a fix (you approve every fix)"
+        title="Ask the Controller to find the cause and propose a fix (you approve every fix)"
       >
         <Stethoscope size={14} aria-hidden="true" />
         {diagnose.isPending ? 'Sending…' : compact ? 'Diagnose' : 'Diagnose with controller'}

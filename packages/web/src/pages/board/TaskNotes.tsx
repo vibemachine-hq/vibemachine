@@ -16,11 +16,11 @@ import { shortRun } from '../runs/model.js';
 
 export const taskNotesKey = (id: string) => ['tasks', id, 'notes'] as const;
 
-/** Who wrote a note, in words: `owner`, `project controller`, `global controller`, else the actor as stored. */
+/** Who wrote a note, in words: `owner`, `project controller`, `Controller`, else the actor as stored. */
 export function noteAuthor(n: Pick<TaskNote, 'actor' | 'run_id'>): string {
   if (n.run_id) return shortRun(n.run_id);
   if (n.actor === 'owner') return 'owner';
-  if (n.actor === 'controller:global') return 'global controller';
+  if (n.actor === 'controller:global') return 'Controller';
   if (n.actor.startsWith('controller')) return 'project controller';
   return n.actor;
 }

@@ -1,5 +1,5 @@
 /**
- * Danger mode in the global controller chat (task VM-471): while `controllers.danger_mode` is on, a red strip over the
+ * Danger mode in the Controller chat (task VM-471): while `controllers.danger_mode` is on, a red strip over the
  * chat says so, with the time left, the host and a one-click "Stop now" (the shell's banner shows it on every page too).
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';

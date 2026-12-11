@@ -220,7 +220,8 @@ describe('node agent memory (VM-551)', () => {
     // The shared process's heap near its limit drives the warning too (VM-592).
     steady(local, shared(300, 540));
     const [heapItem] = items();
-    expect(heapItem!.title).toBe('Node master: the master process (master + node agent) is near its heap limit');
+    // Same check, back within the cool-down: the item reopens with a counter (VM-1619).
+    expect(heapItem!.title).toBe('Node master: the master process (master + node agent) is near its heap limit (2×)');
     expect(heapItem!.context).toContain('holds 540 MB of its 576 MB JavaScript heap limit');
     expect(heapItem!.context).toContain('VIBEM_MEM_LIMIT');
     expect(heapItem!.context).not.toContain('VIBEM_NODE_MEM_LIMIT');

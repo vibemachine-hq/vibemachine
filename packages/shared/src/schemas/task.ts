@@ -332,6 +332,19 @@ export const TextBody = named(
 export type TextBody = z.input<typeof TextBody>;
 
 /**
+ * `POST /tasks/:id/assumptions` (task VM-97): the decision; `risky` (task VM-1621) marks one that is risky or hard to
+ * undo — with `inbox.assumption_cards: risky_only` (the default) only those become an inbox card.
+ */
+export const AssumptionBody = named(
+  'AssumptionBody',
+  z.object({
+    text: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
+    risky: z.boolean().optional(),
+  }),
+);
+export type AssumptionBody = z.input<typeof AssumptionBody>;
+
+/**
  * A note on a task (task VM-879, SPEC §4.3 "Task notes"): append-only evidence or a remark by anyone who may read the
  * task (every run type of the project, controllers, the owner), signed with the actor, the run and the time. Notes are
  * never edited or deleted (they go with their task).

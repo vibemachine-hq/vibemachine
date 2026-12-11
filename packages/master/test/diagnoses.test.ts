@@ -158,7 +158,7 @@ describe('a failure becomes a diagnosis request (VM-1022)', () => {
     const [d] = await list();
     expect(d).toMatchObject({ target: 'global', status: 'held' });
     expect(sent).toEqual([]);
-    expect(notices()[0]!.context).toContain('the global controller itself failed');
+    expect(notices()[0]!.context).toContain('the Controller itself failed');
   });
 
   it('stopped, limited, chat and OOM-retried runs are not failures to diagnose', async () => {

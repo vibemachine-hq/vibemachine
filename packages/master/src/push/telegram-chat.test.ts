@@ -175,7 +175,7 @@ describe('Telegram chat with the global controller (task VM-842)', () => {
     await tg.poll();
     expect(db.repos.inbox.get(item.id)!.status).toBe('open');
     expect(msg('answerCallbackQuery')[0]!.body).toMatchObject({
-      text: 'Approve this in VibeMachine: the global controller asked for it.',
+      text: 'Approve this in VibeMachine: the Controller asked for it.',
     });
     // The owner approves it in VibeMachine.
     expect(setup().inbox.answer(item, { option: 'approve' }, { kind: 'owner', actor: 'owner' })).toMatchObject({

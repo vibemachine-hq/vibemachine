@@ -1010,6 +1010,14 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   blocking and cannot be created through `POST /inbox`. The inbox has an "Agent decisions" filter; the task drawer
   shows each assumption's item state (open / OK / changed / auto). Assumptions recorded before VM-97 got no item (no
   backfill: the owner had already accepted the three open ones, VM-44/47/67, on 2026-11-29).
+  **Cards only for risky ones** (task VM-1621, VM-1594: 153 cards on prod, nearly all auto-confirmed unread): setting
+  `inbox.assumption_cards` (`risky_only` default, `all`, `off`; per project). With `risky_only` only an assumption
+  the run marks `vibem assume … --risky` (`{risky: true}`: risky or hard to undo) is an open card as above; `all`
+  makes one for each, `off` for none. The others get the same item recorded already confirmed — status `expired`,
+  OK by `auto`, no auto-resolve time, a thread line saying why, no `inbox.created` (nobody is notified) — so they sit
+  in the Archive where Change still works; the task's assumption reads `Answered: <text> (inbox <id>; recorded
+  without a card)`. The morning digest lists the period's agent decisions per project (cards or not, "Agent decisions
+  (confirmed unless you change them)"), and they are news on their own.
 - **Blocking**: linked tasks → `blocked`; answering moves them back to `ready` and the answer is injected into the
   next run's context.
 - "Discuss" opens the project controller with the item in context; the controller may answer on the owner's behalf
@@ -3226,7 +3234,7 @@ routing stays in Settings.
 - **Permissions** (owner 2026-12-06, task VM-864; foundation VM-897): what each run type and controller may do is a
   setting. Roles: `dev`, `test`, `parallel_test`, `merge`, `research`, `design`, `chat`, `workshop_chat`,
   `project_controller`, `global_controller`. Capabilities `group.action` (tasks, memory, inbox, controller, runs,
-  activity, lanes, milestones, artifacts, git, repos, environments, nodes, config, accounts, integrations,
+  activity, lanes, milestones, artifacts, git, repos, nodes, config, accounts, integrations,
   automations, schedules, skills, tools, secrets, tokens, safety, projects, system) are listed
   with a label, a danger flag and a shipped value per role in `packages/shared/src/permissions-catalog.ts`; the
   shipped values are today's rights (VM-803 §2.2), and each right that VM-878..888 change lands there as a new default.
@@ -4500,8 +4508,8 @@ present, respects `.gitignore`, and no extra tool goes into any image (decision 
 preview --blocks` / `PromptPreview.context` list the providers with their budgets and config sources.
 
 ### 17.18 Entity history and undo (owner 2026-11-25)
-Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations,
-environments and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
+Every version of tasks, milestones, config layers, prompt blocks/options, skills, MCP entries, automations
+and project settings is kept (`entity_history {entity, id, version, data, actor, event_seq, at}`,
 written in the same transaction as the change). API/CLI/MCP/UI: history list, diff between versions, **revert to a
 version** (a new version, never destructive; a task's status is not written back directly but moved through the
 state actions with their side effects — reopen/block/cancel/done when legal, otherwise the current status stays;
@@ -4685,8 +4693,8 @@ full backups and `vibem-master restore` are in §15.
 ### 17.28 Containers and images visibility/control (owner 2026-11-25)
 Goal: at any moment it is clear **what VibeMachine has running and stored, per project and per node**.
 - **Label contract.** Everything VibeMachine creates carries labels: `vibem.managed=true`, `vibem.project`,
-  `vibem.kind (run|controller|chat|test_stack|environment|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
-  `vibem.run`, `vibem.task`, `vibem.env`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
+  `vibem.kind (run|controller|chat|test_stack|browser|terminal|mcp_install|mcp_sidecar|image_build|job)`,
+  `vibem.run`, `vibem.task`, `vibem.job`, `vibem.created_by (agent|owner|automation|system)`,
   `vibem.node` (ULID of the creating node; task 232). Containers
   that agents start through the socket proxy (docker-in-run) get these labels **injected by the proxy** (agents can't
   create unlabelled containers). Host-runtime units are tracked the same way (`vibem-run-<id>` systemd units).
@@ -4698,7 +4706,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   project), networks, and host units. Unmanaged containers on a node are shown **read-only** in a separate section
   (owner can opt in to control them per node).
 - **Views.** Project → **Containers** tab: everything of the project across nodes, grouped by kind (runs, test
-  stacks, environments, browser/terminal sessions, MCP installs), plus project images (base → project image lineage,
+  stacks, browser/terminal sessions, MCP installs), plus project images (base → project image lineage,
   versions, size, last used) and volumes (workspace, caches). Node page → **Docker** section: everything on that node.
   Dashboard: counts of running containers and disk used by images/volumes.
 - **Actions** (API, CLI `vibem container|image|volume …`, MCP, UI): logs (tail/follow), inspect, stop, restart,
@@ -4712,8 +4720,8 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   `vibem.allow-unmanaged-control=true`; project controllers: their project's objects; run tokens: their run's
   containers) and re-checked on the node (`vibem.managed` label). Prune (task 247): a `docker.prune` job per node or
   project, a preview by default; it removes only managed objects — stopped containers not of active runs, images no
-  container uses except the newest of each project, and volumes of throwaway kinds (test stacks, environments, MCP
-  installs, jobs, browsers) — each through the same authorised, audited path; objects a run labelled `vibem.keep=true`
+  container uses except the newest of each project, and volumes of throwaway kinds (test stacks, MCP installs,
+  jobs, browsers) — each through the same authorised, audited path; objects a run labelled `vibem.keep=true`
   are never pruned (the node removes kept run images after their TTL). The Containers page's **Clean up** (VM-1019)
   previews it with an optional age limit (`older_than_days`), lists each object with its size, and applies only the
   objects the owner leaves selected (`only`; planned again from a fresh inventory). Log follow (task 258): `GET
@@ -4721,7 +4729,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   until the container stops or the client disconnects — a `logs.open` stream on the node channel (protocol 10) that
   reuses the tunnel's stream messages and credit window (a slow reader pauses the Docker log stream), authorised like
   the one-shot logs. Exec into a container terminal is part of the terminals work (§14.1, task 169).
-- **Hygiene.** Orphan detection: a managed container/unit whose run/session/environment has ended (or whose project is
+- **Hygiene.** Orphan detection: a managed container/unit whose run/session has ended (or whose project is
   archived) → auto-stopped after a grace period and listed as orphaned; dangling `vibem` images and stale caches feed
   the node GC (§4.7.1). Test stacks left running by a run are reported in the run summary.
   Implemented (task 234): the master's `OrphanTracker` sweeps the inventories every 60 s; reasons `run_ended`,
@@ -4730,7 +4738,7 @@ Goal: at any moment it is clear **what VibeMachine has running and stored, per p
   or unlabelled ones of older versions, are never orphans (task 232). Views carry
   `container.orphan {reason, since, stop_at, stopped_at, stop_error}`; a running orphan is stopped once, 10 min after it
   was first seen (`docker.orphan_stopped` activity); a test stack left running by a run is reported once as
-  `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Environments/sessions join when they exist.
+  `run.leftover` activity, and `leftovers(run)` feeds the run summary (M3). Sessions join when they exist.
 
 ### 17.29 Live run monitor and manual control (owner 2026-11-25)
 The owner can see **everything a run has started right now** and control it by hand without taking the run over.
@@ -5757,7 +5765,11 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   reboot_required, error?}`. What is due — OS updates, a reboot, an agent older than the master — is the node's line
   of the updates digest (§4.5, task VM-486; before, one `health` item per node `node-updates:<id>`): it follows later
   checks without a new notification and goes when nothing is due; node setting `maintenance.update_check: false`
-  turns it off.
+  turns it off. An old agent whose last `node.update` to this master build (`target_commit`, else `target_version`)
+  failed less than 24 h ago has no line (task VM-1620, VM-1594): the failed-update item covers it, so an item the owner
+  closed does not come back for an update known to fail. A newer master build, a new (manual) update job or the end
+  of the 24 h brings it back; the node's other parts (OS updates, a reboot) stay. A finished `node.update` job
+  refreshes the digest at once.
   *Apply (task VM-196, owner decision 2026-11-30 addition):* the global controller drafts an update plan from the
   report — `POST /nodes/:id/update {reason, downtime, steps[{title, command, timeout_s}], drain_wait_s}` (`vibem node
   update`) — and the owner approves exactly that plan (destructive route: 409 `confirmation_required`, the card shows
@@ -5854,6 +5866,14 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   `placement:<project id>:<mode>`, work waiting for a node (VM-948) `placement-wait:<project id>:<mode>[:<lane id>]`. Parts B–E (tick with flapping
   damping, event-driven items and migration of the older scripted items, node watchdog when the master is down, UI and
   notification route) are VM-142..VM-145 (the watchdog: VM-144, below).
+  **Flapping and repeats** (task VM-1619, VM-1594): a key that fails again less than 6 h
+  (`HEALTH_REOPEN_COOLDOWN_MS`) after its item recovered reopens that item instead of raising a new one: the latest
+  facts replace its context with a line "Came back N× in <duration> (first <time>); last recovered <duration> ago", the
+  title gets the counter (`… (3×)`), the UI hears `inbox.updated` and nobody is notified again ("Recovered after"
+  then counts from the reopen). The count and times live in a hidden marker (`<!-- vibem-episode … -->`). Only a
+  failure after a quiet cool-down raises (and notifies) a new item. This makes a flapping check (the agent memory
+  check: 95 items in three days) and repeated usage-limit waits of a project (`limit-wait:<project>:<provider>`, one
+  per 5 h window) one item per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
@@ -5995,7 +6015,7 @@ same. Today one preference exists: **pinned projects**.
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration. Since
 VM-834 every registry use goes through the registry facet of the setting's provider (§17.44.3).
-Where built images live: project run images and environment-deploy images (VM-208). VibeMachine's own images
+Where built images live: project run images and the images pipelines build and deploy (VM-208). VibeMachine's own images
 (master, node, run) are never built into it: they come only from GHCR, published and digest-pinned (owner decision
 2026-12-11, VM-1581). No registry container: VibeMachine has its own **built-in registry served by the master
 itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
@@ -6014,8 +6034,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   content-addressed (`blobs/sha256/<2>/<hex>`), per-repository links for layers, manifest revisions and tags, uploads
   in progress. **Auth**: HTTP Basic (the username is ignored), no anonymous access — an owner API token (everything),
   a node token (pull and push of every repository, no delete) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
-  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a deployment one for `<ns>/<slug>-*` and
-  `vibemachine-run` (24 h). Nothing to configure: no vault secret; `registry.url`
+  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a project one (run-image pulls and image pushes of
+  its nodes) for `<ns>/<slug>-*` and `vibemachine-run` (24 h). Nothing to configure: no vault secret; `registry.url`
   optionally sets the address nodes reach it by (`https://<host>:<port>`, a name in the master's certificate), else
   the host of `VIBEM_RUN_MASTER_URL` with its port (else the master port), else the first `VIBEM_PUBLIC_HOSTS` entry;
   a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`. Available on a master with internal TLS
@@ -6808,7 +6828,7 @@ kept only in the master's memory; a row without the App refuses the form; the ad
   generated from the same op catalog (decision VM-801: CLI first, MCP thin). Results are redacted; text that comes from
   outside (issue bodies, PR comments) is marked untrusted (VM-844).
 - **Scope**: a run token may call ops only on integrations its project may use (allowed + named by a role), only on
-  the project's own resources (its repos, its registry namespace, its issue sources, its environments), and only ops
+  the project's own resources (its repos, its registry namespace, its issue sources), and only ops
   its run type's permissions allow (`permissions.<role>` capabilities `integrations.read` / `integrations.write`,
   VM-803 and the permissions decision of 2026-12-06). Controllers follow their scope; the owner may call anything.
   Every call is audited (`integration.called {integration, op, actor, run_id, target, status, ms}`, no bodies) and

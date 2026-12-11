@@ -2,6 +2,7 @@ import type { NodeDiskGcResult, NodeHeartbeat } from '@vibem/shared';
 import { afterEach, describe, expect, it } from 'vitest';
 import { memoryDb } from '../../test/db.js';
 import { EventBus } from '../events/index.js';
+import { HEALTH_REOPEN_COOLDOWN_MS } from '../inbox/health.js';
 import { DISK_GC_COOLDOWN_MS, NodeDiskMonitor } from './disk.js';
 
 const dbs: ReturnType<typeof memoryDb>[] = [];
@@ -143,11 +144,16 @@ describe('node disk monitor (task 132)', () => {
     t.tick(DISK_GC_COOLDOWN_MS);
     await t.beat({ disk_usage: t.usage(9800) });
     expect(items()).toHaveLength(1);
-    // Back below 90 % ends the episode; the next one raises a new item.
+    // Back below 90 % ends the episode; back within the cool-down reopens it (VM-1619), after it a new item.
     await t.beat({ disk_usage: t.usage(5000) });
     expect(items()[0]).toMatchObject({ status: 'resolved' });
     expect(items()[0]?.context).toMatch(/Recovered after .*: pi is below its disk threshold again\./);
     t.tick(DISK_GC_COOLDOWN_MS);
+    await t.beat({ disk_usage: t.usage(9800) });
+    expect(items()).toHaveLength(1);
+    expect(items()[0]).toMatchObject({ status: 'open', title: expect.stringMatching(/\(2×\)$/) });
+    await t.beat({ disk_usage: t.usage(5000) });
+    t.tick(HEALTH_REOPEN_COOLDOWN_MS);
     await t.beat({ disk_usage: t.usage(9800) });
     expect(items()).toHaveLength(2);
     expect(items().filter((i) => i.status === 'open')).toHaveLength(1);

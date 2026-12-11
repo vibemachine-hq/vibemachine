@@ -60,8 +60,8 @@ test('settings: permissions matrix', { tag: '@smoke' }, async ({ page }, info) =
   await expect(page.getByText(/prompt-injected/).first()).toBeVisible();
   const bulk = page.getByLabel('Dev runs: tasks.cancel', { exact: true });
   await expect(bulk).toHaveValue('deny');
-  if (!phone) await expect(page.getByLabel('Global controller: system.manage')).toHaveValue('allow');
-  else await expect(page.getByLabel('Global controller: system.manage')).toHaveCount(0);
+  if (!phone) await expect(page.getByLabel('Controller: system.manage')).toHaveValue('allow');
+  else await expect(page.getByLabel('Controller: system.manage')).toHaveCount(0);
   await shot(page, info, 'permissions-global');
 
   // A plain change: pending, then saved.

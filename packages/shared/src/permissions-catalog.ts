@@ -36,7 +36,7 @@ export const ROLE_LABELS: Record<PermissionRole, string> = {
   chat: 'Chats',
   workshop_chat: 'Workshop chats',
   project_controller: 'Project controller',
-  global_controller: 'Global controller',
+  global_controller: 'Controller',
 };
 
 const RUN_ROLES = PERMISSION_ROLES.filter((r) => !r.endsWith('_controller'));
@@ -566,8 +566,8 @@ export function presetDoc(preset: PermissionPreset, role: PermissionRole): Permi
  */
 export function chatRightsNote(internal: boolean): string {
   return internal
-    ? "Chat rights in the global controller's project only, not the global controller's: no other projects, node " +
-        'images or inspection, and no global config. Ask the global controller itself for those.'
+    ? "Chat rights in the Controller's project only, not the Controller's: no other projects, node " +
+        'images or inspection, and no global config. Ask the Controller itself for those.'
     : 'Chat rights in this project only (Settings › Permissions › Chats).';
 }
 

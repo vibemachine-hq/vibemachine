@@ -190,7 +190,7 @@ export function ProjectsPage() {
         <Note>Loading…</Note>
       ) : list.length === 0 ? (
         <EmptyState title={all.length === 0 ? 'No projects yet' : 'No project matches'}>
-          {all.length === 0 ? 'Create one with New, or describe it to the global controller.' : 'Try another status.'}
+          {all.length === 0 ? 'Create one with New, or describe it to the Controller.' : 'Try another status.'}
         </EmptyState>
       ) : (
         <Card>
@@ -564,7 +564,7 @@ export function NewProjectDialog({ onClose }: { onClose: () => void }) {
         <p className="mt-3 text-[12px] text-tx3">
           Or describe what you want to the{' '}
           <Link to="/controller" onClick={onClose} className="text-blue hover:underline">
-            global controller
+            Controller
           </Link>{' '}
           and it plans the project and picks a template for you.
         </p>

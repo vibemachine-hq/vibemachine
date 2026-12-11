@@ -410,7 +410,7 @@ function RunCard({
           ) : run.mode === 'controller' ? (
             // Sessions work without a task (task 437).
             project?.internal ? (
-              'global controller session'
+              'Controller session'
             ) : (
               'controller session'
             )

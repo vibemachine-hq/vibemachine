@@ -14,7 +14,6 @@ export const VIBEM_LABELS = {
   kind: 'vibem.kind',
   run: 'vibem.run',
   task: 'vibem.task',
-  env: 'vibem.env',
   job: 'vibem.job',
   createdBy: 'vibem.created_by',
   /** ULID of the node that created the object (task 232): several nodes/masters may share one Docker daemon, so
@@ -27,7 +26,6 @@ export const MANAGED_KINDS = [
   'controller',
   'chat',
   'test_stack',
-  'environment',
   'browser',
   'terminal',
   'mcp_install',
@@ -50,7 +48,6 @@ export interface ManagedLabelInput {
   project?: string | undefined;
   run?: string | undefined;
   task?: string | undefined;
-  env?: string | undefined;
   job?: string | undefined;
   /** ULID of the creating node. */
   node?: string | undefined;
@@ -66,7 +63,6 @@ export function managedLabels(input: ManagedLabelInput): Record<string, string> 
   if (input.project) out[VIBEM_LABELS.project] = input.project;
   if (input.run) out[VIBEM_LABELS.run] = input.run;
   if (input.task) out[VIBEM_LABELS.task] = input.task;
-  if (input.env) out[VIBEM_LABELS.env] = input.env;
   if (input.job) out[VIBEM_LABELS.job] = input.job;
   if (input.node) out[VIBEM_LABELS.node] = input.node;
   return out;

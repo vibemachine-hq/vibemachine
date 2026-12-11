@@ -13,6 +13,10 @@
  * - Successful automatic updates (tool policy `auto`, node auto-update) go into one already-resolved `update` item per
  *   day ("Updated claude 2.1.333 → 2.1.334 on pi, steamdeck"): no push, nothing to answer.
  * Failures (a failed tool update, a failed auto-update, format drift, preinstall) stay `health` items.
+ * - A node whose last `node.update` to this master's build failed (task VM-1620) has no "node agent X (master Y)" line
+ *   for {@link NODE_UPDATE_FAILED_HOLD_MS}: the failed-update item already says so, and an item the owner closed does
+ *   not come back for an update known to fail. A newer master build, a new (manual) update job or the end of the hold
+ *   brings the line back.
  */
 import { compareVersions } from '@vibem/node';
 import {
@@ -39,6 +43,10 @@ export const appliedKey = (day: string) => `updates-applied:${day}`;
 export const LEGACY_PREFIXES = ['tool-update:', 'node-updates:'] as const;
 
 const TOOL_UPDATE_JOB = 'tool_update';
+/** `NODE_UPDATE_JOB` of nodes/node-update.ts (not imported: that module imports this one's types). */
+const NODE_UPDATE_JOB = 'node.update';
+/** How long a failed node update to the master's build keeps the node's agent line out of the digest (VM-1620). */
+export const NODE_UPDATE_FAILED_HOLD_MS = 24 * 3_600_000;
 
 export interface ToolOffer {
   tool: string;
@@ -83,6 +91,8 @@ export interface UpdateDigestDeps {
   events?: Pick<EventBus, 'publish'> | undefined;
   now?: () => number;
   masterVersion?: string;
+  /** The master's build commit (VM-1620: a failed update to it holds the node's agent line); null/omitted = unknown. */
+  masterCommit?: string | null;
   /** A newer master release the update check found (task VM-1334); none when omitted. */
   master?: () => MasterDue | null;
 }
@@ -197,7 +207,7 @@ export function renderDigest(
     }
     lines.push(
       '',
-      'OS updates and reboots change the machine only on your approval: ask the global controller (`vibem node ' +
+      'OS updates and reboots change the machine only on your approval: ask the Controller (`vibem node ' +
         'update <node>` proposes the commands). `maintenance.update_check: false` on a node stops its report.',
     );
   }
@@ -287,15 +297,36 @@ export class UpdateDigest {
         this.deps.masterVersion,
       );
       if (!report) continue;
+      // An update to this build that just failed (VM-1620): the failure item covers the agent, no repeat offer.
+      const held = report.agent_old && this.failedUpdate(node.id) !== null;
+      const parts = held ? report.parts.filter((p) => !p.startsWith('node agent ')) : report.parts;
+      if (parts.length === 0) continue;
       out.push({
         node_id: node.id,
         node_name: node.name,
-        parts: report.parts,
+        parts,
         command: report.command,
-        agent_old: report.agent_old,
+        agent_old: report.agent_old && !held,
       });
     }
     return out.sort((a, b) => a.node_name.localeCompare(b.node_name));
+  }
+
+  /**
+   * The node's latest `node.update` job when it failed less than {@link NODE_UPDATE_FAILED_HOLD_MS} ago and aimed at
+   * this master's build (its recorded `target_commit`, else `target_version`, matches; one it did not record counts).
+   */
+  failedUpdate(nodeId: string): Job | null {
+    const job = this.deps.repos.jobs.list({ kind: NODE_UPDATE_JOB }).find((j) => j.node_id === nodeId);
+    if (!job || job.status !== 'failed') return null;
+    if (this.now() - Date.parse(job.ended_at ?? job.updated_at) >= NODE_UPDATE_FAILED_HOLD_MS) return null;
+    const p = (job.params ?? {}) as { target_version?: unknown; target_commit?: unknown };
+    // The commit says which build when both sides know it; else the version (auto updates record both).
+    const commit = this.deps.masterCommit ?? null;
+    if (typeof p.target_commit === 'string' && commit) return p.target_commit === commit ? job : null;
+    const version = this.deps.masterVersion ?? VERSION;
+    if (typeof p.target_version === 'string' && p.target_version !== version) return null;
+    return job;
   }
 
   open(): InboxItem | undefined {
@@ -409,7 +440,7 @@ export class UpdateDigest {
   }
 
   /**
-   * Bus events: a finished `tool_update` job, a tool changed on a node (by hand or by a job) or a global `tools.*`
+   * Bus events: a finished `tool_update` or `node.update` job (VM-1620), a tool changed on a node (by hand or by a job) or a global `tools.*`
    * change → the digest follows.
    */
   onEvent(raw: { type: string; data?: unknown }): void {
@@ -433,6 +464,6 @@ export class UpdateDigest {
     }
     if (event.type !== 'job.finished') return;
     const job = (event.data as { job?: Pick<Job, 'kind'> } | undefined)?.job;
-    if (job?.kind === TOOL_UPDATE_JOB) this.refresh();
+    if (job?.kind === TOOL_UPDATE_JOB || job?.kind === NODE_UPDATE_JOB) this.refresh();
   }
 }

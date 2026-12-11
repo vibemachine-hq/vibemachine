@@ -839,9 +839,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['limits.account_order', 'limits.reserved_accounts'],
     },
     'limits.accounts.global_controller': {
-      label: 'Accounts (global controller)',
+      label: 'Accounts (Controller)',
       description:
-        'The accounts the global controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
+        'The accounts the Controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
         'the common account order, without reserved accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
@@ -1077,9 +1077,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.danger_mode': {
       label: 'Danger mode',
       description:
-        'Danger switch: the global controller acts as you on a host — owner-equivalent rights, its session on the ' +
+        'Danger switch: the Controller acts as you on a host — owner-equivalent rights, its session on the ' +
         'host runtime with full machine access. Only turned on with your password (vibem danger on), for at most ' +
-        '24 hours; it implies "Controllers may do everything" for the global controller.',
+        '24 hours; it implies "Controllers may do everything" for the Controller.',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1756,6 +1756,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       unit: 'min',
       nullLabel: 'never',
     },
+    'inbox.assumption_cards': {
+      label: 'Agent decisions as inbox cards',
+      description:
+        "Which of an agent's own decisions (vibem assume) get an inbox card. Only risky = those the run marks risky " +
+        'or hard to undo; the others are recorded as confirmed: on the task, in the daily digest and in the Archive, ' +
+        'where you can still change them. All = a card for each one; Off = none.',
+      control: sel(['risky_only', 'all', 'off'], { risky_only: 'Only risky', all: 'All', off: 'Off' }),
+      effect: 'immediate',
+      related: ['inbox.auto_resolve_minutes.assumption'],
+    },
     'inbox.pause_in_quiet_hours': {
       label: 'Pause auto-resolve during quiet hours',
       description: 'On = auto-resolve countdowns stop during quiet hours, so nothing resolves itself while you sleep.',
@@ -1865,9 +1875,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'not set',
     },
     'notifications.telegram.controller_chat': {
-      label: 'Chat with the global controller',
+      label: 'Chat with the Controller',
       description:
-        'Messages you write to the bot that answer no item go to the global controller, and its replies come back ' +
+        'Messages you write to the bot that answer no item go to the Controller, and its replies come back ' +
         'to the chat. Approvals and confirmations it asks for are answered in VibeMachine only, never from Telegram.',
       control: sw,
       effect: 'immediate',

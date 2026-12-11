@@ -857,6 +857,12 @@ function build() {
          */
         assumption: minutesOrNever,
       }),
+      /**
+       * Which agent decisions (`vibem assume`) become an inbox card (task VM-1621): `risky_only` = only those the run
+       * marks `--risky` (risky or hard to undo), `all` = every one, `off` = none. The others are recorded confirmed
+       * (Archive, reviewable), on the task and in the daily digest.
+       */
+      assumption_cards: z.enum(['off', 'risky_only', 'all']),
       /** Quiet hours pause the countdown. */
       pause_in_quiet_hours: z.boolean(),
       /**
@@ -1805,6 +1811,7 @@ export const DEFAULT_CONFIG: Config = {
       blocked: { low: null, normal: null, urgent: null },
       assumption: 2880,
     },
+    assumption_cards: 'risky_only',
     pause_in_quiet_hours: false,
     stale: 'auto',
     stale_resolve_minutes: 60,

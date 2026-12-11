@@ -1165,10 +1165,10 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
       await page.goto(`${base()}/settings?section=security`);
       await settle(page);
       const row = page.getByRole('listitem').filter({ hasText: 'controllers.danger_mode' });
-      await expect(row).toContainText('Danger mode: the global controller acts as you');
-      await row.getByRole('switch', { name: 'Danger mode: the global controller acts as you' }).click();
+      await expect(row).toContainText('Danger mode: the Controller acts as you');
+      await row.getByRole('switch', { name: 'Danger mode: the Controller acts as you' }).click();
       const dialog = page.getByRole('dialog');
-      await expect(dialog).toContainText('Danger mode hands the global controller your host');
+      await expect(dialog).toContainText('Danger mode hands the Controller your host');
       await expect(dialog.getByLabel('Danger mode duration')).toHaveValue('120');
       await expect(dialog.getByLabel('Danger mode host')).toHaveValue('');
       await check(page, w, info, 'danger-mode-dialog');
@@ -1178,7 +1178,7 @@ test('settings: danger zone', { tag: '@smoke' }, async ({ page }, info) => {
         await expect(row).toContainText(/on · (2 h 00|1 h 59) min left/);
         const banner = page
           .getByRole('alert')
-          .filter({ hasText: 'Danger mode: the global controller acts as you on the host' });
+          .filter({ hasText: 'Danger mode: the Controller acts as you on the host' });
         await expect(banner).toContainText("(the master's host)");
         await expect(banner.getByRole('button', { name: 'Stop now' })).toBeVisible();
         // A solid red bar with white text (VM-734).

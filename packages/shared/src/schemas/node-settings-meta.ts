@@ -495,7 +495,7 @@ export const NODE_SETTINGS: readonly NodeSettingMeta[] = [
     group: 'runtime',
     label: 'Allow root commands',
     description:
-      'You and the global controller may run commands as root on this machine (POST /nodes/:id/exec as host); ' +
+      'You and the Controller may run commands as root on this machine (POST /nodes/:id/exec as host); ' +
       "every controller call waits for your approval. Commands as the node's own user need no switch. Only you can " +
       'change it.',
     type: 'boolean',

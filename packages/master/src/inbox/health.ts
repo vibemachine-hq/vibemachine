@@ -3,6 +3,10 @@
  * — never an LLM — raises an inbox item of type `health`; when it recovers, code resolves it with "recovered after
  * <duration>". One open item per `dedup_key` (the episode), kept in the database so restarts neither duplicate nor
  * forget it. Sessions may raise or enrich items through the same helper (same key → no duplicate).
+ *
+ * Flapping (task VM-1619): a key that fails again less than {@link HEALTH_REOPEN_COOLDOWN_MS} after its item recovered
+ * reopens that item instead of raising a new one — one item per check and episode, with a counter ("3× in 2 h") and
+ * the latest facts, and no second notification. Only after a quiet cool-down does a failure raise (and notify) anew.
  */
 import {
   HEALTH_ACK_OPTION,
@@ -49,6 +53,38 @@ export interface HealthRaise {
   options?: { key: string; label: string; description?: string }[];
 }
 
+/**
+ * How long after its recovery a key's item is reopened instead of raising a new one (task VM-1619): the agent-memory
+ * check flapped 88 times in three days and usage-limit waits come back with every reset (5 h windows).
+ */
+export const HEALTH_REOPEN_COOLDOWN_MS = 6 * 3_600_000;
+
+/** Episode bookkeeping in the item's context (hidden like every marker, `hideMarkers`). */
+const EPISODE = /\n*<!-- vibem-episode (\d+) ([0-9TZ:.-]+) ([0-9TZ:.-]+|-) -->/;
+
+interface Episode {
+  /** How often the condition occurred in this item (1 = once). */
+  count: number;
+  /** When the current occurrence started (created_at for the first). */
+  since: string;
+  /** When it last recovered; null while open. */
+  resolved: string | null;
+}
+
+function readEpisode(item: InboxItem): Episode {
+  const m = EPISODE.exec(item.context);
+  if (!m) return { count: 1, since: item.created_at, resolved: null };
+  return { count: Number(m[1]), since: m[2]!, resolved: m[3] === '-' ? null : m[3]! };
+}
+
+function withEpisode(context: string, e: Episode): string {
+  const marker = `<!-- vibem-episode ${e.count} ${e.since} ${e.resolved ?? '-'} -->`;
+  return `${context.replace(EPISODE, '').slice(0, 65_536 - marker.length - 2)}\n\n${marker}`;
+}
+
+/** The title without the counter a reopen added (`… (3×)`). */
+const baseTitle = (title: string) => title.replace(/ \(\d+×\)$/, '');
+
 export interface HealthItemsOptions {
   repos: Pick<Repositories, 'inbox'>;
   events?: Pick<EventBus, 'publish'> | undefined;
@@ -92,11 +128,13 @@ export class HealthItems {
    * Opens the episode's item, or returns the one already open (no duplicate, no new notification). While the owner
    * muted the key's check (task VM-145) nothing is raised: the muted item comes back with `muted: true`.
    */
-  raise(input: HealthRaise): { item: InboxItem; created: boolean; muted?: boolean } {
+  raise(input: HealthRaise): { item: InboxItem; created: boolean; muted?: boolean; reopened?: boolean } {
     const existing = this.open(input.key);
     if (existing) return { item: existing, created: false };
     const muted = this.muted(input.key);
     if (muted) return { item: muted, created: false, muted: true };
+    const reopened = this.reopen(input);
+    if (reopened) return { item: reopened, created: false, reopened: true };
     const item = this.opts.repos.inbox.create({
       project_id: input.project_id ?? null,
       type: 'health',
@@ -129,6 +167,39 @@ export class HealthItems {
   }
 
   /**
+   * The key's item that recovered less than {@link HEALTH_REOPEN_COOLDOWN_MS} ago, open again (task VM-1619): the
+   * latest facts replace the context, the title gets the counter, the UI hears `inbox.updated` — nobody is notified.
+   */
+  private reopen(input: HealthRaise): InboxItem | null {
+    const last = this.opts.repos.inbox.byDedupKey(input.key);
+    if (!last || last.type !== 'health' || last.status !== 'resolved' || input.oneShot) return null;
+    const e = readEpisode(last);
+    const now = this.now();
+    if (!e.resolved || now - Date.parse(e.resolved) >= HEALTH_REOPEN_COOLDOWN_MS) return null;
+    const count = e.count + 1;
+    const nowIso = new Date(now).toISOString();
+    const history =
+      `Came back ${count}× in ${durationText(now - Date.parse(last.created_at))} (first ${last.created_at}); ` +
+      `last recovered ${durationText(now - Date.parse(e.resolved))} ago. One item per episode: no new notification.`;
+    const item =
+      this.opts.repos.inbox.update(last.id, {
+        status: 'open',
+        title: `${baseTitle(input.title)} (${count}×)`.slice(0, 200),
+        context: withEpisode(`${input.context}\n\n${history}`, { count, since: nowIso, resolved: null }),
+        urgency: input.urgency ?? last.urgency,
+      }) ?? last;
+    this.opts.events?.publish({
+      type: 'inbox.updated',
+      actor: input.by ?? 'system',
+      ...(item.project_id ? { project_id: item.project_id } : {}),
+      ...(item.node_id ? { node_id: item.node_id } : {}),
+      summary: `${item.title} (back again)`,
+      data: item as unknown as JsonObject,
+    });
+    return item;
+  }
+
+  /**
    * Ends the episode: the open item is resolved with "recovered after <duration>" (null when none was open).
    * `openedBefore` (ms, task VM-352): resolve only an item opened before then — a check whose facts were read at that
    * time says nothing about an outage that started later (the item stays open, null is returned).
@@ -139,13 +210,16 @@ export class HealthItems {
       this.clearAcknowledged(key);
       return null;
     }
-    if (opts.openedBefore !== undefined && Date.parse(item.created_at) >= opts.openedBefore) return null;
-    const after = durationText(this.now() - Date.parse(item.created_at));
+    const e = readEpisode(item);
+    if (opts.openedBefore !== undefined && Date.parse(e.since) >= opts.openedBefore) return null;
+    const now = this.now();
+    const after = durationText(now - Date.parse(e.since));
     const line = `Recovered after ${after}${note ? `: ${note}` : ''}.`;
+    const body = item.context.replace(EPISODE, '');
     const resolved =
       this.opts.repos.inbox.update(item.id, {
         status: 'resolved',
-        context: `${item.context}\n\n${line}`.slice(0, 65_536),
+        context: withEpisode(`${body}\n\n${line}`, { ...e, resolved: new Date(now).toISOString() }),
       }) ?? item;
     this.opts.events?.publish({
       type: 'inbox.resolved',

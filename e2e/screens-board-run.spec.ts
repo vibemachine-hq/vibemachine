@@ -1069,7 +1069,7 @@ test('accounts: accounts page, edit, add wizard and Log in here', { tag: '@smoke
         const advanced = page.getByRole('radio', { name: 'Advanced' });
         if (await advanced.count()) await advanced.first().click();
         await expect(page.getByText('Accounts (design runs)').filter({ visible: true }).first()).toBeVisible();
-        await expect(page.getByText('Accounts (global controller)').filter({ visible: true }).first()).toBeVisible();
+        await expect(page.getByText('Accounts (Controller)').filter({ visible: true }).first()).toBeVisible();
         await expect(page.getByText('the common account order').filter({ visible: true }).first()).toBeVisible();
         await expect(page.getByText('Reserved accounts').filter({ visible: true }).first()).toBeVisible();
         await check(page, w, info, 'settings-limits-accounts-per-role');

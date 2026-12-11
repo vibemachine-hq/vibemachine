@@ -264,8 +264,8 @@ describe('AccountsPage (task 71)', () => {
     expect(html).toContain('aria-label="Roles of claude-main"');
     expect(html).not.toContain('aria-label="Roles of codex-main"');
     expect(html).toContain('>reserved<');
-    expect(html).toContain('>global controller<');
-    expect(html).toContain('title="Reserved: only design, controller, global controller runs use it"');
+    expect(html).toContain('>Controller<');
+    expect(html).toContain('title="Reserved: only design, controller, Controller runs use it"');
   });
 
   it('a switched-off account: its switch is off, a disabled chip, the row dimmed; others on (VM-739)', () => {

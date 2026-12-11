@@ -19,7 +19,6 @@ export const JOB_KINDS = [
   'gc',
   'export',
   'import',
-  'deploy',
   'backup',
   'restore',
   'node_update',
@@ -202,7 +201,7 @@ export const PruneRequest = named(
     containers: z.boolean().optional(),
     /** Managed images without containers, except the newest of each project; default true. */
     images: z.boolean().optional(),
-    /** Managed volumes of throwaway kinds (test stacks, environments, MCP installs, jobs, browsers); default false. */
+    /** Managed volumes of throwaway kinds (test stacks, MCP installs, jobs, browsers); default false. */
     volumes: z.boolean().optional(),
     /** List only (default true): the job log and result say what would be removed. */
     dry_run: z.boolean().optional(),

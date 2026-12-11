@@ -407,6 +407,7 @@ import {
   TaskNextQuery,
   TaskPatch,
   TextBody,
+  AssumptionBody,
   TaskNote,
   TaskNoteList,
   WaitOwnerBody,
@@ -1613,11 +1614,11 @@ const coreRoutes = defineRoutes({
   addAssumption: {
     method: 'POST',
     path: '/tasks/:id/assumptions',
-    summary: 'Record an assumption to be reviewed',
+    summary: 'Record an assumption (an inbox card when risky or per inbox.assumption_cards)',
     tags: ['tasks'],
     scopes: [R],
     params: TaskParams,
-    body: TextBody,
+    body: AssumptionBody,
     response: Task,
   },
   lookupTasks: {

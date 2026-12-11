@@ -68,7 +68,7 @@ Mono are not bundled (OFL-1.1 licence question → task 388).
 | 32 | Settings · Skills | `?section=skills` · settings-skills | later (M5) | Tasks 145/148; placeholder in the sub-nav (376) |
 | 33 | Jobs + logs drawer | `/jobs` · jobs | missing | Task 375 |
 | 34 | Jobs — phone | `/jobs` · phone/jobs | missing | Task 375 |
-| 35 | Automations + Environments | `…/automations` · project-automations | later (M5) | Tasks 357, 160; placeholder names 357 |
+| 35 | Automations | `…/automations` · project-automations | later (M5) | Task 357 (environments of task 160 removed by VM-991); placeholder names 357 |
 | 36 | History & undo | — | missing | Task 381 |
 | 37 | Node detail · Resources | `/nodes/:id` · node-detail | later (M7) | Task 135 (editable resources, GPUs); Docker section card (383) |
 | 38 | Containers + prune | `…/containers` · project-containers-empty | ok | Empty title fixed |

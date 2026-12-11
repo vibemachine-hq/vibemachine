@@ -7,6 +7,7 @@ import { memoryDb } from '../../test/db.js';
 import type { MasterDatabase } from '../db/index.js';
 import type { Node } from '@vibem/shared';
 import { HealthEvents, nodeOfflineKey } from '../inbox/health-events.js';
+import { HEALTH_REOPEN_COOLDOWN_MS } from '../inbox/health.js';
 import { DOCTOR_CHECKS, nodeConnection, type DoctorCheckDef, type DoctorDeps } from './checks.js';
 import { DoctorService } from './service.js';
 
@@ -100,14 +101,26 @@ describe('DoctorService', () => {
     t.statuses.disk = 'ok';
     await svc.run('daily');
     expect(t.items()[0]).toMatchObject({ status: 'resolved' });
-    expect(t.items()[0]!.context).toMatch(/Recovered after .+: the self-test passes again\.$/);
+    expect(t.items()[0]!.context).toMatch(/Recovered after .+: the self-test passes again\./);
     t.statuses.disk = 'fail';
     t.statuses.tls = 'fail';
-    await svc.run('daily'); // a new episode of disk, a first one of tls
-    expect(t.items().map((i) => [i.title, i.status])).toEqual([
-      ['Self-test: disk failed', 'resolved'],
-      ['Self-test: disk failed', 'open'],
-      ['Self-test: tls failed', 'open'],
+    await svc.run('daily'); // disk back within the cool-down reopens its item (VM-1619), a first one of tls
+    const rows = () =>
+      t
+        .items()
+        .map((i) => `${i.title}: ${i.status}`)
+        .sort();
+    expect(rows()).toEqual(['Self-test: disk failed (2×): open', 'Self-test: tls failed: open']);
+    t.advance(60_000);
+    t.statuses.disk = 'ok';
+    await svc.run('daily');
+    t.advance(HEALTH_REOPEN_COOLDOWN_MS);
+    t.statuses.disk = 'fail';
+    await svc.run('daily'); // after a quiet cool-down: a new episode
+    expect(rows()).toEqual([
+      'Self-test: disk failed (2×): resolved',
+      'Self-test: disk failed: open',
+      'Self-test: tls failed: open',
     ]);
   });
 

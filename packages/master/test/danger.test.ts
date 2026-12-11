@@ -405,7 +405,7 @@ describe('danger mode (task VM-471)', () => {
         layer: 'global',
         until: new Date(nowMs + 120 * 60_000).toISOString(),
         node: { id: node.id, name: 'pi5-master' },
-        banner: 'Danger mode: the global controller acts as you on the host (node pi5-master)',
+        banner: 'Danger mode: the Controller acts as you on the host (node pi5-master)',
       }),
     ]);
     const cfg = await call<{ effective: { controllers: Record<string, unknown> } }>('GET', '/config?effective=1');

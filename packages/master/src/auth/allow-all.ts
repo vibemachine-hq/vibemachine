@@ -117,7 +117,7 @@ export class AllowAll {
     this.opts.events?.publish({
       type: DANGER_CALL_EVENT,
       actor: 'controller:global',
-      summary: `${what} (global controller under danger mode)`,
+      summary: `${what} (Controller under danger mode)`,
       data: { danger: true, what, ...data },
     });
   }

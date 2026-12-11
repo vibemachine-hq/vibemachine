@@ -175,7 +175,7 @@ test('sweep: shell screens', { tag: ['@smoke', '@both'] }, async ({ page }, info
           [
             '/controller',
             'vm616-global-controller',
-            () => expect(page.getByText('Global controller').first()).toBeVisible(),
+            () => expect(page.getByText('Controller', { exact: true }).filter({ visible: true }).first()).toBeVisible(),
           ],
         ];
         for (const [path, name, ready] of screens) {

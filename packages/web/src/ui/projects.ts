@@ -39,7 +39,7 @@ export function useProjects() {
   });
 }
 
-/** Every project including the master's internal one (the global controller's), for id → name lookups (task 419). */
+/** Every project including the master's internal one (the Controller's), for id → name lookups (task 419). */
 export function useAllProjects() {
   return useQuery({
     queryKey: [...PROJECTS_KEY, 'with-internal'],
@@ -48,7 +48,7 @@ export function useAllProjects() {
   });
 }
 
-/** id → project (slug, name, internal); empty while loading. Knows the internal "Global controller" project too. */
+/** id → project (slug, name, internal); empty while loading. Knows the internal "Controller" project too. */
 export function useProjectMap(): Map<string, Pick<Project, 'id' | 'slug' | 'name' | 'internal'>> {
   // The plain list (shared with the sidebar and pickers) answers at once; the full one adds the internal project.
   const plain = useProjects();
@@ -56,7 +56,7 @@ export function useProjectMap(): Map<string, Pick<Project, 'id' | 'slug' | 'name
   return new Map([...(plain.data ?? []), ...(all.data ?? [])].map((p) => [p.id, p]));
 }
 
-/** Where a run of a project opens: the global controller's runs on its page, others under their project. */
+/** Where a run of a project opens: the Controller's runs on its page, others under their project. */
 export function runHref(project: { slug: string; internal?: boolean } | undefined, runId: string): string | null {
   if (!project) return null;
   return project.internal ? '/controller' : `/projects/${encodeURIComponent(project.slug)}/runs/${runId}`;

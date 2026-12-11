@@ -139,7 +139,7 @@ export function activityLink(
     project_id?: string | null | undefined;
   },
   slug?: string,
-  /** The project is the master's internal one: its runs are the global controller's (task 419). */
+  /** The project is the master's internal one: its runs are the Controller's (task 419). */
   internal = false,
 ): { href: string; label: string } | null {
   const domain = activityDomain(ev.type);
