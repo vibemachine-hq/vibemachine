@@ -37,6 +37,8 @@ export function loadScenario(ref: string | undefined, baseDir?: string): { id: s
 export function parseScenario(text: string, where?: string): MockScenario;
 export const SCENARIO_DIR: string;
 export const DEFAULT_SCENARIO: string;
+/** A `delay` step's wait in ms: `ms` × `VIBEM_MOCK_TIME_SCALE` (default 1; VM-1495). */
+export function delayMs(ms: number, env?: Record<string, string | undefined>): number;
 export const CLAUDE_MOCK_VERSION: string;
 export const CODEX_MOCK_VERSION: string;
 /** Path of the CLI entry: `node <MOCK_CLI> <claude|codex> …`. */

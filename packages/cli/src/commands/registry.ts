@@ -23,7 +23,7 @@ export const COMMAND_MODULES: readonly CommandModule[] = [
     load: async () => (await import('./admin.js')).adminCommands,
   },
   { words: ['permissions'], load: async () => (await import('./permissions.js')).permissionCommands },
-  { words: ['project'], load: async () => (await import('./project-archive.js')).projectArchiveCommands },
+  { words: ['project', 'settings'], load: async () => (await import('./project-archive.js')).projectArchiveCommands },
   { words: ['project'], load: async () => (await import('./project-config-sync.js')).projectConfigSyncCommands },
   { words: ['template'], load: async () => (await import('./project-template.js')).projectTemplateCommands },
   { words: ['project'], load: async () => (await import('./project-pins.js')).projectPinCommands },

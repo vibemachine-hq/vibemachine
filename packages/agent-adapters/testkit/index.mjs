@@ -2,6 +2,7 @@
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+export { delayMs } from './actions.mjs';
 export { installMockTools } from './install.mjs';
 export { loadScenario, parseScenario, SCENARIO_DIR, DEFAULT_SCENARIO } from './scenario.mjs';
 export { CLAUDE_MOCK_VERSION } from './claude.mjs';

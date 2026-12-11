@@ -94,6 +94,16 @@ export function writeLine(line) {
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
+/**
+ * A scenario `delay` step's wait: `ms` × `VIBEM_MOCK_TIME_SCALE` (default 1; e.g. 0.01 for tests that check output
+ * shape, not timing — VM-1495). Only delay steps scale: hangs, stalls and login waits keep their own knobs.
+ */
+export function delayMs(ms, env = process.env) {
+  const raw = env.VIBEM_MOCK_TIME_SCALE;
+  const scale = raw === undefined || raw === '' ? 1 : Number(raw);
+  return Number.isFinite(scale) && scale >= 0 ? Math.round(ms * scale) : ms;
+}
+
 /** Blocks forever (hang/stall injection); the process ends only by a signal. */
 export function hangForever() {
   setInterval(() => {}, 1 << 30);

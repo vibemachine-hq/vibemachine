@@ -436,6 +436,8 @@ export function stepSummary(s: PipelineStep): string {
           return `read ${str('path') || '?'}${str('field') ? ` ${str('field')}` : ''} of ${str('ref') || '?'}`;
         case 'check_tag':
           return `no tag ${str('name') || '?'} yet`;
+        case 'set_version':
+          return `version ${str('bump') === 'patch' ? `after ${str('version') || '?'}` : str('version') || '?'} on ${str('ref') || '?'}`;
         default:
           return `CI of ${str('ref') || '?'}`;
       }

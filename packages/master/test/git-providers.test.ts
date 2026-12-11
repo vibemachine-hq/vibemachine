@@ -15,6 +15,7 @@ import { EventBus } from '../src/events/bus.js';
 import { FakeGitProvider } from '../src/git/fake.js';
 import { GitProviderService } from '../src/git/providers.js';
 import { RepoService } from '../src/projects/repos.js';
+import { ProjectSecretNeeds } from '../src/projects/secret-needs.js';
 import { ProjectService } from '../src/projects/service.js';
 import { memoryDb } from './db.js';
 
@@ -315,6 +316,49 @@ describe('GitProviderService (task 411)', () => {
     // Again: it is there already; the internal project never moves this way.
     await expect(mover.moveGitProvider(moved.project, 'gh')).rejects.toMatchObject({ statusCode: 409 });
     await expect(mover.moveGitProvider(p, 'missing')).rejects.toThrow(/unknown git provider/);
+  });
+
+  it('an imported project names a provider not here yet: held until it exists, move-git onto it connects (VM-1544)', async () => {
+    setup();
+    const projects = new ProjectService({ db, git: builtin, gitFor: providers });
+    const remote = 'https://gitea.example.com/vibem/shop.git';
+    const p = await projects.create(
+      { name: 'Shop', repos: [{ name: 'workspace', role: 'workspace', remote }] },
+      'owner',
+    );
+    // What the import leaves (VM-1544): the archived provider's name, the repos linked by URL without its access.
+    db.repos.projects.update(p.id, { git_provider: 'home-gitea' });
+    const ws = db.repos.repos.list(p.id)[0]!;
+    expect(ws.provider_access).toBe(false);
+    db.repos.gitLinks.create({
+      project_id: p.id,
+      repo_id: ws.id,
+      kind: 'issue',
+      number: 7,
+      url: 'https://gitea.example.com/vibem/shop/issues/7',
+      title: 'imported',
+      task_ids: [],
+    });
+    const needs = new ProjectSecretNeeds({ repos: db.repos, secrets: { get: () => 'x' }, gitProviders: providers });
+    expect(needs.missing(db.repos.projects.get(p.id)!)).toEqual([
+      { name: 'home-gitea', kind: 'git_provider', where: ['the project’s git provider'] },
+    ]);
+
+    providers.create(
+      { name: 'home-gitea', kind: 'gitea', url: 'https://gitea.example.com', token_secret: 'T' },
+      'owner',
+    );
+    const gitea = providers.get('home-gitea') as NamedFake;
+    const hosted = await gitea.createRepo({ name: 'shop' });
+    db.repos.repos.update(ws.id, { remote: hosted.cloneUrl });
+    expect(needs.missing(db.repos.projects.get(p.id)!)).toEqual([]);
+    const done = await projects.moveGitProvider(db.repos.projects.get(p.id)!, 'home-gitea');
+    expect(done).toMatchObject({ from: 'home-gitea', to: 'home-gitea', blocking: [], links_removed: 0 });
+    expect(db.repos.repos.get(ws.id)?.provider_access).toBe(true);
+    // The same provider's issue link names the same issue: it stays.
+    expect(db.repos.gitLinks.list({ project_id: p.id })).toHaveLength(1);
+    // Nothing left to connect: on that provider already.
+    await expect(projects.moveGitProvider(done.project, 'home-gitea')).rejects.toMatchObject({ statusCode: 409 });
   });
 
   it('provider refs resolve against the project provider: gitea:… and <name>:… on an added Gitea (task VM-48)', async () => {

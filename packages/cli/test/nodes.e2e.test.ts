@@ -1,15 +1,15 @@
 // CLI node commands (task 30): join token, a node that joins and heartbeats, visible in `vibem node ls|show`.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { NodeAgent, joinMaster, nodeHello, type NodeAgentOptions } from '../../node/src/index.js';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 

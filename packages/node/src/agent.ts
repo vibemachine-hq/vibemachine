@@ -8,6 +8,8 @@
 import { mountSourceProblem } from './node-mounts.js';
 import type { RegistryTestInput } from './registry-test.js';
 import { createRequire } from 'node:module';
+import { once } from 'node:events';
+import { PassThrough, type Readable } from 'node:stream';
 import type { ClientOptions, WebSocket as WsWebSocket } from 'ws';
 import type {
   NodeUpdateFinishResult,
@@ -52,6 +54,7 @@ import {
   RUN_SALVAGE_PROTOCOL,
   WATCHDOG_PROTOCOL,
   NODE_LOG_PROTOCOL,
+  TEST_MACHINE_COPY_CHUNK_BYTES,
   API_PREFIX,
 } from '@vibem/shared/node';
 import { isMutatingAction, type DockerActionHandler, type DockerActionOutcome } from './docker/actions.js';
@@ -67,6 +70,11 @@ import type {
   NodeTestMachineExecMessage,
   NodeTestMachineListMessage,
   NodeTestMachineReapMessage,
+  NodeTestMachineCopyStartMessage,
+  NodeTestMachineCopyInputMessage,
+  NodeTestMachineCopyFinishMessage,
+  NodeTestMachineCopyAbortMessage,
+  NodeTestMachineCopyAckMessage,
   NodeTestMachineRemoved,
   NodeTestMachineRemoveMessage,
 } from '@vibem/shared';
@@ -78,7 +86,12 @@ type TestMachineMessage =
   | NodeTestMachineExecMessage
   | NodeTestMachineExecCancelMessage
   | NodeTestMachineRemoveMessage
-  | NodeTestMachineReapMessage;
+  | NodeTestMachineReapMessage
+  | NodeTestMachineCopyStartMessage
+  | NodeTestMachineCopyInputMessage
+  | NodeTestMachineCopyFinishMessage
+  | NodeTestMachineCopyAbortMessage
+  | NodeTestMachineCopyAckMessage;
 
 /** What the agent hands `test_machine.*` to (`TestMachines` on a real node; a fake in tests). */
 export interface TestMachineHandler {
@@ -89,11 +102,12 @@ export interface TestMachineHandler {
     out: NodeExecOutput,
     signal: AbortSignal,
   ): Promise<TmExecResult>;
+  copyIn(input: { run_id: string; id: string; path: string }, tar: Readable): Promise<void>;
+  copyOut(input: { run_id: string; id: string; path: string }): Promise<Readable>;
   remove(runId: string, id?: string): Promise<NodeTestMachineRemoved>;
   reap(activeRuns: ReadonlySet<string> | null): Promise<NodeTestMachineRemoved>;
 }
 import type { TranscriptSpool } from './spool.js';
-import type { Readable } from 'node:stream';
 import type { TerminalManager } from './terminals.js';
 import { TunnelHandler, type TunnelResolver } from './tunnel.js';
 import type { PurgeInput, PurgeResult } from './purge.js';
@@ -506,6 +520,9 @@ export class NodeAgent {
   private readonly execs = new Map<string, AbortController>();
   /** Running `test_machine.exec`s by request id (task VM-534). */
   private readonly tmExecs = new Map<string, AbortController>();
+  private readonly tmCopyStreams = new Map<string, PassThrough>();
+  private readonly tmCopyAcks = new Map<string, () => void>();
+  private readonly tmCopyAborted = new Set<string>();
 
   constructor(private readonly opts: NodeAgentOptions) {}
 
@@ -1076,7 +1093,12 @@ export class NodeAgent {
       msg.type === 'test_machine.exec' ||
       msg.type === 'test_machine.exec_cancel' ||
       msg.type === 'test_machine.remove' ||
-      msg.type === 'test_machine.reap'
+      msg.type === 'test_machine.reap' ||
+      msg.type === 'test_machine.copy.start' ||
+      msg.type === 'test_machine.copy.input' ||
+      msg.type === 'test_machine.copy.finish' ||
+      msg.type === 'test_machine.copy.abort' ||
+      msg.type === 'test_machine.copy.ack'
     ) {
       this.onTestMachine(ws, msg);
       return;
@@ -1223,6 +1245,36 @@ export class NodeAgent {
   private onTestMachine(ws: WebSocketLike, msg: TestMachineMessage): void {
     const tm = this.opts.testMachines;
     const no = 'this node has no test machines';
+    if (msg.type === 'test_machine.copy.input') {
+      void this.writeTestMachineCopyInput(ws, msg);
+      return;
+    }
+    if (msg.type === 'test_machine.copy.finish') {
+      this.tmCopyStreams.get(msg.request_id)?.end();
+      return;
+    }
+    if (msg.type === 'test_machine.copy.abort') {
+      this.tmCopyAborted.add(msg.request_id);
+      this.tmCopyStreams.get(msg.request_id)?.destroy(new Error('copy aborted'));
+      this.tmCopyStreams.delete(msg.request_id);
+      for (const [key, resolve] of this.tmCopyAcks) {
+        if (key.startsWith(`${msg.request_id}:`)) {
+          resolve();
+          this.tmCopyAcks.delete(key);
+        }
+      }
+      return;
+    }
+    if (msg.type === 'test_machine.copy.ack') {
+      const key = `${msg.request_id}:${msg.seq}`;
+      this.tmCopyAcks.get(key)?.();
+      this.tmCopyAcks.delete(key);
+      return;
+    }
+    if (msg.type === 'test_machine.copy.start') {
+      this.startTestMachineCopy(ws, msg, tm, no);
+      return;
+    }
     if (msg.type === 'test_machine.exec_cancel') {
       this.tmExecs.get(msg.request_id)?.abort('cancel');
       return;
@@ -1262,6 +1314,92 @@ export class NodeAgent {
       tm && (() => tm.exec(input, out, abort.signal).finally(() => this.tmExecs.delete(requestId))),
       no,
     );
+  }
+
+  private startTestMachineCopy(
+    ws: WebSocketLike,
+    msg: NodeTestMachineCopyStartMessage,
+    tm: TestMachineHandler | undefined,
+    unavailable: string,
+  ): void {
+    if (msg.direction === 'in') {
+      const stream = new PassThrough({ highWaterMark: TEST_MACHINE_COPY_CHUNK_BYTES });
+      this.tmCopyStreams.set(msg.request_id, stream);
+      void this.command(
+        ws,
+        msg.request_id,
+        tm &&
+          (async () => {
+            try {
+              await tm.copyIn({ run_id: msg.run_id, id: msg.id, path: msg.path }, stream);
+              return { copied: true };
+            } finally {
+              this.tmCopyStreams.delete(msg.request_id);
+              this.tmCopyAborted.delete(msg.request_id);
+            }
+          }),
+        unavailable,
+      );
+      return;
+    }
+    void this.command(
+      ws,
+      msg.request_id,
+      tm &&
+        (async () => {
+          const archive = await tm.copyOut({ run_id: msg.run_id, id: msg.id, path: msg.path });
+          let seq = 0;
+          let bytes = 0;
+          try {
+            for await (const part of archive) {
+              const chunk = Buffer.from(part);
+              for (let at = 0; at < chunk.length; at += TEST_MACHINE_COPY_CHUNK_BYTES) {
+                const data = chunk.subarray(at, at + TEST_MACHINE_COPY_CHUNK_BYTES);
+                const key = `${msg.request_id}:${seq}`;
+                const ack = new Promise<void>((resolve) => this.tmCopyAcks.set(key, resolve));
+                if (this.ws === ws && ws.readyState === OPEN) {
+                  this.send({
+                    type: 'command.progress',
+                    request_id: msg.request_id,
+                    percent: null,
+                    lines: [`tmcopy:${seq}:${data.toString('base64')}`],
+                  });
+                }
+                await ack;
+                if (this.tmCopyAborted.has(msg.request_id)) throw new Error('copy aborted');
+                bytes += data.length;
+                seq++;
+              }
+            }
+          } finally {
+            this.tmCopyAborted.delete(msg.request_id);
+            for (const key of this.tmCopyAcks.keys()) {
+              if (key.startsWith(`${msg.request_id}:`)) this.tmCopyAcks.delete(key);
+            }
+          }
+          return { bytes };
+        }),
+      unavailable,
+    );
+  }
+
+  private async writeTestMachineCopyInput(ws: WebSocketLike, msg: NodeTestMachineCopyInputMessage): Promise<void> {
+    const stream = this.tmCopyStreams.get(msg.request_id);
+    if (!stream) return;
+    try {
+      const writable = stream.write(Buffer.from(msg.data, 'base64'));
+      if (!writable) await once(stream, 'drain');
+    } catch {
+      return;
+    }
+    if (this.ws === ws && ws.readyState === OPEN) {
+      this.send({
+        type: 'command.progress',
+        request_id: msg.request_id,
+        percent: null,
+        lines: [`tmcopy-ack:${msg.seq}`],
+      });
+    }
   }
 
   private async command(
@@ -1654,6 +1792,13 @@ export class NodeAgent {
     this.execs.clear();
     for (const exec of this.tmExecs.values()) exec.abort('disconnected');
     this.tmExecs.clear();
+    for (const stream of this.tmCopyStreams.values()) stream.destroy(new Error('disconnected'));
+    this.tmCopyStreams.clear();
+    for (const [key, resolve] of this.tmCopyAcks) {
+      this.tmCopyAborted.add(key.slice(0, key.lastIndexOf(':')));
+      resolve();
+    }
+    this.tmCopyAcks.clear();
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     if (this.inventoryTimer) clearInterval(this.inventoryTimer);
     if (this.reconnectTimer) clearTimeout(this.reconnectTimer);

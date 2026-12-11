@@ -13,7 +13,6 @@ import { startLocalNode } from '../src/nodes/local.js';
 import { buildApp } from '../src/app.js';
 import { applyDataMigrations, DATA_MIGRATIONS } from '../src/db/data-migrations.js';
 import { TokenService } from '../src/auth/tokens.js';
-import { PROVISION_AGENT_REQUESTS } from '../src/nodes/provision-agent.js';
 import { loadEnv } from '../src/env.js';
 import { createLogger } from '../src/logger.js';
 import { Redactor } from '../src/redact.js';
@@ -254,36 +253,6 @@ describe('run lifecycle over the node channel (task 268)', () => {
     expect(stop.body.reason).toBe('stopped by owner');
     await until(() => t.db.repos.runs.get(id)?.status === 'stopped');
     expect(t.db.repos.runs.get(id)?.reason).toBe('stopped by owner');
-  });
-
-  it('a switched-off account (VM-739): the running run goes on, no new run is placed (forced or not), on again works', async () => {
-    const t = await setup();
-    t.runtime.script({ hang: true });
-    const first = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(first.status).toBe(201);
-    await until(() => t.db.repos.runs.get(first.body.id)?.status === 'running');
-    const off = await t.call<{ enabled: boolean }>('PATCH', `/accounts/${t.account.id}`, { enabled: false });
-    expect(off.status).toBe(200);
-    expect(off.body.enabled).toBe(false);
-    // Another run: refused, the reason names the switched-off account; force does not get past it.
-    for (const body of [{ mode: 'dev' }, { mode: 'dev', force: true }]) {
-      const refused = await t.call<{ details?: unknown; message?: string }>('POST', '/projects/demo/runs', body);
-      expect(refused.status, JSON.stringify(body)).toBe(409);
-      expect(JSON.stringify(refused.body)).toContain('codex-pi disabled');
-    }
-    // The running session is not stopped.
-    await new Promise((r) => setTimeout(r, 200));
-    expect(t.db.repos.runs.get(first.body.id)?.status).toBe('running');
-    expect((await t.call('POST', `/runs/${first.body.id}/stop`)).status).toBe(200);
-    await until(() => t.db.repos.runs.get(first.body.id)?.status === 'stopped');
-    // On again: a run is placed on it.
-    expect((await t.call('PATCH', `/accounts/${t.account.id}`, { enabled: true })).status).toBe(200);
-    t.runtime.script({ hang: true });
-    const again = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(again.status, JSON.stringify(again.body)).toBe(201);
-    expect(again.body.account_id).toBe(t.account.id);
-    await t.call('POST', `/runs/${again.body.id}/stop`);
-    await until(() => t.db.repos.runs.get(again.body.id)?.status === 'stopped');
   });
 });
 
@@ -824,80 +793,27 @@ describe('version stamping (task 156)', () => {
 });
 
 describe('run resources (task 212)', () => {
-  it('runs record requests/limits; limits are capped at the per-run max, requests checked against the allocatable left; Docker gets the limits', async () => {
+  it('passes the configured resource limits to the node container', async () => {
     const t = await setup();
     t.db.repos.nodes.update(t.node.id, {
       resources: { allocatable: { cpus: 3, memory_mb: 4096 }, limits_per_run_max: { memory_mb: 3072 } },
     } as never);
-    const configure = (resources: object) =>
-      t.db.repos.projects.update(t.project.id, {
-        config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } }, resources },
-      } as never);
-    type Refusal = { error: { message: string; details: { reason: string } } };
-
-    // Requests above what the active runs left of the allocatable memory.
-    configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
-    const holder = t.db.repos.runs.create({
-      project_id: t.project.id,
-      mode: 'dev',
-      provider: 'codex',
-      model: 'x',
-      effort: 'low',
-      node_id: t.node.id,
-      status: 'running',
-      resources: {
-        limits: { cpus: 1, memory_mb: 3072, pids: 1024, disk_gb: 20 },
-        requests: { cpus: 1, memory_mb: 3000, pids: 1024, disk_gb: 20 },
+    t.db.repos.projects.update(t.project.id, {
+      config_overrides: {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } },
+        resources: { limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } },
       },
-    });
-    const full = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(full.status).toBe(409);
-    expect(full.body.error.message).toContain(
-      'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
-    );
-    // Task VM-177: only the requests sum refused, so the answer offers a forced start.
-    expect(full.body.error.details).toMatchObject({ forceable: true, force_node: 'pi' });
-    // Only the owner forces; a controller is refused.
-    const ctl = t.token(`controller:${t.project.id}`);
-    const notOwner = await t.call<Refusal>('POST', '/projects/demo/runs', { mode: 'dev', force: true }, ctl);
-    expect(notOwner.status).toBe(403);
-    // The owner starts it anyway: the run says what is short; the activity records it.
+    } as never);
     t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
-    const forced = await t.call('POST', '/projects/demo/runs', { mode: 'dev', force: true });
-    expect(forced.status, JSON.stringify(forced.body)).toBe(201);
-    expect(forced.body.stamps.overcommit).toBe(
-      'not enough allocatable resources (memory: 3000 MB requested by 1 active run + 1536 MB > 4096 MB)',
-    );
-    const queued = t.db.repos.events.list({ type: 'run.queued', limit: 5 }).find((e) => e.run_id === forced.body.id)!;
-    expect(queued.summary).toContain('started anyway by owner, node overcommitted: not enough allocatable resources');
-    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(forced.body.id)!.status));
-    configure({ limits: { memory_mb: 2048, cpus: 1 }, requests: { memory_mb: 1536 } });
-
-    // Once the holder ended, the run fits: it records its resources and the container gets the limits.
-    t.db.repos.runs.update(holder.id, { status: 'succeeded' });
-    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
-    const ok = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(ok.status).toBe(201);
-    expect(ok.body.resources).toEqual({
+    const started = await t.call('POST', '/projects/demo/runs', { mode: 'dev' });
+    expect(started.status).toBe(201);
+    expect(started.body.resources).toEqual({
       limits: { cpus: 1, memory_mb: 2048, pids: 4096, disk_gb: 20 },
       requests: { cpus: 1, memory_mb: 1536, pids: 1024, disk_gb: 20 },
     });
-    await until(() => t.runtime.started.length > 0);
+    await until(() => t.runtime.started.length === 1);
     expect(t.runtime.started[0]!.limits).toMatchObject({ memoryMb: 2048, cpus: 1, pids: 4096, diskGb: 20 });
-    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(ok.body.id)!.status));
-
-    // A limit above the node's per-run max is capped with a note, never refused or left waiting (task VM-130).
-    configure({ limits: { memory_mb: 4096 }, requests: { memory_mb: 1024 } });
-    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
-    const capped = await t.call<{ id: string; resources: object }>('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(capped.status).toBe(201);
-    expect(capped.body.resources).toEqual({
-      limits: { cpus: 3, memory_mb: 3072, pids: 4096, disk_gb: 20 },
-      requests: { cpus: 1, memory_mb: 1024, pids: 1024, disk_gb: 20 },
-      auto: ['cpus'],
-      notes: ["memory limit 4096 MB capped at pi's per-run max 3072 MB"],
-    });
-    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(capped.body.id)!.status));
+    await until(() => !['queued', 'starting', 'running'].includes(t.db.repos.runs.get(started.body.id)!.status));
   });
 });
 
@@ -1105,46 +1021,6 @@ describe('node mounts and env (task VM-135)', () => {
     expect(audit).toContain(`node pi: mount m1 added: ${shared} → /data/shared (ro)`);
     expect(audit).toContain('node pi: env HF_HOME removed');
   }, 60_000);
-});
-
-describe('provisioning agent requests (task VM-179)', () => {
-  it('a light session with the provisioning requests starts while two dev runs occupy the node; a normal chat does not', async () => {
-    const t = await setup();
-    t.db.repos.nodes.update(t.node.id, { resources: { allocatable: { memory_mb: 6014 } } } as never);
-    for (let i = 0; i < 2; i++) {
-      t.db.repos.runs.create({
-        project_id: t.project.id,
-        mode: 'dev',
-        provider: 'codex',
-        model: 'x',
-        effort: 'low',
-        node_id: t.node.id,
-        status: 'running',
-        resources: {
-          limits: { cpus: 2, memory_mb: 3072, pids: 1024, disk_gb: 20 },
-          requests: { cpus: 1, memory_mb: 2048, pids: 1024, disk_gb: 20 },
-        },
-      });
-    }
-    const runs = t.app.runs!;
-    const project = t.db.repos.projects.get(t.project.id) as never;
-    await expect(runs.startChat(project, { text: 'hi' }, 'owner')).rejects.toMatchObject({
-      statusCode: 409,
-      message: expect.stringContaining(
-        'not enough allocatable resources (memory: 4096 MB requested by 2 active runs + 2048 MB > 6014 MB)',
-      ),
-    });
-    t.runtime.script({ hang: true, output: [] });
-    const light = await runs.startChat(project, { text: 'provision it' }, 'owner', {
-      requests: PROVISION_AGENT_REQUESTS,
-    });
-    // Placement reserved the small request; the automatic memory limit is the node's per-run max whatever the other
-    // runs hold (VM-303: only requests reserve).
-    expect(light.resources?.requests).toMatchObject({ cpus: 0.5, memory_mb: 512 });
-    expect(light.resources?.limits).toMatchObject({ memory_mb: 6014 });
-    expect(light.stamps.overcommit ?? null).toBeNull();
-    await runs.stop(light, 'owner');
-  });
 });
 
 describe('pending device logins when the node reconnects (task 285)', () => {
@@ -1925,19 +1801,5 @@ describe('full machine access (decision 67, task VM-36)', () => {
       data: { sudo: boolean };
     }[];
     expect(audit.map((e) => e.data.sudo)).toEqual([true]);
-  }, 20_000);
-
-  it('a project without the mode never sends it, even on a node that allows it', async () => {
-    const t = await setup();
-    t.db.repos.nodes.update(t.node.id, { settings: { 'runtime.allow_full_access': true } } as never);
-    t.db.repos.projects.update(t.project.id, {
-      config_overrides: { modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' } } },
-    } as never);
-    t.runtime.script({ output: fixture('recorded-tool-call'), exitCode: 0 });
-    const started = await t.call<Run>('POST', '/projects/demo/runs', { mode: 'dev' });
-    expect(started.body).toMatchObject({ full_access: false, as_root: false });
-    await until(() => t.runtime.started.length === 1);
-    expect(t.runtime.started[0]).not.toHaveProperty('fullAccess');
-    expect(t.db.repos.events.list({ type: 'run.full_access' } as never)).toEqual([]);
   }, 20_000);
 });

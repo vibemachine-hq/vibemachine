@@ -865,6 +865,10 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
       await expect(page.getByText('coming soon', { exact: false })).toHaveCount(0);
       await page.getByRole('button', { name: 'Back up now' }).click();
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: /^Back up/ })
+        .click();
       await expect(page.getByTestId('backup-job')).toContainText('Backup taken.', { timeout: loadMs(60_000) });
       await expect(page.getByTestId('backup-row').first()).toBeVisible();
       const real = await api<{ items: { name: string; trigger: string }[] }>(page, '/backups');
@@ -886,6 +890,9 @@ test('settings: about, updates and backups', async ({ page }, info) => {
         trigger: 'scheduled',
         vault_key: 'included',
         parts: ['tls', 'git', 'artifacts', 'transcripts'],
+        sizes: ['tls', 'git', 'artifacts', 'transcripts'].map((part) => ({ part, files: 3, bytes: 1024 ** 2 })),
+        repos: null,
+        sensitive: false,
         ...o,
       });
       let list: unknown = { dir: '/data/backups', interval_hours: null, keep: 7, items: [] };

@@ -28,6 +28,8 @@ import {
   TEST_MACHINE_EXEC_JOB,
   TEST_MACHINE_MEMORY_DEFAULT_MB,
   TEST_MACHINE_PROTOCOL,
+  TEST_MACHINE_COPY_PROTOCOL,
+  TEST_MACHINE_COPY_CHUNK_BYTES,
   TEST_MACHINE_TTL_MAX_MIN,
   TEST_MACHINES_PER_RUN,
   type ConfigOverrides,
@@ -44,6 +46,7 @@ import {
   type TestMachineRemoved,
   type ProvisionTokenCreated,
 } from '@vibem/shared';
+import { PassThrough, type Readable } from 'node:stream';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
@@ -52,6 +55,30 @@ import type { NodeService } from '../nodes/service.js';
 import { runDeadline } from '../tasks/deadline.js';
 
 const ACTIVE = new Set(['starting', 'running']);
+function waitForDrain(stream: PassThrough): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => {
+      stream.off('drain', drained);
+      stream.off('close', closed);
+      stream.off('error', failed);
+    };
+    const drained = () => {
+      cleanup();
+      resolve();
+    };
+    const closed = () => {
+      cleanup();
+      reject(new Error('test-machine download was closed by the client'));
+    };
+    const failed = (err: Error) => {
+      cleanup();
+      reject(err);
+    };
+    stream.once('drain', drained);
+    stream.once('close', closed);
+    stream.once('error', failed);
+  });
+}
 /** Statuses whose machines the reaper keeps. */
 const KEEP = ['queued', 'starting', 'running'] as const;
 /** Time a node gets for create (the first one builds the image), list/remove and a script beyond its own limit. */
@@ -65,7 +92,16 @@ export const TEST_MACHINE_REAP_INTERVAL_MS = 5 * 60_000;
 
 export interface TestMachinesDeps {
   repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'jobs' | 'events'>;
-  nodes: Pick<NodeService, 'load' | 'protocolOf' | 'testMachineRequest' | 'cancelTestMachineExec' | 'connectedNodeIds'>;
+  nodes: Pick<
+    NodeService,
+    | 'load'
+    | 'protocolOf'
+    | 'testMachineRequest'
+    | 'cancelTestMachineExec'
+    | 'connectedNodeIds'
+    | 'testMachineCopyIn'
+    | 'testMachineCopyOut'
+  >;
   jobs?: Pick<JobService, 'startNow'>;
   events?: EventBus;
   redact?: (text: string) => string;
@@ -202,6 +238,46 @@ export class TestMachines {
     const tm = (await this.list(run)).items.find((t) => t.id === tmId);
     if (!tm) throw HttpError.notFound(`test machine ${tmId} not found (or its node is not connected)`);
     return tm;
+  }
+
+  private async copyTarget(run: Run, tmId: string): Promise<{ machine: TestMachine; node: Node }> {
+    if (!ACTIVE.has(run.status)) {
+      throw HttpError.conflict(`run ${run.id} is ${run.status}; test-machine file copy is for active runs`, {
+        reason: 'run_not_active',
+      });
+    }
+    const machine = await this.find(run, tmId);
+    const node = this.deps.nodes.load(machine.node_id);
+    this.gate(run, node);
+    const protocol = this.deps.nodes.protocolOf(node.id);
+    if (protocol === null) throw HttpError.conflict(`${node.name} is not connected`, { reason: 'node_unavailable' });
+    if (protocol < TEST_MACHINE_COPY_PROTOCOL) {
+      throw HttpError.conflict(`${node.name} speaks protocol ${protocol}; update it for test-machine file copy`, {
+        reason: 'node_outdated',
+      });
+    }
+    return { machine, node };
+  }
+
+  /** Streams a tar archive into a path of this run's test machine. */
+  async copyIn(run: Run, tmId: string, path: string, source: AsyncIterable<Uint8Array>): Promise<{ copied: true }> {
+    const { machine, node } = await this.copyTarget(run, tmId);
+    await this.deps.nodes.testMachineCopyIn(node.id, { run_id: run.id, id: machine.id, path }, source);
+    return { copied: true };
+  }
+
+  /** Streams a Docker archive out of this run's test machine with backpressure to the API response. */
+  async copyOut(run: Run, tmId: string, path: string): Promise<Readable> {
+    const { machine, node } = await this.copyTarget(run, tmId);
+    const output = new PassThrough({ highWaterMark: TEST_MACHINE_COPY_CHUNK_BYTES });
+    void this.deps.nodes
+      .testMachineCopyOut(node.id, { run_id: run.id, id: machine.id, path }, async (chunk) => {
+        if (output.destroyed) throw new Error('test-machine download was closed by the client');
+        if (!output.write(chunk)) await waitForDrain(output);
+      })
+      .then(() => output.end())
+      .catch((err: unknown) => output.destroy(err instanceof Error ? err : new Error(String(err))));
+    return output;
   }
 
   /** `POST /runs/:id/test-machines`. */

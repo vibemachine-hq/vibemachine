@@ -1,7 +1,24 @@
 # Installing the master
 
+Two ways, both one line on Linux (amd64 or arm64):
+
+**Standalone (recommended, VM-1484):** the master as systemd services, runs in Docker containers.
+
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --native
+```
+
+It downloads the release's bundle for this machine (`vibemachine-<version>-linux-<arch>.tar.gz`, its own Node.js
+inside), checks its `.sha256`, installs Docker Engine for the run containers (Debian/Ubuntu `docker.io`; `--no-docker`
+skips it: runs then use the host runtime, systemd units with weaker isolation) and installs and starts
+`vibemachine-master` (the master with its in-process node, port 3100). The setup code is in
+`journalctl -u vibemachine-master`. Options, paths, upgrades and `vibem self-update`:
+[`INSTALL-NATIVE.md`](INSTALL-NATIVE.md). Releases carry bundles since v0.5.1.
+
+**With Docker Compose:** the master and its node as containers.
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sh
 ```
 
 The one line installs the latest release on a Linux machine with Docker (amd64 or arm64): it checks the machine
@@ -18,8 +35,8 @@ Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up
 [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings › Updates & backups and
 the Updates inbox item, checked on GHCR every 6 hours; it never updates by itself unless you turn that on): **Update
 now** there backs the master up, runs the release's install.sh and rolls back if the new version does not become
-healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). Re-running `install.sh --version vX.Y.Z` by hand
-works too.
+healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). From a shell, `install.sh --update` does the same
+for either kind of install ([Updating](#updating)).
 
 The rest of this page does the same by hand, with every setting explained.
 
@@ -236,6 +253,39 @@ can change at runtime live in the configuration instead ([`CONFIG.md`](CONFIG.md
 Node containers ([`INSTALL-NODE.md`](INSTALL-NODE.md)) take `VIBEM_MASTER_URL`, `VIBEM_JOIN_TOKEN`,
 `VIBEM_JOIN_CA_SHA256`, `VIBEM_NODE_NAME`, `VIBEM_NODE_DATA_DIR` and `VIBEM_NODE_MEM_LIMIT` (`512m`).
 
+## Updating
+
+`install.sh --update` updates an existing install in place, standalone or Docker, master or node (VM-1485; a
+standalone install updates as root, a Docker one as a user who may run `docker`):
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --update
+curl -fsSL …/install.sh | sudo sh -s -- --update --version v0.5.2        # a given release (or X.Y.Z-nightly.YYYYMMDD)
+curl -fsSL …/install.sh | sudo sh -s -- --update --channel prerelease    # the newest nightly or release candidate too
+```
+
+It finds the install from what is on the machine: a standalone install by `/etc/vibemachine/install.conf`, a Docker
+one by `/opt/vibemachine/.env` or `/opt/vibemachine-node/.env` (`--native` or `--dir <dir>` pick one when there are
+several), and reads the role (master, master+node or node) from it. Without `--version` the target is the newest
+release of `--channel stable` (default). It prints `from → to` first; already on the target, it does nothing.
+
+- **Docker:** pulls the target image and pins it to the digest its tag has now, backs the master up (`vibem-master
+  backup`, the path is printed, inside the data volume), runs the target release's install.sh on the install (your
+  `.env` lines, port, registry and extra compose files are kept) and waits for the master to become healthy. When the
+  new version does not start, it installs the previous version again (pinned to its old digest), restores the backup
+  and starts it. The same steps as **Update now** in Settings › Updates.
+- **Standalone:** downloads the release's bundle for this machine, checks its `.sha256`, then runs
+  [`vibem self-update`](INSTALL-NATIVE.md#vibem-self-update): backup, the new release next to the old one in
+  `/opt/vibemachine/releases/` (`current` switched, `previous` kept), units restarted, health check; a failure points
+  `current` back, restores the backup and restarts the old release. Run it as root.
+- **Nodes** keep their join settings (`.env`, `node.json`). A node never goes ahead of its master: it reads the
+  master's version (`GET /api/v1/version`) and stops with a message when the target is newer; update the master first.
+  `--force` skips that check and re-installs the version that already runs.
+
+Exit codes: `0` updated (or nothing to do), `1` the update failed and was rolled back (the previous version runs with
+the backup restored), `2` failed (see the output; the backup path is printed), `3` refused, nothing changed (a node
+ahead of its master, an image that cannot be pulled or moved during the update).
+
 ## Upgrading from the bundled Gitea
 
 Releases after 0.5.0 no longer ship the `gitea` compose profile (services `gitea` and `gitea-init`, VM-1453): the
@@ -255,6 +305,52 @@ master's built-in git server is the bundled git host. An install that ran the pr
   (`vibem repo set <repo> --remote …`), then `vibem project move-git <project> --to builtin` (`--dry-run` first);
   make it the default with `vibem git provider default builtin`. When no project uses `gitea` any more, remove the
   provider, the container (`docker rm -f <project>-gitea-1`) and, after a backup, its volumes.
+
+## Moving to a new install
+
+A fresh install (another machine, or the same one after a new OS) starts empty. A full backup
+([`OPERATIONS.md`](OPERATIONS.md)) restores only as a whole master; to start clean and take projects and secrets
+along, export them on the old master and import them on the new one (owner token: `vibem login`):
+
+1. **Projects** (old master), one archive each, with the history of the repos the built-in git hosts:
+   `vibem project export <project> --repos -o <project>.vibem-project.json.gz`. External repos (GitHub, your own
+   Gitea, …) are not bundled; import connects them again by their remote. The global controller's workspace too:
+   `vibem project export global-controller --repos -o global-controller.vibem-project.json.gz` (its import goes into
+   the new master's global controller). Parts only: `--only settings,prompts` or `--skip history` (`--open-tasks`
+   leaves finished tasks behind); `vibem project import <file> --into <project>` adds an archive to an existing
+   project (its config merges, `--settings replace` replaces it; what it has already stays; `--dry-run` first).
+2. **Secrets** (old master): `vibem secret export -o secrets.vibem-secrets` reads a passphrase (at least 12
+   characters) from stdin (or `--passphrase-file`) and writes every vault secret — values and project scopes —
+   encrypted with it (scrypt + AES-256-GCM; file mode 0600). Settings › Secrets › Export does the same in the browser.
+   Without the passphrase the file shows nothing, not even the names. Keep the passphrase apart from the file; never
+   attach the file to a task or paste it into a chat. The master's own generated keys (notification answer buttons,
+   Web Push) stay behind: the new master makes new ones, so devices enable notifications again.
+3. **New master**: install it as above, then import the projects first —
+   `vibem project import <project>.vibem-project.json.gz` (`--dry-run` shows the plan) — so the secrets find them.
+4. **Secrets** (new master): `vibem secret import secrets.vibem-secrets --dry-run` lists what would be created,
+   which names exist already (skipped; `--replace` overwrites them) and which projects are missing (matched by slug;
+   the secret is stored without them). Then the same without `--dry-run`. A project imported later: run the import
+   again with `--replace` to scope its secrets. Projects whose secrets are still missing say so on import.
+5. **Settings** (old master → new master): `vibem settings export -o vibemachine.vibem-settings.json` carries the
+   global config, integrations and AI accounts (secret names only), global prompts, skills, MCP servers, automations,
+   schedules, pipelines and node settings. On the new master, after the secrets: `vibem settings import
+   vibemachine.vibem-settings.json --dry-run`, then without `--dry-run`. Integrations restricted to projects arrive
+   disabled until those projects exist; node settings wait for the node to join: run the same import again after the
+   project imports and the node joins (what exists is kept). `vibem integration test <name>` shows that an imported
+   secret works.
+6. **Projects on an external git provider** (a Gitea or GitHub integration): import links their repos by URL. With the
+   integration of that name here (settings import first) they are connected at once; without it the project names
+   the missing provider and its runs are held (inbox item "needs secrets"). Add the integration, then connect the
+   repos: `vibem project move-git <project> --to <integration> --dry-run`, then without `--dry-run`. Resume such a
+   project only after that.
+7. Delete the secrets file when the new master runs.
+
+Task notes, project pipelines (they arrive disabled: enable each with `vibem pipeline set <name> --enable` once its
+secrets and targets are there) and waiting follow-ups travel in the archive. A project's archive must
+stay below the import limit of 64 MiB: without `--transcripts` it is much smaller.
+
+Both secret calls are owner-only (controllers and runs get 403) and recorded in the activity log by name
+(`secret.exported`, `secret.imported`).
 
 ## Next steps
 

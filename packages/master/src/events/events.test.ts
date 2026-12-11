@@ -295,6 +295,21 @@ describe('WebSocket /events', () => {
     expect(code).toBe(WS_CLOSE.resyncRequired);
   }, 15_000);
 
+  it('asks a client to resync whose since_seq lies behind the activity log retention (VM-1505)', async () => {
+    const secret = owner();
+    const insert = mdb.sqlite.prepare(
+      `INSERT INTO events (id, ts, type, actor, data) VALUES (?, '2026-11-24T10:00:00.000Z', 'task.updated', 'owner', '{}')`,
+    );
+    for (let i = 0; i < 4; i++) insert.run(`pruned-${i}`);
+    const seqs = mdb.repos.events.list({ order: 'asc' }).map((e) => e.seq);
+    // Retention deleted the first two: a client that saw only the first one missed the second.
+    mdb.sqlite.prepare('DELETE FROM events WHERE seq <= ?').run(seqs[1]);
+    const ws = new WebSocket(`${base}?since_seq=${seqs[0]}`, { headers: { authorization: `Bearer ${secret}` } });
+    open.push(ws);
+    const code = await new Promise<number>((resolve) => ws.on('close', (c) => resolve(c)));
+    expect(code).toBe(WS_CLOSE.resyncRequired);
+  });
+
   it('unsubscribes when the socket closes', async () => {
     // The outbox dispatcher (task 151) holds one subscription of its own.
     const base = bus.subscriberCount;

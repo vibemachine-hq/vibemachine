@@ -46,6 +46,11 @@ export const ERROR_CODES = [
   /** A run of a paused project asked for a task it has not claimed (409, task VM-95): finish and end the run. */
   'project_paused',
   /**
+   * A run start of a project whose secrets or git provider are missing on this master (409, task VM-1517): the
+   * message names each and where it is used; add them and runs start again.
+   */
+  'needs_secrets',
+  /**
    * A parent task with open subtasks was asked to start (runs), review, verify or complete (409, task VM-108):
    * `details {action, subtasks[{id, key, status}]}`; it completes on its own when its subtasks are finished.
    */

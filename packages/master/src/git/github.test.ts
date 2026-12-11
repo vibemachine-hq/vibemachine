@@ -730,9 +730,33 @@ describe('GitHubProvider (VM-16)', () => {
       });
       const q = new URL(s.calls.at(-1)!.url).searchParams;
       expect(Object.fromEntries(q)).toEqual({ per_page: '5', branch: 'develop' });
-      // Without a workflow: every run of the repo.
-      const all = scripted({ ...me, 'GET /repos/octo/shop/actions/runs': () => [200, { workflow_runs: [run(1)] }] });
-      expect((await provider(all.fetchFn).ciRuns('shop')).map((r) => r.id)).toEqual(['1']);
+      // Without a workflow: every run of the repo. Where the code came from and who started it (VM-1538).
+      const own = { full_name: 'octo/shop' };
+      const all = scripted({
+        ...me,
+        'GET /repos/octo/shop/actions/runs': () => [
+          200,
+          {
+            workflow_runs: [
+              run(1),
+              run(2, { repository: own, head_repository: own, actor: { login: 'octo' } }),
+              run(3, {
+                event: 'pull_request',
+                repository: own,
+                head_repository: { full_name: 'mallory/shop' },
+                actor: { login: 'mallory' },
+                triggering_actor: { login: 'octo' },
+              }),
+            ],
+          },
+        ],
+      });
+      const origins = (await provider(all.fetchFn).ciRuns('shop')).map((r) => [r.id, r.head_repo, r.fork, r.actor]);
+      expect(origins).toEqual([
+        ['1', undefined, undefined, undefined],
+        ['2', 'octo/shop', false, 'octo'],
+        ['3', 'mallory/shop', true, 'octo'],
+      ]);
     });
 
     it('ciRun reads one run with its failed jobs; unknown → null', async () => {

@@ -72,6 +72,12 @@ import {
 } from '../schemas/project-archive.js';
 import { ConfigSyncStatus } from '../schemas/config-sync.js';
 import {
+  SETTINGS_ARCHIVE_MAX_BYTES,
+  SettingsArchive,
+  SettingsImport,
+  SettingsImportResult,
+} from '../schemas/settings-archive.js';
+import {
   ProjectTemplate,
   ProjectTemplateCreate,
   ProjectTemplateSave,
@@ -85,6 +91,8 @@ import {
   TestMachineExecLogQuery,
   TestMachineExecParams,
   TestMachineExecRequest,
+  TestMachineCopyQuery,
+  TestMachineCopyResult,
   TestMachineList,
   TestMachineParams,
   TestMachineRemoved,
@@ -209,6 +217,8 @@ import {
   GcRequest,
   BackupRequest,
   BackupList,
+  BackupEstimate,
+  BackupNameParams,
   Job,
   JobAccepted,
   JobListQuery,
@@ -272,6 +282,7 @@ import {
   PROJECT_KINDS,
   PROJECT_STATUSES,
   Project,
+  ProjectSecretNeeds,
   ProjectCreate,
   ProjectDelete,
   ProjectPatch,
@@ -354,6 +365,10 @@ import {
   SchedulePatch,
   Secret,
   SecretCleanup,
+  SecretsExportRequest,
+  SecretsExportResult,
+  SecretsImportRequest,
+  SecretsImportResult,
   SecretName,
   SecretPatch,
   SecretPut,
@@ -672,6 +687,17 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     response: Project,
   },
+  getProjectSecretNeeds: {
+    method: 'GET',
+    path: '/projects/:id/secret-needs',
+    summary:
+      'Secrets and the git provider the project uses that this master lacks, with where each is used (task VM-1517): ' +
+      'while any is missing, the scheduler starts none of its runs and manual starts answer 409 `needs_secrets`',
+    tags: ['projects'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    response: ProjectSecretNeeds,
+  },
   updateProject: {
     method: 'PATCH',
     path: '/projects/:id',
@@ -786,6 +812,27 @@ const coreRoutes = defineRoutes({
     response: ProjectImportResult,
     status: 201,
     bodyLimit: PROJECT_ARCHIVE_MAX_BYTES,
+  },
+  exportSettings: {
+    method: 'GET',
+    path: '/settings/export',
+    summary:
+      "Export the master's settings for a new install (SPEC §17.16.1, VM-1543): global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines, node settings; secret names only",
+    tags: ['config'],
+    scopes: [O],
+    response: SettingsArchive,
+  },
+  importSettings: {
+    method: 'POST',
+    path: '/settings/import',
+    summary:
+      'Import a settings archive (SPEC §17.16.1, VM-1543): creates what is missing, keeps what exists; `dry_run` only reports',
+    tags: ['config'],
+    scopes: [O],
+    body: SettingsImport,
+    response: SettingsImportResult,
+    status: 201,
+    bodyLimit: SETTINGS_ARCHIVE_MAX_BYTES,
   },
   listTemplates: {
     method: 'GET',
@@ -3992,7 +4039,7 @@ const coreRoutes = defineRoutes({
     method: 'POST',
     path: '/backup',
     summary:
-      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15)',
+      'Back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, transcripts; SPEC §15); `parts`/`repos` pick a subset (VM-1530)',
     tags: ['jobs'],
     scopes: [O],
     body: BackupRequest,
@@ -4006,6 +4053,33 @@ const coreRoutes = defineRoutes({
     tags: ['jobs'],
     scopes: [O],
     response: BackupList,
+  },
+  getBackupEstimate: {
+    method: 'GET',
+    path: '/backups/estimate',
+    summary: 'What each backup part would take now, and the built-in git repos with their size (VM-1530)',
+    tags: ['jobs'],
+    scopes: [O],
+    response: BackupEstimate,
+  },
+  downloadBackup: {
+    method: 'GET',
+    path: '/backups/:name/download',
+    summary:
+      'A complete backup as a tar archive (`<name>.tar`; owner only: one with the vault key opens every secret, VM-1530)',
+    tags: ['jobs'],
+    scopes: [O],
+    params: BackupNameParams,
+    response: z.string().describe('binary content (application/x-tar)'),
+  },
+  deleteBackup: {
+    method: 'DELETE',
+    path: '/backups/:name',
+    summary: 'Deletes a complete backup from the backup directory (VM-1530)',
+    tags: ['jobs'],
+    scopes: [O],
+    params: BackupNameParams,
+    response: OkResponse,
   },
 
   // ── Database maintenance (task VM-461; owner, danger mode; never allow_all) ─
@@ -4773,8 +4847,31 @@ const nodeRoutes = defineRoutes({
     scopes: [O, R],
     params: TestMachineParams,
     body: TestMachineExecRequest,
+    // JSON can expand control characters sixfold; the schema caps the script itself at 8 MiB UTF-8.
+    bodyLimit: 50 * 1024 * 1024,
     response: JobAccepted,
     status: 202,
+  },
+  copyIntoTestMachine: {
+    method: 'PUT',
+    path: '/runs/:id/test-machines/:tm/files',
+    summary: 'Stream a tar archive into a path of this run’s test machine; run tokens: own run only (VM-1534)',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: TestMachineParams,
+    query: TestMachineCopyQuery,
+    response: TestMachineCopyResult,
+    bodyLimit: 60 * 1024 * 1024,
+  },
+  copyOutOfTestMachine: {
+    method: 'GET',
+    path: '/runs/:id/test-machines/:tm/files',
+    summary: 'Stream a path from this run’s test machine as a Docker tar archive; run tokens: own run only (VM-1534)',
+    tags: ['runs'],
+    scopes: [O, R],
+    params: TestMachineParams,
+    query: TestMachineCopyQuery,
+    response: TestMachineCopyResult,
   },
   getTestMachineExec: {
     method: 'GET',
@@ -5325,6 +5422,32 @@ const nodeRoutes = defineRoutes({
     scopes: [O],
     body: SecretCleanup,
     response: UnusedSecrets,
+  },
+  exportSecrets: {
+    method: 'POST',
+    path: '/secrets/export',
+    summary:
+      'Export every vault secret (names, values, project scopes) into one file encrypted with a key derived from ' +
+      '`passphrase` (scrypt + AES-256-GCM), to move them to a new master (VM-1481); owner only, never opened to ' +
+      'controllers; event `secret.exported`',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SecretsExportRequest,
+    response: SecretsExportResult,
+    returnsSecret: true,
+  },
+  importSecrets: {
+    method: 'POST',
+    path: '/secrets/import',
+    summary:
+      'Import a secrets file of `POST /secrets/export` with its passphrase: existing names are skipped unless ' +
+      '`replace`, projects are matched by slug then id (missing ones reported), `dry_run` only plans; owner only; ' +
+      'event `secret.imported`',
+    tags: ['secrets'],
+    scopes: [O],
+    body: SecretsImportRequest,
+    response: SecretsImportResult,
+    bodyLimit: 16 * 1024 * 1024,
   },
   getPreferences: {
     method: 'GET',

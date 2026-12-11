@@ -263,3 +263,4 @@ export {
 } from './test-machines.js';
 export type { TestMachineDocker, TestMachinesOptions, TestMachineCreateInput } from './test-machines.js';
 export type { TestMachineHandler } from './agent.js';
+export { ProcessRuntime, type ProcessRuntimeOptions } from './process-runtime.js';

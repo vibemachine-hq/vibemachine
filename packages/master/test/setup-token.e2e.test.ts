@@ -143,11 +143,13 @@ describe('Claude "Log in here" — /accounts/setup-token (task 545)', () => {
   });
 
   it('re-login of an existing Claude account replaces its credential; a refused code is 400 bad_code', async () => {
+    // Its own account: the tests of this file share one master and run in any order (VM-1528).
+    db.repos.accounts.create({ provider: 'claude', name: 'claude-relogin', kind: 'subscription' });
     cli(false);
     const first = await call<SetupTokenPrompt>('POST', '/accounts/setup-token', { node: 'pi' });
     const refused = await call<{ error: { message: string } }>('POST', `/accounts/setup-token/${first.body.login_id}`, {
       code: 'no-hash',
-      account: 'claude-here',
+      account: 'claude-relogin',
     });
     expect(refused.status).toBe(400);
     expect(JSON.stringify(refused.body)).toContain('bad_code');
@@ -157,18 +159,19 @@ describe('Claude "Log in here" — /accounts/setup-token (task 545)', () => {
     const again = await call<SetupTokenPrompt>('POST', '/accounts/setup-token', {});
     const ok = await call<Account>('POST', `/accounts/setup-token/${again.body.login_id}`, {
       code: 'x#y',
-      account: 'claude-here',
+      account: 'claude-relogin',
     });
     expect(ok.status).toBe(200);
     expect(ok.body.state).toBe('ok');
   });
 
   it('targets are checked before the code is spent; body needs exactly one target; cancel', async () => {
+    db.repos.accounts.create({ provider: 'claude', name: 'claude-taken', kind: 'subscription' });
     cli();
     const s = await call<SetupTokenPrompt>('POST', '/accounts/setup-token', {});
     const id = s.body.login_id;
     expect(
-      (await call('POST', `/accounts/setup-token/${id}`, { code: 'a#b', create: { name: 'claude-here' } })).status,
+      (await call('POST', `/accounts/setup-token/${id}`, { code: 'a#b', create: { name: 'claude-taken' } })).status,
     ).toBe(409);
     expect((await call('POST', `/accounts/setup-token/${id}`, { code: 'a#b', account: 'nope' })).status).toBe(404);
     expect((await call('POST', `/accounts/setup-token/${id}`, { code: 'a#b' })).status).toBe(400);

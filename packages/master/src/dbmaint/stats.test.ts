@@ -85,9 +85,9 @@ describe('database statistics (VM-1135)', () => {
     const byTable = new Map(s.get().unbounded.map((u) => [u.name, u]));
     expect(byTable.get('events')).toMatchObject({
       label: 'activity log',
-      setting: null,
-      retention: 'none',
-      bounded: false,
+      setting: 'activity.retention_days',
+      retention: '180 days',
+      bounded: true,
     });
     expect(byTable.get('entity_history')).toMatchObject({
       setting: 'history.retention_days',
@@ -100,9 +100,14 @@ describe('database statistics (VM-1135)', () => {
       config: {
         ...(DEFAULT_CONFIG as Config),
         history: { retention_days: { task: 30, project: 30, milestone: 30, config: 30 } },
+        activity: { retention_days: null },
       },
     });
     all.tick();
+    expect(all.get().unbounded.find((u) => u.name === 'events')).toMatchObject({
+      retention: 'none (keep all)',
+      bounded: false,
+    });
     expect(all.get().unbounded.find((u) => u.name === 'entity_history')).toMatchObject({
       retention: 'task 30 days; project 30 days; milestone 30 days; config 30 days',
       bounded: true,

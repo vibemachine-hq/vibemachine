@@ -23,7 +23,7 @@ describe('loop scenarios (task 218)', () => {
     expect(dev!.commits).toHaveLength(1);
     expect(world.task(task.key)).toMatchObject({ status: 'review' });
     // Merged into main on the remote by the master (fast-forward) and the run branch deleted.
-    await expect.poll(() => world!.provider.merges.length).toBe(1);
+    await expect.poll(() => world!.provider.merges.length, { timeout: 15_000 }).toBe(1);
     expect(world.ls('main').filter((f) => f.startsWith('src/feature-'))).toHaveLength(1);
     expect(world.ls(`vibem/run-${dev!.id}`)).toEqual([]);
 
@@ -183,6 +183,34 @@ describe('loop scenarios (task 218)', () => {
     },
   );
 
+  it('gated deploy waits for owner approval before its action reaches main', { timeout: 60_000 }, async () => {
+    world = await createWorld();
+    const task = await world.addTask('Deploy the release notes');
+    world.byMode.dev = 'loop-gated';
+
+    const started = world.tick();
+    // Start, clone and the mock CLI's first steps come before the request: far over expect.poll's 1 s default on a
+    // loaded runner (VM-1553).
+    await expect.poll(() => world!.inbox('approval'), { timeout: 30_000 }).toHaveLength(1);
+    const [approval] = world.inbox('approval');
+    expect(approval).toMatchObject({
+      gate: 'publish',
+      title: expect.stringMatching(/^Deploy DEM-\d+ to production$/),
+    });
+    // The scenario waits at approve-request; the deploy action has not created or merged deploy.log yet.
+    expect(world.show('main', 'deploy.log')).toBeNull();
+
+    expect((await world.api('POST', `/inbox/${approval!.id}/answer`, { option: 'approve', text: 'go' })).status).toBe(
+      200,
+    );
+    const [run] = await started;
+    expect(run, world.diagnose(run)).toMatchObject({ mode: 'dev', status: 'succeeded' });
+    expect(world.task(task.key)).toMatchObject({ status: 'review' });
+    // The master merges the run branch into main after the run has ended, not before tick() returns (VM-1553).
+    await expect.poll(() => world!.provider.merges.length, { timeout: 15_000 }).toBe(1);
+    expect(world.show('main', 'deploy.log')).toBe(`deployed ${task.key}`);
+  });
+
   it(
     'guard exceeded: a runaway run filing tasks is refused past its guard; a loop of refusals stops it (VM-1309)',
     { timeout: 120_000 },
@@ -289,7 +317,7 @@ describe('loop scenarios (task 218)', () => {
       const [design] = await world.tick();
       expect(design, world.diagnose(design)).toMatchObject({ mode: 'design', status: 'succeeded' });
       expect(world.task(task.key)).toMatchObject({ status: 'review' });
-      await expect.poll(() => world!.provider.merges.length).toBe(1);
+      await expect.poll(() => world!.provider.merges.length, { timeout: 15_000 }).toBe(1);
       expect(world.ls('main')).toEqual(
         expect.arrayContaining([
           `docs/design/proposals/${task.key}/index.html`,

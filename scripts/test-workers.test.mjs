@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cgroupCpus, e2eLoad, memoryBytes, testCpus, testWorkers } from './test-workers.mjs';
+import { cgroupCpus, e2eLoad, memoryBytes, memoryWorkers, testCpus, testWorkers } from './test-workers.mjs';
 
 const GiB = 1024 ** 3;
 const files = (map) => (path) => {
@@ -21,6 +21,13 @@ describe('testWorkers (VM-530)', () => {
     expect(r.workers).toBe(3);
     expect(r.source).toMatch(/small host/);
     expect(testWorkers({}, { available: 2, cpus: undefined, memory: 4 * GiB }).workers).toBe(2);
+  });
+  it('at most one reused worker per 1.25 GiB above 1 GiB (VM-1490)', () => {
+    expect(memoryWorkers(11 * GiB)).toBe(8);
+    expect(memoryWorkers(GiB)).toBe(1);
+    const r = testWorkers({}, { available: 16, cpus: undefined, memory: 12 * GiB });
+    expect(r).toEqual({ workers: 8, source: 'CPUs 16, memory 12 GiB: 8' });
+    expect(testWorkers({}, { available: 8, cpus: undefined, memory: 11.5 * GiB }).workers).toBe(8);
   });
   it("the run's CPU limit (VIBEM_RUN_CPUS, VM-1041) caps the default; the small-host cap still applies", () => {
     expect(testWorkers({ VIBEM_RUN_CPUS: '2' }, { available: 16, cpus: undefined, memory: 32 * GiB })).toEqual({

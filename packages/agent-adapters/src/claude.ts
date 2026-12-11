@@ -155,6 +155,9 @@ export class ClaudeCodeAdapter implements ProviderAdapter {
         const pre = typeof meta?.pre_tokens === 'number' && meta.pre_tokens >= 0 ? Math.round(meta.pre_tokens) : null;
         return [{ kind: 'compaction', trigger, ...(pre !== null ? { preTokens: pre } : {}) }];
       }
+      case 'task_started':
+      case 'task_notification':
+        return systemTask(ev);
       default:
         // A queued background-task notification (task VM-240), whatever system message carries it.
         return taskNotifications(ev);
@@ -368,6 +371,56 @@ function backgroundCall(name: string, id: string | null, input: Json | null): Ag
       tool: name,
       ...(description ? { description } : {}),
       ...(command ? { command } : {}),
+    },
+  ];
+}
+
+/**
+ * The CLI's own task events (task VM-1501, Claude Code 2.1.337 stream-json): `task_started` {task_id, tool_use_id,
+ * description, is_backgrounded, task_type} and `task_notification` {task_id, tool_use_id, status, summary,
+ * output_file}. Subagents run in the background by default now — the Agent call has no `run_in_background` — so a
+ * backgrounded task start is a job, and its notification ends it. A foreground task (is_backgrounded not true) is no
+ * job: its tool call's result ends it within the turn.
+ */
+function systemTask(ev: Json): AgentEvent[] {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 2000) : undefined);
+  const taskId = str(ev.task_id);
+  const id = str(ev.tool_use_id) ?? taskId;
+  if (!id) return [];
+  const description = str(ev.description);
+  if (ev.subtype === 'task_started') {
+    if (ev.is_backgrounded !== true) return [];
+    const agent = ev.task_type === 'local_agent' || typeof ev.subagent_type === 'string';
+    return [
+      {
+        kind: 'background_task',
+        id,
+        status: 'started',
+        ...(agent ? { tool: 'Agent' } : {}),
+        ...(taskId ? { taskId } : {}),
+        ...(description ? { description } : {}),
+      },
+    ];
+  }
+  const raw = (str(ev.status) ?? 'completed').toLowerCase();
+  // Still going (a progress-like status): not an end.
+  if (raw === 'running' || raw === 'pending' || raw === 'started') return [];
+  const status: BackgroundTaskStatus =
+    raw === 'killed' || raw === 'stopped' || raw === 'cancelled'
+      ? 'killed'
+      : raw === 'failed' || raw === 'error'
+        ? 'failed'
+        : 'completed';
+  const summary = str(ev.summary);
+  const outputPath = str(ev.output_file);
+  return [
+    {
+      kind: 'background_task',
+      id,
+      status,
+      ...(taskId ? { taskId } : {}),
+      ...(outputPath ? { outputPath } : {}),
+      ...(summary ? { summary } : {}),
     },
   ];
 }

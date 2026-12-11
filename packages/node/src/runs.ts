@@ -68,6 +68,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
@@ -251,6 +252,12 @@ export interface RunExecutorOptions {
    */
   cloneStep?: (req: CloneStepRequest, line: (text: string) => void) => Promise<number | null>;
   /**
+   * The runtime runs sessions as node child processes, not containers (the test-only scripted replay mode, VM-1546):
+   * the clone step and the master's git proxy work as for host runs (the script as a child process, the proxy's TLS
+   * name resolved by git itself), since there is no container to start or to give a hosts entry.
+   */
+  sessionsInProcess?: boolean;
+  /**
    * Id/digest and labels of the run image (version stamping, task 156): the provider CLI version comes from the
    * image's `io.vibemachine.versions` label when the data dir has no `tools/<provider>/current`.
    */
@@ -421,7 +428,7 @@ interface ActiveRun {
      * Background jobs still running (VM-338; Bash/Agent `run_in_background`, Monitor) by their starting call's id: the
      * adapter's `background_task` events add them and their completion (or a kill) removes them.
      */
-    jobs: Map<string, { taskId?: string; command?: string }>;
+    jobs: Map<string, { taskId?: string; command?: string; agent?: boolean }>;
     /** Longest hold after a result while a job runs (VM-338; `background_hold_minutes`). */
     holdMs: number;
     /** How long a finished session may outlive its closed stdin before it is stopped (VM-966). */
@@ -598,6 +605,20 @@ export class RunExecutor {
 
   private sessionCa(): string | undefined {
     return this.opts.masterCa && /^https:/i.test(this.opts.masterUrl) ? this.opts.masterCa : undefined;
+  }
+
+  /**
+   * Where git finds the master's CA for the read proxy: the session's own file (in the container, the host unit), or —
+   * for sessions that are node child processes (VM-1546), which see no such file — a node-side copy.
+   */
+  private async proxyCaFile(): Promise<string> {
+    const ca = this.sessionCa();
+    if (!this.opts.sessionsInProcess || !ca) return RUN_MASTER_CA_PATH;
+    const dir = join(tmpdir(), `vibem-node-ca-${process.pid}`);
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, 'master-ca.pem');
+    await writeFile(file, ca);
+    return file;
   }
 
   /** Session env for that CA: the vibem CLI pins it (`VIBEM_CA_FILE`); other Node clients trust it as an extra CA. */
@@ -2576,9 +2597,19 @@ export class RunExecutor {
         } else if (input.wakeAt !== undefined) {
           input.logHold?.(`holding for a scheduled wake-up at ${new Date(input.wakeAt).toISOString()}`);
         }
-        const timer = setTimeout(() => {
+        const expire = () => {
           if (!input.holding) return;
           const jobs = input.jobs.size;
+          // Background subagents (VM-1501) report their end and wake the session: hold on for them, another `holdMs` at
+          // a time (the run's time limit bounds it), instead of stopping it.
+          const agents = [...input.jobs.values()].filter((j) => j.agent).length;
+          if (agents > 0 && agents === jobs) {
+            input.logHold?.(`${agents} background subagent(s) still running: holding ${holdText(input.holdMs)} more`);
+            const next = setTimeout(expire, input.holdMs);
+            next.unref?.();
+            input.holding = { until: this.now() + input.holdMs, timer: next };
+            return;
+          }
           if (jobs > 0) {
             input.logHold?.(`stopped waiting: ${jobs} background job(s) did not report completion; ending the session`);
           }
@@ -2590,7 +2621,8 @@ export class RunExecutor {
             input.logHold?.('stopping the session and its background processes');
             void entry.handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
           }
-        }, until - now);
+        };
+        const timer = setTimeout(expire, until - now);
         timer.unref?.();
         input.holding = { until, timer };
         return;
@@ -2657,6 +2689,34 @@ export class RunExecutor {
     entry.leftover = { until, notice, stop, commands: [] };
   }
 
+  /**
+   * Output after the final result, stdin closed (VM-1501): a background task (a subagent, by default in the background
+   * now) finished and the CLI started a turn by itself. Working again disarms the exit timer; the turn's result arms
+   * it anew. Jobs are still noted, so the timer knows the subagents that run.
+   */
+  private afterFinalResult(entry: ActiveRun, events: AgentEvent[]): void {
+    const input = entry.input;
+    if (!input || entry.exited || entry.stopReason || entry.leftover?.killed) return;
+    for (const ev of events) noteWake(input, ev, this.now());
+    const results = events.filter((e) => e.kind === 'result').length;
+    if (results > 0) {
+      input.results += results;
+      if (!entry.leftover) {
+        input.logHold?.('the turn after the final result ended; waiting for the session to exit');
+        this.armLeftover(entry);
+      }
+      return;
+    }
+    const left = entry.leftover;
+    if (!left || !events.some((e) => e.kind === 'text' || e.kind === 'tool')) return;
+    clearTimeout(left.notice);
+    clearTimeout(left.stop);
+    entry.leftover = undefined;
+    input.logHold?.(
+      'working again after its final result (a background task woke it): the exit timer waits for the next result',
+    );
+  }
+
   /** The session outlived its closed stdin (VM-966): finish the jobs without a process, report what it waits for. */
   private async noticeLeftover(entry: ActiveRun): Promise<void> {
     const input = entry.input;
@@ -2678,6 +2738,18 @@ export class RunExecutor {
     const input = entry.input;
     const left = entry.leftover;
     if (!input || !left || entry.exited || entry.stopReason || !entry.handle || left.killed) return;
+    // Background subagents still running (VM-1501) wake the session when they finish: wait for them like for a turn,
+    // another grace at a time; the run's time limit bounds it.
+    const agents = [...input.jobs.values()].filter((j) => j.agent).length;
+    if (agents > 0) {
+      left.until = this.now() + input.leftoverMs;
+      left.stop = setTimeout(() => void this.stopLeftover(entry).catch(() => undefined), input.leftoverMs);
+      left.stop.unref?.();
+      input.logHold?.(
+        `${agents} background subagent(s) still running: waiting ${holdText(input.leftoverMs)} more for them`,
+      );
+      return;
+    }
     left.killed = true;
     clearTimeout(left.notice);
     const commands = await this.leftoverCommands(entry, input).catch(() => left.commands);
@@ -2932,15 +3004,18 @@ export class RunExecutor {
       ssh = await this.sshProxy(secrets);
       // git checks the host name against the master's certificate: it reaches the read proxy as `vibem-master` over
       // TLS with the pinned CA where it can, else on the plain port of the same master (task VM-580).
+      // Sessions that are node child processes (a host run; the scripted replay mode, VM-1546) reach the proxy and
+      // clone as the node does.
+      const onHost = entry.host === true || this.opts.sessionsInProcess === true;
       const proxyBase = readProxyPath(secrets)
         ? await readProxyBase({
             masterUrl: this.opts.masterUrl,
             ca: this.sessionCa(),
             restricted: run.network.policy !== 'full',
-            host: entry.host === true,
+            host: onHost,
             certNames: () => this.masterCertNames(),
             resolve: this.opts.resolveHost ?? resolveHost,
-            ...(entry.host ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
+            ...(onHost ? { gitVersion: this.opts.hostGitVersion ?? localGitVersion } : {}),
           })
         : undefined;
       if (proxyBase?.plainBecause) this.opts.log?.(`run ${run.id}: ${proxyBase.plainBecause}`);
@@ -2949,7 +3024,7 @@ export class RunExecutor {
       // The run clones its repos itself (task VM-952, VM-805): with the master's git proxy (the run's own read token)
       // and a way to run the clone step; else (an older master, a runtime without the run image) the node prepares
       // them as before.
-      const cloneRunner = this.cloneStepFor(entry.host === true);
+      const cloneRunner = this.cloneStepFor(onHost);
       const prepInput: PrepareInput = {
         projectSlug: run.project_slug,
         sessionId: run.id,
@@ -2963,7 +3038,7 @@ export class RunExecutor {
         ...(readProxy && secrets.VIBEM_GIT_PUSH_BRANCH === run.branch ? { pushProxy: true } : {}),
         // The master's proxy serves SSH remotes (VM-960): SSH repos go through it and clone in the run (VM-961).
         ...(readProxy && secrets[READ_PROXY_SSH_ENV] === '1' ? { readProxySsh: true } : {}),
-        ...(readProxy && proxyBase?.tls ? { readProxyCaFile: RUN_MASTER_CA_PATH } : {}),
+        ...(readProxy && proxyBase?.tls ? { readProxyCaFile: await this.proxyCaFile() } : {}),
         ...(readProxy && proxyBase?.tls?.resolve ? { readProxyResolve: proxyBase.tls.resolve } : {}),
         ...(credentials ? { credentials } : {}),
         ...(Object.keys(remoteCreds).length ? { remoteCredentials: remoteCreds } : {}),
@@ -2972,7 +3047,7 @@ export class RunExecutor {
       };
       // The clone container runs the run image: resolved before the workspace when the run clones.
       let resolvedBase: string | undefined;
-      if (prepInput.clone && !entry.host && !run.image) resolvedBase = await this.runImage(run, secrets, report);
+      if (prepInput.clone && !onHost && !run.image) resolvedBase = await this.runImage(run, secrets, report);
       begin('workspace', `${run.repos.map((r) => r.name).join(', ')} on ${run.branch}`);
       ws = await this.opts.workspace.prepare(prepInput);
       if (ws.clone && cloneRunner && this.opts.workspace.afterClone) {
@@ -3497,6 +3572,8 @@ export class RunExecutor {
               clearTimeout(entry.input.quiet);
               entry.input.quiet = undefined;
             }
+          } else if (entry.input && !entry.interactive && entry.input.results > 0) {
+            this.afterFinalResult(entry, events);
           }
         }
         ended = await handle.wait();
@@ -4667,6 +4744,8 @@ function noteWake(input: NonNullable<ActiveRun['input']>, ev: AgentEvent, now: n
       const job = input.jobs.get(key) ?? {};
       if (ev.taskId) job.taskId = ev.taskId;
       if (ev.command) job.command = ev.command;
+      // A background subagent (VM-1501): no process of its own to look for, it reports its end.
+      if (ev.tool === 'Agent' || ev.tool === 'Task') job.agent = true;
       input.jobs.set(key, job);
     } else {
       input.jobs.delete(ev.id);

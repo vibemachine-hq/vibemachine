@@ -8,12 +8,19 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   RELEASE_FILES,
   changelogEntries,
+  changesBetween,
+  compareVersions,
+  dropReleased,
   insertSection,
+  nightliesToPrune,
   parseSubject,
+  previousTag,
   releaseAssets,
   renderSection,
   sectionOf,
+  tagVersion,
   taskIndex,
+  writeChangelog,
 } from './release.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -41,7 +48,7 @@ describe('changelog', () => {
     expect(parseSubject('Merge branch main')).toBeNull();
   });
 
-  it('keeps one entry per task, the first feature commit naming it, and drops docs/test-only work', () => {
+  it('keeps one entry per task, the first feature commit naming it, and folds test/CI-only work', () => {
     // git log order: newest first.
     const subjects = [
       'docs: tasks API in API.md (VM-19)',
@@ -52,11 +59,20 @@ describe('changelog', () => {
       'fix(security): redact tokens in logs (VM-22)',
       'feat(cli): vibem whoami',
       'chore: bump deps',
+      'fix(ci): images digest pattern (VM-24)',
+      'docs(api): paging explained (VM-25)',
+      'chore(release): v0.5.0 (VM-26)',
+      'ci: cache pnpm',
+      'Merge branch develop',
+      'Update README',
     ];
     const e = changelogEntries(subjects);
     expect(e.Features).toEqual(['tasks API (VM-19)', 'vibem whoami']);
     expect(e.Fixes).toEqual(['board scroll (VM-20)']);
     expect(e.Security).toEqual(['redact tokens in logs (VM-22)']);
+    expect(e.Other).toEqual(['paging explained (VM-25)', 'Update README', 'bump deps']);
+    // VM-21 (test), VM-24 (fix of CI), VM-26 (release chore) and the keyless ci commit.
+    expect(e.internal).toBe(4);
   });
 
   it('uses task titles, types and the security label when given', () => {
@@ -75,7 +91,12 @@ describe('changelog', () => {
       Security: ['Login rate limit (VM-23)'],
       Features: ['Tasks API (VM-19)'],
       Fixes: ['Board scrolls back to the top (VM-20)'],
+      Other: [],
+      internal: 0,
     });
+    // A task whose commits only touch tests stays out, whatever its type.
+    const t = taskIndex({ items: [{ key: 'VM-30', title: 'Flaky spec', type: 'bug' }] });
+    expect(changelogEntries(['test(e2e): flaky spec (VM-30)'], t)).toMatchObject({ Fixes: [], internal: 1 });
   });
 
   it('renders, finds and replaces a version section', () => {
@@ -83,6 +104,8 @@ describe('changelog', () => {
       Security: [],
       Features: ['Tasks API (VM-19)'],
       Fixes: ['Board scroll (VM-20)'],
+      Other: [],
+      internal: 0,
     });
     expect(section).toBe(
       '## 0.5.1 — 2026-12-20\n\n### Features\n\n- Tasks API (VM-19)\n\n### Fixes\n\n- Board scroll (VM-20)\n',
@@ -99,9 +122,41 @@ describe('changelog', () => {
     expect(sectionOf(log, '0.4.0')).toBeNull();
   });
 
-  it("this tree's CHANGELOG.md has a section for package.json's version", () => {
-    const version = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).version;
-    expect(sectionOf(readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'), version)?.length).toBeGreaterThan(100);
+  it("this tree's CHANGELOG.md has the hand-written 0.5.0 section", () => {
+    // Later versions get a generated section when they have none (VM-1477).
+    expect(sectionOf(readFileSync(join(ROOT, 'CHANGELOG.md'), 'utf8'), '0.5.0')?.length).toBeGreaterThan(100);
+  });
+
+  it('puts a new version below Unreleased and drops the Unreleased notes a release carries', () => {
+    const log = [
+      '# Changelog',
+      '',
+      '## Unreleased',
+      '',
+      '### Removed',
+      '',
+      '- **Bundled Gitea**: gone (VM-1453). Installs keep',
+      '  their repos.',
+      '',
+      '### Added',
+      '',
+      '- Written after the release (VM-99).',
+      '',
+      '## 0.5.0 — 2026-12-08',
+      '',
+      'First release.',
+      '',
+    ].join('\n');
+    const released =
+      '### Removed\n\n- **Bundled Gitea**: gone (VM-1453). Installs keep\n  their repos.\n\n### Fixes\n\n- x (VM-1)\n';
+    const dropped = dropReleased(log, released);
+    expect(sectionOf(dropped, 'Unreleased')).toBe('### Added\n\n- Written after the release (VM-99).');
+    expect(dropReleased(dropped, '- Written after the release (VM-99).')).not.toContain('## Unreleased');
+    const written = writeChangelog(log, '0.5.1', `## 0.5.1 — 2026-12-20\n\n${released}`);
+    expect(written.indexOf('## Unreleased')).toBeLessThan(written.indexOf('## 0.5.1'));
+    expect(written.indexOf('## 0.5.1')).toBeLessThan(written.indexOf('## 0.5.0'));
+    expect(sectionOf(written, '0.5.1')).toContain('Installs keep\n  their repos.');
+    expect(sectionOf(written, 'Unreleased')).not.toContain('Bundled Gitea');
   });
 });
 
@@ -134,12 +189,214 @@ describe('release assets', () => {
     if (check.error === undefined) expect(check.status).toBe(0);
   });
 
-  it('refuses a tag that is not the package version and a version without a changelog section', () => {
+  it('refuses a tag that is not the package version', () => {
     const root = fakeRoot('0.5.0', '# Changelog\n\n## 0.4.0\n\nOld.\n');
     expect(() => releaseAssets({ tag: 'v0.5.1', out: tmp(), root })).toThrow(/expected v0\.5\.0/);
-    expect(() => releaseAssets({ tag: 'v0.5.0', out: tmp(), root })).toThrow(/no section for 0\.5\.0/);
+    expect(() => releaseAssets({ tag: '0.5.1-nightly.2026121', out: tmp(), root })).toThrow(/expected v0\.5\.0/);
     const rc = fakeRoot('0.6.0-rc.1', '## 0.6.0-rc.1\n\nCandidate.\n');
     expect(releaseAssets({ tag: 'v0.6.0-rc.1', out: tmp(), root: rc }).prerelease).toBe(true);
+  });
+});
+
+/**
+ * A git repo with a release history (oldest first): v0.5.0, two nightlies, v0.5.1 and a nightly after it, each step
+ * with its own commits; package.json at `version`.
+ */
+function fixtureRepo(version = '0.5.1') {
+  const root = fakeRoot(
+    version,
+    '# Changelog\n\n## Unreleased\n\n### Removed\n\n- **Old profile** removed (VM-5).\n\n## 0.5.0 — 2026-12-08\n\nFirst release.\n',
+  );
+  const g = (...args) =>
+    execFileSync('git', args, {
+      cwd: root,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 't',
+        GIT_AUTHOR_EMAIL: 't@example.com',
+        GIT_COMMITTER_NAME: 't',
+        GIT_COMMITTER_EMAIL: 't@example.com',
+      },
+    });
+  g('init', '-q', '-b', 'main');
+  g('add', '.');
+  g('commit', '-q', '-m', 'feat: first (VM-1)');
+  const step = (subjects, tag, annotated = false) => {
+    for (const m of subjects) g('commit', '-q', '--allow-empty', '-m', m);
+    if (tag) g('tag', ...(annotated ? ['-a', tag, '-m', `VibeMachine ${tag}`] : [tag]));
+  };
+  step(['fix: early fix (VM-2)'], 'v0.5.0', true);
+  step(['feat(web): board filters (VM-10)', 'test(e2e): board spec (VM-10)'], '0.5.1-nightly.20261211');
+  step(['fix(master): runs survive a restart (VM-11)', 'ci: faster cache', 'Merge branch x'], '0.5.1-nightly.20261212');
+  step(['docs: install guide (VM-12)'], 'v0.5.1', true);
+  step(['feat(cli): vibem whoami (VM-13)'], '0.5.2-nightly.20261214');
+  g('tag', 'nightly');
+  step(['fix: after the last tag (VM-14)'], null);
+  return root;
+}
+
+describe('notes between two refs (VM-1477)', () => {
+  const TAGS = [
+    'v0.4.0',
+    'v0.5.0',
+    '0.5.1-nightly.20261211',
+    '0.5.1-nightly.20261212',
+    'v0.5.1-rc.1',
+    'v0.5.1',
+    '0.5.2-nightly.20261214',
+    'nightly',
+    'something-else',
+  ];
+
+  it('orders release tags and finds the previous one of each kind', () => {
+    expect(tagVersion('v0.5.0')).toBe('0.5.0');
+    expect(tagVersion('v0.6.0-rc.1')).toBe('0.6.0-rc.1');
+    expect(tagVersion('0.5.1-nightly.20261211')).toBe('0.5.1-nightly.20261211');
+    expect(tagVersion('nightly')).toBeNull();
+    expect(tagVersion('0.5.1')).toBeNull();
+    expect(compareVersions('0.5.1-nightly.20261211', '0.5.0')).toBeGreaterThan(0);
+    expect(compareVersions('0.5.1-nightly.20261211', '0.5.1')).toBeLessThan(0);
+    expect(compareVersions('0.5.1-nightly.20261212', '0.5.1-nightly.20261211')).toBeGreaterThan(0);
+    expect(compareVersions('0.5.1-rc.2', '0.5.1-rc.10')).toBeLessThan(0);
+    expect(compareVersions('0.5.1-nightly.20261211', '0.5.1-rc.1')).toBeLessThan(0);
+    expect(compareVersions('1.0.0+abc', '1.0.0')).toBe(0);
+    // A nightly: the previous nightly.
+    expect(previousTag('0.5.1-nightly.20261212', TAGS)).toBe('0.5.1-nightly.20261211');
+    // The first nightly after a release: that release.
+    expect(previousTag('0.5.2-nightly.20261214', TAGS)).toBe('v0.5.1');
+    expect(previousTag('0.5.1-nightly.20261211', TAGS)).toBe('v0.5.0');
+    // A release: the previous release, all nightlies and rcs in between together.
+    expect(previousTag('v0.5.1', TAGS)).toBe('v0.5.0');
+    expect(previousTag('v0.6.0', TAGS)).toBe('v0.5.1');
+    expect(previousTag('v0.5.1-rc.1', TAGS)).toBe('0.5.1-nightly.20261212');
+    expect(previousTag('v0.4.0', TAGS)).toBeNull();
+    expect(() => previousTag('main', TAGS)).toThrow(/not a release tag/);
+  });
+
+  it('generates the notes of a nightly since the previous nightly and of a release since the previous release', () => {
+    const root = fixtureRepo();
+    const nightly = changesBetween({ to: '0.5.1-nightly.20261212', root, repo: 'o/r' });
+    expect(nightly.since).toBe('0.5.1-nightly.20261211');
+    expect(nightly.notes).toBe(
+      [
+        'Changes since 0.5.1-nightly.20261211 ([compare](https://github.com/o/r/compare/0.5.1-nightly.20261211...0.5.1-nightly.20261212)).',
+        '',
+        '### Fixes',
+        '',
+        '- runs survive a restart (VM-11)',
+        '',
+        'Also 1 internal change (tests, CI, release tooling).',
+        '',
+      ].join('\n'),
+    );
+    const release = changesBetween({ to: 'v0.5.1', root });
+    expect(release.since).toBe('v0.5.0');
+    expect(release.entries).toEqual({
+      Security: [],
+      Features: ['board filters (VM-10)'],
+      Fixes: ['runs survive a restart (VM-11)'],
+      Other: ['install guide (VM-12)'],
+      internal: 1,
+    });
+    expect(changesBetween({ to: '0.5.2-nightly.20261214', root }).since).toBe('v0.5.1');
+    // HEAD (no tag): since the newest release; any two refs.
+    expect(changesBetween({ root }).entries?.Features).toEqual(['vibem whoami (VM-13)']);
+    expect(changesBetween({ from: 'v0.5.0', to: '0.5.1-nightly.20261211', root }).entries?.Features).toEqual([
+      'board filters (VM-10)',
+    ]);
+    const titled = changesBetween({
+      to: 'v0.5.1',
+      root,
+      tasks: taskIndex({ items: [{ key: 'VM-10', title: 'Board filters', type: 'feature' }] }),
+    });
+    expect(titled.entries?.Features).toEqual(['Board filters (VM-10)']);
+  });
+
+  it('writes a nightly pre-release and a release without a hand-written section from the generated notes', () => {
+    const root = fixtureRepo();
+    const out = join(tmp(), 'nightly');
+    const n = releaseAssets({ tag: '0.5.1-nightly.20261212', out, root, repo: 'o/r' });
+    expect(n).toMatchObject({ version: '0.5.1-nightly.20261212', prerelease: true, changelog: null });
+    const notes = readFileSync(n.notes, 'utf8');
+    expect(notes).toMatch(/^Changes since 0\.5\.1-nightly\.20261211 /);
+    expect(notes).toContain('- runs survive a restart (VM-11)');
+    expect(notes).not.toContain('Old profile');
+    expect(notes).toContain(
+      'raw.githubusercontent.com/o/r/0.5.1-nightly.20261212/install.sh | sh -s -- --version 0.5.1-nightly.20261212',
+    );
+    expect(notes).toContain('ghcr.io/vibemachine-hq/vibemachine:0.5.1-nightly.20261212');
+
+    const rout = join(tmp(), 'release');
+    const r = releaseAssets({ tag: 'v0.5.1', out: rout, root, repo: 'o/r', date: '2026-12-15' });
+    expect(r.prerelease).toBe(false);
+    const section = readFileSync(r.changelog, 'utf8');
+    expect(section).toMatch(
+      /^## 0\.5\.1 — 2026-12-15\n\n### Removed\n\n- \*\*Old profile\*\* removed \(VM-5\)\.\n\nChanges since v0\.5\.0 /,
+    );
+    expect(section).toContain('### Features\n\n- board filters (VM-10)\n');
+    expect(readFileSync(r.notes, 'utf8')).toMatch(/^### Removed/);
+    expect(readFileSync(r.notes, 'utf8')).toContain('install.sh | sh -s -- --version v0.5.1');
+    // That section into CHANGELOG.md: below Unreleased (now empty, so gone), above 0.5.0.
+    const log = writeChangelog(readFileSync(join(root, 'CHANGELOG.md'), 'utf8'), '0.5.1', section);
+    expect(log).not.toContain('## Unreleased');
+    expect(sectionOf(log, '0.5.1')).toContain('Old profile');
+    expect(log.indexOf('## 0.5.1')).toBeLessThan(log.indexOf('## 0.5.0'));
+
+    // A hand-written section wins and nothing is generated.
+    writeFileSync(join(root, 'CHANGELOG.md'), '# Changelog\n\n## 0.5.1 — 2026-12-15\n\nBy hand.\n');
+    const h = releaseAssets({ tag: 'v0.5.1', out: join(tmp(), 'hand'), root });
+    expect(h.changelog).toBeNull();
+    expect(readFileSync(h.notes, 'utf8')).toMatch(/^By hand\.\n/);
+  });
+
+  it('CLI: changes between two refs and the generated section into CHANGELOG.md', () => {
+    const root = fixtureRepo();
+    const cli = (...args) =>
+      execFileSync('node', [join(ROOT, 'scripts/release.mjs'), ...args, '--root', root], { encoding: 'utf8' });
+    expect(cli('changes', '--from', 'v0.5.0', '--to', '0.5.1-nightly.20261211')).toContain(
+      '### Features\n\n- board filters (VM-10)',
+    );
+    expect(cli('changes', '--to', 'v0.5.1')).toMatch(/^Changes since v0\.5\.0 /);
+    const out = join(tmp(), 'release');
+    cli('assets', '--tag', 'v0.5.1', '--out', out);
+    cli('changelog', '--version', '0.5.1', '--section', join(out, 'changelog-section.md'), '--write');
+    const log = readFileSync(join(root, 'CHANGELOG.md'), 'utf8');
+    expect(sectionOf(log, '0.5.1')).toContain('- runs survive a restart (VM-11)');
+    expect(log).not.toContain('## Unreleased');
+    expect(cli('changelog', '--version', '0.5.2', '--date', '2026-12-20')).toMatch(
+      /^## 0\.5\.2 — 2026-12-20\n\nChanges since v0\.5\.1\.\n\n### Features\n\n- vibem whoami \(VM-13\)\n\n### Fixes\n\n- after the last tag \(VM-14\)\n/,
+    );
+  });
+});
+
+describe('changelog-develop.sh (VM-1477)', () => {
+  it("commits a release's generated section to the branch once, and a rerun changes nothing", () => {
+    const root = fixtureRepo();
+    const out = join(tmp(), 'release');
+    releaseAssets({ tag: 'v0.5.1', out, root, date: '2026-12-15' });
+    const bare = join(tmp(), 'origin.git');
+    execFileSync('git', ['clone', '-q', '--bare', root, bare]);
+    const work = join(tmp(), 'develop');
+    execFileSync('git', ['clone', '-q', bare, work]);
+    const run = () =>
+      spawnSync(join(ROOT, 'scripts/changelog-develop.sh'), [join(out, 'changelog-section.md'), work], {
+        encoding: 'utf8',
+        env: { ...process.env, TAG: 'v0.5.1', VIBEM_CHANGELOG_BRANCH: 'main' },
+      });
+    const first = run();
+    expect(first.stderr).toContain('CHANGELOG.md: section 0.5.1');
+    expect(first.status).toBe(0);
+    expect(first.stdout).toContain('0.5.1 section committed to main');
+    const pushed = execFileSync('git', ['--git-dir', bare, 'show', 'main:CHANGELOG.md'], { encoding: 'utf8' });
+    expect(sectionOf(pushed, '0.5.1')).toContain('- board filters (VM-10)');
+    expect(pushed).not.toContain('## Unreleased');
+    expect(
+      execFileSync('git', ['--git-dir', bare, 'log', '-1', '--format=%s', 'main'], { encoding: 'utf8' }).trim(),
+    ).toBe('docs(changelog): v0.5.1 release notes');
+    const again = run();
+    expect(again.status).toBe(0);
+    expect(again.stdout).toContain('has the 0.5.1 section already');
   });
 });
 
@@ -154,7 +411,7 @@ describe('github-release.sh', () => {
     const log = join(bin, 'calls.log');
     writeFileSync(
       join(bin, 'gh'),
-      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\nesac\n`,
+      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "run list") echo "$GH_RUN" ;;\n  "release view") exit "\${GH_VIEW:-1}" ;;\n  "run download") for a in amd64 arm64; do echo "bundle $a" >"$7/vibemachine-0.5.0-linux-$a.tar.gz"; echo "x" >"$7/vibemachine-0.5.0-linux-$a.tar.gz.sha256"; done ;;\nesac\n`,
     );
     chmodSync(join(bin, 'gh'), 0o755);
     const run = (env) =>
@@ -224,16 +481,124 @@ describe('github-release.sh', () => {
     expect(r.status).toBe(1);
     expect(r.stderr).toContain('is not vX.Y.Z');
   });
+
+  it('adds the native bundles of the Images run it waited for to the assets and SHA256SUMS (VM-1484)', () => {
+    const { run, calls, out } = setup();
+    const r = run({ GH_RUN: 'completed success https://github.example.com/run/7 4242', VIBEM_RELEASE_BUNDLES: '1' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(calls()).toContain(`gh run download 4242 -n native-bundles -D ${out}/assets`);
+    const create = calls().find((c) => c.startsWith('gh release create'));
+    for (const a of ['amd64', 'arm64']) {
+      expect(create).toContain(`${out}/assets/vibemachine-0.5.0-linux-${a}.tar.gz `);
+      expect(create).toContain(`${out}/assets/vibemachine-0.5.0-linux-${a}.tar.gz.sha256`);
+    }
+    const sums = readFileSync(join(out, 'assets', 'SHA256SUMS'), 'utf8')
+      .trim()
+      .split('\n');
+    expect(sums).toHaveLength(RELEASE_FILES.length + 2);
+    expect(sums.at(-1)).toBe(
+      `${createHash('sha256').update('bundle arm64\n').digest('hex')}  vibemachine-0.5.0-linux-arm64.tar.gz`,
+    );
+    // sums again (a rerun) adds nothing.
+    execFileSync(join(ROOT, 'scripts/release-bundles.sh'), ['sums', join(out, 'assets')]);
+    expect(
+      readFileSync(join(out, 'assets', 'SHA256SUMS'), 'utf8')
+        .trim()
+        .split('\n'),
+    ).toEqual(sums);
+  });
+
+  it('publishes a nightly as a pre-release, never latest, without waiting when the images are done (VM-1476)', () => {
+    const { run, calls, out } = setup();
+    const r = run({ TAG: '0.5.1-nightly.20261211', VIBEM_RELEASE_IMAGES_DONE: '1' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    expect(r.stdout).toContain('published before this step');
+    expect(calls().some((c) => c.startsWith('gh run list'))).toBe(false);
+    const create = calls().find((c) => c.startsWith('gh release create'));
+    expect(create).toContain(
+      'gh release create 0.5.1-nightly.20261211 --prerelease --latest=false --verify-tag --title VibeMachine 0.5.1-nightly.20261211',
+    );
+    expect(create).toContain(`${out}/assets/SHA256SUMS`);
+    // A second nightly of the day replaces the notes and assets, still a pre-release.
+    const again = setup();
+    expect(again.run({ TAG: '0.5.1-nightly.20261211', VIBEM_RELEASE_IMAGES_DONE: '1', GH_VIEW: '0' }).status).toBe(0);
+    expect(again.calls().find((c) => c.startsWith('gh release edit'))).toContain('--prerelease --latest=false');
+    expect(run({ TAG: '0.5.1-nightly.2026121' }).stderr).toContain('is not vX.Y.Z or X.Y.Z-nightly.YYYYMMDD');
+  });
 });
 
 describe('release.mjs CLI', () => {
   it('prints the notes of a version and fails for a missing one', () => {
-    const ok = execFileSync('node', [join(ROOT, 'scripts/release.mjs'), 'notes'], { encoding: 'utf8' });
+    const ok = execFileSync('node', [join(ROOT, 'scripts/release.mjs'), 'notes', '--version', '0.5.0'], {
+      encoding: 'utf8',
+    });
     expect(ok.length).toBeGreaterThan(100);
     const bad = spawnSync('node', [join(ROOT, 'scripts/release.mjs'), 'notes', '--version', '0.0.1'], {
       encoding: 'utf8',
     });
     expect(bad.status).toBe(1);
     expect(bad.stderr).toContain('no section for 0.0.1');
+  });
+});
+
+describe('nightly pruning (VM-1476)', () => {
+  it('keeps the newest nightlies by version and never touches releases', () => {
+    const tags = [
+      'v0.5.0',
+      'v0.6.0-rc.1',
+      'nightly',
+      '0.5.1-nightly.20261209',
+      '0.5.1-nightly.20261210',
+      '0.5.1-nightly.20261211',
+      '0.5.2-nightly.20261201',
+      '0.5.1-nightly.20261210',
+      '',
+    ];
+    expect(nightliesToPrune(tags, 2)).toEqual(['0.5.1-nightly.20261209', '0.5.1-nightly.20261210']);
+    expect(nightliesToPrune(tags, 14)).toEqual([]);
+    const many = Array.from({ length: 20 }, (_, i) => `0.5.1-nightly.202612${String(i + 1).padStart(2, '0')}`);
+    expect(nightliesToPrune(many)).toEqual(many.slice(0, 6));
+  });
+
+  it('prune-nightlies.sh deletes old pre-releases with their tags and old bare nightly tags', () => {
+    const root = fixtureRepo();
+    const bare = join(tmp(), 'origin.git');
+    execFileSync('git', ['clone', '-q', '--bare', root, bare]);
+    const work = join(tmp(), 'work');
+    execFileSync('git', ['clone', '-q', bare, work]);
+    // Nightlies on GitHub: 0.5.1-nightly.20261212 and 0.5.2-nightly.20261214 have a pre-release; the 1211 one only a tag.
+    const bin = join(tmp(), 'bin');
+    mkdirSync(bin);
+    const log = join(bin, 'calls.log');
+    writeFileSync(
+      join(bin, 'gh'),
+      `#!/bin/sh\necho "gh $*" >>"${log}"\ncase "$1 $2" in\n  "release list") printf 'v0.5.1\\n0.5.2-nightly.20261214\\n0.5.1-nightly.20261212\\n' ;;\nesac\n`,
+    );
+    chmodSync(join(bin, 'gh'), 0o755);
+    const run = (env) =>
+      spawnSync('bash', [join(ROOT, 'scripts/prune-nightlies.sh')], {
+        cwd: work,
+        encoding: 'utf8',
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, ...env },
+      });
+    const remoteTags = () =>
+      execFileSync('git', ['--git-dir', bare, 'tag', '-l'], { encoding: 'utf8' }).trim().split('\n').sort();
+    const dry = run({ VIBEM_NIGHTLY_KEEP: '1', DRY_RUN: '1' });
+    expect(dry.status).toBe(0);
+    expect(dry.stdout).toContain('would delete the tag 0.5.1-nightly.20261211');
+    expect(dry.stdout).toContain('would delete the pre-release and tag 0.5.1-nightly.20261212: gh release delete');
+    expect(remoteTags()).toContain('0.5.1-nightly.20261211');
+
+    const r = run({ VIBEM_NIGHTLY_KEEP: '1' });
+    expect(r.stderr).toBe('');
+    expect(r.status).toBe(0);
+    const calls = readFileSync(log, 'utf8').trim().split('\n');
+    expect(calls).toContain('gh release delete 0.5.1-nightly.20261212 --cleanup-tag --yes');
+    expect(calls.some((c) => c.includes('0.5.2-nightly.20261214') && c.includes('delete'))).toBe(false);
+    expect(remoteTags()).not.toContain('0.5.1-nightly.20261211');
+    expect(remoteTags()).toEqual(expect.arrayContaining(['v0.5.0', 'v0.5.1', '0.5.2-nightly.20261214', 'nightly']));
+    expect(run({}).stdout).toContain('nothing to prune (keeping the newest 14)');
   });
 });

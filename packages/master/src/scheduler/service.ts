@@ -99,6 +99,8 @@ export interface SchedulerOptions {
   cooldownUntil?: (project: Project) => number | null;
   /** The error that holds a project's loop after repeated identical setup failures (task VM-49), else null. */
   setupHold?: (project: Project) => string | null;
+  /** Why a project's runs are held for missing secrets (task VM-1517), else null. */
+  secretsHold?: (project: Project) => string | null;
   /**
    * Whether merges of the project's ended runs are still in flight: a test session beside dev
    * (`parallel.concurrent_test`, task VM-183) waits for them, so it starts on a `merge_to` that holds every run ended
@@ -316,6 +318,7 @@ export class Scheduler {
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
+      if (this.opts.secretsHold?.(project)) continue;
       const tz = ownerTimeZone(config.schedule.timezone);
       if (!inWorkWindows(now, config.schedule.work_windows, tz)) continue;
       // Modes outside their windows (VM-188): the choice skips them; explicit starts of them are dropped below.
@@ -534,6 +537,7 @@ export class Scheduler {
       const cooldown = this.opts.cooldownUntil?.(project) ?? null;
       if (cooldown !== null && cooldown > now) continue;
       if (this.opts.setupHold?.(project)) continue;
+      if (this.opts.secretsHold?.(project)) continue;
       if (!inWorkWindows(now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) continue;
       for (const { mode } of routes) {
         let running = activeSide.filter((r) => r.project_id === project.id && r.mode === mode).length;
@@ -765,6 +769,11 @@ export class Scheduler {
         entry('waiting', `cooling down until ${new Date(cooldown).toISOString()} (stalls or budget)`);
         continue;
       }
+      const needs = this.opts.secretsHold?.(project);
+      if (needs) {
+        entry('waiting', needs);
+        continue;
+      }
       const held = this.opts.setupHold?.(project);
       if (held) {
         entry(
@@ -968,6 +977,8 @@ export class Scheduler {
     }
     const held = this.opts.setupHold?.(project);
     if (held) return `waiting after setup failure: ${held.slice(0, 300)}`;
+    const needs = this.opts.secretsHold?.(project);
+    if (needs) return needs;
     if (!inWorkWindows(this.now, config.schedule.work_windows, ownerTimeZone(config.schedule.timezone))) {
       return 'outside its work windows';
     }
@@ -1045,7 +1056,7 @@ export class Scheduler {
     if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
     // Something to verify (tasks in review, dev runs since the last test) — not merely ready `any`-mode tasks, which
     // could be the paused lane's own work.
-    const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+    const verify = canVerify(choice);
     if (verify) return { starts: [{ body: { mode: 'test' }, lane: null }] };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
@@ -1101,7 +1112,7 @@ export class Scheduler {
     if (room > 0 && !mainBusy && hasWork(null)) starts.push({ body: { mode: 'dev' }, ...laneOpt(null) });
     if (starts.length > 0 || running.length > 0 || mode !== 'dev') return { starts };
     // Dev chosen but no stream can start it (paused lanes, task 478): verify instead when there is something to verify.
-    const verify = choice.inputs && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+    const verify = canVerify(choice);
     if (verify && canTest) return { starts: [{ body: { mode: 'test' }, ...laneOpt(null) }] };
     const paused = lanes.filter((l) => l.paused && hasWork(l.id));
     return {
@@ -1181,6 +1192,13 @@ function streamOf(mode: string, st: { body: RunStart; lane?: Lane | null }): Wai
   return m === 'dev' && st.lane ? { mode: m, lane: { id: st.lane.id, key: st.lane.key } } : { mode: m };
 }
 
+/**
+ * Something a test run could verify when dev cannot start (tasks in review, dev runs since the last test) — not while
+ * every task in review waits for something a test run cannot do (VM-1540: such a run ends at once).
+ */
+const canVerify = (choice: ModeChoice): boolean =>
+  !!choice.inputs && !choice.inputs.test_held && (choice.inputs.review > 0 || choice.inputs.dev_runs_since_test > 0);
+
 const runRef = (r: Pick<Run, 'id' | 'mode'>) => `${r.mode} run ${r.id.slice(-6).toUpperCase()}`;
 
 /**
@@ -1215,6 +1233,7 @@ export function waitReasons(input: {
     const i = choice.inputs;
     const testDue =
       i !== undefined &&
+      !i.test_held &&
       i.review > 0 &&
       i.review >= i.alternation.test_review_threshold &&
       (i.test_work || i.dev_runs_since_test > 0);
@@ -1222,7 +1241,7 @@ export function waitReasons(input: {
   } else if (choice.mode === 'merge' && !testing) {
     // The merge run is active; a due test follows it.
     const i = choice.inputs;
-    if (i && i.review > 0 && i.review >= i.alternation.test_review_threshold) {
+    if (i && !i.test_held && i.review > 0 && i.review >= i.alternation.test_review_threshold) {
       out.push(`test waits: ${runRef(mergeRun!)} running`);
     }
   } else if (choice.mode === 'test' && !testing) {

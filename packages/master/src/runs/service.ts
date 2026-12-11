@@ -199,6 +199,11 @@ export interface RunServiceOptions {
   limitFallback?: (project: Project, provider: Provider) => boolean;
   /** Daily-budget hold of the project (task 55, BudgetMonitor.holdMessage): a message refuses the start (409). */
   budgetHold?: (project: Project) => string | null;
+  /**
+   * Why the project's runs are held for missing secrets (task VM-1517, `ProjectSecretNeeds.holdMessage`); null = not
+   * held. Refuses every start but interactive sessions (controller, chats), which help to fix it.
+   */
+  secretsHold?: (project: Project) => string | null;
   /** Share of the project's daily budget spent today, 0–100 (model policy input; null = no budget). */
   budgetPct?: (project: Project, config: Config) => number | null;
   /**
@@ -668,6 +673,8 @@ export class RunService {
     const attached = interactive?.attachments?.length ? this.validate(project, interactive.attachments) : [];
     const hold = this.opts.budgetHold?.(project) ?? null;
     if (hold) throw HttpError.conflict(hold, { reason: 'budget_exceeded' });
+    const needs = interactive ? null : (this.opts.secretsHold?.(project) ?? null);
+    if (needs) throw new HttpError(409, 'needs_secrets', needs);
     const effective = resolveConfig({
       global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,

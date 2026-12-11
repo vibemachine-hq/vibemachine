@@ -5,7 +5,15 @@ import { basename, join } from 'node:path';
 import Database from 'better-sqlite3';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BackupService } from './service.js';
-import { createBackup, listBackups, readManifest, restoreBackup, type CreateBackupOptions } from './snapshot.js';
+import {
+  createBackup,
+  deleteBackup,
+  estimateBackup,
+  listBackups,
+  readManifest,
+  restoreBackup,
+  type CreateBackupOptions,
+} from './snapshot.js';
 
 let tmp: string;
 let data: string;
@@ -194,5 +202,110 @@ describe('BackupService (task VM-6)', () => {
     config = { backups: { path: join(tmp, 'elsewhere'), keep: 1 } };
     expect(service.dir()).toBe(join(tmp, 'elsewhere'));
     expect((await service.list()).items).toEqual([]);
+  });
+});
+
+describe('backup parts (VM-1530)', () => {
+  it('a subset: only its parts, the manifest lists them with sizes; the key left out is "excluded"', async () => {
+    put('master.key', 'key');
+    put('tls/ca.crt', 'ca');
+    put('git/tokens.json', '[]');
+    put('git/repos/a.git/HEAD', 'a');
+    put('git/repos/b.git/HEAD', 'b');
+    put('artifacts/x/y.png', 'png');
+    const { manifest, path } = await createBackup(base({ parts: ['database', 'git'], repos: ['a'] }));
+    expect(manifest).toMatchObject({ format: 2, parts: ['database', 'git'], repos: ['a'], vault_key: 'excluded' });
+    expect(manifest.db).not.toBeNull();
+    expect(readdirSync(path).sort()).toEqual(['git', 'manifest.json', 'vibemachine.db']);
+    expect(readdirSync(join(path, 'git'))).toEqual(['repos']);
+    expect(readdirSync(join(path, 'git', 'repos'))).toEqual(['a.git']);
+    const [info] = await listBackups(join(data, 'backups'));
+    expect(info).toMatchObject({ parts: ['database', 'git'], repos: ['a'], sensitive: false });
+    expect(info!.sizes).toEqual([
+      { part: 'database', files: 1, bytes: manifest.db!.bytes },
+      { part: 'git', files: 1, bytes: 1 },
+    ]);
+    // Unknown repos and empty selections fail and leave nothing behind.
+    await expect(createBackup(base({ parts: ['git'], repos: ['nope'] }))).rejects.toThrow(/no built-in git repo nope/);
+    await expect(createBackup(base({ parts: ['registry'] }))).rejects.toThrow(/nothing to back up/);
+    // A retry cannot help: the job fails at once (VM-1547: `--wait` polled through the retry delay into the rate limit).
+    await expect(createBackup(base({ parts: ['registry'] }))).rejects.toMatchObject({ permanent: true });
+    expect(readdirSync(join(data, 'backups'))).toEqual([info!.name]);
+    // With the key in, it is sensitive.
+    const full = await createBackup(base());
+    expect(full.manifest).toMatchObject({ vault_key: 'included' });
+    expect((await listBackups(join(data, 'backups')))[0]).toMatchObject({ name: full.manifest.name, sensitive: true });
+    expect(await deleteBackup(join(data, 'backups'), full.manifest.name)).toBe(true);
+    expect(await deleteBackup(join(data, 'backups'), full.manifest.name)).toBe(false);
+    expect(await deleteBackup(join(data, 'backups'), '../data')).toBe(false);
+  });
+
+  it('format 1 backups list their parts as part ids', async () => {
+    put('master.key', 'key');
+    put('tls/ca.crt', 'ca');
+    const { path, manifest } = await createBackup(base());
+    const old = { ...manifest, format: 1 } as Record<string, unknown>;
+    delete old.parts;
+    delete old.repos;
+    writeFileSync(join(path, 'manifest.json'), JSON.stringify(old));
+    const [info] = await listBackups(join(data, 'backups'));
+    expect(info).toMatchObject({ parts: ['database', 'vault_key', 'tls'], repos: null, sensitive: true });
+  });
+
+  it('restores a database without the key and warns that its secrets need the original key', async () => {
+    put('master.key', 'key');
+    const { path } = await createBackup(base({ parts: ['database', 'tls'] }));
+    const fresh = join(tmp, 'fresh');
+    const r = await restoreBackup({ from: path, dataDir: fresh, dbPath: join(fresh, 'vibemachine.db') });
+    expect(r.restored).toEqual(['vibemachine.db']);
+    expect(r.missing).toEqual(['vault_key', 'tls', 'git', 'artifacts', 'transcripts', 'registry', 'node']);
+    expect(r.warnings.join('\n')).toMatch(/holds no vault key/);
+    expect(r.warnings.join('\n')).toMatch(/kept as they are: tls, git, artifacts, transcripts, registry, node/);
+    expect(existsSync(join(fresh, 'master.key'))).toBe(false);
+  });
+
+  it('estimates each part and lists the built-in repos', async () => {
+    put('master.key', 'key');
+    put('git/repos/a.git/HEAD', 'abc');
+    put('git/index-1-x', 'zzzz');
+    put('node/node.json', '{}');
+    put('node/tools/x', 'tool');
+    const e = await estimateBackup({ dataDir: data, dbPath: join(data, 'vibemachine.db'), vaultKey: 'data_dir' });
+    const by = new Map(e.parts.map((p) => [p.part, p]));
+    expect(by.get('database')!.bytes).toBeGreaterThan(0);
+    expect(by.get('vault_key')).toMatchObject({ files: 1, bytes: 3, available: true });
+    expect(by.get('git')).toMatchObject({ files: 1, bytes: 3, available: true });
+    expect(by.get('node')).toMatchObject({ files: 1, bytes: 2 });
+    expect(by.get('registry')).toMatchObject({ available: false });
+    expect(e.repos).toEqual([{ name: 'a', bytes: 3 }]);
+    const external = await estimateBackup({ dataDir: data, vaultKey: 'external' });
+    expect(external.parts.find((p) => p.part === 'vault_key')).toMatchObject({ available: false });
+  });
+
+  it('scheduled backups follow backups.parts; full ones (data migrations, admin) ignore it', async () => {
+    put('tls/ca.crt', 'ca');
+    put('artifacts/x', 'x');
+    const service = new BackupService({
+      dataDir: data,
+      sqlite: db,
+      globalConfig: () => ({ backups: { parts: ['database', 'tls'] } }) as never,
+      vaultKey: 'none',
+      version: '0.8.0',
+      now: () => (clock += 1000),
+    });
+    expect(service.scheduledParts()).toEqual(['database', 'tls']);
+    const run = (params: Record<string, unknown>) =>
+      service.runner()({
+        job: undefined as never,
+        params,
+        attempt: 1,
+        signal: new AbortController().signal,
+        progress: () => undefined,
+        log: () => undefined,
+      });
+    expect(await run({ trigger: 'scheduled' })).toMatchObject({ parts: ['database', 'tls'] });
+    expect(await run({ trigger: 'manual', parts: ['artifacts'] })).toMatchObject({ parts: ['artifacts'] });
+    const full = await service.backupNow('data-migration');
+    expect((await readManifest(full)).parts).toEqual(['database', 'tls', 'artifacts']);
   });
 });

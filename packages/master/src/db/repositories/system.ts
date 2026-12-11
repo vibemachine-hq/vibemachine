@@ -1,6 +1,7 @@
 /** SPEC §4.11 system tables: global config, secrets, activity events, push subscriptions, API tokens. */
 import type { ActivityEvent, ApiToken, JsonObject, PushSubscription, Secret } from '@vibem/shared';
-import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import type { SQLiteColumn } from 'drizzle-orm/sqlite-core';
 import {
   apiTokens,
   config,
@@ -270,17 +271,13 @@ export function eventRepository({ db, newId, now }: RepoContext) {
             filter.run_id ? eq(events.run_id, filter.run_id) : undefined,
             filter.task_id ? eq(events.task_id, filter.task_id) : undefined,
             filter.types && filter.types.length > 0
-              ? or(
-                  ...filter.types.map(
-                    (t) => sql`(${events.type} = ${t} OR substr(${events.type}, 1, ${t.length + 1}) = ${`${t}.`})`,
-                  ),
-                )
+              ? or(...filter.types.map((t) => sql`(${events.type} = ${t} OR ${prefixRange(events.type, `${t}.`)})`))
               : undefined,
             filter.before_seq !== undefined ? lt(events.seq, filter.before_seq) : undefined,
             filter.since ? gte(events.ts, filter.since) : undefined,
             filter.until ? lt(events.ts, filter.until) : undefined,
             filter.actor
-              ? sql`(${events.actor} = ${filter.actor} OR substr(${events.actor}, 1, ${filter.actor.length + 1}) = ${`${filter.actor}:`})`
+              ? sql`(${events.actor} = ${filter.actor} OR ${prefixRange(events.actor, `${filter.actor}:`)})`
               : undefined,
             filter.after_seq !== undefined ? gt(events.seq, filter.after_seq) : undefined,
             filter.without_progress
@@ -292,11 +289,33 @@ export function eventRepository({ db, newId, now }: RepoContext) {
       return filter.limit !== undefined ? query.limit(filter.limit).all() : query.all();
     },
 
-    /** Retention: removes events older than `ts`; returns how many were removed. */
-    deleteBefore(ts: string): number {
-      return db.delete(events).where(lt(events.ts, ts)).run().changes;
+    /**
+     * Retention: removes events older than `ts`, at most `limit` (the oldest first; VM-1505 deletes in batches so no
+     * statement holds the write lock long); returns how many were removed.
+     */
+    deleteBefore(ts: string, limit?: number): number {
+      if (limit === undefined) return db.delete(events).where(lt(events.ts, ts)).run().changes;
+      // The old rows sit at the head of the seq order: walking it stops after `limit` hits, no index on ts needed.
+      const batch = db
+        .select({ seq: events.seq })
+        .from(events)
+        .where(lt(events.ts, ts))
+        .orderBy(asc(events.seq))
+        .limit(limit);
+      return db.delete(events).where(inArray(events.seq, batch)).run().changes;
     },
   };
+}
+
+/**
+ * `column` starts with `prefix` as a half-open range `prefix <= column < next(prefix)` (VM-1504): unlike
+ * `substr(column, 1, n) = prefix` it can use an index on the column, and unlike `LIKE 'prefix%'` it needs no escaping
+ * of `%`/`_` and stays case-sensitive. `prefix` ends in an ASCII separator (`.`, `:`), so bumping its last code unit
+ * gives the smallest string above every string with that prefix under SQLite's binary collation.
+ */
+function prefixRange(column: SQLiteColumn, prefix: string): SQL {
+  const upper = prefix.slice(0, -1) + String.fromCharCode(prefix.charCodeAt(prefix.length - 1) + 1);
+  return sql`(${column} >= ${prefix} AND ${column} < ${upper})`;
 }
 
 export interface PushSubscriptionInput {

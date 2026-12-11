@@ -1,17 +1,17 @@
 // vibem lane ls/show against a real test master: a lane paused on a merge task no run works on is shown as stuck
 // (VM-632).
 import type { LaneView } from '@vibem/shared';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
   await vibem(['project', 'new', 'Laning']);
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 
@@ -97,31 +97,31 @@ describe('vibem lane open/set for ordered lanes (VM-863)', () => {
       ...['--path', 'ordered/**', '--why', 'ordered work in its own directory'],
     ]);
     expect(open.code, open.err).toBe(0);
-    expect(open.out).toMatch(/^opened B {2}Ordered {2}open ordered {2}0\/3 done/m);
+    expect(open.out).toMatch(/^opened A {2}Ordered {2}open ordered {2}0\/3 done/m);
     const order = async () =>
-      (JSON.parse((await vibem(['lane', 'show', 'B', '--json'])).out) as LaneView).tasks.map((x) => x.key);
+      (JSON.parse((await vibem(['lane', 'show', 'A', '--json'])).out) as LaneView).tasks.map((x) => x.key);
     expect(await order()).toEqual([c, a, b]);
-    expect((await vibem(['lane', 'set', 'B', '--move', b, '--before', c])).code).toBe(0);
+    expect((await vibem(['lane', 'set', 'A', '--move', b, '--before', c])).code).toBe(0);
     expect(await order()).toEqual([b, c, a]);
-    expect((await vibem(['lane', 'set', 'B', '--add-task', d, '--after', b])).code).toBe(0);
+    expect((await vibem(['lane', 'set', 'A', '--add-task', d, '--after', b])).code).toBe(0);
     expect(await order()).toEqual([b, d, c, a]);
-    expect((await vibem(['lane', 'set', 'B', '--remove-task', c])).code).toBe(0);
+    expect((await vibem(['lane', 'set', 'A', '--remove-task', c])).code).toBe(0);
     expect(await order()).toEqual([b, d, a]);
-    const show = await vibem(['lane', 'show', 'B']);
+    const show = await vibem(['lane', 'show', 'A']);
     expect(show.out).toContain('strict, policy stop (tasks below in order)');
     expect(show.out).toMatch(new RegExp(`^ {2}1\\. ${b} {2}ready {2}second$`, 'm'));
-    const set = await vibem(['lane', 'set', 'B', '--policy', 'skip', '--wait-for-merge', '--json']);
+    const set = await vibem(['lane', 'set', 'A', '--policy', 'skip', '--wait-for-merge', '--json']);
     expect(JSON.parse(set.out)).toMatchObject({ ordered: true, order_policy: 'skip', wait_for_merge: true });
-    const off = await vibem(['lane', 'set', 'B', '--unordered', '--no-wait-for-merge', '--json']);
+    const off = await vibem(['lane', 'set', 'A', '--unordered', '--no-wait-for-merge', '--json']);
     expect(JSON.parse(off.out)).toMatchObject({ ordered: false, wait_for_merge: false });
     // Usage errors.
-    expect((await vibem(['lane', 'set', 'B', '--move', a])).code).toBe(2);
-    expect((await vibem(['lane', 'set', 'B', '--before', a])).code).toBe(2);
-    expect((await vibem(['lane', 'set', 'B', '--policy', 'later'])).code).toBe(2);
+    expect((await vibem(['lane', 'set', 'A', '--move', a])).code).toBe(2);
+    expect((await vibem(['lane', 'set', 'A', '--before', a])).code).toBe(2);
+    expect((await vibem(['lane', 'set', 'A', '--policy', 'later'])).code).toBe(2);
     // A position outside the list: the master refuses it.
-    const bad = await vibem(['lane', 'set', 'B', '--move', a, '--before', c]);
+    const bad = await vibem(['lane', 'set', 'A', '--move', a, '--before', c]);
     expect(bad.code).toBe(1);
-    expect(bad.err).toContain(`is not in the list of lane B`);
+    expect(bad.err).toContain(`is not in the list of lane A`);
   });
 });
 
@@ -132,9 +132,10 @@ describe('lane work from the CLI (VM-810)', () => {
     repos.projects.update(project.id, { config_overrides: { parallel: { max_lanes: 5 } } } as never);
     const t = (title: string, status = 'ready') =>
       repos.tasks.create({ project_id: project.id, title, status } as never).key;
-    const [own, outside, finished, cancelled] = [
-      t('lane work'),
+    // The main stream's task first: without --lane, next must pass over the lane's task to it.
+    const [outside, own, finished, cancelled] = [
       t('main stream'),
+      t('lane work'),
       t('shipped', 'done'),
       t('dropped', 'cancelled'),
     ];
@@ -157,8 +158,8 @@ describe('lane work from the CLI (VM-810)', () => {
     const next = await vibem(['next', '--lane', key, '--json'], ctl);
     expect(next.code, next.err).toBe(0);
     expect((JSON.parse(next.out) as { task: { key: string } }).task.key).toBe(own);
-    expect((JSON.parse((await vibem(['next', '--json'], ctl)).out) as { task: { key: string } }).task.key).not.toBe(
-      own,
+    expect((JSON.parse((await vibem(['next', '--json'], ctl)).out) as { task: { key: string } }).task.key).toBe(
+      outside,
     );
     const missing = await vibem(['next', '--lane', 'ZZ'], ctl);
     expect(missing.code).toBe(1);
@@ -191,7 +192,8 @@ describe('lane work from the CLI (VM-810)', () => {
     ]);
     const keys = async () =>
       (JSON.parse((await vibem(['lane', 'show', key, '--json'])).out) as LaneView).tasks.map((x) => x.key);
-    expect(await keys()).toEqual([own, outside]);
+    // An unordered lane lists its tasks by key.
+    expect(await keys()).toEqual([own, outside].sort());
     const rm = await vibem(['lane', 'set', key, '--remove-task', outside]);
     expect(rm.code, rm.err).toBe(0);
     expect(rm.out).not.toContain('skipped');

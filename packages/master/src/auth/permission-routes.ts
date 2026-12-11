@@ -154,6 +154,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   bootstrapTestMachine: 'nodes.test_machines',
   execTestMachine: 'nodes.test_machines',
   removeTestMachine: 'nodes.test_machines',
+  copyIntoTestMachine: 'nodes.test_machines',
+  copyOutOfTestMachine: 'nodes.test_machines',
   patchNode: 'nodes.manage',
   cordonNode: 'nodes.manage',
   uncordonNode: 'nodes.manage',

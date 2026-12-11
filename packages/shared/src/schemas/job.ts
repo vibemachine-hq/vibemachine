@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { listQuery } from '../api/list.js';
 import { JsonObject, Timestamp, Ulid, Version } from './common.js';
 import { named } from './registry.js';
+import { BACKUP_PARTS } from '../config/enums.js';
 
 /**
  * Known job kinds; extensions may add more (lower snake case, optionally dotted by area: `node.image_build`,
@@ -219,12 +220,28 @@ export const PruneRequest = named(
 );
 export type PruneRequest = z.infer<typeof PruneRequest>;
 
+export { BACKUP_PARTS };
+export const BackupPartId = z.enum(BACKUP_PARTS);
+export type BackupPartId = z.infer<typeof BackupPartId>;
+
+/** Built-in git repo names (`git/repos/<name>.git`). */
+const BackupRepoName = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/, 'a built-in git repo name');
+
 /** `POST /backup` (SPEC §15, task VM-6). */
 export const BackupRequest = named(
   'BackupRequest',
   z.object({
     /** Dedupe key: a second request with the same key returns the same job (default: one backup at a time). */
     key: z.string().min(1).max(100).optional(),
+    /** Parts to back up (VM-1530); absent = the scheduled selection (`backups.parts`, else every part by the settings). */
+    parts: z
+      .array(BackupPartId)
+      .min(1)
+      .max(BACKUP_PARTS.length)
+      .refine((a) => new Set(a).size === a.length, 'parts must be unique')
+      .optional(),
+    /** Only these built-in git repos (needs `git` in `parts`); absent = all. */
+    repos: z.array(BackupRepoName).min(1).max(1000).optional(),
   }),
 );
 export type BackupRequest = z.input<typeof BackupRequest>;
@@ -243,13 +260,46 @@ export const Backup = named(
     vibem_version: z.string(),
     /** `manual` (API/CLI), `scheduled` or `admin` (local `vibem-master backup`). */
     trigger: z.string(),
-    /** `included`: the vault key is in the backup; `external`: it comes from the environment (keep it yourself). */
-    vault_key: z.enum(['included', 'external', 'none']),
-    /** Data dir parts besides the database (`tls`, `git`, …). */
-    parts: z.array(z.string()),
+    /**
+     * `included`: the vault key is in the backup; `external`: it comes from the environment (keep it yourself);
+     * `excluded`: left out on request (VM-1530); `none`: the master has no key file.
+     */
+    vault_key: z.enum(['included', 'external', 'excluded', 'none']),
+    /** The parts the backup holds (VM-1530: part ids; older backups' data dir paths are mapped to them). */
+    parts: z.array(BackupPartId),
+    /** Size of each part held. */
+    sizes: z.array(z.object({ part: BackupPartId, files: z.number().int(), bytes: z.number().int() })),
+    /** The built-in git repos held when only some were chosen; null = all (or no `git`). */
+    repos: z.array(z.string()).nullable(),
+    /** Holds the vault key: whoever has the backup can read every secret in it. */
+    sensitive: z.boolean(),
   }),
 );
 export type Backup = z.infer<typeof Backup>;
+
+/** `GET /backups/estimate`: what each part would take now (VM-1530). */
+export const BackupEstimate = named(
+  'BackupEstimate',
+  z.object({
+    parts: z.array(
+      z.object({
+        part: BackupPartId,
+        files: z.number().int(),
+        bytes: z.number().int(),
+        /** false: nothing to back up for it here (no key file, no registry, …). */
+        available: z.boolean(),
+        /** In the scheduled selection (`backups.parts`, else the settings). */
+        scheduled: z.boolean(),
+      }),
+    ),
+    /** Built-in git repos with their size, for a pick of repos. */
+    repos: z.array(z.object({ name: z.string(), bytes: z.number().int() })),
+  }),
+);
+export type BackupEstimate = z.infer<typeof BackupEstimate>;
+
+/** `:name` of a backup (`vibem-backup-<UTC stamp>`). */
+export const BackupNameParams = z.object({ name: z.string().regex(/^vibem-backup-\d{8}T\d{6}(\d{3})?Z$/) });
 
 /** `GET /backups`: backups newest first and the backup settings in effect. */
 export const BackupList = named(

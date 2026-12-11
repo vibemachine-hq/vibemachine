@@ -1,14 +1,14 @@
 // `vibem account …` (task 41) against a real test master over HTTP.
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 

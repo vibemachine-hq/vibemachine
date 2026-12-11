@@ -55,7 +55,8 @@
 - **CI** — `.github/workflows/ci.yml` runs the gate on GitHub for every push to `main` and every pull request, as
   `VIBEM_GATE_CI=1 scripts/gate.sh`: the same steps, except the UI e2e suite and the performance budgets (measured
   against the reference arm64 board), which stay off unless `VIBEM_GATE_E2E` / `VIBEM_GATE_PERF` ask for them; each
-  step is a collapsible log group and the summary lands in the job summary. The host/Docker integration suites
+  step is a collapsible log group and the summary lands in the job summary. Its static checks + build and its unit tests
+  run as parallel jobs (`VIBEM_GATE_STEPS` picks each job's steps); the final job `Gate` is the check. The host/Docker integration suites
   (`scripts/*-it.sh`) are not part of it. Actions are pinned by commit SHA (tag in a comment; bump both together) and
   the workflow needs no secrets.
 - Project rules for agents (ports, names, host limits): `CLAUDE.md`.

@@ -103,6 +103,8 @@ describe('routes returning secrets (VM-325)', () => {
       'createProvisionToken',
       'createRepoPushToken',
       'createToken',
+      // The encrypted vault file (VM-1481): never stored for a replay.
+      'exportSecrets',
       'joinNode',
       'registerProbe',
     ]);

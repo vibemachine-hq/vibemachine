@@ -1,6 +1,6 @@
 // `vibem integration ls|add|show|set|test|rm` (task VM-817) against a real test master with a fake adapter.
 import { FakeIntegrationAdapter } from '@vibem/shared/testing';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
@@ -8,11 +8,11 @@ import { startTestMaster, type TestMaster } from './master.js';
 const TOKEN = 'cli-integration-token-value-9921';
 let m: TestMaster;
 const adapter = new FakeIntegrationAdapter('fakehub', ['git', 'tracker']);
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster({ adapters: [adapter, new FakeIntegrationAdapter('fakeai', ['ai'])] });
   m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 

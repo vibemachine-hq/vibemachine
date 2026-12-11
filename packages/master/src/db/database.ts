@@ -37,6 +37,29 @@ export interface OpenDatabaseOptions {
   onBackup?: (file: string, info: { applied: number; pending: number }) => void;
   /** Told which migrations were applied and which of them were out of order (stamped before an applied one). */
   onMigrated?: (result: MigrationResult) => void;
+  /**
+   * Tests only (task VM-1489): a `:memory:` database is a copy of a migrated template made once per process (~0.2 ms
+   * instead of running every migration). Ignored for files, a custom `migrationsDir` and `migrate: false`; `onMigrated`
+   * is not called for a copy.
+   */
+  template?: boolean;
+}
+
+/** The migrated in-memory template of {@link OpenDatabaseOptions.template}, one per process. */
+let migratedTemplate: Buffer | undefined;
+
+function fromTemplate(): Database.Database {
+  if (!migratedTemplate) {
+    const t = new Database(':memory:');
+    try {
+      t.pragma('foreign_keys = ON');
+      runMigrations(t);
+      migratedTemplate = t.serialize();
+    } finally {
+      t.close();
+    }
+  }
+  return new Database(migratedTemplate);
 }
 
 export interface DatabaseHandle {
@@ -57,7 +80,8 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
     // SQLite creates -wal/-shm with the database file's mode, so a 0600 database keeps them private too.
     ensurePrivateFile(opts.path);
   }
-  const sqlite = new Database(opts.path);
+  const copy = !file && opts.template === true && opts.migrate !== false && opts.migrationsDir === undefined;
+  const sqlite = copy ? fromTemplate() : new Database(opts.path);
   try {
     if (file) {
       sqlite.pragma('journal_mode = WAL');
@@ -68,7 +92,7 @@ export function openDatabase(opts: OpenDatabaseOptions): DatabaseHandle {
     sqlite.pragma('busy_timeout = 5000');
     sqlite.pragma('synchronous = NORMAL');
     const db = drizzle({ client: sqlite, schema });
-    if (opts.migrate !== false) {
+    if (opts.migrate !== false && !copy) {
       if (file && opts.backupDir) backupBeforeMigrations(sqlite, opts);
       const result = runMigrations(sqlite, opts.migrationsDir);
       if (result.applied.length > 0) opts.onMigrated?.(result);
@@ -95,8 +119,20 @@ export interface MigrationResult {
   outOfOrder: string[];
 }
 
-/** Reads the drizzle-kit journal and its SQL files (same hash and statement split as drizzle's own reader). */
+/** The shipped migrations, read once per process (they do not change while it runs; task VM-1489). */
+let shipped: MigrationEntry[] | undefined;
+
+/**
+ * Reads the drizzle-kit journal and its SQL files (same hash and statement split as drizzle's own reader). The shipped
+ * folder is read once per process; another folder (tests that write migrations) is read on every call.
+ */
 export function readMigrations(migrationsDir = MIGRATIONS_DIR): MigrationEntry[] {
+  if (migrationsDir !== MIGRATIONS_DIR) return readMigrationsFrom(migrationsDir);
+  shipped ??= readMigrationsFrom(MIGRATIONS_DIR);
+  return [...shipped];
+}
+
+function readMigrationsFrom(migrationsDir: string): MigrationEntry[] {
   const journal = JSON.parse(readFileSync(join(migrationsDir, 'meta', '_journal.json'), 'utf8')) as {
     entries: { tag: string; when: number }[];
   };

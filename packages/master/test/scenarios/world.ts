@@ -20,6 +20,7 @@ import { startLocalNode, type LocalNode } from '../../src/nodes/local.js';
 import { Redactor } from '../../src/redact.js';
 import { FileTranscriptStore } from '../../src/transcripts/index.js';
 import type { Scheduler, SchedulerPass } from '../../src/scheduler/service.js';
+import { EventBus } from '../../src/events/bus.js';
 import { listenOnTestPort } from '../ports.js';
 import { BareGitProvider, git, serveGit } from './git-server.js';
 import { ProcessRuntime } from './process-runtime.js';
@@ -154,6 +155,8 @@ export interface World {
   /** One scheduler pass; returns the runs it started, after they ended. */
   tick(): Promise<Run[]>;
   waitEnded(id: string, ms?: number): Promise<Run>;
+  /** Waits for the next state transition after status, using the run event stream rather than polling. */
+  waitForRunStateChange(runId: string, fromStatus: Run['status'], ms?: number): Promise<Run>;
   inbox(type?: string): InboxItem[];
   /** Reason, raw transcript tail and the node's log of a run, for assertion messages. */
   diagnose(run: Run | undefined): string;
@@ -167,7 +170,9 @@ export interface World {
 export async function createWorld(opts: WorldOptions = {}): Promise<World> {
   // Real mode hard-links the host's tool into the data dir: same filesystem (the NVMe), not the /tmp tmpfs.
   const tmp = await mkdtemp(join(opts.real ? '/var/tmp' : tmpdir(), 'vibem-scn-'));
-  const cleanups: (() => Promise<void> | void)[] = [() => rm(tmp, { recursive: true, force: true })];
+  const cleanups: (() => Promise<void> | void)[] = [
+    () => rm(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }),
+  ];
   const close = async () => {
     for (const c of cleanups.splice(0).reverse()) await c();
   };
@@ -249,19 +254,23 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
     cleanups.push(() => processRuntime.killAll());
 
     // Real clock: run times come from the node's reports, and progress detection compares them with event times.
-    const db = createMasterDatabase({ path: ':memory:' });
+    const db = createMasterDatabase({ path: ':memory:', template: true });
+    const redactor = new Redactor();
+    const events = new EventBus({ repos: db.repos, transaction: db.transaction, redactor });
     const tokens = new TokenService({ repos: db.repos });
     const app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master', ...(real ? { VIBEM_NODE_SECRETS_INSECURE: '1' } : {}) }),
       logger: opts.logLines
         ? createLogger({
             level: 'debug',
-            redactor: new Redactor(),
+            redactor,
             destination: { write: (line: string) => void opts.logLines!.push(line) },
           })
-        : createLogger({ level: 'silent', redactor: new Redactor() }),
+        : createLogger({ level: 'silent', redactor }),
       db,
       tokens,
+      events,
+      redactor,
       git: provider,
       scheduler: true,
       ...(opts.pipelineTargets ? { pipelineTargets: opts.pipelineTargets } : {}),
@@ -370,19 +379,53 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
       const text = await res.text();
       return { status: res.status, body: (text ? JSON.parse(text) : null) as T };
     };
+    const waitForRunStateChange = (runId: string, fromStatus: Run['status'], ms = 60_000): Promise<Run> => {
+      const afterSeq = events.lastSeq();
+      const current = db.repos.runs.get(runId) as Run | undefined;
+      if (!current) return Promise.reject(new Error(`run ${runId} is missing`));
+      if (current.status !== fromStatus) return Promise.resolve(current);
+      return new Promise<Run>((resolve, reject) => {
+        let done = false;
+        let off: () => void = () => undefined;
+        const timers: { timeout?: ReturnType<typeof setTimeout>; poll?: ReturnType<typeof setInterval> } = {};
+        const finish = (result: Run | Error) => {
+          if (done) return;
+          done = true;
+          if (timers.timeout) clearTimeout(timers.timeout);
+          if (timers.poll) clearInterval(timers.poll);
+          off();
+          if (result instanceof Error) reject(result);
+          else resolve(result);
+        };
+        timers.timeout = setTimeout(
+          () => finish(new Error(`timed out waiting for run ${runId} to leave ${fromStatus}`)),
+          ms,
+        );
+        const check = () => {
+          const run = db.repos.runs.get(runId) as Run | undefined;
+          if (run && run.status !== fromStatus) finish(run);
+        };
+        off = events.subscribe((event) => {
+          if (!['run.queued', 'run.started', 'run.idle', 'run.ended'].includes(event.type)) return;
+          if ((event.data as { run?: Run }).run?.id === runId) check();
+        });
+        // Keep a short safety poll for transitions made by test doubles that do not publish on this bus.
+        timers.poll = setInterval(check, 50);
+        // Recheck after subscribing, then replay events committed in the gap before subscription.
+        check();
+        for (const event of events.replay(afterSeq, {
+          topics: ['run.queued', 'run.started', 'run.idle', 'run.ended'],
+        })) {
+          if ((event.data as { run?: Run }).run?.id === runId) check();
+        }
+      });
+    };
     const waitEnded = async (id: string, ms = real ? 600_000 : 60_000) => {
-      await until(
-        () => {
-          const r = db.repos.runs.get(id) as Run | undefined;
-          return r && !ACTIVE.has(r.status) ? r : null;
-        },
-        ms,
-        `run ${id} to end`,
-      );
-      // After-run work (summaries, stall check) runs right after the end; the merge is queued in the same step, so
-      // wait for the queue (a fixed pause was too short under load: the next tick saw merges in flight, VM-1141).
+      const deadline = Date.now() + ms;
+      let run = db.repos.runs.get(id) as Run | undefined;
+      while (run && ACTIVE.has(run.status)) run = await waitForRunStateChange(id, run.status, deadline - Date.now());
+      // run.ended listeners have queued background work before the state-change waiter resumes.
       await app.runMerges?.settled();
-      await new Promise((r) => setTimeout(r, 300));
       return db.repos.runs.get(id) as Run;
     };
 
@@ -421,9 +464,11 @@ export async function createWorld(opts: WorldOptions = {}): Promise<World> {
         } finally {
           schedulerSwitch(false);
         }
-        return Promise.all(ids.map((id) => waitEnded(id)));
+        const ended = await Promise.all(ids.map((id) => waitEnded(id)));
+        return ended;
       },
       waitEnded,
+      waitForRunStateChange,
       runToken: (spec: RuntimeSpec) => spec.secretEnv?.VIBEM_TOKEN ?? spec.env.VIBEM_TOKEN ?? '',
       diagnose(run: Run | undefined) {
         if (!run) return 'no run';

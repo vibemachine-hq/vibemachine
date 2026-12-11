@@ -7,7 +7,7 @@
 import type { InboxItem, Project, Task } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -18,8 +18,9 @@ import { memoryDb } from './db.js';
 let mdb: MasterDatabase;
 let app: FastifyInstance;
 let owner: string;
+let projectNumber = 0;
 
-beforeEach(async () => {
+beforeAll(async () => {
   mdb = memoryDb();
   const tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
@@ -32,7 +33,10 @@ beforeEach(async () => {
   });
   await app.ready();
 });
-afterEach(async () => {
+afterEach(() => {
+  for (const item of mdb.repos.inbox.list()) mdb.repos.inbox.delete(item.id);
+});
+afterAll(async () => {
   await app.close();
   mdb.close();
 });
@@ -48,9 +52,8 @@ async function call<T = InboxItem>(method: 'GET' | 'POST' | 'DELETE', url: strin
 }
 
 async function project(name: string): Promise<Project> {
-  const p = await call<Project>('POST', '/projects', { name });
-  expect(p.status).toBe(201);
-  return p.body;
+  const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}-${++projectNumber}`;
+  return mdb.repos.projects.create({ slug, name });
 }
 
 /** A question (blocking a task), an owner check and a health item of the project, plus a global health item of it. */
@@ -108,7 +111,7 @@ describe('VM-677: inbox items of archived or deleted projects', () => {
     const other = await project('Other');
     const keep = mdb.repos.inbox.create({ project_id: other.id, type: 'question', title: 'Other project' });
 
-    expect((await call('DELETE', '/projects/shop', { confirm: 'shop' })).status).toBe(200);
+    expect((await call('DELETE', `/projects/${p.slug}`, { confirm: p.slug })).status).toBe(200);
 
     for (const id of ids) {
       const item = mdb.repos.inbox.get(id)!;
@@ -124,12 +127,12 @@ describe('VM-677: inbox items of archived or deleted projects', () => {
   it('archiving resolves the items; after a resume the project gets new items that work normally', async () => {
     const p = await project('Shop');
     const { ids, task } = await items(p);
-    expect((await call('POST', '/projects/shop/archive')).status).toBe(200);
+    expect((await call('POST', `/projects/${p.slug}/archive`)).status).toBe(200);
     for (const id of ids) {
       expect(status(id)).toBe('resolved');
       expect(mdb.repos.inbox.get(id)?.thread.at(-1)?.text).toBe('Closed: project Shop was archived.');
     }
-    expect((await call('POST', '/projects/shop/resume')).status).toBe(200);
+    expect((await call('POST', `/projects/${p.slug}/resume`)).status).toBe(200);
 
     await call('POST', `/tasks/${task.key}/start`);
     const q = await call('POST', '/inbox', {

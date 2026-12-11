@@ -7,12 +7,13 @@
 //      skipped job's check as green and the newest check is the one nightly-promote reads;
 //   3. the VibeMachine pipeline nightly-promote (VM-1388) merges develop into main once that check is green;
 //   4. a push to main publishes the pre-release images (.github/workflows/images.yml, scripts/image-release.mjs) under
-//      the version {@link nightlyVersion} gives and moves the git tags `nightly` and `X.Y.Z-nightly.YYYYMMDD`.
+//      the version {@link nightlyVersion} gives, tags the commit `X.Y.Z-nightly.YYYYMMDD` and publishes it as a GitHub
+//      pre-release with its notes (VM-1476/VM-1477).
 //
-// Version: `<X.Y.Z>-nightly.YYYYMMDD` (UTC date), where X.Y.Z is the version the next release gets at least: the next
-// patch of package.json's version between releases (0.5.0 → 0.5.1-nightly.20261209, newer than v0.5.0 and older than
-// v0.5.1), or the core of a release candidate's version during an rc phase (0.6.0-rc.1 → 0.6.0-nightly.…, which sorts
-// below that core's rc tags). The images get the tags `main`, `nightly`, the version and `sha-<short>`; the build stamp
+// Version: `<X.Y.Z>-nightly.YYYYMMDD` (UTC date), X.Y.Z = package.json's version (VM-1479: the release pipeline moves
+// develop to the next patch right after tagging, so between releases it is the version the next release gets:
+// 0.5.1 → 0.5.1-nightly.20261209, newer than v0.5.0 and older than v0.5.1), or the core of a release candidate's version
+// during an rc phase (0.6.0-rc.1 → 0.6.0-nightly.…, which sorts below that core's rc tags). The images get the tags `main`, `nightly`, the version and `sha-<short>`; the build stamp
 // is `<version>+<short sha>`.
 //
 // `node scripts/nightly.mjs` (nightly.yml's first job) reads GITHUB_SHA (the develop head the scheduled run is for),
@@ -26,20 +27,24 @@ import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** The git tag on the newest nightly's commit (the master's update check reads it too). */
+/** The image tag of the newest nightly (a git tag of that name moved with it until VM-1476). */
 export const NIGHTLY_TAG = 'nightly';
 
 /**
- * `0.5.0` + 2026-12-09 → `0.5.1-nightly.20261209`; `0.6.0-rc.1` → `0.6.0-nightly.20261209`.
+ * `0.5.1` + 2026-12-09 → `0.5.1-nightly.20261209` (package.json's version as it is, VM-1479); `0.6.0-rc.1` →
+ * `0.6.0-nightly.20261209`; with `released` (the tag v<version> exists) `0.5.1` → `0.5.2-nightly.20261209`.
  * @param {string} version package.json's version
  * @param {Date} date
+ * @param {{released?: boolean}} [opts]
  */
-export function nightlyVersion(version, date) {
+export function nightlyVersion(version, date, { released = false } = {}) {
   const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/.exec(version ?? '');
   if (!m) throw new Error(`package.json version ${version} is not X.Y.Z`);
-  const core = m[4] ? `${m[1]}.${m[2]}.${m[3]}` : `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
+  // A version tagged already (develop's bump after the release has not reached main): its next patch, so the nightly
+  // never sorts below the release it follows.
+  const patch = released && !m[4] ? Number(m[3]) + 1 : m[3];
   const day = date.toISOString().slice(0, 10).replaceAll('-', '');
-  return `${core}-nightly.${day}`;
+  return `${m[1]}.${m[2]}.${patch}-nightly.${day}`;
 }
 
 /** The check (job name in nightly.yml) the promotion pipeline waits for on the develop head (VM-1388). */

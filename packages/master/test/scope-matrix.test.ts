@@ -258,6 +258,9 @@ describe('route × scope matrix', () => {
     const want = expected(c.who, c.route);
     if (want === 'allow') expect([401, 403], res.body).not.toContain(res.statusCode);
     else expect(res.statusCode, res.body).toBe(want);
+    if (c.route.method === 'POST' && c.route.path === '/tokens' && c.who === 'cg') {
+      expect(res.json().error.code).toBe('forbidden');
+    }
   });
 });
 

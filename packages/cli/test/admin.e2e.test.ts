@@ -30,7 +30,8 @@ describe('vibem project', () => {
     expect(created.out[0]).toMatch(/^created sync-music {2}SM {2}active {2}P\d {2}Sync Music$/);
     await vibem(['project', 'new', 'Other App']);
     const ls = await vibem(['project', 'ls']);
-    expect(ls.out.map((l) => l.split('  ')[0]).sort()).toEqual(['other-app', 'sync-music']);
+    // Other tests of this file add projects too (one master per file).
+    expect(ls.out.map((l) => l.split('  ')[0])).toEqual(expect.arrayContaining(['other-app', 'sync-music']));
     const filtered = await vibem(['project', 'ls', '--filter', 'slug=other-app', '--json']);
     expect((JSON.parse(filtered.out.join('\n')) as { items: { slug: string }[] }).items.map((p) => p.slug)).toEqual([
       'other-app',
@@ -401,6 +402,45 @@ describe('vibem token / secret', () => {
     expect(gone.err.join('\n')).toContain('renamed to SHORTER');
     expect((await vibem(['secret', 'rename', 'SHORTER', 'API_KEY'])).err.join('\n')).toContain('already exists');
     expect((await vibem(['secret', 'rm', 'API_KEY'])).out).toEqual(['deleted API_KEY']);
+  });
+
+  it('exports the vault into a passphrase-encrypted file and imports it (VM-1481)', async () => {
+    await vibem(['project', 'new', 'Moving Proj']);
+    expect(
+      (await vibem(['secret', 'set', 'MOVE_ME', '-p', 'moving-proj'], { stdin: 'move-value-123456\n' })).code,
+    ).toBe(0);
+    const pass = 'correct horse battery staple\n';
+    const exp = await vibem(['secret', 'export', '-o', 'out.vibem-secrets'], { stdin: pass });
+    expect(exp.code, exp.err.join('\n')).toBe(0);
+    expect(exp.out[0]).toMatch(/^exported \d+ secrets? to out\.vibem-secrets \(encrypted/);
+    const file = exp.io.files.get('out.vibem-secrets')!;
+    expect(file.mode).toBe(0o600);
+    expect(file.content).not.toContain('move-value');
+    expect(file.content).not.toContain('MOVE_ME');
+    // Refuses to overwrite, and a short passphrase.
+    const again = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner }, stdin: pass });
+    again.files.set('out.vibem-secrets', file);
+    expect(await main(['secret', 'export', '-o', 'out.vibem-secrets'], again)).toBe(2);
+    expect((await vibem(['secret', 'export', '-o', 'x.vibem-secrets'], { stdin: 'short\n' })).code).toBe(1);
+
+    const importWith = async (args: string[], stdin = pass) => {
+      const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner }, stdin });
+      io.files.set('in.vibem-secrets', file);
+      const code = await main(['secret', 'import', 'in.vibem-secrets', ...args], io);
+      return { code, out: io.stdout, err: io.stderr };
+    };
+    const dry = await importWith(['--dry-run', '--replace']);
+    expect(dry.code, dry.err.join('\n')).toBe(0);
+    expect(dry.out).toContain('would replace  MOVE_ME  projects moving-proj');
+    expect(dry.out.at(-1)).toMatch(/^plan: 0 created, \d+ replaced, 0 skipped$/);
+    const skip = await importWith([]);
+    expect(skip.out).toContain('skipped  MOVE_ME  (exists here; --replace overwrites it)  projects moving-proj');
+    const wrong = await importWith([], 'wrong passphrase here\n');
+    expect(wrong.code).toBe(1);
+    expect(wrong.err.join('\n')).toContain('wrong passphrase or damaged secrets file');
+    expect((await vibem(['secret', 'rm', 'MOVE_ME'])).code).toBe(0);
+    const created = await importWith([]);
+    expect(created.out).toContain('created  MOVE_ME  projects moving-proj');
   });
 
   it('project-scoped controller tokens show the project slug, --json keeps the id (task 251)', async () => {

@@ -18,7 +18,7 @@ published release (installed with `install.sh` or the release compose, `ghcr.io/
 that is one line with the master's own version:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/main/install.sh | \
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | \
   sh -s -- --role node --version v0.5.0 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
 ```
 
@@ -30,6 +30,15 @@ master. The first start joins (the node token is kept in the `vibem-node-data` v
 later starts just connect. `vibem node ls` on the master shows the node as `ready` within a few seconds, with its CPU,
 RAM, disk, temperature and installed CLIs from the first heartbeat. Manage it with
 `cd /opt/vibemachine-node && docker compose ps|logs -f node`; `install.sh --role node --uninstall [--purge]` removes it.
+
+Standalone instead (VM-1484): the same line as root with `--native` installs the release's bundle as the systemd
+service `vibemachine-node` (runs in Docker containers; Docker Engine is installed on Debian and Ubuntu unless
+`--no-docker`), see [`INSTALL-NATIVE.md`](INSTALL-NATIVE.md):
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | \
+  sudo sh -s -- --native --role node --version v0.5.1 --master https://192.0.2.10:3100 --token <token> --ca-sha256 sha256:3f…
+```
 
 A master built from source (no published image) prints the `vibem-node join` line and the compose command for a
 checkout of this repository instead (the image builds natively for the node's architecture — `arm64` on a Pi, `amd64`
@@ -54,7 +63,9 @@ A node runs the master's version. With a master on published images:
   moves the node to the master's published image — nothing to build, nothing in the registry needed. With the node's
   auto-update channel (`maintenance.auto_update`: `stable` or `latest`) the node does that by itself while idle in its
   window. A node left on another version shows the problem **Behind the master** on the Nodes page and in
-  `vibem node show`, with why it is not updated (e.g. auto-update off) and how.
+  `vibem node show`, with why it is not updated (e.g. auto-update off) and how. On the node itself,
+  `curl -fsSL …/install.sh | sudo sh -s -- --update` updates a Docker or standalone node in place, keeping its join
+  settings; it refuses a version newer than its master's ([`INSTALL.md`](INSTALL.md#updating)).
 
 A master built from source keeps the registry path: node images are built into the master's registry
 (`vibem node image build`) and updates pull them from there.

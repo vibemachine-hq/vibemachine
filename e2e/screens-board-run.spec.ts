@@ -743,8 +743,13 @@ test(
             ).toBeVisible();
           }
           // The newest message sits inside the box, above the composer.
-          const newest = await page.getByText('Step 90: must run vitest').boundingBox();
-          expect(newest!.y + newest!.height).toBeLessThanOrEqual(b!.y + b!.height + 0.5);
+          await expect
+            .poll(async () => {
+              const newest = await page.getByText('Step 90: must run vitest').boundingBox();
+              const currentBox = await box.boundingBox();
+              return newest && currentBox ? newest.y + newest.height - currentBox.y - currentBox.height : Infinity;
+            })
+            .toBeLessThanOrEqual(0.5);
           await page.screenshot({ path: join(SHOTS, info.project.name, `vm937-run-layout-${width}x${height}.png`) });
           // Scrolled into the middle: rows that pass the box's top fade out under a solid edge below the filter chips.
           await box.evaluate((el) => (el.scrollTop = el.scrollHeight / 2));

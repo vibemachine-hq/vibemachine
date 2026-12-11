@@ -90,17 +90,16 @@ export function pinnedRawFetch(ca: string): typeof fetch {
     if (u.protocol !== 'https:') return fetch(input, init);
     const https = await import('node:https');
     const { Readable } = await import('node:stream');
-    const body =
-      init?.body === undefined || init.body === null
-        ? undefined
-        : typeof init.body === 'string'
-          ? Buffer.from(init.body)
-          : init.body instanceof Uint8Array
-            ? Buffer.from(init.body)
-            : Buffer.from(await new Response(init.body).arrayBuffer());
+    const body = init?.body;
+    const streaming =
+      body !== undefined &&
+      body !== null &&
+      typeof body === 'object' &&
+      Symbol.asyncIterator in body &&
+      !(body instanceof Uint8Array);
     const headers: Record<string, string> = {};
     new Headers(init?.headers).forEach((v, k) => (headers[k] = v));
-    if (body) headers['content-length'] = String(body.length);
+    if (body instanceof Uint8Array) headers['content-length'] = String(body.length);
     return new Promise<Response>((resolve, reject) => {
       const req = https.request(
         u,
@@ -129,7 +128,22 @@ export function pinnedRawFetch(ca: string): typeof fetch {
         },
       );
       req.on('error', reject);
-      req.end(body);
+      if (streaming) {
+        void (async () => {
+          try {
+            for await (const chunk of body as AsyncIterable<Uint8Array>) {
+              if (!req.write(chunk)) await new Promise<void>((done) => req.once('drain', done));
+            }
+            req.end();
+          } catch (err) {
+            req.destroy(err instanceof Error ? err : new Error(String(err)));
+          }
+        })();
+      } else if (body instanceof Uint8Array) req.end(Buffer.from(body));
+      else if (body === undefined || body === null) req.end();
+      else {
+        void new Response(body).arrayBuffer().then((data) => req.end(Buffer.from(data)), reject);
+      }
     });
   }) as typeof fetch;
 }

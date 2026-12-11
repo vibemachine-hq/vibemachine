@@ -3,7 +3,8 @@
 #   1. installs it as master (machine a): files, settings, commands, units; the master started with its unit's
 #      ExecStart, Environment and EnvironmentFile (no systemd in a plain container) becomes healthy and finds the
 #      bundled gitleaks (VM-906);
-#   2. installs it as node on machine b with --user vibemachine --master/--token: the system user is created, the node
+#   2. installs it as node on machine b through the one-liner (`install.sh --native`, VM-1484: the bundle from a release
+#      dir, its .sha256 checked, a bad one refused) with --user vibemachine --master/--token: the system user is created, the node
 #      joins as that user, its unit's command connects it and the master gets its heartbeats; the installed node finds
 #      the clone step script its build ships and clones a repo fresh with it (host runs, VM-972);
 #   3. upgrades machine a with a newer bundle: current moves, the previous release stays, data and settings stay;
@@ -13,6 +14,8 @@
 #      from a file (healthy = an agent started after the restart connected to the master); without --to (task VM-590)
 #      the master from its bundle directory, then up to date, and the node from the master's
 #      GET /api/v1/native-bundles with its node token;
+#   4b. `install.sh --update` (VM-1485) on both: the master updated, a no-op, a broken release rolled back with the
+#      backup restored; the node refused past its master's version, then updated;
 #   5. uninstalls: app, units and commands go, data and settings stay; --purge removes them and the system user
 #      install.sh created, never a user that existed before (VM-670).
 # Real systemd enable/start needs a systemd machine (`vibem test-machine` or the owner): the shim stands in for it.
@@ -157,9 +160,31 @@ join="$(fetch_json "$a" http://127.0.0.1:3100/api/v1/tokens "$token" POST '{"sco
   node -e 'process.stdout.write(JSON.parse(require("fs").readFileSync(0,"utf8")).secret)')"
 echo "native-install-it: master healthy, join token issued" >&2
 
-# ── 2. node ──
-inside "$b" "/tmp/$name/install.sh --role node --user vibemachine --master http://$a:3100 --token $join --name native-b" |
-  sed 's/^/  b: /' >&2
+# ── 2. node, through the one-liner (VM-1484) ──
+# install.sh --native fetches the release's bundle (a file:// release dir here; a curl stand-in that copies, the slim
+# image has none), checks its .sha256 and runs the bundle's installer. A bundle that does not match is refused first.
+rel="v${name#vibemachine-}"
+rel="${rel%-linux-*}"
+inside "$b" "mkdir -p /srv/rel/download/$rel /srv/rel/download/v9.9.9"
+docker cp "$bundle" "$b:/srv/rel/download/$rel/$name.tar.gz"
+inside "$b" "cd /srv/rel/download/$rel && sha256sum $name.tar.gz > $name.tar.gz.sha256"
+bad="vibemachine-9.9.9-linux-$arch"
+inside "$b" "cp /srv/rel/download/$rel/$name.tar.gz /srv/rel/download/v9.9.9/$bad.tar.gz &&
+  echo '0000000000000000000000000000000000000000000000000000000000000000  $bad.tar.gz' > /srv/rel/download/v9.9.9/$bad.tar.gz.sha256"
+docker cp install.sh "$b:/tmp/oneliner.sh"
+# shellcheck disable=SC2016 # the stand-in's own variables
+printf '%s\n' '#!/bin/sh' 'while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; -*) shift ;; *) url="$1"; shift ;; esac; done' \
+  'cp "${url#file://}" "$out"' >"$work/curl"
+chmod 755 "$work/curl"
+docker cp "$work/curl" "$b:/usr/local/bin/curl"
+if out="$(inside "$b" "VIBEM_INSTALL_RELEASES_URL=file:///srv/rel sh /tmp/oneliner.sh --native --no-docker --role node --version v9.9.9 --master http://$a:3100 --token x" 2>&1)"; then
+  fail "install.sh --native installed a bundle with a wrong checksum"
+fi
+case "$out" in *"does not match its checksum: refused"*) ;; *) fail "wrong checksum not refused clearly: $out" ;; esac
+inside "$b" "test ! -e /opt/vibemachine" || fail "a refused bundle left files"
+inside "$b" "VIBEM_INSTALL_RELEASES_URL=file:///srv/rel sh /tmp/oneliner.sh --native --no-docker --role node --version $rel \
+  --user vibemachine --master http://$a:3100 --token $join --name native-b" | sed 's/^/  b: /' >&2
+echo "native-install-it: install.sh --native installed the $rel bundle (checksum checked, a bad one refused)" >&2
 inside "$b" "test -f /var/lib/vibemachine/node/node.json" || fail "node did not join"
 [ "$(inside "$b" 'stat -c %U /var/lib/vibemachine/node/node.json')" = vibemachine ] || fail "node config not owned by the user"
 inside "$b" "grep -qx 'User=vibemachine' /etc/systemd/system/vibemachine-node.service" || fail "unit user"
@@ -310,6 +335,54 @@ self_update "$b"
 [ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.4-it ] || fail "node: current is not 1.0.4-it"
 grep -q "bundle $latest from the master at http://$a:3100" "$work/err.log" || fail "node: bundle not fetched from the master"
 echo "native-install-it: self-update without --to: the master from its bundle dir, the node from the master (node token)" >&2
+
+# ── 4b. install.sh --update (VM-1485) ──
+# The one-liner on both machines from a file:// release dir: the master to another release (bundle checked, then
+# vibem self-update), the same release again a no-op, a release whose master dies rolled back with the backup
+# restored; the node refused past its master's version (the tree's package version), then updated.
+pv="$(node -p 'require("./package.json").version')"
+up="$pv-it.1"
+upbad="$pv-it.2-broken"
+variant "$up"
+variant "$upbad" broken
+docker cp "$work/curl" "$a:/usr/local/bin/curl"
+docker cp install.sh "$a:/tmp/oneliner.sh"
+for m in "$a" "$b"; do
+  for v in "$up" "$upbad"; do
+    inside "$m" "mkdir -p /srv/rel/download/v$v"
+    docker cp "$work/srv/vibemachine-$v-linux-$arch.tar.gz" "$m:/srv/rel/download/v$v/"
+    docker cp "$work/srv/vibemachine-$v-linux-$arch.tar.gz.sha256" "$m:/srv/rel/download/v$v/"
+  done
+done
+# update <machine> <args…>: output in $out, exit code in $rc.
+update() {
+  local m="$1"
+  shift
+  rc=0
+  out="$(inside "$m" "VIBEM_INSTALL_RELEASES_URL=file:///srv/rel VIBEM_INSTALL_HEALTH_TIMEOUT=20 sh /tmp/oneliner.sh --update $*" 2>&1)" || rc=$?
+  printf '%s\n' "$out" | sed "s/^/  $(printf '%s' "${m#vibem-test-native-}" | cut -c1): /" >&2
+}
+update "$a" --version "v$up"
+[ "$rc" = 0 ] && grep -q "Updated: 1.0.4-it → $up" <<<"$out" || fail "install.sh --update of the master: exit $rc"
+grep -q "backup: /var/lib/vibemachine/master/backups/" <<<"$out" || fail "install.sh --update took no backup"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = "releases/$up" ] || fail "master: current is not $up"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after install.sh --update"
+inside "$a" "! ls -d /opt/.vibemachine-install.* 2>/dev/null" || fail "install.sh --update left its download dir"
+update "$a" --version "v$up"
+[ "$rc" = 0 ] && grep -q "Already on $up: nothing to do" <<<"$out" || fail "--update to the running release did something: exit $rc"
+update "$a" --version "v$upbad"
+[ "$rc" = 1 ] && grep -q "restoring the backup /var/lib/vibemachine/master/backups/" <<<"$out" || fail "broken release: exit $rc, no restore"
+grep -q "rolled back: $up runs again" <<<"$out" || fail "install.sh --update did not roll the broken release back"
+[ "$(inside "$a" 'readlink /opt/vibemachine/current')" = "releases/$up" ] || fail "the rollback did not restore current"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/health >/dev/null || fail "master not healthy after the rolled-back update"
+fetch_json "$a" http://127.0.0.1:3100/api/v1/nodes "$token" | grep -q native-b || fail "data lost in the rolled-back update"
+update "$b" --version v9.9.9
+[ "$rc" = 3 ] && grep -q "runs $pv: a node never goes ahead of its master" <<<"$out" || fail "node --update past its master: exit $rc"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = releases/1.0.4-it ] || fail "a refused node update changed current"
+update "$b" --version "v$up"
+[ "$rc" = 0 ] && grep -q "Updated: 1.0.4-it → $up" <<<"$out" || fail "install.sh --update of the node: exit $rc"
+[ "$(inside "$b" 'readlink /opt/vibemachine/current')" = "releases/$up" ] || fail "node: current is not $up"
+echo "native-install-it: install.sh --update: master updated (backup), no-op, broken release rolled back with the backup; node refused past its master, then updated" >&2
 
 # ── 5. uninstall ──
 stop_unit "$a" vibemachine-master

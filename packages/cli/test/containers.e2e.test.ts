@@ -104,7 +104,9 @@ function inventory(): NodeInventory {
   };
 }
 
-describe('vibem container|image|volume ls (task 180)', () => {
+// One flow on purpose (VM-1528): the first test joins the node and starts its agent, the later ones act on that
+// node's inventory, so the order stays fixed under --sequence.shuffle.
+describe('vibem container|image|volume ls (task 180)', { shuffle: false }, () => {
   it('lists managed objects per node, unmanaged with --unmanaged, a project across nodes with --project', async () => {
     // A node without a report yet is noted on stderr.
     const none = await vibem(['node', 'token', 'create', '--name', 'x']);

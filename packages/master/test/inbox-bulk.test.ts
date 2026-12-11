@@ -3,7 +3,7 @@
 import type { ActivityEvent, InboxBulkResult, InboxItem, Project } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
@@ -17,13 +17,12 @@ let tokens: TokenService;
 let owner: string;
 let project: Project;
 let other: Project;
+let projectNumber = 0;
 
-beforeEach(async () => {
+beforeAll(async () => {
   mdb = memoryDb();
   tokens = new TokenService({ repos: mdb.repos });
   owner = tokens.create({ scope: 'owner' }).secret;
-  project = mdb.repos.projects.create({ slug: 'shop', name: 'Shop' });
-  other = mdb.repos.projects.create({ slug: 'blog', name: 'Blog' });
   app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
     logger: pino({ level: 'silent' }),
@@ -32,7 +31,12 @@ beforeEach(async () => {
     git: new FakeGitProvider(),
   });
 });
-afterEach(async () => {
+beforeEach(() => {
+  const suffix = ++projectNumber;
+  project = mdb.repos.projects.create({ slug: `shop-${suffix}`, name: 'Shop' });
+  other = mdb.repos.projects.create({ slug: `blog-${suffix}`, name: 'Blog' });
+});
+afterAll(async () => {
   await app.close();
   mdb.close();
 });
@@ -152,7 +156,8 @@ describe('POST /inbox/bulk', () => {
     expect((await getItem(gate.id)).status).toBe('open');
     expect((await getItem(check.id)).status).toBe('open');
     // The activity names the bulk channel on each answer.
-    const activity = (await call<{ items: ActivityEvent[] }>('GET', '/activity?limit=50')).body.items;
+    const activity = (await call<{ items: ActivityEvent[] }>('GET', `/activity?project=${project.id}&limit=50`)).body
+      .items;
     expect(activity.filter((e) => e.type === 'inbox.answered' && e.summary.includes('(via bulk)'))).toHaveLength(3);
   });
 
@@ -186,7 +191,8 @@ describe('POST /inbox/bulk', () => {
     const a = assumption();
     const q = question();
     await bulk({ action: 'acknowledge', ids: [a.id, q.id] });
-    const activity = (await call<{ items: ActivityEvent[] }>('GET', '/activity?limit=50')).body.items;
+    const activity = (await call<{ items: ActivityEvent[] }>('GET', `/activity?project=${project.id}&limit=50`)).body
+      .items;
     const ev = activity.find((e) => e.type === 'inbox.bulk')!;
     expect(ev.summary).toBe('Acknowledge: 1 applied, 1 skipped, 0 failed');
     expect(ev.project_id).toBe(project.id);

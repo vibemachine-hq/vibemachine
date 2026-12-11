@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process';
+import { basename, dirname } from 'node:path';
 import { filtersOf, routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { projectRestriction } from '../auth/authorize.js';
@@ -17,6 +19,8 @@ export function registerJobRoutes(
   deps: RegisterDeps,
   jobs: JobService,
   backups?: BackupService,
+  /** Records an audit event (backup download and delete, VM-1530). */
+  audit?: (event: { type: string; actor: string; summary: string; data: { name: string } }) => void,
 ): void {
   registerRoute(api, routes.listJobs, deps, ({ query, principal }) => {
     let projectId: string | undefined;
@@ -62,12 +66,19 @@ export function registerJobRoutes(
   // Backups (SPEC §15, task VM-6): owner only; a master without a database file has nothing to back up.
   registerRoute(api, routes.runBackup, deps, ({ body, principal }) => {
     if (!backups) throw HttpError.conflict('this master has no database file to back up (in-memory database)');
+    // VM-1530: a subset of parts, and of the built-in git repos.
+    const parts = body.parts ?? backups.scheduledParts();
+    if (body.repos && !parts.includes('git')) throw new HttpError(400, 'validation_failed', 'repos needs the git part');
     const { job } = jobs.enqueue(
       {
         kind: 'backup',
         scope: 'global',
         key: body.key ?? null,
-        params: { trigger: 'manual' },
+        params: {
+          trigger: 'manual',
+          ...(body.parts ? { parts: body.parts } : {}),
+          ...(body.repos ? { repos: body.repos } : {}),
+        },
         max_attempts: 2,
         created_by: actorOf(principal),
       },
@@ -78,4 +89,50 @@ export function registerJobRoutes(
   registerRoute(api, routes.getBackups, deps, async () =>
     backups ? backups.list() : { dir: null, interval_hours: null, keep: 0, items: [] },
   );
+  registerRoute(api, routes.getBackupEstimate, deps, async () => {
+    if (!backups) throw HttpError.conflict('this master has no database file to back up (in-memory database)');
+    return backups.estimate();
+  });
+  // Download (VM-1530): owner only by scope (a backup with the vault key opens every secret); a tar of the backup dir,
+  // streamed by the system's tar, audited.
+  registerRoute(api, routes.downloadBackup, deps, async ({ params, principal, reply }) => {
+    const path = backups ? await backups.find(params.name) : undefined;
+    if (!path) throw HttpError.notFound('backup not found');
+    const tar = spawn('tar', ['-cf', '-', '-C', dirname(path), basename(path)], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const ready = await new Promise<Error | null>((resolve) => {
+      tar.once('spawn', () => resolve(null));
+      tar.once('error', (err) => resolve(err));
+    });
+    if (ready) throw HttpError.conflict(`cannot archive the backup: ${ready.message}`);
+    let stderr = '';
+    tar.stderr.on('data', (d: Buffer) => void (stderr = (stderr + d.toString()).slice(-2000)));
+    tar.on('close', (code) => {
+      if (code !== 0 && code !== null) reply.log.warn({ code, stderr, backup: params.name }, 'backup tar failed');
+    });
+    reply.raw.on('close', () => {
+      if (tar.exitCode === null) tar.kill();
+    });
+    audit?.({
+      type: 'backup.downloaded',
+      actor: actorOf(principal),
+      summary: `backup ${params.name} downloaded`,
+      data: { name: params.name },
+    });
+    reply
+      .type('application/x-tar')
+      .header('cache-control', 'no-store')
+      .header('x-content-type-options', 'nosniff')
+      .header('content-disposition', `attachment; filename="${params.name}.tar"`);
+    return reply.send(tar.stdout) as never;
+  });
+  registerRoute(api, routes.deleteBackup, deps, async ({ params, principal }) => {
+    if (!backups || !(await backups.remove(params.name))) throw HttpError.notFound('backup not found');
+    audit?.({
+      type: 'backup.deleted',
+      actor: actorOf(principal),
+      summary: `backup ${params.name} deleted`,
+      data: { name: params.name },
+    });
+    return { ok: true as const };
+  });
 }

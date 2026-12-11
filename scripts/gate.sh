@@ -17,6 +17,8 @@
 # suite and the performance budgets (their baseline is the 8 GB arm64 board), which are off unless VIBEM_GATE_E2E /
 # VIBEM_GATE_PERF ask for them; on GitHub Actions each step is a collapsible log group and the summary goes to the job
 # summary. Without the flag the gate is unchanged.
+# Steps (task VM-1497): VIBEM_GATE_STEPS=install,lint,… runs only the named steps (names as in the summary, also audit
+# and perf; an unknown name fails); the GitHub workflows run the gate as parallel jobs this way. Unset = every step.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 
@@ -53,9 +55,29 @@ steps=(
 )
 [[ $fast -eq 0 ]] && steps+=("build|pnpm -s build")
 # UI e2e suite (task 73): every M4 screen at 1280/390 px in headless Chromium against a seeded throwaway master on a
-# 3101–3119 port; needs the build, so not with --fast. Only the tests the change affects run (VM-212,
-# scripts/e2e-select.mjs + e2e/affected.json); VIBEM_GATE_E2E=all forces the full suite, =0 skips. Screenshots: /var/tmp/VibeMachine-shots/e2e.
+# 3101–3119 port; needs the build, so not with --fast. Tiers (VM-1437, scripts/e2e-select.mjs + e2e/affected.json): the
+# default `smoke` runs every @smoke test plus the tests the change affects (each once; smoke only when they cannot be
+# told, e.g. no diff); VIBEM_GATE_E2E=all runs the full suite (the GitHub Nightly gate), =0 skips. The summary line
+# names the tier, the test count and why. Screenshots: /var/tmp/VibeMachine-shots/e2e.
 [[ $fast -eq 0 && "${VIBEM_GATE_E2E:-1}" != "0" ]] && steps+=("e2e|node scripts/e2e-select.mjs --run")
+
+# VIBEM_GATE_STEPS: only the listed steps (task VM-1497).
+only="${VIBEM_GATE_STEPS:-}"
+only="${only// /}"
+selected() { [[ -z "$only" || ",$only," == *",$1,"* ]]; }
+if [[ -n "$only" ]]; then
+  known=",install,files,format,lint,typecheck,test,licence,secrets,public-tree,migrations,build,e2e,audit,perf,"
+  IFS=',' read -ra wanted <<<"$only"
+  for w in "${wanted[@]}"; do
+    [[ -z "$w" || "$known" == *",$w,"* ]] && continue
+    echo "gate: unknown step '$w' in VIBEM_GATE_STEPS (known: ${known:1:-1})" >&2
+    exit 2
+  done
+  kept=()
+  for step in "${steps[@]}"; do selected "${step%%|*}" && kept+=("$step"); done
+  steps=("${kept[@]}")
+  echo "gate: steps ${only}"
+fi
 
 declare -a results=()
 note_file=$(mktemp); export VIBEM_GATE_NOTE_FILE="$note_file"; trap 'rm -f "$note_file"' EXIT
@@ -80,7 +102,7 @@ for step in "${steps[@]}"; do
 done
 
 # Dependency audit of production dependencies: warnings only, never a failure; offline-tolerant (task 242).
-if [[ "${VIBEM_GATE_AUDIT:-1}" != "0" ]]; then
+if [[ "${VIBEM_GATE_AUDIT:-1}" != "0" ]] && selected audit; then
   group "audit (pnpm audit --prod)"
   start=$(date +%s)
   audit_out=$(timeout 60 pnpm audit --prod --config.fetch-retries=0 --config.fetch-timeout=15000 2>&1)
@@ -98,7 +120,7 @@ if [[ "${VIBEM_GATE_AUDIT:-1}" != "0" ]]; then
 fi
 
 # Performance budgets: report + warnings, never a failure (task 228).
-if [[ "${VIBEM_GATE_PERF:-1}" != "0" ]]; then
+if [[ "${VIBEM_GATE_PERF:-1}" != "0" ]] && selected perf; then
   group "perf (node scripts/perf-budget.mjs --fast)"
   start=$(date +%s)
   perf_out=$(node scripts/perf-budget.mjs --fast 2>&1)
@@ -118,7 +140,7 @@ echo "━━ gate summary"
 printf '  %s\n' "${results[@]}"
 if [[ $gha -eq 1 && -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
-    echo "### Gate: $([[ $failed -ne 0 ]] && echo FAILED || echo green)"
+    echo "### Gate${only:+ ($only)}: $([[ $failed -ne 0 ]] && echo FAILED || echo green)"
     echo '```'
     printf '%s\n' "${results[@]}"
     echo '```'

@@ -8,6 +8,7 @@ import { z } from 'zod';
 import {
   NodeExecResult,
   TEST_MACHINE_EXEC_DEFAULT_S,
+  TEST_MACHINE_EXEC_MAX_BYTES,
   TEST_MACHINE_EXEC_MAX_S,
   TEST_MACHINE_MEMORY_DEFAULT_MB,
   TEST_MACHINE_MEMORY_MAX_MB,
@@ -106,12 +107,20 @@ export const TestMachineExecRequest = named(
       script: z
         .string()
         .min(1)
-        .max(256 * 1024),
+        .max(TEST_MACHINE_EXEC_MAX_BYTES)
+        .refine((script) => new TextEncoder().encode(script).byteLength <= TEST_MACHINE_EXEC_MAX_BYTES),
       timeout_s: z.int().min(1).max(TEST_MACHINE_EXEC_MAX_S).default(TEST_MACHINE_EXEC_DEFAULT_S),
     })
     .strict(),
 );
 export type TestMachineExecRequest = z.input<typeof TestMachineExecRequest>;
+
+/** Query string for streamed test-machine file copy endpoints. */
+export const TestMachineCopyQuery = named(
+  'TestMachineCopyQuery',
+  z.object({ path: z.string().min(1).max(4096) }).strict(),
+);
+export const TestMachineCopyResult = named('TestMachineCopyResult', z.object({ copied: z.literal(true) }).strict());
 
 /** `job.result` of a `test_machine.exec` job. */
 export const TestMachineExecJobResult = named(

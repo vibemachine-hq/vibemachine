@@ -13,6 +13,7 @@ const collectedAt = new Date(Date.now() - 41_000).toISOString();
 
 beforeAll(async () => {
   m = await startTestMaster();
+  m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   const join = m.app.nodes!.createJoinToken({ name: 'pi' });
   const joined = await joinMaster({ master: m.url, joinToken: join.secret, name: 'pi', hello: nodeHello() });
   agent = new NodeAgent({
@@ -111,7 +112,7 @@ describe('CLI polish (task 303)', () => {
   });
 
   it('inbox show names the project slug and task keys', async () => {
-    const project = m.db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    const project = m.db.repos.projects.resolve('shop')!;
     const task = m.db.repos.tasks.create({ project_id: project.id, title: 'Cart' } as never);
     const item = m.db.repos.inbox.create({
       project_id: project.id,

@@ -6,7 +6,18 @@
  */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { editFile, filler, hangForever, readFile, runShell, sleep, tokens, writeFile, writeLine } from './actions.mjs';
+import {
+  delayMs,
+  editFile,
+  filler,
+  hangForever,
+  readFile,
+  runShell,
+  sleep,
+  tokens,
+  writeFile,
+  writeLine,
+} from './actions.mjs';
 import {
   MockSession,
   UnknownSessionError,
@@ -350,7 +361,7 @@ class ClaudeStream {
         return;
       }
       case 'delay':
-        await sleep(step.ms);
+        await sleep(delayMs(step.ms));
         return;
       case 'huge': {
         const body = filler(step.bytes);

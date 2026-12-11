@@ -153,6 +153,11 @@ function openedByDangerMode(caller: McpCaller, tool: McpTool): boolean {
 
 let cache: McpTool[] | undefined;
 
+/** Drops the cached tool list (tests that change `routes` in a reused vitest worker, task VM-1490). */
+export function resetMcpToolsCache(): void {
+  cache = undefined;
+}
+
 /** Every tool an owner/controller token can use (cached; schemas are built once per process). */
 /** `DEPRECATED (removed in …; use …): <summary>`, the summary shortened so the whole stays within 160 characters. */
 function deprecatedDescription(d: NonNullable<RouteDef['deprecated']>, base: string): string {

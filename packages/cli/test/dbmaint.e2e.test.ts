@@ -1,15 +1,16 @@
 // `vibem admin db …` (task VM-461) against a real test master: copies, integrity, migrations, node status, secret
 // scan and SQL (read, dry run, write).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/index.js';
 import { fakeIO } from './io.js';
 import { startTestMaster, type TestMaster } from './master.js';
 
+// A fresh master per test: the checks count what exists (VM-1528).
 let m: TestMaster;
-beforeAll(async () => {
+beforeEach(async () => {
   m = await startTestMaster();
 });
-afterAll(async () => {
+afterEach(async () => {
   await m.close();
 });
 
@@ -73,7 +74,9 @@ describe('vibem admin db (VM-461)', () => {
     expect(owner.code, owner.err.join('\n')).toBe(0);
     expect(owner.out[0]).toMatch(/^:memory: {2}\d+ (B|KB|MB) {2}WAL 0 B {2}journal memory$/);
     expect(owner.out).toContain('growing with use (retention):');
-    expect(owner.out.some((l) => /^ {2}events {2}\d+ rows .*activity log; unbounded: none$/.test(l))).toBe(true);
+    expect(
+      owner.out.some((l) => /^ {2}events {2}\d+ rows .*activity log; \d+ days \[activity.retention_days\]$/.test(l)),
+    ).toBe(true);
     expect(owner.out.some((l) => l.includes('[history.retention_days]'))).toBe(true);
     // Query timing (VM-1136): the statements of this master so far, then a reset.
     expect(owner.out.some((l) => /^slowest statements by total time since .* \(\d+ distinct\):$/.test(l))).toBe(true);

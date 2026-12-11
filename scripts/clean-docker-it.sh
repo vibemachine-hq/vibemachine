@@ -16,7 +16,13 @@
 # keeps the OS containers (remove them with docker rm -f; the network goes when the run ends).
 # Without VIBEM_IT_INSTALL_IMAGE the install pulls the GHCR images of v<package.json version> (once published).
 # VIBEM_IT_CLEAN_PLATFORM=linux/arm64 runs the OS containers for that platform (QEMU when foreign; the images the
-# install starts still run natively on the engine). The exit code is the number of failed OS×suite checks.
+# install starts still run natively on the engine). DOCKER_DEFAULT_PLATFORM=linux/arm64 is handed to the suites: the
+# install then pulls and starts that platform's images too (the published multi-arch images' arm64 variant under QEMU,
+# VM-1399; give the emulated master and node more memory: VIBEM_IT_INSTALL_MASTER_MEM=640m VIBEM_IT_INSTALL_NODE_MEM=384m,
+# install-it's 384m master is OOM-killed under QEMU). A tag the engine already holds in the other architecture is not
+# pulled again ("does not match the specified platform"): pull the arm64 variant (`docker pull --platform linux/arm64`),
+# tag it `vibem-test-…` and pass those tags as VIBEM_IT_INSTALL_IMAGE/_RUN_IMAGE; then pull the native variant again so
+# the shared tag stays native for other runs. The exit code is the number of failed OS×suite checks.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 command -v docker >/dev/null || {
@@ -117,6 +123,8 @@ EOF
     start=$SECONDS
     if docker exec -e VIBEM_IT_INSTALL_IMAGE="${VIBEM_IT_INSTALL_IMAGE:-}" \
       -e VIBEM_IT_INSTALL_RUN_IMAGE="${VIBEM_IT_INSTALL_RUN_IMAGE:-}" -e DOCKER_BUILDKIT=0 \
+      ${DOCKER_DEFAULT_PLATFORM:+-e DOCKER_DEFAULT_PLATFORM="$DOCKER_DEFAULT_PLATFORM"} \
+      -e VIBEM_IT_INSTALL_MASTER_MEM="${VIBEM_IT_INSTALL_MASTER_MEM:-}" -e VIBEM_IT_INSTALL_NODE_MEM="${VIBEM_IT_INSTALL_NODE_MEM:-}" \
       "$name" bash "/src/scripts/$suite.sh" >"$logs/$name.$suite.log" 2>&1; then
       echo "clean-docker-it: PASS $os $suite ($((SECONDS - start)) s): $(grep -E 'ok|OK|pass' "$logs/$name.$suite.log" | tail -n1)"
     else

@@ -8,7 +8,18 @@ import { randomBytes } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { editFile, filler, hangForever, readFile, runShell, sleep, tokens, writeFile, writeLine } from './actions.mjs';
+import {
+  delayMs,
+  editFile,
+  filler,
+  hangForever,
+  readFile,
+  runShell,
+  sleep,
+  tokens,
+  writeFile,
+  writeLine,
+} from './actions.mjs';
 import { shellQuote } from './scenario.mjs';
 import {
   MockSession,
@@ -257,7 +268,7 @@ class CodexStream {
         if (step.result) await this.message(step.result);
         return;
       case 'delay':
-        await sleep(step.ms);
+        await sleep(delayMs(step.ms));
         return;
       case 'huge':
         if (step.as === 'text') await this.message(filler(step.bytes));

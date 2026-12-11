@@ -10,7 +10,9 @@
  * - CI failures (`status` failure/error, `workflow_job`/`workflow_run` completed with conclusion failure, a GitLab
  *   `pipeline` that failed, a Bitbucket `repo:commit_status_*` with state FAILED) → on the head
  *   branch of an open pull request VibeMachine opened: a note on its tasks; on `merge_to`/the default branch: one open
- *   bug task per repo, branch and check (`git.ci_failed`);
+ *   bug task per repo, branch and check (`git.ci_failed`); a workflow job or run is judged like CI output agents read
+ *   (VM-1538, `git/ci-trust.ts`): a fork pull request's run (even on a branch named like ours) or, on a merge branch,
+ *   one not started by push, schedule or workflow_dispatch is ignored — its job names and log are not our code's;
  * - branch pushes (VM-784) → `repo.pushed {repo_id, repo, branch, before, after}` like the generic-remote poller
  *   (`git/poll.ts`): run branches and `merge_to` moves to one of VibeMachine's own recent merge commits are skipped;
  *   the check waits a few seconds, so the `run.merged` event of a merge that triggered the push is recorded first
@@ -23,6 +25,8 @@ import type { FastifyInstance } from 'fastify';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { ciFailureLine, fileCiFailure, noteTask, publishCiFailed, type CiFailure } from '../git/ci-failures.js';
+import { actionsJobOf } from '../git/ci-logs.js';
+import { ciRunTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { ownMergeShas } from '../git/poll.js';
 import { remoteName, type ProviderSync } from '../git/provider-sync.js';
 import type { CiWorkflowRuns } from '../git/ci-workflow-runs.js';
@@ -537,6 +541,10 @@ export class GitWebhooks {
         if (!failure.branch) failure.branch = (await this.branchOf(project, repo, failure.sha)) ?? '';
         if (!failure.branch)
           return { status: 202, body: { accepted: false, reason: 'commit is no branch head we watch' } };
+        if (event === 'workflow_job' || event === 'workflow_run') {
+          const untrusted = await this.untrustedCi(project, repo, failure, event, payload);
+          if (untrusted) return { status: 202, body: { accepted: false, reason: `untrusted CI run: ${untrusted}` } };
+        }
         const action = this.ciFailed(repo, failure, kind);
         return { status: 202, body: { accepted: true, action } };
       } catch (err) {
@@ -567,6 +575,56 @@ export class GitWebhooks {
       if ((await git.branchHead(remote, branch).catch(() => null)) === sha) return branch;
     }
     return null;
+  }
+
+  /**
+   * Why a failed workflow job or run is not ours to file (VM-1538), or null: its run (the payload's `workflow_run`, else
+   * read through the provider) judged by {@link ciRunTrust} — on the head branch of a pull request VibeMachine opened
+   * only a fork counts; when the run cannot be read, the failing commit must be the branch's head at the provider.
+   */
+  private async untrustedCi(
+    project: Project,
+    repo: Repo,
+    f: CiFailure,
+    event: string,
+    payload: Record<string, unknown>,
+  ): Promise<string | null> {
+    const git = this.opts.gitFor?.forProject(project.id);
+    const remote = remoteName(repo);
+    const obj = (v: unknown) => (v && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+    const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
+    let verdict: CiTrust | null = null;
+    const wr = obj(payload.workflow_run);
+    if (event === 'workflow_run' && str(wr.event)) {
+      const head = str(obj(wr.head_repository).full_name);
+      const own = str(obj(wr.repository).full_name) || str(obj(payload.repository).full_name);
+      verdict = ciRunTrust(
+        {
+          id: str(wr.id) || '?',
+          event: str(wr.event),
+          branch: f.branch,
+          ...(head ? { head_repo: head } : {}),
+          ...(head && own ? { fork: head.toLowerCase() !== own.toLowerCase() } : {}),
+        },
+        protectedRefs(repo),
+      );
+    } else {
+      const runId = str(obj(payload.workflow_job).run_id) || actionsJobOf(f.url)?.run || '';
+      const run = runId && git?.ciRun && remote ? await git.ciRun(remote, runId).catch(() => null) : null;
+      if (run) verdict = ciRunTrust({ ...run, branch: f.branch }, protectedRefs(repo));
+    }
+    const prHead = this.opts.repos.gitLinks
+      .list({ repo_id: repo.id, kind: 'pull_request', state: ['open'] })
+      .some((l) => l.head === f.branch);
+    if (verdict) {
+      if (verdict.trusted) return null;
+      // A pull request VibeMachine opened runs `pull_request` workflows from our own repo: only a fork is foreign.
+      return prHead && !/ from (fork|a fork)/.test(verdict.reason) ? null : verdict.reason;
+    }
+    // The run cannot be read (no Actions: Read, another host): only a failure at the branch's head is ours for sure.
+    if (!f.sha || !git?.branchHead || !remote) return null;
+    const head = await git.branchHead(remote, f.branch).catch(() => null);
+    return head === f.sha ? null : `${f.sha.slice(0, 12)} is not the head of ${f.branch} and its run cannot be read`;
   }
 
   /** A CI failure: a note on the tasks of the pull request on that branch, or a bug task for a merge branch. */

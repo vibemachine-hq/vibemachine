@@ -14,6 +14,18 @@ export interface CliIO {
   /** Binary files (artifacts, task 155). */
   readBytes?(path: string): Promise<Uint8Array>;
   writeBytes?(path: string, data: Uint8Array, opts?: { overwrite?: boolean }): Promise<void>;
+  /** Streams local files without buffering them in the CLI heap (test-machine cp, VM-1535). */
+  openRead?(path: string): Promise<AsyncIterable<Uint8Array>>;
+  /**
+   * Streams a body into a file without holding it in memory (test-machine cp, VM-1535; `vibem backup download`,
+   * VM-1530); returns the bytes written. A failed or cut-off stream removes the file.
+   */
+  writeStream?(
+    path: string,
+    body: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>,
+    opts?: { overwrite?: boolean; mode?: number },
+  ): Promise<number>;
+  fileSize?(path: string): Promise<number>;
   /** Writes raw bytes to stdout (`vibem artifact get <id> -o -`). */
   writeStdout?(data: Uint8Array): Promise<void>;
   /** WHATWG fetch for binary bodies (default: the global fetch). */
@@ -26,9 +38,28 @@ export interface CliIO {
   now?(): number;
 }
 
+/** Chunks of a stream body: an async iterable as is, a web stream through its reader. */
+async function* streamChunks(body: AsyncIterable<Uint8Array> | ReadableStream<Uint8Array>): AsyncIterable<Uint8Array> {
+  if (!(body instanceof ReadableStream)) {
+    yield* body;
+    return;
+  }
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      yield value;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 /** The real process IO. */
 export async function processIO(): Promise<CliIO> {
   const fs = await import('node:fs/promises');
+  const fsSync = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
   for (const stream of [process.stdout, process.stderr]) quietOnEpipe(stream, (code) => process.exit(code));
@@ -56,6 +87,25 @@ export async function processIO(): Promise<CliIO> {
       await fs.mkdir(path.dirname(p), { recursive: true });
       await fs.writeFile(p, data, { mode: 0o644, flag: opts?.overwrite ? 'w' : 'wx' });
     },
+    openRead: (p) => Promise.resolve(fsSync.createReadStream(p)),
+    writeStream: async (p, body, opts) => {
+      await fs.mkdir(path.dirname(p), { recursive: true });
+      const file = await fs.open(p, opts?.overwrite ? 'w' : 'wx', opts?.mode ?? 0o644);
+      let written = 0;
+      try {
+        for await (const value of streamChunks(body)) {
+          await file.write(value);
+          written += value.byteLength;
+        }
+        await file.close();
+        return written;
+      } catch (err) {
+        await file.close().catch(() => undefined);
+        await fs.rm(p, { force: true });
+        throw err;
+      }
+    },
+    fileSize: async (p) => (await fs.stat(p)).size,
     writeStdout: (data) =>
       new Promise<void>((resolve, reject) => process.stdout.write(data, (err) => (err ? reject(err) : resolve()))),
     hostname: () => os.hostname(),

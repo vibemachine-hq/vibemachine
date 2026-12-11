@@ -10,7 +10,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { FakeGitProvider } from '../src/git/index.js';
-import { remap } from '../src/projects/import.js';
+import { configChanges, deepMerge, remap } from '../src/projects/import.js';
 import { MemoryTranscriptStore } from '../src/transcripts/index.js';
 import { memoryDb } from './db.js';
 
@@ -34,7 +34,8 @@ async function master(): Promise<Master> {
   const db = memoryDb();
   const tokens = new TokenService({ repos: db.repos });
   const owner = tokens.create({ scope: 'owner' }).secret;
-  const git = new FakeGitProvider();
+  // The built-in git (VM-1519: only its repos are provisioned anew on import).
+  const git = Object.assign(new FakeGitProvider(), { name: 'builtin' });
   const transcripts = new MemoryTranscriptStore();
   const app = await buildApp({
     env: loadEnv({ VIBEM_ROLE: 'master' }),
@@ -147,6 +148,53 @@ async function seed(): Promise<{ project: Project; tasks: Task[]; memory: Memory
     status: 'succeeded',
     task_ids: [parent.id],
   });
+  // A note, a pipeline and follow-ups (VM-1541).
+  src.db.repos.taskNotes.append({
+    task_id: child.id,
+    project_id: project.id,
+    actor: 'owner',
+    run_id: run.id,
+    run_mode: 'dev',
+    text: 'a note that must survive',
+  });
+  src.db.repos.pipelines.create({
+    project_id: project.id,
+    name: 'deploy-web',
+    description: 'Roll out',
+    triggers: [{ type: 'manual' }, { type: 'webhook', secret: 'HOOK_KEY' }],
+    rules: {},
+    vars: { APP_URL: 'https://app.example.com' },
+    secrets: [{ env: 'DEPLOY_KEY', secret: 'DEPLOY_TOKEN' }],
+    steps: [
+      {
+        name: 'deploy',
+        target: { ssh: { host: '192.0.2.10', user: 'deploy', key_secret: 'SSH_KEY' } },
+        run: './up.sh',
+      },
+    ],
+    rollback_steps: [],
+    created_by: 'owner',
+  } as never);
+  src.db.repos.followups.create({
+    project_id: project.id,
+    task_id: child.id,
+    kind: 'merged',
+    ref_id: parent.id,
+    env: null,
+    for: 'dev',
+    when: `merged:${parent.key}`,
+    created_by: 'owner',
+  });
+  src.db.repos.followups.create({
+    project_id: project.id,
+    task_id: child.id,
+    kind: 'answered',
+    ref_id: '01M9HH2K5X92BSGVTNR4R9RYVQ',
+    env: null,
+    for: 'controller',
+    when: 'answered:01M9HH2K5X92BSGVTNR4R9RYVQ',
+    created_by: 'owner',
+  });
   src.transcripts.append(run.id, [
     { seq: 1, at: '2026-12-05T10:00:00.000Z', line: 'hello', events: [{ kind: 'text', text: 'working on it' }] },
     { seq: 2, at: '2026-12-05T10:00:01.000Z', line: 'done', events: [{ kind: 'text', text: 'all done' }] },
@@ -165,7 +213,16 @@ describe('project export / import', () => {
     // Secret values never in the archive, names only.
     expect(text).not.toContain(SECRET_VALUE);
     expect(text.toLowerCase()).toContain('[redacted]');
-    expect(archive.secrets).toEqual([{ name: 'DEPLOY_TOKEN', used_as: ['project', 'reference'] }]);
+    expect(archive.secrets).toEqual([
+      {
+        name: 'DEPLOY_TOKEN',
+        used_as: ['project', 'reference'],
+        where: ['mcp_servers music-docs', 'pipeline deploy-web', 'run environment'],
+      },
+      { name: 'HOOK_KEY', used_as: ['reference'], where: ['pipeline deploy-web'] },
+      { name: 'SSH_KEY', used_as: ['reference'], where: ['pipeline deploy-web'] },
+    ]);
+    expect(text).toContain('a note that must survive');
     expect(archive.counts).toMatchObject({
       repos: 1,
       milestones: 1,
@@ -178,6 +235,10 @@ describe('project export / import', () => {
       automations: 1,
       runs: 1,
       artifacts: 0,
+      task_notes: 1,
+      pipelines: 1,
+      followups: 2,
+      git_links: 0,
     });
     expect(archive.counts.history).toBeGreaterThan(0);
     expect(archive.entities.runs[0]!.transcript).toHaveLength(2);
@@ -185,7 +246,14 @@ describe('project export / import', () => {
     // Dry run first: nothing created.
     const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, dry_run: true });
     expect(dry.status).toBe(201);
-    expect(dry.body).toMatchObject({ dry_run: true, project: null, missing_secrets: ['DEPLOY_TOKEN'] });
+    expect(dry.body).toMatchObject({
+      dry_run: true,
+      project: null,
+      missing_secrets: ['DEPLOY_TOKEN', 'HOOK_KEY', 'SSH_KEY'],
+    });
+    expect(dry.body.missing_secret_uses).toEqual(archive.secrets);
+    // The answered follow-up waits for an inbox item of the source: not imported.
+    expect(dry.body.counts).toMatchObject({ task_notes: 1, pipelines: 1, followups: 1 });
     expect(dst.db.repos.projects.list().filter((p) => !p.internal)).toHaveLength(0);
 
     const imp = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive });
@@ -201,12 +269,13 @@ describe('project export / import', () => {
     ]);
     // The workspace was provisioned on the target's provider (and seeded).
     expect(result.repos[0]!.remote).toBeTruthy();
-    expect(result.missing_secrets).toEqual(['DEPLOY_TOKEN']);
+    expect(result.missing_secrets).toEqual(['DEPLOY_TOKEN', 'HOOK_KEY', 'SSH_KEY']);
 
     // Counts match entity by entity.
     const back = (await dst.call<ProjectArchive>('GET', '/projects/sync-music/export?transcripts=1')).body;
     for (const [entity, n] of Object.entries(archive.counts)) {
       if (entity === 'history') expect(back.counts[entity]).toBeGreaterThanOrEqual(n);
+      else if (entity === 'followups') expect(back.counts[entity]).toBe(1);
       else expect(back.counts[entity], entity).toBe(n);
     }
 
@@ -231,6 +300,38 @@ describe('project export / import', () => {
     const ms = dst.db.repos.milestones.list(target.id);
     expect(ms).toHaveLength(1);
     expect(p2.milestone_id).toBe(ms[0]!.id);
+
+    // The note on its task (VM-1541), signed as before; the run it came from is imported too.
+    const runs0 = dst.db.repos.runs.list({ project_id: target.id });
+    expect(dst.db.repos.taskNotes.list(c2.id)).toEqual([
+      expect.objectContaining({ text: 'a note that must survive', actor: 'owner', run_id: runs0[0]!.id }),
+    ]);
+    // The pipeline, disabled until the owner turns it on, with its secret names.
+    const pipes = (
+      await dst.call<{ items: { name: string; enabled: boolean; secrets: unknown }[] }>(
+        'GET',
+        '/pipelines?project=sync-music',
+      )
+    ).body.items;
+    expect(pipes).toEqual([
+      expect.objectContaining({
+        name: 'deploy-web',
+        enabled: false,
+        secrets: [{ env: 'DEPLOY_KEY', secret: 'DEPLOY_TOKEN' }],
+      }),
+    ]);
+    expect(result.notes.join('\n')).toContain('deploy-web arrive disabled');
+    // The merged follow-up waits for the new parent key.
+    expect(dst.db.repos.followups.list({ project_id: target.id })).toEqual([
+      expect.objectContaining({
+        task_id: c2.id,
+        kind: 'merged',
+        ref_id: p2.id,
+        when: `merged:${p2.key}`,
+        status: 'waiting',
+      }),
+    ]);
+    expect(result.notes.join('\n')).toContain('1 follow-up(s) dropped');
 
     // Memory with the supersede link and task refs.
     const mem = dst.db.repos.memory.list(target.id);
@@ -288,7 +389,43 @@ describe('project export / import', () => {
       ],
     });
     expect(created.status).toBe(201);
+    // Links of the external repo travel (the intake would take its issues again), the provisioned repo's do not.
+    const ext = created.body;
+    const repoId = (n: string) => src.db.repos.repos.getByName(ext.id, n)!.id;
+    const linkTask = (await src.call<Task>('POST', '/projects/ext/tasks', { title: 'From issue 7' })).body;
+    src.db.repos.gitLinks.create({
+      project_id: ext.id,
+      repo_id: repoId('lib'),
+      kind: 'issue',
+      number: 7,
+      url: 'https://code.example.com/lib/issues/7',
+      title: 'Crash',
+      task_ids: [linkTask.id],
+      intake: 'task',
+    });
+    src.db.repos.gitLinks.create({
+      project_id: ext.id,
+      repo_id: repoId('workspace'),
+      kind: 'pull_request',
+      number: 3,
+      url: 'https://git.example.com/ext/workspace/pulls/3',
+      title: 'PR',
+    });
     const archive = (await src.call<ProjectArchive>('GET', '/projects/ext/export')).body;
+    expect(archive.counts.git_links).toBe(2);
+    const imported = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive });
+    expect(imported.status).toBe(201);
+    expect(imported.body.counts.git_links).toBe(1);
+    expect(imported.body.notes.join('\n')).toContain('1 pull request/issue link(s) dropped');
+    const newProject = imported.body.project!;
+    const newLib = dst.db.repos.repos.getByName(newProject.id, 'lib')!;
+    const newTask = dst.db.repos.tasks.list(newProject.id)[0]!;
+    expect(dst.db.repos.gitLinks.find(newLib.id, 'issue', 7)).toMatchObject({
+      project_id: newProject.id,
+      task_ids: [newTask.id],
+      intake: 'task',
+    });
+    dst.db.repos.projects.delete(newProject.id);
     const res = await dst.call<ProjectImportResult>('POST', '/projects/import', {
       archive,
       dry_run: true,
@@ -325,6 +462,123 @@ describe('project export / import', () => {
   });
 });
 
+describe('selective export and import into a project (VM-1487)', () => {
+  /** An existing project on the target with its own config, a task and a memory entry. */
+  async function target(): Promise<Project> {
+    const p = (await dst.call<Project>('POST', '/projects', { name: 'Target', key_prefix: 'TG' })).body;
+    expect(
+      (
+        await dst.call('PATCH', '/projects/target/config', {
+          modes: { dev: { effort: 'high' }, test: { effort: 'low' } },
+        })
+      ).status,
+    ).toBeLessThan(300);
+    expect((await dst.call('PUT', '/projects/target/prompts/rules', { body: 'target rules\n' })).status).toBe(200);
+    await dst.call('POST', '/projects/target/tasks', { title: 'Sync engine' });
+    return dst.db.repos.projects.get(p.id)!;
+  }
+
+  it('a settings-only archive changes only the settings of an existing project; merge or replace', async () => {
+    await seed();
+    const res = await src.call<ProjectArchive>('GET', '/projects/sync-music/export?only=settings');
+    expect(res.status).toBe(200);
+    const archive = res.body;
+    expect(archive.parts).toEqual(['settings']);
+    expect(archive.entities.tasks).toEqual([]);
+    expect(archive.entities.memories).toEqual([]);
+    expect(archive.entities.prompts).toEqual([]);
+    expect(archive.entities.history.every((h) => h.entity_id === archive.source.project_id)).toBe(true);
+    expect(archive.project.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
+
+    const before = await target();
+    const tasksBefore = dst.db.repos.tasks.list(before.id).length;
+    const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive,
+      into: 'target',
+      dry_run: true,
+    });
+    expect(dry.status).toBe(201);
+    expect(dry.body.parts).toEqual(['settings']);
+    expect(dry.body.changes?.config).toEqual(['modes.dev.effort: "high" → "low"']);
+    expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual(before.config_overrides);
+
+    const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive, into: 'target' });
+    expect(done.status).toBe(201);
+    expect(done.body.project?.id).toBe(before.id);
+    const after = dst.db.repos.projects.get(before.id)!;
+    expect(after.config_overrides).toEqual({ modes: { dev: { effort: 'low' }, test: { effort: 'low' } } });
+    expect(after).toMatchObject({ name: 'Target', key_prefix: 'TG', status: before.status });
+    expect(dst.db.repos.tasks.list(before.id)).toHaveLength(tasksBefore);
+    expect((await dst.call<{ body: string }>('GET', '/projects/target/prompts/rules')).body.body).toBe(
+      'target rules\n',
+    );
+    expect(dst.db.repos.repos.list(before.id).map((r) => r.name)).toEqual(['workspace']);
+
+    const replaced = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive,
+      into: 'target',
+      settings: 'replace',
+    });
+    expect(replaced.body.changes?.config).toEqual(['modes.test.effort: "low" → (unset)']);
+    expect(dst.db.repos.projects.get(before.id)!.config_overrides).toEqual({ modes: { dev: { effort: 'low' } } });
+  });
+
+  it('tasks only: milestones they use come along, titles already there are skipped, dependencies point at them', async () => {
+    const { tasks } = await seed();
+    src.db.repos.tasks.create({ project_id: tasks[0]!.project_id, title: 'Shipped', status: 'done' } as never);
+    const all = (await src.call<ProjectArchive>('GET', '/projects/sync-music/export?only=tasks')).body;
+    expect(all.parts).toEqual(['tasks']);
+    expect(all.entities.tasks).toHaveLength(3);
+    expect(all.entities.milestones).toHaveLength(1);
+    expect(all.entities.memories).toEqual([]);
+    expect(all.project.config_overrides).toEqual({});
+    const open = (await src.call<ProjectArchive>('GET', '/projects/sync-music/export?only=tasks&open_tasks=1')).body;
+    expect(open.options.open_tasks).toBe(true);
+    expect(open.entities.tasks.map((r) => r.title).sort()).toEqual(['Conflict resolution', 'Sync engine']);
+
+    const proj = await target();
+    const existing = dst.db.repos.tasks.list(proj.id).find((x) => x.title === 'Sync engine')!;
+    const dry = await dst.call<ProjectImportResult>('POST', '/projects/import', {
+      archive: open,
+      into: 'target',
+      dry_run: true,
+    });
+    expect(dry.body.changes).toMatchObject({ config: [], skipped: { tasks: 1 } });
+    expect(dry.body.counts).toMatchObject({ tasks: 1, milestones: 1 });
+    const done = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: open, into: 'target' });
+    expect(done.status).toBe(201);
+    const list = dst.db.repos.tasks.list(proj.id);
+    expect(list).toHaveLength(2);
+    const child = list.find((x) => x.title === 'Conflict resolution')!;
+    expect(child.key).toBe('TG-2');
+    expect(child.parent_id).toBe(existing.id);
+    expect(child.depends_on).toEqual([existing.id]);
+    // The milestone came along for its task... which was skipped: it is still there for the next ones.
+    expect(dst.db.repos.milestones.list(proj.id)).toHaveLength(1);
+    expect(dst.db.repos.projects.get(proj.id)!.config_overrides).toEqual(proj.config_overrides);
+    // Importing again adds nothing.
+    const again = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: open, into: 'target' });
+    expect(again.body.changes?.skipped).toMatchObject({ tasks: 2, milestones: 1 });
+    expect(dst.db.repos.tasks.list(proj.id)).toHaveLength(2);
+    // A tasks-only archive also makes a new project.
+    const fresh = await dst.call<ProjectImportResult>('POST', '/projects/import', { archive: all, name: 'Only tasks' });
+    expect(fresh.status).toBe(201);
+    expect(dst.db.repos.tasks.list(fresh.body.project!.id)).toHaveLength(3);
+  });
+
+  it('refuses unknown parts, an empty choice and new-project options with into', async () => {
+    await seed();
+    expect((await src.call('GET', '/projects/sync-music/export?only=nope')).status).toBe(400);
+    expect((await src.call('GET', '/projects/sync-music/export?only=tasks&skip=tasks')).status).toBe(400);
+    const archive = (await src.call<ProjectArchive>('GET', '/projects/sync-music/export?skip=history')).body;
+    expect(archive.parts).not.toContain('history');
+    expect(archive.entities.history).toEqual([]);
+    await target();
+    expect((await dst.call('POST', '/projects/import', { archive, into: 'target', name: 'X' })).status).toBe(400);
+    expect((await dst.call('POST', '/projects/import', { archive, into: 'nope' })).status).toBe(404);
+  });
+});
+
 describe('remap', () => {
   it('replaces exact string values in nested JSON, nothing else', () => {
     const ids = new Map([
@@ -337,5 +591,23 @@ describe('remap', () => {
       n: 1,
       nested: { k: 'SM-1 text' },
     });
+  });
+});
+
+describe('config merge and its preview (VM-1487)', () => {
+  it('merges objects key by key, replaces values and arrays; lists leaf changes', () => {
+    const before = { modes: { dev: { effort: 'high' } }, labels: ['a'] };
+    const merged = deepMerge(before, { modes: { dev: { model: 'm' } }, labels: ['b'], parallel: { max_lanes: 3 } });
+    expect(merged).toEqual({
+      modes: { dev: { effort: 'high', model: 'm' } },
+      labels: ['b'],
+      parallel: { max_lanes: 3 },
+    });
+    expect(configChanges(before, merged)).toEqual([
+      'labels: ["a"] → ["b"]',
+      'modes.dev.model: (unset) → "m"',
+      'parallel.max_lanes: (unset) → 3',
+    ]);
+    expect(configChanges(before, before)).toEqual([]);
   });
 });

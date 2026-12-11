@@ -15,6 +15,10 @@ working directory, and exit with the real CLIs' codes. Plain Node 22, no build s
   is self-contained and relative, so it can be bind-mounted into a run container.
 - `--version` prints `mock (Claude Code)` / `codex-cli mock`.
 
+The node's test-only scripted replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=scripted`, task VM-1546)
+installs the kit as tool version `mock` and plays `replay-dev` in dev runs (commit, push, `vibem task review`) and
+`replay-test` in test runs (`vibem task verify`).
+
 ## Environment
 
 | Variable               | Meaning                                                                                                                                       |
@@ -22,6 +26,7 @@ working directory, and exit with the real CLIs' codes. Plain Node 22, no build s
 | `VIBEM_MOCK_SCENARIO`  | Built-in scenario name (`scenarios/<name>.yaml`), a file path (`.yaml`/`.yml`/`.json` or containing `/`), or inline YAML/JSON. Default `happy`. |
 | `VIBEM_MOCK_STATE_DIR` | Session state for resume. Default: `$CLAUDE_CONFIG_DIR` / `$CODEX_HOME` + `/mock-sessions`, else `~/.vibem-mock/<provider>`.                  |
 | `VIBEM_MOCK_LOG`       | Append one JSON line per invocation/prompt (argv, cwd, session, prompt) for test assertions.                                                  |
+| `VIBEM_MOCK_TIME_SCALE` | Factor for scenario `delay` steps (default `1`, real delays); e.g. `0.01` where a test checks output shape, not timing. |
 
 ## Behaviour
 

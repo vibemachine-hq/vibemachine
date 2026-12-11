@@ -30,7 +30,7 @@ import { ProviderSync } from '../src/git/provider-sync.js';
 import Fastify from 'fastify';
 import { GitReadProxy, projectReadProxyUpstream, registerGitReadProxy } from '../src/git/read-proxy.js';
 import { freeTestPort } from './ports.js';
-import { PROMOTE_YAML, releaseMaster, stepStatus } from './release-pipeline.js';
+import { PROMOTE_YAML, releaseMaster, stepStatus, versionFiles } from './release-pipeline.js';
 import { gitCredentials, readProxyUrl, REMOTE_CREDS_ENV, remoteCredentials } from '../../node/src/runs.js';
 import {
   credentialHelperScript,
@@ -406,14 +406,9 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await git.deleteRepo('it-rel');
   }, 120_000);
 
-  it('release pipelines (VM-1361, VM-1388): nightly-promote fast-forwards the tested develop; release tags main', async () => {
+  it('release pipelines (VM-1361, VM-1388, VM-1479): nightly-promote fast-forwards the tested develop; release tags main and bumps develop', async () => {
     await git.createRepo({ name: 'it-release' });
-    const pkg = (v: string) => `{\n  "name": "it-release",\n  "version": "${v}"\n}\n`;
-    await git.seedFiles({
-      repo: 'it-release',
-      files: [{ path: 'package.json', content: pkg('0.4.0') }],
-      message: 'init',
-    });
+    await git.seedFiles({ repo: 'it-release', files: versionFiles('0.4.0', 'it-release'), message: 'init' });
     await git.commitFiles({ repo: 'it-release', files: [{ path: 'a.txt', content: 'a\n' }], message: 'a' });
     const api = async (method: string, path: string, body?: unknown) => {
       const r = await fetch(`${url}/api/v1/repos/${owner}/it-release${path}`, {
@@ -429,7 +424,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
     await api('POST', '/branches', { new_branch_name: 'develop', old_branch_name: 'main' });
     const develop = (files: { path: string; content: string }[], message: string) =>
       git.commitFiles({ repo: 'it-release', files, message, branch: 'develop' });
-    await develop([{ path: 'package.json', content: pkg('0.5.0') }], 'chore(release): v0.5.0');
+    await develop(versionFiles('0.5.0', 'it-release'), 'chore(release): v0.5.0');
 
     const m = await releaseMaster({ git, repo: 'it-release' });
     try {
@@ -461,6 +456,20 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       expect(await head('main')).toBe(dev);
       expect(await git.tagSha!('it-release', 'v0.5.0')).toBe(dev);
       expect(((await api('GET', '/tags/v0.5.0')) as { message?: string }).message?.trim()).toBe('VibeMachine v0.5.0');
+      // VM-1479: then develop moves to 0.5.1 in every file in one commit; main keeps 0.5.0.
+      expect(first.steps.find((s) => s.name === 'next-version')!.outputs).toMatchObject({
+        version: '0.5.1',
+        changed: 'true',
+      });
+      for (const f of versionFiles('0.5.1', 'it-release')) {
+        expect((await git.readFile!({ repo: 'it-release', path: f.path, branch: 'develop' }))?.content).toBe(f.content);
+      }
+      expect((await git.readFile!({ repo: 'it-release', path: 'package.json', branch: 'main' }))?.content).toContain(
+        '0.5.0',
+      );
+      expect(((await api('GET', '/branches/develop')).commit as { message?: string }).message?.trim()).toBe(
+        'chore(release): develop moves to the version after v0.5.0',
+      );
 
       // The same version again: refused before the tag.
       const second = await m.release(release);
@@ -468,8 +477,7 @@ describe.skipIf(!url || !token)('Gitea (adapter git facet, VM-828) against a rea
       expect(stepStatus(second)).toMatchObject({ version: 'succeeded', 'new-version': 'failed' });
       expect(second.steps.find((s) => s.name === 'new-version')!.error).toContain('tag v0.5.0 exists already');
 
-      // A red gate on the next develop head leaves main alone: the newest green one is the commit main has already.
-      await develop([{ path: 'package.json', content: pkg('0.5.1') }], 'chore(release): v0.5.1');
+      // A red gate on the next develop head (the bump) leaves main alone: the newest green one is main's commit.
       await status('develop', 'Nightly gate', 'failure');
       const red = await m.promote(promote);
       expect(stepStatus(red)).toMatchObject({ gate: 'succeeded', promote: 'succeeded' });

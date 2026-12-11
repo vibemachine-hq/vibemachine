@@ -1,0 +1,32 @@
+# A minor or major version (task VM-1479, SPEC §17.45.2 `git`, docs/RELEASING.md "Versions"): sets develop's version
+# to `VERSION` in every file that carries it, in one commit through the project's repo host. Refused (nothing
+# written) unless it is a version X.Y.Z[-pre] higher than develop's now, so it never goes back behind the last release
+# (the release pipeline moves develop past what it tagged). Patch versions need no run: the release does them.
+# Manual only, with the owner's approval.
+#
+#   vibem pipeline add -f docs/pipelines/set-version.yaml -p <project>
+#   vibem pipeline run set-version -p <project> --var VERSION=0.6.0 --wait
+name: set-version
+description: Set develop's version (a minor or major bump) in every file that carries it
+approval: true # the owner approves every version change
+triggers: [{ type: manual }]
+rules: { concurrency: skip }
+vars:
+  VERSION: '' # X.Y.Z, higher than develop's version
+steps:
+  - name: set-version
+    target:
+      git:
+        action: set_version
+        ref: develop
+        version: '{{vars.VERSION}}'
+        message: 'chore(release): develop moves to version {{vars.VERSION}}'
+        files:
+          - package.json
+          - packages/shared/package.json
+          - packages/agent-adapters/package.json
+          - packages/node/package.json
+          - packages/master/package.json
+          - packages/cli/package.json
+          - packages/web/package.json
+          - packages/shared/src/constants.ts

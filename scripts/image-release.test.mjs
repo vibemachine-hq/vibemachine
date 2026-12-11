@@ -13,7 +13,7 @@ const now = new Date('2026-12-05T12:00:00Z');
 
 describe('image release metadata (VM-61)', () => {
   it('a main push is the pre-release (VM-1386): main, nightly and the nightly version, stamped with it', () => {
-    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', now });
+    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.1', now });
     expect(r).toEqual({
       commit: SHA,
       short: '01234567',
@@ -38,7 +38,8 @@ describe('image release metadata (VM-61)', () => {
   it('a main push of a release commit publishes nothing: the tag run does (VM-1474)', () => {
     const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
     expect(r).toMatchObject({ tags: [], push: false, skip: true, nightly: '', release: false, version: '0.5.0' });
-    // The tag on an older commit (main moved on without a version bump): the nightly publishes as usual.
+    // The tag on an older commit (main moved on without a version bump): the nightly publishes as usual, as the next
+    // patch so it never sorts below v0.5.0 (VM-1479).
     const later = imageRelease({
       ref: 'refs/heads/main',
       sha: SHA,

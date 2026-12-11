@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { PassThrough, Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import type { testMachineBody } from './test-machines.js';
@@ -53,6 +54,7 @@ class FakeDocker implements TestMachineDocker {
   images = new Set<string>();
   builds: { query: string; context: Buffer }[] = [];
   execs: { id: string; cmd: readonly string[]; opts?: unknown }[] = [];
+  archives = new Map<string, Buffer>();
   execResult: { out?: string; err?: string; code: number | null } = { out: 'hello\n', code: 0 };
 
   async json<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -118,6 +120,18 @@ class FakeDocker implements TestMachineDocker {
     if (this.execResult.out) onData('stdout', Buffer.from(this.execResult.out));
     if (this.execResult.err) onData('stderr', Buffer.from(this.execResult.err));
     return this.execResult.code;
+  }
+
+  async putArchive(id: string, path: string, tar: Readable): Promise<void> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of tar) chunks.push(Buffer.from(chunk));
+    this.archives.set(`${id}:${path}`, Buffer.concat(chunks));
+  }
+
+  async getArchive(id: string, path: string): Promise<Readable> {
+    const tar = this.archives.get(`${id}:${path}`);
+    if (!tar) throw new Error('archive not found');
+    return Readable.from([tar]);
   }
 
   async buildImage(context: Buffer, query: string): Promise<void> {
@@ -215,7 +229,7 @@ describe('test machines on the node (task VM-534)', () => {
     expect(docker.builds).toHaveLength(0);
   });
 
-  it('runs a script as root through the timeout wrapper, the script positional', async () => {
+  it('runs a script as root through the timeout wrapper, with the script on stdin', async () => {
     const docker = new FakeDocker();
     const tms = machines(docker);
     await tms.create(create);
@@ -228,8 +242,9 @@ describe('test machines on the node (task VM-534)', () => {
     expect(r).toMatchObject({ exit_code: 3, timed_out: false, cancelled: false, error: null });
     expect(lines).toEqual(['stdout:one', 'stdout:two', 'stderr:warn']);
     const cmd = docker.execs.at(-1)!.cmd;
-    expect(cmd.slice(0, 5)).toEqual(['sh', '-c', TEST_MACHINE_EXEC_WRAPPER, 'echo "$HOME"; exit 3', '30']);
+    expect(cmd.slice(0, 5)).toEqual(['sh', '-c', TEST_MACHINE_EXEC_WRAPPER, 'vibem', '30']);
     expect(docker.execs.at(-1)!.opts).toMatchObject({ user: '0:0' });
+    expect((docker.execs.at(-1)!.opts as { stdin: Buffer }).stdin.toString()).toBe('echo "$HOME"; exit 3');
 
     docker.execResult = { code: 124 };
     const slow = await tms.exec({ run_id: RUN, id: 'w1x2y3z4-1', script: 'sleep 99', timeout_s: 1 }, () => undefined);
@@ -239,6 +254,49 @@ describe('test machines on the node (task VM-534)', () => {
     await expect(
       tms.exec({ run_id: RUN2, id: 'w1x2y3z4-1', script: 'true', timeout_s: 1 }, () => undefined),
     ).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('feeds a 1 MiB script to the test machine without putting it in an exec argument', async () => {
+    const docker = new FakeDocker();
+    const tms = machines(docker);
+    await tms.create(create);
+    const script = `# ${'x'.repeat(1024 * 1024 - 2)}`;
+    await tms.exec({ run_id: RUN, id: 'w1x2y3z4-1', script, timeout_s: 30 }, () => undefined);
+    const exec = docker.execs.at(-1)!;
+    expect(exec.cmd).not.toContain(script);
+    expect((exec.opts as { stdin: Buffer }).stdin.toString()).toBe(script);
+  });
+
+  it('streams a multi-megabyte Docker archive and checks run ownership before copying', async () => {
+    const docker = new FakeDocker();
+    const tms = machines(docker);
+    await tms.create(create);
+    const parts = Array.from({ length: 5 }, (_, i) => Buffer.alloc(1024 * 1024, i));
+    await tms.copyIn({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' }, Readable.from(parts));
+    const archive = await tms.copyOut({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' });
+    const received: Buffer[] = [];
+    for await (const part of archive) received.push(Buffer.from(part));
+    expect(Buffer.concat(received)).toEqual(Buffer.concat(parts));
+    await expect(tms.copyOut({ run_id: RUN2, id: 'w1x2y3z4-1', path: '/tmp' })).rejects.toMatchObject({
+      code: 'not_found',
+    });
+    expect(docker.archives.size).toBe(1);
+  });
+
+  it('cleans up an interrupted archive upload without retaining partial bytes', async () => {
+    const docker = new FakeDocker();
+    const tms = machines(docker);
+    await tms.create(create);
+    const interrupted = new PassThrough();
+    const transfer = tms.copyIn({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' }, interrupted);
+    interrupted.write(Buffer.alloc(1024, 0x11));
+    interrupted.destroy(new Error('client disconnected'));
+    await expect(transfer).rejects.toThrow('client disconnected');
+    expect(docker.archives.size).toBe(0);
+
+    const complete = Buffer.from('complete archive');
+    await tms.copyIn({ run_id: RUN, id: 'w1x2y3z4-1', path: '/tmp' }, Readable.from([complete]));
+    expect([...docker.archives.values()]).toEqual([complete]);
   });
 
   it('the reaper touches only this node’s vibem.kind=test-machine objects (never vibem-node or vibem-node-data)', async () => {

@@ -1,6 +1,6 @@
 // Deprecated API routes (task VM-862, docs/COMPATIBILITY.md): `Deprecation`/`Sunset` headers on every answer, marked in
 // OpenAPI and in the MCP tool description. No route is deprecated today, so the test marks one for its own run.
-import { allMcpTools, buildOpenApi, routes, type Deprecation } from '@vibem/shared';
+import { allMcpTools, buildOpenApi, resetMcpToolsCache, routes, type Deprecation } from '@vibem/shared';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
@@ -18,11 +18,14 @@ const DEP: Deprecation = {
 };
 const route = routes.listTasks as { deprecated?: Deprecation };
 
+// allMcpTools() caches its list per process; workers are reused across files (isolate: false, task VM-1490).
 beforeAll(() => {
   route.deprecated = DEP;
+  resetMcpToolsCache();
 });
 afterAll(() => {
   delete route.deprecated;
+  resetMcpToolsCache();
 });
 
 describe('deprecated routes (task VM-862)', () => {

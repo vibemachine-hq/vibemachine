@@ -274,6 +274,12 @@ describe('deliveries (task VM-14)', () => {
       workflow_job: { name: 'test', conclusion: 'failure', head_branch: branch, head_sha: 'b'.repeat(40) },
       repository: { name: remote },
     };
+    // VM-1538: Gitea's run cannot be read, so only a failure at the branch's head is ours (not a fork's same-named one).
+    expect((await deliver('workflow_job', job, secret)).body).toMatchObject({
+      accepted: false,
+      reason: `untrusted CI run: ${'b'.repeat(12)} is not the head of ${branch} and its run cannot be read`,
+    });
+    git.heads.set(`${remote}:${branch}`, 'b'.repeat(40));
     expect((await deliver('workflow_job', job, secret)).body).toMatchObject({ action: 'noted' });
     expect(mdb.repos.tasks.get(task.id)?.handoff).toContain('## CI failed on pull request #1');
   });

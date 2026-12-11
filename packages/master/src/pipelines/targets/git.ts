@@ -25,6 +25,14 @@
  *   `value` and `blob` (the file's blob sha). A missing file, an invalid JSON or a missing field fails the step.
  * - `check_tag {name}` (VM-1361): fails when the tag `name` exists already (a release refuses a version that was
  *   tagged before, before it merges anything). Outputs `tag`.
+ * - `set_version {ref, version, bump?, files, message?}` (VM-1479): the branch `ref`'s version is `version` of the first
+ *   file (a package.json); every file gets the new one in one commit through the repo host (`commitFiles`, never
+ *   forced): a JSON file its first `"version"`, another file its first `VERSION = '…'`, and each must hold the current
+ *   version there (files out of step fail the step, nothing is written). `bump: patch`: the next patch of `version`
+ *   (of a pre-release: its X.Y.Z), nothing written when the branch is there or beyond already — the release moves
+ *   develop past the version it tagged. Without `bump`: exactly `version`, refused unless higher than the branch's
+ *   (a minor or major bump by hand). Outputs `version` (the branch's now), `previous`, `sha` (the commit, empty when
+ *   nothing was written) and `changed`.
  *
  * A merge that moved `into` and a created tag are reported to `onRefWritten` (VM-1389: auto mirrors of the repo get
  * them, e.g. the private backup gets `main` of the nightly promotion and the release tags).
@@ -45,6 +53,7 @@ import type {
   PipelineTargetPipeline,
   PipelineTargetRunner,
 } from '../targets.js';
+import { compareVersions } from '@vibem/node';
 import { fill } from './http.js';
 
 export interface GitStepTarget {
@@ -156,6 +165,29 @@ export class GitTarget implements PipelineTargetRunner {
             check,
             status: 'ok',
             detail: `${t.path}${t.field ? ` ${t.field}` : ''} of ${t.ref} in ${where} now: ${v.value}`,
+          },
+        ];
+      }
+      if (t.action === 'set_version') {
+        if (!g.readFile) return [{ check, status: 'error', detail: `${target.integration} cannot read files` }];
+        if (later(t.ref)) return [{ check, status: 'ok', detail: `would set the version on ${t.ref} in ${where}` }];
+        const p = await this.versionPlan(g, target.repo, t, later(t.version) ? null : t.version!);
+        if ('error' in p) return [{ check, status: 'error', detail: `${where}: ${p.error}` }];
+        const files = `${t.files!.length} file${t.files!.length === 1 ? '' : 's'}`;
+        if (!p.to) {
+          const what = t.bump === 'patch' ? `the patch after ${t.version}` : t.version;
+          return [
+            { check, status: 'ok', detail: `${t.ref} in ${where} is ${p.current} now; would set ${what} in ${files}` },
+          ];
+        }
+        return [
+          {
+            check,
+            status: 'ok',
+            detail:
+              'skip' in p
+                ? `${t.ref} in ${where} is ${p.current} already: ${p.skip}`
+                : `would set ${t.ref} from ${p.current} to ${p.to} in ${files} in ${where} (one commit)`,
           },
         ];
       }
@@ -303,6 +335,29 @@ export class GitTarget implements PipelineTargetRunner {
         ctx.log(`${t.path}${t.field ? ` ${t.field}` : ''} of ${t.ref} in ${where}: ${v.value}\n`);
         return { exit_code: 0, output: `value=${v.value}\nblob=${file.sha}\n` };
       }
+      if (t.action === 'set_version') {
+        if (!g.readFile) return { exit_code: 1, error: `${target.integration} cannot read files` };
+        const p = await this.versionPlan(g, target.repo, t, t.version!);
+        if ('error' in p) return { exit_code: 1, error: p.error };
+        if ('skip' in p || !p.to) {
+          ctx.log(`${t.ref} in ${where} is ${p.current}: ${'skip' in p ? p.skip : 'nothing to do'}\n`);
+          return { exit_code: 0, output: `version=${p.current}\nprevious=${p.current}\nsha=\nchanged=false\n` };
+        }
+        ctx.log(`setting ${t.ref} from ${p.current} to ${p.to} in ${where}: ${t.files!.join(', ')}\n`);
+        const r = await g.commitFiles({
+          repo: target.repo,
+          branch: t.ref!,
+          message: t.message ?? `chore(release): version ${p.to}`,
+          files: p.files,
+          ...(identity ? { author: identity } : {}),
+        });
+        ctx.log(r.commit ? `commit ${r.commit} on ${t.ref}\n` : `nothing changed on ${t.ref}\n`);
+        if (r.commit) this.written(projectId, target, { branch: t.ref! });
+        return {
+          exit_code: 0,
+          output: `version=${p.to}\nprevious=${p.current}\nsha=${r.commit ?? ''}\nchanged=${r.commit ? 'true' : 'false'}\n`,
+        };
+      }
       if (t.action === 'check_tag') {
         if (!g.tagSha) return { exit_code: 1, error: `${target.integration} cannot look up tags` };
         const exists = await g.tagSha(target.repo, t.name!);
@@ -338,6 +393,47 @@ export class GitTarget implements PipelineTargetRunner {
     } catch (err) {
       return { exit_code: 1, error: target.scrub(message(err)) };
     }
+  }
+
+  /**
+   * `set_version`: the branch's version (the first file's `version`), the new one (`to`, null when `version` is not
+   * known yet: a dry run with a placeholder) and the files rewritten to it; `skip` when the branch is there already.
+   */
+  private async versionPlan(
+    g: GitProvider,
+    repo: string,
+    t: GitSettings,
+    version: string | null,
+  ): Promise<
+    | { error: string }
+    | { current: string; to: null }
+    | { current: string; to: string; skip: string }
+    | { current: string; to: string; files: { path: string; content: string }[] }
+  > {
+    const paths = t.files!;
+    const contents: string[] = [];
+    for (const path of paths) {
+      const file = await g.readFile!({ repo, path, branch: t.ref! });
+      if (!file) return { error: `${path} not found on ${t.ref}` };
+      contents.push(file.content);
+    }
+    const head = fileValue(contents[0]!, { path: paths[0]!, field: 'version' });
+    if ('error' in head) return { error: head.error };
+    const current = head.value;
+    if (!SEMVER.test(current)) return { error: `the version of ${paths[0]} on ${t.ref} is ${current}, not X.Y.Z` };
+    if (version === null) return { current, to: null };
+    const plan = targetVersion(current, version, t.bump);
+    if ('error' in plan) return { error: plan.error };
+    if ('skip' in plan) return { current, to: current, skip: plan.skip };
+    const files: { path: string; content: string }[] = [];
+    const stale: string[] = [];
+    for (const [i, path] of paths.entries()) {
+      const edited = versionEdit(path, contents[i]!, current, plan.to);
+      if ('error' in edited) stale.push(edited.error);
+      else files.push({ path, content: edited.content });
+    }
+    if (stale.length) return { error: `files out of step with ${current}, nothing written: ${stale.join('; ')}` };
+    return { current, to: plan.to, files };
   }
 
   private written(projectId: string, target: GitStepTarget, ref: { branch: string } | { tag: string }): void {
@@ -391,11 +487,14 @@ const short = (sha: string | null) => (sha && /^[0-9a-f]{12,}$/.test(sha) ? sha.
 /** The settings with placeholders filled; a filled ref that is no valid ref fails the step. */
 function fillAll(t: GitSettings, ctx: PipelineStepContext): GitSettings {
   const out: Record<string, unknown> = { ...t };
-  for (const k of ['from', 'into', 'name', 'ref', 'message', 'expect'] as const) {
+  for (const k of ['from', 'into', 'name', 'ref', 'message', 'expect', 'version'] as const) {
     const v = t[k];
     if (v === undefined) continue;
     const filled = fill(v, ctx, (x) => x).trim();
-    if (k !== 'message' && !REF.test(filled)) {
+    if (k === 'version') {
+      if (!SEMVER.test(filled))
+        throw new Error(`version ${JSON.stringify(filled.slice(0, 100))} is not a version X.Y.Z`);
+    } else if (k !== 'message' && !REF.test(filled)) {
       throw new Error(`${k} ${JSON.stringify(filled.slice(0, 100))} is not a valid branch, tag or commit`);
     }
     if (!filled) throw new Error(`${k} is empty after its placeholders were filled`);
@@ -460,4 +559,45 @@ export function verdict(all: readonly { name: string; state: string }[], only?: 
       .filter(Boolean)
       .join('; '),
   };
+}
+
+const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * The version `set_version` writes (pure, VM-1479): with `bump: patch` the next patch of `version` (a pre-release's
+ * X.Y.Z), skipped when `current` is there or beyond; without, exactly `version`, which must be higher than `current`.
+ */
+export function targetVersion(
+  current: string,
+  version: string,
+  bump: 'patch' | undefined,
+): { to: string } | { skip: string } | { error: string } {
+  if (!SEMVER.test(version)) return { error: `${version} is not a version X.Y.Z` };
+  if (bump === 'patch') {
+    const m = /^(\d+)\.(\d+)\.(\d+)(-.+)?$/.exec(version)!;
+    const to = m[4] ? `${m[1]}.${m[2]}.${m[3]}` : `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
+    if (compareVersions(current, to) >= 0) return { skip: `at or beyond ${to} (the version after ${version}) already` };
+    return { to };
+  }
+  if (compareVersions(version, current) <= 0) {
+    return { error: `${version} is not higher than the current version ${current}: nothing written` };
+  }
+  return { to: version };
+}
+
+/**
+ * `content` with `from` replaced by `to` where the version lives (pure, VM-1479): a JSON file's first `"version"`,
+ * another file's first `VERSION = '…'`; an error when that place does not hold `from`.
+ */
+export function versionEdit(
+  path: string,
+  content: string,
+  from: string,
+  to: string,
+): { content: string } | { error: string } {
+  const re = path.endsWith('.json') ? /("version"\s*:\s*")([^"]*)(")/ : /(\bVERSION\s*=\s*['"])([^'"]*)(['"])/;
+  const m = re.exec(content);
+  if (!m) return { error: `${path} has no ${path.endsWith('.json') ? '"version"' : "VERSION = '…'"}` };
+  if (m[2] !== from) return { error: `${path} is ${m[2]}` };
+  return { content: content.replace(re, `$1${to}$3`) };
 }

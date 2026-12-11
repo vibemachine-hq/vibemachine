@@ -1,12 +1,16 @@
-// Selects the UI e2e tests a change affects (task VM-212, DECISIONS 2026-11-30).
+// Selects the UI e2e tests of a gate (task VM-212, DECISIONS 2026-11-30) by tier (task VM-1437, E2E-AUDIT C2):
+// - `smoke` (default): every `@smoke` test plus the tests the change affects (e2e/affected.json), each test once. When
+//   the affected tests cannot be told (no diff — the merge target itself —, shared UI/infra, shared types, an unmapped
+//   file), smoke only: the full suite is the GitHub Nightly gate's.
+// - `all` (VIBEM_GATE_E2E=all): the full suite (the Nightly gate). `0`: none.
 // `node scripts/e2e-select.mjs`        prints the selection as JSON
 // `node scripts/e2e-select.mjs --run`  prints it, then runs `pnpm e2e` with it (used by scripts/gate.sh)
 // Changed files = diff against the merge base (origin/$VIBEM_MERGE_TO, else origin/main, else main) + uncommitted.
-// VIBEM_GATE_E2E=all forces the full suite. Unsure -> full suite; never a silent skip.
+// A smoke selection that lists no test falls back to the full suite; never a silent skip.
 // Workers: VIBEM_TEST_WORKERS (e2e/playwright.config.ts). A failed test is retried once (task VM-530): passed on the
 // retry = flaky, listed in the output and the gate summary; failed again = the step fails.
 import { spawnSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -32,10 +36,36 @@ const FULL_INFRA = [
 
 const matches = (file, p) => (p.endsWith('/') ? file.startsWith(p) : file === p);
 
-/** @returns {{mode:'none'|'full'|'subset', reason:string, grep?:string, specs?:string[]}} */
+/** The e2e tier of a gate (VM-1437): `smoke` unless VIBEM_GATE_E2E says `all` or `0`. */
+export function e2eTier(env = {}) {
+  const v = (env.VIBEM_GATE_E2E ?? '').trim();
+  return v === 'all' ? 'all' : v === '0' ? 'off' : 'smoke';
+}
+
+/**
+ * The gate's selection (VM-1437). `smoke`: `@smoke` plus the affected tests (`grep` over the screen sweeps, own
+ * `specs`); `full`: the whole suite; `none`: skipped.
+ * @returns {{mode:'none'|'full'|'smoke', tier:'all'|'off'|'smoke', reason:string, grep?:string, specs:string[]}}
+ */
 export function selectE2e(changed, map, env = {}) {
-  if (env.VIBEM_GATE_E2E === 'all') return { mode: 'full', reason: 'VIBEM_GATE_E2E=all' };
-  // Nothing to diff = the merge target itself (pre-deploy gate on main, test runs): fail safe, full suite.
+  const tier = e2eTier(env);
+  if (tier === 'all') return { mode: 'full', tier, reason: 'VIBEM_GATE_E2E=all', specs: [] };
+  if (tier === 'off') return { mode: 'none', tier, reason: 'VIBEM_GATE_E2E=0', specs: [] };
+  const a = affectedE2e(changed, map);
+  if (a.mode !== 'subset') {
+    const later = a.mode === 'full' ? '; the full suite runs in the Nightly gate' : '';
+    return { mode: 'smoke', tier, reason: `@smoke only: ${a.reason}${later}`, specs: [] };
+  }
+  return { mode: 'smoke', tier, reason: `@smoke + affected: ${a.reason}`, grep: a.grep, specs: a.specs };
+}
+
+/**
+ * The tests a change affects (VM-212): `subset` (a grep over the screen sweeps and/or own specs), `none` (no web
+ * impact) or `full` (cannot tell: shared UI or infra, shared types, an unmapped file, no diff at all).
+ * @returns {{mode:'none'|'full'|'subset', reason:string, grep?:string, specs?:string[]}}
+ */
+export function affectedE2e(changed, map) {
+  // Nothing to diff = the merge target itself (pre-deploy gate on main, test runs).
   if (!changed.filter(Boolean).length)
     return { mode: 'full', reason: 'no changes against the merge base (merge target itself)' };
   const files = changed.filter((f) => f && !TEST_FILE.test(f) && !f.endsWith('.md'));
@@ -71,6 +101,28 @@ export function selectE2e(changed, map, env = {}) {
     grep: greps.size ? [...greps].join('|') : undefined,
     specs: [...specs],
   };
+}
+
+/** Counts and duration of Playwright JSON reports (VM-1437: the Nightly gate's job summary). */
+export function runStats(reports) {
+  const out = { tests: 0, passed: 0, failed: 0, flaky: 0, skipped: 0, duration_ms: 0 };
+  for (const r of reports) {
+    const s = r?.stats ?? {};
+    out.passed += s.expected ?? 0;
+    out.failed += s.unexpected ?? 0;
+    out.flaky += s.flaky ?? 0;
+    out.skipped += s.skipped ?? 0;
+    out.duration_ms += Math.round(s.duration ?? 0);
+  }
+  out.tests = out.passed + out.failed + out.flaky + out.skipped;
+  return out;
+}
+
+const minutes = (ms) => `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+
+/** One line of run stats: `182 tests in 6 min 3 s: 180 passed, 1 flaky, 1 failed, 0 skipped`. */
+export function statsLine(s) {
+  return `${s.tests} tests in ${minutes(s.duration_ms)}: ${s.passed} passed, ${s.flaky} flaky, ${s.failed} failed, ${s.skipped} skipped`;
 }
 
 /** Flaky tests (failed, then passed on the retry) from a Playwright JSON report: `[project] file:line › title`. */
@@ -141,7 +193,7 @@ const ghProp = (s) => ghData(s).replace(/:/g, '%3A').replace(/,/g, '%2C');
  * a CI-failure task can name the failing tests. GitHub keeps at most 10 annotations of a kind per step: the summary
  * lists every test.
  */
-export function githubReport({ failed, flaky, outside }) {
+export function githubReport({ failed, flaky, outside, stats, selection }) {
   const annotations = [
     ...failed.map(
       (f) =>
@@ -159,6 +211,8 @@ export function githubReport({ failed, flaky, outside }) {
   const summary = [
     '## e2e',
     '',
+    ...(selection ? [`Tier: ${selection}`, ''] : []),
+    ...(stats ? [statsLine(stats), ''] : []),
     ...(failed.length || flaky.length || outside.length ? [] : ['All e2e tests passed.', '']),
     ...section(
       'Failed',
@@ -198,25 +252,36 @@ function changedFiles(env) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const map = JSON.parse(readFileSync(new URL('../e2e/affected.json', import.meta.url), 'utf8'));
   const changed = changedFiles(process.env);
-  const sel = changed ? selectE2e(changed, map, process.env) : { mode: 'full', reason: 'merge base unknown' };
+  const sel = selectE2e(changed ?? [], map, process.env);
+  if (!changed && sel.mode === 'smoke') sel.reason = '@smoke only: merge base unknown';
+  if (sel.mode === 'none') {
+    console.log(`e2e-select: ${describe(sel)}`);
+    process.exit(0);
+  }
   if (!process.argv.includes('--run')) {
     console.log(`e2e-select: ${describe(sel)}`);
     console.log(JSON.stringify(sel));
     process.exit(0);
   }
-  const runs = [];
-  if (sel.mode === 'subset') {
-    if (sel.specs.length) runs.push(sel.specs.map((s) => s.replace(/^e2e\//, '')));
-    if (sel.grep) runs.push(['screens-', '--grep', sel.grep]); // every e2e/screens-<area>.spec.ts (VM-1428);
-    // List what will run; a selection that matches no test falls back to the full suite (never a silent skip).
+  let runs = [];
+  if (sel.mode === 'smoke') {
+    // Each test once: the smoke tier, then the affected tests that are not @smoke.
+    runs = smokeRuns(sel);
+    // List what will run: an affected selection with nothing left is dropped; a smoke tier that lists no test falls
+    // back to the full suite (never a silent skip).
     let total = 0;
-    for (const extra of runs) {
+    const kept = [];
+    for (const [i, extra] of runs.entries()) {
       const r = spawnSync('pnpm', ['-s', 'e2e', '--list', ...extra], { encoding: 'utf8' });
       const n = Number(/Total: (\d+) tests?/.exec(r.stdout)?.[1] ?? 0);
       if (r.status !== 0 || n === 0) {
-        Object.assign(sel, { mode: 'full', reason: `selection [${extra.join(' ')}] matched no test` });
-        break;
+        if (i === 0) {
+          Object.assign(sel, { mode: 'full', reason: `the @smoke selection matched no test` });
+          break;
+        }
+        continue;
       }
+      kept.push(extra);
       total += n;
       process.stdout.write(
         r.stdout
@@ -225,9 +290,12 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           .join('\n') + '\n',
       );
     }
-    if (sel.mode === 'subset') sel.tests = total;
+    if (sel.mode === 'smoke') {
+      runs = kept;
+      sel.tests = total;
+    }
   }
-  if (sel.mode === 'full') runs.splice(0, runs.length, []);
+  if (sel.mode === 'full') runs = [[]];
   const note = describe(sel);
   console.log(`e2e-select: ${note}`);
   if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${note}\n`);
@@ -235,7 +303,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const flaky = [];
   const failed = [];
   const outside = [];
+  const reports = [];
   const tmp = mkdtempSync(join(tmpdir(), 'vibem-e2e-select-'));
+  // The JSON reports stay next to the screenshots (the Nightly gate uploads them).
+  const keep = process.env.VIBEM_E2E_REPORTS_DIR;
   for (const [i, extra] of runs.entries()) {
     const json = join(tmp, `report-${i}.json`);
     const r = spawnSync('pnpm', ['-s', 'e2e', ...extra], {
@@ -245,6 +316,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (r.status !== 0) status = r.status ?? 1;
     try {
       const report = JSON.parse(readFileSync(json, 'utf8'));
+      reports.push(report);
+      if (keep) {
+        mkdirSync(keep, { recursive: true });
+        copyFileSync(json, join(keep, `e2e-report-${i}.json`));
+      }
       flaky.push(...flakyFailures(report));
       failed.push(...failedTests(report));
       // Errors outside any test (a worker fixture, an unhandled rejection): Playwright only counts them at the end.
@@ -254,6 +330,11 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
   rmSync(tmp, { recursive: true, force: true });
+  const stats = runStats(reports);
+  if (reports.length) {
+    console.log(`e2e-select: ${statsLine(stats)}`);
+    if (process.env.VIBEM_GATE_NOTE_FILE) appendFileSync(process.env.VIBEM_GATE_NOTE_FILE, `${statsLine(stats)}\n`);
+  }
   if (flaky.length) {
     console.log(
       `e2e-select: FLAKY — failed, then passed on the retry (file or update a flaky-test task with these errors):`,
@@ -274,16 +355,26 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     }
   }
   if (process.env.GITHUB_ACTIONS === 'true') {
-    const gh = githubReport({ failed, flaky, outside });
+    const gh = githubReport({ failed, flaky, outside, stats: reports.length ? stats : undefined, selection: note });
     for (const a of gh.annotations) console.log(a);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${gh.summary}\n`);
   }
   process.exit(status);
 }
 
-function describe(sel) {
-  if (sel.mode === 'none') return `e2e skipped: ${sel.reason}`;
-  if (sel.mode === 'full') return `e2e full suite: ${sel.reason}`;
-  const what = [sel.grep && `grep ${sel.grep}`, ...(sel.specs ?? [])].filter(Boolean).join('; ');
-  return `e2e subset${sel.tests ? ` (${sel.tests} tests)` : ''} [${what}]: ${sel.reason}`;
+/** The Playwright invocations of a smoke selection: `@smoke`, then the affected tests without `@smoke` (VM-1437). */
+export function smokeRuns(sel) {
+  const runs = [['--grep', '@smoke']];
+  if (sel.specs?.length) runs.push([...sel.specs.map((s) => s.replace(/^e2e\//, '')), '--grep-invert', '@smoke']);
+  // every e2e/screens-<area>.spec.ts (VM-1428)
+  if (sel.grep) runs.push(['screens-', '--grep', sel.grep, '--grep-invert', '@smoke']);
+  return runs;
+}
+
+/** The gate summary line: the tier, what runs and why. */
+export function describe(sel) {
+  if (sel.mode === 'none') return `e2e skipped (tier off): ${sel.reason}`;
+  if (sel.mode === 'full') return `e2e tier all, full suite: ${sel.reason}`;
+  const what = ['@smoke', sel.grep && `grep ${sel.grep}`, ...(sel.specs ?? [])].filter(Boolean).join('; ');
+  return `e2e tier smoke${sel.tests ? ` (${sel.tests} tests)` : ''} [${what}]: ${sel.reason}`;
 }

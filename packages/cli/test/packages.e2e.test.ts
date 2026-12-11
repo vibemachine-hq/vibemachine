@@ -1,6 +1,6 @@
 // CLI package commands (task 298): `vibem pkg install|ls|rm|pin|sync|gc` against a master with a joined node whose
 // package handler is a fake (the node side is covered by packages/node and packages/master tests).
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { NixpkgsSource } from '../../master/src/packages/nixpkgs.js';
 import { NodeAgent, joinMaster, nodeHello } from '../../node/src/index.js';
 import { main } from '../src/index.js';
@@ -36,7 +36,11 @@ const converged: unknown[] = [];
 /** What the fake node holds per profile (`shared` or a project id), as the last converge left it. */
 const held = new Map<string, string[]>([['shared', ['ripgrep']]]);
 
-beforeAll(async () => {
+beforeEach(async () => {
+  // A fresh master and node per test: no test depends on what another left behind (VM-1528).
+  converged.length = 0;
+  held.clear();
+  held.set('shared', ['ripgrep']);
   m = await startTestMaster({ nixpkgsSource: fakeNixpkgs });
   const join = m.app.nodes!.createJoinToken({ name: 'pi' });
   const joined = await joinMaster({ master: m.url, joinToken: join.secret, name: 'pi', hello: nodeHello() });
@@ -78,7 +82,7 @@ beforeAll(async () => {
   const end = Date.now() + 8000;
   while (agent.state !== 'connected' && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
 });
-afterAll(async () => {
+afterEach(async () => {
   agent.stop();
   await m.close();
 });
@@ -131,6 +135,7 @@ describe('vibem pkg', () => {
   });
 
   it('search waits for the index on first use; update-nixpkgs previews and applies (task 304)', async () => {
+    expect((await vibem(['tool', 'add', 'ripgrep'])).code).toBe(0);
     const io = fakeIO({ env: { VIBEM_API: m.url, VIBEM_TOKEN: m.owner } });
     expect(await main(['pkg', 'search', 'rip'], io)).toBe(0);
     expect(io.stderr.join('\n')).toMatch(/indexing nixpkgs for search/);
@@ -226,11 +231,14 @@ describe('vibem pkg', () => {
   );
 
   it('tool catalog: grouped listing, search, custom add/rm (task 296)', async () => {
+    // ripgrep on the global tool list (tools.preinstall, task VM-874); the newer nixpkgs (with cowsay), indexed.
+    expect((await vibem(['tool', 'add', 'ripgrep'])).code).toBe(0);
+    expect((await vibem(['pkg', 'update-nixpkgs', '--apply'])).code).toBe(0);
+    expect((await vibem(['pkg', 'search', 'cowsay'])).code).toBe(0);
     const list = await vibem(['tool', 'catalog']);
     expect(list.code).toBe(0);
     expect(list.out).toContain('search:');
     expect(list.out).toContainEqual(
-      // The first test's `pkg install ripgrep` put it on the global tool list (tools.preinstall, task VM-874).
       expect.stringMatching(/^ {2}ripgrep ★ {2}preinstall {2}nix:ripgrep {2}~6 MB {2}Very fast/),
     );
     expect(list.out.at(-1)).toBe('preinstall: ripgrep');
@@ -253,6 +261,8 @@ describe('vibem pkg', () => {
   });
   it('tool add|rm|ls|search|migrate: one tool list (task VM-874)', async () => {
     const project = m.db.repos.projects.create({ slug: 'tl', name: 'Tool list' });
+    // The newer nixpkgs revision (it has sl, figlet and cowsay).
+    expect((await vibem(['pkg', 'update-nixpkgs', '--apply'])).code).toBe(0);
     // A catalog name stays, a known attribute outside the catalog becomes a custom entry (owner).
     const added = await vibem(['tool', 'add', 'jq', 'sl']);
     expect(added.code).toBe(0);

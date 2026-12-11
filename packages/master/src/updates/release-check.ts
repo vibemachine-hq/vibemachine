@@ -7,9 +7,11 @@
  *   pull token, no GitHub token) and its GitHub release notes; newer = a higher version than the running build's.
  * - Channel `prerelease` (task VM-1360; `main` is its old name): the newest by semver of the stable tags, the release
  *   candidates `vX.Y.Z-rc.N` and the nightlies `X.Y.Z-nightly.YYYYMMDD` of develop (`.github/workflows/nightly.yml`),
- *   so never older than the newest stable. A release or rc has its GitHub release notes; a nightly's commit is the git
- *   tag `nightly` (moved by the workflow once its images are out) and its notes are the commit subjects since the
- *   running build. Newer = a higher version than the running build's (build metadata `+<sha>` ignored).
+ *   so never older than the newest stable. A release or rc has its GitHub release notes (since the previous release,
+ *   VM-1477); a nightly published as a GitHub pre-release (VM-1476) has its notes too (since the previous
+ *   pre-release); an older nightly without one: its commit is the git tag `nightly` (moved by the workflow once its
+ *   images are out) and its notes are the commit subjects since the running build. Newer = a higher version than the
+ *   running build's (build metadata `+<sha>` ignored).
  * - "Available" is recomputed against the running build on every read, so a master that was just updated stops
  *   offering its own version before the next check.
  * Nothing is installed by the check; `updates.auto_apply` (off by default) hands a new release to `onRelease`.
@@ -502,7 +504,27 @@ export class MasterReleaseCheck {
     const newest = newestPrerelease(await source.tags());
     if (!newest) return { latest: null };
     if (newest.kind !== 'nightly') return { latest: await this.released(source, newest, 'prerelease') };
-    // The nightly's commit: the `nightly` git tag the workflow moves after publishing (best effort).
+    // A nightly published as a GitHub pre-release (VM-1476) has its notes: the changes since the previous pre-release
+    // (VM-1477, scripts/release.mjs).
+    const pre = await source.release(newest.tag).catch(() => null);
+    if (pre?.notes) {
+      const commit = pre.commit ?? (await source.commit(newest.tag).catch(() => null))?.sha ?? null;
+      return {
+        latest: {
+          version: newest.version,
+          tag: newest.tag,
+          channel: 'prerelease',
+          kind: 'nightly',
+          nightly: newest.nightly,
+          commit,
+          published_at: pre.published_at,
+          notes: pre.notes,
+          url: pre.url,
+          digest: await digestOf(source, newest.tag),
+        },
+      };
+    }
+    // Else its commit: the `nightly` git tag older workflows moved after publishing (best effort; gone since VM-1476).
     const head = await source.commit(NIGHTLY_REF).catch(() => null);
     const base = this.deps.build.commit;
     const cmp = head && base && base !== head.sha ? await source.compare(base, head.sha).catch(() => null) : null;

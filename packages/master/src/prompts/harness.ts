@@ -184,6 +184,8 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'd4d24296b2fba7af4c7c82a3b2f28c111bd14b2834d530d6b4d8804a44f16eb5', // task VM-1074 (read an item's or task's state before asking the owner)
     '1e59c6360541582bd5aa11f64c29194ef80cc24abb0356be1b622b63b0b35de9', // task VM-1309 (guard_exceeded refuses one call, the run goes on)
     'f6c09a35438e77b2d557ddc16678925f793692862a8db8460bbc397e870ba082', // task VM-1310 (secret-scan: allow marker on fake test values)
+    '8ebcd9b70d148014474875c532bbe3180a2906a40b73c42f3a0d267166053cb5', // task VM-1437 (the gate with its default e2e selection)
+    '80a74ff5ff48d5bd92cef74a4cb4b8b5b6e206e53daf9c812be321209555f611', // task VM-1498 (project test rules; moved to CLAUDE.md, VM-1547)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

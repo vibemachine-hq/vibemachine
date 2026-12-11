@@ -22,19 +22,32 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   regressions vs `perf/baseline.json`; update with `pnpm perf --fast --update-baseline` and give the reason in the
   commit). It runs every step and prints a summary; must be green before a change is merged. `VIBEM_GATE_CI=1` is the
   CI mode of GitHub Actions (`.github/workflows/ci.yml`, VM-60): same steps without e2e and perf unless asked for.
+  `VIBEM_GATE_STEPS=install,lint,…` runs only the named steps (VM-1497): CI and the Nightly run the gate as parallel
+  jobs (static checks | unit tests | build + e2e) behind one final job that keeps the check name (`Gate`, `Nightly gate`).
 - UI e2e (task 73): `pnpm e2e` (after `pnpm build`) — Playwright (`e2e/`, pinned 1.64.1 = the host's cached headless
   Chromium 1248, no download) over every M4 screen at 1280/390 px against seeded throwaway masters (one per worker) on 3101–3119 ports;
-  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate, but the gate runs only the tests the change affects (VM-212: `scripts/e2e-select.mjs`,
-  map `e2e/affected.json`, diff vs the merge base + uncommitted; no web/shared change → none; shared UI/infra, shared
-  types, an unmapped web file, no diff at all (a gate on `main` itself, e.g. before a deploy), an unknown merge base or a
-  selection that lists no test → full). The summary line of the e2e step says what ran, how many tests and why.
-  `VIBEM_GATE_E2E=all` forces the full suite — test runs and merge runs use it — `VIBEM_GATE_E2E=0` skips. Without the
+  screenshots in `/var/tmp/VibeMachine-shots/e2e/`. Part of the gate in tiers (VM-1437, `scripts/e2e-select.mjs`): the
+  default tier `smoke` runs every `@smoke` test plus the tests the change affects (VM-212: map `e2e/affected.json`, diff
+  vs the merge base + uncommitted), each once; when the affected tests cannot be told (no web change, shared UI/infra,
+  shared types, an unmapped web file, no diff at all — a gate on the merge target itself —, an unknown merge base) it
+  runs `@smoke` only, and a smoke tier that lists no test falls back to the full suite. Test runs and merge runs use
+  the default tier; `VIBEM_GATE_E2E=all` (the full suite) is the GitHub Nightly gate's, `VIBEM_GATE_E2E=0` skips. The
+  summary line of the e2e step names the tier, how many tests ran and why. Without the
   pinned Chromium (run containers) it uses the newest cached one from the node's Playwright tools; `VIBEM_E2E_CHROMIUM`
   overrides (task VM-92).
 - Test parallelism (task VM-530): one knob, `VIBEM_TEST_WORKERS`, for vitest workers and the e2e/click-QA Playwright
   workers. Default = the CPUs the run may use (cgroup CPU quota, else `os.availableParallelism()`; at most the run's
   CPU limit `VIBEM_RUN_CPUS` the node sets, VM-1041), at most 3 with less than 10 GiB of memory (the 8 GB board); an
-  explicit value overrides it (`node scripts/test-workers.mjs` prints it).
+  explicit value overrides it (`node scripts/test-workers.mjs` prints it); at most one per 1.25 GiB above 1 GiB.
+  Unit test workers are reused across files (task VM-1490: vitest `isolate: false`) within chunks of
+  `VIBEM_TEST_CHUNK_FILES` (40) files, slow files first (`scripts/vitest-sequencer.mjs`); a new chunk starts fresh
+  workers, which bounds what tests leak. Files needing a fresh process go in `ISOLATED` (`vitest.config.ts`).
+  `VIBEM_TEST_SHUFFLE=<seed>` shuffles chunks and order (vitest's `--sequence.shuffle.files` does not apply).
+  New unit tests use the shared `memoryDb` template and fake clocks; build `buildApp()` once per file unless a test
+  changes the clock or global config. Use a real master + node or scenario world only for behavior that crosses the
+  node channel or starts real processes. Add rights checks as rows in `rights.e2e` / `scope-matrix`; never use fixed
+  sleeps. A test file taking over 20 s by itself is a finding to investigate. Keep files needing a fresh process in
+  `ISOLATED` and document why.
   Each e2e worker seeds its own throwaway master on a free 3101–3119 port (`e2e/fixtures.ts`; specs import `test` from
   there), workers are capped by the free test ports. e2e timeouts (test, expect, `test.setTimeout`) are budgets for a
   test alone, stretched by the load factor `VIBEM_E2E_LOAD` (default workers × 3 / CPUs, 1–4: ×3 with 8 workers on 8
@@ -146,6 +159,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   it runs in runs with `docker_in_run` too (network of its own, containers by name). The nodes have no Docker: their
   runs use the node's test-only replay mode (`VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_RUNTIME=<transcript.jsonl>`, task
   VM-266; refused without the first) — a recorded Codex transcript in an empty workspace, no provider calls.
+  `VIBEM_TEST_FAKE_RUNTIME=scripted` (VM-1546) instead runs the testkit's mock CLIs as node child processes in real
+  cloned workspaces (`replay-dev`: commit, push through the git proxy, `vibem task review`; `replay-test`: `vibem task
+  verify`; `VIBEM_TEST_SCRIPTED_<MODE>` overrides): dev run → merge → test run on a joined node without a provider.
   Scenarios: join with the CA pin (a wrong pin → `ca_mismatch`), join tokens ls/rm, placement on a chosen and on a
   free node, a killed node (its run lost after `VIBEM_NODE_LOST_AFTER_S=30`, the task continues on the other node), the image
   prebuild for a joined arch (VM-553, `vibem node image build --all-arches`).
@@ -179,8 +195,9 @@ images/vibemachine  images/vibemachine-run  docker-compose.yml  scripts/gate.sh 
   dirs), which the run's Docker proxy refuses, and the probe boots systemd as PID 1.
 - Test machines (task VM-534): where the owner allowed them (node `runtime.allow_test_machines`, project
   `test_machines.enabled`), a run gets a throwaway privileged machine with systemd and its own dockerd from a node:
-  `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine rm <id>`
-  (removed at run end anyway). Use it for install/join checks (a fresh machine joining the master, VM-270);
+  `vibem test-machine create --node <n>`, `vibem test-machine exec <id> -- <script>`, `vibem test-machine cp <local-file> <id>:/path` (or reverse), `vibem test-machine rm <id>`
+  (file copies stream; scripts up to 8 MiB are sent on stdin; the machine is removed at run end anyway). Use it for install/join checks
+  (a fresh machine joining the master, VM-270);
   `probe-it.sh` and `compose-smoke.sh` may later run through one.
 - Targeted tests before each commit (`pnpm vitest run packages/<pkg>` or a single file). Dev runs never run e2e, the
   full suite or the gate (VM-1031: their container refuses `playwright test`); test runs do, including the e2e specs

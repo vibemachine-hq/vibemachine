@@ -4,14 +4,17 @@ import type { TranscriptRetentionResult } from '../transcripts/retention.js';
 import type { JobRunner } from './service.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** Activity log rows deleted per statement (VM-1505): each batch is its own short write transaction. */
+export const EVENTS_GC_BATCH = 2000;
 
 /**
  * `gc` job (SPEC §17.20): removes expired idempotency keys and entity history older than the configured retention
  * (`history.retention_days`, SPEC §17.18; null = keep all), expired artifacts (task 155) and transcripts past
- * `transcripts.keep_per_mode` (task VM-7) and node resource history past its retention (task VM-310), the master's own memory history (task VM-723) and the database statistics history (task VM-1135) too. More collectors join as their data appears.
+ * `transcripts.keep_per_mode` (task VM-7), activity log entries older than `activity.retention_days` (VM-1505, in
+ * batches of `EVENTS_GC_BATCH` with a yield between them, so API writes interleave) and node resource history past its retention (task VM-310), the master's own memory history (task VM-723) and the database statistics history (task VM-1135) too. More collectors join as their data appears.
  */
 export function gcRunner(
-  repos: Pick<Repositories, 'idempotency' | 'history' | 'config'>,
+  repos: Pick<Repositories, 'idempotency' | 'history' | 'config' | 'events'>,
   now: () => number = Date.now,
   /** Artifact retention (task 155). */
   artifacts?: { gc(): Promise<{ removed: number; bytes: number; kept_for_open_tasks: number }> },
@@ -23,6 +26,8 @@ export function gcRunner(
   masterHistory?: { gc(): Record<string, number> },
   /** Database statistics history (task VM-1135), same retention. */
   dbStats?: { gc(): Record<string, number> },
+  /** Activity log rows per delete statement (tests). */
+  eventsBatch = EVENTS_GC_BATCH,
 ): JobRunner {
   return async ({ progress, log, signal }) => {
     signal.throwIfAborted();
@@ -33,14 +38,17 @@ export function gcRunner(
     let retention: Record<string, number | null>;
     /** Transcripts kept per mode per project; undefined = config invalid, retention skipped. */
     let keepTranscripts: number | null | undefined;
+    /** Activity log retention in days; null = keep all, undefined = config invalid. */
+    let eventDays: number | null | undefined;
     try {
       const global = repos.config.get()?.data as ConfigOverrides | undefined;
       const config = resolveConfig(global ? { global } : {}).config;
       retention = config.history.retention_days;
       keepTranscripts = config.transcripts.keep_per_mode;
+      eventDays = config.activity.retention_days;
     } catch {
       retention = {};
-      log('global config invalid: history and transcript retention skipped');
+      log('global config invalid: history, activity log and transcript retention skipped');
     }
     const history: Record<string, number> = {};
     for (const entity of HISTORY_ENTITIES) {
@@ -49,6 +57,21 @@ export function gcRunner(
       const before = new Date(now() - days * DAY_MS).toISOString();
       history[entity] = repos.history.purge(entity, before);
       log(`${entity} history older than ${days} days removed: ${history[entity]}`);
+    }
+    let eventsPurged: number | undefined;
+    if (eventDays) {
+      progress(60, 'activity log');
+      const before = new Date(now() - eventDays * DAY_MS).toISOString();
+      eventsPurged = 0;
+      for (;;) {
+        signal.throwIfAborted();
+        const removed = repos.events.deleteBefore(before, eventsBatch);
+        eventsPurged += removed;
+        if (removed < eventsBatch) break;
+        // Let queued requests write between batches.
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      log(`activity log entries older than ${eventDays} days removed: ${eventsPurged}`);
     }
     let artifactsResult: { removed: number; bytes: number; kept_for_open_tasks: number } | undefined;
     if (artifacts) {
@@ -106,6 +129,7 @@ export function gcRunner(
     return {
       idempotency_keys_purged: purged,
       history_purged: history,
+      ...(eventsPurged !== undefined ? { events_purged: eventsPurged } : {}),
       ...(artifactsResult ? { artifacts: artifactsResult } : {}),
       ...(transcriptsResult ? { transcripts: transcriptsResult } : {}),
       ...(nodeHistoryResult ? { node_history_purged: nodeHistoryResult } : {}),

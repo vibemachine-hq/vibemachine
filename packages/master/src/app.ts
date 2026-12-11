@@ -220,7 +220,8 @@ import { renameInLayers, type ConfigRef } from './config/refs.js';
 import { clearDeletedRefs } from './config/cleanup.js';
 import { gcRunner, JobService } from './jobs/index.js';
 import { registerProjectRoutes } from './api/projects.js';
-import { registerProjectArchiveRoutes } from './api/project-archive.js';
+import { registerProjectArchiveRoutes, registerSettingsArchiveRoutes } from './api/project-archive.js';
+import { SettingsArchiver } from './config/settings-archive.js';
 import { ProjectExporter } from './projects/export.js';
 import { ConfigSync } from './projects/config-sync.js';
 import { TemplateService } from './projects/template-service.js';
@@ -231,6 +232,7 @@ import { RepoHistory } from './projects/history.js';
 import { WorkshopSleep } from './projects/workshop.js';
 import { repairProviderAccess } from './projects/provider-access.js';
 import { registerSecretRoutes } from './api/secrets.js';
+import { ProjectSecretNeeds } from './projects/secret-needs.js';
 import { registerTaskRoutes } from './api/tasks.js';
 import { registerBrowserRoutes } from './api/browsers.js';
 import { BrowserService } from './browsers/service.js';
@@ -1539,6 +1541,7 @@ export async function buildApp({
               : existsSync(join(env.dataDir, 'master.key'))
                 ? 'data_dir'
                 : 'none',
+          dbPath: env.dbPath,
           version: VERSION,
           now,
         })
@@ -2609,6 +2612,32 @@ export async function buildApp({
     const off = bus.subscribe((event) => retrospectives.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
+  // Missing secrets or git provider hold a project's runs (task VM-1517) with one inbox item, until they exist.
+  const secretNeeds =
+    db && secretVault
+      ? new ProjectSecretNeeds({
+          repos: db.repos,
+          secrets: secretVault,
+          ...(gitProviders ? { gitProviders } : {}),
+          createItem: (input) => {
+            if (!inboxService) throw new Error('inbox not ready');
+            return inboxService.create(input, null, { kind: 'controller', actor: 'system' });
+          },
+          resolveItem: (item) => inboxService?.resolve(item, { kind: 'controller', actor: 'system' }),
+        })
+      : undefined;
+  if (secretNeeds && bus) {
+    const off = bus.subscribe((event) => {
+      // Stored rows of types without a WS payload travel as `activity` with the row as data.
+      const type = event.type === 'activity' ? (event.data as { type?: string } | undefined)?.type : event.type;
+      if (!type || !/^(secret|repo|mcp|automation|project|config|git_provider)\./.test(type)) return;
+      const project = event.project_id ? db?.repos.projects.get(event.project_id) : undefined;
+      if (project) secretNeeds.reconcile(project);
+      else if (!event.project_id) secretNeeds.reconcileAll();
+    });
+    app.addHook('onClose', async () => void off());
+    app.addHook('onReady', async () => secretNeeds.reconcileAll());
+  }
   // Repeated identical setup failures hold the project's loop (task VM-49).
   const setupHold = db
     ? new SetupHoldMonitor({
@@ -2713,6 +2742,7 @@ export async function buildApp({
           ? { limitFallback: (project: Project, provider: Provider) => limitPolicy.fallbackAllowed(project, provider) }
           : {}),
         ...(budgetMonitor ? { budgetHold: (project: Project) => budgetMonitor.holdMessage(project) } : {}),
+        ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       })
     : undefined;
   // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
@@ -3048,8 +3078,10 @@ export async function buildApp({
       },
       // A test session beside dev (VM-183) waits for in-flight merges of ended runs.
       merging: (projectId: string) => runMerges?.busy(projectId) ?? false,
-      // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait.
-      testBacklog: (projectId: string) => unclaimedReview(db.repos, projectId),
+      // Parallel test sessions (VM-333) start while enough unclaimed review tasks wait — ones a test run can take
+      // (VM-1540: not those behind a held merge or a pending dependency).
+      testBacklog: (projectId: string) =>
+        Math.min(unclaimedReview(db.repos, projectId), new TaskService({ db, laneScope }).testableCount(projectId)),
       // Side modes (VM-112): a side run starts only when a task of its types is ready.
       sideWork: (project, mode) => new TaskService({ db }).next(project.id, mode).task !== null,
       // Design variants (VM-504): splits designs into variant subtasks and lists those to start, one run each.
@@ -3073,6 +3105,7 @@ export async function buildApp({
           }
         : {}),
       ...(setupHold ? { setupHold: (project: Project) => setupHold.heldBy(project)?.reason ?? null } : {}),
+      ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       pauseState: (project: Project) => pauseState(db.repos, project, (id) => runMerges?.busy(id) ?? false, now()),
       ...(nodeService ? { hasNodes: () => nodeService.connectedNodes().length > 0 } : {}),
       // Runs that cannot start for a reason the owner must fix (task VM-117): one `health` item per episode (VM-125).
@@ -3827,7 +3860,23 @@ export async function buildApp({
       if (db && tokenService) registerTokenRoutes(api, { repos: db.repos }, tokenService, bus);
       if (db) registerActivityRoutes(api, { repos: db.repos });
       if (db && projectService)
-        registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets);
+        registerProjectRoutes(api, { repos: db.repos }, projectService, projectTrash, inlineSecrets, secretNeeds);
+      if (db && integrationService && configService) {
+        // Master settings export / import for a new install (SPEC §17.16.1, task VM-1543).
+        registerSettingsArchiveRoutes(
+          api,
+          { repos: db.repos },
+          new SettingsArchiver({
+            db,
+            integrations: integrationService,
+            config: configService,
+            prompts: new PromptService({ db, ...(bus ? { events: bus } : {}) }),
+            newId,
+            ...(secretVault ? { secrets: secretVault } : {}),
+            ...(bus ? { events: bus } : {}),
+          }),
+        );
+      }
       if (db && projectService) {
         // Project export / import (SPEC §17.16, task VM-23); repo history as git bundles (task VM-774).
         const repoHistory =
@@ -3839,6 +3888,7 @@ export async function buildApp({
             db,
             transcripts: transcriptStore,
             history: repoHistory,
+            providerKind: (projectId) => projectGit.forProject(projectId).name,
             ...(secretVault ? { redactor: secretVault.redactor } : {}),
             ...(bus ? { events: bus } : {}),
           }),
@@ -3848,6 +3898,12 @@ export async function buildApp({
             transcripts: transcriptStore,
             history: repoHistory,
             newId,
+            gitFor: projectGit,
+            // The global controller's workspace goes into the internal project (VM-1542).
+            ...(globalController
+              ? { internal: { current: () => globalController.project(), ensure: () => globalController.ensure() } }
+              : {}),
+            ...(gitProviders ? { gitProviders } : {}),
             ...(secretVault ? { secrets: secretVault } : {}),
             ...(bus ? { events: bus } : {}),
           }),
@@ -5890,7 +5946,7 @@ export async function buildApp({
         });
       }
       if (db && mcpService) registerMcpRoutes(api, { repos: db.repos }, mcpService, jobs);
-      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups);
+      if (db && jobs) registerJobRoutes(api, { repos: db.repos }, jobs, backups, (e) => bus?.publish(e));
       // Waits (task VM-809): the MCP wait_for tool and API clients without their own polling loop.
       if (db) registerWaitRoutes(api, { repos: db.repos });
       if (db && dbMaintenance) registerDbMaintenanceRoutes(api, { repos: db.repos }, dbMaintenance);

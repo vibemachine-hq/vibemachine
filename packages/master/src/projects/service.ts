@@ -418,9 +418,9 @@ export class ProjectService {
     }
     if (!this.opts.gitFor) throw HttpError.badRequest('this master has one git provider', { field: 'provider' });
     const { name, git } = this.opts.gitFor.forNewProject(providerName);
-    if (project.git_provider === name) {
-      throw HttpError.conflict(`${project.slug} is on the ${name} git provider already`);
-    }
+    // Onto its own provider (VM-1544): connects the repos it hosts, e.g. after an import that named a provider this
+    // master did not have yet; 409 when nothing would change.
+    const same = project.git_provider === name;
     const { projects, repos, gitLinks } = this.opts.db.repos;
     const old = this.opts.gitFor.forProject(project.id);
     const hosts = (g: GitProvider, remote: string) =>
@@ -455,7 +455,11 @@ export class ProjectService {
         provider_access: hosted,
       });
     }
-    const links = gitLinks?.list({ project_id: project.id }).length ?? 0;
+    if (same && report.every((r) => r.provider_access === r.provider_access_before)) {
+      throw HttpError.conflict(`${project.slug} is on the ${name} git provider already`);
+    }
+    // The same provider's links name the same objects: they stay.
+    const links = same ? 0 : (gitLinks?.list({ project_id: project.id }).length ?? 0);
     const result = (p: Project, dryRun: boolean): ProjectGitProviderMoveResult => ({
       dry_run: dryRun,
       from: project.git_provider ?? '',
@@ -479,13 +483,15 @@ export class ProjectService {
         const row = rows.find((x) => x.name === r.name)!;
         if (row.provider_access !== r.provider_access) repos.update(row.id, { provider_access: r.provider_access });
       }
-      gitLinks?.removeForProject(project.id);
+      if (!same) gitLinks?.removeForProject(project.id);
       const moved = projects.update(project.id, { git_provider: name }) ?? project;
       this.opts.events?.publish({
         type: 'project.updated',
         project_id: project.id,
         actor: opts.actor ?? 'system',
-        summary: `${project.name} moved from the ${project.git_provider ?? 'default'} git provider to ${name}`,
+        summary: same
+          ? `${project.name}'s repos connected to its ${name} git provider`
+          : `${project.name} moved from the ${project.git_provider ?? 'default'} git provider to ${name}`,
         data: {
           fields: ['git_provider'],
           from: project.git_provider,

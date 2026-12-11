@@ -9,7 +9,13 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ClaudeCodeAdapter } from '../src/claude.js';
 import { CodexAdapter } from '../src/codex.js';
 import { renderMcpConfig, type McpServerSpec } from '../src/mcp.js';
-import { CLAUDE_MOCK_VERSION, CODEX_MOCK_VERSION, installMockTools, parseScenario } from '../testkit/index.mjs';
+import {
+  CLAUDE_MOCK_VERSION,
+  CODEX_MOCK_VERSION,
+  delayMs,
+  installMockTools,
+  parseScenario,
+} from '../testkit/index.mjs';
 
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const fixtureLines = (provider: string, name: string) =>
@@ -559,6 +565,34 @@ describe('scenario DSL', () => {
     expect(records.some((rec) => rec.prompt === 'build it')).toBe(true);
     expect(records[0].argv).toContain('--strict-mcp-config');
   });
+});
+
+describe('mock CLIs: the time scale of delay steps (VM-1495)', () => {
+  it('delayMs scales by VIBEM_MOCK_TIME_SCALE; unset, empty or invalid keeps the real delay', () => {
+    expect(delayMs(3000, {})).toBe(3000);
+    expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: '' })).toBe(3000);
+    expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: '0.01' })).toBe(30);
+    expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: '0' })).toBe(0);
+    expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: '2' })).toBe(6000);
+    expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: 'fast' })).toBe(3000);
+    expect(delayMs(3000, { VIBEM_MOCK_TIME_SCALE: '-1' })).toBe(3000);
+  });
+
+  for (const provider of ['claude', 'codex'] as const) {
+    it(`${provider}: a scaled delay step finishes early, an unscaled one waits`, async () => {
+      const adapter = provider === 'claude' ? claude : codex;
+      const scenario = JSON.stringify({ steps: [{ text: 'before' }, { delay: 1500 }, { text: 'after' }] });
+      let t = Date.now();
+      const fast = await run(adapter, { cwd: workdir() }, scenario, { extraEnv: { VIBEM_MOCK_TIME_SCALE: '0.01' } });
+      const fastMs = Date.now() - t;
+      expect(ofKind(fast.events, 'text').map((e) => e.text)).toEqual(['before', 'after']);
+      t = Date.now();
+      const real = await run(adapter, { cwd: workdir() }, scenario);
+      expect(Date.now() - t).toBeGreaterThanOrEqual(1500);
+      expect(ofKind(real.events, 'text').map((e) => e.text)).toEqual(['before', 'after']);
+      expect(fastMs).toBeLessThan(1500);
+    });
+  }
 });
 
 function safeJson(line: string) {

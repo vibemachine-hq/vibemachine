@@ -80,7 +80,7 @@ const HELD_REPOS = /^Held repos: (.+)$/m;
 
 /**
  * The untrusted input a run worked with (task VM-856): untrusted tasks it held or acted on (VM-844) and untrusted
- * integration results it read (`integration.called` with `untrusted`), one line each; empty = trusted.
+ * integration results it read (`integration.called` with `untrusted`), one line each with why (VM-1538); empty = trusted.
  */
 export function untrustedSources(
   repos: Pick<Repositories, 'tasks'> & Partial<Pick<Repositories, 'events'>>,
@@ -98,8 +98,16 @@ export function untrustedSources(
     // An answer that reached the run: a result, or a tool's error text (VM-1306); refused or rate-limited calls did not.
     if (e.type !== 'integration.called' || e.data?.untrusted !== true) continue;
     if (!['ok', 'tool_error', 'error'].includes(String(e.data.status))) continue;
+    const op = String(e.data.op);
     const target = typeof e.data.target === 'string' && e.data.target ? ` on ${e.data.target}` : '';
-    calls.add(`integration ${String(e.data.integration)} ${String(e.data.op)}${target}`);
+    // Why it is untrusted (VM-1538): the op's own verdict (e.g. a fork pull request's CI run), else its kind of answer.
+    const why =
+      typeof e.data.trust_reason === 'string' && e.data.trust_reason
+        ? e.data.trust_reason
+        : op.startsWith('mcp:')
+          ? 'answers of an MCP server not marked trusted'
+          : 'text from outside the project';
+    calls.add(`integration ${String(e.data.integration)} ${op}${target} — ${why}`);
   }
   out.push(...[...calls].slice(0, 30));
   return out;

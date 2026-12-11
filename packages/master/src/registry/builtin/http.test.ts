@@ -355,6 +355,9 @@ describe('built-in registry: manifests and tags', () => {
   });
 
   it('the catalog lists repositories (owner) with paging', async () => {
+    // Pushing the same image again is idempotent: each test pushes what it reads (VM-1528).
+    await pushImage('ns/app', 'v1');
+    await pushImage('vibemachine/vibemachine', '1.0.0-arm64');
     const body = (await (await req('/v2/_catalog')).json()) as { repositories: string[] };
     expect(body.repositories).toContain('ns/app');
     expect(body.repositories).toContain('vibemachine/vibemachine');
@@ -375,6 +378,7 @@ describe('built-in registry: manifests and tags', () => {
 
 describe('built-in registry: in-process fetch, usage and garbage collection', () => {
   it('the master reaches its own registry in process with a minted token', async () => {
+    await pushImage('ns/app', 'v1');
     const f = inProcessFetch(
       () => app,
       () => basic(tokens.mint({ sub: 'master', repos: ['*'], actions: ['pull'], catalog: true, ttlMs: 60_000 })),
@@ -389,6 +393,7 @@ describe('built-in registry: in-process fetch, usage and garbage collection', ()
   });
 
   it('collect removes unreferenced blobs past the grace period and keeps referenced ones', async () => {
+    await pushImage('ns/app', 'v1');
     const img = await pushImage('gc/app', 'v1', Buffer.from('gc layer'));
     const orphan = await pushBlob('gc/app', Buffer.from('orphan layer'));
     const before = await store.usage();

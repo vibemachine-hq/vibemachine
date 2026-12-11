@@ -1,6 +1,7 @@
 import { routes } from '@vibem/shared';
 import type { FastifyInstance } from 'fastify';
 import { HttpError } from '../errors.js';
+import type { SettingsArchiver } from '../config/settings-archive.js';
 import type { ProjectExporter } from '../projects/export.js';
 import type { ProjectImporter } from '../projects/import.js';
 import { actorOf } from './actor.js';
@@ -21,4 +22,19 @@ export function registerProjectArchiveRoutes(
     return archive;
   });
   registerRoute(api, routes.importProject, deps, ({ body, principal }) => importer.import(body, actorOf(principal)));
+}
+
+/** `GET /settings/export`, `POST /settings/import` (SPEC §17.16.1, task VM-1543; owner only). */
+export function registerSettingsArchiveRoutes(
+  api: FastifyInstance,
+  deps: RegisterDeps,
+  archiver: SettingsArchiver,
+): void {
+  registerRoute(api, routes.exportSettings, deps, ({ principal, reply }) => {
+    void reply.header('content-disposition', 'attachment; filename="vibemachine.vibem-settings.json"');
+    return archiver.export(actorOf(principal));
+  });
+  registerRoute(api, routes.importSettings, deps, ({ body, principal }) =>
+    archiver.import(body.archive, actorOf(principal), body.dry_run === true),
+  );
 }

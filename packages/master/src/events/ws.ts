@@ -11,7 +11,7 @@ import { matches, REPLAY_LIMIT, type EventBus, type EventFilter } from './bus.js
 
 /** Close codes (4000–4999 are application-defined). */
 export const WS_CLOSE = {
-  /** The client is too far behind (`since_seq` older than the replay window): reload state, reconnect without it. */
+  /** The client is too far behind (`since_seq` older than the replay window or the oldest kept event): reload state, reconnect without it. */
   resyncRequired: 4410,
   /** Send buffer overflow: reconnect with `since_seq` of the last event received. */
   slowConsumer: 1013,
@@ -163,7 +163,8 @@ export function registerEventsWs(api: FastifyInstance, opts: EventsWsOptions): v
       // Replay and subscribe in one synchronous step: publishing is synchronous too, so nothing falls in between.
       if (sub.sinceSeq !== undefined) {
         const backlog = bus.replay(sub.sinceSeq, sub.filter, REPLAY_LIMIT + 1);
-        if (backlog.length > REPLAY_LIMIT) {
+        // Too far behind, or behind the oldest kept event (pruned by retention, VM-1505): the client reloads state.
+        if (backlog.length > REPLAY_LIMIT || bus.pruned(sub.sinceSeq)) {
           socket.close(WS_CLOSE.resyncRequired, 'too far behind; reload state and reconnect without since_seq');
           return;
         }

@@ -293,7 +293,15 @@ describe('vibem self-update (task VM-583)', () => {
     expect(sys.links.has(`${P}/previous`)).toBe(false);
     expect(sys.files.has(`${P}/releases/1.1.0/VERSION`)).toBe(false);
     expect(leftovers()).toEqual([]);
-    expect(sys.execs.at(-1)).toBe('systemctl restart vibemachine-master.service');
+    // The backup from before the update goes back before the old release starts (VM-1485).
+    expect(sys.execs.slice(-4)).toEqual([
+      'install.sh --prefix /opt/vibemachine --data /var/lib/vibemachine --etc /etc/vibemachine --bin /usr/local/bin ' +
+        '--systemd-dir /etc/systemd/system',
+      'systemctl stop vibemachine-master.service',
+      'vibem-master restore /var/lib/x/backups/b1 --force',
+      'systemctl restart vibemachine-master.service',
+    ]);
+    expect(log.join('\n')).toMatch(/restoring the backup \/var\/lib\/x\/backups\/b1/);
     // install.conf names the restored release again, not the failed one (VM-668).
     expect(sys.files.get(CONF)).toBe(confText());
     expect(log.join('\n')).toMatch(/rolling back to 1.0.0[\s\S]*rolled back: 1.0.0 runs again/);

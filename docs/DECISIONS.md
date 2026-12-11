@@ -861,13 +861,14 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   free, and `vibem config set prompt_builder.dev.full_gate never` is the "build" command (no separate `vibem prompt
   build`). Block texts are code (tested, versioned with VibeMachine); owners who want different wording edit the
   mode prompt in the prompt store as before, which then replaces the built-in blocks.
-- 2026-11-26 (task 56, M3 acceptance): the fake-provider acceptance is `packages/master/test/m3-acceptance.e2e.test.ts`
-  (in the gate, ~2.5 min of which 1 min is the shortest stall cooldown): 5 tasks reach `done` unattended with dev/test
-  alternation, test verification, a stall + cooldown, a simulated limit, a merge run on a forced conflict and a gated
-  approval. The real variant `m3-real.e2e.test.ts` (`VIBEM_IT_DOCKER=1 VIBEM_IT_REAL=codex`) runs one task through the
-  real loop in Docker with Codex `gpt-6-luna`/low and the owner's node login: passed 2026-11-26 with 3 tiny runs (dev
-  15.4k/0.5k tokens + commit, dev 14.2k/0.7k → review, test 10.8k/0.3k → verified, merged to main). A full 5-task real
-  loop would cost ~12 runs, beyond "a few per session"; the fake variant covers the mechanics.
+- 2026-12-10 (task VM-1491, supersedes the 2026-11-26 task 56 M3 acceptance): the fake-provider loop behavior is
+  covered by focused scenarios in `packages/master/test/scenarios.e2e.test.ts`: dev/test verification, stall, usage
+  limits, merge conflicts and a one-task gated deploy. Do not retain the aggregate five-task acceptance test; it
+  repeated those cases and waited through a real-minute stall cooldown. The real variant `m3-real.e2e.test.ts`
+  (`VIBEM_IT_DOCKER=1 VIBEM_IT_REAL=codex`) runs one task through the real loop in Docker with Codex
+  `gpt-6-luna`/low and the owner's node login: passed 2026-11-26 with 3 tiny runs (dev 15.4k/0.5k tokens + commit,
+  dev 14.2k/0.7k → review, test 10.8k/0.3k → verified, merged to main). A full 5-task real loop would cost ~12 runs,
+  beyond "a few per session"; the focused fake scenarios cover the mechanics.
 - 2026-11-26 (task 56): two loop fixes the acceptance found. (1) A merge task the merge run hands to `review` is
   verified by a **test run** like any other task (`tasks/next?mode=test` includes merge tasks in review; ready merge
   tasks still go only to merge runs) — before, it stayed in review forever and the project idled. (2) A run's **own
@@ -4479,3 +4480,109 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   in the handoff, so runs and the controller see which tests failed without the owner pasting the log. The tail and
   highlights are cut on the master (timestamps and colours removed, at most five jobs and 96 KiB each) rather than
   handing over whole logs, which run to megabytes; the download redirect is followed without the token.
+- **2026-12-10 — Release notes since the previous release (task VM-1477).** Owner request: every release and
+  pre-release says what changed — a release since the previous release (all nightlies together), a nightly since the
+  previous pre-release. One generator (`scripts/release.mjs changes`) groups the commits between two refs by task key
+  into Security, Features, Fixes and Other and folds tests/CI/release chores into a count. A release no longer needs a
+  hand-written CHANGELOG.md section (one written by hand still wins): the Release workflow generates it, with the
+  `## Unreleased` notes on top, and commits it to develop afterwards, because the tag's commit on main cannot change
+  and the version bump is automatic (VM-1479). Task titles are only used where the task list is at hand (`--tasks`);
+  in GitHub Actions the commit subjects name the entries.
+- **2026-12-10 — Nightlies are GitHub pre-releases (task VM-1476).** Owner decision: every nightly published from
+  main keeps its own tag `X.Y.Z-nightly.YYYYMMDD` and gets a GitHub pre-release (never Latest) with the release files
+  and the notes since the previous pre-release, published by images.yml's *Nightly pre-release* job right after its
+  images, so it never exists without them. The moving git tag `nightly` is removed: the update check takes a
+  nightly's notes and commit from its pre-release (the image tag `nightly` stays). The newest 14 nightlies are kept;
+  older ones lose pre-release and git tag together (their GHCR images stay). A second main push on one day moves
+  that day's tag and replaces its pre-release rather than inventing a second version of the day.
+- **2026-12-10 — Versions move by themselves (task VM-1479).** Owner decisions: develop's package.json always carries
+  the version the next release gets. The release pipeline tags main and then moves develop to the next patch (git
+  `set_version`, one commit through the repo host; nothing when develop is ahead already), so nightlies take
+  package.json's version as it is (no next-patch arithmetic, except when main still carries a tagged version) and
+  pressing release again after a nightly releases the next patch. Minor and major versions are the owner's: the
+  `set-version` pipeline (approval) sets a higher version on develop. The files that carry the version are listed in
+  the pipelines (eight today) rather than discovered, so a new package must be added there. The one-line installer
+  uses the latest release's install.sh (`releases/latest/download/install.sh`), never main's; nightlies install by tag.
+- **2026-12-10 — Postgres plan approved; only the quick wins start now (task VM-1066, VM-1520).** Owner decision (global
+  controller chat, inbox item of VM-1066, option a): SQLite stays the default and only database for now. Phase 0a
+  starts now: the `events` indexes (VM-1504) and a 180-day default retention of the activity log, deleted by the daily
+  gc (VM-1505). The async data layer (0b, milestone M24, VM-1506..1510), Postgres for one master (phase 1, M25,
+  VM-1511..1514) and master failover (phase 2, M26, VM-1515) stay in the backlog and start only when a trigger of
+  `docs/proposals/VM-1066-postgres.md` §10 fires: the owner wants a second server, write p95 > 20 ms for a day, lock
+  failures on 3 days, or a database above 5 GB.
+- **2026-12-10 — Several Google subscription accounts rotate like Claude/Codex (task VM-1521, VM-1527).** Owner
+  decision (inbox Q1 of VM-1521, option b, not the recommended a): `gemini` subscription accounts (Antigravity CLI) are
+  not limited to one per installation; several are used in the normal account order, like Claude and Codex accounts.
+  Antigravity's FAQ forbade "automating account rotation" until 2026-11-30 and no longer mentions it; the docs task
+  (VM-1525) keeps the "terms last checked" date so a returning restriction is noticed. The other conditions stand:
+  unmodified `agy`, its token never leaves its own storage, the accounts are the owner's own.
+
+- **2026-12-10 — Test-machine file transfer uses streamed Docker archives (VM-1534).** The run-scoped API transfers Docker tar archives over protocol 46 in bounded chunks with acknowledgements, enforcing run ownership before node access. This keeps large files out of exec arguments and avoids buffering the archive in the master.
+
+- **2026-12-10 — Test-machine CLI file copy streams one file at a time (VM-1535).** `vibem test-machine cp <local> <id>:/path` and its reverse use the streamed run-scoped archive API; local files are packed/unpacked as a single USTAR entry without buffering the payload.
+
+- **2026-12-10 — e2e in tiers: @smoke + affected by default, the full suite nightly (task VM-1437).** Supersedes the
+  VM-212 rule that test runs and merge runs force the full e2e suite. The gate's default e2e tier runs every `@smoke`
+  test plus the tests the change affects (each once); when the affected tests cannot be told it runs `@smoke` only.
+  The full suite (`VIBEM_GATE_E2E=all`) runs in the GitHub Nightly gate, whose failures the CI-failure intake
+  (VM-1382/VM-1402) files as tasks; its JSON reports are kept as a workflow artifact.
+- **2026-12-11 — CI output of our own workflows on protected refs is trusted (task VM-1538).** Since `vibem ci logs`
+  (VM-1382) every run that read CI logs had its merge held as untrusted input (VM-856), although the logs were output of
+  the project's own code on develop/main (controller review of the held runs of 2026-12-10). Now the CI ops judge each
+  answer: a CI run started by `push`, `schedule` or `workflow_dispatch` of the repo itself (not a fork) on its default
+  or merge branch, `main`, `master` or a release tag `v…` is trusted; everything else — fork pull requests, other
+  `pull_request*` events, other branches — stays untrusted and holds the merge. Only writers of the repo (or its own
+  schedule) can start trusted runs, which is the same trust their pushes already have. No actor allow-list: the host
+  does not tell the project's App/owner apart reliably, and a writer can push code anyway. The untrusted-merge card says
+  why each source is untrusted. The CI-failure intake follows the same rule: a fork's failed workflow job, even on a
+  branch named `develop`, files no task (when its run cannot be read, only a failure at the branch head counts).
+- **2026-12-11 — No test run for review tasks no test run can take (task VM-1540).** Review tasks behind a merge held
+  for the owner's review (VM-856) made the scheduler start test runs that ended within seconds ("no actionable task"),
+  in waves stopped only by the stall cooldown, each wave raising "runs without progress" items (2026-12-10/11, holds
+  VM-1532/VM-1536). The mode choice now counts only review tasks a test run can take: with review tasks but no test work,
+  test is not due on the counters and waits with the reason (`inputs.test_held`), the held-merge card being the one item;
+  the next pass after the owner's merge starts the test. A test is no longer due merely because dev runs ended since the
+  last one while every review task is held — the suites run again with the next verifiable work.
+- **2026-12-11 — Project archives carry notes, pipelines, follow-ups and git links (task VM-1541).** The reinstall
+  rehearsal (VM-1482) lost task notes and the project's pipelines. The archive (still format version 1: older archives
+  read the new arrays as empty) gains `task_notes`, `pipelines`, `followups` (waiting ones) and `git_links`. Imported
+  pipelines arrive disabled: an import beside its source (a copy on the same master, or both masters up during a move)
+  must not let merge/tag/schedule triggers deploy twice; the import note names them. Links travel only for repos kept on
+  the same remote, which also stops the issue intake from re-filing their open issues. Chat requests, config-sync state
+  and `answered:` follow-ups stay behind as live state; SPEC §17.16 lists what stays.
+- **2026-12-11 — Project-specific test rules stay out of the generic dev harness (task VM-1547).** VM-1498 put this
+  repo's unit-test rules (memoryDb template, rights.e2e rows, …) into the dev harness every project's runs get, which
+  broke its token budget and its fingerprint list in the Nightly. They live in `CLAUDE.md` only; the VM-1498 prompt's
+  fingerprint stays upgradable. Also: a backup with nothing to back up (or an unknown built-in repo) fails at once
+  instead of retrying (`permanent`), so `vibem backup --wait` no longer polls through the retry delay.
+- **2026-12-11 — The global controller's workspace exports and imports into the internal project (task VM-1542).**
+  The reinstall (VM-1482) would lose it: export refused the internal project. It now exports (marked
+  `source.internal`) and imports only into the target's internal project, never as a second "internal" or an ordinary
+  project. Its workspace history replaces the target's branches by a forced push: on the fresh master of a reinstall
+  that is only the template seed, and an owner importing the global controller's archive asks for exactly that state.
+  Rows are added (task numbers continue), and a name/key clash refuses the whole import (409) instead of merging.
+- **2026-12-11 — Selective archives and import into an existing project (task VM-1487).** Parts are coarse (settings,
+  prompts, skills, mcp, automations, pipelines, lanes, milestones, tasks, memory, history) and repos always travel, so
+  any archive still makes a new project. Import into an existing project never overwrites rows: what it has by name,
+  key or title stays and the archived copy is dropped (the preview counts them); only the config is merged (archive
+  wins per key) or, on request, replaced. Updating rows in place (prompt versions, pipeline definitions) was left out:
+  it needs per-entity rules and a review UI the owner did not ask for; deleting and re-adding would lose their history.
+- **2026-12-11 — Master settings travel in their own archive (task VM-1543).** `vibem settings export|import` carries
+  the global config, integrations, global prompts, skills, MCP servers, automations, schedules, pipelines and node
+  settings; users and tokens do not. Import only adds: what exists stays (a global prompt gets a new version, never
+  loses one). The task asked for integrations with a missing secret to "arrive disabled"; the integration service
+  refuses dangling secret names by design, so they are skipped with the reason instead and a second
+  import after the secrets file creates them. Integrations restricted to projects not yet imported arrive disabled
+  (restricting them to nothing would open them to every project). Danger switches never travel.
+- **2026-12-11 — An imported project keeps a missing git provider's name (task VM-1544).** Importing an archive whose
+  external provider is not on this master used to leave the project on the built-in git, so nothing held its runs.
+  It now keeps the archived provider name: the needs-secrets hold (VM-1517) names it until the integration exists.
+  The repos stay without provider access meanwhile (no other provider's credential reaches them), and `move-git` onto
+  the project's own provider is allowed when it changes some repo's access (it connects them; same provider, so the
+  PR/issue links stay). The hold clears when the integration exists, before `move-git`: the import note and the
+  install guide name both steps.
+- **2026-12-11 — Older archives: only `builtin` is the built-in git (task VM-1545).** Archives from before VM-1519
+  record no provider kind, and import used to provision every provider-hosted repo anew from them, silently moving a
+  Gitea repo into the new master's built-in git (against the owner decision of VM-1519). The built-in git's provider is
+  always named `builtin`, so an archive without the kind now counts only that name as built-in: other providers' repos
+  are connected again by URL, their bundles are not pushed, and a note names them (`--remote` links elsewhere).

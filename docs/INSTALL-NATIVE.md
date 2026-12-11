@@ -7,6 +7,27 @@ The release bundle carries its own Node.js 22 and the image's gitleaks (`<prefix
 unit sets `VIBEM_GITLEAKS` to it for the mirror pre-push scan, VM-906; a `VIBEM_GITLEAKS` in `vibemachine.env` wins);
 nothing else is installed.
 
+## One line (recommended)
+
+```sh
+curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/download/install.sh | sudo sh -s -- --native
+curl -fsSL …/install.sh | sudo sh -s -- --native --role node --master http://192.0.2.10:3100 --token <join token>
+```
+
+`install.sh --native` (task VM-1484) installs the latest release (`--version vX.Y.Z`, `X.Y.Z-nightly.YYYYMMDD` or
+`nightly` for another): it downloads the release asset `vibemachine-<version>-linux-<arch>.tar.gz` and its `.sha256`,
+refuses a bundle that does not match, and runs the bundle's `install.sh` below. `--role master` (the default) installs
+`master+node`, `--role node` a node that joins (`--master`, `--token`, `--ca-sha256`, `--name` as printed by the
+master's Nodes › Add node). `--port`, `--user`, `--memory-max` and `--no-start` are passed on;
+`--native --uninstall [--purge]` runs the installed release's uninstall.
+
+Runs go into Docker containers when Docker is there: without it the one line installs Docker Engine (`apt-get install
+docker.io` on Debian and Ubuntu) and says so; `--no-docker` skips that and runs use the host runtime (systemd
+transient units: weaker isolation), which it says too. On other distributions install Docker Engine first.
+
+Every GitHub release and nightly pre-release since v0.5.1 carries the bundles for amd64 and arm64 (their checksums
+also in `SHA256SUMS`); `.github/workflows/images.yml` cuts them from the published image (`scripts/release-bundles.sh`).
+
 ## Bundle
 
 A bundle per architecture, `vibemachine-<version>-linux-<arch>.tar.gz` with a `.sha256` next to it, is built from the
@@ -20,7 +41,7 @@ The image must carry `/usr/local/bin/gitleaks` (images built since VM-869); the 
 `<version>` is the image's build identity (`0.4.0+3ecb144f`: its version label, else the build stamp it carries), the
 same build its master and nodes report; `--version` overrides it.
 
-## Install
+## Install by hand
 
 ```sh
 sha256sum -c vibemachine-<version>-linux-<arch>.tar.gz.sha256
@@ -52,7 +73,9 @@ The first master start prints the one-time setup code: `journalctl -u vibemachin
 
 ## Upgrade
 
-Run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
+The one line updates in place: `curl -fsSL …/install.sh | sudo sh -s -- --update [--version vX.Y.Z | --channel
+prerelease]` downloads the release's bundle, checks its `.sha256` and runs `vibem self-update` with it (below; a node
+never goes ahead of its master, [`INSTALL.md`](INSTALL.md#updating)). By hand: run `install.sh` of the newer bundle (the role and user are read from the installed settings: `install.conf`, else the role's own unit): the new
 release becomes `current`, the previous one stays as `previous`, data and settings stay, and the services restart.
 Back the master up first (`vibem backup --wait`). Going back by hand: `ln -sfn "$(readlink /opt/vibemachine/previous)"
 /opt/vibemachine/current && systemctl restart vibemachine-master` — with the backup if migrations ran.
@@ -88,6 +111,11 @@ release is not healthy either — restore it with `vibem-master restore`). Paths
 rollback), `--force` reinstalls the running version, `--no-backup` skips the backup, `--json` prints the result.
 Drain a node with runs first (`vibem node drain <name> --wait 1800`: no new runs, it waits for the active ones to end): the restart ends its sessions.
 
+## Moving to a new install
+
+Projects and secrets move the same way for Docker and native installs: project exports with `--repos` and an
+encrypted secrets file (`vibem secret export|import`), see [`INSTALL.md`](INSTALL.md#moving-to-a-new-install).
+
 ## Uninstall
 
 ```sh
@@ -98,7 +126,8 @@ sudo /opt/vibemachine/current/install.sh --uninstall --purge  # also /var/lib/vi
 ## Tests
 
 `scripts/native-install-it.sh` installs a bundle in plain Debian containers: master healthy (its unit's command and
-settings), a node with its own user joining and sending heartbeats, an upgrade keeping data, settings and the
+settings), a node with its own user installed through the one line (`install.sh --native` from a release directory,
+a bundle with a wrong checksum refused first, VM-1484) joining and sending heartbeats, an upgrade keeping data, settings and the
 previous release, `vibem self-update` of the master (from a URL, with a backup; then from its bundle directory) and of
 the node (from a file; then from the master with its node token), a
 refused checksum, rollbacks of a release whose master and node entry points exit at once, and uninstall with and

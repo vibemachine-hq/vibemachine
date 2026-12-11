@@ -1,0 +1,26 @@
+# Node (.nvmrc), pnpm via corepack (version from package.json) and the pnpm store cache: the common start of the gate
+# jobs of ci.yml and nightly.yml (task VM-1497). Run it after actions/checkout. Actions pinned by commit SHA.
+name: Node and pnpm
+description: Node from .nvmrc, pnpm via corepack and the cached pnpm store
+runs:
+  using: composite
+  steps:
+    - name: Node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .nvmrc
+        package-manager-cache: false
+
+    - name: pnpm (corepack, version from package.json)
+      shell: bash
+      run: |
+        corepack enable
+        pnpm --version
+        echo "PNPM_STORE=$(pnpm store path --silent)" >>"$GITHUB_ENV"
+
+    - name: pnpm store cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.PNPM_STORE }}
+        key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}
+        restore-keys: pnpm-store-${{ runner.os }}-${{ runner.arch }}-

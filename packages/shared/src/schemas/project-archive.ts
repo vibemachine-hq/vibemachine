@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PROJECT_ARCHIVE_PARTS, parseArchiveParts } from './archive-parts.js';
 import type { JsonObject } from './common.js';
 import { KeyPrefix, NameText, QueryFlag, Timestamp } from './common.js';
 import { named } from './registry.js';
@@ -30,6 +31,14 @@ export const PROJECT_ARCHIVE_ENTITIES = [
   'runbooks',
   'schedules',
   'pause_points',
+  /** Task notes (task VM-1541), each with its task. */
+  'task_notes',
+  /** Project pipelines (VM-1541): definitions with their secret names; their runs stay on the source. */
+  'pipelines',
+  /** Pending follow-ups (VM-1541); `answered:` ones wait for an inbox item that stays on the source. */
+  'followups',
+  /** Pull requests and synced issues (VM-1541); imported only for repos that stay linked to the same remote. */
+  'git_links',
   'history',
   /** With `artifacts`: the manifest (metadata only, the content stays on the source). Not imported. */
   'artifacts',
@@ -37,6 +46,25 @@ export const PROJECT_ARCHIVE_ENTITIES = [
   'runs',
 ] as const;
 export type ProjectArchiveEntity = (typeof PROJECT_ARCHIVE_ENTITIES)[number];
+
+export const ProjectArchivePart = z.enum(PROJECT_ARCHIVE_PARTS);
+export type ProjectArchivePart = z.infer<typeof ProjectArchivePart>;
+export { PROJECT_ARCHIVE_PARTS, parseArchiveParts };
+
+/** Entities of each part (VM-1487); `repos`, `artifacts` and `runs` follow their own options. */
+export const PROJECT_ARCHIVE_PART_ENTITIES: Record<ProjectArchivePart, readonly ProjectArchiveEntity[]> = {
+  settings: ['runbooks', 'schedules', 'pause_points'],
+  prompts: ['prompts', 'prompt_versions'],
+  skills: ['skills'],
+  mcp: ['mcp_servers'],
+  automations: ['automations'],
+  pipelines: ['pipelines'],
+  lanes: ['lanes'],
+  milestones: ['milestones'],
+  tasks: ['tasks', 'task_notes', 'followups', 'git_links'],
+  memory: ['memories'],
+  history: ['history'],
+};
 
 const Row = z.record(z.string(), z.unknown());
 const Rows = z.array(Row);
@@ -48,6 +76,8 @@ export const ProjectArchiveSecret = named(
     name: z.string(),
     /** Where it is used: `project` (scoped to the project), credentials, `reference`. */
     used_as: z.array(z.enum(['project', 'repo_credential', 'mirror_credential', 'reference'])),
+    /** Where exactly (task VM-1519): `repo app`, `mirror gh of repo app`, `mcp_servers search`, `project config`, … */
+    where: z.array(z.string()).optional(),
   }),
 );
 export type ProjectArchiveSecret = z.infer<typeof ProjectArchiveSecret>;
@@ -91,8 +121,27 @@ export const ProjectArchive = named(
       slug: z.string(),
       key_prefix: z.string(),
       git_provider: z.string().nullable(),
+      /**
+       * Kind of that provider (`builtin`, `gitea`, `github`, …; task VM-1519): only repos of the built-in git are
+       * bundled and provisioned anew on import; an external provider's repos are connected again by URL. Absent in
+       * older archives: their provider-hosted repos are provisioned anew as before.
+       */
+      git_provider_kind: z.string().nullable().optional(),
+      /**
+       * The master's internal project (the global controller's workspace, task VM-1542): import fills this master's
+       * internal project instead of creating one. Absent = an ordinary project.
+       */
+      internal: z.boolean().optional(),
     }),
-    options: z.object({ artifacts: z.boolean(), transcripts: z.boolean(), repos: z.boolean().optional() }),
+    options: z.object({
+      artifacts: z.boolean(),
+      transcripts: z.boolean(),
+      repos: z.boolean().optional(),
+      /** Only the open tasks (not done, verified or cancelled; VM-1487). */
+      open_tasks: z.boolean().optional(),
+    }),
+    /** The parts it holds (VM-1487); absent = every part (older archives). */
+    parts: z.array(ProjectArchivePart).optional(),
     project: Row,
     entities: z
       .object(
@@ -126,6 +175,12 @@ export const ProjectExportQuery = z.object({
   transcripts: QueryFlag.optional(),
   /** Add the git history (bundles) of the repos the provider hosts (task VM-774). */
   repos: QueryFlag.optional(),
+  /** Only these parts, comma-separated (VM-1487; default all). */
+  only: z.string().max(400).optional(),
+  /** Every part but these, comma-separated (VM-1487). */
+  skip: z.string().max(400).optional(),
+  /** Only the open tasks (VM-1487). */
+  open_tasks: QueryFlag.optional(),
 });
 
 /** `POST /projects/import` */
@@ -143,6 +198,14 @@ export const ProjectImport = named(
     remotes: z.record(z.string(), z.string()).optional(),
     /** Only check the archive and report the plan; nothing is created. */
     dry_run: z.boolean().optional(),
+    /**
+     * Into this existing project (id or slug) instead of a new one (VM-1487): its repos stay; config merges (or, with
+     * `settings: replace`, is replaced); rows whose name or key it has are kept; tasks and memory with a title it has
+     * are skipped; the rest is added with new keys.
+     */
+    into: z.string().min(1).max(200).optional(),
+    /** How the archived config meets the existing project's (`into`): `merge` (default; the archive wins per key) or `replace`. */
+    settings: z.enum(['merge', 'replace']).optional(),
   }),
 );
 export type ProjectImport = z.input<typeof ProjectImport>;
@@ -153,11 +216,14 @@ export const ProjectImportRepo = named(
     name: z.string(),
     role: z.string(),
     /**
-     * `provisioned`: the archived repo was hosted by the source's git provider; a new (empty) one is created on the
-     * target's provider (the workspace is seeded from the template). `kept`: an external remote, linked as before.
-     * `remote`: the remote given in `remotes`.
+     * `provisioned`: the archived repo was hosted by the source's built-in git (or, in older archives, any provider);
+     * a new one is created on the target's provider — filled from its bundle (`history`) or, without one, the
+     * workspace seeded from the template. `kept`: connected again to its remote (an external remote or a repo of an
+     * external git provider such as GitHub or Gitea, task VM-1519). `remote`: the remote given in `remotes`.
+     * `internal` (task VM-1542): the internal project's own workspace repo here takes the archived history (its
+     * branches and tags replace the ones there); `skipped`: an archived repo the internal project has no place for.
      */
-    action: z.enum(['provisioned', 'kept', 'remote']),
+    action: z.enum(['provisioned', 'kept', 'remote', 'internal', 'skipped']),
     remote: z.string().nullable(),
     /** A provisioned repo that gets the archive's git history (task VM-774) instead of the template seed. */
     history: z.boolean().optional(),
@@ -175,10 +241,30 @@ export const ProjectImportResult = named(
     repos: z.array(ProjectImportRepo),
     /** Secret names the project uses that this master does not have: add them before runs need them. */
     missing_secrets: z.array(z.string()),
+    /** The same with where each is used (task VM-1519). */
+    missing_secret_uses: z.array(ProjectArchiveSecret).optional(),
     /** Global MCP servers and skills the config names that this master does not have. */
-    missing_refs: z.object({ mcp_servers: z.array(z.string()), skills: z.array(z.string()) }),
+    missing_refs: z.object({
+      mcp_servers: z.array(z.string()),
+      skills: z.array(z.string()),
+      /** The source's external git provider (integration) when this master has none of that name (task VM-1519). */
+      git_providers: z.array(z.string()).optional(),
+    }),
     /** What was adapted (in-progress tasks reset, dropped credentials, …). */
     notes: z.array(z.string()),
+    /** The parts the archive holds (VM-1487). */
+    parts: z.array(ProjectArchivePart).optional(),
+    /**
+     * Import into an existing project (VM-1487): config keys it changes (`modes.dev.effort: "low" → "high"`), and per
+     * entity the archived rows it keeps out because the project has them (same name, key or title).
+     */
+    changes: z
+      .object({
+        config: z.array(z.string()),
+        definition_of_done: z.boolean(),
+        skipped: z.record(z.string(), z.int().nonnegative()),
+      })
+      .optional(),
   }),
 );
 export type ProjectImportResult = z.infer<typeof ProjectImportResult>;

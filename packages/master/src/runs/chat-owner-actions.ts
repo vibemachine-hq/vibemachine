@@ -42,6 +42,8 @@ export const OWNER_ACTION_REFUSED: ReadonlySet<string> = new Set([
   'createRepoPushToken',
   'putSecret',
   'patchSecret',
+  'exportSecrets',
+  'importSecrets',
   'loginAccount',
   'startSetupToken',
   'finishSetupToken',

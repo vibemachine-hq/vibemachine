@@ -14,6 +14,7 @@
  * (re)connects; the node itself removes expired ones (`vibem.expires`) on start and every minute.
  */
 import { createHash } from 'node:crypto';
+import type { Readable } from 'node:stream';
 import type { NodeExecResult, NodeTestMachine, NodeTestMachineRemoved } from '@vibem/shared';
 import {
   NODE_EXEC_OUTPUT_MAX,
@@ -67,16 +68,18 @@ const PATH = '/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin';
  * (`$1` seconds, KILL 10 s later). Positional so the script is never spliced into the wrapper.
  */
 export const TEST_MACHINE_EXEC_WRAPPER =
-  'echo $$ > "/run/vibem-exec-$2.pid" 2>/dev/null; exec timeout -k 10 "$1" sh -c "$0"';
+  'echo $$ > "/run/vibem-exec-$2.pid" 2>/dev/null; exec timeout -k 10 "$1" sh -s';
 
 /** The Docker calls test machines need (a fake in unit tests). */
 export interface TestMachineDocker {
   json<T>(method: string, path: string, body?: unknown, timeoutMs?: number): Promise<T>;
+  putArchive(id: string, path: string, tar: Readable): Promise<void>;
+  getArchive(id: string, path: string): Promise<Readable>;
   execFollow(
     id: string,
     cmd: readonly string[],
     onData: (stream: NodeExecStream, chunk: Buffer) => void,
-    opts?: { user?: string; env?: readonly string[]; idleMs?: number },
+    opts?: { user?: string; env?: readonly string[]; idleMs?: number; stdin?: Buffer },
   ): Promise<number | null>;
   buildImage(context: Buffer, query: string, timeoutMs: number, onLine?: (line: string) => void): Promise<void>;
 }
@@ -372,9 +375,9 @@ export class TestMachines {
     try {
       const running = docker.execFollow(
         row.Id,
-        ['sh', '-c', TEST_MACHINE_EXEC_WRAPPER, input.script, String(input.timeout_s), tag],
+        ['sh', '-c', TEST_MACHINE_EXEC_WRAPPER, 'vibem', String(input.timeout_s), tag],
         (stream, chunk) => sinks[stream].write(chunk),
-        { user: '0:0', env: [`PATH=${PATH}`, 'HOME=/root', 'LANG=C.UTF-8'] },
+        { user: '0:0', env: [`PATH=${PATH}`, 'HOME=/root', 'LANG=C.UTF-8'], stdin: Buffer.from(input.script) },
       );
       // `timeout` ends the script; this only catches a lost exec stream.
       const lost = new Promise<'lost'>((resolve) => {
@@ -405,6 +408,24 @@ export class TestMachines {
       user: `root (test machine ${input.id})`,
       error: error ?? (timedOut ? `took longer than ${input.timeout_s} s` : cancelled ? 'cancelled' : null),
     };
+  }
+
+  /** Streams a tar archive into a path of this run's test machine. */
+  async copyIn(input: { run_id: string; id: string; path: string }, tar: Readable): Promise<void> {
+    const row = await this.find(input.run_id, input.id);
+    if (row.State !== 'running') {
+      throw new TestMachineError('failed', `test machine ${input.id} is ${row.State ?? 'not running'}`);
+    }
+    await this.opts.docker.putArchive(row.Id, input.path, tar);
+  }
+
+  /** Streams a path of this run's test machine as a Docker tar archive. */
+  async copyOut(input: { run_id: string; id: string; path: string }): Promise<Readable> {
+    const row = await this.find(input.run_id, input.id);
+    if (row.State !== 'running') {
+      throw new TestMachineError('failed', `test machine ${input.id} is ${row.State ?? 'not running'}`);
+    }
+    return this.opts.docker.getArchive(row.Id, input.path);
   }
 
   /** Removes a volume only after checking its labels and name again. */

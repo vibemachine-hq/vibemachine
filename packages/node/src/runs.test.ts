@@ -2048,6 +2048,117 @@ describe('RunExecutor steer (task 316)', () => {
       expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
     });
 
+    // VM-1501 (run 01M9GB0D): subagents run in the background by default (no run_in_background); the CLI reports them
+    // as system task events (Claude Code 2.1.337) and starts a turn by itself when they finish.
+    const agentCall = (id: string) =>
+      JSON.stringify({
+        type: 'assistant',
+        message: {
+          content: [{ type: 'tool_use', id, name: 'Agent', input: { description: 'inventory', prompt: 'list x' } }],
+        },
+      });
+    const taskStarted = (id: string, taskId: string) =>
+      JSON.stringify({
+        type: 'system',
+        subtype: 'task_started',
+        task_id: taskId,
+        tool_use_id: id,
+        description: 'inventory',
+        subagent_type: 'general-purpose',
+        is_backgrounded: true,
+        task_type: 'local_agent',
+      });
+    const taskDone = (id: string, taskId: string) =>
+      JSON.stringify({
+        type: 'system',
+        subtype: 'task_notification',
+        task_id: taskId,
+        tool_use_id: id,
+        status: 'completed',
+        output_file: '',
+        summary: 'inventory done',
+      });
+
+    it('a turn after the final result disarms the exit timer; the run ends by its last result (VM-1501)', async () => {
+      executor = new RunExecutor(executorOptions({ leftoverGraceMs: 300, leftoverNoticeMs: 20 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        // An untracked wake-up (a job the node never saw): stdin closes at the result, the exit timer runs.
+        output: [text('waiting for the inventories'), result('waiting')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => inputOf()?.closed === true);
+      runtime.emit([text('both inventories are in, writing the proposal')]);
+      await until(() => holdSteps().some((s) => /^working again after its final result/.test(s ?? '')));
+      // Longer than the grace: still alive while it works.
+      await new Promise((r) => setTimeout(r, 500));
+      expect(exitReport()).toBeUndefined();
+      expect(holdSteps().some((s) => /^killed/.test(s ?? ''))).toBe(false);
+      runtime.emit([tool('Bash', { command: 'git push' }), result('proposal written')]);
+      await until(() =>
+        holdSteps().some((s) => s === 'the turn after the final result ended; waiting for the session to exit'),
+      );
+      runtime.exit(0);
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
+    it('background subagents keep a finished session alive until they report; the turn they wake ends the run (VM-1501)', async () => {
+      executor = new RunExecutor(
+        executorOptions({ backgroundHoldMs: 100, leftoverGraceMs: 150, leftoverNoticeMs: 20 }),
+      );
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [
+          agentCall('ag1'),
+          taskStarted('ag1', 'a1'),
+          agentCall('ag2'),
+          taskStarted('ag2', 'a2'),
+          text('Both inventories are still running in the background.'),
+          result('waiting for them'),
+        ],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => holdSteps().some((s) => /^2 background subagent\(s\) still running: holding/.test(s ?? '')));
+      expect(inputOf().closed).toBe(false);
+      expect(exitReport()).toBeUndefined();
+      // One reports; the other still runs: still held, never stopped.
+      runtime.emit([taskDone('ag1', 'a1')]);
+      await new Promise((r) => setTimeout(r, 250));
+      expect(exitReport(), JSON.stringify(holdSteps())).toBeUndefined();
+      expect(holdSteps().some((s) => /stopping the session/.test(s ?? ''))).toBe(false);
+      runtime.emit([taskDone('ag2', 'a2'), text('both in, verifying'), result('proposal written')]);
+      await until(() => inputOf().closed);
+      runtime.exit(0);
+      await until(() => exitReport() !== undefined);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+      expect(exitReport()!.reason ?? '').not.toMatch(/stopped/);
+    });
+
+    it('a session a subagent woke after its stdin closed is not killed while the subagent runs (VM-1501)', async () => {
+      executor = new RunExecutor(executorOptions({ backgroundHoldMs: 0, leftoverGraceMs: 150, leftoverNoticeMs: 20 }));
+      executor.attach(channel);
+      runtime.script({
+        hang: true,
+        liveAfterEof: true,
+        output: [agentCall('ag1'), taskStarted('ag1', 'a1'), result('waiting')],
+        echo: () => [],
+      });
+      await executor.start(claude());
+      await until(() => holdSteps().some((s) => /^1 background subagent\(s\) still running: waiting/.test(s ?? '')));
+      expect(exitReport()).toBeUndefined();
+      runtime.emit([taskDone('ag1', 'a1'), text('in, writing'), result('written')]);
+      // Done: the next grace ends it like any finished session that does not exit.
+      await until(() => exitReport() !== undefined, 5_000);
+      expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    });
+
     it('a session that exits by itself after its result never reports leftovers (VM-966)', async () => {
       executor = new RunExecutor(executorOptions({ leftoverGraceMs: 300, leftoverNoticeMs: 20 }));
       executor.attach(channel);
