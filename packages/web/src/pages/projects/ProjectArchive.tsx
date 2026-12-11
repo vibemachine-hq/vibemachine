@@ -23,7 +23,7 @@ export const IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 /** What a project archive holds, in the words of the Export card (VM-1257: environments are gone, VM-991). */
 export const ARCHIVE_CONTENTS =
   'config, repos, tasks, milestones, lanes, memory, prompts with their versions, skills, MCP servers, automations, ' +
-  'runbooks, schedules, pause points and history';
+  'runbooks, schedules, pause points, task notes, pipelines, waiting follow-ups, pull request and issue links and history';
 
 export function countsText(counts: Record<string, number>): string {
   const parts = Object.entries(counts)

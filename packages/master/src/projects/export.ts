@@ -1,7 +1,8 @@
 /**
  * Project export (SPEC §17.16, task VM-23): one JSON archive with the project row and the rows of every entity type
  * it owns — repos, milestones, tasks, lanes, memory, prompts with their versions, skills, project MCP servers,
- * automations, runbooks, schedules, pause points and the entity history; optionally the artifact
+ * automations, runbooks, schedules, pause points, task notes, pipelines, waiting follow-ups, git links (pull requests and
+ * synced issues) and the entity history; optionally the artifact
  * manifest and the finished runs with their transcripts. Rows are the database rows (column names = API field names).
  * Secret values never go in: only the names of the secrets the project uses, and every string is passed through the
  * vault's redactor as a last guard.
@@ -13,6 +14,7 @@ import {
   PROJECT_ARCHIVE_FORMAT,
   PROJECT_ARCHIVE_VERSION,
   VERSION,
+  parseExternalSecretRef,
   type Project,
   type ProjectArchive,
   type ProjectArchiveEntity,
@@ -132,6 +134,15 @@ export class ProjectExporter {
       runbooks: byProject(t.runbooks),
       schedules: byProject(t.schedules),
       pause_points: byProject(t.pausePoints),
+      task_notes: byProject(t.taskNotes),
+      pipelines: byProject(t.pipelines),
+      // Fired and cancelled ones are done with (VM-1541).
+      followups: db
+        .select()
+        .from(t.followups)
+        .where(and(eq(t.followups.project_id, pid), eq(t.followups.status, 'waiting')))
+        .all() as Row[],
+      git_links: byProject(t.gitLinks),
       history: (db.select().from(t.entityHistory).where(eq(t.entityHistory.project_id, pid)).all() as Row[]).map(
         ({ seq: _seq, event_seq: _eventSeq, ...rest }) => rest,
       ),
@@ -218,6 +229,10 @@ export class ProjectExporter {
       for (const m of JSON.stringify(value).matchAll(SECRET_REF)) add(m[1], 'reference', where);
     };
     refsIn(project, 'project config');
+    // Pipelines name vault secrets directly (`secrets[].secret`, `*_secret`, webhook triggers; VM-1541).
+    for (const p of entities.pipelines) {
+      for (const name of pipelineSecrets(p)) add(name, 'reference', `pipeline ${String(p.name)}`);
+    }
     const { runs: _runs, history: _history, ...configLike } = entities;
     for (const [entity, rows] of Object.entries(configLike) as [string, Row[]][]) {
       for (const row of rows) {
@@ -251,6 +266,26 @@ export class ProjectExporter {
       .filter((n) => names.has(n));
     return { mcp_servers: mcp.sort(), skills: skills.sort() };
   }
+}
+
+/**
+ * Vault secret names a pipeline row uses: values of `secret` / `…_secret` keys anywhere in it (env secrets, webhook
+ * triggers, target credentials, secret headers). External refs (`<integration>:<path>`) are not vault names.
+ */
+export function pipelineSecrets(row: Row): string[] {
+  const out = new Set<string>();
+  const walk = (value: unknown): void => {
+    if (Array.isArray(value)) for (const v of value) walk(v);
+    else if (value && typeof value === 'object') {
+      for (const [k, v] of Object.entries(value)) {
+        if ((k === 'secret' || k.endsWith('_secret')) && typeof v === 'string') {
+          if (v && !parseExternalSecretRef(v)) out.add(v);
+        } else walk(v);
+      }
+    }
+  };
+  for (const key of ['triggers', 'secrets', 'steps', 'rollback_steps']) walk(row[key]);
+  return [...out];
 }
 
 /** Every string (values and keys) of a JSON value. */

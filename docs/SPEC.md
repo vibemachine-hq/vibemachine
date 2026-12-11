@@ -4349,8 +4349,8 @@ provider). Same serialisation as the outbox payloads.
 Implemented (task VM-23): `GET /projects/:id/export` / `POST /projects/import` (owner only). The archive is one JSON
 document (`format: vibem-project-archive`, version 1; the CLI gzips it): the project row and one array of database rows
 per entity type — repos, milestones, tasks, lanes, memories, prompts + prompt versions, skills, project MCP servers,
-automations, runbooks, schedules, pause points, entity history (an archive with environments is refused since
-VM-991); `--artifacts` adds the artifact manifest
+automations, runbooks, schedules, pause points, task notes, project pipelines, waiting follow-ups, pull request and
+issue links, entity history (an archive with environments is refused since VM-991); `--artifacts` adds the artifact manifest
 (metadata only; not imported), `--transcripts` the finished runs with their transcript entries. Column names are the API
 field names, so rows serialise like entities in responses and outbox payloads. Secret values never: `secrets` lists the
 names the project uses, and the vault's redactor runs over every string. Import creates a new project with new ids
@@ -4358,7 +4358,14 @@ names the project uses, and the vault's redactor runs over every string. Import 
 one when free); one id map rewrites every reference. Repos the source's provider hosted are provisioned anew on the
 target's provider (empty, the workspace seeded from the template — the history moves by `git push` or `--remote
 repo=url`), external remotes stay. Live state does not travel: in-progress tasks go back to ready, waiting ones to
-blocked, inbox items, events, pipeline runs and usage stay on the source, and an active project arrives paused.
+blocked, and an active project arrives paused. Stays on the source (task VM-1541, explicitly): inbox items, events,
+pipeline runs, usage, chat requests (they belong to live sessions), config-sync state (the first sync on the target
+takes the database side), fired or cancelled follow-ups, `answered:` follow-ups (their inbox item stays) and pull
+request/issue links of repos provisioned anew or given another remote. Travels and is re-created (VM-1541): task notes
+(on their task, signed as before), project pipelines with the names of their secrets (values never; they arrive
+**disabled** so a copy beside its source never deploys twice — the owner enables them, manual starts work meanwhile),
+`merged`/`deployed` follow-ups (rewritten to the new task keys) and the links of repos that stay on the same remote (else
+the issue intake would take their open issues again as new tasks).
 Repo history (task VM-774): `?repos` / `--repos` / the Export card's "Repo history" adds a `git bundle` (branches and
 tags, base64) of every repo import would provision anew; the master fetches it with the repo's credential or the
 provider's identity, at most 40 MiB of bundles per archive (the import body limit is 64 MiB; beyond, the owner pushes or

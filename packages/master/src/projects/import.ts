@@ -12,6 +12,7 @@
  */
 import { eq, getTableColumns } from 'drizzle-orm';
 import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { FOLLOWUP_WHEN_PATTERN } from '@vibem/shared';
 import type {
   GitProvider,
   Project,
@@ -69,6 +70,10 @@ const TABLES: Partial<Record<ProjectArchiveEntity, SQLiteTable>> = {
   runbooks: t.runbooks,
   schedules: t.schedules,
   pause_points: t.pausePoints,
+  task_notes: t.taskNotes,
+  pipelines: t.pipelines,
+  followups: t.followups,
+  git_links: t.gitLinks,
   history: t.entityHistory,
   runs: t.runs,
 };
@@ -84,6 +89,10 @@ const WITH_ID: readonly ProjectArchiveEntity[] = [
   'runbooks',
   'schedules',
   'pause_points',
+  'task_notes',
+  'pipelines',
+  'followups',
+  'git_links',
   'runs',
 ];
 
@@ -132,7 +141,7 @@ export class ProjectImporter {
       .map((m) => str(m.name))
       .filter((n): n is string => Boolean(n) && this.opts.db.repos.mcpCatalog.get(n as string) !== undefined);
     for (const n of mcpTaken) notes.push(`MCP server ${n} exists on this master: the archived one is not imported`);
-    const counts = this.counts(archive, mcpTaken);
+    const counts = this.counts(archive, mcpTaken, repos);
     const missing = this.missing(archive);
     const gitProvider = input.git_provider ?? this.sameProvider(archive, repos, notes, missing.missing_refs);
     const histories = await this.planHistory(archive, repos, notes);
@@ -174,7 +183,7 @@ export class ProjectImporter {
       },
     );
     try {
-      this.opts.db.transaction(() => this.fill(created, archive, mcpTaken, notes));
+      this.opts.db.transaction(() => this.fill(created, archive, mcpTaken, repos, notes));
     } catch (err) {
       // The rows are rolled back; the empty project goes too (repos it provisioned stay on the provider).
       projects.delete(created.id);
@@ -318,7 +327,13 @@ export class ProjectImporter {
   }
 
   /** Writes the archived rows into the created project (inside the caller's transaction). */
-  private fill(project: Project, archive: ProjectArchive, mcpTaken: string[], notes: string[]): void {
+  private fill(
+    project: Project,
+    archive: ProjectArchive,
+    mcpTaken: string[],
+    repos: PlannedRepo[],
+    notes: string[],
+  ): void {
     const { db } = this.opts.db;
     const e = archive.entities;
     const ids = new Map<string, string>();
@@ -390,6 +405,30 @@ export class ProjectImporter {
       }),
       schedules: e.schedules.map((r) => ({ ...map(r), project_id: project.id })),
       pause_points: e.pause_points.map((r) => ({ ...map(r), project_id: project.id })),
+      task_notes: e.task_notes
+        .map((r) => {
+          const m = map(r);
+          return { ...m, project_id: project.id, task_id: known(m.task_id), run_id: known(m.run_id) };
+        })
+        .filter((r) => r.task_id !== null),
+      // An imported pipeline does not fire on its own until the owner turns it on (a copy next to its source would
+      // deploy twice); manual starts work.
+      pipelines: e.pipelines.map((r) => ({ ...map(r), project_id: project.id, enabled: false })),
+      followups: importableFollowups(e).map((r) => {
+        const m = map(r);
+        const [, kind, ref, env] = FOLLOWUP_WHEN_PATTERN.exec(str(r.when) ?? '') ?? [];
+        const when = kind && ref ? `${kind}:${ids.get(ref) ?? ref}${env ? `@${env}` : ''}` : m.when;
+        return { ...m, project_id: project.id, when };
+      }),
+      git_links: importableLinks(e, repos).map((r) => {
+        const m = map(r);
+        return {
+          ...m,
+          project_id: project.id,
+          run_id: known(m.run_id),
+          task_ids: ((m.task_ids as unknown[] | null) ?? []).filter((d) => known(d) !== null),
+        };
+      }),
       history: e.history.map((r) => ({ ...map(r), project_id: project.id, event_seq: null })),
       runs: e.runs.map((r) => {
         const { transcript, ...m } = map(r);
@@ -407,6 +446,23 @@ export class ProjectImporter {
         };
       }),
     };
+    const enabled = e.pipelines.filter((r) => r.enabled !== false).map((r) => String(r.name));
+    if (enabled.length) {
+      notes.push(
+        `pipeline(s) ${enabled.join(', ')} arrive disabled: check their secrets and targets, then enable them ` +
+          `(vibem pipeline set <name> --enable); manual starts work meanwhile`,
+      );
+    }
+    const droppedFollowups = e.followups.length - (rows.followups?.length ?? 0);
+    if (droppedFollowups) {
+      notes.push(
+        `${droppedFollowups} follow-up(s) dropped: they wait for an inbox item or task that stays on the source`,
+      );
+    }
+    const droppedLinks = e.git_links.length - (rows.git_links?.length ?? 0);
+    if (droppedLinks) {
+      notes.push(`${droppedLinks} pull request/issue link(s) dropped: their repos are provisioned anew or moved`);
+    }
     if (reset) notes.push(`${reset} in-progress task(s) set back to ready (their runs stay on the source)`);
     if (unblocked) notes.push(`${unblocked} waiting task(s) set to blocked (their inbox items stay on the source)`);
 
@@ -459,6 +515,10 @@ export class ProjectImporter {
       'runbooks',
       'schedules',
       'pause_points',
+      'task_notes',
+      'pipelines',
+      'followups',
+      'git_links',
       'history',
     ] as const) {
       insert(entity, rows[entity] ?? []);
@@ -492,12 +552,17 @@ export class ProjectImporter {
     }
   }
 
-  private counts(archive: ProjectArchive, mcpTaken: string[]): Record<string, number> {
+  private counts(archive: ProjectArchive, mcpTaken: string[], repos: PlannedRepo[]): Record<string, number> {
     const out: Record<string, number> = {};
     for (const [entity, list] of Object.entries(archive.entities) as [ProjectArchiveEntity, Row[]][]) {
       if (entity === 'artifacts') continue;
       out[entity] = entity === 'mcp_servers' ? list.length - mcpTaken.length : list.length;
     }
+    const e = archive.entities;
+    const taskIds = new Set(e.tasks.map((r) => r.id));
+    out.task_notes = e.task_notes.filter((r) => taskIds.has(r.task_id)).length;
+    out.followups = importableFollowups(e).length;
+    out.git_links = importableLinks(e, repos).length;
     return out;
   }
 
@@ -516,6 +581,27 @@ export class ProjectImporter {
       },
     };
   }
+}
+
+/**
+ * Follow-ups that can wait here (VM-1541): `merged` / `deployed` ones whose task and awaited task are both in the
+ * archive; an `answered` one waits for an inbox item, which stays on the source.
+ */
+function importableFollowups(e: ProjectArchive['entities']): Row[] {
+  const taskIds = new Set(e.tasks.map((r) => r.id));
+  return e.followups.filter(
+    (r) => r.status === 'waiting' && r.kind !== 'answered' && taskIds.has(r.task_id) && taskIds.has(r.ref_id),
+  );
+}
+
+/**
+ * Pull request / issue links (VM-1541) of repos that stay linked to the same remote: without them the issue intake
+ * would take every open issue of the repo again as new. A repo provisioned anew or given another remote has none of
+ * those numbers.
+ */
+function importableLinks(e: ProjectArchive['entities'], repos: PlannedRepo[]): Row[] {
+  const kept = new Set(repos.filter((r) => r.action === 'kept').map((r) => r.row.id));
+  return e.git_links.filter((r) => kept.has(r.repo_id));
 }
 
 /** Every string equal to a key of `ids` is replaced (ids and task keys of the archive are unique strings). */

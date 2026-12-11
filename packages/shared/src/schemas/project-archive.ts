@@ -30,6 +30,14 @@ export const PROJECT_ARCHIVE_ENTITIES = [
   'runbooks',
   'schedules',
   'pause_points',
+  /** Task notes (task VM-1541), each with its task. */
+  'task_notes',
+  /** Project pipelines (VM-1541): definitions with their secret names; their runs stay on the source. */
+  'pipelines',
+  /** Pending follow-ups (VM-1541); `answered:` ones wait for an inbox item that stays on the source. */
+  'followups',
+  /** Pull requests and synced issues (VM-1541); imported only for repos that stay linked to the same remote. */
+  'git_links',
   'history',
   /** With `artifacts`: the manifest (metadata only, the content stays on the source). Not imported. */
   'artifacts',

@@ -4543,3 +4543,10 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test is not due on the counters and waits with the reason (`inputs.test_held`), the held-merge card being the one item;
   the next pass after the owner's merge starts the test. A test is no longer due merely because dev runs ended since the
   last one while every review task is held — the suites run again with the next verifiable work.
+- **2026-12-11 — Project archives carry notes, pipelines, follow-ups and git links (task VM-1541).** The reinstall
+  rehearsal (VM-1482) lost task notes and the project's pipelines. The archive (still format version 1: older archives
+  read the new arrays as empty) gains `task_notes`, `pipelines`, `followups` (waiting ones) and `git_links`. Imported
+  pipelines arrive disabled: an import beside its source (a copy on the same master, or both masters up during a move)
+  must not let merge/tag/schedule triggers deploy twice; the import note names them. Links travel only for repos kept on
+  the same remote, which also stops the issue intake from re-filing their open issues. Chat requests, config-sync state
+  and `answered:` follow-ups stay behind as live state; SPEC §17.16 lists what stays.
