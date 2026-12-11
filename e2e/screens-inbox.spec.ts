@@ -2242,7 +2242,8 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       expect(items).toHaveLength(1);
       const digest = items[0]!;
       expect(digest).toMatchObject({ urgency: 'low', options: [{ key: 'read' }] });
-      expect(digest.title).toBe('Morning digest: 1 merge · 1 milestone done · 3 waiting for you');
+      // The seeded assumptions count as agent decisions of the day (VM-1621: most have no inbox card).
+      expect(digest.title).toBe('Morning digest: 1 merge · 1 milestone done · 3 agent decisions · 3 waiting for you');
 
       await page.goto(`${base()}/inbox?type=digest`);
       await settle(page);
@@ -2255,6 +2256,7 @@ test('inbox: health items, digests, stale and orphaned items', { tag: '@both' },
       await expect(body.getByRole('link', { name: 'Shop', exact: true })).toHaveAttribute('href', '/projects/shop');
       await expect(body.getByText('длинное название этапа')).toBeVisible();
       await expect(body.getByText('### ')).toHaveCount(0); // rendered, not raw markdown
+      await expect(body.getByText(/Agent decisions \(confirmed unless you change them\)/).first()).toBeVisible();
       await check(page, w, info, 'inbox-digest-detail');
       // A link opens its page in place (client-side), not a new tab.
       await body.getByRole('link', { name: 'Sync Music', exact: true }).click();
