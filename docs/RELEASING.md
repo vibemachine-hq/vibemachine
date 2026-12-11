@@ -156,15 +156,16 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    Earlier releases merged `develop` into `main` as part of the release (VM-1361).
 
 6. **By hand** (only when the pipelines cannot run, owner). GitHub is the repo itself (`origin` =
-   `https://github.com/vibemachine-hq/vibemachine.git`): tag the already-promoted `main` commit with the owner's own GitHub login:
+   `https://github.com/vibemachine-hq/vibemachine.git`): tag the already-promoted `main` commit and push only the tag,
+   with the owner's own GitHub login:
 
    ```sh
    git fetch origin main && git checkout main
    git tag -a v$v -m "VibeMachine v$v" && git push origin v$v
    ```
 
-   `main`'s ruleset lets only the App and the bypass list update it; this manual fallback tags the already-promoted
-   `main` commit and pushes only the tag. The workflows run on GitHub only.
+   `main`'s ruleset lets only the App and the bypass list update it; the tag push needs no bypass. The workflows run
+   on GitHub only.
 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.

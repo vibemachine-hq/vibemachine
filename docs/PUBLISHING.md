@@ -54,7 +54,8 @@ With `auto`, every merge VibeMachine makes into `merge_to` queues a push:
 
 Each push fetches the branch from the primary remote into `<data>/mirror-cache/` on the master and pushes it to the
 mirror without force. The `repo.mirrored` event in Activity records the pushed commit. Only that branch is pushed:
-tags and other branches are not. Tags are pushed to automatic mirrors by the pipeline tag steps (SPEC §17.33, task VM-1389).
+tags and other branches are not. Tags are pushed to automatic mirrors by the pipeline tag steps (SPEC §17.33, task
+VM-1389).
 
 Before pushing, every mirror push scans the commits the mirror does not have yet (task VM-869): gitleaks (with the
 repo's `.gitleaks.toml` if it has one), a blob-size limit (`mirrors.max_blob_mb`, default 50 MiB) and denied paths

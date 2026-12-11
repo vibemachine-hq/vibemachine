@@ -5324,8 +5324,8 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
   which is never moved on the mirror (a different tag of that name fails the push).
-  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. a self-hosted backup) whose auto pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still
-  runs; only `false` is stored. Repos page: a **Public mirror** switch in the mirror dialog and a `private` pill;
+  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. a self-hosted backup) whose auto
+  pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still runs; only `false` is stored. Repos page: a **Public mirror** switch in the mirror dialog and a `private` pill;
   CLI `vibem repo mirror add … --private`, `repo mirror set … --private|--public`, `repo set --mirror name=url,private`.
   Failures (task VM-59): the job error names the step (fetch from the source / push to the mirror), keeps git's
   `remote:` lines (up to 2000 characters) and adds a hint for the usual causes (credential refused, token without
@@ -7118,8 +7118,8 @@ AbortSignal (timeout, cancel, shutdown: cancel is the signal, not a method) and 
   `docs/pipelines/nightly-promote.yaml` (develop head's `Nightly gate` check green → merge exactly that commit into
   main, fast-forward where possible; schedule, no approval) and `docs/pipelines/release.yaml` (version from
   package.json on main → tag free → CI of main green → tag that checked commit → develop to the next patch; manual,
-  approval on; up to v0.5.0 it merged develop into main itself) and `docs/pipelines/set-version.yaml` (`VERSION` on
-  develop, a minor or major bump; manual, approval on). The fields take placeholders
+  approval on) and `docs/pipelines/set-version.yaml` (`VERSION` on develop, a minor or major bump; manual, approval
+  on). The fields take placeholders
   (`{{vars.X}}`, `{{steps.s.outputs.k}}`), checked at save and filled at run time (a filled value that is no valid
   ref fails the step). Project pipelines only; no `run`. Dry-run: resolves the integration and repo and says what
   would be merged or tagged (branch heads, an existing tag is an error), the CI state now, the value `read_file`
