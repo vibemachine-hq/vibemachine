@@ -174,6 +174,8 @@ export interface ProviderCheck {
   url: string | null;
   /** Short reason (check run output title, status description); empty when none. */
   description: string;
+  /** When it completed (ISO), where the host says; with `history` the newest completed run of a name decides. */
+  completed_at?: string | null;
 }
 
 /** The CI checks of a branch's head commit (task VM-1356). */
@@ -617,9 +619,11 @@ export interface GitProvider extends Extension<GitProviderCapabilities> {
   ): Promise<CiDispatchResult>;
   /**
    * The CI checks of the commit `ref` names (a branch, tag or commit; task VM-1359, the pipeline `git` step's
-   * `check_ci`); null when the ref does not exist.
+   * `check_ci`); null when the ref does not exist. `history` (VM-1563): every run of each check, not only the newest
+   * (GitHub: `filter=all`), so a completed run counts while a newer one of the same name still runs; hosts that keep
+   * one result per name ignore it.
    */
-  commitChecks?(repo: string, ref: string): Promise<BranchChecks | null>;
+  commitChecks?(repo: string, ref: string, opts?: { history?: boolean }): Promise<BranchChecks | null>;
   /**
    * The newest commits of a branch (VM-1405), newest first, at most `limit` (≤ 100): first parents where the host can
    * tell (built-in git), else its commit list. Null when the branch does not exist.

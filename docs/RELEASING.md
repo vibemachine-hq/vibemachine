@@ -14,19 +14,24 @@ The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested
 
 - `develop` is where work lands: runs merge into it (the repos' `merge_to`) and VibeMachine's own test runs gate every
   change (the full gate with e2e). GitHub runs no CI on develop pushes.
-- Every night `.github/workflows/nightly.yml` (01:00 UTC; by hand: Actions › Nightly › Run workflow, `force` to test
-  a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
+- Every night `.github/workflows/nightly.yml` (01:17 UTC, a fallback schedule at 02:47 UTC; by hand: Actions › Nightly
+  › Run workflow, `force` to test a tested commit again) runs the full gate on the develop head (`scripts/gate.sh` in CI mode, `VIBEM_GATE_E2E=all`,
   perf off; static checks, unit tests and build + e2e as parallel jobs, VM-1497) as the commit check **`Nightly gate`**
   (the final job, red unless all three succeeded). A head that passed it already is not tested again, a red one is
   (a flaky failure gets its second night); the job summary says why (`scripts/nightly.mjs`). On a night without a gate
   the job still runs and only repeats the earlier result, because GitHub reports a skipped job's check as green: the
-  newest `Nightly gate` check of a commit is green only after a green gate.
+  newest `Nightly gate` check of a commit is green only after a green gate. GitHub's schedule is best effort (VM-1563:
+  the 2026-12-10 01:00 run started at 14:59, the 2026-12-11 one never ran), so the crons sit off the top of the hour
+  and a **fallback** — the second cron, and the master's pipeline **`nightly-dispatch`**
+  (`docs/pipelines/nightly-dispatch.yaml`, 05:20 owner time, starts nightly.yml with `fallback: true`) — tests only
+  when no Nightly started that night (UTC) yet.
 - `main` is the tested code. The VibeMachine pipeline **`nightly-promote`** (VM-1388,
   `docs/pipelines/nightly-promote.yaml`, every morning at 07:00 owner time, no approval) merges into `main` the newest
   of the last 50 `develop` commits whose `Nightly gate` check is green: a fast-forward where `main` has nothing of its
   own, else a merge commit; exactly the checked commit, also when `develop` moved on since the gate (VM-1405: runs
   merge into `develop` all day; the newer commits wait for the next night). No green gate among them leaves `main`
-  alone and the step says why. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
+  alone and is no failure (VM-1563): the run succeeds with `promote` skipped, its reason naming the head's gate and
+  linking its newest run. A green gate counts while a second Nightly on the same commit still runs. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
   App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
 - A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
   merged); the tag builds the release images (`vX.Y.Z`, `latest`) and the GitHub Release.

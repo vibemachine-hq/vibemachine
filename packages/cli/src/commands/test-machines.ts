@@ -78,19 +78,30 @@ async function copy(ctx: Context, runId: string, source: string, destination: st
   ctx.print({ copied: true, source, destination }, () => [`copied ${remote.id}:${remote.path} to ${destination}`]);
 }
 
+/** Long-poll of one follow request (VM-1562): the master answers on new output, the job's end or after this. */
+export const EXEC_WAIT_S = 25;
+
 /**
  * Follows a script's job: stdout lines to stdout, stderr and the platform's lines to stderr; exits with the script's
- * exit code (1 when it did not run or was killed). With --json, prints the finished job.
+ * exit code (1 when it did not run or was killed). With --json, prints the finished job. Each request long-polls
+ * (`wait_s`, VM-1562): a 60 s script costs a few requests, not one every half second (which burnt the run's
+ * api_calls guard). A master without the long-poll answers at once: then the waits back off from 1 s to 5 s.
  */
 async function follow(ctx: Context, runId: string, tm: string, jobId: string, timeoutS: number): Promise<number> {
   const sleep = ctx.io.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const now = ctx.io.now ?? Date.now;
   const deadline = now() + timeoutS * 1000;
   let after = 0;
+  let backoff = 1000;
   for (;;) {
     let page: TestMachineExecLog;
+    const asked = now();
     do {
-      page = await ctx.call('getTestMachineExec', { params: { id: runId, tm, job: jobId }, query: { after } as never });
+      const wait = Math.max(0, Math.min(EXEC_WAIT_S, Math.floor((deadline - now()) / 1000)));
+      page = await ctx.call('getTestMachineExec', {
+        params: { id: runId, tm, job: jobId },
+        query: { after, wait_s: wait } as never,
+      });
       for (const l of page.lines) {
         after = Math.max(after, l.seq);
         if (ctx.json) continue;
@@ -110,7 +121,12 @@ async function follow(ctx: Context, runId: string, tm: string, jobId: string, ti
       ctx.io.err(`vibem: script ${jobId} is still ${job.status}`);
       return 1;
     }
-    await sleep(500);
+    // Answered at once (an older master without the long-poll, or a burst of output): wait, backing off, so a chatty
+    // or old-master script still costs at most one request a second at first and one per 5 s later.
+    if (now() - asked < 1000) {
+      await sleep(backoff);
+      backoff = Math.min(backoff * 2, 5000);
+    } else backoff = 1000;
   }
 }
 

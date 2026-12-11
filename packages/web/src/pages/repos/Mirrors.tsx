@@ -224,6 +224,11 @@ function MirrorRow({
             private
           </Pill>
         ) : null}
+        {m.force ? (
+          <Pill tone="tx3" title="One-way mirror: a diverged branch is overwritten, the dropped commits logged">
+            one-way
+          </Pill>
+        ) : null}
         {m.credential ? (
           <Pill tone="yellow" mono wrap title="Vault secret with the mirror's credential">
             {m.credential}
@@ -292,7 +297,8 @@ function MirrorDialog({
     form.url.trim() === mirror.url &&
     (form.credential || null) === mirror.credential &&
     form.auto === mirror.auto &&
-    form.public === (mirror.public !== false);
+    form.public === (mirror.public !== false) &&
+    form.force === (mirror.force === true);
   const id = useId();
   return (
     <Dialog
@@ -372,6 +378,14 @@ function MirrorDialog({
             {form.public
               ? 'Public: anyone may read it, so auto pushes go through the push_public gate.'
               : 'Private backup: auto pushes skip the push_public gate. The pre-push scan still runs.'}
+          </span>
+        </div>
+        <div className="flex items-start gap-2 text-[13px]">
+          <Toggle on={form.force} label="One-way mirror" onChange={(v) => set('force', v)} />
+          <span className="min-w-0 pt-1.5">
+            {form.force
+              ? 'One-way: commits pushed to the mirror directly are overwritten; the dropped commits go to Activity.'
+              : 'A mirror branch that diverged fails the push and asks you before it is reset.'}
           </span>
         </div>
         {invalid && (form.name || form.url) ? <p className="text-[12px] text-tx3">{invalid}</p> : null}

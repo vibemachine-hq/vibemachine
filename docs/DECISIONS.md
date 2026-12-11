@@ -4586,3 +4586,25 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   Gitea repo into the new master's built-in git (against the owner decision of VM-1519). The built-in git's provider is
   always named `builtin`, so an archive without the kind now counts only that name as built-in: other providers' repos
   are connected again by URL, their bundles are not pushed, and a note names them (`--remote` links elsewhere).
+- **2026-12-11 — Clones fail on 120 s without progress, not at the run's kill (task VM-1560).** On steamdeck every
+  clone hung until the run was killed (exit 143 after ~11 min): no git command of the clone step had a timeout below
+  30 min and a stalled connection never ends by itself. The clone script now kills git after `VIBEM_CLONE_STALL_S`
+  (120 s) without progress and names the stage; the node stops a silent step itself (4 min after a progress marker),
+  and the egress sidecar's tunnels use TCP keepalive. Trade-off: a pack request queued longer than 120 s in the
+  master's git proxy (`git.proxy_queue_wait_s`, default 600 s) now fails as a `ref listing` stall instead of waiting;
+  with 4 active slots and ~8 s clones that needs dozens of queued clones, and the run can be retried.
+- **2026-12-11 — The Nightly has fallbacks; nothing to promote is no failure (task VM-1563).** GitHub's schedule is best
+  effort: the 2026-12-10 01:00 Nightly started at 14:59 and the 2026-12-11 one never, so main was not promoted and
+  nightly-promote failed. The crons moved off the top of the hour (01:17 UTC) with a fallback at 02:47 UTC, and the
+  master's pipeline `nightly-dispatch` (new git action `run_ci`) starts one more with `fallback: true` before the
+  promotion; a fallback tests only when no Nightly started that night. nightly-promote ends as a success with
+  `promote` skipped when no commit has a green gate (`check_ci` `on_not_green: end_run`), and `check_ci` lets the
+  newest completed run of a named check decide, so a second Nightly still running on the same commit no longer hides
+  a green one.
+- **2026-12-11 — A diverged mirror is reset only with the owner's approval or as a one-way mirror (task VM-1561).**
+  The internal → Gitea backup push failed with `fetch first`: two commits (a deploy change and its revert, net diff
+  empty) were pushed straight to the Gitea `main` on 2026-12-10, after the GitHub cutover had made Gitea a push-only
+  backup. Mirror pushes still never force by default. A diverged branch now fails the push with the commits a reset
+  would drop and an owner-only "Mirror diverged" item whose **Reset mirror to source** force-pushes with a lease on the
+  head shown (CLI `push-mirror --reset <sha>`). A mirror marked `force` (one-way, for backups nobody should write to)
+  resets on its own. Every reset is in the activity log with the dropped commits (`repo.mirror_reset`).

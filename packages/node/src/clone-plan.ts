@@ -67,6 +67,8 @@ export type CloneEvent =
   | { kind: 'started'; repos: number }
   | { kind: 'repo'; repo: ClonedRepo }
   | { kind: 'warning'; text: string }
+  /** git is moving (at most every 15 s) and the stage it is in (VM-1560): `ref listing`, `pack`, `checkout`. */
+  | { kind: 'progress'; repo: string | null; stage: string }
   | { kind: 'ok'; ms: number }
   | { kind: 'failed'; ms: number; repo: string | null; error: string; hint: string };
 
@@ -88,6 +90,10 @@ export function parseCloneLine(line: string): CloneEvent | undefined {
       }
       case 'warning':
         return { kind: 'warning', text: tail };
+      case 'progress': {
+        const info = JSON.parse(tail) as { repo?: string | null; stage?: string };
+        return { kind: 'progress', repo: info.repo ?? null, stage: String(info.stage ?? '') };
+      }
       case 'ok':
         return { kind: 'ok', ms: Number.parseInt(tail, 10) || 0 };
       case 'failed': {
@@ -147,6 +153,8 @@ export class CloneStepTracker {
       case 'warning':
         this.warnings.push(ev.text);
         break;
+      case 'progress':
+        break;
       case 'ok': {
         const cloned = this.repos.filter((r) => !r.kept);
         const kept = this.repos.filter((r) => r.kept);
@@ -174,4 +182,106 @@ export class CloneStepTracker {
     }
     return true;
   }
+}
+
+/** No-progress limits of a clone step on the node (VM-1560), behind the clone script's own watchdog. */
+export interface CloneWatchLimits {
+  /** Until the step's first marker (container start, secrets, the entrypoint). Default 5 min. */
+  startMs?: number;
+  /**
+   * Silence after a `progress` marker (a clone script that reports progress beats every 15 s while git moves, and kills
+   * git itself after `VIBEM_CLONE_STALL_S` = 120 s without progress). Default 4 min.
+   */
+  idleMs?: number;
+  /** Silence of a clone step that never reported progress (a run image older than VM-1560). Default 35 min. */
+  legacyIdleMs?: number;
+}
+
+export const CLONE_WATCH_DEFAULTS: Required<CloneWatchLimits> = {
+  startMs: 5 * 60_000,
+  idleMs: 4 * 60_000,
+  legacyIdleMs: 35 * 60_000,
+};
+
+type CloneRunner<R extends { signal: AbortSignal }> = (req: R, line: (text: string) => void) => Promise<number | null>;
+
+/**
+ * A clone step with the node's no-progress backstop (VM-1560): clones hung until the run was killed (exit 143 after
+ * ~11 min) and every later clone with them. When the step stays silent past its limit the wrapper aborts it (the
+ * container is stopped, the host process killed) and feeds a `failed` marker naming the repo and stage it was last in,
+ * so the run fails at once with that reason. The caller's own signal still stops it as before.
+ */
+export function watchCloneStep<R extends { signal: AbortSignal }>(
+  runner: CloneRunner<R>,
+  limits: CloneWatchLimits = {},
+  now: () => number = Date.now,
+): CloneRunner<R> {
+  const l = { ...CLONE_WATCH_DEFAULTS, ...limits };
+  return async (req, line) => {
+    const t0 = now();
+    const ctl = new AbortController();
+    const forward = () => ctl.abort(req.signal.reason);
+    if (req.signal.aborted) forward();
+    else req.signal.addEventListener('abort', forward, { once: true });
+    let started = false;
+    let progress = false;
+    let ended = false;
+    let repo: string | null = null;
+    let stage = '';
+    let failure: string | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const arm = () => {
+      clearTimeout(timer);
+      const ms = !started ? l.startMs : progress ? l.idleMs : l.legacyIdleMs;
+      timer = setTimeout(() => {
+        const s = Math.round(ms / 1000);
+        const where = repo
+          ? stage
+            ? `${repo}, stage: ${stage}`
+            : repo
+          : stage
+            ? `stage: ${stage}`
+            : 'no repo started';
+        failure = !started
+          ? `the clone step did not start: no output for ${s} s (container start, session secrets or the entrypoint hung)`
+          : `the clone step made no progress for ${s} s (${where}); stopped`;
+        ctl.abort(new Error(failure));
+      }, ms);
+      timer.unref?.();
+    };
+    arm();
+    try {
+      const code = await runner({ ...req, signal: ctl.signal }, (text) => {
+        if (ended) return;
+        const ev = parseCloneLine(text);
+        if (ev?.kind === 'started') started = true;
+        else if (ev?.kind === 'progress') {
+          progress = started = true;
+          repo = ev.repo;
+          stage = ev.stage;
+        } else if (ev?.kind === 'repo') {
+          repo = null;
+          stage = '';
+        } else if (ev?.kind === 'ok' || ev?.kind === 'failed') {
+          ended = true;
+        }
+        if (!failure) arm();
+        line(text);
+      });
+      if (failure && !ended) {
+        line(
+          `${CLONE_MARKER}failed ${now() - t0} ${JSON.stringify({
+            repo,
+            error: failure,
+            hint: "The clone stalled (a dead connection to the master's git proxy, a stuck sidecar or Docker); the run can be retried. If it repeats on one node, check that node's network to the master.",
+          })}`,
+        );
+        return CLONE_FAILED_EXIT;
+      }
+      return code;
+    } finally {
+      clearTimeout(timer);
+      req.signal.removeEventListener('abort', forward);
+    }
+  };
 }

@@ -155,7 +155,8 @@ describe('GitTarget', () => {
     const two = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate', search: 2 });
     expect(await target.run(stepContext(two))).toEqual({
       exit_code: 1,
-      error: 'no green Nightly gate on the last 2 commits of develop (newest eeeeeeeeeeee): nothing to promote',
+      error:
+        'no green Nightly gate on the last 2 commits of develop (newest eeeeeeeeeeee; head eeeeeeeeeeee: failing: Nightly gate): nothing to promote',
     });
     expect(await target.run(stepContext({ ...two, target: { git: { ...two.target.git!, ref: 'gone' } } }))).toEqual({
       exit_code: 1,
@@ -170,6 +171,70 @@ describe('GitTarget', () => {
     // A host that cannot list commits.
     (git as { recentCommits?: unknown }).recentCommits = undefined;
     expect(await target.run(stepContext(search))).toEqual({ exit_code: 1, error: 'github-hq cannot list commits' });
+  });
+
+  it('check_ci: a completed green gate counts while a newer run of it still goes; the newest completed decides (VM-1563)', async () => {
+    const run = (state: 'success' | 'failure' | 'pending', completed_at: string | null, url: string | null = null) => ({
+      name: 'Nightly gate',
+      state,
+      url,
+      description: '',
+      ...(completed_at ? { completed_at } : {}),
+    });
+    git.heads.set('app:develop', DEV);
+    git.history.set('app:develop', [DEV, MAIN]);
+    // 08:51Z on 2026-12-11: Nightly 1 green on the head, Nightly 2 on the same commit still in progress.
+    git.checks.set(`app:${DEV}`, [run('pending', null), run('success', '2026-12-11T08:50:00Z')]);
+    const search = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate', search: 50 });
+    const ctx = stepContext(search);
+    expect(await target.run(ctx)).toEqual({ exit_code: 0, output: `sha=${DEV}\nhead=${DEV}\nbehind=0\n` });
+    expect(ctx.logged()).toContain('1 checks green; a newer run is still running');
+    // Every run of the check is read, not only GitHub's newest per name.
+    expect(git.historyReads).toContain(`app:${DEV}`);
+    const single = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate' });
+    expect(await target.run(stepContext(single))).toEqual({ exit_code: 0, output: `sha=${DEV}\n` });
+    // The newest completed run decides: green then red = red; red then green = green.
+    git.checks.set(`app:${DEV}`, [run('success', '2026-12-11T02:00:00Z'), run('failure', '2026-12-11T03:00:00Z')]);
+    expect((await target.run(stepContext(single))).exit_code).toBe(1);
+    git.checks.set(`app:${DEV}`, [run('failure', '2026-12-11T02:00:00Z'), run('success', '2026-12-11T03:00:00Z')]);
+    expect((await target.run(stepContext(single))).exit_code).toBe(0);
+    // Only running ones: still running, as before.
+    git.checks.set(`app:${DEV}`, [run('pending', null)]);
+    expect(verdict([run('pending', null)], 'Nightly gate')).toEqual({ ok: false, text: 'still running: Nightly gate' });
+    expect(verdict([run('failure', '2026-12-11T03:00:00Z'), run('pending', null)], 'Nightly gate')).toEqual({
+      ok: false,
+      text: 'failing: Nightly gate; a newer run is still running',
+    });
+    // Without a check name every check counts as before (a running one is not green).
+    expect(verdict([run('success', 'x'), { ...run('pending', null), name: 'CI' }]).ok).toBe(false);
+  });
+
+  it('check_ci on_not_green end_run: no green gate ends the run as a success with the reason and the red run linked (VM-1563)', async () => {
+    git.heads.set('app:develop', DEV);
+    git.history.set('app:develop', [DEV, MAIN]);
+    const red = 'https://github.com/acme/app/actions/runs/48714563482/job/1';
+    git.checks.set(`app:${DEV}`, [
+      { name: 'Nightly gate', state: 'failure', url: red, description: '', completed_at: '2026-12-11T04:45:00Z' },
+    ]);
+    git.checks.set(`app:${MAIN}`, [{ name: 'CI', state: 'success', url: null, description: '' }]);
+    const gate = step({
+      action: 'check_ci',
+      ref: 'develop',
+      check: 'Nightly gate',
+      search: 50,
+      on_not_green: 'end_run',
+    });
+    const why = `no green Nightly gate on the last 2 commits of develop (newest dddddddddddd; head dddddddddddd: failing: Nightly gate ${red}): nothing to promote`;
+    expect(await target.run(stepContext(gate))).toEqual({ exit_code: 0, end_run: why });
+    // Without it the same is a failed step.
+    const { on_not_green: _drop, ...plain } = gate.target.git!;
+    expect(await target.run(stepContext({ ...gate, target: { git: plain } }))).toEqual({ exit_code: 1, error: why });
+    // A single commit that is not green ends the run too.
+    const one = step({ action: 'check_ci', ref: 'develop', check: 'Nightly gate', on_not_green: 'end_run' });
+    expect(await target.run(stepContext(one))).toEqual({
+      exit_code: 0,
+      end_run: 'CI of develop (dddddddddddd) is not green: failing: Nightly gate',
+    });
   });
 
   it('tag: created at the ref (annotated with a message), an existing tag fails and is not moved', async () => {
@@ -435,6 +500,24 @@ describe('GitTarget', () => {
     expect(verdict([], 'x')).toEqual({ ok: false, text: 'no check named x' });
   });
 
+  it('run_ci: starts the workflow on the branch with its inputs, outputs the run; a host without CI fails clearly (VM-1563)', async () => {
+    const st = step({ action: 'run_ci', workflow: 'nightly.yml', ref: 'develop', inputs: { fallback: 'true' } });
+    const ctx = stepContext(st);
+    const res = await target.run(ctx);
+    expect(res.exit_code).toBe(0);
+    expect(res.output).toMatch(/^run_id=1000\nurl=https:\/\/forge\.example\.com\/[^\n]+\/actions\/runs\/1000\n$/);
+    expect(git.dispatched).toEqual([
+      { repo: 'app', workflow: 'nightly.yml', ref: 'develop', inputs: { fallback: 'true' } },
+    ]);
+    expect(ctx.logged()).toContain('started nightly.yml on develop in ');
+    expect((await target.dryRun(st, pipeline))[0]).toMatchObject({
+      status: 'ok',
+      detail: expect.stringContaining('would start nightly.yml on develop'),
+    });
+    (git as { dispatchWorkflow?: unknown }).dispatchWorkflow = undefined;
+    expect(await target.run(stepContext(st))).toEqual({ exit_code: 1, error: 'github-hq cannot start CI workflows' });
+  });
+
   it('provider errors are scrubbed of the credential; a provider without the method fails clearly', async () => {
     git.failWith = new GitProviderError('unavailable', 'token s3cret refused');
     const res = await target.run(stepContext(step({ action: 'check_ci', ref: 'main' })));
@@ -532,6 +615,22 @@ describe('GitTarget', () => {
     expect(parse({ action: 'check_ci', ref: 'develop', search: 50 })).toEqual(['git check_ci with search needs check']);
     expect(parse({ action: 'merge', from: 'a', into: 'b', search: 5 })).toEqual(['git merge takes no search']);
     expect(parse({ action: 'check_ci', ref: 'develop', check: 'g', search: 101 })).toHaveLength(1);
+    // VM-1563: run_ci needs workflow and ref; workflow and inputs only there.
+    expect(parse({ action: 'run_ci', workflow: 'nightly.yml', ref: 'develop', inputs: { fallback: 'true' } })).toEqual(
+      [],
+    );
+    expect(parse({ action: 'run_ci', ref: 'develop' })).toEqual(['git run_ci needs workflow']);
+    expect(parse({ action: 'run_ci', workflow: '../x.yml', ref: 'develop' })).toHaveLength(1);
+    expect(parse({ action: 'check_ci', ref: 'develop', workflow: 'nightly.yml' })).toEqual([
+      'git check_ci takes no workflow',
+    ]);
+    expect(parse({ action: 'run_ci', workflow: 'n.yml', ref: 'd', check: 'x' })).toEqual(['git run_ci takes no check']);
+    // VM-1563: on_not_green only on check_ci.
+    expect(parse({ action: 'check_ci', ref: 'develop', check: 'g', search: 5, on_not_green: 'end_run' })).toEqual([]);
+    expect(parse({ action: 'merge', from: 'a', into: 'b', on_not_green: 'end_run' })).toEqual([
+      'git merge takes no on_not_green',
+    ]);
+    expect(parse({ action: 'check_ci', ref: 'develop', on_not_green: 'skip' })).toHaveLength(1);
     // VM-1479: set_version needs ref, version and files; versions or placeholders only.
     const sv = { action: 'set_version', ref: 'develop', files: ['package.json'] };
     expect(parse({ ...sv, version: '{{vars.version}}' })).toEqual([]);

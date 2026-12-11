@@ -284,6 +284,8 @@ interface Execution {
   outputs: Record<string, Record<string, string>>;
   /** Values of the external secret refs the run uses, read before it started (VM-1218). */
   external: Map<string, string>;
+  /** A step said there is nothing more to do (VM-1563, `PipelineStepResult.end_run`): the reason. */
+  endRun?: string;
 }
 
 /** Every secret ref a definition names: its secrets, ssh/docker credentials and header values (VM-1218). */
@@ -1078,6 +1080,14 @@ export class PipelineRunService {
       job.progress((i / main.length) * 100, `step ${rec.name}`);
       const ok = await this.runStep(ex, main[i]!, rec, {});
       if (ex.signal.aborted) return { status: 'cancelled', error: null };
+      if (ok && ex.endRun) {
+        // Nothing more to do (VM-1563): the later steps are skipped with the reason, the run succeeds.
+        const why = `skipped: ${ex.redactor.redact(ex.endRun)}`;
+        for (const s of ex.steps)
+          if (s.phase === 'main' && s.status === 'pending') Object.assign(s, { status: 'skipped', error: why });
+        this.runs.update(ex.run.id, { steps: ex.steps });
+        return failed ? { status: 'failed', error: failed } : { status: 'succeeded', error: null };
+      }
       if (ok) continue;
       const policy = main[i]!.on_failure ?? 'stop';
       failed ??= `step ${rec.name} failed${rec.error ? `: ${rec.error}` : ''}`;
@@ -1172,6 +1182,10 @@ export class PipelineRunService {
           } else if (res.skipped) {
             skipped = res.skipped;
           } else {
+            if (res.end_run && res.exit_code === 0) {
+              ex.endRun = res.end_run;
+              log.note(`${rec.name}: nothing more to do, the run ends here: ${res.end_run}`);
+            }
             rec.exit_code = res.exit_code;
             if (res.exit_code !== 0) error = res.error ?? `exit code ${res.exit_code}`;
             if (res.output) {

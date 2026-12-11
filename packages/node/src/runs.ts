@@ -5,7 +5,7 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
-import { CLONE_FAILED_EXIT, CloneStepTracker } from './clone-plan.js';
+import { CLONE_FAILED_EXIT, CloneStepTracker, watchCloneStep, type CloneWatchLimits } from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
@@ -251,6 +251,8 @@ export interface RunExecutorOptions {
    * `VIBEM_CLONE_PLAN`, then exits); host runs run the same script as a node child process. Tests inject one.
    */
   cloneStep?: (req: CloneStepRequest, line: (text: string) => void) => Promise<number | null>;
+  /** No-progress limits of the clone step (VM-1560; defaults: `CLONE_WATCH_DEFAULTS` in clone-plan.ts). Tests shorten them. */
+  cloneWatch?: CloneWatchLimits;
   /**
    * The runtime runs sessions as node child processes, not containers (the test-only scripted replay mode, VM-1546):
    * the clone step and the master's git proxy work as for host runs (the script as a child process, the proxy's TLS
@@ -636,6 +638,12 @@ export class RunExecutor {
    * process for host runs when the node has it.
    */
   private cloneStepFor(host: boolean): RunExecutorOptions['cloneStep'] {
+    const runner = this.rawCloneStep(host);
+    // Every clone step gets the node's no-progress backstop (VM-1560): a stalled clone fails fast with its stage.
+    return runner ? watchCloneStep(runner, this.opts.cloneWatch) : undefined;
+  }
+
+  private rawCloneStep(host: boolean): RunExecutorOptions['cloneStep'] {
     if (this.opts.cloneStep) return this.opts.cloneStep;
     if (host) {
       const script = hostCloneScript();
@@ -700,6 +708,8 @@ export class RunExecutor {
     });
     const stop = () => void handle.stop(this.opts.stopGraceMs ?? 10_000).catch(() => undefined);
     req.signal.addEventListener('abort', stop, { once: true });
+    // Aborted while the container was starting (the no-progress backstop, VM-1560): the listener would never fire.
+    if (req.signal.aborted) stop();
     try {
       for await (const text of handle.output()) line(text);
       const ended = await handle.wait();

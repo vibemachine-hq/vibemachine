@@ -519,6 +519,16 @@ describe('projects API (task 15)', () => {
     expect(pushed.body).toMatchObject({
       job: { kind: 'mirror_push', params: { mirror: 'gh', branch: 'dev' }, created_by: 'owner' },
     });
+    // VM-1561: the owner's reset of a diverged mirror names the head it saw; a short hash is refused.
+    const sha = 'c'.repeat(40);
+    const reset = await call('POST', `/projects/${project.id}/repos/workspace/mirrors/gh/push`, { reset_from: sha });
+    expect(reset.status).toBe(202);
+    expect(reset.body).toMatchObject({ job: { params: { mirror: 'gh', reset_from: sha } } });
+    const short = { reset_from: 'c'.repeat(12) };
+    expect((await call('POST', `/projects/${project.id}/repos/workspace/mirrors/gh/push`, short)).status).toBe(400);
+    expect(
+      (await call('POST', `/projects/${project.id}/repos/workspace/mirrors/gh/push`, { reset_from: sha }, ctl)).status,
+    ).toBe(403);
   });
 
   it('deploy key and known hosts API (task 323)', async () => {

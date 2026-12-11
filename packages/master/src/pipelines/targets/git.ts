@@ -18,11 +18,17 @@
  *   step fails naming the failing and still running ones (retry the step to wait for running ones); with `check` only
  *   the checks of that name count and there must be one (VM-1388: the `Nightly gate` of develop). With `search`
  *   (VM-1405) the newest of the last `search` commits of `ref` whose `check` is green counts: develop moves on all
- *   day, the gate tested one commit at night; none green fails the step. Outputs `sha` (and with `search` `head`, the
- *   tip of `ref`, and `behind`, how many commits newer it is).
+ *   day, the gate tested one commit at night; none green fails the step — or with `on_not_green: end_run` (VM-1563)
+ *   ends the run as succeeded, the later steps skipped with the reason (which names the head's gate and links its
+ *   newest run). A named check's newest completed run decides (all runs are read): a green one counts while a newer
+ *   run of it is still going. Outputs `sha` (and with `search` `head`, the tip of `ref`, and `behind`, how many commits
+ *   newer it is).
  * - `read_file {ref, path, field?}` (VM-1361): the file `path` on the branch `ref`; with `field` the value of that
  *   dotted key of the JSON file (a string, number or boolean), else the whole file, which must be one line. Outputs
  *   `value` and `blob` (the file's blob sha). A missing file, an invalid JSON or a missing field fails the step.
+ * - `run_ci {workflow, ref, inputs?}` (VM-1563): starts the CI workflow `workflow` (a manual trigger: GitHub
+ *   `workflow_dispatch`, the integration needs Actions: Read and write) on the branch `ref` with `inputs`, e.g. the
+ *   nightly-dispatch pipeline's fallback Nightly. Outputs `run_id` (empty when the host does not name it yet) and `url`.
  * - `check_tag {name}` (VM-1361): fails when the tag `name` exists already (a release refuses a version that was
  *   tagged before, before it merges anything). Outputs `tag`.
  * - `set_version {ref, version, bump?, files, message?}` (VM-1479): the branch `ref`'s version is `version` of the first
@@ -191,6 +197,13 @@ export class GitTarget implements PipelineTargetRunner {
           },
         ];
       }
+      if (t.action === 'run_ci') {
+        if (!g.dispatchWorkflow)
+          return [{ check, status: 'error', detail: `${target.integration} cannot start CI workflows` }];
+        const at = await head(t.ref!);
+        if (at === null) return [{ check, status: 'error', detail: `${where}: branch ${t.ref} not found` }];
+        return [{ check, status: 'ok', detail: `would start ${t.workflow} on ${t.ref} in ${where}` }];
+      }
       if (t.action === 'check_tag') {
         if (!g.tagSha) return [{ check, status: 'error', detail: `${target.integration} cannot look up tags` }];
         if (later(t.name))
@@ -214,7 +227,7 @@ export class GitTarget implements PipelineTargetRunner {
           },
         ];
       }
-      const checks = await g.commitChecks(target.repo, t.ref!);
+      const checks = await g.commitChecks(target.repo, t.ref!, { history: !!t.check });
       if (!checks) return [{ check, status: 'error', detail: `${where}: ref ${t.ref} not found` }];
       const v = verdict(checks.checks, t.check);
       return [
@@ -358,6 +371,20 @@ export class GitTarget implements PipelineTargetRunner {
           output: `version=${p.to}\nprevious=${p.current}\nsha=${r.commit ?? ''}\nchanged=${r.commit ? 'true' : 'false'}\n`,
         };
       }
+      if (t.action === 'run_ci') {
+        if (!g.dispatchWorkflow) return { exit_code: 1, error: `${target.integration} cannot start CI workflows` };
+        const res = await g.dispatchWorkflow(target.repo, {
+          workflow: t.workflow!,
+          ref: t.ref!,
+          ...(t.inputs ? { inputs: t.inputs } : {}),
+        });
+        ctx.log(
+          res.run
+            ? `started ${t.workflow} on ${t.ref} in ${where}: run ${res.run.id} ${res.run.url}\n`
+            : `started ${t.workflow} on ${t.ref} in ${where} (the run is not listed yet: ${res.runs_url})\n`,
+        );
+        return { exit_code: 0, output: `run_id=${res.run?.id ?? ''}\nurl=${res.run?.url ?? res.runs_url}\n` };
+      }
       if (t.action === 'check_tag') {
         if (!g.tagSha) return { exit_code: 1, error: `${target.integration} cannot look up tags` };
         const exists = await g.tagSha(target.repo, t.name!);
@@ -371,7 +398,11 @@ export class GitTarget implements PipelineTargetRunner {
       if (t.search) {
         if (!g.recentCommits) return { exit_code: 1, error: `${target.integration} cannot list commits` };
         const found = await this.newestGreen(g, target.repo, t.ref!, t.search, t.check!, (l) => ctx.log(`${l}\n`));
-        if ('error' in found) return { exit_code: 1, error: found.error };
+        if ('error' in found) {
+          return t.on_not_green === 'end_run'
+            ? { exit_code: 0, end_run: found.error }
+            : { exit_code: 1, error: found.error };
+        }
         ctx.log(
           found.behind
             ? `${t.ref} moved on by ${found.behind} commits since; the newest green ${t.check} is ${found.sha}\n`
@@ -379,7 +410,7 @@ export class GitTarget implements PipelineTargetRunner {
         );
         return { exit_code: 0, output: `sha=${found.sha}\nhead=${found.head}\nbehind=${found.behind}\n` };
       }
-      const checks = await g.commitChecks(target.repo, t.ref!);
+      const checks = await g.commitChecks(target.repo, t.ref!, { history: !!t.check });
       if (!checks) return { exit_code: 1, error: `ref ${t.ref} not found in ${target.label}` };
       for (const c of checks.checks) {
         ctx.log(
@@ -388,7 +419,10 @@ export class GitTarget implements PipelineTargetRunner {
       }
       const v = verdict(checks.checks, t.check);
       ctx.log(`CI of ${t.ref} (${checks.sha})${t.check ? ` [${t.check}]` : ''}: ${v.text}\n`);
-      if (!v.ok) return { exit_code: 1, error: `CI of ${t.ref} (${short(checks.sha)}) is not green: ${v.text}` };
+      if (!v.ok) {
+        const why = `CI of ${t.ref} (${short(checks.sha)}) is not green: ${v.text}`;
+        return t.on_not_green === 'end_run' ? { exit_code: 0, end_run: why } : { exit_code: 1, error: why };
+      }
       return { exit_code: 0, output: `sha=${checks.sha}\n` };
     } catch (err) {
       return { exit_code: 1, error: target.scrub(message(err)) };
@@ -458,14 +492,22 @@ export class GitTarget implements PipelineTargetRunner {
   ): Promise<{ sha: string; head: string; behind: number } | { error: string }> {
     const shas = await g.recentCommits!(repo, ref, search);
     if (!shas?.length) return { error: `branch ${ref} not found` };
+    let headState = '';
     for (const [i, sha] of shas.entries()) {
-      const checks = await g.commitChecks!(repo, sha);
+      const checks = await g.commitChecks!(repo, sha, { history: true });
       const v = verdict(checks?.checks ?? [], check);
       log(`${short(sha)}${i === 0 ? ` (head of ${ref})` : ''}: ${v.text}`);
       if (v.ok) return { sha, head: shas[0]!, behind: i };
+      if (i === 0) {
+        // What the head's gate says, with a link to its newest run (VM-1563: the red Nightly to look at).
+        const url = (checks?.checks ?? [])
+          .filter((c) => c.name === check && c.url)
+          .sort((a, b) => String(b.completed_at ?? '').localeCompare(String(a.completed_at ?? '')))[0]?.url;
+        headState = `; head ${short(sha)}: ${v.text}${url ? ` ${url}` : ''}`;
+      }
     }
     return {
-      error: `no green ${check} on the last ${shas.length} commits of ${ref} (newest ${short(shas[0]!)}): nothing to promote`,
+      error: `no green ${check} on the last ${shas.length} commits of ${ref} (newest ${short(shas[0]!)}${headState}): nothing to promote`,
     };
   }
 
@@ -540,24 +582,36 @@ export function fileValue(
   return { value };
 }
 
-/** Green when every check succeeded (none reported = green); else the failing and pending ones by name. */
-export function verdict(all: readonly { name: string; state: string }[], only?: string): { ok: boolean; text: string } {
-  // `check` (VM-1388): only that check counts, and a commit without it is not green.
-  const checks = only === undefined ? all : all.filter((c) => c.name === only);
-  if (only !== undefined && !checks.length) return { ok: false, text: `no check named ${only}` };
+/**
+ * Green when every check succeeded (none reported = green); else the failing and pending ones by name. With `only`
+ * (VM-1388) only the runs of that check count and one must exist; of several runs (VM-1563: `history`) the newest
+ * completed one decides, so a green run counts while a newer one of the same name still runs (a second Nightly on the
+ * same commit); only running ones = still running.
+ */
+export function verdict(
+  all: readonly { name: string; state: string; completed_at?: string | null }[],
+  only?: string,
+): { ok: boolean; text: string } {
+  const named = only === undefined ? all : all.filter((c) => c.name === only);
+  if (only !== undefined && !named.length) return { ok: false, text: `no check named ${only}` };
+  const done = named.filter((c) => c.state !== 'pending');
+  const newest = [...done].sort((a, b) => String(b.completed_at ?? '').localeCompare(String(a.completed_at ?? '')))[0];
+  const checks = only !== undefined && newest ? [newest] : named;
   const failing = checks.filter((c) => c.state === 'failure').map((c) => c.name);
   const pending = checks.filter((c) => c.state === 'pending').map((c) => c.name);
+  const running = only !== undefined && newest && done.length < named.length ? '; a newer run is still running' : '';
   if (!failing.length && !pending.length) {
-    return { ok: true, text: checks.length ? `${checks.length} checks green` : 'no checks reported' };
+    return { ok: true, text: `${checks.length ? `${checks.length} checks green` : 'no checks reported'}${running}` };
   }
   return {
     ok: false,
-    text: [
-      failing.length ? `failing: ${failing.join(', ')}` : '',
-      pending.length ? `still running: ${pending.join(', ')}` : '',
-    ]
-      .filter(Boolean)
-      .join('; '),
+    text:
+      [
+        failing.length ? `failing: ${failing.join(', ')}` : '',
+        pending.length ? `still running: ${pending.join(', ')}` : '',
+      ]
+        .filter(Boolean)
+        .join('; ') + running,
   };
 }
 

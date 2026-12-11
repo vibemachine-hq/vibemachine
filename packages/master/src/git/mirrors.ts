@@ -2,7 +2,8 @@
  * Push-only mirror remotes (SPEC §17.33, task 335). A repo's `mirrors[]` receive branches from VibeMachine, never the
  * other way. A push is the `mirror_push` master job: fetch the branch from the repo's remote into a master-side cache
  * (`<data>/mirror-cache/<repo id>.git`) with the repo's credential (generic remotes) or the provider's own identity,
- * then push it to the mirror without force, with the mirror's credential.
+ * then push it to the mirror without force, with the mirror's credential. A diverged mirror branch is reset only on the
+ * owner's word or for a one-way mirror (`force`), with a lease on the head checked (task VM-1561).
  *
  * Gating like `push_public`: the owner pushes directly (`POST …/mirrors/:name/push`); mirrors with `auto` get a push
  * of `merge_to` after every merge VibeMachine did — through an approval item (gate `push_public`) when that gate is in
@@ -230,8 +231,59 @@ export function mirrorScanConfig(
   }
 }
 
-/** A blocked push: the job fails at once (no retry) with the scan as its result. */
-class ScanBlocked extends Error {
+/** A commit a mirror reset drops (task VM-1561). */
+export interface DroppedCommit {
+  sha: string;
+  author: string;
+  date: string;
+  subject: string;
+}
+
+/** At most this many dropped commits are listed (the count is always exact). */
+export const DROPPED_LIST_MAX = 50;
+
+/** The commits `mirrorSha` has that `sha` lacks, newest first (at most {@link DROPPED_LIST_MAX}) and their count. */
+export async function droppedCommits(
+  exec: GitExec,
+  repoDir: string,
+  sha: string,
+  mirrorSha: string,
+): Promise<{ dropped: DroppedCommit[]; count: number }> {
+  const range = `${sha}..${mirrorSha}`;
+  const count = Number((await exec(['-C', repoDir, 'rev-list', '--count', range])).trim()) || 0;
+  const out = await exec([
+    '-C',
+    repoDir,
+    'log',
+    `--max-count=${DROPPED_LIST_MAX}`,
+    '--format=%H%x1f%an%x1f%cI%x1f%s',
+    range,
+  ]);
+  const dropped = out
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => {
+      const [c = '', author = '', date = '', subject = ''] = line.split('\x1f');
+      return { sha: c, author, date, subject: subject.slice(0, 200) };
+    });
+  return { dropped, count };
+}
+
+/** One line of a dropped commit. */
+export const droppedLine = (c: DroppedCommit) =>
+  `${c.sha.slice(0, 12)} ${c.date.slice(0, 16)} ${c.author}: ${c.subject}`;
+
+/** The oid `ls-remote` lists for `ref`, else ''. */
+function remoteOid(listing: string, ref: string): string {
+  for (const line of listing.split('\n')) {
+    const [oid, name] = line.trim().split(/\s+/);
+    if (name === ref && oid && /^[0-9a-f]{40,64}$/.test(oid)) return oid;
+  }
+  return '';
+}
+
+/** A push that fails for good with what it found as its result (blocked by the scan, a diverged mirror). */
+class PermanentFailure extends Error {
   readonly permanent = true;
   constructor(
     message: string,
@@ -248,11 +300,16 @@ class ScanBlocked extends Error {
  * With `await_approval` (an auto push under `push_public`) a clean scan stops before the push with `status:
  * awaiting_approval` — the trigger then asks the owner. Findings fail the job at once (result `status: blocked` with
  * the scan); `allow` lists fingerprints the owner allowed for this one push.
+ *
+ * A diverged mirror branch (task VM-1561: the mirror has commits the source lacks) fails the job at once with result
+ * `status: diverged` (`mirror_sha`, `dropped`, `dropped_count`), before the scan; the trigger asks the owner (gate
+ * `mirror_reset`). `reset_from` (the mirror head the owner saw) or the mirror's `force` setting overwrite it instead,
+ * with a lease on that head: the result gets `reset {from, dropped, dropped_count}` and `repo.mirror_reset` is logged.
  */
 export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
   const exec = opts.exec ?? hostGitExec;
   const gitleaks = opts.gitleaks ?? hostGitleaks();
-  return async ({ params, log }) => {
+  return async ({ job, params, log }) => {
     const repo = opts.repos.repos.get(String(params.repo_id));
     if (!repo) throw new Error('repo not found');
     const mirror = repo.mirrors.find((m) => m.name === params.mirror);
@@ -306,6 +363,69 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     const heads = await step(`listing the branches of mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
       exec([...dst.args, 'ls-remote', '--heads', mirror.url], dst.env),
     );
+    // A diverged mirror branch (VM-1561): reset only on the owner's word (`reset_from`) or a one-way mirror (`force`).
+    const mirrorSha = branch.startsWith(TAG_REF) ? '' : remoteOid(heads, ref);
+    let reset: { from: string; dropped: DroppedCommit[]; dropped_count: number } | null = null;
+    const behind =
+      !!mirrorSha &&
+      mirrorSha !== sha &&
+      !(await exec(['-C', cache, 'merge-base', '--is-ancestor', mirrorSha, sha]).then(
+        () => true,
+        () => false,
+      ));
+    if (behind) {
+      await step(`fetch of ${branch} from mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
+        exec(
+          [
+            ...dst.args,
+            '-C',
+            cache,
+            'fetch',
+            '--quiet',
+            mirror.url,
+            `+${ref}:refs/vibem-mirror/${mirror.name}/${branch}`,
+          ],
+          dst.env,
+        ),
+      );
+      const { dropped, count } = await droppedCommits(exec, cache, sha, mirrorSha);
+      const resetFrom = typeof params.reset_from === 'string' ? params.reset_from : '';
+      const list = dropped.map((c) => `- ${droppedLine(c)}`).join('\n');
+      const more = count > dropped.length ? `\n- … ${count - dropped.length} more` : '';
+      const diverged = {
+        ...base,
+        mirror_sha: mirrorSha,
+        dropped: dropped as unknown as JsonObject[],
+        dropped_count: count,
+      };
+      if (resetFrom && resetFrom !== mirrorSha) {
+        throw new PermanentFailure(
+          `reset of ${branch} on mirror ${mirror.name} refused: the mirror moved to ${mirrorSha.slice(0, 12)} since ` +
+            `${resetFrom.slice(0, 12)} was shown; it would now drop ${count} commit(s):\n${list}${more}\n\nCheck them ` +
+            `and reset from ${mirrorSha}.`,
+          { status: 'diverged', ...diverged },
+        );
+      }
+      if (!resetFrom && mirror.force !== true) {
+        throw new PermanentFailure(
+          `mirror ${mirror.name} ${branch} has diverged: it is at ${mirrorSha.slice(0, 12)}, which has ${count} ` +
+            `commit(s) the source's ${sha.slice(0, 12)} lacks:\n${list}${more}\n\nMirror pushes never force on ` +
+            'their own. The inbox item resets the mirror to the source (dropping these commits) with your approval; ' +
+            `or \`vibem repo push-mirror ${repo.name} ${mirror.name}${branch === repo.merge_to ? '' : ` --branch ${branch}`} ` +
+            `--reset ${mirrorSha}\`; a one-way mirror can always force (\`vibem repo mirror set ${repo.name} ` +
+            `${mirror.name} --force\`).`,
+          { status: 'diverged', ...diverged },
+        );
+      }
+      reset = { from: mirrorSha, dropped, dropped_count: count };
+      log(
+        `mirror ${mirror.name} ${branch} diverged at ${mirrorSha.slice(0, 12)}: resetting it to the source ` +
+          `(${resetFrom ? "the owner's reset" : 'one-way mirror'}) drops ${count} commit(s):`,
+      );
+      for (const c of dropped) log(`dropped: ${droppedLine(c)}`);
+      if (more) log(`dropped: … ${count - dropped.length} more`);
+    }
+
     const exclude: string[] = [];
     for (const oid of new Set(heads.split('\n').map((l) => l.split(/\s+/)[0] ?? ''))) {
       if (!/^[0-9a-f]{40,64}$/.test(oid) || exclude.length >= 100) continue;
@@ -339,7 +459,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     log(scanSummary(scan));
     const scanJson = scan as unknown as JsonObject;
     if (scan.status === 'findings') {
-      throw new ScanBlocked(
+      throw new PermanentFailure(
         `push of ${branch} to mirror ${mirror.name} blocked by the pre-push scan: ${scan.findings.length} ` +
           `finding(s) in ${scan.commits} new commit(s):\n` +
           scan.findings
@@ -356,8 +476,43 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
     }
     log(`push ${refLabel(branch)} (${sha.slice(0, 12)}) to mirror ${mirror.name} ${mirror.url}`);
     await step(`push of ${refLabel(branch)} to mirror ${mirror.name} (${mirror.url}) failed`, branch, () =>
-      exec([...dst.args, '-C', cache, 'push', '--quiet', mirror.url, `${ref}:${ref}`], dst.env),
+      exec(
+        [
+          ...dst.args,
+          '-C',
+          cache,
+          'push',
+          '--quiet',
+          // A reset leases the head that was checked: a mirror that moved again since is not overwritten.
+          ...(reset ? [`--force-with-lease=${ref}:${reset.from}`] : []),
+          mirror.url,
+          `${ref}:${ref}`,
+        ],
+        dst.env,
+      ),
     );
+    const resetJson = reset ? { reset: reset as unknown as JsonObject } : {};
+    if (reset) {
+      opts.events?.publish({
+        type: 'repo.mirror_reset',
+        actor: job.created_by === 'owner' ? 'owner' : 'system',
+        project_id: repo.project_id,
+        summary:
+          `${repo.name} ${branch} on mirror ${mirror.name} reset from ${reset.from.slice(0, 12)} to ` +
+          `${sha.slice(0, 12)}: ${reset.dropped_count} commit(s) dropped`,
+        data: {
+          repo_id: repo.id,
+          repo: repo.name,
+          mirror: mirror.name,
+          branch,
+          sha,
+          from: reset.from,
+          dropped_count: reset.dropped_count,
+          dropped: reset.dropped as unknown as JsonObject[],
+          job_id: job.id,
+        },
+      });
+    }
     opts.events?.publish({
       type: 'repo.mirrored',
       actor: 'system',
@@ -365,7 +520,7 @@ export function mirrorPushRunner(opts: MirrorPushOptions): JobRunner {
       summary: `${repo.name} ${refLabel(branch)} pushed to mirror ${mirror.name} (${sha.slice(0, 12)}; ${scanSummary(scan)})`,
       data: { repo_id: repo.id, repo: repo.name, mirror: mirror.name, branch, sha, scan: scanJson },
     });
-    return { status: 'pushed', ...base, scan: scanJson };
+    return { status: 'pushed', ...base, scan: scanJson, ...resetJson };
   };
 }
 
@@ -376,7 +531,7 @@ export function enqueueMirrorPush(
   mirror: RepoMirror,
   branch: string,
   createdBy: string,
-  extra: { await_approval?: boolean; allow?: string[] } = {},
+  extra: { await_approval?: boolean; allow?: string[]; reset_from?: string } = {},
 ) {
   return jobs.enqueue({
     kind: MIRROR_PUSH_JOB,
@@ -389,6 +544,7 @@ export function enqueueMirrorPush(
       branch,
       ...(extra.await_approval ? { await_approval: true } : {}),
       ...(extra.allow?.length ? { allow: extra.allow } : {}),
+      ...(extra.reset_from ? { reset_from: extra.reset_from } : {}),
     },
     max_attempts: 2,
     created_by: createdBy,
@@ -419,6 +575,23 @@ export const MIRROR_SCAN_OPTIONS = [
   },
   { key: SCAN_DISMISS, label: 'Leave blocked', description: 'Do nothing; the mirror stays behind.' },
 ];
+/** Gate of the "mirror diverged" items (task VM-1561): raised by the master only, answered by the owner only. */
+export const MIRROR_RESET_GATE = 'mirror_reset';
+export const RESET_MIRROR = 'reset';
+export const RESET_LEAVE = 'leave';
+export const MIRROR_RESET_OPTIONS = [
+  {
+    key: RESET_MIRROR,
+    label: 'Reset mirror to source',
+    description:
+      "Force-push the source's branch to the mirror, dropping the listed commits (only while the mirror is still at " +
+      'the head shown; recorded in the activity log).',
+  },
+  { key: RESET_LEAVE, label: 'Leave diverged', description: 'Do nothing; the mirror stays behind until it is fixed.' },
+];
+const resetTitle = (repo: string, branch: string, mirror: string) => `Mirror diverged: ${repo} ${branch} on ${mirror}`;
+const RESET_TITLE = /^Mirror diverged: (\S+) (\S+) on (\S+)$/;
+
 const scanTitle = (repo: string, branch: string, mirror: string) =>
   `Mirror push blocked: ${repo} ${branch} to ${mirror}`;
 const SCAN_TITLE = /^Mirror push blocked: (\S+) (\S+) to (\S+)$/;
@@ -431,6 +604,8 @@ export interface MirrorTriggerOptions {
   ask: (input: { project_id: string; title: string; context: string }) => void;
   /** Opens a "mirror push blocked" item (gate {@link MIRROR_SCAN_GATE}, {@link MIRROR_SCAN_OPTIONS}; VM-869). */
   block?: (input: { project_id: string; title: string; context: string }) => void;
+  /** Opens a "mirror diverged" item (gate {@link MIRROR_RESET_GATE}, {@link MIRROR_RESET_OPTIONS}; VM-1561). */
+  askReset?: (input: { project_id: string; title: string; context: string }) => void;
   /** "Fix and retry": files the prefilled task. */
   fileTask?: (projectId: string, input: { title: string; description: string; acceptance: string[] }) => string;
   /** "Mark false positive": adds the fingerprints to the project's `mirrors.scan_allow` (as the owner). */
@@ -445,7 +620,14 @@ export interface MirrorTriggerOptions {
 /** Key of a mirror's "push failed" health item. */
 export const mirrorHealthKey = (repoId: string, mirror: string) => `mirror:${repoId}:${mirror.toLowerCase()}`;
 
-type ScanResult = { status?: string; sha?: string; scan?: MirrorScan };
+type ScanResult = {
+  status?: string;
+  sha?: string;
+  scan?: MirrorScan;
+  mirror_sha?: string;
+  dropped?: DroppedCommit[];
+  dropped_count?: number;
+};
 
 /**
  * Auto mirror pushes after merges (`run.merged` with a new `merge_to` head) and approved `push_public` items of
@@ -575,6 +757,7 @@ export class MirrorTriggers {
   private afterAnswer(item: Partial<InboxItem>): void {
     if (item.type !== 'approval' || typeof item.project_id !== 'string') return;
     if (item.gate === MIRROR_SCAN_GATE) return this.afterScanAnswer(item);
+    if (item.gate === MIRROR_RESET_GATE) return this.afterResetAnswer(item);
     if (item.gate !== MIRROR_GATE) return;
     if (item.answer?.option !== 'approve' || item.answer.by !== 'owner') return;
     const m = MIRROR_TITLE.exec(item.title ?? '');
@@ -586,6 +769,59 @@ export class MirrorTriggers {
       return;
     }
     enqueueMirrorPush(this.opts.jobs, repo, mirror, m[2]!, 'owner');
+  }
+
+  /**
+   * A mirror branch that diverged (task VM-1561): one open owner-only item per repo/mirror/branch listing the commits
+   * a reset drops. Answered "reset", the push runs again with `reset_from` = the head shown.
+   */
+  private diverged(job: Job, result: ScanResult): void {
+    const repo = this.opts.repos.repos.get(String(job.params.repo_id));
+    if (!repo || !result.mirror_sha || !this.opts.askReset) return;
+    const mirror = String(job.params.mirror);
+    const branch = String(job.params.branch || repo.merge_to);
+    const title = resetTitle(repo.name, branch, mirror);
+    if (this.openItem(repo.project_id, title)) return;
+    const dropped = result.dropped ?? [];
+    const count = result.dropped_count ?? dropped.length;
+    const url = repo.mirrors.find((m) => m.name === mirror)?.url ?? '';
+    this.opts.askReset({
+      project_id: repo.project_id,
+      title,
+      context:
+        `The push of \`${repo.name}\` \`${branch}\` (\`${(result.sha ?? '').slice(0, 12)}\`) to the mirror ` +
+        `\`${mirror}\`${url ? ` (${url})` : ''} was rejected: the mirror's \`${branch}\` is at ` +
+        `\`${result.mirror_sha.slice(0, 12)}\`, which has **${count} commit(s)** the source lacks (job ${job.id}). ` +
+        'Mirror pushes never force on their own, so the mirror stays behind.\n\n' +
+        'A reset drops these commits from the mirror:\n\n' +
+        dropped
+          .map(
+            (c) => `- \`${c.sha.slice(0, 12)}\` ${c.date.slice(0, 10)} ${c.author ? `${c.author}: ` : ''}${c.subject}`,
+          )
+          .join('\n') +
+        (count > dropped.length ? `\n- … ${count - dropped.length} more (\`vibem job logs ${job.id}\`)` : '') +
+        `\n\nMirror head: \`${result.mirror_sha}\`.\n\n` +
+        '**Reset mirror to source** force-pushes the source branch while the mirror is still at that head ' +
+        '(recorded in Activity); **Leave diverged** does nothing. Whoever wrote these commits to the mirror should ' +
+        'push to the source instead; a one-way mirror can always force: ' +
+        `\`vibem repo mirror set ${repo.name} ${mirror} --force\`.`,
+    });
+  }
+
+  /** Answers of a "mirror diverged" item (owner only: the inbox refuses anyone else on this gate). */
+  private afterResetAnswer(item: Partial<InboxItem>): void {
+    if (item.answer?.by !== 'owner' || item.answer.option !== RESET_MIRROR) return;
+    const m = RESET_TITLE.exec(item.title ?? '');
+    const jobId = JOB_MARKER.exec(item.context ?? '')?.[1];
+    const repo = m ? this.opts.repos.repos.getByName(item.project_id!, m[1]!) : undefined;
+    const mirror = repo?.mirrors.find((x) => x.name === m![3]);
+    const job = jobId ? this.opts.repos.jobs.get(jobId) : undefined;
+    const from = (job?.result as ScanResult | null | undefined)?.mirror_sha;
+    if (!m || !repo || !mirror || !from) {
+      this.opts.log?.(`mirror reset item ${item.title ?? ''}: repo, mirror or job is gone`);
+      return;
+    }
+    enqueueMirrorPush(this.opts.jobs, repo, mirror, m[2]!, 'owner', { reset_from: from });
   }
 
   /** Answers of a "mirror push blocked" item (owner only: the inbox refuses anyone else on this gate). */
@@ -658,6 +894,7 @@ export class MirrorTriggers {
     if (job.status === 'succeeded' && result.status === 'awaiting_approval') return this.askApproval(job, result);
     if (job.status !== 'failed') return;
     if (result.status === 'blocked') return this.blocked(job, result);
+    if (result.status === 'diverged' && this.opts.askReset) return this.diverged(job, result);
     if (!this.opts.health) return;
     const repo = this.opts.repos.repos.get(String(job.params.repo_id));
     if (!repo) return;

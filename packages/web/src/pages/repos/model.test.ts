@@ -241,6 +241,7 @@ describe('mirror form (VM-870)', () => {
       credentialValue: 'tok',
       auto: false,
       public: true,
+      force: false,
     });
     expect(added[2]).toEqual({
       name: 'gh',
@@ -257,6 +258,7 @@ describe('mirror form (VM-870)', () => {
       credentialValue: '',
       auto: false,
       public: true,
+      force: false,
     });
   });
   it('a private mirror keeps its flag when another mirror changes; the form turns it on and off (VM-1365)', () => {
@@ -271,6 +273,15 @@ describe('mirror form (VM-870)', () => {
       name: 'vbt',
       public: false,
     });
+  });
+  it('a one-way mirror keeps its flag when another mirror changes; the form turns it on and off (VM-1561)', () => {
+    const withForce = [mirrors[0]!, { ...mirrors[1]!, force: true }];
+    expect(mirrorForm(withForce[1]!).force).toBe(true);
+    expect(mirrorsBody(withForce, 'vbt', { ...mirrorForm(withForce[0]!), auto: false })[1]).toEqual({
+      ...mirrors[1],
+      force: true,
+    });
+    expect(mirrorsBody(withForce, 'backup', { ...mirrorForm(withForce[1]!), force: false })[1]).toEqual(mirrors[1]);
   });
   it('explains what blocks a save', () => {
     const f = mirrorForm(null);

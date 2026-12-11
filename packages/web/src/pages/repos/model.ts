@@ -303,6 +303,8 @@ export interface MirrorForm {
   auto: boolean;
   /** Public mirror: auto pushes go through the `push_public` gate (VM-1365); off for a private backup. */
   public: boolean;
+  /** One-way mirror (VM-1561): a diverged branch is overwritten, the dropped commits logged. */
+  force: boolean;
 }
 
 export function mirrorForm(m: RepoMirror | null): MirrorForm {
@@ -313,6 +315,7 @@ export function mirrorForm(m: RepoMirror | null): MirrorForm {
     credentialValue: '',
     auto: !!m?.auto,
     public: m?.public !== false,
+    force: m?.force === true,
   };
 }
 
@@ -333,6 +336,7 @@ export function mirrorsBody(
     credential: m.credential,
     auto: m.auto,
     ...(m.public === false ? { public: false } : {}),
+    ...(m.force ? { force: true } : {}),
   });
   const edited = form
     ? {
@@ -341,6 +345,7 @@ export function mirrorsBody(
         credential: form.credentialValue ? { value: form.credentialValue } : form.credential || null,
         auto: form.auto,
         ...(form.public ? {} : { public: false }),
+        ...(form.force ? { force: true } : {}),
       }
     : null;
   if (original === null) return [...mirrors.map(keep), ...(edited ? [edited] : [])];

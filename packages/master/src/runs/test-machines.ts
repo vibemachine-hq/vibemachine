@@ -55,6 +55,10 @@ import type { NodeService } from '../nodes/service.js';
 import { runDeadline } from '../tasks/deadline.js';
 
 const ACTIVE = new Set(['starting', 'running']);
+/** Job statuses a script's job never leaves (the long-poll of {@link TestMachines.execLog} answers at once). */
+const EXEC_ENDED = new Set(['succeeded', 'failed', 'cancelled']);
+/** How often a long-poll looks for new lines (VM-1562; in-process reads, no API calls). */
+const EXEC_WAIT_STEP_MS = 200;
 function waitForDrain(stream: PassThrough): Promise<void> {
   return new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -476,15 +480,44 @@ export class TestMachines {
   }
 
   /** `GET /runs/:id/test-machines/:tm/exec/:job`: the script's job and its log lines after `after`. */
-  execLog(run: Run, tmId: string, jobId: string, after: number): TestMachineExecLog {
-    const job = this.deps.repos.jobs.get(jobId);
-    const params = (job?.params ?? {}) as { run_id?: string; test_machine?: string };
-    if (!job || job.kind !== TEST_MACHINE_EXEC_JOB || params.run_id !== run.id || params.test_machine !== tmId) {
-      throw HttpError.notFound('no such script of this test machine');
+  /**
+   * A script's job and its log lines after `after`. With `waitMs` (VM-1562: a long-poll) it answers once there is a
+   * line after `after` or the job ended, at the latest after `waitMs` (or when `signal` aborts: the client went away),
+   * looking every {@link EXEC_WAIT_STEP_MS}: one request per output burst instead of a poll every half second, which
+   * burnt runs' api_calls guard.
+   */
+  async execLog(
+    run: Run,
+    tmId: string,
+    jobId: string,
+    after: number,
+    waitMs = 0,
+    signal?: AbortSignal,
+  ): Promise<TestMachineExecLog> {
+    const read = (): TestMachineExecLog => {
+      const job = this.deps.repos.jobs.get(jobId);
+      const params = (job?.params ?? {}) as { run_id?: string; test_machine?: string };
+      if (!job || job.kind !== TEST_MACHINE_EXEC_JOB || params.run_id !== run.id || params.test_machine !== tmId) {
+        throw HttpError.notFound('no such script of this test machine');
+      }
+      const all = this.deps.repos.jobs.logs(job.id).filter((l) => l.seq > after);
+      const lines = all.slice(0, 500);
+      return { job, lines, more: all.length > lines.length };
+    };
+    const until = Date.now() + waitMs;
+    for (;;) {
+      const page = read();
+      if (page.lines.length || EXEC_ENDED.has(page.job.status) || Date.now() >= until || signal?.aborted) return page;
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(done, Math.min(EXEC_WAIT_STEP_MS, Math.max(0, until - Date.now())));
+        function done() {
+          clearTimeout(timer);
+          signal?.removeEventListener('abort', done);
+          resolve();
+        }
+        signal?.addEventListener('abort', done, { once: true });
+      });
     }
-    const all = this.deps.repos.jobs.logs(job.id).filter((l) => l.seq > after);
-    const lines = all.slice(0, 500);
-    return { job, lines, more: all.length > lines.length };
   }
 
   private published(
