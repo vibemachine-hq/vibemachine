@@ -166,18 +166,6 @@ export const PipelineAgentTarget = z.strictObject({
 });
 
 /**
- * `self` (VM-1345): this master's own installation, for its self-update pipeline (§17.45.9) on an install.sh install
- * (`VIBEM_INSTALL_METHOD`, `VIBEM_INSTALL_DIR`) — `backup` (the master's own backup job, output `backup`), `update`
- * (records the running version as output `previous` and starts a detached helper container on the master's Docker
- * that runs the target release's install.sh with `--version $TAG` against the install), `wait` (that helper's result;
- * mark it `resume_after_restart`) and `rollback` (the backup and the previous version back, detached). Global
- * pipelines only; no `run`.
- */
-export const PIPELINE_SELF_ACTIONS = ['backup', 'update', 'wait', 'rollback'] as const;
-export type PipelineSelfAction = (typeof PIPELINE_SELF_ACTIONS)[number];
-export const PipelineSelfTarget = z.strictObject({ action: z.enum(PIPELINE_SELF_ACTIONS) });
-
-/**
  * `git` (VM-1359): a git operation on the master through the project's repo host (its `repo_host` role, or
  * `integration`), never a force push: `merge` `from` into `into` with a merge commit (a conflict fails the step with
  * the conflicting paths), `tag` `name` at `ref` (an existing tag fails the step; annotated with `message`), `check_ci`
@@ -358,7 +346,6 @@ export const PIPELINE_TARGET_KINDS = [
   'kubernetes',
   'http',
   'agent',
-  'self',
   'git',
 ] as const;
 export type PipelineTargetKind = (typeof PIPELINE_TARGET_KINDS)[number];
@@ -377,7 +364,6 @@ export const PipelineTarget = named(
       kubernetes: PipelineKubernetesTarget.optional(),
       http: PipelineHttpTarget.optional(),
       agent: PipelineAgentTarget.optional(),
-      self: PipelineSelfTarget.optional(),
       git: PipelineGitTarget.optional(),
     })
     .refine((t) => Object.values(t).filter((v) => v !== undefined).length === 1, {

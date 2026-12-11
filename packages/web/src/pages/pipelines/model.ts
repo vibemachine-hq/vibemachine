@@ -13,17 +13,7 @@ import type {
 } from '@vibem/shared';
 import { describeCron } from '../../ui/SettingField.js';
 
-export const TARGET_KINDS = [
-  'node',
-  'ssh',
-  'docker',
-  'portainer',
-  'kubernetes',
-  'http',
-  'git',
-  'agent',
-  'self',
-] as const;
+export const TARGET_KINDS = ['node', 'ssh', 'docker', 'portainer', 'kubernetes', 'http', 'git', 'agent'] as const;
 export type TargetKind = (typeof TARGET_KINDS)[number];
 /** Targets whose steps take a shell command (`run`). */
 export const COMMAND_KINDS: readonly TargetKind[] = ['node', 'ssh', 'docker'];
@@ -37,7 +27,6 @@ export const TARGET_LABELS: Record<TargetKind, string> = {
   http: 'HTTP request',
   git: 'Git (merge, tag, CI)',
   agent: 'Agent check',
-  self: 'This master (install.sh)',
 };
 
 /** What each `git` action does (VM-1359) and the fields it takes. */
@@ -54,14 +43,6 @@ export const GIT_ACTION_FIELDS: Record<string, readonly string[]> = {
   check_ci: ['ref'],
   read_file: ['ref', 'path', 'field'],
   check_tag: ['name'],
-};
-
-/** What each `self` action does (VM-1345: the self-update of an install.sh install). */
-export const SELF_ACTION_LABELS: Record<string, string> = {
-  backup: 'backup — back this master up',
-  update: 'update — start install.sh of TAG in a helper container',
-  wait: 'wait — the update’s result (resume after restart)',
-  rollback: 'rollback — the backup and the previous version back',
 };
 
 export const TRIGGER_TYPES = ['manual', 'task', 'milestone_done', 'merge', 'tag', 'schedule', 'webhook'] as const;
@@ -111,8 +92,6 @@ export function defaultTarget(kind: TargetKind): PipelineTarget {
     case 'agent':
       // A cap is required (VM-1191: a step without one is skipped); 200k tokens is a modest check.
       return { agent: { mode: 'test', instruction: '', token_cap: DEFAULT_AGENT_TOKEN_CAP } };
-    case 'self':
-      return { self: { action: 'backup' } };
     case 'git':
       return { git: { action: 'merge' } } as PipelineTarget;
   }
@@ -424,8 +403,6 @@ export function stepSummary(s: PipelineStep): string {
       return `${str('method') || 'GET'} ${str('url') || '?'}`;
     case 'agent':
       return `${str('mode')} run${t.token_cap ? ` · ≤ ${Number(t.token_cap).toLocaleString('en-US')} tokens` : ''}`;
-    case 'self':
-      return `this master · ${str('action') || '?'}`;
     case 'git':
       switch (str('action')) {
         case 'merge':

@@ -28,15 +28,15 @@ never installs Docker itself; without it, it prints how. [`install.sh`](../insta
 first if you like. Options (after `sh -s --`): `--version vX.Y.Z` (or `main`), `--dir`, `--port`, `--host` (the
 address browsers and run containers use), `--from-source` (clone the tag and build the images here), `--no-start`
 (write the files only), `--digest sha256:<hex>` (pin the image to that digest of `--version`; refused when the tag
-points elsewhere now; Update now uses it), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
+points elsewhere now; `--update` pins it by itself), `--uninstall` (data stays) and `--uninstall --purge`; `--role node` installs a node instead
 ([`INSTALL-NODE.md`](INSTALL-NODE.md): the master prints that line). Re-running it is safe: `.env` (lines
 below its marker are yours) and the data are kept, so it also repairs or moves an install to another `--version`.
 Afterwards manage it with `cd /opt/vibemachine && docker compose ps|logs|pull|up -d`, then go on with
 [5. First-run setup](#5-first-run-setup). The master tells you about a newer release (Settings › Updates & backups and
-the Updates inbox item, checked on GHCR every 6 hours; it never updates by itself unless you turn that on): **Update
-now** there backs the master up, runs the release's install.sh and rolls back if the new version does not become
-healthy ([`OPERATIONS.md`](OPERATIONS.md) "Upgrade through a pipeline"). From a shell, `install.sh --update` does the same
-for either kind of install ([Updating](#updating)).
+the Updates inbox item, checked on GHCR every 6 hours) with the line to run: `install.sh --update --version <tag>`
+backs the master up, installs the release and rolls back if the new version does not become healthy, for either kind
+of install ([Updating](#updating)). The master never updates itself ([`OPERATIONS.md`](OPERATIONS.md) "Knowing when to
+upgrade").
 
 The rest of this page does the same by hand, with every setting explained.
 
@@ -273,7 +273,7 @@ release of `--channel stable` (default). It prints `from → to` first; already 
   backup`, the path is printed, inside the data volume), runs the target release's install.sh on the install (your
   `.env` lines, port, registry and extra compose files are kept) and waits for the master to become healthy. When the
   new version does not start, it installs the previous version again (pinned to its old digest), restores the backup
-  and starts it. The same steps as **Update now** in Settings › Updates.
+  and starts it. Settings › Updates shows this line with the available release's tag.
 - **Standalone:** downloads the release's bundle for this machine, checks its `.sha256`, then runs
   [`vibem self-update`](INSTALL-NATIVE.md#vibem-self-update): backup, the new release next to the old one in
   `/opt/vibemachine/releases/` (`current` switched, `previous` kept), units restarted, health check; a failure points

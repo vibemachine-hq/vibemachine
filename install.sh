@@ -402,10 +402,9 @@ fi
 compose() { (cd "$dir" && $DOCKER compose "$@"); }
 
 # ── Update of a Docker install (VM-1485) ─────────────────────────────────────
-# The same steps as the self-update pipeline's `self` target helper (packages/master/src/pipelines/targets/self.ts),
-# run here instead of in a helper container, with its exit codes: the target release's install.sh on this install
-# (pinned to the digest its tag has now), a master backup first; a failed start goes back to the previous version
-# (its install.sh with --no-start, the backup restored, then started).
+# The target release's install.sh on this install (pinned to the digest its tag has now), a master backup first; a
+# failed start goes back to the previous version (its install.sh with --no-start, the backup restored, then started).
+# The master's update notice shows this line with the release's tag (VM-1582: the master never updates itself).
 if [ "$update" = 1 ]; then
   [ -f "$dir/.env" ] || die "no VibeMachine install in $dir (--dir points at another one)"
   envv() { sed -n "s/^$1=//p" "$dir/.env" | head -n1; }

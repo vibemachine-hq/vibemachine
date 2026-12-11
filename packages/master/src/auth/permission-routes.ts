@@ -321,9 +321,8 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   runGc: 'system.manage',
   getHeldToolUpdates: 'system.manage',
   applyUpdates: 'system.manage',
-  // VM-1344: check now and Update now (the self-update pipeline).
+  // VM-1344: check now (VM-1582: no Update now, the owner runs the update command).
   checkMasterUpdate: 'system.manage',
-  applyMasterUpdate: 'system.manage',
   checkPreviewDns: 'system.manage',
 };
 

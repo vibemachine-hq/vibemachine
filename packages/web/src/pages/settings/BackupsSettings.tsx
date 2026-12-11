@@ -30,7 +30,7 @@ export const BACKUP_KEYS = [
   'updates.check',
   'updates.channel',
   'updates.interval_hours',
-  'updates.auto_apply',
+  'updates.command',
   'whats_new.smoke_check',
   'backups.interval_hours',
   'backups.keep',

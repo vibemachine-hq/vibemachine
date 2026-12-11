@@ -183,8 +183,8 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    - `curl -fsSL https://raw.githubusercontent.com/vibemachine-hq/vibemachine/v$v/install.sh | sh -s -- --version v$v`
      on a clean machine, or `scripts/install-it.sh` (it installs the GHCR images of `v<package.json version>`).
    - `docker pull ghcr.io/vibemachine-hq/vibemachine:v$v` works anonymously on amd64 and arm64.
-   - A master on the previous release shows the update in Settings > Updates (Check now). Update now finishes
-     healthy.
+   - A master on the previous release shows the update in Settings > Updates (Check now) with the command that
+     installs it; that command (install.sh --update, or the deployment's own) finishes healthy.
 
 ## Release notes
 

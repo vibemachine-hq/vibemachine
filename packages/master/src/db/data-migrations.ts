@@ -61,6 +61,8 @@ export class DataMigrationError extends Error {
   }
 }
 
+export const SELF_UPDATE_PIPELINE_MIGRATION_ID = 'VM-1582-self-update-pipeline';
+
 /** The data migrations of this build, in order. */
 export const DATA_MIGRATIONS: readonly DataMigration[] = [
   {
@@ -86,7 +88,26 @@ export const DATA_MIGRATIONS: readonly DataMigration[] = [
       migrateLaneDecisions(db.repos);
     },
   },
+  {
+    // VM-1582 (SPEC §17.45.9): the self-update pipeline the master made on install.sh installs (VM-1345) used the
+    // `self` target, which is gone; it is removed with its runs. A `self-update` pipeline the owner wrote stays.
+    id: SELF_UPDATE_PIPELINE_MIGRATION_ID,
+    title: 'The self-update pipeline the master created (self steps) is removed',
+    infrastructure: false,
+    tables: ['pipelines', 'pipeline_runs'],
+    up: (db) => {
+      removeSystemSelfUpdatePipeline(db);
+    },
+  },
 ];
+
+/** Removes the global `self-update` pipeline created by `system` whose steps use the retired `self` target. */
+export function removeSystemSelfUpdatePipeline(db: Pick<MasterDatabase, 'repos'>): boolean {
+  const p = db.repos.pipelines.getByName(null, 'self-update');
+  if (!p || p.created_by !== 'system') return false;
+  const usesSelf = [...p.steps, ...p.rollback_steps].some((s) => 'self' in (s.target as object));
+  return usesSelf ? db.repos.pipelines.delete(p.id) : false;
+}
 
 export function dataMigrationRecords(sqlite: Database.Database): DataMigrationRecord[] {
   return (

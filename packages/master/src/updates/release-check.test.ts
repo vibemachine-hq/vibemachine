@@ -48,13 +48,12 @@ function checker(opts: {
   config?: Partial<UpdatesConfig>;
   build?: { version: string; commit: string | null };
   now?: () => number;
-  onRelease?: (r: unknown) => Promise<void>;
 }) {
   const config: UpdatesConfig = {
     check: true,
     channel: 'stable',
     interval_hours: 6,
-    auto_apply: false,
+    command: null,
     ...opts.config,
   };
   const store = memoryStateStore();
@@ -66,7 +65,6 @@ function checker(opts: {
     build: opts.build ?? { version: '0.4.0', commit: SHA('a') },
     now: opts.now ?? (() => T0),
     onChange,
-    ...(opts.onRelease ? { onRelease: opts.onRelease } : {}),
   });
   return { c, config, store, onChange };
 }
@@ -299,18 +297,6 @@ describe('MasterReleaseCheck', () => {
     expect(c.due()).toBe(true);
   });
 
-  it('auto_apply hands a new release over once per tag; off by default', async () => {
-    const onRelease = vi.fn(async () => undefined);
-    const off = checker({ onRelease });
-    await off.c.check();
-    expect(onRelease).not.toHaveBeenCalled();
-    const on = checker({ onRelease, config: { auto_apply: true } });
-    await on.c.check();
-    await on.c.check();
-    expect(onRelease).toHaveBeenCalledOnce();
-    expect(on.c.state().auto_applied).toBe('v0.5.0');
-  });
-
   it('one check at a time', async () => {
     const source = fakeSource();
     const { c } = checker({ source });
@@ -323,7 +309,7 @@ describe('MasterReleaseCheck', () => {
     const store = fileStateStore(file);
     expect(store.read()).toBeNull();
     const c = new MasterReleaseCheck({
-      config: () => ({ check: true, channel: 'stable', interval_hours: 6, auto_apply: false }),
+      config: () => ({ check: true, channel: 'stable', interval_hours: 6, command: null }),
       source: fakeSource(),
       store,
       build: { version: '0.4.0', commit: null },

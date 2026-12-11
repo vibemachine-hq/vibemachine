@@ -2304,14 +2304,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'h',
     },
-    'updates.auto_apply': {
-      label: 'Install updates by themselves',
+    'updates.command': {
+      label: 'Update command',
       description:
-        'Start the self-update pipeline (backup, update, health check, automatic rollback) as soon as a check finds ' +
-        'a newer version, without waiting for Update now. Off: notify only.',
-      control: sw,
+        'The command the update notice shows to install a new release (Settings › Updates & backups, the Updates ' +
+        'inbox item); {tag} stands for its image tag, e.g. deploy.sh --tag {tag}. Empty: the install.sh --update ' +
+        'line on an install.sh install. The master never installs a release by itself.',
+      control: text,
       effect: 'immediate',
-      risk: 'careful',
+      nullLabel: 'install.sh line',
     },
     'workshop.sleep_after_days': {
       label: 'Workshop sleeps after',

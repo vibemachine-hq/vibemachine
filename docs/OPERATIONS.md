@@ -52,43 +52,23 @@ for its runs shows "Behind the master". Set `maintenance.auto_update` to `off` o
 To go back, check out the previous version, rebuild and start it, and restore the backup taken before the upgrade:
 a database migrated by a newer version is not supported by an older one.
 
-### Upgrade through a pipeline
+### Knowing when to upgrade
 
-**Installed with install.sh?** Then there is nothing to set up (task VM-1345): the master creates a global
-`self-update` pipeline at its first start whose steps work on its own install through the Docker socket — a backup,
-the release's `install.sh --version <tag>` in a helper container (`docker:27-cli`, pulled once), a health check, and a
-rollback to the backup and the previous version when the new one does not become healthy. Settings › Updates & backups
-› **Update now** runs it; so does `vibem system update apply`. The steps below are for other installs (SSH to the host).
+The master never updates itself (owner decision 2026-12-11, VM-1582: no self-update pipeline, no Update now button,
+no automatic install). It tells you when there is something to install (task VM-1334): it checks GHCR for a newer
+release every 6 hours (Settings › Updates & backups; `updates.check`, `updates.channel` stable|prerelease,
+`updates.interval_hours`; `vibem system update check` checks at once) and puts "VibeMachine vX.Y.Z" with its notes in
+the Updates inbox item, together with the command that installs it:
 
-The same upgrade as a pipeline (task VM-1025), so an update is one button with a backup first, a health and smoke
-check after and an automatic rollback: [`docs/pipelines/self-update.yaml`](pipelines/self-update.yaml) runs
-[`scripts/self-update.sh`](../scripts/self-update.sh) on the master's host over SSH.
+- an install.sh install: its own line, `curl -fsSL …/install.sh | sudo sh -s -- --update --version vX.Y.Z` (backup
+  first, the image pinned by digest, the previous version and the backup back when the new one is not healthy;
+  [`INSTALL.md`](INSTALL.md));
+- any other install: set the command once with `updates.command` (Settings › Updates & backups, or
+  `vibem config set --global updates.command 'deploy.sh --tag {tag}'`); `{tag}` stands for the release's image tag.
+  Without it the item points here.
 
-1. On the host: a user that may run `docker` (and `docker compose`) with an SSH key for the master; the script from
-   this repo at a fixed path (`SELF_UPDATE_SCRIPT`).
-2. In the vault (global, owner only): `SELF_UPDATE_SSH_KEY` (the SSH key; a controller's secret window can generate the pair)
-   and `SELF_UPDATE_TOKEN` (an owner API token, `vibem token create`, for the backup).
-3. Edit the template's host, user, URLs and vars (`SELF_UPDATE_CONTAINER`, `SELF_UPDATE_URL`,
-   `SELF_UPDATE_PULL_IMAGE`: a registry image per tag, or empty for an image built on the host), then
-   `vibem pipeline add -f self-update.yaml --global` and `vibem pipeline test self-update --global --var TAG=<tag>`.
-4. Update: `vibem pipeline run self-update --global --var TAG=<tag>` (or Run on the Pipelines page). Approval is on:
-   the run waits for the owner's card unless the owner starts it.
-5. Or let the master tell you (task VM-1334): it checks GHCR for a newer release every 6 hours (Settings › Updates &
-   backups; `updates.check`, `updates.channel` stable|prerelease, `updates.interval_hours`) and puts "VibeMachine vX.Y.Z" in
-   the Updates inbox item. **Update now** there (or `vibem system update apply`) runs this pipeline with that tag and
-   its image digest (`DIGEST`: the pull is pinned to the image the check found, VM-62);
-   `vibem system update check` checks at once. Nothing updates by itself unless `updates.auto_apply` is on.
-
-What it does: `backup` (through the API, waits for the job); `update` records the running tag and starts the update
-detached (pull, `docker compose up -d` with `VIBEM_TAG=<tag>`, then the container's health check must pass within
-`SELF_UPDATE_HEALTH_TIMEOUT`, 180 s); the master restarts here, and the `wait` step (marked
-`resume_after_restart`) continues on the new master. An unhealthy start rolls back by itself: the backup goes back
-(`vibem-master restore --force`; an older version cannot read a database a newer one migrated) and the previous tag
-starts. A failed `health` or `web` check after a healthy start runs the `restore` rollback step, which does the same.
-The state and the log of each update are in `/var/tmp/vibem-self-update/<pipeline run>/` on the host.
-`SELF_UPDATE_UPDATE_CMD` and `SELF_UPDATE_ROLLBACK_CMD` replace the pull/compose and restore commands for an
-installation that builds its own images. Nodes in containers update from the master as before (the node's page ›
-Update node).
+Run the command on the host; take a backup first when your command does not. Nodes in containers follow the master
+by themselves (above).
 
 ## Backups
 

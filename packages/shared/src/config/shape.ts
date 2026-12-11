@@ -635,7 +635,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "check": true,
     "channel": true,
     "interval_hours": true,
-    "auto_apply": true
+    "command": true
   },
   "db_health": {
     "growth_mb_per_day": true,

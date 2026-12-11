@@ -63,17 +63,31 @@ const LEGACY_RESOURCE_KEYS = { mem_limit_mb: 'memory_mb', cpus: 'cpus', pids: 'p
  * Reads the legacy values of an override layer as their current form: the pre-task-212 keys
  * `resources.mem_limit_mb|cpus|pids` as `resources.limits.memory_mb|cpus|pids` (an explicit `resources.limits.*` in the
  * same layer wins), `updates.channel: main` as `prerelease` (VM-1360); retired settings (`registry.prebuild_node_images`,
- * VM-1581) are dropped. Other input is returned as it is; the input is not modified.
+ * VM-1581; `updates.auto_apply`, VM-1582) are dropped. Other input is returned as it is; the input is not modified.
  */
 export function normalizeConfigLayer(doc: unknown): unknown {
   return normalizeResources(normalizeUpdateChannel(dropRetired(doc)));
 }
 
-/** `registry.prebuild_node_images` went with the node image builds (VM-1581): stored layers may still hold it. */
+/**
+ * Retired settings stored layers may still hold: `registry.prebuild_node_images` went with the node image builds
+ * (VM-1581), `updates.auto_apply` with the self-update pipeline (VM-1582).
+ */
+const RETIRED: readonly (readonly [string, string])[] = [
+  ['registry', 'prebuild_node_images'],
+  ['updates', 'auto_apply'],
+];
+
 function dropRetired(doc: unknown): unknown {
-  if (!isPlainObject(doc) || !isPlainObject(doc.registry) || !('prebuild_node_images' in doc.registry)) return doc;
-  const { prebuild_node_images: _retired, ...registry } = doc.registry;
-  return { ...doc, registry };
+  if (!isPlainObject(doc)) return doc;
+  let out = doc;
+  for (const [section, key] of RETIRED) {
+    const sub = out[section];
+    if (!isPlainObject(sub) || !(key in sub)) continue;
+    const { [key]: _retired, ...rest } = sub;
+    out = { ...out, [section]: rest };
+  }
+  return out;
 }
 
 /** `updates.channel: main` is the old name of `prerelease` (task VM-1360): read and written as it. */

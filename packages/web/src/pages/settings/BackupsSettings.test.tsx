@@ -19,7 +19,7 @@ const doc = {
     { path: 'updates.check', value: true, source: 'default', overridden: [] },
     { path: 'updates.channel', value: 'stable', source: 'default', overridden: [] },
     { path: 'updates.interval_hours', value: 6, source: 'default', overridden: [] },
-    { path: 'updates.auto_apply', value: false, source: 'default', overridden: [] },
+    { path: 'updates.command', value: null, source: 'default', overridden: [] },
     { path: 'whats_new.smoke_check', value: false, source: 'default', overridden: [] },
     { path: 'backups.interval_hours', value: 24, source: 'default', overridden: [] },
     { path: 'backups.keep', value: 7, source: 'default', overridden: [] },

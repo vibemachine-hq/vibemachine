@@ -266,15 +266,6 @@ describe('pipelines page model (VM-990)', () => {
   });
 });
 
-describe('self steps (VM-1345)', () => {
-  it('are recognised, summarised and created with an action', () => {
-    const s = { name: 'update', target: { self: { action: 'update' } } } as PipelineStep;
-    expect(targetKind(s.target)).toBe('self');
-    expect(stepSummary(s)).toBe('this master · update');
-    expect(defaultTarget('self')).toEqual({ self: { action: 'backup' } });
-  });
-});
-
 describe('git steps (VM-1359)', () => {
   it('are recognised, summarised, created as a merge and saved without empty fields', () => {
     const merge = {
