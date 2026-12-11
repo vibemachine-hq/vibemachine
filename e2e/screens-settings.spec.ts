@@ -865,7 +865,10 @@ test('settings: about, updates and backups', async ({ page }, info) => {
       await expect(page.getByRole('heading', { name: 'Backups' })).toBeVisible();
       await expect(page.getByText('coming soon', { exact: false })).toHaveCount(0);
       await page.getByRole('button', { name: 'Back up now' }).click();
-      await page.getByRole('dialog').getByRole('button', { name: /^Back up/ }).click();
+      await page
+        .getByRole('dialog')
+        .getByRole('button', { name: /^Back up/ })
+        .click();
       await expect(page.getByTestId('backup-job')).toContainText('Backup taken.', { timeout: loadMs(60_000) });
       await expect(page.getByTestId('backup-row').first()).toBeVisible();
       const real = await api<{ items: { name: string; trigger: string }[] }>(page, '/backups');
