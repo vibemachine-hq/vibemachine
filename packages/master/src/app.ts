@@ -5150,7 +5150,7 @@ export async function buildApp({
           autoUpdater.tick(tz).catch((err: unknown) => api.log.warn({ err }, 'node auto-update failed'));
         };
         api.addHook('onReady', async () => {
-          autoUpdateTimer = setInterval(autoUpdateTick, 60_000);
+          autoUpdateTimer = setInterval(autoUpdateTick, autoUpdateTickMs(process.env));
           autoUpdateTimer.unref();
         });
         api.addHook('onClose', async () => clearInterval(autoUpdateTimer));
@@ -5844,3 +5844,12 @@ function setupPollMinutes(repos: Pick<Repositories, 'config'>): number {
 
 /** `2.1 GB` (stuck-placement items, VM-948). */
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+
+/**
+ * The node auto-update tick: every minute; a test master (`VIBEM_TESTING=1`) may shorten it with
+ * `VIBEM_TEST_AUTO_UPDATE_TICK_MS` (≥ 1000; cluster IT of VM-1593).
+ */
+export function autoUpdateTickMs(processEnv: NodeJS.ProcessEnv): number {
+  const ms = Number(processEnv.VIBEM_TEST_AUTO_UPDATE_TICK_MS);
+  return processEnv.VIBEM_TESTING === '1' && Number.isFinite(ms) && ms >= 1000 ? ms : 60_000;
+}
