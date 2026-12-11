@@ -191,6 +191,8 @@ export interface NodeCapabilitiesInput {
   /** Run sessions (tests): runtime and workspace; defaults: Docker and `<data>/workspaces`. */
   runtime?: Runtime;
   workspace?: RunExecutorOptions['workspace'];
+  /** The runtime's sessions are node child processes (the test-only scripted replay mode, VM-1546). */
+  sessionsInProcess?: boolean;
   /** Run image inspection for version stamps (tests); default: the local Docker engine. */
   imageInfo?: RunExecutorOptions['imageInfo'];
   /** Tool updates (tests): registry and installer; defaults: npm (`VIBEM_NPM_REGISTRY`) and the run image. */
@@ -285,6 +287,7 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
       : {}),
     ...(hostRunUser ? { hostRunUser } : {}),
     workspace,
+    ...(input.sessionsInProcess ? { sessionsInProcess: true } : {}),
     dataDir: input.dataDir,
     locks: new AccountLocks(input.dataDir.path('locks'), accountLockOpts),
     adapters: {

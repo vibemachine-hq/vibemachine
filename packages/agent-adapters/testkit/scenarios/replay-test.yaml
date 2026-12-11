@@ -1,0 +1,16 @@
+# Scripted replay (VM-1546): the test session of a node in the test-only scripted mode (VIBEM_TESTING=1 +
+# VIBEM_TEST_FAKE_RUNTIME=scripted). Takes the task in review and verifies it when the merged workspace holds a change
+# of the scripted dev session (.vibem-replay/*.md), else rejects it.
+name: replay-test
+turns:
+  - steps:
+      - text: Verifying the task in review (scripted replay).
+      - shell: >-
+          vibem next --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).task.key' > "$HOME/.vibem-task"
+          && cat "$HOME/.vibem-task"
+      - shell: >-
+          if ls .vibem-replay/*.md >/dev/null 2>&1;
+          then vibem task verify "$(cat "$HOME/.vibem-task")" -m "Scripted replay: the merged change is in the workspace.";
+          else vibem task reject "$(cat "$HOME/.vibem-task")" -m "Scripted replay: no .vibem-replay change in the workspace."; fi
+      - vibem: 'summary "Scripted replay: tested the task in review."'
+    usage: { input: 800, output: 100, cost_usd: 0 }

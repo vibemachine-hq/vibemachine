@@ -419,6 +419,24 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(runtime.views[0]!.spec.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);
   });
 
+  it('sessions as node child processes (scripted replay, VM-1546): the clone step runs on the node, no container', async () => {
+    const root = join(tmp, 'nodes');
+    const runtime = new ViewingRuntime('scripted');
+    const ex = executor(runtime, new WorkspaceManager(root, undefined, { protocols: ['file'] }), {
+      sessionsInProcess: true,
+    });
+    const id = '01M8A00000000000000000PRC1';
+    const head = pushToRemote({ 'p.md': 'p\n' }, 'before the scripted run');
+    runtime.script({ output: codexOutput, exitCode: 0 });
+    await ex.start(run(id));
+    await until(() => !!exitOf(id));
+    expect(exitOf(id)?.outcome, exitOf(id)?.reason ?? '').toBe('succeeded');
+    // The run cloned its workspace itself (the host clone script), no `-clone` container started.
+    expect(runtime.started.map((s) => s.runId)).not.toContain(`${id}-clone`);
+    expect(runtime.views[0]!.cloned).toBe(true);
+    expect(runtime.views[0]!.head).toBe(head);
+  });
+
   it('a run image without the clone step (older than VM-951): the node prepares the repos itself', async () => {
     const root = join(tmp, 'nodes');
     const runtime = new ViewingRuntime('docker');
