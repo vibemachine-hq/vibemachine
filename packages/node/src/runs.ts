@@ -5,7 +5,13 @@
  * container; its output lines are parsed by the provider adapter and streamed as `run.event`; the exit is reported
  * as `run.exit` with an outcome. Post-run git (commits, push) is task 269.
  */
-import { CLONE_FAILED_EXIT, CloneStepTracker, watchCloneStep, type CloneWatchLimits } from './clone-plan.js';
+import {
+  CLONE_FAILED_EXIT,
+  CloneStepTracker,
+  cloneExitReason,
+  watchCloneStep,
+  type CloneWatchLimits,
+} from './clone-plan.js';
 import { exitPeak, type RunPeaks } from './run-peaks.js';
 import { checkNodeMounts } from './node-mounts.js';
 import type { SheddableRun } from './shedding.js';
@@ -73,7 +79,7 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join, relative } from 'node:path';
 import { failedNote, saveAttachments } from './attachments.js';
 import { codexRateWindows } from './codex-limits.js';
-import { runContainerName, runNetworkName } from './docker/runtime.js';
+import { runContainerName, runNetworkName, STEP_LABEL } from './docker/runtime.js';
 import { RunDockerProxy } from './docker/socket-proxy.js';
 import { DeployDockerProxy } from './docker/deploy-proxy.js';
 import type { DeployTarget, DeployTargetSource } from './docker/deploy-targets.js';
@@ -697,10 +703,13 @@ export class RunExecutor {
       ...(run.extra_hosts?.length || req.extraHost
         ? { extraHosts: [...(run.extra_hosts ?? []), ...(req.extraHost ? [req.extraHost] : [])] }
         : {}),
+      // The real run id (VM-1568): the master's orphan sweeper and the node's start reaper keep the clone container
+      // while its run is active; `vibem.step` tells it from the agent's container in the views.
       labels: {
         'vibem.run': run.id,
         'vibem.project': run.project_id,
         'vibem.mode': run.mode,
+        [STEP_LABEL]: 'clone',
         ...(this.opts.nodeId ? { [VIBEM_LABELS.node]: this.opts.nodeId } : {}),
       },
       user: ws.user,
@@ -1945,10 +1954,7 @@ export class RunExecutor {
         },
       );
       if (tracker.failure || code !== 0) {
-        throw new Error(
-          tracker.failure ??
-            `clone failed: the clone step exited with ${code ?? 'a signal'}${output.length ? `: ${output.slice(-5).join(' | ')}` : ''}`,
-        );
+        throw new Error(tracker.failure ?? cloneExitReason(code, output));
       }
       if (!tracker.started) {
         this.opts.log?.(`${label}: the image ${this.opts.image} has no clone step; the node prepares the repos`);
@@ -2066,13 +2072,16 @@ export class RunExecutor {
         cwd: ws.dir,
         mounts: ws.mounts,
         limits: { memoryMb: 256, cpus: 1, pids: 128 },
-        labels: managedLabels({
-          kind: 'job',
-          createdBy: 'system',
-          project: run.project_id,
-          run: run.id,
-          ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
-        }),
+        labels: {
+          ...managedLabels({
+            kind: 'job',
+            createdBy: 'system',
+            project: run.project_id,
+            run: run.id,
+            ...(this.opts.nodeId ? { node: this.opts.nodeId } : {}),
+          }),
+          [STEP_LABEL]: 'commit',
+        },
         user: ws.user,
         network: 'none',
       });
@@ -3082,9 +3091,7 @@ export class RunExecutor {
         );
         if (tracker.failure || code !== 0) {
           open = null;
-          const reason =
-            tracker.failure ??
-            `clone failed: the clone step exited with ${code ?? 'a signal'}${output.length ? `: ${output.slice(-5).join(' | ')}` : ''}`;
+          const reason = tracker.failure ?? cloneExitReason(code, output);
           if (!tracker.failure) report('workspace', 'failed', { detail: reason, output: output.join('\n') });
           exit = { ...exit, outcome: entry.stopReason ? 'stopped' : 'failed', reason: entry.stopReason ?? reason };
           this.opts.log?.(`run ${run.id}: ${exit.reason}`);

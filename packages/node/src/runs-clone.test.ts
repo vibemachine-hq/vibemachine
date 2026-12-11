@@ -370,6 +370,8 @@ describe('runs clone their repos themselves (VM-952)', () => {
     expect(clone!.mounts).toEqual(ws(id, false).mounts);
     expect(clone!.user).toBe('1000:1000');
     expect(clone!.labels?.['vibem.run']).toBe(id);
+    // The real run id plus the step (VM-1568): the master's orphan sweeper keeps it while the run is active.
+    expect(clone!.labels?.['vibem.step']).toBe('clone');
     expect(agent!.runId).toBe(id);
     expect(agent!.env.VIBEM_CLONE_PLAN).toBeUndefined();
     expect(agent!.mounts?.some((m) => /mirrors/.test(m.source))).toBe(false);

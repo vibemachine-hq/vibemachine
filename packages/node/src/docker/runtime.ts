@@ -50,6 +50,8 @@ const OUTPUT_HIGH_WATER = 1024 * 1024;
 const EGRESS_SCRIPT_PATH = '/opt/vibem-egress/proxy.mjs';
 /** Label marking the egress sidecar of a run. */
 export const EGRESS_ROLE_LABEL = 'vibem.role';
+/** Which helper step of a run a container is (`clone`, `commit`; VM-1568): same `vibem.run` as the agent's container. */
+export const STEP_LABEL = 'vibem.step';
 
 export interface DockerRuntimeOptions {
   engine?: DockerEngine;
@@ -171,7 +173,9 @@ export class DockerRuntime implements Runtime {
         ...spec.labels,
         [RUN_LABELS.managed]: 'true',
         [RUN_LABELS.kind]: spec.labels?.[RUN_LABELS.kind] ?? 'run',
-        [RUN_LABELS.run]: spec.runId,
+        // A run's helper containers (clone, commit; runtime ids `<run>-clone`/`<run>-commit`) keep the real run id the
+        // caller labelled: a derived id is "run unknown" to the master's orphan sweeper (VM-1568).
+        [RUN_LABELS.run]: runLabel(spec),
         [RUN_LABELS.createdBy]: spec.labels?.[RUN_LABELS.createdBy] ?? 'system',
         // The Engine API has no memory.high: the runtime writes it into the container's cgroup after start.
         ...(spec.limits?.memoryHighMb !== undefined
@@ -460,7 +464,7 @@ export class DockerRuntime implements Runtime {
     const labels = {
       [RUN_LABELS.managed]: 'true',
       [RUN_LABELS.kind]: 'run',
-      [RUN_LABELS.run]: spec.runId,
+      [RUN_LABELS.run]: runLabel(spec),
       [RUN_LABELS.createdBy]: 'system',
       ...(spec.labels?.[RUN_LABELS.project] ? { [RUN_LABELS.project]: spec.labels[RUN_LABELS.project] } : {}),
       ...(spec.labels?.[RUN_LABELS.node] ? { [RUN_LABELS.node]: spec.labels[RUN_LABELS.node] } : {}),
@@ -772,6 +776,11 @@ export class DockerRuntime implements Runtime {
     for (const n of projectNets) if (!this.netUsers.has(n.Name)) await this.removeIdleProjectNetwork(n.Name);
     return orphans;
   }
+}
+
+/** The `vibem.run` label of a spec's containers: the caller's explicit one, else the runtime id (VM-1568). */
+export function runLabel(spec: Pick<RuntimeSpec, 'runId' | 'labels'>): string {
+  return spec.labels?.[RUN_LABELS.run] || spec.runId;
 }
 
 function ignoreNotFound(err: unknown): void {

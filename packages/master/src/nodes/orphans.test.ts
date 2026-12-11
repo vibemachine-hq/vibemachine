@@ -106,6 +106,8 @@ function setup(settings: Record<string, unknown> = {}) {
     tracker,
     stops,
     ended,
+    live,
+    project,
     containers,
     tick: (ms: number) => (clock += ms),
     fail: (msg: string) => (answer = { ok: false, error: { code: 'failed', message: msg } }),
@@ -156,6 +158,46 @@ describe('orphan detection (task 234)', () => {
     await t.tracker.sweep();
     expect(t.stops).toHaveLength(4);
     expect(t.activity().filter((e) => e.includes('docker.orphan_stopped'))).toHaveLength(4);
+  });
+
+  it("keeps a run's clone and commit containers labelled with the real run id past the grace (VM-1568)", async () => {
+    const t = setup();
+    const helper = (id: string, kind: 'run' | 'job', run: string, step: string) =>
+      container(id, {
+        ...managedLabels({ kind, createdBy: 'system', project: t.project.id, run, node: 'N1' }),
+        'vibem.step': step,
+      });
+    // What the node labels now (the real run id) and what it labelled before the fix (the runtime id).
+    t.containers.push(
+      helper('clone', 'run', t.live.id, 'clone'),
+      helper('commit', 'job', t.live.id, 'commit'),
+      helper('derived-clone', 'run', `${t.live.id}-clone`, 'clone'),
+    );
+    expect(
+      t.tracker.reason(
+        t.containers.find((c) => c.id === 'clone')!,
+        'N1',
+      ),
+    ).toBeNull();
+    expect(
+      t.tracker.reason(
+        t.containers.find((c) => c.id === 'commit')!,
+        'N1',
+      ),
+    ).toBeNull();
+    expect(
+      t.tracker.reason(
+        t.containers.find((c) => c.id === 'derived-clone')!,
+        'N1',
+      ),
+    ).toBe('run_unknown');
+    // A clone still running after the grace period survives the sweeps; only the derived label was stopped.
+    await t.tracker.sweep();
+    t.tick(ORPHAN_GRACE_MS + 60_000);
+    await t.tracker.sweep();
+    expect(t.stops).not.toContain('container.stop clone');
+    expect(t.stops).not.toContain('container.stop commit');
+    expect(t.stops).toContain('container.stop derived-clone');
   });
 
   it('records a failed auto-stop on the orphan', async () => {

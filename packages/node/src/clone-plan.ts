@@ -184,6 +184,24 @@ export class CloneStepTracker {
   }
 }
 
+/**
+ * The reason of a clone step that exited non-zero without its own `failed` marker (and not stopped by its run or the
+ * node's watchdog, which name themselves). 143/137 are a stop from outside the step (VM-1568: the master's orphan
+ * auto-stop killed clones of active runs as "run unknown"), not a remote or credential problem: say so.
+ */
+export function cloneExitReason(code: number | null, output: readonly string[]): string {
+  const tail = output.length ? `: ${output.slice(-5).join(' | ')}` : '';
+  if (code === 143 || code === 137) {
+    const how = code === 143 ? 'SIGTERM' : 'SIGKILL';
+    return (
+      `clone failed: the clone container was stopped from outside the clone step (exit ${code}, ${how}) — ` +
+      `by a docker stop on the node, the master's orphan auto-stop (activity: docker.orphan_stopped)` +
+      `${code === 137 ? ' or the out-of-memory killer' : ''}; not a remote or credential error${tail}`
+    );
+  }
+  return `clone failed: the clone step exited with ${code ?? 'a signal'}${tail}`;
+}
+
 /** No-progress limits of a clone step on the node (VM-1560), behind the clone script's own watchdog. */
 export interface CloneWatchLimits {
   /** Until the step's first marker (container start, secrets, the entrypoint). Default 5 min. */

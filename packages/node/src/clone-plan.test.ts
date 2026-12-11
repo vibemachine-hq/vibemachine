@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { listenOnTestPort } from '../../master/test/ports.js';
 import { startReadProxyStand, type ReadProxyStand } from '../../master/test/read-proxy-stand.js';
 import {
+  cloneExitReason,
   CLONE_FAILED_EXIT,
   CloneStepTracker,
   parseCloneLine,
@@ -535,5 +536,19 @@ describe("the node's no-progress backstop of the clone step (VM-1560)", () => {
     });
     expect(await ok({ signal: new AbortController().signal }, (t) => done.push(t))).toBe(0);
     expect(done).toEqual(['vibem: clone: started 1 repo(s)', 'vibem: clone: ok 5']);
+  });
+});
+
+describe('cloneExitReason (VM-1568)', () => {
+  it('names a stop from outside for 143/137 instead of a remote problem; other codes as before', () => {
+    expect(cloneExitReason(143, [])).toMatch(
+      /stopped from outside the clone step \(exit 143, SIGTERM\).*orphan auto-stop/,
+    );
+    expect(cloneExitReason(143, [])).not.toMatch(/out-of-memory/);
+    expect(cloneExitReason(137, ['a', 'b'])).toMatch(
+      /SIGKILL.*out-of-memory killer; not a remote or credential error: a \| b$/,
+    );
+    expect(cloneExitReason(128, ['fatal: x'])).toBe('clone failed: the clone step exited with 128: fatal: x');
+    expect(cloneExitReason(null, [])).toBe('clone failed: the clone step exited with a signal');
   });
 });

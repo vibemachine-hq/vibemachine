@@ -39,6 +39,14 @@ const mkRun = () =>
   } as never) as Run;
 
 describe('RunLogService (task VM-54)', () => {
+  it('a clone container stopped from outside gets no remotes hint (VM-1568)', () => {
+    const run = mkRun();
+    const stopped =
+      'clone failed: the clone container was stopped from outside the clone step (exit 143, SIGTERM) — by a docker stop';
+    const hint = log.record(run.id, { step: 'workspace', state: 'failed', detail: stopped })!.hint;
+    expect(hint).toMatch(/Not a repo problem.*docker\.orphan_stopped/);
+  });
+
   it('ends a started step with its duration, redacts output and detail, hints failed steps, streams live', () => {
     const run = mkRun();
     const live: EventEnvelope[] = [];

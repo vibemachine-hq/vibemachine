@@ -41,6 +41,10 @@ export function setupErrorKey(reason: string | null | undefined): string {
 
 /** What the owner can do about a setup error (a hint, not a diagnosis); null when nothing specific matches. */
 export function fixHint(reason: string): string | null {
+  // A clone container stopped from outside (VM-1568): the remotes are fine; the activity log says who stopped it.
+  if (/stopped from outside the clone step/i.test(reason)) {
+    return "Not a repo problem: something stopped the clone container (see the node's activity: docker.orphan_stopped, docker stops). Retry the run; if it repeats, report it with the run id.";
+  }
   if (/remote transport|has no remote|clone|fetch|repository not found|could not read from remote/i.test(reason)) {
     return 'Check the repo remotes and their credentials (Repos page, or `vibem repo ls` / `vibem repo set <repo> --remote <url>`).';
   }
