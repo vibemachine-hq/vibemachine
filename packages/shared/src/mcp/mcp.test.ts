@@ -185,6 +185,32 @@ describe('McpHandler (task 144)', () => {
     expect(call.result.structuredContent).toEqual({ id: 'T1', key: 'SHO-3' });
   });
 
+  it('create_task and a type-changing update_task say which run mode takes the type (VM-1618)', async () => {
+    const modes = {
+      research: { enabled: true, task_types: ['research'], write_paths: ['docs/proposals/**', 'docs/research/**'] },
+    };
+    const task = { id: 'T1', key: 'SHO-3', project_id: 'P1', type: 'research', title: 'Audit and remove leftovers' };
+    const execute = vi.fn(async (op: string) => (op === 'getProjectConfig' ? { effective: { modes } } : task));
+    const h = new McpHandler({ execute, filter: { groups: ['tasks'] } });
+    const call = async (name: string, args: object) =>
+      ((await h.handle(rpc('tools/call', { name, arguments: args }))) as { result: any }).result;
+    const created = await call('create_task', { id: 'shop', body: { title: task.title, type: 'research' } });
+    expect(created.content[1].text).toMatch(
+      /^mode: research → research run: writes only docs\/proposals\/\*\*, docs\/research\/\*\*\nhint: a research task goes to a research run/,
+    );
+    expect(created.structuredContent).toEqual(task);
+    expect(execute).toHaveBeenCalledWith('getProjectConfig', { params: { id: 'P1' }, query: { effective: '1' } });
+    // An update without a type change says nothing more; a failing config read drops the line, not the call.
+    expect((await call('update_task', { id: 'SHO-3', body: { title: 'x' } })).content).toHaveLength(1);
+    execute.mockImplementation(async (op: string) => {
+      if (op === 'getProjectConfig') throw Object.assign(new Error('no'), { status: 403 });
+      return task;
+    });
+    const retyped = await call('update_task', { id: 'SHO-3', body: { type: 'research' } });
+    expect(retyped.isError).toBeUndefined();
+    expect(retyped.content).toHaveLength(1);
+  });
+
   it('API errors are tool errors; unknown tools and methods are JSON-RPC errors', async () => {
     const execute = vi.fn(async () => {
       throw Object.assign(new Error('scope does not allow this'), { status: 403, code: 'forbidden' });

@@ -2,13 +2,22 @@
  * Create / edit task dialog (task 63): title, description, acceptance (one per line), type, priority, milestone,
  * labels, mode, dependencies and parent (task keys), owner review, max attempts; new tasks start ready or in the
  * backlog. Edits send only the changed fields with If-Match on the version the dialog opened at; a conflict says so
- * and offers to reload.
+ * and offers to reload. Under the type: which run mode takes it (VM-1618) and, for a side mode, a hint when the text
+ * asks for code changes (no block).
  */
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { MilestoneView, Project, Task } from '@vibem/shared';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  codeChangeHint,
+  taskRoute,
+  taskRouteText,
+  type MilestoneView,
+  type Project,
+  type SideModeRouting,
+  type Task,
+} from '@vibem/shared';
 import { X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { ApiError, errorMessage } from '../../lib/api.js';
+import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { taskHref } from '../../ui/TaskRef.js';
 import { Button, Segmented } from '../controls.js';
 import {
@@ -66,6 +75,50 @@ function Row({
   );
 }
 
+/**
+ * The project's effective `modes` (VM-1618): which run mode takes a task type. Shares the effective project config
+ * query of the other project views (same key and answer).
+ */
+function useProjectModes(projectId: string): Record<string, Partial<SideModeRouting>> | undefined {
+  const config = useQuery({
+    queryKey: ['config', 'project', projectId, 'effective'],
+    queryFn: async () =>
+      (
+        (await api.ops.getProjectConfig({ params: { id: projectId }, query: { effective: true } as never })) as {
+          effective?: { modes?: unknown };
+        }
+      ).effective ?? null,
+    staleTime: 60_000,
+  });
+  return (config.data as { modes?: Record<string, Partial<SideModeRouting>> } | null | undefined)?.modes;
+}
+
+/** The mode line under the type and the code-change hint of a side-mode type (VM-1618); nothing until it is known. */
+export function TaskRouteNote({
+  type,
+  text,
+  modes,
+}: {
+  type: string;
+  text: string;
+  modes: Record<string, Partial<SideModeRouting>> | undefined;
+}) {
+  if (!modes) return null;
+  const route = taskRoute(type, modes);
+  const hint = codeChangeHint(type, text, route);
+  return (
+    <div className="-mt-1 flex min-w-0 flex-col gap-1" data-testid="task-route">
+      <p className="break-words text-[11px] text-tx3">{taskRouteText(type, route)}</p>
+      {hint ? (
+        <p role="note" className="break-words text-[12px] text-yellow">
+          {`The text asks for code changes, removals or migrations: a ${route.mode} run only files them as dev tasks. ` +
+            'For the change itself, pick feature, bug or chore.'}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function TaskFormDialog({
   project,
   task,
@@ -83,6 +136,7 @@ export function TaskFormDialog({
   onSaved: (t: Task) => void;
 }) {
   const client = useQueryClient();
+  const modes = useProjectModes(project.id);
   const id = useId();
   const keyOf = (tid: string) => all.find((t) => t.id === tid)?.key;
   const [base, setBase] = useState<{ task: Task | null; form: TaskForm }>(() => ({
@@ -252,6 +306,11 @@ export function TaskFormDialog({
               </select>
             </Row>
           </div>
+          <TaskRouteNote
+            type={form.type}
+            text={[form.title, form.description, form.acceptance].join('\n')}
+            modes={modes}
+          />
           <div className="flex flex-col gap-1">
             <span className="text-[12px] text-tx2">Mode</span>
             <Segmented

@@ -4,6 +4,7 @@
  * POST bodies. A tool call runs the operation through `execute` (the normal API client with the caller's token); API
  * errors become tool results with `isError` so the model sees the message (scope refusals included).
  */
+import { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting } from '../format/task-route.js';
 import { mcpTools, toCallInput, type McpCaller, type McpTool, type McpToolFilter } from './tools.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-06-18';
@@ -35,6 +36,43 @@ export const MCP_PARSE_ERROR: JsonRpcResponse = {
 };
 
 const MAX_DETAIL_CHARS = 600;
+
+/**
+ * The mode that takes a created task's type, or an updated one's new type (VM-1596/VM-1618), as the CLI prints it:
+ * `mode: research → research run: writes only …` plus the code-change hint of a side-mode type. Read from the project's
+ * effective config with the caller's token; null when it is no such call or the config cannot be read.
+ */
+async function taskRouteNote(
+  tool: McpTool,
+  input: ReturnType<typeof toCallInput>,
+  result: unknown,
+  execute: McpExecute,
+): Promise<string | null> {
+  const retyped =
+    tool.operationId === 'updateTask' && (input.body as { type?: unknown } | undefined)?.type !== undefined;
+  if (tool.operationId !== 'createTask' && !retyped) return null;
+  const t = result as {
+    project_id?: unknown;
+    type?: unknown;
+    title?: unknown;
+    description?: unknown;
+    acceptance?: unknown;
+  };
+  if (typeof t?.project_id !== 'string' || typeof t.type !== 'string') return null;
+  try {
+    const doc = (await execute('getProjectConfig', { params: { id: t.project_id }, query: { effective: '1' } })) as {
+      effective?: { modes?: Record<string, Partial<SideModeRouting>> };
+    };
+    const route = taskRoute(t.type, doc?.effective?.modes);
+    const text = [t.title, t.description, ...(Array.isArray(t.acceptance) ? t.acceptance : [])]
+      .filter((x) => typeof x === 'string')
+      .join('\n');
+    const hint = codeChangeHint(t.type, text, route);
+    return [`mode: ${taskRouteText(t.type, route)}`, ...(hint ? [hint] : [])].join('\n');
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The API error's `details` in one compact line, so the model can fix its call (task 351): validation issues
@@ -188,8 +226,9 @@ export class McpHandler {
             ? this.opts.execute(tool.operationId, input, { confirm })
             : this.opts.execute(tool.operationId, input));
           const text = result === undefined ? 'ok' : JSON.stringify(result);
+          const route = await taskRouteNote(tool, input, result, this.opts.execute);
           return ok({
-            content: [{ type: 'text', text }],
+            content: [{ type: 'text', text }, ...(route ? [{ type: 'text', text: route }] : [])],
             ...(result && typeof result === 'object' && !Array.isArray(result)
               ? { structuredContent: result as Record<string, unknown> }
               : {}),
