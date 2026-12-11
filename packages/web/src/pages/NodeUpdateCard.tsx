@@ -86,9 +86,9 @@ function UpdateDialog({ node: n, onClose }: { node: Node; onClose: () => void })
         <p>
           {u.protocol_mismatch
             ? `The master refused this node (protocol ${u.protocol_mismatch.proto} ≠ ${u.protocol_mismatch.master_proto}). The update reaches it when it connects again — within a minute when its container restarts by itself.`
-            : 'The node is cordoned, pulls the new images from the registry and replaces its own container; its data and settings stay.'}{' '}
-          Missing images are built first on a node of this architecture. Afterwards the job checks that the node is back
-          on the master&apos;s version, Docker works and the run image is there.
+            : 'The node is cordoned, pulls the published images the master runs and replaces its own container; its data and settings stay.'}{' '}
+          Afterwards the job checks that the node is back on the master&apos;s version, Docker works and the run image
+          is there.
         </p>
         {runs > 0 ? (
           <p className="text-yellow">

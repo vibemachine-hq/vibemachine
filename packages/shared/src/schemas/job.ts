@@ -10,7 +10,7 @@ import { named } from './registry.js';
 import { BACKUP_PARTS } from '../config/enums.js';
 
 /**
- * Known job kinds; extensions may add more (lower snake case, optionally dotted by area: `node.image_build`,
+ * Known job kinds; extensions may add more (lower snake case, optionally dotted by area: `node.update`,
  * `docker.prune`, task VM-284).
  */
 export const JOB_KINDS = [
@@ -24,7 +24,6 @@ export const JOB_KINDS = [
   'restore',
   'node_update',
   'prune',
-  'node.image_build',
   'docker.prune',
   'packages_update',
 ] as const;

@@ -5,16 +5,13 @@
  */
 import type { Readable } from 'node:stream';
 import {
-  IMAGE_BUILD_PROTOCOL,
   parseExternalSecretRef,
   NODE_LOG_PROTOCOL,
   type NodeLogBatch,
-  NodeImageBuildResult,
   NodeRegistryTestResult,
   REGISTRY_TEST_PROTOCOL,
   SCRIPT_SHARED_PROTOCOL,
   TEST_NODE_LABEL,
-  type NodeImageBuildMessage,
   type NodeRegistryTestMessage,
 } from '@vibem/shared';
 import type { NodeAgentMemoryMonitor } from './agent-memory.js';
@@ -243,11 +240,6 @@ interface Connection {
   smokeRun?: boolean;
   /** Its own log can be followed (`hello.capabilities.node_log`, task VM-470). */
   nodeLog?: boolean;
-  /**
-   * Refused for its protocol but held open to build its own update images (task VM-531): only `image.build` goes out
-   * and only `command.progress` / `command.result` come in; never greeted, never placed, ended with 4426.
-   */
-  buildOnly?: boolean;
 }
 
 /** What the master saw of a node it refused for a protocol mismatch (task VM-448); kept until a compatible hello. */
@@ -307,12 +299,6 @@ const MCP_SIDECAR_START_MS = 75_000;
 export const DISK_GC_TIMEOUT_MS = 10 * 60_000;
 /** Login + build + push + pull of a 1-byte image (task VM-206). */
 export const REGISTRY_TEST_TIMEOUT_MS = 8 * 60_000;
-
-/** A full node image build on a small board (BuildKit, npm install, tsc, web build) plus the push (task VM-277). */
-export const IMAGE_BUILD_TIMEOUT_MS = 2 * 60 * 60_000;
-
-/** What `image.build` sends besides type and request id. */
-export type ImageBuildInput = Omit<NodeImageBuildMessage, 'type' | 'request_id'>;
 
 /** What `registry.test` sends besides type and request id. */
 export type RegistryTestInput = Omit<NodeRegistryTestMessage, 'type' | 'request_id'>;
@@ -396,7 +382,7 @@ export class NodeService {
   private readonly mismatches = new Map<string, ProtocolMismatch>();
   private readonly offers = new Map<string, PendingOffer>();
   /** Build-only holds (task VM-531): the node's next refused hello keeps its connection open for image builds. */
-  private readonly buildHolds = new Map<string, { resolve: () => void; reject: (err: Error) => void }>();
+
   /** Last inventory report per node (task 180; in memory — nodes report again within a minute of a restart). */
   private readonly inventories = new Map<string, { received_at: string; inventory: NodeInventory }>();
   private timer: NodeJS.Timeout | undefined;
@@ -639,52 +625,6 @@ export class NodeService {
     }
     const parsed = NodeUpdateFinishResult.safeParse(res.result);
     if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid update finish result');
-    return parsed.data;
-  }
-
-  /**
-   * `image.build` (protocol 30, task VM-277): the node builds the node image natively and pushes it. Progress lines
-   * arrive through `onProgress`; aborting `signal` sends `image.build_cancel` and the call rejects as cancelled. The
-   * caller checks the channel is secure when a password travels. 409 `node_outdated` for an older node.
-   */
-  async imageBuild(
-    nodeId: string,
-    input: ImageBuildInput,
-    opts: { onProgress?: (percent: number | null, lines: string[]) => void; signal?: AbortSignal } = {},
-  ): Promise<NodeImageBuildResult> {
-    let requestId: string | undefined;
-    const onAbort = () => {
-      const conn = this.connections.get(nodeId);
-      if (conn && requestId) this.send(conn.socket, { type: 'image.build_cancel', request_id: requestId });
-    };
-    opts.signal?.addEventListener('abort', onAbort, { once: true });
-    let res: NodeCommandResultMessage;
-    try {
-      res = await this.request<NodeCommandResultMessage>(
-        nodeId,
-        IMAGE_BUILD_PROTOCOL,
-        'node image builds',
-        IMAGE_BUILD_TIMEOUT_MS,
-        (request_id) => {
-          requestId = request_id;
-          return { type: 'image.build', request_id, ...input, ...this.registryCaFor(input.registry) };
-        },
-        opts.onProgress,
-        // A node refused for its protocol builds its own update image over a build-only connection (VM-531).
-        true,
-      );
-    } finally {
-      opts.signal?.removeEventListener('abort', onAbort);
-    }
-    if (!res.ok) {
-      const code = res.error?.code ?? 'failed';
-      if (code === 'unsupported') throw HttpError.conflict(res.error!.message, { reason: 'node_unsupported' });
-      throw new HttpError(502, 'unavailable', res.error?.message ?? 'the node could not build the image', {
-        reason: code,
-      });
-    }
-    const parsed = NodeImageBuildResult.safeParse(res.result);
-    if (!parsed.success) throw new HttpError(502, 'unavailable', 'the node sent an invalid image build result');
     return parsed.data;
   }
 
@@ -1953,43 +1893,6 @@ export class NodeService {
     });
   }
 
-  /**
-   * Holds the node's next refused hello open as a build-only connection (task VM-531): a node cordoned for a protocol
-   * mismatch can still build its own update images (`image.build` exists since protocol 30 and every node runs it
-   * whatever came before `welcome`). Resolves once the connection is held; an update offer pending at the same time
-   * wins. {@link endBuildChannel} closes it with 4426 afterwards (the node restarts and takes the offer).
-   */
-  holdForBuild(nodeId: string): Promise<void> {
-    if (this.connections.get(nodeId)?.buildOnly) return Promise.resolve();
-    this.buildHolds.get(nodeId)?.reject(new Error('replaced by a newer build hold'));
-    return new Promise<void>((resolve, reject) => {
-      this.buildHolds.set(nodeId, { resolve, reject });
-    });
-  }
-
-  /** The protocol of the node's open build-only connection (task VM-531); null without one. */
-  buildChannel(nodeId: string): { proto: number } | null {
-    const conn = this.connections.get(nodeId);
-    return conn?.buildOnly ? { proto: conn.proto } : null;
-  }
-
-  /** Drops a pending build hold and closes an open build-only connection with 4426 (task VM-531). */
-  endBuildChannel(nodeId: string, why = 'the update job ended'): void {
-    const hold = this.buildHolds.get(nodeId);
-    if (hold) {
-      this.buildHolds.delete(nodeId);
-      hold.reject(new Error(why));
-    }
-    const conn = this.connections.get(nodeId);
-    if (!conn?.buildOnly) return;
-    this.send(conn.socket, {
-      type: 'error',
-      code: 'protocol_mismatch',
-      message: `node protocol ${conn.proto}, master protocol ${PROTOCOL_VERSION}: the build is done; update the node`,
-    });
-    conn.socket.close(NODE_WS_CLOSE.protocolMismatch, 'protocol mismatch');
-  }
-
   /** Drops a pending update offer (the job ended or was cancelled). */
   withdrawOffer(nodeId: string, why = 'the update was cancelled'): void {
     const pending = this.offers.get(nodeId);
@@ -2015,13 +1918,10 @@ export class NodeService {
     return conn?.greeted ? conn.proto : null;
   }
 
-  /**
-   * The connection of a greeted node of at least protocol `minProto`; 409 `node_unavailable` / `node_outdated`.
-   * `buildOnly`: a build-only connection (task VM-531) counts too.
-   */
-  private connectionFor(nodeId: string, minProto: number, what: string, buildOnly = false): Connection {
+  /** The connection of a greeted node of at least protocol `minProto`; 409 `node_unavailable` / `node_outdated`. */
+  private connectionFor(nodeId: string, minProto: number, what: string): Connection {
     const conn = this.connections.get(nodeId);
-    if (!conn?.greeted && !(buildOnly && conn?.buildOnly)) {
+    if (!conn?.greeted) {
       throw HttpError.conflict('the node is not connected', { reason: 'node_unavailable' });
     }
     if (conn.proto < minProto) {
@@ -2175,11 +2075,10 @@ export class NodeService {
     timeoutMs: number,
     message: (requestId: string) => MasterToNodeMessage,
     progress?: Pending['progress'],
-    buildOnly = false,
   ): Promise<R> {
     let conn: Connection;
     try {
-      conn = this.connectionFor(nodeId, minProto, what, buildOnly);
+      conn = this.connectionFor(nodeId, minProto, what);
     } catch (err) {
       return Promise.reject(err as Error);
     }
@@ -2631,12 +2530,11 @@ export class NodeService {
   /**
    * Closes greeted connections that sent nothing for longer than the unreachable limit (VM-642): a half-open socket
    * (node machine gone, network dropped) keeps `connected()` true until TCP gives up, hours later, so the node's runs
-   * would never be ended as lost. The master's in-process node and build-only connections (which never heartbeat)
-   * are left alone. The node, if it is alive after all, reconnects.
+   * would never be ended as lost. The master's in-process node is left alone. The node, if it is alive after all, reconnects.
    */
   private closeSilent(limit: number): void {
     for (const [nodeId, conn] of [...this.connections]) {
-      if (!conn.greeted || conn.inProcess || conn.buildOnly) continue;
+      if (!conn.greeted || conn.inProcess) continue;
       const last = conn.lastMessageAt ?? conn.greetedAt;
       // An overloaded node keeps its channel longer (VM-1043): kill and steer must still reach its runs.
       const node = this.repos.nodes.get(nodeId);
@@ -2700,20 +2598,6 @@ export class NodeService {
     const msg = parsed.data;
     if (msg.type === 'hello') {
       this.onHello(nodeId, conn, msg);
-      return;
-    }
-    if (!conn.greeted && conn.buildOnly) {
-      // A build-only connection (task VM-531): the build's progress and result; heartbeats and the rest are ignored.
-      if (msg.type === 'command.progress')
-        conn.pending.get(msg.request_id)?.progress?.(msg.percent, msg.lines, msg.stream);
-      if (msg.type === 'command.result') {
-        const p = conn.pending.get(msg.request_id);
-        if (p) {
-          conn.pending.delete(msg.request_id);
-          clearTimeout(p.timer);
-          p.resolve(msg);
-        }
-      }
       return;
     }
     if (!conn.greeted) {
@@ -2904,22 +2788,6 @@ export class NodeService {
           offer = pending.offer;
           pending.resolve();
         }
-      }
-      // A node update needs this node to build its own images first (task VM-531): the connection stays open for
-      // `image.build` only. Nodes before image builds (protocol 30) cannot.
-      const hold = offer ? undefined : this.buildHolds.get(nodeId);
-      if (hold && hello.proto >= IMAGE_BUILD_PROTOCOL) {
-        this.buildHolds.delete(nodeId);
-        conn.buildOnly = true;
-        conn.proto = hello.proto;
-        conn.buildCommit = hello.build_commit ?? null;
-        this.send(conn.socket, {
-          type: 'error',
-          code: 'protocol_mismatch',
-          message: `node protocol ${hello.proto}, master protocol ${PROTOCOL_VERSION}: building the node's update image on it first`,
-        });
-        hold.resolve();
-        return;
       }
       this.send(conn.socket, {
         type: 'error',

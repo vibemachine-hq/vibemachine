@@ -54,22 +54,8 @@ RUN --mount=type=cache,id=vibem-pnpm-store,target=/pnpm/store \
 # at /bootstrap/<token>/probe/<arch>. The other architecture's Node comes from nodejs.org, checksum-verified.
 RUN node packages/node/build-probe.mjs /out/probe --arch arm64,amd64
 
-# The build context of the node and run images (tasks VM-181, VM-298): a joined node of another architecture than the
-# master's builds the node image and the run image natively from it (`GET /nodes/source.tar.gz`, task VM-277). Only
-# what this Dockerfile and images/vibemachine-run/Dockerfile copy — never other files of the checkout (e.g. a private
-# companion repo next to the sources). scripts/node-source-context.test.mjs keeps it complete.
-FROM ${NODE_IMAGE} AS source
-WORKDIR /ctx
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .npmrc tsconfig.base.json tsconfig.json ./
-COPY packages packages
-COPY scripts/build-info.mjs scripts/latin1-dist.mjs scripts/
-COPY LICENSE THIRD_PARTY.md ./
-COPY images/vibemachine images/vibemachine
-COPY images/vibemachine-run images/vibemachine-run
-RUN tar -czf /node-source.tar.gz -C /ctx .
-
-# The docker CLI with the buildx plugin (task VM-291): the node runs `docker` for registry tests (VM-206), node image
-# builds with BuildKit (VM-277) and project images; the image had none ("spawn docker ENOENT"). Static binaries from
+# The docker CLI with the buildx plugin (task VM-291): the node runs `docker` for registry tests (VM-206) and project
+# images with BuildKit; the image had none ("spawn docker ENOENT"). Static binaries from
 # download.docker.com and the buildx release (Apache-2.0), pinned per architecture by sha256; only the client is kept.
 FROM ${NODE_IMAGE} AS docker-cli
 ARG TARGETARCH
@@ -142,7 +128,6 @@ COPY --from=build --chown=node:node /out/master /app/master
 COPY --from=build --chown=node:node /out/cli /app/cli
 COPY --from=build --chown=node:node /out/web /app/web
 COPY --from=build --chown=node:node /out/probe /app/probe
-COPY --from=source --chown=node:node /node-source.tar.gz /app/node-source.tar.gz
 COPY --from=docker-cli /out/docker /usr/local/bin/docker
 COPY --from=docker-cli /out/docker-buildx /usr/local/lib/docker/cli-plugins/docker-buildx
 COPY --from=docker-cli /out/gitleaks /usr/local/bin/gitleaks

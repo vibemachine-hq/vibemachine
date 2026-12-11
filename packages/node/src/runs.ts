@@ -68,7 +68,7 @@ import {
   OOM_CHILD_NOTE,
 } from '@vibem/shared/node';
 import { registryAuthHeader } from './docker/deploy-proxy.js';
-import { dockerArch } from './image-build.js';
+import { dockerArch } from './arch.js';
 import { ImageBuildError, type ProjectImages } from './images.js';
 import { createHash } from 'node:crypto';
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';

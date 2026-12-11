@@ -36,7 +36,6 @@ export async function startRegistryBackend(): Promise<RegistryBackend> {
     store: new RegistryStore(join(dir, 'registry')),
     tokens,
     apiGrant: () => undefined,
-    nodeImageRepo: () => 'vibemachine/vibemachine',
   });
   await app.ready();
   const owner = inProcessFetch(

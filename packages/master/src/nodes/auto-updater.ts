@@ -5,18 +5,17 @@
  * `maintenance.prune_window` when set, else its work windows (none = any time). It is cordoned for the call, so no run
  * is placed on it meanwhile; at most one attempt per target build per 6 h.
  *
+ * The target is the published image the master runs (VM-1333), pulled anonymously (VM-1581: no registry credentials).
  * Success = the node reconnects on the target build (checked every tick and on its hello): uncordoned, event
- * `node.auto_update.finished`, its health item resolved. Failure — the node refused (pull, no socket, …), the
- * credentials cannot travel (plain ws://), or it is not back on the target within 10 min (the helper rolled back or
- * the node is down) — leaves the old version running, uncordons it, records `node.auto_update.failed` and raises the
+ * `node.auto_update.finished`, its health item resolved. Failure — the node refused (pull, no socket, …) or it is not
+ * back on the target within 10 min (the helper rolled back or the node is down) — leaves the old version running, uncordons it, records `node.auto_update.failed` and raises the
  * health item `node-auto-update:<node id>`.
  */
-import { isTestNode, inWorkWindows, nodeSetting, publishedImage, type Node } from '@vibem/shared';
+import { isTestNode, inWorkWindows, nodeSetting, type Node } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
 import { autoUpdateState, type MasterBuild } from './auto-update.js';
-import { NODE_IMAGE_BUILD_JOB } from '../registry/node-image-build.js';
 import type { NodeService } from './service.js';
 import type { UpdateDigest } from '../updates/digest.js';
 
@@ -29,16 +28,9 @@ export const autoUpdateKey = (nodeId: string) => `node-auto-update:${nodeId}`;
 
 export interface NodeAutoUpdaterDeps {
   repos: Pick<Repositories, 'nodes' | 'runs' | 'inbox'> & Partial<Pick<Repositories, 'jobs'>>;
-  nodes: Pick<NodeService, 'liveBuild' | 'selfUpdate' | 'channelSecure' | 'connected'>;
+  nodes: Pick<NodeService, 'liveBuild' | 'selfUpdate' | 'connected'>;
   build: () => MasterBuild;
-  /** The registry's read-only pull credentials for a node image (`RegistryService.nodeImagePull`). */
-  pull: (
-    arch: string,
-    version: string,
-  ) => { registry: string; username: string | null; password: string | null } | null;
   events?: Pick<EventBus, 'publish'>;
-  /** `VIBEM_NODE_SECRETS_INSECURE=1`: credentials may travel over plain ws:// too. */
-  allowInsecure?: boolean;
   now?: () => number;
   /** The updates digest (VM-486): a finished auto-update is a line of the day's summary, not an item of its own. */
   digest?: Pick<UpdateDigest, 'applied'>;
@@ -130,7 +122,6 @@ export class NodeAutoUpdater {
       node,
       live: this.deps.nodes.liveBuild(node.id),
       master: this.deps.build(),
-      jobs: this.deps.repos.jobs?.list({ kind: NODE_IMAGE_BUILD_JOB }) ?? [],
     });
     const target = state.target;
     if (!state.update_available || !target) return;
@@ -153,18 +144,6 @@ export class NodeAutoUpdater {
       image: target.image,
       at: now,
     };
-    // The master's own published image (VM-1333) is pulled anonymously from where it is published.
-    const published = publishedImage(this.deps.build().image)?.ref;
-    const creds = target.image === published ? null : this.deps.pull(node.arch, target.version);
-    if (creds?.password && !this.deps.allowInsecure && !this.deps.nodes.channelSecure(node.id)) {
-      this.fail(
-        node,
-        p,
-        'the node is connected over plain ws://: registry credentials only travel over TLS or loopback ' +
-          '(connect it with https:// or set VIBEM_NODE_SECRETS_INSECURE=1)',
-      );
-      return;
-    }
     this.deps.repos.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'auto_update' });
     this.publish('node.auto_update.started', node, `node ${node.name} auto-updates to ${label(p)} (${state.channel})`, {
       channel: state.channel,
@@ -176,9 +155,9 @@ export class NodeAutoUpdater {
     try {
       await this.deps.nodes.selfUpdate(node.id, {
         image: target.image,
-        registry: creds?.registry ?? null,
-        username: creds?.username ?? null,
-        password: creds?.password ?? null,
+        registry: null,
+        username: null,
+        password: null,
       });
       this.pending.set(node.id, { ...p, at: this.now() });
     } catch (err) {

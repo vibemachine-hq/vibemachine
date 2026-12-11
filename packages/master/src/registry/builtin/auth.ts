@@ -2,12 +2,11 @@
  * Who may do what in the built-in registry (task VM-292, SPEC §17.40). HTTP Basic (Docker and BuildKit send it after
  * a Basic challenge); the password is a credential, the username is ignored:
  * - an owner API token: everything (catalog, pull, push, delete);
- * - a node token: pull and push of every repository (the node image and project images), no delete;
- * - a live join token (not used up): pull of the node image repository only;
+ * - a node token: pull and push of every repository (project images), no delete;
  * - a registry token the master signed (`vmreg_…`, HMAC with a key in the registry dir): the repositories and actions
- *   it names, until it expires — handed to nodes for a test, a node image build, a deployment or a join pull, and to
- *   the owner's build one-liner (VM-292). Never stored; a new key revokes all of them.
- * No anonymous access.
+ *   it names, until it expires — handed to nodes for a test or a deployment (VM-292). Never stored; a new key revokes
+ *   all of them.
+ * No anonymous access, and none for join tokens: VibeMachine's own images come from GHCR (VM-1581).
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -34,8 +33,6 @@ export interface RegistryTokenClaims {
   exp: number;
   /** May list the catalog. */
   catalog?: boolean;
-  /** May download the master's build context (the owner's node image build line, VM-292). */
-  source?: boolean;
 }
 
 const b64 = (b: Buffer | string) => Buffer.from(b).toString('base64url');
@@ -96,8 +93,6 @@ export type ApiGrantCheck = (secret: string) => { kind: string } | undefined;
 export interface RegistryAuthDeps {
   tokens: RegistryTokens;
   apiGrant: ApiGrantCheck;
-  /** The node image repository (`<namespace>/vibemachine`) a join token may pull. */
-  nodeImageRepo: () => string;
 }
 
 const FULL: RegistryAction[] = ['pull', 'push', 'delete'];
@@ -125,8 +120,6 @@ export function registryAccess(header: string | undefined, deps: RegistryAuthDep
       return { who: 'owner', catalog: true, can: (_n, action) => FULL.includes(action) };
     case 'node':
       return { who: 'node', catalog: false, can: (_n, action) => action === 'pull' || action === 'push' };
-    case 'join':
-      return { who: 'join', catalog: false, can: (name, action) => action === 'pull' && name === deps.nodeImageRepo() };
     default:
       return undefined;
   }

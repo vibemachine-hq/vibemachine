@@ -141,8 +141,10 @@ one project.
   the same published images. A node update (manual or auto-update) of such a master hands the node the master's own
   image and published run image (multi-arch, anonymous pull, no registry lookup or build); auto-update targets it at
   once. Runs pull a published master run image from where it is published first; the platform registry is the
-  fallback for nodes that cannot reach it. A node on another version than the master's that auto-update does not
-  move has the problem `behind_master` (why, and how to update). A master built from source keeps the registry path.
+  fallback for nodes that cannot reach it (only when the image was pushed there by hand, VM-1581). A node on another version than the
+  master's that auto-update does not move has the problem `behind_master` (why, and how to update). A master built
+  from source (a local build) updates no node: `POST /nodes/:id/image-update` answers 409 `local_build` and its nodes
+  are updated with the deploy scripts (VM-1581).
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
   `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,
@@ -152,7 +154,7 @@ one project.
   a tag moves (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch] [--commit] [--version]`: labels,
   `GET /api/v1/health` and `/version` of a throwaway master container, git/docker/buildx/vibem in the image; the run
   image via `scripts/run-image-smoke.sh`, `VIBEM_SMOKE_IMAGE=<ref> … --no-build`). Local builds (`vibemachine:dev`,
-  deploy scripts, node image builds) stay as they are; deploying from GHCR is task VM-62.
+  deploy scripts) stay as they are; nodes and runs get VibeMachine's own images only from here (VM-1581); deploying from GHCR is task VM-62.
 - **Releases (task VM-1335, docs/RELEASING.md):** the version lives in the root and every package `package.json` and
   `VERSION` in @vibem/shared (equal; `scripts/build-info.mjs` reads the root's). Release notes (task VM-1477):
   `node scripts/release.mjs changes [--from <ref>] [--to <ref>]` lists what changed between two refs — the
@@ -326,7 +328,7 @@ one project.
 - Messages (JSON, versioned `proto: 4`; 4 adds `docker.action`/`docker.result`, task 233): `hello` (version, arch, capabilities), `heartbeat` (every 10 s: cpu, load,
   ram, disk, temperature, throttling, running runs, docker ok, CLIs and logged-in accounts, devices), `device.added`
   / `device.removed`, `run.start` (master→node), `run.event` (node→master: transcript chunks, status, usage),
-  `run.stop`, `run.input` (controller/chat/takeover input; `attachments` since proto 22, task 537), `image.build`, `node.update`.
+  `run.stop`, `run.input` (controller/chat/takeover input; `attachments` since proto 22, task 537), `node.update`.
 - **Resilience**: node buffers run events on disk while the master is unreachable and replays them on reconnect
   (idempotent by `run_id` + sequence number). Transcripts (task 39, proto 2): every provider output line is one entry
   `{seq, at, line, events}` (seq from 1 per run, no gaps; `events` = the adapter's normalised events), appended to the
@@ -373,8 +375,8 @@ one project.
   (a half-open connection otherwise stays open for hours while heartbeats and transcripts queue in it).
   The master side (VM-642): the sweep closes (4410, then drops the socket without the closing handshake) a node
   connection that sent nothing for longer than the unreachable limit (60 s), so a half-open node is no longer
-  "connected" and is ended as lost after the grace like any other; the master's in-process node and build-only
-  connections are exempt. A live node simply reconnects.
+  "connected" and is ended as lost after the grace like any other; the master's in-process node is
+  exempt. A live node simply reconnects.
   Overload (VM-1043): the node collects a heartbeat at most once at a time and waits for it 5 s
   (`HEARTBEAT_DEADLINE_MS`); a late collection (slow `df`/Docker/GPU probes on a saturated host) sends the last full
   heartbeat with fresh cheap numbers (CPU, load, RAM, memory PSI, running runs) and `slow_collect_s` instead of nothing.
@@ -1109,11 +1111,12 @@ never a silent wait. Resources at placement (`Run.resources.notes`); everything 
 version, commit, dirty, `release` = the commit is tagged `v<version>`); the node's hello sends `build_commit`
 (protocol 33, additive). `GET /nodes[/:id]` adds `auto_update {channel, current {version, commit}, target {version,
 commit, image} | null, update_available, reason}`: `latest` targets the master's own build, `stable` the same only when
-it is a release; no target while the master runs from sources or an uncommitted build, or until a node image build job
-(VM-277) pushed that commit's image for the node's arch (the job result records the commit). An update is available
+it is a release; the target image is the published ref the master runs itself (`VIBEM_IMAGE`, e.g.
+`ghcr.io/vibemachine-hq/vibemachine:v0.5.1@sha256:…`, VM-1581); no target while the master runs from sources or a
+local (unpublished) build (reason `local_build`: nodes are updated with the deploy scripts). An update is available
 when the connected node's version or commit differs (an unknown commit counts as different). `vibem node show` prints
 it.
-*Node self-update (task VM-439, part B):* `node.self_update {image, registry credentials}` (protocol 33; the master's
+*Node self-update (task VM-439, part B):* `node.self_update {image, registry credentials}` (protocol 33; credentials empty since VM-1581: anonymous pull; the master's
 `NodeService.selfUpdate`, driven by the trigger of VM-440). A containerised node pulls the image, then starts a helper
 container of the new image (Docker socket only, no network, no capabilities, 64 MB, auto-removed) and answers. The
 helper renames the node container aside (`<name>-old`), stops it, creates `<name>` on the new image with the same
@@ -1123,8 +1126,8 @@ settle time (20 s), removes the old one only if the new one still runs without r
 one and renames and starts the old one (rollback). Native installs answer `unsupported`; the same image `up_to_date`.
 *Applying it (task VM-440, part C):* every minute the master checks ready, connected nodes whose state has an update
 available: one without queued/starting/running runs, inside its `maintenance.prune_window` (when set, else its work
-windows; none = any time, owner time zone) is cordoned and sent `node.self_update` with the registry's read-only pull
-credentials (never over plain ws:// unless `VIBEM_NODE_SECRETS_INSECURE=1`); at most one attempt per target build per
+windows; none = any time, owner time zone) is cordoned and sent `node.self_update` with the master's published image refs (anonymous pull, VM-1581;
+a master on a local build does nothing and says so as the reason); at most one attempt per target build per
 6 h. Back on the target build (its hello) → uncordoned, event `node.auto_update.finished`, health item resolved. A
 refusal, or not back within 10 min (the helper rolled back, or the node is down) → uncordoned, the old version keeps
 running, event `node.auto_update.failed` and the health item `node-auto-update:<node>` with the reason. `auto_update`
@@ -1134,31 +1137,20 @@ carries `in_progress {version, commit, since}` meanwhile; the node header shows 
 [--force] [--wait] (UI: VM-464) moves a node to the master's own image as a job `node.update`. Offered (`Node.update`)
 when the node's protocol, version or build commit differs from the master's, when the master refused it for a
 protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, from its inventory); `force` updates
-anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images: the
-node image `<version>-<short sha>-<arch>` of the master's commit (VM-533: the tag names the build, so the registry
-lookup decides; moving aliases are never used) and the run image `<tag>-<arch>` count as present when the registry has
-them; a missing one is built inline on a connected node of that arch (the node itself first). *Build-only connection
-(VM-531):* when no connected node of the arch can build but the node itself was refused for its protocol (protocol 30+
-for the node image, 31+ for the run image — typically the only node of a foreign arch after a protocol bump), the job
-holds the node's next connect: the master sends the `protocol_mismatch` error but keeps the socket open for
-`image.build` only (every node handles it whatever came before `welcome`), accepts nothing but `command.progress` /
-`command.result` on it (heartbeats are ignored; the node is never greeted, placed or uncordoned), builds both images
-there and then closes it with 4426 — the node restarts and takes the update offer below. An update offer pending at the
-same time wins over a build hold. Otherwise the job fails with "no <arch> builder" and the manual push hint. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
+the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
+pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
+`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
 of the node's next connect (its restart policy brings it back within a minute). The node reads the offer from the raw
 JSON, so it works across protocols; later versions only add fields. Then the job waits (10 min) for a hello on the
 master's protocol and build and runs the smoke — connected, build, Docker (a fresh inventory), the master's run image
-present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images, built,
+present, GPU/KVM devices it had connected before — and reports: audit event `node.update {from, to, images,
 result}`, a `node` inbox item ("deck updated 30 → 33, smoke ok" or the failure; one open per node — a later attempt
-resolves the earlier one, VM-532), the node back to ready. The node pulls with the login in `X-Registry-Auth` as
-padded URL-safe base64: the daemon decodes it with Go's padded decoder and pulls anonymously when it cannot (the
-built-in registry then answers "no basic auth credentials", VM-532). Nodes from before that fix encode it unpadded; the
-master therefore hands out built-in registry logins whose header JSON is a multiple of 3 bytes long (the ignored login
-name is `vibem`, `vibem-` or `vibem--`), so the old node's header has no padding to lose and the update that installs
-the fix pulls logged in too. A node of a
+resolves the earlier one, VM-532), the node back to ready. The offer's `registry`/`username`/`password` stay empty: the
+images are pulled anonymously (VM-1581). A node of a
 protocol without the offer (before VM-448) is updated by hand once. *Old container (VM-465):* the update asks the
 helper to keep the old container (`keep_old`: stopped, renamed `<name>-old`) instead of removing it; after a passed
 smoke the job sends `node.update_finish {ok: true}` and the node removes it; after a failed smoke `{ok: false}`: the
@@ -1759,12 +1751,9 @@ search on the platform page (VM-1020).
    env as `X-Registry-Auth`; protocol 31+ nodes only) and tags it locally; else it runs its own `VIBEM_RUN_IMAGE` and
    the run log's `container` step warns which image is missing and why. A node's `runtime.run_image` setting still
    wins; host runs have no image. So a node of another architecture runs the master's image once it is in the
-   registry for that architecture: the pull tries the multi-arch tag, then `<tag>-<arch>`. Getting it there:
-   `POST /nodes/:id/image-build {target: "run"}` / `vibem node image build <node> --run` (protocol 31) builds
-   `images/vibemachine-run` natively on that node, label `vibem.run-image=<tag>`, and pushes
-   `<registry>/<namespace>/vibemachine-run:<tag>-<arch>` (tag = the master's `VIBEM_RUN_IMAGE` tag, e.g.
-   `prod-<sha>`) and the multi-arch `<tag>` once every architecture is there (§17.40 node image build job; 409
-   `no_run_image` when the master has no `VIBEM_RUN_IMAGE`). These jobs do not count in the node images status.
+   registry for that architecture: the pull tries the multi-arch tag, then `<tag>-<arch>`. The run image
+   is never built on nodes (VM-1581): a published `VIBEM_RUN_IMAGE` (GHCR, multi-arch) reaches nodes through node
+   updates; a local one through the deploy scripts.
 4. Node starts the container with: workspace mount, the per-project package cache (`/vibem/cache`, below),
    account credentials (read-only), allowed secrets as env, generated MCP config, `VIBEM_API`, `VIBEM_TOKEN` (run-scoped),
    resource limits, exposed devices, network policy (push targets enforced by a git credential helper that only
@@ -2519,8 +2508,7 @@ event's `data.placement`.
   stored apart from the item (table `inbox_secrets`), so no item read, list, event, Activity entry, notification or
   controller transcript carries it; only the owner reads it (`GET /inbox/:id/secret`, the inbox's "Show the line"),
   and it is deleted when the item closes (answered, resolved or expired). Project controllers and runs get 403, also
-  under `allow_all` (both routes and the secret read stay on the never-list). The node image build line
-  (`POST /registry/node-image-bootstrap`, a scoped registry token) stays the owner's.
+  under `allow_all` (both routes and the secret read stay on the never-list).
 - **Allow everything** (`controllers.allow_all`, decision 51 extended 2026-12-01, tasks VM-289/VM-290): while the
   owner's switch is on (password, auto-revert like the others) for a controller — its project's effective config, or
   the global config for the global controller — the controller also passes owner-only API routes and the opened inline
@@ -2589,8 +2577,7 @@ event's `data.placement`.
   (`vibem node exec <node> [--as host] -- <script>`, VM-347: as the node's user, or root on the machine where the
   owner set the node's `runtime.allow_host_exec` — that opt-in stays the owner's in danger mode too — with the owner's
   approval for each root call; audited `node.exec` with the node), plus the first-class ops that already exist: the
-  registry CA in Docker's `certs.d` (written by the node at every connect and before registry work, VM-292/451), node
-  images built natively and pushed (`vibem node image build`, VM-277), recreating `vibem-node` on the master's image
+  registry CA in Docker's `certs.d` (written by the node at every connect and before registry work, VM-292/451), recreating `vibem-node` on the master's image
   (`vibem node update`, also for a protocol-mismatch node through the update offer, VM-448/466), disk GC and prunes,
   node logs (`vibem node logs`, VM-470). Tests: `packages/master/test/node-exec.test.ts` (danger mode case), the
   cluster IT's node exec scenario.
@@ -3279,7 +3266,7 @@ target b (the task that changes it in the reason). Columns: D dev · T test (a p
 (a workshop chat, `workshop_chat`, has the same rights) · PC project controller · GC global controller.
 A chat of the global controller's own (internal) project — `vibem chat new -p <internal>`, the node provisioning
 agent — is a **Ch** like any other: a `run:<id>` token confined to that project, not the global controller's rights
-(no other projects, node images or inspection, global config; VM-893, asserted in `rights.e2e.test.ts`). The chat
+(no other projects, node inspection, global config; VM-893, asserted in `rights.e2e.test.ts`). The chat
 start says so (CLI `rights:` line, the New chat dialog); for global reads ask the global controller itself.
 
 **Tasks**
@@ -4499,7 +4486,7 @@ as `run.guard_raised`, filed as a low-urgency, non-blocking info item, and the r
 first, raise once to that number, then file; more than the maximum → a follow-up research task with the rest.
 
 ### 17.20 Jobs (long-running operations)
-Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|node.image_build|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope
+Entity `job {id, kind (image_build|mcp_install|gc|export|import|deploy|backup|restore|node_update|docker.prune|…; lower snake case, optionally dotted by area, ≤ 40 chars), scope
 (project/node/global), status (queued|running|succeeded|failed|cancelled), progress (0–100 + message), logs,
 result, attempts, max_attempts, created_by, started/ended}`. Long operations return `202 {job_id}`; `vibem job
 ls|show|logs|cancel|retry`; events `job.*`; one Jobs view in the UI. Jobs run on the master or are dispatched to
@@ -5678,12 +5665,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   that ended is started again with a first message that fits the session's state (continue executing, wait, revise).
   A failure to reach it is the session's `error`. One call per step (VM-867): `exec … report` marks the step done on exit 0 or failed with the output tail, and `POST /provisions/:id/join` runs the node-service step on the master's side — it mints the join token and runs the script below inside the step, so neither passes through the agent, and marks the step done once the node connected. The node joins through `POST /provisions/:id/join-token`: a single-use join token (redacted) inside a script that
   starts the node container from `VIBEM_NODE_IMAGE` (default `vibemachine:dev`; when the machine lacks it the script
-  pulls `vibemachine:<version>-<short sha>-<arch>` — the master's own commit, never a moving alias (VM-533) — from the registry (`GET /bootstrap/node-registry/<arch>`, task VM-268, §17.40),
+  pulls the master's own published image ref (`ghcr.io/vibemachine-hq/vibemachine:v<version>@sha256:…`, anonymous; `GET /bootstrap/node-registry/<arch>`, VM-1581, §17.40),
   else loads it from the master — `GET /bootstrap/node-image/<arch>`, `docker save` from the master's Docker daemon
   over the pinned TLS, bearer = the join token, not used up; only the daemon's own architecture — else `docker pull`;
-  task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181): when none of these
-  has an image for its architecture the script stops with "no <arch> node image" and says how to get one into the
-  registry (build it on a node of that architecture, §17.40 `node.image_build`, or push it once by hand). The master
+  task 514). A machine never builds the node image itself (owner decision 2026-11-30, task VM-181; nor does any node since
+  VM-1581): when none of these has an image for its architecture the script stops with "no <arch> node image" (a
+  master on a local build: load or pull the image on the machine by hand). The master
   URL comes from the probe's `probe.env`; the node joining with that name links the session. The node container runs
   as the machine's `vibem` user, whatever its uid (task VM-293): before it starts, the script creates the volume
   `vibem-node-data` and chowns it to that uid:gid in a one-shot root container; both mount it `nocopy` (Docker would
@@ -5957,8 +5944,9 @@ same. Today one preference exists: **pinned projects**.
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
 Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration. Since
 VM-834 every registry use goes through the registry facet of the setting's provider (§17.44.3).
-Where built images live: project run images, environment-deploy images and the node image `vibemachine` per
-architecture (VM-207, VM-208). No registry container: VibeMachine has its own **built-in registry served by the master
+Where built images live: project run images and environment-deploy images (VM-208). VibeMachine's own images
+(master, node, run) are never built into it: they come only from GHCR, published and digest-pinned (owner decision
+2026-12-11, VM-1581). No registry container: VibeMachine has its own **built-in registry served by the master
 itself** (kind `builtin`, the default, task VM-292); the owner can connect their own instead (`gitea` = a Gitea's
 Packages, `external` = any OCI registry) or opt out (`none`).
 - **Built-in registry** (task VM-292): the master serves the OCI distribution API at `/v2/` on its own port — plain
@@ -5974,18 +5962,14 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   message}]}`; only sha256; no referrers API (clients fall back). Storage `<data dir>/registry`: blobs
   content-addressed (`blobs/sha256/<2>/<hex>`), per-repository links for layers, manifest revisions and tags, uploads
   in progress. **Auth**: HTTP Basic (the username is ignored), no anonymous access — an owner API token (everything),
-  a node token (pull and push of every repository, no delete), a live join token (pull of `<ns>/vibemachine` only, not
-  used up) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
-  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a node image
-  build one for `vibemachine` and `vibemachine-run` (3 h), a deployment one for `<ns>/<slug>-*` and `vibemachine-run`
-  (24 h), a join pull one for `<ns>/vibemachine` (pull, 1 h). Nothing to configure: no vault secret; `registry.url`
+  a node token (pull and push of every repository, no delete) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
+  repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a deployment one for `<ns>/<slug>-*` and
+  `vibemachine-run` (24 h). Nothing to configure: no vault secret; `registry.url`
   optionally sets the address nodes reach it by (`https://<host>:<port>`, a name in the master's certificate), else
   the host of `VIBEM_RUN_MASTER_URL` with its port (else the master port), else the first `VIBEM_PUBLIC_HOSTS` entry;
-  a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`, so the node
-  image is `<master host:port>/vibemachine/vibemachine:<version>-<short sha>-<arch>` (build identity below). Available on a master with internal TLS
+  a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`. Available on a master with internal TLS
   (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
-  master's own clients (node images status, usage, cleanup) reach it in process. Switching kinds does not migrate
-  images: build/push the node image again (`vibem node image build`).
+  master's own clients (usage, cleanup) reach it in process. Switching kinds does not migrate images.
 - **Nodes trust it** (task VM-292): `welcome` carries `registry_ca_host` (the built-in registry's `host:port`, only
   while it is the platform registry; older nodes ignore it). A node that pinned the master's CA (every `https://` join,
   and the master's own local node) then writes that CA to the host Docker's `/etc/docker/certs.d/<host:port>/ca.crt`
@@ -5993,30 +5977,17 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   for a native install, VM-451: a fresh machine has no run image —, root inside, no network, 32 MB, the directory
   bind-mounted, removed afterwards; unchanged content is left alone), at every connect and again before every such
   registry operation (no per-process cache: a removed directory comes back, VM-451); the in-process node logs it to
-  the master log. `image.build` and `registry.test` that target the built-in registry carry the same
-  `registry_ca_host` (VM-451; older nodes ignore it), so a node that connected before the setting named the registry installs the CA right before it logs in. A
-  failed install is logged and shown as a build progress line; a login that then fails on the certificate (x509) says
+  the master log. `registry.test` that targets the built-in registry carries the same `registry_ca_host` (VM-451;
+  older nodes ignore it), so a node that connected before the setting named the registry installs the CA right before
+  it logs in. A failed install is logged; a login that then fails on the certificate (x509) says
   which file to create (`/etc/docker/certs.d/<host:port>/ca.crt`, CA from `GET /bootstrap/ca.pem`).
-- **Node image without a node of that architecture** (task VM-292): the image of an architecture no joined node has
-  (typically the first amd64 machine joining an arm64 master) comes from an owner-run line: `POST
-  /registry/node-image-bootstrap` (owner; `vibem node image build-line`) answers `curl -fsSL
-  http://<master>/bootstrap/build-node-image/<token> | sudo sh` (the address chosen like the provisioning line,
-  VM-201). The script needs root, Docker and curl; it pins the master's CA by the fingerprint baked into it, copies it
-  to `/etc/docker/certs.d/<host:port>/ca.crt`, downloads the master's build context over that TLS
-  (`/bootstrap/build-node-image/<token>/source.tar.gz`, audited `registry.build_source_served`), unpacks it to a temp
-  dir, builds `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1` (label `vibem.node-image=<version>`), checks the
-  image's architecture, logs in with a throwaway Docker config (`--password-stdin`) and pushes
-  `<host:port>/<ns>/vibemachine:<version>-<short sha>-<arch>` (build arg `VIBEM_BUILD_VERSION` = the master's build
-  identity) plus the moving aliases `<version>-<arch>` and `latest-<arch>` (VM-533), then removes the temp dir and config. The token is a master-signed
-  registry token (push and pull of the node image repository plus the build context, valid 2 h, never stored);
-  refused with 409 `not_builtin` (another registry kind: build on a node or push by hand), `no_tls`, `no_source`.
 - **Setting** `registry` (global, project override like every key; group "Resources and parallelism"):
   `kind` `builtin` (default, above) | `none` (every node keeps the images it builds) | `gitea` | `external`;
   `provider` (gitea: the git provider whose Packages are used, null = the default provider, else the first Gitea);
   `url` (external: the registry's http(s) address, e.g. `https://ghcr.io`); `namespace` (owner/org the images go under;
   gitea: null = the provider's owner); `username` (registry login; gitea: null = the provider's owner); `secret` (the
-  vault secret with the token or password, packages read/write; gitea: null = the provider's token); `pull_secret` (a read-only token machines that join use to pull the node image;
-  null = anonymous, VM-268). Credentials
+  vault secret with the token or password, packages read/write; gitea: null = the provider's token); `pull_secret` (a read-only pull token; null = anonymous, VM-268; joins no
+  longer use it, VM-1581). Credentials
   are only ever a vault secret name in config. A pasted value is stored as `REGISTRY_TOKEN` (inline secrets,
   VM-65), and the setting is listed in that secret's `used_by`. They never appear in config dumps, logs, events, run
   stamps or image layers.
@@ -6036,72 +6007,12 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   since the daemon speaks HTTPS to every untrusted registry) or `failed`. The API result adds kind, registry, image,
   username, the setting's source (`default | global | project`), the node and the time; it never carries a
   credential. One fixed tag, so repeated tests never pile up versions; the test tag stays in the registry.
-- **Node image for joining machines** (task VM-268): `registry.pull_secret` names a read-only token. The node-service
-  script of a provisioned machine first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used
-  up; pinned TLS) for six lines: image `<registry>/<namespace>/vibemachine:<version>-<short sha>-<arch>` (the master's commit, VM-533; `<version>-<arch>` only when the master has no commit), registry host, username
-  and password — those two empty for an anonymous pull (no pull token) — the registry URL's scheme `http`/`https`
-  (VM-291: an `http://` registry failing with any TLS error prints the `insecure-registries` hint) and `ca` for the
-  built-in registry (VM-292: the script copies the CA it already pinned to `/etc/docker/certs.d/<host:port>/ca.crt`
-  before the login; the host is the one the machine reached the master by, the password a pull token the master signs);
-  404 when no registry is configured. It logs
-  in with a throwaway Docker config (`--password-stdin`), pulls the image, tags it as `VIBEM_NODE_IMAGE` and removes
-  the config. The credential is fetched at run time and never baked into the script; the write token never leaves the
-  master for a join. When the registry has no image for the architecture, the script falls back to the master's own
-  image (task 514), a native build from source (VM-181) and `docker pull`. Pushing the per-architecture images is
-  VM-269.
-- **Node image build job** (task VM-277, part 1 of VM-269): `POST /nodes/:id/image-build {push?, manifest?, arches?, target?}` (`target: "run"` = the run image, VM-298, §6.1)
-  (owner, global controller) queues the master job `node.image_build` (one active per node, no retry). Before queueing
-  the master refuses with 409 `{reason}`: `no_source` (it has no build context: not running from its image and no
-  `VIBEM_NODE_SOURCE_TARBALL`), the registry reasons of the test above (`credentials_missing` only when pushing), and
-  `node_unavailable` / `node_outdated` (protocol < 30) / `insecure` (only when a token travels). The job resolves the
-  write token from the vault when it runs and sends `image.build {image, version, commit, push, registry, username,
-  password, manifest_arches}` (protocol 30) to the node; `image` is `<registry>/<namespace>/vibemachine` in lower
-  case, `version` the master's. The node runs this in its agent, never inside a run (the run's Docker proxy forces the
-  classic builder; the Dockerfile needs BuildKit): it downloads the master's build context `GET
-  /api/v1/nodes/source.tar.gz` (bearer = its node token; pinned internal CA; audited `node.source_served`; the
-  `source` stage of the node image packs exactly what `images/vibemachine/Dockerfile` and
-  `images/vibemachine-run/Dockerfile` copy, VM-298), unpacks
-  it to a temp dir (not a tarball on stdin, VM-181), reads its Docker's architecture, builds
-  `images/vibemachine/Dockerfile` with `DOCKER_BUILDKIT=1 --progress plain` tagged `<image>:<version>-<arch>` — where the
-  master sends `version` = `<version>-<short sha>` of its own build (VM-533; the bare version without a commit) and
-  `build_version`/`dirty` for the build args `VIBEM_BUILD_VERSION`/`VIBEM_BUILD_DIRTY` (additive, older nodes ignore them)
-  (label `vibem.node-image=<version>`), checks the built image's architecture, then logs in with a throwaway config
-  (`--password-stdin`) and pushes. With `manifest` (default true when pushing) and every architecture of `arches`
-  (default `amd64`, `arm64`) present in the registry (`docker manifest inspect`), it creates and pushes the
-  multi-arch manifest `<image>:<version>`; otherwise the result says `skipped` with the missing architectures (a check
-  that fails for another reason is `failed` with that error). **VM-456:** the master writes the manifest itself after
-  the node pushed (it sends `manifest_arches: null`): it reads `<version>-<arch>` of every architecture through the
-  distribution API (the built-in registry in process, others with the write token), takes the platform entries of a
-  BuildKit index (attestations left out) or the image manifest itself, and PUTs an index (Docker manifest list when
-  every entry is a Docker manifest, else OCI) as `<version>`; a missing architecture is `skipped`, a failing lookup or
-  a refused write `failed` with the registry's answer. The nodes' CLI did not trust the master's CA (the daemon's
-  certs.d does not apply to it), so every check looked like a missing image. Build
-  output reaches the job as `command.progress {request_id, percent, lines[]}` (at most 1500 lines, password
-  scrubbed); cancelling the job sends `image.build_cancel` and stops the build; a closed node connection stops it too.
-  Result (= `job.result`): `{image, arch, pushed, digest, manifest {status pushed|skipped|failed|not_requested,
-  image, reason}, build_ms, push_ms, node_id, node_name, registry}`. Error codes from the node: `docker_unavailable`,
-  `source_failed`, `build_failed`, `arch_mismatch`, `login_failed`, `push_failed`, `cancelled`. The node needs the
-  `docker` CLI with BuildKit: the `vibemachine` image ships it with the buildx plugin (static, pinned per architecture,
-  task VM-291; `scripts/compose-smoke.sh` checks both in the container).
-  CLI and UI (task VM-278): `vibem node image build <node> [--manifest] [--no-push] [--wait] [--timeout s]` prints the
-  job id; the manifest is opt-in there (`manifest: false` unless `--manifest`); `--wait` follows the job (default 1 h)
-  and prints the image, digest and manifest. The node page has a **Node image** card: the latest `node.image_build` of
-  the node with a link to the job, and "Build node image on <node>" (a dialog; the manifest checkbox is on by default),
-  disabled with the reason in text when the node is offline, has not reported protocol 30+, has no reachable Docker or
-  a Docker before 18.09 (no BuildKit), or a build of it is running. Other refusals are the route's 409, shown in the
-  dialog.
-- **Node images status** (task VM-279, part 3 of VM-269): `GET /registry/node-images` — the master looks up
-  `<registry>/<ns>/vibemachine:<version>-<short sha>-<arch>` (its own commit, VM-533) for amd64, arm64 and the
-  architectures of joined nodes (aarch64 → arm64, x86_64 → amd64) and the multi-arch `<version>-<short sha>` itself,
-  and where that is missing the moving alias `<version>-<arch>` / `<version>`, over the registry's distribution API (`GET
-  /v2/<ns>/vibemachine/manifests/<tag>`, bearer-token or Basic auth with `registry.pull_secret`, else the write token,
-  else anonymous; credentials stay on the master and are masked in errors). Per architecture: `building` (a
-  `node.image_build` of a node of that architecture is queued or running) › `current` (the master's commit: digest,
-  compressed size, the node that built it, `commit`) › `older` (only the alias is there, from another build: `commit`
-  = the build job that pushed that digest, else null; shown as "older build (<sha>)", never current; a master without
-  a commit — `+unknown` — has nothing current) › `failed` (missing and the latest build failed; job link) › `missing` (with the nodes of that
-  architecture as build candidates); `unknown` with the error when the lookup failed. Settings › Registry shows it as
-  the **Node images** card (Build on <node> starts the VM-277 job); `vibem node image ls` prints it.
+- **Node image for joining machines** (task VM-268, VM-1581): the node-service script of a provisioned machine
+  first asks `GET /bootstrap/node-registry/<arch>` (bearer = its join token, not used up; pinned TLS) for the image
+  to pull: the master's own published ref (`VIBEM_IMAGE`, e.g. `ghcr.io/vibemachine-hq/vibemachine:v0.5.1@sha256:…`,
+  multi-arch), pulled anonymously — the lines for username, password and CA stay empty; 404 when the master runs a
+  local (unpublished) build. It pulls the image and tags it as `VIBEM_NODE_IMAGE`; on a 404 or a failed pull the
+  script falls back to the master's own image (task 514) and `docker pull`.
 - **Project images** (task VM-208): a project's images are `<registry>/<namespace>/<project slug>-<image>:<tag>` (lower
   case) with the `vibem.*` labels of their build: the run image is `<prefix>run:<cache key>` (§6.1 step 3), deploy
   images are named by the deploying step (§17.12). The master hands the project's access (`RegistryService.imageAccess`: host,
@@ -6120,7 +6031,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   the platform node image `<ns>/vibemachine` of the platform registry (VM-533): per architecture the build tags
   (`<version>-<sha>-<arch>`) newest first, the master's commit and the newest other build stay, and so does every
   version carrying a tag that is not a build tag (the moving aliases, anything pushed by hand); multi-arch manifests stay
-  while their commit is kept and go before their images; without the master's commit nothing goes. `vibemachine-run`
+  while their commit is kept and go before their images; without the master's commit nothing goes (old builds only:
+  nothing builds node images there since VM-1581). `vibemachine-run`
   and `vibem-registry-test` are not touched. Keeping fewer (keep < 2)
   removes the version a rollback would use, so the master answers 409 `confirmation_required` with the preview until
   the request carries `confirm_prune` (owner; controllers need the destructive-call approval). `GET /registry/usage`
@@ -6137,28 +6049,8 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   `build_commit`; `vibem node ls`, the Nodes page), run stamps `vibem_version`/`node_version` carry the idents, and
   both images label `org.opencontainers.image.revision` (commit) and `org.opencontainers.image.version` (ident) from
   the build args `VIBEM_BUILD_COMMIT`/`VIBEM_BUILD_VERSION` (`node scripts/build-info.mjs --ident`; compose-smoke,
-  the companion deploy scripts and node image builds pass them). Node image tags: `<version>-<short sha>-<arch>` (the
-  build's own, immutable; Docker tags cannot hold `+`), and the moving aliases `<version>-<arch>` and `latest-<arch>`,
-  which the master points at a build after its push by copying the manifest (`PUT` of the same bytes, same digest);
-  the multi-arch manifest is `<version>-<short sha>` with the aliases `<version>` and `latest`. Joins, `node update`
-  and auto-update use the commit tag only. The run image keeps `<instance>-<sha>-<arch>` (deploy scripts).
-- **Prebuild after a deploy** (task VM-553, part 3 of VM-531): right after a master deploy the nodes of other
-  architectures are still connected on the previous protocol (N-1) until the next bump refuses them, so the master
-  builds its own images on them then. A pass looks at every architecture of a joined node that is not the master's
-  in-process one; per architecture it wants the node image `vibemachine:<version>-<short sha>-<arch>` and, with
-  `VIBEM_RUN_IMAGE`, the run image `vibemachine-run:<tag>-<arch>`. A tag the registry has (the VM-279 lookup) is
-  `present`; otherwise it queues a `node.image_build` (push, manifest on, `created_by` the caller or `system`) on a
-  connected node of that architecture that can build it (protocol 30+/31+, a secure channel), a remote node before
-  the in-process one, at most one per node per pass (the run image follows on the next pass), with the job key
-  `prebuild:<node|run>:<arch>:<tag>`: one build per master build, a failed one retried once after 30 min, never again
-  after a success (a tag gone after that is reported `failed`). Nothing while a build of that architecture and target
-  is queued or running (`building`), without a connected builder (`no_builder`), when the lookup fails (`unknown`) or
-  when the master has no commit (no tag of its own). The master runs a pass 2 min after it starts (nodes reconnect
-  first) and every 10 min while `registry.prebuild_node_images` is on (default; global); `POST
-  /registry/node-images/prebuild` (owner, global controller; `vibem node image build --all-arches`) runs one now and
-  answers what it found per target and architecture. A node refused later finds both images in the registry, so
-  `node update` replaces it without a build (the VM-531 build-only connection stays the fallback).
-- The node image per architecture (VM-207) builds on this setting. UI: docs/design/proposals/VM-248 (approved 2026-12-01).
+  the companion deploy scripts and the image workflow pass them). Joins, `node update` and auto-update use the
+  digest-pinned published refs the master runs (VM-1581); a local build's images stay with the deploy scripts.
 
 ### 17.41 Commands on nodes (task VM-347, owner 2026-12-02)
 
@@ -6241,7 +6133,7 @@ When a node has a problem the owner reads what the node said, also after it disc
 ### 17.43 Test machines (task VM-534, owner 2026-12-02)
 
 Runs check machine installs and joins themselves (first: VM-270, a fresh amd64 machine joins the master and pulls its
-node image from the built-in registry). That needs a throwaway "machine" with systemd as PID 1 and its own dockerd —
+node image). That needs a throwaway "machine" with systemd as PID 1 and its own dockerd —
 a privileged container, which a run may not start (rule 4; the run's Docker proxy refuses privileged creates, §12).
 So the **node agent** creates and owns such machines; the run only asks for one and execs scripts in it. These are the
 only privileged containers a run can obtain.
@@ -6390,7 +6282,7 @@ enabled, mcp, health, source, migrated_from, created_at, updated_at}`.
 | Kind | Role in the platform | Providers (milestone) |
 | --- | --- | --- |
 | `git` | repo hosting: create, protect, clone/push, merge, PRs, webhooks | `vibemachine` (built-in), `gitea`, `forgejo` (+ Codeberg preset), `github`, `gitlab` (cloud + self-managed), `bitbucket` (M15); any other remote stays a per-repo URL with an SSH key or login/password from secrets (VM-833), not an integration |
-| `registry` | run, deploy and node images (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
+| `registry` | run and deploy images of projects (§17.40) | `vibemachine` (built-in), `gitea`/`forgejo` packages, `harbor`, `ghcr`, `gitlab`, `dockerhub`, `oci` (M16) |
 | `notify` | owner notifications and answers (§11) | `webpush` (built-in), `ntfy`, `telegram` (incl. two-way controller chat), `discord`, `slack`, `matrix`, `smtp`, `webhook` (signed) (M17) |
 | `ai` | provider accounts for runs (§9) | `claude`, `codex` (M14 moves them), `gemini`, `openrouter`, `ollama` (local, on a node) (M14) |
 | `tracker` | issue intake and sync (§17.13) | `github`, `gitlab`, `gitea`/`forgejo` issues, `jira` (Cloud), `plane` (M18) |
@@ -6803,7 +6695,7 @@ like `notifications.*`: a controller that could re-point a role could route code
   role later does not move repos (moving stays a manual mirror → push → change remote, then
   `POST /projects/:id/git-provider`, task VM-1355).
 - Behaviour stays in its settings: notification routing (`notifications.routes`, now by integration name), quiet
-  hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup and prebuild,
+  hours, digest, approvals from notifications (`allow_approvals_channels.<name>`), registry cleanup,
   `git.poll_minutes`, model policy and limits behaviour.
 - Routing by integration name (VM-1352): `notifications.channels` and `notifications.routes.*` hold the built-in
   channel names (aliases of the built-in web push row and the rows mirrored from `notifications.<channel>`, which keep
@@ -6907,7 +6799,7 @@ Built-in, env and settings-mirrored rows say where they are changed instead of o
 reads `GET /integration-providers` (spec providers plus registered adapters). For UI tests the master registers a
 test-only adapter `fake` (git, registry, notify) with `VIBEM_TESTING=1` + `VIBEM_TEST_FAKE_INTEGRATIONS=1`.
 VM-1038: the tabs host the pages of the legacy records, which stay the source of truth until M14–M17 — Git: git
-providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting, usage and node images;
+providers, remote test, SSH host keys and the `git.*` keys; Registry: the registry setting and usage;
 Notifications: web push devices, Telegram and ntfy; AI: the Accounts page; MCP: the MCP catalog. Their cards list only
 integrations not mirrored from those records ("Other integrations"), except git provider rows whose provider has
 further secrets the provider form cannot hold (GitHub: the App's private key, VM-1210): they keep a card too, for the

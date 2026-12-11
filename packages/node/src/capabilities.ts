@@ -5,7 +5,6 @@
  * in the other (task 254).
  */
 import { dockerCliRegistry, runRegistryTest } from './registry-test.js';
-import { dockerCliImageBuild, runImageBuild } from './image-build.js';
 import { registryTrust } from './registry-trust.js';
 import { RunImageState } from './run-image-state.js';
 import { HostSetups } from './host/setup.js';
@@ -88,7 +87,6 @@ export type NodeCapabilityOptions = Required<
     | 'wipeAccounts'
     | 'diskGc'
     | 'registryTest'
-    | 'imageBuild'
     | 'purgeProject'
     | 'pruneSessions'
     | 'mcpCheck'
@@ -133,7 +131,6 @@ export const NODE_CAPABILITIES = [
   'wipeAccounts',
   'diskGc',
   'registryTest',
-  'imageBuild',
   'purgeProject',
   'pruneSessions',
   'mcpCheck',
@@ -169,8 +166,6 @@ export interface NodeCapabilitiesInput {
   dockerActions?: DockerActionHandler;
   /** Registry test runner (task VM-206); default: the docker CLI. */
   registryTest?: NodeCapabilityOptions['registryTest'];
-  /** Node image build (task VM-277); default: the docker CLI with BuildKit. */
-  imageBuild?: NodeCapabilityOptions['imageBuild'];
   tunnel?: TunnelResolver;
   containerLogs?: NodeAgentOptions['containerLogs'];
   /** Terminals (tests); default: TTY execs through the local Docker engine (task 480). */
@@ -505,7 +500,6 @@ export function nodeCapabilities(input: NodeCapabilitiesInput): NodeCapabilityOp
           }),
         }
       : {}),
-    imageBuild: input.imageBuild ?? ((build, ctx) => runImageBuild(build, ctx, dockerCliImageBuild())),
     diskGc: (gc) =>
       runDiskGc(
         nodeDiskLayout(input.dataDir, nix),

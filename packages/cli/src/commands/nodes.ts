@@ -7,8 +7,6 @@ import type {
   NodeHistory,
   NodeLogLine,
   NodeLogs,
-  NodeImagesStatus,
-  NodeImagePrebuildResult,
   NodeSystemInfo,
   PackagesUpdateResult,
   RegistryUsage,
@@ -272,94 +270,6 @@ export function updateLine(u: NonNullable<Node['update']>): string {
     : `${u.reason}${job}`;
 }
 
-/** Default `--wait` limit of `vibem node image build`: a cold build on a small board takes tens of minutes. */
-const IMAGE_BUILD_WAIT_S = 3600;
-
-/** `vibem node image build --all-arches` (task VM-553): one line per target and architecture. */
-export function prebuildLines(res: NodeImagePrebuildResult): string[] {
-  if (res.skipped) return [`nothing to build: ${res.skipped}`];
-  if (!res.items.length) return ['no joined node of another architecture: nothing to build'];
-  const out = res.items.map((i) =>
-    line(
-      i.image,
-      i.state.replace('_', ' '),
-      i.node_name ? `on ${i.node_name}` : '',
-      i.job_id ? `job ${i.job_id}` : '',
-      i.reason ? oneLine(i.reason, 160) : '',
-    ),
-  );
-  const queued = res.items.filter((i) => i.state === 'queued').length;
-  out.push(
-    `${queued} build${queued === 1 ? '' : 's'} queued (vibem job ls; vibem node image ls)` +
-      (res.automatic ? '' : ' — automatic prebuild after a deploy is off (registry.prebuild_node_images)'),
-  );
-  return out;
-}
-
-/** `vibem node image ls` lines (task VM-279). */
-export function nodeImageLines(res: NodeImagesStatus): string[] {
-  const mb = (b: number | null) => (b === null ? '' : `${Math.round(b / 1_000_000)} MB`);
-  const out = res.configured
-    ? [
-        `${res.repository}:${res.version}  manifest ${res.manifest.state === 'older' ? 'older build' : res.manifest.state}${res.manifest.error ? `: ${oneLine(res.manifest.error, 160)}` : ''}`,
-      ]
-    : [`no usable registry (${res.reason}): ${oneLine(res.message ?? '', 200)} — vibemachine ${res.version}`];
-  // The master's build (VM-533): "current" means an image of exactly this commit.
-  if (res.build)
-    out.push(`master build ${res.build}${res.build.endsWith('+unknown') ? ': no commit, nothing is current' : ''}`);
-  for (const a of res.arches) {
-    const job = a.job;
-    out.push(
-      line(
-        a.arch,
-        // Only a moving alias of another build is there (VM-533): never "current".
-        a.state === 'older' ? `older build (${a.commit ?? 'unknown'})` : a.state,
-        a.digest ? `${a.digest.slice(0, 19)}…` : '',
-        mb(a.size_bytes),
-        a.built_on ? `built on ${a.built_on}` : '',
-        a.error ? oneLine(a.error, 160) : '',
-        job && (a.state === 'building' || a.state === 'failed')
-          ? `job ${job.id}${job.node_name ? ` on ${job.node_name}` : ''}`
-          : '',
-        a.state === 'missing' || a.state === 'failed' || a.state === 'older'
-          ? a.nodes.length
-            ? `build: vibem node image build ${a.nodes[0]!.name}`
-            : 'no node of this arch'
-          : '',
-      ),
-    );
-  }
-  return out;
-}
-
-/** The result lines of a finished `node.image_build` job (result shape: `NodeImageBuildResult` + node, registry). */
-export function imageBuildLines(result: Record<string, unknown> | null): string[] {
-  if (!result || typeof result.image !== 'string') return [];
-  const r = result as {
-    image: string;
-    pushed?: boolean;
-    digest?: string | null;
-    build_ms?: number;
-    push_ms?: number | null;
-    manifest?: { status: string; image: string | null; reason: string | null };
-  };
-  const s = (ms: number | null | undefined) => (typeof ms === 'number' ? `${Math.round(ms / 1000)} s` : '');
-  const out = [
-    line(
-      r.pushed ? 'pushed' : 'built',
-      r.image,
-      r.digest ?? '',
-      `build ${s(r.build_ms)}`,
-      r.pushed && r.push_ms != null ? `push ${s(r.push_ms)}` : '',
-    ),
-  ];
-  const m = r.manifest;
-  if (m && m.status !== 'not_requested') {
-    out.push(line(`manifest ${m.status}`, m.image ?? '', m.reason ? oneLine(m.reason, 200) : ''));
-  }
-  return out;
-}
-
 /** `5s ago` style age of a heartbeat. */
 function age(at: string | undefined, now = Date.now()): string {
   if (!at) return 'no heartbeat';
@@ -557,6 +467,12 @@ export function deviceProjectsPatch(
   if (list[0] === 'none') return { all_projects: false, allowed_projects: [] };
   return { all_projects: false, allowed_projects: [...new Set(list)] };
 }
+
+/** What `vibem node image …` answers since VM-1581. */
+export const NODE_IMAGE_GONE =
+  'vibem node image is gone (VM-1581): VibeMachine images come from GHCR (ghcr.io/vibemachine-hq/vibemachine and ' +
+  'vibemachine-run, published and digest-pinned); nodes never build them. vibem node update <node> moves a node to ' +
+  'the published images the master runs; a master on a local build updates its nodes with the deploy scripts.';
 
 export const nodeCommands: Command[] = [
   {
@@ -800,7 +716,7 @@ export const nodeCommands: Command[] = [
   {
     path: ['node', 'update'],
     summary:
-      "update the node to the master's image as a job (images via the registry, drain, self-replace, smoke; also a node " +
+      "update the node to the master's image as a job (the published images the master runs, drain, self-replace, smoke; also a node " +
       'cordoned for a protocol mismatch, task VM-448); with --step: apply an OS update plan as root through a probe ' +
       '(controllers: the owner approves it; the probe is removed afterwards)',
     args: [{ name: 'node', required: true }],
@@ -945,98 +861,19 @@ export const nodeCommands: Command[] = [
     },
   },
   {
-    path: ['node', 'image', 'build'],
-    summary:
-      'build the node image natively on a node and push <registry>/<ns>/vibemachine:<version>-<arch> to the platform registry, as a job (task VM-278); --all-arches: the missing node and run images of every joined architecture, each on a node of that arch (task VM-553)',
-    args: [{ name: 'node', required: false }],
-    options: {
-      'all-arches': {
-        type: 'boolean',
-        description:
-          "instead of one node: queue the master's node image (and run image) for every architecture of a joined node that the registry lacks, on a connected node of that arch — what the master does after a deploy (registry.prebuild_node_images)",
-      },
-      manifest: {
-        type: 'boolean',
-        description: 'then push the multi-arch manifest <version> once every architecture is in the registry',
-      },
-      'no-push': { type: 'boolean', description: 'only build and tag the image on the node' },
-      run: {
-        type: 'boolean',
-        description:
-          "build the master's run image instead: <registry>/<ns>/vibemachine-run:<tag of its VIBEM_RUN_IMAGE>-<arch>, which nodes of that architecture then pull (task VM-298)",
-      },
-      wait: {
-        type: 'boolean',
-        short: 'w',
-        description: 'follow the job, printing progress until it ends (exit 1 unless it succeeds)',
-      },
-      timeout: {
-        type: 'string',
-        value: '<s>',
-        description: `give up waiting after s seconds (default ${IMAGE_BUILD_WAIT_S})`,
-      },
-    },
-    async run(ctx) {
-      const timeout = ctx.int('timeout', { min: 1 });
-      if (ctx.flag('all-arches')) {
-        if (ctx.arg('node') !== undefined) throw new UsageError('--all-arches takes no node', ctx.command);
-        for (const f of ['manifest', 'no-push', 'run', 'wait'] as const) {
-          if (ctx.flag(f)) throw new UsageError(`--all-arches does not take --${f}`, ctx.command);
-        }
-        if (timeout !== undefined) throw new UsageError('--all-arches does not take --timeout', ctx.command);
-        const res = await ctx.call('prebuildNodeImages', {});
-        ctx.print(res, () => prebuildLines(res));
-        return;
-      }
-      if (ctx.arg('node') === undefined) throw new UsageError('a node (or --all-arches)', ctx.command);
-      if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
-      if (ctx.flag('manifest') && ctx.flag('no-push')) {
-        throw new UsageError('--manifest needs a push (drop --no-push)', ctx.command);
-      }
-      const accepted = await ctx.call('buildNodeImage', {
-        params: { id: ctx.arg('node') as string },
-        body: {
-          push: !ctx.flag('no-push'),
-          manifest: ctx.flag('manifest'),
-          ...(ctx.flag('run') ? { target: 'run' as const } : {}),
-        },
-      });
-      const id = accepted.job_id;
-      if (!ctx.flag('wait')) {
-        ctx.print(accepted, () => [
-          `${id}  queued ${accepted.job.kind} (vibem job show ${id}; vibem job logs ${id}; --wait to follow)`,
-        ]);
-        return;
-      }
-      if (!ctx.json) ctx.out(`${id}  queued ${accepted.job.kind}`);
-      const code = await follow(ctx, accepted.job, { timeoutS: IMAGE_BUILD_WAIT_S });
-      if (code === 0 && !ctx.json) {
-        const job = await ctx.call('getJob', { params: { id } });
-        for (const l of imageBuildLines(job.result)) ctx.out(l);
-      }
-      return code;
-    },
-  },
-  {
-    path: ['node', 'image', 'ls'],
-    summary:
-      'the node image of every architecture in the platform registry for this version: current, missing, building or failed (task VM-279)',
-    async run(ctx) {
-      const res = await ctx.call('getNodeImages', {});
-      ctx.print(res, () => nodeImageLines(res));
-    },
-  },
-  {
-    path: ['node', 'image', 'build-line'],
-    summary:
-      'a line to run on a Docker machine that is not a node (e.g. the first amd64 one): it builds the node image there and pushes it into the built-in registry, valid 2 h (task VM-292)',
-    async run(ctx) {
-      const res = await ctx.call('createNodeImageBootstrap', { body: {} });
-      ctx.print(res, () => [
-        `run as root on the machine (expires ${res.expires_at}):`,
-        `  ${res.command}`,
-        `it pushes ${res.image}:${res.version}-<its architecture>; the script checks the master CA ${res.ca_fingerprint}`,
-      ]);
+    // VM-1581: VibeMachine's own images are no longer built on nodes; the old subcommands answer with where they are.
+    path: ['node', 'image'],
+    summary: 'removed (task VM-1581): VibeMachine node and run images come from GHCR, nodes never build them',
+    args: [{ name: 'subcommand', rest: true }],
+    options: Object.fromEntries(
+      ['all-arches', 'manifest', 'no-push', 'run', 'wait'].map((o) => [
+        o,
+        { type: 'boolean' as const, description: 'removed', hidden: true },
+      ]),
+    ),
+    run(ctx) {
+      ctx.io.err(NODE_IMAGE_GONE);
+      return Promise.resolve(1);
     },
   },
   {

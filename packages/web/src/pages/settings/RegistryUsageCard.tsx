@@ -15,10 +15,16 @@ import { api, ApiError, errorMessage } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
 import { Card, CardHeader, Note, Pill, type Tone } from '../../ui/kit.js';
 import { Button, Dialog, Segmented } from '../controls.js';
-import { sizeText } from './NodeImagesCard.js';
-import { CARD_NOTE } from './NodeImagesCard.js';
 
 export const REGISTRY_USAGE_KEY = ['registry', 'usage'] as const;
+/** A note line inside a card. */
+export const CARD_NOTE = 'max-w-[calc(72ch+2rem)] px-4 py-3 text-[12px] text-tx2';
+
+/** Bytes as `1.2 GB` / `340 MB`; `–` when unknown. */
+export function sizeText(b: number | null): string {
+  if (b === null) return '–';
+  return b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+}
 /** Rows shown before "Show all". */
 export const USAGE_ROWS = 12;
 

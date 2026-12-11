@@ -352,67 +352,8 @@ export const NodeRegistryTestMessage = z.object({
 });
 export type NodeRegistryTestMessage = z.infer<typeof NodeRegistryTestMessage>;
 
-/** First protocol with `image.build`, `image.build_cancel` and `command.progress` (task VM-277). */
-export const IMAGE_BUILD_PROTOCOL = 30;
-
 /**
- * Master → node (protocol 30, task VM-277): build `images/vibemachine` natively with BuildKit on the node's own Docker
- * from the master's build context (`GET /api/v1/nodes/source.tar.gz` with the node token), tag it
- * `<image>:<version>-<arch>` (arch = the node Docker's own) and, with `push`, log in to `registry` and push it. With
- * `manifest_arches`, the node then pushes the multi-arch manifest `<image>:<version>` when the image of every listed
- * architecture is in the registry. Progress lines come as `command.progress`; the answer is `command.result` with
- * {@link NodeImageBuildResult}. The login lives in a throwaway Docker config dir; the password is never logged.
- */
-export const NodeImageBuildMessage = z.object({
-  type: z.literal('image.build'),
-  request_id: z.string().min(1).max(64),
-  /** Repository without tag, `<registry>/<namespace>/vibemachine`. */
-  image: z.string().regex(/^[a-z0-9][a-z0-9._:/-]{0,399}$/),
-  version: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/),
-  /** `VIBEM_BUILD_COMMIT` of the image (the master's commit), empty when unknown. */
-  commit: z.string().regex(/^[A-Za-z0-9._/-]{0,100}$/),
-  /**
-   * The build identity `<version>+<short sha>` (task VM-533; additive, older nodes ignore it): build arg
-   * `VIBEM_BUILD_VERSION` and label `org.opencontainers.image.version`; `version` is then the tag stem
-   * `<version>-<short sha>`.
-   */
-  build_version: z
-    .string()
-    .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,99}$/)
-    .optional(),
-  /** The master's build had uncommitted changes (VM-533): build arg `VIBEM_BUILD_DIRTY`. */
-  dirty: z.boolean().optional(),
-  push: z.boolean(),
-  registry: z.string().min(1).max(300),
-  username: z.string().min(1).max(200).nullable(),
-  password: z.string().min(1).max(10_000).nullable(),
-  /** Architectures the multi-arch manifest needs; null = no manifest. */
-  manifest_arches: z
-    .array(z.string().regex(/^[a-z0-9]{1,20}$/))
-    .max(8)
-    .nullable(),
-  /**
-   * What to build (protocol 31, task VM-298): `node` (default) = `images/vibemachine`, `run` = the run image
-   * `images/vibemachine-run` (label `vibem.run-image`); `image`/`version` name it either way.
-   */
-  target: z.enum(['node', 'run']).optional(),
-  /**
-   * The built-in registry's `host:port` (VM-451): the node makes its Docker trust the master's CA for it first, like
-   * `welcome.registry_ca_host` — for nodes that connected before the registry setting named it. Absent otherwise.
-   */
-  registry_ca_host: z.string().min(1).max(300).optional(),
-});
-export type NodeImageBuildMessage = z.infer<typeof NodeImageBuildMessage>;
-
-/** Master → node (protocol 30): stop the `image.build` of `request_id` (job cancelled); its result says `cancelled`. */
-export const NodeImageBuildCancelMessage = z.object({
-  type: z.literal('image.build_cancel'),
-  request_id: z.string().min(1).max(64),
-});
-export type NodeImageBuildCancelMessage = z.infer<typeof NodeImageBuildCancelMessage>;
-
-/**
- * Node → master (protocol 30): progress of a long command (`image.build`) before its `command.result` — log lines and
+ * Node → master (protocol 30): progress of a long command (`node.exec`) before its `command.result` — log lines and
  * an optional percentage. The master forwards them to the job; unknown request ids are dropped.
  */
 export const NodeCommandProgressMessage = z.object({
@@ -2245,8 +2186,6 @@ export const MasterToNodeMessage = z.discriminatedUnion('type', [
   NodeAccountsWipeMessage,
   NodeDiskGcMessage,
   NodeRegistryTestMessage,
-  NodeImageBuildMessage,
-  NodeImageBuildCancelMessage,
   NodeProjectPurgeMessage,
   NodeRemoveMessage,
   NodeSelfUpdateMessage,

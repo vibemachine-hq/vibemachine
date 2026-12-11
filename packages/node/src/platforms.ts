@@ -19,7 +19,7 @@ import { arch } from 'node:os';
 import { join } from 'node:path';
 import type { NodePlatforms, ProbeCommand, ProbeExecResult } from '@vibem/shared';
 import { HOST_ROOT } from './host-inspect.js';
-import { dockerArch } from './image-build.js';
+import { dockerArch } from './arch.js';
 
 /** Where the kernel shows binfmt_misc entries. */
 export const BINFMT_DIR = '/proc/sys/fs/binfmt_misc';

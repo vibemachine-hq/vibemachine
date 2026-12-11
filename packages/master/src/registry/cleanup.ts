@@ -261,8 +261,9 @@ export class RegistryCleanup {
     }
     let configured: { reason: string | null; message: string | null } = { reason: null, message: null };
     let kind: string | null = null;
+    let address: string | null = null;
     try {
-      kind = this.deps.registry.locate().kind;
+      ({ kind, registry: address } = this.deps.registry.locate());
     } catch (err) {
       const reason = err instanceof HttpError ? (err.details as { reason?: string } | undefined)?.reason : undefined;
       configured = { reason: reason ?? 'failed', message: (err as Error).message };
@@ -288,6 +289,7 @@ export class RegistryCleanup {
       configured: configured.reason === null || projects.length > 0,
       reason: configured.reason,
       message: configured.message,
+      address,
       keep: REGISTRY_KEEP_DEFAULT,
       projects: projects.sort((a, b) => b.size_bytes - a.size_bytes || a.slug.localeCompare(b.slug)),
       total_bytes: projects.reduce((s, p) => s + p.size_bytes, 0),

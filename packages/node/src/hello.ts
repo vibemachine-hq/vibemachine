@@ -3,7 +3,7 @@ import { PROVIDERS } from '@vibem/agent-adapters';
 import type { NodeHelloInfo } from '@vibem/shared';
 import { PROTOCOL_VERSION, VERSION } from '@vibem/shared/node';
 import { nodeBuildCommit } from './build-info.js';
-import { dockerArch } from './image-build.js';
+import { dockerArch } from './arch.js';
 
 /**
  * What this node tells the master about itself (join body and the WS `hello`); `deployTargets` = the names of its node

@@ -409,8 +409,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     "namespace": true,
     "username": true,
     "secret": true,
-    "pull_secret": true,
-    "prebuild_node_images": true
+    "pull_secret": true
   },
   "ui": {
     "send_with": true

@@ -320,6 +320,14 @@ describe('run resources (task 212)', () => {
     expect(validateConfigOverrides({ updates: { channel: 'nightly' } }).ok).toBe(false);
   });
 
+  it('a stored registry.prebuild_node_images is dropped, never an error (retired with VM-1581)', () => {
+    const old = { registry: { kind: 'builtin', prebuild_node_images: false } } as unknown as ConfigOverrides;
+    expect(validateConfigOverrides(old)).toMatchObject({ ok: true, value: { registry: { kind: 'builtin' } } });
+    expect(normalizeConfigLayer(old)).toEqual({ registry: { kind: 'builtin' } });
+    expect(resolveConfig({ global: old }).config.registry).not.toHaveProperty('prebuild_node_images');
+    expect(normalizeConfigLayer({ registry: { kind: 'none' } })).toEqual({ registry: { kind: 'none' } });
+  });
+
   it('tool policies are auto, notify or manual per tool name (task 279)', () => {
     expect(validateConfigOverrides({ tools: { policy: { 'gitea-mcp': 'notify' } } }).ok).toBe(true);
     expect(validateConfigOverrides({ tools: { policy: { claude: 'sometimes' } } }).ok).toBe(false);

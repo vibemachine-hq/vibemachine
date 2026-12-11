@@ -124,7 +124,7 @@ describe('registry setting on registry integrations (VM-834)', () => {
     };
   };
 
-  it('external: run image pushes and node pulls through the oci adapter, unchanged; ghcr falls back to oci', () => {
+  it('external: run image pushes through the oci adapter, unchanged; ghcr falls back to oci', () => {
     for (const url of ['https://registry.example.com', 'https://ghcr.io']) {
       setGlobal({ kind: 'external', url, namespace: 'team', username: 'ci', secret: 'REG', pull_secret: 'REG_PULL' });
       const s = services();
@@ -135,21 +135,9 @@ describe('registry setting on registry integrations (VM-834)', () => {
         username: 'ci',
         password: 'reg-pass',
       });
-      const pull = s.viaAdapters.nodeImagePull('arm64', '1.2.3');
-      expect(pull).toEqual(s.direct.nodeImagePull('arm64', '1.2.3'));
-      // The read-only pull secret, never the write secret.
-      expect(pull).toMatchObject({ username: 'ci', password: 'reg-pull-only', scheme: 'https', ca: false });
       expect(s.used).toContain('oci');
       expect(s.used).not.toContain('gitea');
     }
-    // Without a pull secret a joining machine pulls anonymously.
-    setGlobal({ kind: 'external', url: 'http://10.0.1.5:5000', namespace: 'team', username: 'ci', secret: 'REG' });
-    expect(services().viaAdapters.nodeImagePull('amd64', '1.2.3')).toMatchObject({
-      image: '10.0.1.5:5000/team/vibemachine:1.2.3-amd64',
-      username: null,
-      password: null,
-      scheme: 'http',
-    });
   });
 
   it('gitea packages: the registry test and run image access through the gitea adapter, unchanged', async () => {
@@ -172,7 +160,7 @@ describe('registry setting on registry integrations (VM-834)', () => {
     expect(services().viaAdapters.imageAccess(project)).toEqual({ access: null, reason: 'credentials_missing' });
   });
 
-  it('built-in: join pulls and run pushes get tokens minted by the vibemachine adapter', () => {
+  it('built-in: run pushes get tokens minted by the vibemachine adapter', () => {
     const builtin: BuiltinRegistryDeps = {
       tokens,
       host: () => '10.0.1.5:3100',
@@ -180,22 +168,13 @@ describe('registry setting on registry integrations (VM-834)', () => {
       origin: BUILTIN_REGISTRY_ORIGIN,
     };
     const s = services({ builtin });
-    const pull = s.viaAdapters.nodeImagePull('amd64', '1.2.3', 'master.example.com:3100')!;
-    expect(pull).toMatchObject({
-      image: 'master.example.com:3100/vibemachine/vibemachine:1.2.3-amd64',
-      registry: 'master.example.com:3100',
-      username: expect.stringMatching(/^vibem-{0,2}$/),
-      scheme: 'https',
-      ca: true,
-    });
-    expect(tokens.verify(pull.password!)).toMatchObject({ repos: ['vibemachine/vibemachine'], actions: ['pull'] });
     const { access } = s.viaAdapters.imageAccess(project);
     expect(access).toMatchObject({ registry: '10.0.1.5:3100', prefix: '10.0.1.5:3100/vibemachine/shop-' });
     expect(tokens.verify(access!.password)).toMatchObject({
       repos: ['vibemachine/shop-*', 'vibemachine/vibemachine-run'],
       actions: ['pull', 'push'],
     });
-    expect(s.used).toEqual(['vibemachine', 'vibemachine']);
+    expect(s.used).toEqual(['vibemachine']);
   });
 });
 
@@ -208,7 +187,6 @@ describe('registry cleanup through the built-in registry facet (VM-834)', () => 
       store: new RegistryStore(join(dir, 'registry')),
       tokens,
       apiGrant: () => undefined,
-      nodeImageRepo: () => 'vibemachine/vibemachine',
     });
     await app.ready();
   });

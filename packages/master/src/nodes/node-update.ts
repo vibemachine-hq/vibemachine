@@ -2,10 +2,10 @@
  * Manual node update (task VM-448, the update part of VM-5; SPEC §4.7.0): the owner moves a node to the master's own
  * image — `POST /nodes/:id/image-update` / `vibem node update <node>` → job `node.update`:
  *
- *   images   `<registry>/<ns>/vibemachine:<version>-<arch>` and the master's run image `…/vibemachine-run:<tag>-<arch>`
- *            must be in the registry: present → use; missing → built inline on a connected node of that arch (the
- *            node itself when it can still talk), else the job fails with "no <arch> builder" and the push hint.
- *            A master on published images (VM-1333) hands the node its own published refs instead: nothing to build;
+ *   images   the published refs the master itself runs (VM-1333, VM-1581): `VIBEM_IMAGE` (multi-arch,
+ *            `ghcr.io/vibemachine-hq/vibemachine:v<x>@sha256:…`) and `VIBEM_RUN_IMAGE`, pulled anonymously by the node.
+ *            Nothing is ever built: a master on a local (unpublished) build refuses the update (`local_build`), its
+ *            nodes are updated with the deploy scripts;
  *   drain    the node is cordoned and the job waits for its active runs to end (`force` does not wait);
  *   swap     a connected node gets `node.self_update` (with the run image); a node the master refuses for a protocol
  *            mismatch (4426) gets the update offer on the `error` before its next close — the protocol-independent
@@ -21,7 +21,6 @@
  * The master's in-process node runs the master's own image: a no-op.
  */
 import {
-  IMAGE_BUILD_PROTOCOL,
   JOB_TERMINAL,
   NODE_UPDATE_LOG_TAIL,
   NODE_UPDATE_OFFER_VERSION,
@@ -43,9 +42,7 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
-import { RUN_IMAGE_BUILD_PROTOCOL, runImageTag } from '../registry/node-image-build.js';
 import type { MasterBuild } from './auto-update.js';
-import { normalArch } from './node-image.js';
 import type { NodeService, ProtocolMismatch } from './service.js';
 
 export const NODE_UPDATE_JOB = 'node.update';
@@ -56,6 +53,19 @@ export const NODE_UPDATE_RECONNECT_MS = 10 * 60_000;
 export const NODE_UPDATE_DRAIN_MAX_MS = 6 * 3_600_000;
 /** After the reconnect, the first heartbeat (devices) is awaited this long. */
 const DEVICES_WAIT_MS = 45_000;
+
+/** `vibemachine-run:prod-<sha>` → `prod-<sha>` (no tag = `latest`): the run image's tag. */
+export function runImageTag(image: string): string {
+  const name = image.replace(/@.*$/, '').split('/').at(-1) ?? image;
+  const at = name.lastIndexOf(':');
+  return at >= 0 ? name.slice(at + 1) : 'latest';
+}
+
+/** Why a master on a local build updates no node (VM-1581): the 409 message and the job's failure. */
+export const LOCAL_BUILD_MESSAGE =
+  'this master runs a local build, not a published image (VIBEM_IMAGE is not a registry ref like ' +
+  'ghcr.io/vibemachine-hq/vibemachine:v<version>@sha256:…): node updates only pull the published images the master ' +
+  'runs, nothing is built — update the nodes of a dev build with the deploy scripts';
 
 const short = (commit: string | null | undefined) => (commit ? commit.slice(0, 8) : null);
 
@@ -80,6 +90,8 @@ export interface UpdateOfferInput {
   runImages: { tags: string[]; hasMaster: boolean } | null;
   /** The latest `node.update` job of the node. */
   job: Pick<Job, 'id' | 'status' | 'created_at' | 'ended_at'> | null;
+  /** The master runs published images (VM-1581); false = a local build: nothing to update to. Default true. */
+  published?: boolean;
 }
 
 /** Whether `POST /nodes/:id/image-update` has something to do (pure, task VM-448). */
@@ -107,6 +119,13 @@ export function updateOffer(input: UpdateOfferInput): NodeUpdateState {
   }
   if (job && !(JOB_TERMINAL as readonly string[]).includes(job.status)) {
     return { ...base, available: false, reason: 'an update is in progress' };
+  }
+  if (input.published === false) {
+    return {
+      ...base,
+      available: false,
+      reason: 'the master runs a local build, not a published image: update nodes with the deploy scripts',
+    };
   }
   if (!live) {
     if (!mismatch) return { ...base, available: false, reason: 'not connected' };
@@ -156,25 +175,20 @@ export function nodeRunImages(
 /** `dedup_key` prefix of a node's update outcome item (task VM-532): one open item per node. */
 export const NODE_UPDATE_ITEM_KEY = 'node-update:';
 
-/** Where the update pulls from (the registry's read-only pull credentials). */
+/**
+ * What the update pulls (VM-1333, VM-1581): the published release images the master runs (`ghcr.io/vibemachine-hq/…`),
+ * multi-arch and public, so the node pulls them itself, anonymously.
+ */
 export interface UpdateRefs {
   image: string;
   run_image: string | null;
-  run_image_local: string | null;
   registry: string;
-  username: string | null;
-  password: string | null;
-  /**
-   * Published release images (VM-1333: the master runs `ghcr.io/vibemachine-hq/vibemachine:<tag>`): multi-arch and
-   * public, so they are neither looked up in nor built for the platform registry; the node pulls them itself.
-   */
-  published?: boolean;
 }
 
 /**
  * The refs of a master that runs a published release image (VM-1333): the node takes the master's own image (a
- * multi-arch manifest, so the same ref on every architecture) and the published run image, anonymously. Null when the
- * master runs a local image (a source build): updates then go through the platform registry.
+ * multi-arch manifest, so the same ref on every architecture) and the published run image. Null when the master runs a
+ * local image (a source or dev build): nothing to update to (VM-1581).
  */
 export function publishedNodeRefs(
   masterImage: string | null | undefined,
@@ -183,15 +197,7 @@ export function publishedNodeRefs(
   const node = publishedImage(masterImage);
   if (!node) return null;
   const run = publishedImage(runImage);
-  return {
-    image: node.ref,
-    run_image: run?.ref ?? null,
-    run_image_local: run?.ref ?? null,
-    registry: node.registry,
-    username: null,
-    password: null,
-    published: true,
-  };
+  return { image: node.ref, run_image: run?.ref ?? null, registry: node.registry };
 }
 
 export interface NodeUpdatesDeps {
@@ -205,7 +211,6 @@ export interface NodeUpdatesDeps {
     | 'mismatchOf'
     | 'inProcess'
     | 'selfUpdate'
-    | 'channelSecure'
     | 'offerUpdate'
     | 'withdrawOffer'
     | 'helloAt'
@@ -215,41 +220,14 @@ export interface NodeUpdatesDeps {
     | 'updateFinish'
     | 'canSmokeRun'
     | 'smokeRun'
-    | 'holdForBuild'
-    | 'buildChannel'
-    | 'endBuildChannel'
   >;
   build: () => MasterBuild;
   /** The master's `VIBEM_RUN_IMAGE`. */
   runImage?: string;
-  /** Image refs and pull credentials for `arch` (null = no registry configured). */
-  refs: (arch: string) => UpdateRefs | null;
-  /** Does the registry have `<repo>:<tag>`? null = the lookup failed (with why). */
-  exists: (repo: 'vibemachine' | 'vibemachine-run', tag: string) => Promise<{ found: boolean | null; error?: string }>;
-  /**
-   * Builds and pushes the node or run image on `nodeId` (the `node.image_build` runner, inline); returns the ref.
-   * `buildOnly`: over the node's build-only connection (task VM-531).
-   */
-  buildImage: (
-    target: 'node' | 'run',
-    nodeId: string,
-    ctx: JobContext,
-    opts?: { buildOnly?: boolean },
-  ) => Promise<string>;
-  /** Connected nodes that can build images of `target` (protocol, secure channel). */
-  builders: (arch: string, target: 'node' | 'run') => Node[];
+  /** The published images the master runs; null = a local build (nothing to update to, VM-1581). */
+  refs: () => UpdateRefs | null;
   events?: Pick<EventBus, 'publish'>;
   allowInsecure?: boolean;
-  /**
-   * Test only (`VIBEM_TESTING=1` + `VIBEM_TEST_NODE_UPDATE_IMAGES=present`, cluster tests, task VM-466): the images
-   * count as present without a registry lookup — the cluster's nodes have no Docker to build or pull them.
-   */
-  assumeImagesPresent?: boolean;
-  /**
-   * Test only (`VIBEM_TEST_NODE_UPDATE_MISSING_ARCH`, cluster tests, task VM-531): the images of this architecture are
-   * not assumed present — a real registry lookup, then a build (the node's fake one over its build-only connection).
-   */
-  testMissingArch?: string;
   now?: () => number;
   /** Poll interval (tests). */
   pollMs?: number;
@@ -295,6 +273,7 @@ export class NodeUpdates {
       runImage,
       runImages: nodeRunImages(this.deps.nodes.inventory(node.id).inventory, runImage),
       job: this.latestJob(node.id),
+      published: this.deps.refs() !== null,
     });
   }
 
@@ -312,6 +291,7 @@ export class NodeUpdates {
         reason: 'update_running',
       });
     }
+    if (!this.deps.refs()) throw HttpError.conflict(LOCAL_BUILD_MESSAGE, { reason: 'local_build' });
     const connected = this.deps.nodes.liveBuild(node.id) !== null;
     if (!connected && !state.protocol_mismatch) {
       throw HttpError.conflict(
@@ -321,13 +301,6 @@ export class NodeUpdates {
     }
     if (!state.available && !body.force) {
       throw HttpError.conflict(`${node.name} is up to date (force updates anyway)`, { reason: 'up_to_date' });
-    }
-    if (!this.deps.refs(normalArch(node.arch))) {
-      throw HttpError.conflict(
-        'no usable container registry (none configured, or the built-in registry has no address: set registry.url): ' +
-          'node updates pull their images from it',
-        { reason: 'not_configured' },
-      );
     }
     const { job } = jobs.enqueue(
       {
@@ -350,7 +323,6 @@ export class NodeUpdates {
         return (await this.run(ctx, p.node_id, p.force === true)) as unknown as JsonObject;
       } finally {
         this.deps.nodes.withdrawOffer(p.node_id, 'the update job ended');
-        this.deps.nodes.endBuildChannel(p.node_id, 'the update job ended');
       }
     };
   }
@@ -374,7 +346,6 @@ export class NodeUpdates {
       from,
       to,
       images: { node: null, run: null },
-      built: [],
       smoke: [],
     };
     if (nodes.inProcess(node.id)) {
@@ -388,26 +359,14 @@ export class NodeUpdates {
     let since = this.now();
     let swapped = false;
     try {
-      const arch = normalArch(mismatch && !live ? mismatch.arch : node.arch);
-      const refs = this.deps.refs(arch);
-      if (!refs) throw new UpdateFailure('no container registry is configured: node updates pull their images from it');
+      const refs = this.deps.refs();
+      if (!refs) throw new UpdateFailure(LOCAL_BUILD_MESSAGE);
       result.images = { node: refs.image, run: refs.run_image };
       ctx.log(
         `updating ${node.name} from ${buildLabel(from)} to ${buildLabel(to)}: ${refs.image}` +
           (refs.run_image ? ` and run image ${refs.run_image}` : ''),
       );
-      if (refs.published) {
-        ctx.log(`published images: the node pulls them from ${refs.registry}`);
-      } else {
-        ctx.progress(5, 'checking the images in the registry');
-        await this.ensureImage(ctx, 'node', arch, refs.image, node, result);
-        if (refs.run_image) await this.ensureImage(ctx, 'run', arch, refs.run_image, node, result);
-      }
-      // A build-only connection (VM-531) ends now: the node restarts and takes the update offer below.
-      if (nodes.buildChannel(node.id)) {
-        nodes.endBuildChannel(node.id, 'the images are built');
-        ctx.log(`${node.name} built its images; it reconnects for the update offer`);
-      }
+      ctx.log(`published images: the node pulls them from ${refs.registry}`);
 
       const connected = nodes.liveBuild(node.id) !== null;
       if (connected) await this.drain(ctx, node, force);
@@ -415,20 +374,14 @@ export class NodeUpdates {
       since = this.now();
       swapped = true;
       if (nodes.liveBuild(node.id) !== null) {
-        if (refs.password && !this.deps.allowInsecure && !nodes.channelSecure(node.id)) {
-          throw new UpdateFailure(
-            'the node is connected over plain ws://: registry credentials only travel over TLS or loopback ' +
-              '(connect it with https:// or set VIBEM_NODE_SECRETS_INSECURE=1)',
-          );
-        }
         try {
           const r = await nodes.selfUpdate(node.id, {
             image: refs.image,
             registry: refs.registry,
-            username: refs.username,
-            password: refs.password,
+            username: null,
+            password: null,
             run_image: refs.run_image,
-            run_image_local: refs.run_image_local,
+            run_image_local: refs.run_image,
             keep_old: true,
           });
           ctx.log(`the node pulled ${r.to_image}; helper ${r.helper} replaces ${r.container} (was ${r.from_image})`);
@@ -447,10 +400,10 @@ export class NodeUpdates {
           v: NODE_UPDATE_OFFER_VERSION,
           image: refs.image,
           registry: refs.registry,
-          username: refs.username,
-          password: refs.password,
+          username: null,
+          password: null,
           run_image: refs.run_image,
-          run_image_local: refs.run_image_local,
+          run_image_local: refs.run_image,
           keep_old: true,
         };
         await this.within(
@@ -589,69 +542,6 @@ export class NodeUpdates {
       ?.list(node.id, { tail: NODE_UPDATE_LOG_TAIL, notBefore: new Date(since).toISOString() })
       .map((l) => l.text);
     return lines?.length ? { title: "The node's log since the update began (last lines)", lines } : null;
-  }
-
-  /** Present → use; missing → build on a node of the arch (the node itself first). */
-  private async ensureImage(
-    ctx: JobContext,
-    target: 'node' | 'run',
-    arch: string,
-    image: string,
-    node: Node,
-    result: NodeUpdateResult,
-  ): Promise<void> {
-    const what = target === 'node' ? 'node image' : 'run image';
-    if (this.deps.assumeImagesPresent && arch !== this.deps.testMissingArch) {
-      ctx.log(`TEST MODE: ${what} ${image} assumed present (VIBEM_TEST_NODE_UPDATE_IMAGES)`);
-      return;
-    }
-    const tag = image.slice(image.lastIndexOf(':') + 1);
-    // The node image's tag names the master's commit (`<version>-<short sha>-<arch>`, VM-533), so the registry
-    // lookup alone says whether this very build is there; moving aliases are never used.
-    const found = await this.deps.exists(target === 'node' ? 'vibemachine' : 'vibemachine-run', tag);
-    if (found.found === null) ctx.log(`registry lookup of ${image} failed: ${found.error ?? 'unknown'}; building it`);
-    const present = found.found === true;
-    if (present) {
-      ctx.log(`${what} ${image} is in the registry`);
-      return;
-    }
-    const builders = this.deps.builders(arch, target);
-    const builder = builders.find((b) => b.id === node.id) ?? builders[0];
-    // No connected builder, but the node itself was refused for its protocol (task VM-531): it builds its own image
-    // over a build-only connection on its next hello (its restart policy brings it back within a minute).
-    const mismatch = builder ? null : this.deps.nodes.mismatchOf(node.id);
-    const minProto = target === 'node' ? IMAGE_BUILD_PROTOCOL : RUN_IMAGE_BUILD_PROTOCOL;
-    if (!builder && mismatch && normalArch(mismatch.arch) === arch && mismatch.proto >= minProto) {
-      if (!this.deps.nodes.buildChannel(node.id)) {
-        ctx.log(
-          `${what} ${image} is not in the registry and no connected ${arch} node can build it: ${node.name} ` +
-            `(refused for protocol ${mismatch.proto}) builds it itself when it connects again`,
-        );
-        await this.within(
-          ctx,
-          this.deps.nodes.holdForBuild(node.id),
-          NODE_UPDATE_OFFER_WAIT_MS,
-          `${node.name} did not connect within ${NODE_UPDATE_OFFER_WAIT_MS / 60_000} min to build its ${what} ` +
-            '(is its container running? docker ps -a on the machine)',
-        );
-      }
-      ctx.log(`building ${what} ${image} on ${node.name} over its build-only connection`);
-      const built = await this.deps.buildImage(target, node.id, ctx, { buildOnly: true });
-      if (built !== image) ctx.log(`note: the build pushed ${built}`);
-      result.built.push({ target, image: built, on: node.name });
-      return;
-    }
-    if (!builder) {
-      throw new UpdateFailure(
-        `the ${what} ${image} is not in the registry and no connected ${arch} node can build it ("no ${arch} ` +
-          `builder"): connect one (vibem node image build <node>${target === 'run' ? ' --run' : ''}) or push it by ` +
-          `hand: docker tag <image> ${image} && docker push ${image}`,
-      );
-    }
-    ctx.log(`${what} ${image} is not in the registry: building it on ${builder.name}`);
-    const built = await this.deps.buildImage(target, builder.id, ctx);
-    if (built !== image) ctx.log(`note: the build pushed ${built}`);
-    result.built.push({ target, image: built, on: builder.name });
   }
 
   private async drain(ctx: JobContext, node: Node, force: boolean): Promise<void> {
@@ -796,7 +686,6 @@ export class NodeUpdates {
         from: result.from,
         to: result.to,
         images: result.images,
-        built: result.built,
         result: error ? 'failed' : 'updated',
         ...(error ? { error: error.slice(0, 2000) } : {}),
       } as unknown as JsonObject,
@@ -838,9 +727,6 @@ export class NodeUpdates {
       context: [
         `**${node.name}**: ${buildLabel(result.from)} → ${buildLabel(result.to)}.`,
         `Images: ${result.images.node ?? '—'}${result.images.run ? `, run image ${result.images.run}` : ''}.`,
-        ...(result.built.length
-          ? [`Built first: ${result.built.map((b) => `${b.image} on ${b.on}`).join(', ')}.`]
-          : []),
         ...(result.smoke.length
           ? ['Smoke:', ...result.smoke.map((c) => `- ${c.ok ? 'ok' : 'FAILED'} ${c.name}: ${c.detail}`)]
           : []),

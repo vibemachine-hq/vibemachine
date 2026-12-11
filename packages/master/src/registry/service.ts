@@ -89,11 +89,6 @@ export interface RegistryServiceDeps {
 /** `RegistryTarget.secret` of the built-in registry: no vault secret, the master mints a token per use. */
 const BUILTIN_SECRET = '';
 
-/** The node image of one architecture in the registry (task VM-268): `<registry>/<ns>/vibemachine:<version>-<arch>`. */
-export function nodeImageRef(registry: string, namespace: string, version: string, arch: string): string {
-  return `${registry}/${namespace}/vibemachine:${version}-${arch}`;
-}
-
 /** Name of the image the test pushes (one fixed tag, so tests never pile up versions). */
 export const REGISTRY_TEST_IMAGE = 'vibem-registry-test:latest';
 
@@ -142,7 +137,7 @@ export class RegistryService {
     const global = (this.deps.repos.config?.get()?.data ?? {}) as ConfigOverrides;
     const own = (project?.config_overrides ?? {}) as ConfigOverrides;
     const registry = resolveConfig({ global, ...(project ? { project: own } : {}) }).config.registry;
-    // The prebuild switch (VM-553) is not part of where the registry is.
+    // The retired prebuild switch (VM-553, gone with VM-1581) a stored layer may still hold is not part of where it is.
     const has = (o: ConfigOverrides) =>
       Object.keys((o as { registry?: object }).registry ?? {}).some((k) => k !== 'prebuild_node_images');
     return { registry, source: project && has(own) ? 'project' : has(global) ? 'global' : 'default' };
@@ -368,76 +363,6 @@ export class RegistryService {
     } catch {
       return null;
     }
-  }
-
-  /** The node image repository of the platform setting (`<namespace>/vibemachine`), null without a registry. */
-  nodeImageRepository(): string | null {
-    try {
-      return `${this.locate().namespace}/vibemachine`.toLowerCase();
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Where a machine joining as a node pulls the node image of its architecture (task VM-268):
-   * `<registry>/<namespace>/vibemachine:<version>-<arch>`, with the read-only `registry.pull_secret` (null = an
-   * anonymous pull). Null when no registry is configured or the setting is incomplete; the write token is never
-   * handed out.
-   */
-  nodeImagePull(
-    arch: string,
-    version: string = VERSION,
-    /** The `host:port` the machine reached the master by (the built-in registry is served there). */
-    requestHost?: string,
-    /** Repositories the built-in registry's pull token covers (a node update pulls the run image too, VM-448). */
-    repos: string[] = ['vibemachine'],
-  ): {
-    image: string;
-    registry: string;
-    username: string | null;
-    password: string | null;
-    /** `http` for a plain-HTTP registry: Docker refuses it unless trusted (VM-291), the join script then hints. */
-    scheme: 'http' | 'https';
-    /** The registry serves the internal CA's certificate: the machine trusts it in `/etc/docker/certs.d` (VM-292). */
-    ca: boolean;
-  } | null {
-    let where: ReturnType<RegistryService['locate']>;
-    try {
-      where = this.locate();
-    } catch {
-      return null;
-    }
-    if (where.kind === 'builtin') {
-      const { registry: r } = this.effective();
-      const fromRequest = requestHost && /^[A-Za-z0-9.:[\]-]{1,255}$/.test(requestHost) && !requestHost.includes('..');
-      const registry = !r.url && fromRequest ? requestHost : where.registry;
-      const target = { ...where, registry, secret: BUILTIN_SECRET };
-      const password = this.password(target, { sub: 'join', repos, ttlMs: 3_600_000, pullOnly: true });
-      return {
-        image: nodeImageRef(registry, where.namespace, version, arch),
-        registry,
-        username: builtinUsername(registry, password),
-        password,
-        scheme: 'https',
-        ca: true,
-      };
-    }
-    // The read-only pull secret through the facet (VM-834), else an anonymous pull; never the write secret.
-    let login: { username: string | null; password: string | null };
-    try {
-      login = this.facetAt(where).login({ sub: 'join', repos, ttlMs: 3_600_000, pullOnly: true });
-    } catch {
-      login = { username: null, password: null };
-    }
-    return {
-      image: nodeImageRef(where.registry, where.namespace, version, arch),
-      registry: where.registry,
-      username: login.password ? login.username : null,
-      password: login.password,
-      scheme: schemeOf(where.origin),
-      ca: false,
-    };
   }
 
   /**

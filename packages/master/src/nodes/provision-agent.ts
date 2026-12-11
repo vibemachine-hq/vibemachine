@@ -216,11 +216,10 @@ export function nodeServiceScript(input: {
     `VIBEM_JOIN=${q(input.token)}`,
     'id -u vibem >/dev/null 2>&1 || useradd --system --create-home vibem',
     `mkdir -p ${data} && chown vibem: ${data}`,
-    // The image: present, else pulled for this architecture from the container registry (task VM-268: the location
-    // and a read-only login are fetched now, never baked in; a throwaway Docker config keeps the login off the
-    // machine), else loaded from the master over the pinned TLS (task 514), else pulled. A machine never builds the
-    // node image itself (owner decision 2026-11-30, VM-181): without one for its architecture the script stops and
-    // says how to get one into the registry.
+    // The image: present, else pulled from where the master says (task VM-268: the published image the master runs,
+    // VM-1581, anonymously; the location is fetched now, never baked in; a throwaway Docker config keeps any login off
+    // the machine), else loaded from the master over the pinned TLS (task 514), else pulled. A machine never builds
+    // the node image itself (owner decision 2026-11-30, VM-181): without one for its architecture the script stops.
     `if ! docker image inspect ${q(input.image)} >/dev/null 2>&1; then`,
     '  case "$(uname -m)" in x86_64|amd64) ARCH=amd64 ;; aarch64|arm64) ARCH=arm64 ;; *) ARCH=$(uname -m) ;; esac',
     '  GOT=',
@@ -280,8 +279,8 @@ export function nodeServiceScript(input: {
 
 /**
  * What the node-service script says when no node image for the machine's architecture is anywhere (task VM-181): the
- * image comes from the registry, built once by a node of that architecture (VM-269) or pushed there by hand.
+ * images come from GHCR (VM-1581); nothing builds them on a machine.
  */
 export const NO_IMAGE_HINT =
-  'Configure a registry (Settings › Registry) and put vibemachine:<version>-$ARCH there: Build on a node of this ' +
-  'architecture (Settings › Registry › Node images, vibem node image build <node>) or push it once by hand; then run this step again.';
+  'VibeMachine images come from GHCR: run a master on a published release (ghcr.io/vibemachine-hq/vibemachine), or ' +
+  'load the node image for $ARCH on this machine by hand; then run this step again.';
