@@ -1,4 +1,4 @@
-# The nightly gate of develop (task VM-1386, owner decision 2026-12-09: develop → nightly-tested main → release tag):
+# The nightly gate of develop (task VM-1386, owner decision 2026-12-10: develop → nightly-tested main → release tag):
 # at 01:17 UTC (fallback 02:47, VM-1563) and on manual dispatch, the full quality gate (scripts/gate.sh in CI mode with the whole
 # UI e2e suite, perf off) runs on the develop head as the job — and so the commit check — `Nightly gate`. The VibeMachine
 # pipeline nightly-promote (VM-1388) merges develop into main once that check is green; a push to main publishes the

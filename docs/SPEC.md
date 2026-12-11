@@ -5324,8 +5324,7 @@ Gitea is one optional provider; VibeMachine works with **any git remote**.
   develop → `main`) or creates a tag (`tag`, a release `vX.Y.Z`) pushes that branch or tag to the repo's auto mirrors
   by the same rules (scan, `push_public` for public mirrors); the job's `branch` is then `refs/tags/<name>` for a tag,
   which is never moved on the mirror (a different tag of that name fails the push).
-  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. the old Gitea after a move to
-  GitHub) whose auto pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still
+  `public` (task VM-1365, absent = true): `false` marks a private backup mirror (e.g. a self-hosted backup) whose auto pushes skip the `push_public` gate — no approval item per merge — while the pre-push scan still
   runs; only `false` is stored. Repos page: a **Public mirror** switch in the mirror dialog and a `private` pill;
   CLI `vibem repo mirror add … --private`, `repo mirror set … --private|--public`, `repo set --mirror name=url,private`.
   Failures (task VM-59): the job error names the step (fetch from the source / push to the mirror), keeps git's

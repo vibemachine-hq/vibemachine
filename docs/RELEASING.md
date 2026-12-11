@@ -10,7 +10,7 @@ release up to the tag and ask the owner; only the owner (or an agent with the ow
 
 ## Branches
 
-The flow (owner decision 2026-12-09, task VM-1386): **develop → nightly-tested main → release tag**.
+The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested main → release tag**.
 
 - `develop` is where work lands: runs merge into it (the repos' `merge_to`) and VibeMachine's own test runs gate every
   change (the full gate with e2e). GitHub runs no CI on develop pushes.
@@ -56,7 +56,7 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
   version and `sha-<short>`; the build stamp is `X.Y.Z-nightly.YYYYMMDD+<short sha>`. Once both images are out the
   job *Nightly pre-release* (VM-1476) tags the commit `X.Y.Z-nightly.YYYYMMDD` (install.sh `--version` and the
   self-update of install.sh installs read the compose files and install.sh by that name) and publishes a GitHub
-  pre-release of it (never Latest: `v0.5.0` stays the latest release) with the same files as a release and the
+  pre-release of it (never Latest: the newest stable release stays Latest) with the same files as a release and the
   changes since the previous pre-release as notes ([Release notes](#release-notes)). A second push on the same day
   moves that day's tag and replaces its pre-release. Masters on the `prerelease` channel offer it with those notes.
   The newest 14 nightlies are kept: `scripts/prune-nightlies.sh` (same job) deletes older nightly pre-releases with
@@ -153,21 +153,18 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    After a change of the files, update the saved pipelines (`vibem pipeline set <name> -f <file> -p vibe-machine`): release.yaml got
    `next-version` with VM-1479.
 
-   Up to v0.5.0 the release pipeline merged `develop` into `main` itself and tagged the merge commit (VM-1361);
-   v0.5.0 was cut that way.
+   Earlier releases merged `develop` into `main` as part of the release (VM-1361).
 
 6. **By hand** (only when the pipelines cannot run, owner). GitHub is the repo itself (`origin` =
-   `https://github.com/vibemachine-hq/vibemachine.git`), not a mirror: bring `main` to the nightly-tested develop commit
-   and push the branch and the tag there directly, with the owner's own GitHub login:
+   `https://github.com/vibemachine-hq/vibemachine.git`): tag the already-promoted `main` commit with the owner's own GitHub login:
 
    ```sh
-   git fetch origin && git checkout main && git merge --ff origin/develop   # a develop head with a green Nightly gate
-   git tag -a v$v -m "VibeMachine v$v" && git push origin main v$v
+   git fetch origin main && git checkout main
+   git tag -a v$v -m "VibeMachine v$v" && git push origin v$v
    ```
 
-   `main`'s ruleset lets only the App and the bypass list update it: the push needs the owner on that list (e.g. the
-   Organization admin role). Backup mirrors of the repo (a Gitea, for example) get `main` with the next mirror push
-   and never need the tag: the workflows run on GitHub only.
+   `main`'s ruleset lets only the App and the bypass list update it; this manual fallback tags the already-promoted
+   `main` commit and pushes only the tag. The workflows run on GitHub only.
 
 7. **Watch the workflows.**
    - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.

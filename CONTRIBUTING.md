@@ -5,7 +5,7 @@
   version and install method, and redact tokens, private addresses and host names from logs.
 - **Security vulnerabilities**: never in a public issue. Email **vibemachinehq@gmail.com**, see
   [`docs/SECURITY.md`](docs/SECURITY.md#reporting-a-vulnerability).
-- **Pull requests**: small and focused, one topic each, against `main`. Discuss larger changes in an issue first.
+- **Pull requests**: small and focused, one topic each, against `develop`. Discuss larger changes in an issue first.
   Write conventional commit messages (`fix(master): …`, `feat(web): …`), add tests next to the code, update
   `docs/SPEC.md` / `docs/API.md` when behaviour changes (with an entry in `docs/DECISIONS.md`), and keep
   `scripts/gate.sh` green (CI runs it on every pull request). The pull request template lists the checks.

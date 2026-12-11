@@ -4657,3 +4657,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   <tag>` line of an install.sh install. Supersedes "Self-update pipeline lives in prod with approval on" (2026-12-07,
   VM-1025), Update now as the self-update pipeline (2026-12-08, VM-1334), the install.sh self-update pipeline
   (VM-1345) and the digest hand-off to the pipeline (VM-62; the check still records the digest).
+
+- **2026-12-11 — Decisions retired; what replaced them (task VM-1583).** VibeMachine development now happens fully
+  on GitHub and its Gitea mirrors are removed, superseding the backup-mirror part of the 2026-12-09 entry and the
+  mirror wording in decision 68. GitHub publication is active, replacing the 2026-12-06 pause. Account strategy is
+  `order` by choice, not until VM-1163 (VM-1178 cancelled). VibeMachine images come only from GHCR (VM-1581),
+  replacing amd64/Steam Deck joins through the built-in registry with node-side builds. Pipelines replace deployment
+  model M-B and VM-232 (VM-991). Test runs are exclusive; `parallel.concurrent_test` remains a generic setting,
+  default off, replacing tests beside dev. The 2026-12-10 release flow replaces the develop-to-main merge inside a
+  release and the 2026-12-09 branch flow: main is nightly-tested, a release tags main, and the version is bumped on
+  develop. Prod deploys use `deploy-prod.sh --tag` only (VM-1582), replacing the self-update pipeline. The nightly
+  heavy GitLab suite (VM-1149) is dropped; the live GitLab contract runs on demand, while GitHub Nightly runs the gate
+  and e2e with replayed contracts only. Closed-lane decisions, one-off v0.5.0 decisions, the M5 pause and the main
+  history rewrite are done/history.

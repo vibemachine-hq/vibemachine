@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// The nightly flow (task VM-1386, owner decision 2026-12-09 "develop → nightly-tested main → release tag"):
+// The nightly flow (task VM-1386, owner decision 2026-12-10 "develop → nightly-tested main → release tag"):
 //   1. runs merge into develop; GitHub runs no CI on develop pushes (our own test runs gate every change);
 //   2. every night .github/workflows/nightly.yml runs the full gate (e2e all, perf off) on the develop head as the check
 //      `Nightly gate` on that commit — unless that commit passed it already (or `force`); on a night without a gate the

@@ -1,4 +1,4 @@
-# The nightly promotion (task VM-1388, owner decision 2026-12-09 "develop → nightly-tested main → release tag",
+# The nightly promotion (task VM-1388, owner decision 2026-12-10 "develop → nightly-tested main → release tag",
 # docs/RELEASING.md "Branches"): every morning the newest develop commit that passed the `Nightly gate` check
 # (.github/workflows/nightly.yml, 01:00 UTC) goes into main — a fast-forward where main has nothing of its own, else a
 # merge commit; nothing is force-pushed. Exactly the tested commit is merged, also when develop moved on since the
