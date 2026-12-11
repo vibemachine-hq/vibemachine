@@ -440,8 +440,8 @@ description: Run a VibeMachine test session well - full suites, black-box verifi
 # Test session
 
 ## Order
-1. Full suites and the quality gate first (unit, integration, e2e); note failures with their output. A failing
-   suite is a bug task unless a task in review explains it.
+1. Full suites and the quality gate first (unit, integration, the gate's default e2e selection); note failures with
+   their output. A failing suite is a bug task unless a task in review explains it.
 2. Tasks in review, oldest first: \`vibem task ls --status review\`, then \`vibem task show <KEY>\` (acceptance,
    handoff, linked runs).
 3. Milestone acceptance when all its tasks are done: \`vibem milestone check <M> --passed -m "<evidence>"\`

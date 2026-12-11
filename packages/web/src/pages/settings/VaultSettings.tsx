@@ -406,16 +406,19 @@ export function SecretDialog({
   project,
   existing,
   replacing,
+  initialName,
   onClose,
 }: {
   project: Pick<Project, 'id' | 'slug'> | undefined;
   existing: readonly Secret[];
   replacing: Secret | null;
+  /** A name to start with (a project's missing secret, VM-1518). */
+  initialName?: string;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const projects = useProjects();
-  const [name, setName] = useState(replacing?.name ?? '');
+  const [name, setName] = useState(replacing?.name ?? initialName ?? '');
   const [value, setValue] = useState('');
   const [scoped, setScoped] = useState<string[]>(replacing?.project_ids ?? []);
   const current = existing.find((s) => s.name === name);

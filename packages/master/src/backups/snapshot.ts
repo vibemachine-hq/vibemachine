@@ -18,6 +18,10 @@
  * Restore (`vibem-master restore <dir>`) runs with the master stopped (it takes the master lock), refuses a data dir
  * that already has state unless forced (then the old state moves to `<data>/pre-restore-<stamp>/`), checks the
  * database's checksum and integrity and copies everything back. The next start applies pending migrations as usual.
+ *
+ * Parts (VM-1530, format 2): a backup may hold a subset ({@link BACKUP_PARTS}; the database too, and only some
+ * built-in git repos). The manifest lists its parts; a restore puts back exactly those (a subset of repos repo by repo,
+ * the other repos stay) and names what the backup lacks.
  */
 import { createHash } from 'node:crypto';
 import { createReadStream, existsSync, readdirSync } from 'node:fs';
@@ -36,10 +40,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { basename, dirname, join, resolve } from 'node:path';
+import { BACKUP_PARTS, type BackupPartId } from '@vibem/shared';
 import Database from 'better-sqlite3';
 import { scrubDatabaseCopy } from '../db/scrub.js';
 
-export const BACKUP_FORMAT = 1;
+/** 2 (VM-1530): `parts`, `repos`, an optional `db` and `vault_key: excluded`. */
+export const BACKUP_FORMAT = 2;
 export const BACKUP_PREFIX = 'vibem-backup-';
 export const MANIFEST_FILE = 'manifest.json';
 /** Name of the database inside a backup (restore writes it to `VIBEM_DB_PATH`). */
@@ -60,6 +66,7 @@ export interface BackupManifestEntry {
 }
 
 export interface BackupManifest {
+  /** 1: everything (older masters), 2: `parts` say what is in. */
   format: number;
   kind: 'vibemachine-backup';
   name: string;
@@ -69,9 +76,17 @@ export interface BackupManifest {
   vibem_version: string;
   /** Migrations applied to the backed-up database. */
   migrations: number;
-  db: { file: string; bytes: number; sha256: string };
-  /** `included`: `master.key` is in the backup; `external`: the key came from the environment (keep it yourself). */
-  vault_key: 'included' | 'external' | 'none';
+  /** null: the database was left out (format 2). */
+  db: { file: string; bytes: number; sha256: string } | null;
+  /**
+   * `included`: `master.key` is in the backup; `external`: the key came from the environment (keep it yourself);
+   * `excluded`: left out on request; `none`: no key file.
+   */
+  vault_key: 'included' | 'external' | 'excluded' | 'none';
+  /** The parts held (format 2; derived from `entries` for format 1). */
+  parts?: BackupPartId[];
+  /** Only these built-in git repos (format 2); null/absent = all. */
+  repos?: string[] | null;
   entries: BackupManifestEntry[];
   /** Total bytes of the backup. */
   bytes: number;
@@ -86,7 +101,97 @@ export interface BackupInfo {
   vibem_version: string;
   trigger: string;
   vault_key: BackupManifest['vault_key'];
-  parts: string[];
+  parts: BackupPartId[];
+  sizes: { part: BackupPartId; files: number; bytes: number }[];
+  repos: string[] | null;
+  sensitive: boolean;
+}
+
+/** The part a data dir path of the manifest belongs to. */
+const PATH_PART: Record<string, BackupPartId> = {
+  'master.key': 'vault_key',
+  'doctor.json': 'database',
+  tls: 'tls',
+  git: 'git',
+  artifacts: 'artifacts',
+  transcripts: 'transcripts',
+  registry: 'registry',
+  node: 'node',
+};
+
+/** The parts of a manifest (format 1: the database and whatever its entries hold). */
+export function manifestParts(m: BackupManifest): BackupPartId[] {
+  if (m.parts) return m.parts;
+  const held = new Set<BackupPartId>(m.db ? ['database'] : []);
+  for (const e of m.entries) {
+    const part = PATH_PART[e.path];
+    if (part) held.add(part);
+  }
+  return BACKUP_PARTS.filter((p) => held.has(p));
+}
+
+/** Bytes and files per part of a manifest. */
+export function manifestSizes(m: BackupManifest): BackupInfo['sizes'] {
+  const sizes = new Map<BackupPartId, { files: number; bytes: number }>();
+  if (m.db) sizes.set('database', { files: 1, bytes: m.db.bytes });
+  for (const e of m.entries) {
+    const part = PATH_PART[e.path];
+    if (!part) continue;
+    const s = sizes.get(part) ?? { files: 0, bytes: 0 };
+    sizes.set(part, { files: s.files + e.files, bytes: s.bytes + e.bytes });
+  }
+  return manifestParts(m).map((part) => ({ part, ...(sizes.get(part) ?? { files: 0, bytes: 0 }) }));
+}
+
+/** The default selection: every part, transcripts and the registry by their switches. */
+export function defaultParts(opts: { transcripts?: boolean; registry?: boolean }): BackupPartId[] {
+  return BACKUP_PARTS.filter(
+    (p) => !(p === 'transcripts' && opts.transcripts === false) && !(p === 'registry' && !opts.registry),
+  );
+}
+
+/** The data dir paths of a part and the filter of what inside them belongs to the backup. */
+interface PartPath {
+  path: string;
+  filter?: (rel: string, isDir: boolean) => boolean;
+}
+
+function partPaths(part: BackupPartId, repos: readonly string[] | null): PartPath[] {
+  switch (part) {
+    case 'database':
+      return [{ path: 'doctor.json' }];
+    case 'vault_key':
+      return [{ path: 'master.key' }];
+    case 'git': {
+      if (!repos) return [{ path: 'git', filter: (rel) => !/^index-/.test(rel) }];
+      // A pick of repos: those repos only (no shared token file, which belongs to every repo).
+      const keep = new Set(repos.map((r) => `${r}.git`));
+      return [
+        {
+          path: 'git',
+          filter: (rel) => {
+            const [top, name] = rel.split('/');
+            if (top !== 'repos') return false;
+            return name === undefined || keep.has(name);
+          },
+        },
+      ];
+    }
+    case 'node':
+      return [
+        {
+          path: 'node',
+          // Top-level files (identity, settings) and the state subdirectories only.
+          filter: (rel, isDir) => {
+            const top = rel.split('/')[0] as string;
+            if (!rel.includes('/')) return isDir ? NODE_STATE_DIRS.has(top) : true;
+            return NODE_STATE_DIRS.has(top);
+          },
+        },
+      ];
+    default:
+      return [{ path: part }];
+  }
 }
 
 export interface CreateBackupOptions {
@@ -100,6 +205,10 @@ export interface CreateBackupOptions {
   keep?: number;
   transcripts?: boolean;
   registry?: boolean;
+  /** The parts to back up (VM-1530); undefined = {@link defaultParts} of `transcripts`/`registry`. */
+  parts?: readonly BackupPartId[];
+  /** Only these built-in git repos (with `git`); undefined/null = all. */
+  repos?: readonly string[] | null;
   /** Where the vault key came from (`dataDir` = `<data>/master.key`, copied; otherwise not). */
   vaultKey: 'data_dir' | 'external' | 'none';
   /** Applied migrations of the database (manifest). */
@@ -144,43 +253,37 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
   const target = join(dir, name);
   const partial = target + PARTIAL_SUFFIX;
   await mkdir(partial, { mode: 0o700 });
+  const wanted = new Set(opts.parts ?? defaultParts(opts));
+  const repos = wanted.has('git') && opts.repos && opts.repos.length > 0 ? [...new Set(opts.repos)].sort() : null;
   try {
-    progress(5, 'database');
-    const dbFile = join(partial, BACKUP_DB_FILE);
-    if (typeof opts.db === 'string') {
-      const src = new Database(opts.db, { readonly: true, fileMustExist: true });
-      try {
-        await src.backup(dbFile);
-      } finally {
-        src.close();
-      }
-    } else await opts.db.backup(dbFile);
-    // Stored idempotent responses stay out of backups (task VM-325).
-    scrubDatabaseCopy(dbFile);
-    await chmod(dbFile, 0o600);
-    const dbBytes = (await stat(dbFile)).size;
-    const dbSha = await sha256(dbFile);
-    log(`database: ${dbBytes} bytes, ${opts.migrations} migrations`);
+    let db: BackupManifest['db'] = null;
+    if (wanted.has('database')) {
+      progress(5, 'database');
+      const dbFile = join(partial, BACKUP_DB_FILE);
+      if (typeof opts.db === 'string') {
+        const src = new Database(opts.db, { readonly: true, fileMustExist: true });
+        try {
+          await src.backup(dbFile);
+        } finally {
+          src.close();
+        }
+      } else await opts.db.backup(dbFile);
+      // Stored idempotent responses stay out of backups (task VM-325).
+      scrubDatabaseCopy(dbFile);
+      await chmod(dbFile, 0o600);
+      db = { file: BACKUP_DB_FILE, bytes: (await stat(dbFile)).size, sha256: await sha256(dbFile) };
+      log(`database: ${db.bytes} bytes, ${opts.migrations} migrations`);
+    } else log('database: left out');
     opts.signal?.throwIfAborted();
 
     const entries: BackupManifestEntry[] = [];
-    const parts: { path: string; filter?: (rel: string, isDir: boolean) => boolean }[] = [];
-    if (opts.vaultKey === 'data_dir') parts.push({ path: 'master.key' });
-    parts.push({ path: 'tls' });
-    parts.push({ path: 'git', filter: (rel) => !/^index-/.test(rel) });
-    parts.push({ path: 'artifacts' });
-    if (opts.transcripts !== false) parts.push({ path: 'transcripts' });
-    if (opts.registry) parts.push({ path: 'registry' });
-    parts.push({
-      path: 'node',
-      // Top-level files (identity, settings) and the state subdirectories only.
-      filter: (rel, isDir) => {
-        const top = rel.split('/')[0] as string;
-        if (!rel.includes('/')) return isDir ? NODE_STATE_DIRS.has(top) : true;
-        return NODE_STATE_DIRS.has(top);
-      },
-    });
-    parts.push({ path: 'doctor.json' });
+    const held = new Set<BackupPartId>(db ? ['database'] : []);
+    const parts: { part: BackupPartId; path: string; filter?: (rel: string, isDir: boolean) => boolean }[] = [];
+    for (const part of BACKUP_PARTS) {
+      if (!wanted.has(part)) continue;
+      if (part === 'vault_key' && opts.vaultKey !== 'data_dir') continue;
+      for (const pp of partPaths(part, repos)) parts.push({ part, ...pp });
+    }
     let step = 0;
     for (const part of parts) {
       opts.signal?.throwIfAborted();
@@ -197,10 +300,18 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
         await copyFile(src, join(partial, part.path));
         await chmod(join(partial, part.path), st.mode & 0o777);
         entries.push({ path: part.path, kind: 'file', files: 1, bytes: st.size });
-      }
+      } else continue;
+      held.add(part.part);
       const e = entries.at(-1);
       if (e?.path === part.path) log(`${part.path}: ${e.files} files, ${e.bytes} bytes`);
     }
+    if (repos) {
+      const missing = repos.filter((r) => !existsSync(join(partial, 'git', 'repos', `${r}.git`)));
+      if (missing.length > 0) throw new Error(`no built-in git repo ${missing.join(', ')}`);
+    }
+    if (held.size === 0) throw new Error('nothing to back up: the chosen parts are empty here');
+    const vaultKey: BackupManifest['vault_key'] =
+      opts.vaultKey === 'data_dir' ? (held.has('vault_key') ? 'included' : 'excluded') : opts.vaultKey;
     const manifest: BackupManifest = {
       format: BACKUP_FORMAT,
       kind: 'vibemachine-backup',
@@ -209,10 +320,12 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
       trigger: opts.trigger,
       vibem_version: opts.version,
       migrations: opts.migrations,
-      db: { file: BACKUP_DB_FILE, bytes: dbBytes, sha256: dbSha },
-      vault_key: opts.vaultKey === 'data_dir' ? 'included' : opts.vaultKey,
+      db,
+      vault_key: vaultKey,
+      parts: BACKUP_PARTS.filter((p) => held.has(p)),
+      repos: held.has('git') ? repos : null,
       entries,
-      bytes: dbBytes + entries.reduce((n, e) => n + e.bytes, 0),
+      bytes: (db?.bytes ?? 0) + entries.reduce((n, e) => n + e.bytes, 0),
     };
     await writeFile(join(partial, MANIFEST_FILE), JSON.stringify(manifest, null, 2) + '\n', { mode: 0o600 });
     await rename(partial, target);
@@ -269,10 +382,101 @@ export async function listBackups(dir: string): Promise<BackupInfo[]> {
       vibem_version: m.vibem_version,
       trigger: m.trigger,
       vault_key: m.vault_key,
-      parts: m.entries.map((e) => e.path),
+      parts: manifestParts(m),
+      sizes: manifestSizes(m),
+      repos: m.repos ?? null,
+      sensitive: m.vault_key === 'included',
     });
   }
   return out;
+}
+
+/** Whether `name` is a complete backup's name (no path tricks). */
+export function isBackupName(name: string): boolean {
+  return NAME_RE.test(name);
+}
+
+/** Deletes a complete backup; false when there is none of that name. */
+export async function deleteBackup(dir: string, name: string): Promise<boolean> {
+  if (!NAME_RE.test(name)) return false;
+  const at = join(resolve(dir), name);
+  if (!existsSync(join(at, MANIFEST_FILE))) return false;
+  await rm(at, { recursive: true, force: true });
+  return true;
+}
+
+export interface BackupEstimateResult {
+  parts: { part: BackupPartId; files: number; bytes: number; available: boolean }[];
+  repos: { name: string; bytes: number }[];
+}
+
+/** What each part would take now (file sizes; the database's online copy is about its file size). */
+export async function estimateBackup(opts: {
+  dataDir: string;
+  /** The database file (with its WAL); undefined = in-memory. */
+  dbPath?: string;
+  vaultKey: CreateBackupOptions['vaultKey'];
+}): Promise<BackupEstimateResult> {
+  const dataDir = resolve(opts.dataDir);
+  const parts: BackupEstimateResult['parts'] = [];
+  for (const part of BACKUP_PARTS) {
+    const counts = { files: 0, bytes: 0 };
+    let available = false;
+    if (part === 'database' && opts.dbPath) {
+      for (const suffix of ['', '-wal']) {
+        const st = await stat(opts.dbPath + suffix).catch(() => null);
+        if (st) counts.bytes += st.size;
+      }
+      counts.files = 1;
+      available = true;
+    }
+    if (part !== 'vault_key' || opts.vaultKey === 'data_dir') {
+      for (const pp of partPaths(part, null)) {
+        const st = await lstat(join(dataDir, pp.path)).catch(() => null);
+        if (!st) continue;
+        if (st.isFile()) {
+          counts.files += 1;
+          counts.bytes += st.size;
+          available = true;
+        } else if (st.isDirectory()) {
+          await sizeTree(join(dataDir, pp.path), '', pp.filter, counts);
+          available = available || counts.files > 0;
+        }
+      }
+    }
+    parts.push({ part, ...counts, available });
+  }
+  const repos: BackupEstimateResult['repos'] = [];
+  const reposDir = join(dataDir, 'git', 'repos');
+  for (const e of (await readdir(reposDir, { withFileTypes: true }).catch(() => [])).sort((a, b) =>
+    a.name.localeCompare(b.name),
+  )) {
+    if (!e.isDirectory() || !e.name.endsWith('.git')) continue;
+    const counts = { files: 0, bytes: 0 };
+    await sizeTree(join(reposDir, e.name), '', undefined, counts);
+    repos.push({ name: e.name.slice(0, -'.git'.length), bytes: counts.bytes });
+  }
+  return { parts, repos };
+}
+
+async function sizeTree(
+  dir: string,
+  rel: string,
+  filter: ((rel: string, isDir: boolean) => boolean) | undefined,
+  counts: { files: number; bytes: number },
+): Promise<void> {
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => []);
+  for (const e of entries) {
+    const r = rel ? `${rel}/${e.name}` : e.name;
+    if (filter && !filter(r, e.isDirectory())) continue;
+    if (e.isDirectory()) await sizeTree(join(dir, e.name), r, filter, counts);
+    else if (e.isFile()) {
+      const st = await stat(join(dir, e.name)).catch(() => null);
+      if (!st) continue;
+      counts.files += 1;
+      counts.bytes += st.size;
+    }
+  }
 }
 
 export async function readManifest(backupDir: string): Promise<BackupManifest> {
@@ -280,7 +484,12 @@ export async function readManifest(backupDir: string): Promise<BackupManifest> {
     throw new Error(`${backupDir} is not a VibeMachine backup (no ${MANIFEST_FILE})`);
   });
   const m = JSON.parse(raw) as Partial<BackupManifest>;
-  if (m.kind !== 'vibemachine-backup' || typeof m.format !== 'number' || !m.db || !Array.isArray(m.entries))
+  if (
+    m.kind !== 'vibemachine-backup' ||
+    typeof m.format !== 'number' ||
+    (!m.db && !(m.format >= 2 && m.db === null)) ||
+    !Array.isArray(m.entries)
+  )
     throw new Error(`${backupDir}/${MANIFEST_FILE} is not a VibeMachine backup manifest`);
   if (m.format > BACKUP_FORMAT)
     throw new Error(`backup format ${m.format} is newer than this master understands (${BACKUP_FORMAT})`);
@@ -304,28 +513,56 @@ export interface RestoreResult {
   /** Where the replaced state went (force only). */
   moved_aside: string | null;
   restored: string[];
+  /** Parts the backup does not hold (VM-1530): they stay as they are in the data dir. */
+  missing: BackupPartId[];
+  /** What the missing parts mean for the restored master. */
+  warnings: string[];
+}
+
+/** The data dir paths a manifest's entries restore (a pick of git repos: each repo's dir). */
+function restorePaths(manifest: BackupManifest): string[] {
+  return manifest.entries.flatMap((e) =>
+    e.path === 'git' && manifest.repos ? manifest.repos.map((r) => `git/repos/${r}.git`) : [e.path],
+  );
 }
 
 /** Whether a data dir already holds master state (a database or one of the backed-up parts). */
 export function existingState(dataDir: string, dbPath: string, manifest?: BackupManifest): string[] {
-  const parts = new Set([
-    'master.key',
-    'tls',
-    'git',
-    'artifacts',
-    'transcripts',
-    ...(manifest?.entries ?? []).map((e) => e.path),
-  ]);
+  // Format 2 says what it holds: only those parts can clash. Older backups held everything.
+  const partial = manifest !== undefined && manifest.format >= 2;
+  const parts = new Set(
+    partial
+      ? restorePaths(manifest)
+      : ['master.key', 'tls', 'git', 'artifacts', 'transcripts', ...(manifest?.entries ?? []).map((e) => e.path)],
+  );
   const found = [...parts].filter(
     (p) => existsSync(join(dataDir, p)) && !(p === 'transcripts' && isEmptyDir(join(dataDir, p))),
   );
-  if (existsSync(dbPath)) found.unshift(basename(dbPath));
+  if (existsSync(dbPath) && (!partial || manifest.db)) found.unshift(basename(dbPath));
   return found;
+}
+
+/** What a backup lacking `missing` means after a restore. */
+function restoreWarnings(manifest: BackupManifest, missing: readonly BackupPartId[]): string[] {
+  const out: string[] = [];
+  if (missing.includes('database'))
+    out.push('the backup holds no database: the current one stays, and may not match the restored parts');
+  if (manifest.vault_key === 'excluded')
+    out.push(
+      "the backup holds no vault key: the restored database's secrets open only with the key they were written " +
+        "with (this data dir's master.key if it is the same master)",
+    );
+  if (manifest.vault_key === 'external')
+    out.push('the backup holds no vault key: start the master with the same VIBEM_MASTER_KEY / VIBEM_MASTER_KEY_FILE');
+  if (manifest.repos) out.push(`only the built-in git repos ${manifest.repos.join(', ')} are in the backup`);
+  const rest = missing.filter((p) => p !== 'database' && p !== 'vault_key');
+  if (rest.length > 0) out.push(`not in the backup, kept as they are: ${rest.join(', ')}`);
+  return out;
 }
 
 /**
  * Restores a backup into `dataDir` (the master must be stopped — the caller holds its lock). Checks the database's
- * checksum and integrity before anything in the data dir changes.
+ * checksum and integrity before anything in the data dir changes. Restores exactly the backup's parts (VM-1530).
  */
 export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult> {
   const log = opts.log ?? (() => undefined);
@@ -334,20 +571,28 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
   const dataDir = resolve(opts.dataDir);
   const dbPath = resolve(opts.dbPath);
   const manifest = await readManifest(from);
-  const dbSrc = join(from, manifest.db.file);
-  if ((await sha256(dbSrc)) !== manifest.db.sha256)
-    throw new Error(`${dbSrc} does not match its checksum in the manifest: the backup is damaged`);
-  const check = new Database(dbSrc, { readonly: true, fileMustExist: true });
-  try {
-    const result = check.pragma('integrity_check', { simple: true });
-    if (result !== 'ok') throw new Error(`the backed-up database fails its integrity check: ${String(result)}`);
-  } finally {
-    check.close();
+  const dbSrc = manifest.db ? join(from, manifest.db.file) : null;
+  if (manifest.db && dbSrc) {
+    if ((await sha256(dbSrc)) !== manifest.db.sha256)
+      throw new Error(`${dbSrc} does not match its checksum in the manifest: the backup is damaged`);
+    const check = new Database(dbSrc, { readonly: true, fileMustExist: true });
+    try {
+      const result = check.pragma('integrity_check', { simple: true });
+      if (result !== 'ok') throw new Error(`the backed-up database fails its integrity check: ${String(result)}`);
+    } finally {
+      check.close();
+    }
   }
   for (const e of manifest.entries) {
     if (e.path.includes('..') || e.path.startsWith('/')) throw new Error(`bad entry ${e.path} in the manifest`);
     if (!existsSync(join(from, e.path))) throw new Error(`${e.path} is listed in the manifest but missing`);
   }
+  for (const r of manifest.repos ?? []) {
+    if (r.includes('/') || r.includes('..')) throw new Error(`bad repo ${r} in the manifest`);
+    if (!existsSync(join(from, 'git', 'repos', `${r}.git`))) throw new Error(`repo ${r} is listed but missing`);
+  }
+  const parts = manifestParts(manifest);
+  const missing = BACKUP_PARTS.filter((p) => !parts.includes(p));
   const existing = existingState(dataDir, dbPath, manifest);
   let movedAside: string | null = null;
   if (existing.length > 0) {
@@ -358,9 +603,11 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
       );
     movedAside = join(dataDir, `pre-restore-${backupStamp(now())}`);
     await mkdir(movedAside, { recursive: true, mode: 0o700 });
-    for (const suffix of ['', '-wal', '-shm']) {
-      const f = dbPath + suffix;
-      if (existsSync(f)) await rename(f, join(movedAside, basename(f)));
+    if (manifest.db) {
+      for (const suffix of ['', '-wal', '-shm']) {
+        const f = dbPath + suffix;
+        if (existsSync(f)) await rename(f, join(movedAside, basename(f)));
+      }
     }
     for (const p of existing.filter((p) => p !== basename(dbPath))) {
       const at = join(dataDir, p);
@@ -372,21 +619,38 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
           if (child.isDirectory() && !NODE_STATE_DIRS.has(child.name)) continue;
           await rename(join(at, child.name), join(movedAside, p, child.name));
         }
-      } else await rename(at, join(movedAside, p));
+      } else {
+        await mkdir(dirname(join(movedAside, p)), { recursive: true, mode: 0o700 });
+        await rename(at, join(movedAside, p));
+      }
     }
     log(`current state moved to ${movedAside}`);
   }
   await mkdir(dataDir, { recursive: true, mode: 0o700 });
-  await mkdir(dirname(dbPath), { recursive: true, mode: 0o700 });
-  const tmp = `${dbPath}.restoring`;
-  await copyFile(dbSrc, tmp);
-  await chmod(tmp, 0o600);
-  await rename(tmp, dbPath);
-  const restored = [basename(dbPath)];
-  log(`database restored to ${dbPath} (${manifest.migrations} migrations; newer ones apply at the next start)`);
+  const restored: string[] = [];
+  if (manifest.db && dbSrc) {
+    await mkdir(dirname(dbPath), { recursive: true, mode: 0o700 });
+    const tmp = `${dbPath}.restoring`;
+    await copyFile(dbSrc, tmp);
+    await chmod(tmp, 0o600);
+    await rename(tmp, dbPath);
+    restored.push(basename(dbPath));
+    log(`database restored to ${dbPath} (${manifest.migrations} migrations; newer ones apply at the next start)`);
+  }
   for (const e of manifest.entries) {
     const src = join(from, e.path);
     const dst = join(dataDir, e.path);
+    if (e.path === 'git' && manifest.repos) {
+      // A pick of repos: each one replaces its own dir; the other repos (and the token file) stay.
+      for (const r of manifest.repos) {
+        const rel = `git/repos/${r}.git`;
+        await rm(join(dataDir, rel), { recursive: true, force: true });
+        await copyTree(join(from, rel), join(dataDir, rel), '', undefined, { files: 0, bytes: 0 });
+        restored.push(rel);
+      }
+      log(`git: ${manifest.repos.length} repos restored`);
+      continue;
+    }
     if (e.kind === 'dir' && e.path === 'node') {
       // The in-process node's dir keeps what the backup does not hold (tools, caches, workspaces).
       for (const child of await readdir(src)) await rm(join(dst, child), { recursive: true, force: true });
@@ -400,9 +664,9 @@ export async function restoreBackup(opts: RestoreOptions): Promise<RestoreResult
     restored.push(e.path);
     log(`${e.path}: ${e.files} files restored`);
   }
-  if (manifest.vault_key === 'external')
-    log('the backup holds no vault key: start the master with the same VIBEM_MASTER_KEY / VIBEM_MASTER_KEY_FILE');
-  return { manifest, moved_aside: movedAside, restored };
+  const warnings = restoreWarnings(manifest, missing);
+  for (const w of warnings) log(`warning: ${w}`);
+  return { manifest, moved_aside: movedAside, restored, missing, warnings };
 }
 
 /**

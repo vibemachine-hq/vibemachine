@@ -1,5 +1,5 @@
 import { ActivityEvent, ApiToken, McpServer, Prompt, PushSubscription, Schedule, Secret } from '@vibem/shared';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { memoryDb } from '../../../test/db.js';
 import type { MasterDatabase, ProjectRecord } from '../index.js';
 
@@ -113,6 +113,101 @@ describe('events', () => {
     // The audit log outlives deleted projects.
     mdb.repos.projects.delete(project.id);
     expect(events.list()).toHaveLength(1);
+  });
+});
+
+describe('events: indexes and prefix filters (VM-1504)', () => {
+  /** Runs `fn` and returns the query plan of the last statement it ran, with that statement's parameters. */
+  function planOf(fn: () => unknown): string {
+    let last: { sql: string; params: unknown[] } | undefined;
+    const prepare = mdb.sqlite.prepare.bind(mdb.sqlite);
+    const spy = vi.spyOn(mdb.sqlite, 'prepare').mockImplementation(((source: string) => {
+      const stmt = prepare(source);
+      const proxy: unknown = new Proxy(stmt, {
+        get(target, prop) {
+          if (prop === 'all' || prop === 'get' || prop === 'run' || prop === 'iterate') {
+            return (...params: unknown[]) => {
+              last = { sql: source, params };
+              return (target[prop] as (...a: unknown[]) => unknown)(...params);
+            };
+          }
+          if (prop === 'raw') {
+            return (...a: unknown[]) => {
+              target.raw(...(a as [boolean]));
+              return proxy;
+            };
+          }
+          const value = Reflect.get(target, prop) as unknown;
+          return typeof value === 'function' ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+        },
+      });
+      return proxy;
+    }) as typeof mdb.sqlite.prepare);
+    try {
+      fn();
+    } finally {
+      spy.mockRestore();
+    }
+    if (!last) throw new Error('no statement ran');
+    const rows = mdb.sqlite.prepare(`EXPLAIN QUERY PLAN ${last.sql}`).all(...last.params) as { detail: string }[];
+    return rows.map((r) => r.detail).join('\n');
+  }
+
+  it('the run and task activity queries use the (run_id, seq) and (task_id, seq) indexes', () => {
+    const { events } = mdb.repos;
+    // The run page's query: run id, type prefixes, progress updates left out, newest first.
+    const runPlan = planOf(() =>
+      events.list({ run_id: 'r1', types: ['job', 'run'], without_progress: true, limit: 200 }),
+    );
+    expect(runPlan).toMatch(/USING INDEX events_run_idx \(run_id=\?\)/);
+    expect(runPlan).not.toMatch(/TEMP B-TREE/);
+    const taskPlan = planOf(() => events.list({ task_id: 't1', order: 'asc' }));
+    expect(taskPlan).toMatch(/USING INDEX events_task_idx \(task_id=\?\)/);
+    expect(taskPlan).not.toMatch(/TEMP B-TREE/);
+  });
+
+  it('a type prefix filter alone searches the type index instead of scanning the table', () => {
+    const plan = planOf(() => mdb.repos.events.list({ types: ['job'] }));
+    expect(plan).toMatch(/events_type_idx \(type=\?\)/);
+    expect(plan).toMatch(/events_type_idx \(type>\? AND type<\?\)/);
+    expect(plan).not.toMatch(/^SCAN events$/m);
+  });
+
+  it('type and actor prefixes match exactly the old substr results, also with % and _', () => {
+    const { events } = mdb.repos;
+    const types = [
+      'job',
+      'job.updated',
+      'job.x.y',
+      'jobs.updated',
+      'Job.updated',
+      'job_updated',
+      'job/x',
+      'jo',
+      'a%b',
+      'a%b.c',
+      'axb.c',
+      'a_b.c',
+      'aXb.c',
+      'a_b',
+      '%.c',
+      'x.c',
+    ];
+    const actors = ['run:1', 'run:1:2', 'run', 'run:', 'runs:1', 'RUN:1', 'r_n:1', 'r%n:1', 'run;1', 'owner'];
+    for (const [i, type] of types.entries()) events.append({ type, actor: actors[i % actors.length]! });
+    const all = events.list({ order: 'asc' });
+    const ids = (list: { id: string }[]) => list.map((e) => e.id);
+    for (const prefix of ['job', 'a%b', 'a_b', '%', '_', 'jo', 'x']) {
+      const expected = all.filter((e) => e.type === prefix || e.type.startsWith(`${prefix}.`));
+      expect(ids(events.list({ types: [prefix], order: 'asc' })), prefix).toEqual(ids(expected));
+    }
+    expect(ids(events.list({ types: ['a%b', 'a_b'], order: 'asc' }))).toEqual(
+      ids(all.filter((e) => ['a%b', 'a%b.c', 'a_b.c', 'a_b'].includes(e.type))),
+    );
+    for (const actor of ['run', 'run:1', 'r_n', 'r%n', 'RUN', 'owner']) {
+      const expected = all.filter((e) => e.actor === actor || e.actor.startsWith(`${actor}:`));
+      expect(ids(events.list({ actor, order: 'asc' })), actor).toEqual(ids(expected));
+    }
   });
 });
 

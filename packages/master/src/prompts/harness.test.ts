@@ -237,7 +237,7 @@ describe('harness prompts (task 44)', () => {
   it('stay within their token budget (recorded in SPEC §6.3)', () => {
     const tokens = Object.fromEntries(HARNESS_PROMPTS.map((n) => [n, estimateTokens(HARNESS_DEFAULTS[n])]));
     expect(tokens.dev).toBeLessThanOrEqual(2030); // VM-1310: fake test values marked; VM-1309: guard_exceeded refuses one call; VM-1074: read state before asking; VM-1046: subtasks join the parent's lane; VM-1031: verification scope, no gate/e2e; VM-927: one question per ask; VM-879: task notes line; VM-882/885/887: notice, release, followup; VM-888: request cause
-    expect(tokens.test).toBeLessThanOrEqual(1875); // VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
+    expect(tokens.test).toBeLessThanOrEqual(1885); // VM-1437: the gate's default e2e selection; VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.merge).toBeLessThanOrEqual(1590); // VM-1310: fake test values marked; VM-1309: guard_exceeded line; VM-1074: read state before asking; VM-1046: lane line; VM-879: task notes line; VM-882/887: notices, follow-ups; VM-888: request cause
     expect(tokens.controller).toBeLessThanOrEqual(1295); // VM-1413: follow-up ls/rm; VM-992: pipelines; VM-927: one question per inbox card; VM-996/998/999/1000: chat windows; VM-1078: credentials; VM-1001: progress cards; VM-1002: follow-ups; VM-1003: tables and charts
   });

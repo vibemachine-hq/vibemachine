@@ -119,6 +119,15 @@ describe('workflow triggers of the nightly flow (VM-1386)', () => {
     expect(job(read('nightly.yml'), 'e2e')).toMatch(/VIBEM_GATE_STEPS: install,build,e2e\n/);
   });
 
+  it('nightly.yml: the e2e job keeps the full suite and keeps its JSON reports every night (VM-1437)', () => {
+    const e2e = job(read('nightly.yml'), 'e2e');
+    expect(e2e).toMatch(/VIBEM_GATE_E2E: all\n/);
+    expect(e2e).toMatch(/VIBEM_E2E_REPORTS_DIR: \/var\/tmp\/VibeMachine-shots\/e2e-reports\n/);
+    expect(e2e).toMatch(
+      /- name: e2e JSON reports\n\s+if: always\(\)\n[^]*?path: \/var\/tmp\/VibeMachine-shots\/e2e-reports\n/,
+    );
+  });
+
   it('gate.sh: VIBEM_GATE_STEPS runs only the named steps; an unknown name fails (VM-1497)', () => {
     const run = (steps) =>
       spawnSync('bash', [join(root, 'scripts', 'gate.sh')], {

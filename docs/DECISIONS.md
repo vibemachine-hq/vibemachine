@@ -4520,3 +4520,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
 - **2026-12-10 — Test-machine file transfer uses streamed Docker archives (VM-1534).** The run-scoped API transfers Docker tar archives over protocol 46 in bounded chunks with acknowledgements, enforcing run ownership before node access. This keeps large files out of exec arguments and avoids buffering the archive in the master.
 
 - **2026-12-10 — Test-machine CLI file copy streams one file at a time (VM-1535).** `vibem test-machine cp <local> <id>:/path` and its reverse use the streamed run-scoped archive API; local files are packed/unpacked as a single USTAR entry without buffering the payload.
+
+- **2026-12-10 — e2e in tiers: @smoke + affected by default, the full suite nightly (task VM-1437).** Supersedes the
+  VM-212 rule that test runs and merge runs force the full e2e suite. The gate's default e2e tier runs every `@smoke`
+  test plus the tests the change affects (each once); when the affected tests cannot be told it runs `@smoke` only.
+  The full suite (`VIBEM_GATE_E2E=all`) runs in the GitHub Nightly gate, whose failures the CI-failure intake
+  (VM-1382/VM-1402) files as tasks; its JSON reports are kept as a workflow artifact.

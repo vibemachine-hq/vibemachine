@@ -612,6 +612,9 @@ export const CONFIG_SHAPE: ConfigShape = {
       "chat": true
     }
   },
+  "activity": {
+    "retention_days": true
+  },
   "trash": {
     "retention_days": true
   },
@@ -623,7 +626,8 @@ export const CONFIG_SHAPE: ConfigShape = {
     "keep": true,
     "path": true,
     "transcripts": true,
-    "registry": true
+    "registry": true,
+    "parts": true
   },
   "whats_new": {
     "smoke_check": true

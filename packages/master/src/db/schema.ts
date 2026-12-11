@@ -807,7 +807,13 @@ export const events = sqliteTable(
     run_id: text('run_id'),
     node_id: text('node_id'),
   },
-  (t) => [index('events_project_idx').on(t.project_id, t.seq), index('events_type_idx').on(t.type)],
+  (t) => [
+    index('events_project_idx').on(t.project_id, t.seq),
+    index('events_type_idx').on(t.type),
+    // VM-1504: run and task activity (the run page, job events) filter by these, newest first.
+    index('events_run_idx').on(t.run_id, t.seq),
+    index('events_task_idx').on(t.task_id, t.seq),
+  ],
 );
 
 export const pushSubscriptions = sqliteTable('push_subscriptions', {

@@ -271,9 +271,15 @@ const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, 
    checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
    task in review with only "needs the owner/host" in the handoff.`;
 
+/** What a test run's gate step runs (VM-1437: the gate's default e2e selection, not a forced whole e2e suite). */
+export const FULL_GATE_STEP =
+  "Run the project's full test suites (unit, integration) and its quality gate with its default e2e selection.";
+
 function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessBlock {
   const options: string[] = [];
-  let step1 = "1. Run the project's full test suites (unit, integration, e2e) and its quality gate.";
+  // The gate's own e2e selection (VM-1437): a project with e2e tiers runs its smoke tier plus the affected tests here;
+  // the whole e2e suite is the nightly's.
+  let step1 = `1. ${FULL_GATE_STEP}`;
   if (role === 'tasks') {
     // Another session of the pass runs the full gate (VM-657).
     options.push('parallel.max_test_sessions');
@@ -285,7 +291,7 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
     options.push('prompt_builder.test.full_suite');
     step1 = step(
       1,
-      "When tasks wait in review, run the project's full test suites (unit, integration, e2e) and its quality gate; otherwise run the fast suites only.",
+      "When tasks wait in review, run the project's full test suites (unit, integration) and its quality gate with its default e2e selection; otherwise run the fast suites only.",
     );
   }
   // One test run verifies the whole review queue (task 532), not only the first task.

@@ -4,10 +4,15 @@
  * from the environment), Back up now (`POST /backup`, a `backup` job followed until it ends), the `backups.*` keys as
  * config rows sharing the page's Save bar, and how to restore (`vibem-master restore` on the stopped master). All of it
  * is owner-only.
+ *
+ * Parts (VM-1531 on the API of VM-1530): Back up now opens a dialog with a checkbox per part and its size now
+ * (`GET /backups/estimate`; ticked = the scheduled selection), all or chosen built-in git repos, and a sensitivity note
+ * for the vault key; the followed job shows its progress. Each backup lists its parts with sizes, a `sensitive` badge
+ * when it holds the vault key, a download link (`GET /backups/:name/download`, a tar) and Delete with a confirm.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { Backup, BackupList, Job } from '@vibem/shared';
-import { Archive, LoaderCircle } from 'lucide-react';
+import type { Backup, BackupEstimate, BackupList, BackupPartId, Job } from '@vibem/shared';
+import { Archive, Download, LoaderCircle, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError, errorMessage } from '../../lib/api.js';
@@ -16,7 +21,7 @@ import { ConfigTable, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { ago, fullTime, plural } from '../../ui/format.js';
 import { Card, CardHeader, Pill, StatusPill } from '../../ui/kit.js';
 import { bytes } from '../containers/model.js';
-import { Button } from '../controls.js';
+import { Button, Dialog } from '../controls.js';
 
 export const BACKUPS_KEY = ['backups'] as const;
 
@@ -32,7 +37,28 @@ export const BACKUP_KEYS = [
   'backups.path',
   'backups.transcripts',
   'backups.registry',
+  'backups.parts',
 ] as const;
+
+/** Part names as the page shows them (VM-1531), in the API's order. */
+export const PART_LABELS: Record<BackupPartId, string> = {
+  database: 'Database',
+  vault_key: 'Vault key',
+  tls: 'Internal TLS',
+  git: 'Built-in git repos',
+  artifacts: 'Artifacts',
+  transcripts: 'Transcripts',
+  registry: 'Registry images',
+  node: 'Node settings',
+};
+
+const PART_HINTS: Partial<Record<BackupPartId, string>> = {
+  database: 'projects, tasks, runs, settings and the encrypted secrets',
+  vault_key: 'sensitive: whoever has the backup can read every secret in it',
+  tls: 'the CA your nodes pin',
+  registry: 'large; images can be rebuilt',
+  node: "the in-process node's identity, accounts and settings",
+};
 
 const CODE = 'rounded-sm bg-s2 px-1 font-mono text-[0.92em]';
 
@@ -72,12 +98,15 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
   const list = useBackups();
   const qc = useQueryClient();
   const [jobId, setJobId] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const job = useBackupJob(jobId);
   const start = useMutation({
-    mutationFn: () => api.ops.runBackup({ body: {} }) as Promise<{ job_id: string; job: Job }>,
+    mutationFn: (body: { parts: BackupPartId[]; repos?: string[] }) =>
+      api.ops.runBackup({ body }) as Promise<{ job_id: string; job: Job }>,
     onSuccess: (r) => {
       qc.setQueryData(['jobs', 'one', r.job_id], r.job);
       setJobId(r.job_id);
+      setChoosing(false);
     },
   });
   const status = job.data?.status;
@@ -96,7 +125,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
           title="Backups"
           right={
             data?.dir ? (
-              <Button kind="primary" disabled={running} onClick={() => start.mutate()}>
+              <Button kind="primary" disabled={running} onClick={() => setChoosing(true)}>
                 {running ? (
                   <LoaderCircle size={14} className="animate-spin" aria-hidden="true" />
                 ) : (
@@ -122,7 +151,7 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
             <p className="border-b border-bd px-4 py-2 text-[12px] break-words text-tx2">
               <span className="block max-w-[72ch]">
                 {scheduleLine(data)} A backup holds the database, the vault key, the internal CA, the built-in git
-                repos, artifacts and transcripts.
+                repos, artifacts and transcripts; Back up now lets you pick the parts.
               </span>
             </p>
             <JobLine jobId={jobId} job={job.data ?? null} error={start.error ?? job.error} />
@@ -162,6 +191,17 @@ export function BackupsSettings({ rows, editing }: { rows: readonly ConfigRow[];
         </Card>
       ) : null}
       {!forbidden && data?.dir ? <RestoreCard path={data.items[0]?.path ?? null} dir={data.dir} /> : null}
+      {choosing ? (
+        <BackUpDialog
+          busy={start.isPending}
+          error={start.error}
+          onClose={() => {
+            setChoosing(false);
+            start.reset();
+          }}
+          onStart={(body) => start.mutate(body)}
+        />
+      ) : null}
       <Card>
         <CardHeader title="Updates" />
         <p className="px-4 py-3 text-[13px] text-tx2">
@@ -201,7 +241,7 @@ function JobLine({ jobId, job, error }: { jobId: string | null; job: Job | null;
           ? 'Backup taken.'
           : job.status === 'failed' || job.status === 'cancelled'
             ? `Backup ${job.status}${job.error ? `: ${job.error}` : '.'}`
-            : 'Backing up…'}
+            : `Backing up… ${Math.round(job.progress.percent)}%${job.progress.message ? ` (${job.progress.message})` : ''}`}
       </span>
       <Link to={`/activity/jobs?job=${job.id}`} className="ml-auto text-blue hover:underline">
         Open job
@@ -211,17 +251,50 @@ function JobLine({ jobId, job, error }: { jobId: string | null; job: Job | null;
 }
 
 function BackupRow({ backup: b }: { backup: Backup }) {
+  const qc = useQueryClient();
+  const [confirming, setConfirming] = useState(false);
+  const remove = useMutation({
+    mutationFn: () => api.ops.deleteBackup({ params: { name: b.name } }),
+    onSuccess: () => {
+      setConfirming(false);
+      void qc.invalidateQueries({ queryKey: BACKUPS_KEY });
+    },
+  });
   return (
     <li className="flex min-w-0 flex-col gap-1 px-4 py-2.5 text-[13px]" data-testid="backup-row">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 font-mono text-[12px] [overflow-wrap:anywhere]" title={b.path}>
           {b.name}
         </span>
+        {b.sensitive ? (
+          <span title="It holds the vault key: whoever has this backup can read every secret in it. Keep downloads safe.">
+            <Pill tone="red">sensitive</Pill>
+          </span>
+        ) : null}
         {b.vault_key === 'external' ? (
           <span title="The vault key comes from VIBEM_MASTER_KEY_FILE: keep a copy of that file yourself, the backup cannot be restored without it.">
             <Pill tone="yellow">key not included</Pill>
           </span>
         ) : null}
+        {b.vault_key === 'excluded' ? (
+          <span title="Left out on request: the secrets in its database open only with this master's key.">
+            <Pill tone="yellow">no vault key</Pill>
+          </span>
+        ) : null}
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          <a
+            href={api.url('downloadBackup', { params: { name: b.name } })}
+            download={`${b.name}.tar`}
+            aria-label={`Download ${b.name}`}
+            title="Download as a tar archive"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-bd bg-s2 text-tx hover:bg-s3 max-md:h-11 max-md:w-11"
+          >
+            <Download size={14} aria-hidden="true" />
+          </a>
+          <Button square label={`Delete ${b.name}`} title="Delete this backup" onClick={() => setConfirming(true)}>
+            <Trash2 size={14} aria-hidden="true" />
+          </Button>
+        </span>
       </div>
       <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[12px] text-tx2">
         <span title={fullTime(b.created_at)}>{ago(b.created_at)}</span>
@@ -230,7 +303,189 @@ function BackupRow({ backup: b }: { backup: Backup }) {
         <span>{plural(b.migrations, 'migration')}</span>
         <span className="font-mono">v{b.vibem_version}</span>
       </div>
+      <div className="flex flex-wrap gap-1 text-[11px]" data-testid="backup-parts">
+        {b.parts.map((part) => {
+          const size = b.sizes.find((s) => s.part === part);
+          const repos = part === 'git' && b.repos ? `: ${b.repos.join(', ')}` : '';
+          return (
+            <span
+              key={part}
+              className="max-w-full rounded-sm bg-s2 px-1.5 py-0.5 text-tx2 [overflow-wrap:anywhere]"
+              title={size ? `${plural(size.files, 'file')}, ${bytes(size.bytes)}` : undefined}
+            >
+              {PART_LABELS[part] ?? part}
+              {repos}
+              {size ? <span className="ml-1 font-mono text-tx3">{bytes(size.bytes)}</span> : null}
+            </span>
+          );
+        })}
+      </div>
+      {confirming ? (
+        <Dialog
+          title="Delete backup"
+          onClose={() => {
+            setConfirming(false);
+            remove.reset();
+          }}
+          actions={
+            <>
+              <Button onClick={() => setConfirming(false)}>Cancel</Button>
+              <Button kind="danger" disabled={remove.isPending} onClick={() => remove.mutate()}>
+                Delete
+              </Button>
+            </>
+          }
+        >
+          <p className="[overflow-wrap:anywhere]">
+            Delete <span className="font-mono text-tx">{b.name}</span> ({bytes(b.bytes)}) from the backup directory?
+            This cannot be undone.
+          </p>
+          {remove.error ? (
+            <p role="alert" className="mt-2 text-red">
+              {errorMessage(remove.error)}
+            </p>
+          ) : null}
+        </Dialog>
+      ) : null}
     </li>
+  );
+}
+
+/** Back up now (VM-1531): the parts with their size now, all or chosen built-in repos. */
+function BackUpDialog({
+  busy,
+  error,
+  onClose,
+  onStart,
+}: {
+  busy: boolean;
+  error: unknown;
+  onClose: () => void;
+  onStart: (body: { parts: BackupPartId[]; repos?: string[] }) => void;
+}) {
+  const estimate = useQuery({
+    queryKey: ['backups', 'estimate'],
+    queryFn: () => api.ops.getBackupEstimate({}) as Promise<BackupEstimate>,
+    staleTime: 0,
+  });
+  const [picked, setPicked] = useState<Set<BackupPartId> | null>(null);
+  const [pickRepos, setPickRepos] = useState(false);
+  const [repos, setRepos] = useState<Set<string>>(new Set());
+  const e = estimate.data;
+  // Ticked at first: the scheduled selection, of what is there.
+  const parts = picked ?? new Set(e?.parts.filter((p) => p.scheduled && p.available).map((p) => p.part) ?? []);
+  const toggle = (part: BackupPartId, on: boolean) => {
+    const next = new Set(parts);
+    if (on) next.add(part);
+    else next.delete(part);
+    setPicked(next);
+  };
+  const ordered = e ? e.parts.filter((p) => parts.has(p.part)).map((p) => p.part) : [];
+  const gitBytes = pickRepos
+    ? (e?.repos.filter((r) => repos.has(r.name)).reduce((n, r) => n + r.bytes, 0) ?? 0)
+    : (e?.parts.find((p) => p.part === 'git')?.bytes ?? 0);
+  const total =
+    e?.parts.filter((p) => parts.has(p.part)).reduce((n, p) => n + (p.part === 'git' ? gitBytes : p.bytes), 0) ?? 0;
+  const needRepos = parts.has('git') && pickRepos && repos.size === 0;
+  return (
+    <Dialog
+      title="Back up now"
+      onClose={onClose}
+      anchor="top"
+      actions={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            kind="primary"
+            disabled={busy || !e || ordered.length === 0 || needRepos}
+            onClick={() =>
+              onStart({
+                parts: ordered,
+                ...(parts.has('git') && pickRepos ? { repos: [...repos].sort() } : {}),
+              })
+            }
+          >
+            {busy ? <LoaderCircle size={14} className="animate-spin" aria-hidden="true" /> : null}
+            Back up {e ? bytes(total) : ''}
+          </Button>
+        </>
+      }
+    >
+      {estimate.error ? (
+        <p role="alert" className="text-red">
+          {errorMessage(estimate.error)}
+        </p>
+      ) : !e ? (
+        <p className="text-tx3">Measuring the parts…</p>
+      ) : (
+        <div className="flex flex-col gap-1" role="group" aria-label="Parts">
+          {e.parts.map((p) => (
+            <div key={p.part} className="flex min-w-0 flex-col">
+              <label className="flex min-w-0 items-start gap-2 py-1 max-md:min-h-11 max-md:items-center">
+                <input
+                  type="checkbox"
+                  className="mt-0.5 max-md:mt-0"
+                  checked={parts.has(p.part)}
+                  disabled={!p.available}
+                  onChange={(ev) => toggle(p.part, ev.target.checked)}
+                />
+                <span className="flex min-w-0 flex-1 flex-col">
+                  <span className="flex flex-wrap items-baseline gap-x-2">
+                    <span className={p.available ? 'text-tx' : 'text-tx3'}>{PART_LABELS[p.part]}</span>
+                    <span className="font-mono text-[12px] text-tx3">
+                      {p.available ? bytes(p.part === 'git' && pickRepos ? gitBytes : p.bytes) : 'nothing here'}
+                    </span>
+                  </span>
+                  {PART_HINTS[p.part] ? (
+                    <span
+                      className={`text-[12px] ${p.part === 'vault_key' && parts.has('vault_key') ? 'text-red' : 'text-tx3'}`}
+                    >
+                      {PART_HINTS[p.part]}
+                    </span>
+                  ) : null}
+                </span>
+              </label>
+              {p.part === 'git' && parts.has('git') && e.repos.length > 0 ? (
+                <div className="ml-6 flex flex-col gap-1 pb-1">
+                  <label className="inline-flex items-center gap-2 max-md:min-h-11">
+                    <input type="checkbox" checked={pickRepos} onChange={(ev) => setPickRepos(ev.target.checked)} />
+                    <span className="text-tx">Only some repos</span>
+                  </label>
+                  {pickRepos ? (
+                    <div className="flex max-h-48 flex-col gap-0.5 overflow-y-auto" role="group" aria-label="Repos">
+                      {e.repos.map((r) => (
+                        <label key={r.name} className="flex min-w-0 items-center gap-2 max-md:min-h-11">
+                          <input
+                            type="checkbox"
+                            checked={repos.has(r.name)}
+                            onChange={(ev) => {
+                              const next = new Set(repos);
+                              if (ev.target.checked) next.add(r.name);
+                              else next.delete(r.name);
+                              setRepos(next);
+                            }}
+                          />
+                          <span className="min-w-0 font-mono text-[12px] text-tx [overflow-wrap:anywhere]">
+                            {r.name}
+                          </span>
+                          <span className="ml-auto shrink-0 font-mono text-[12px] text-tx3">{bytes(r.bytes)}</span>
+                        </label>
+                      ))}
+                    </div>
+                  ) : null}
+                  {needRepos ? <span className="text-[12px] text-red">Choose at least one repo.</span> : null}
+                </div>
+              ) : null}
+            </div>
+          ))}
+        </div>
+      )}
+      {error ? (
+        <p role="alert" className="mt-2 text-red">
+          {errorMessage(error)}
+        </p>
+      ) : null}
+    </Dialog>
   );
 }
 

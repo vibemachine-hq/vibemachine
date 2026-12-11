@@ -1,9 +1,10 @@
 // Job, gc, activity and shell completion commands (task 197, API.md "Jobs", "Inbox, activity", "Global").
 // Type-only imports from @vibem/shared: this module adds nothing to the CLI's startup time.
-import type { ActivityEvent, BackupList, Job, JobLogLine, PruneRequest } from '@vibem/shared';
+import type { ActivityEvent, BackupEstimate, BackupList, Job, JobLogLine, PruneRequest } from '@vibem/shared';
 import { optionsOf, UsageError, type Command } from '../command.js';
 import type { Context } from '../context.js';
 import { clean, detail, line, oneLine } from '../output.js';
+import { raw } from '../raw.js';
 import { bytes } from './containers.js';
 
 /** Poll interval of `--wait` (the master publishes progress at most once a second). */
@@ -142,10 +143,50 @@ function backupLines(list: BackupList): string[] {
         bytes(b.bytes),
         b.trigger,
         `${b.migrations} migrations`,
+        b.parts.join(','),
+        b.repos && `repos ${b.repos.join(',')}`,
+        b.sensitive && 'sensitive: holds the vault key',
         b.vault_key === 'external' && 'key not included',
       ),
     ),
     ...(list.items.length === 0 ? ['no backups yet (vibem backup)'] : []),
+  ];
+}
+
+/** Backup parts (VM-1530) with the CLI's short aliases. */
+const BACKUP_PARTS = ['database', 'vault_key', 'tls', 'git', 'artifacts', 'transcripts', 'registry', 'node'] as const;
+type BackupPart = (typeof BACKUP_PARTS)[number];
+const PART_ALIASES: Record<string, BackupPart> = { db: 'database', key: 'vault_key', repos: 'git' };
+
+export function backupParts(list: string, command: Command): BackupPart[] {
+  const out: BackupPart[] = [];
+  for (const raw of list.split(',')) {
+    const name = raw.trim().replace(/-/g, '_');
+    if (!name) continue;
+    const part = PART_ALIASES[name] ?? (BACKUP_PARTS as readonly string[]).find((p) => p === name);
+    if (!part)
+      throw new UsageError(
+        `unknown backup part ${raw.trim()}: one of ${BACKUP_PARTS.join(', ')} (aliases db, key, repos)`,
+        command,
+      );
+    if (!out.includes(part as BackupPart)) out.push(part as BackupPart);
+  }
+  return out;
+}
+
+function estimateLines(e: BackupEstimate): string[] {
+  return [
+    ...e.parts.map((p) =>
+      line(
+        p.part,
+        p.available ? bytes(p.bytes) : 'nothing here',
+        p.available && `${p.files} files`,
+        p.scheduled && 'scheduled',
+      ),
+    ),
+    ...(e.repos.length > 0
+      ? ['', 'built-in git repos:', ...e.repos.map((r) => line(`  ${r.name}`, bytes(r.bytes)))]
+      : []),
   ];
 }
 
@@ -415,22 +456,57 @@ export const opsCommands: Command[] = [
     path: ['backup'],
     summary:
       'back up the master now as a job (database, vault key, internal TLS, built-in git repos, artifacts, ' +
-      'transcripts); restore with `vibem-master restore <dir>` on the stopped master',
+      'transcripts, registry, node; --only/--skip pick parts, default the scheduled selection); restore with ' +
+      '`vibem-master restore <dir>` on the stopped master',
     options: {
       ...waitOptions,
       key: { type: 'string', value: '<key>', description: 'dedupe key: the same key returns the same job' },
+      only: {
+        type: 'string',
+        value: '<parts>',
+        description: `only these parts, comma-separated: ${BACKUP_PARTS.join(', ')} (db, key, repos)`,
+      },
+      skip: { type: 'string', value: '<parts>', description: 'every part but these (of the scheduled selection)' },
+      repo: {
+        type: 'string',
+        multiple: true,
+        value: '<name>',
+        description: 'only this built-in git repo (repeatable; needs the git part)',
+      },
     },
     async run(ctx) {
       const timeout = ctx.int('timeout', { min: 1 });
       if (timeout !== undefined && !ctx.flag('wait')) throw new UsageError('--timeout needs --wait', ctx.command);
       const key = ctx.str('key');
-      const accepted = await ctx.call('runBackup', { body: key ? { key } : {} });
+      const only = ctx.str('only');
+      const skip = ctx.str('skip');
+      if (only !== undefined && skip !== undefined)
+        throw new UsageError('give --only or --skip, not both', ctx.command);
+      let parts: BackupPart[] | undefined;
+      if (only !== undefined) parts = backupParts(only, ctx.command);
+      if (skip !== undefined) {
+        const skipped = backupParts(skip, ctx.command);
+        const estimate = await ctx.call('getBackupEstimate', {});
+        parts = estimate.parts.filter((p) => p.scheduled && !skipped.includes(p.part)).map((p) => p.part);
+      }
+      if (parts && parts.length === 0) throw new UsageError('no part left to back up', ctx.command);
+      const repos = ctx.strs('repo');
+      const accepted = await ctx.call('runBackup', {
+        body: { ...(key ? { key } : {}), ...(parts ? { parts } : {}), ...(repos.length > 0 ? { repos } : {}) },
+      });
       if (!ctx.flag('wait')) return ctx.print(accepted, () => [jobLine(accepted.job)]);
       const code = await follow(ctx, accepted.job);
       if (ctx.json || code !== 0) return code;
       const job = await ctx.call('getJob', { params: { id: accepted.job.id } });
-      const r = (job.result ?? {}) as { path?: string; bytes?: number; vault_key?: string };
-      if (r.path) ctx.out(`backup ${r.path} (${bytes(r.bytes ?? 0)})`);
+      const r = (job.result ?? {}) as {
+        path?: string;
+        bytes?: number;
+        vault_key?: string;
+        parts?: string[];
+        sensitive?: boolean;
+      };
+      if (r.path) ctx.out(`backup ${r.path} (${bytes(r.bytes ?? 0)}): ${(r.parts ?? []).join(', ')}`);
+      if (r.sensitive) ctx.out('it holds the vault key: whoever has it can read every secret in it');
       if (r.vault_key === 'external')
         ctx.out('the vault key comes from VIBEM_MASTER_KEY(_FILE) and is not in the backup: keep it safe');
       return 0;
@@ -442,6 +518,52 @@ export const opsCommands: Command[] = [
     async run(ctx) {
       const list = await ctx.call('getBackups', {});
       ctx.print(list, () => backupLines(list));
+    },
+  },
+  {
+    path: ['backup', 'estimate'],
+    summary: 'what each backup part would take now, and the built-in git repos with their size',
+    async run(ctx) {
+      const estimate = await ctx.call('getBackupEstimate', {});
+      ctx.print(estimate, () => estimateLines(estimate));
+    },
+  },
+  {
+    path: ['backup', 'rm'],
+    summary: 'delete a backup from the backup directory (owner)',
+    args: [{ name: 'name', required: true }],
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      const r = await ctx.call('deleteBackup', { params: { name } });
+      ctx.print(r, () => [`deleted ${name}`]);
+    },
+  },
+  {
+    path: ['backup', 'download'],
+    summary: 'download a backup as a tar archive (owner; to ./<name>.tar or -o <file>)',
+    args: [{ name: 'name', required: true }],
+    options: {
+      output: { type: 'string', short: 'o', value: '<file>', description: 'target file' },
+      force: { type: 'boolean', description: 'overwrite an existing file' },
+    },
+    async run(ctx) {
+      const name = ctx.arg('name') as string;
+      if (!/^vibem-backup-\d{8}T\d{6}(\d{3})?Z$/.test(name))
+        throw new UsageError(`${name} is not a backup name (vibem backup ls)`, ctx.command);
+      if (!ctx.io.writeStream) throw new UsageError('this CLI build cannot write files', ctx.command);
+      const target = ctx.str('output') ?? `${name}.tar`;
+      const res = await raw(ctx, 'GET', `/backups/${encodeURIComponent(name)}/download`);
+      if (!res.body) throw new UsageError('the master sent no archive', ctx.command);
+      let written: number;
+      try {
+        // 0600: a backup may hold the vault key.
+        written = await ctx.io.writeStream(target, res.body, { overwrite: ctx.flag('force'), mode: 0o600 });
+      } catch (err) {
+        if (/EEXIST/.test((err as Error).message))
+          throw new UsageError(`${target} exists: pass --force or -o <file>`, ctx.command);
+        throw err;
+      }
+      ctx.print({ name, file: target, bytes: written }, () => [`saved ${target} (${bytes(written)})`]);
     },
   },
   {

@@ -38,11 +38,17 @@ export function fakeIO(opts: { env?: Record<string, string>; stdin?: string; fet
         for (let at = 0; at < data.length; at += 64 * 1024) yield data.subarray(at, at + 64 * 1024);
       })();
     },
-    writeStream: async (path, source, o) => {
+    writeStream: async (path, body, o) => {
       if (bytes.has(path) && !o?.overwrite) throw new Error(`EEXIST: ${path}`);
-      const parts: Uint8Array[] = [];
-      for await (const part of source) parts.push(part);
-      bytes.set(path, Buffer.concat(parts));
+      let data: Buffer;
+      if (body instanceof ReadableStream) data = Buffer.from(await new Response(body).arrayBuffer());
+      else {
+        const parts: Uint8Array[] = [];
+        for await (const part of body) parts.push(part);
+        data = Buffer.concat(parts);
+      }
+      bytes.set(path, data);
+      return data.byteLength;
     },
     fileSize: async (path) => {
       const data = bytes.get(path);

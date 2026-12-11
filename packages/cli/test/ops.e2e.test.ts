@@ -110,14 +110,58 @@ describe('vibem backup (task VM-6)', () => {
 
     const waited = await vibem(['backup', '--wait']);
     expect(waited.code, waited.err.join('\n')).toBe(0);
-    expect(waited.out.at(-1)).toMatch(/^backup \/.*\/backups\/vibem-backup-\d{8}T\d{9}Z \(\d+ (B|KB|MB)\)$/);
+    expect(waited.out.at(-1)).toMatch(/^backup \/.*\/backups\/vibem-backup-\d{8}T\d{9}Z \(\d+ (B|KB|MB)\): database/);
 
     const list = await vibem(['backup', 'ls', '--json']);
     const parsed = JSON.parse(list.out.join('\n')) as { items: { name: string; trigger: string }[] };
     expect(parsed.items).toHaveLength(1);
     expect(parsed.items[0]).toMatchObject({ trigger: 'manual' });
     const lines = await vibem(['backup', 'ls']);
-    expect(lines.out[1]).toMatch(/^vibem-backup-\S+ {2}\S+ {2}\d+ (B|KB|MB) {2}manual {2}\d+ migrations$/);
+    expect(lines.out[1]).toMatch(/^vibem-backup-\S+ {2}\S+ {2}\d+ (B|KB|MB) {2}manual {2}\d+ migrations {2}\S+/);
+  });
+
+  it('--only/--skip pick parts; estimate, download and rm (VM-1530)', async () => {
+    const estimate = await vibem(['backup', 'estimate']);
+    expect(estimate.code, estimate.err.join('\n')).toBe(0);
+    expect(estimate.out[0]).toMatch(/^database {2}\d+ (B|KB|MB) {2}1 files {2}scheduled$/);
+
+    const only = await vibem(['backup', '--only', 'db', '--wait']);
+    expect(only.code, only.err.join('\n')).toBe(0);
+    expect(only.out.at(-1)).toMatch(/\): database$/);
+    const [newest] = (
+      JSON.parse((await vibem(['backup', 'ls', '--json'])).out.join('\n')) as {
+        items: { name: string; parts: string[] }[];
+      }
+    ).items;
+    expect(newest!.parts).toEqual(['database']);
+
+    const skipped = await vibem(['backup', '--skip', 'repos,node', '--wait', '--json']);
+    expect(skipped.code, skipped.err.join('\n')).toBe(0);
+    const job = JSON.parse(skipped.out.join('\n')) as Job;
+    expect((job.result as { parts: string[] }).parts).toContain('database');
+    // Skipping what is all there is leaves nothing: the job fails and says so.
+    const nothing = await vibem(['backup', '--skip', 'db,node', '--wait']);
+    expect(nothing.code).toBe(1);
+    expect(nothing.err.join('\n')).toMatch(/nothing to back up/);
+
+    expect((await vibem(['backup', '--only', 'db', '--skip', 'tls'])).code).toBe(2);
+    const unknown = await vibem(['backup', '--only', 'dbx']);
+    expect(unknown.code).toBe(2);
+    expect(unknown.err.join('\n')).toMatch(/unknown backup part dbx/);
+
+    const got = await vibem(['backup', 'download', newest!.name]);
+    expect(got.code, got.err.join('\n')).toBe(0);
+    const tar = got.io.bytes.get(`${newest!.name}.tar`)!;
+    // A ustar archive: the magic at offset 257, the backup dir first.
+    expect(Buffer.from(tar.subarray(257, 262)).toString()).toBe('ustar');
+    expect(Buffer.from(tar.subarray(0, newest!.name.length)).toString()).toBe(newest!.name);
+    expect(got.out[0]).toMatch(new RegExp(`^saved ${newest!.name}\\.tar`));
+    expect((await vibem(['backup', 'download', 'nope'])).code).toBe(2);
+
+    const removed = await vibem(['backup', 'rm', newest!.name]);
+    expect(removed.code, removed.err.join('\n')).toBe(0);
+    expect(removed.out).toEqual([`deleted ${newest!.name}`]);
+    expect((await vibem(['backup', 'rm', newest!.name])).code).not.toBe(0);
   });
 });
 

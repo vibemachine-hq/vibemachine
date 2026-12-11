@@ -8,12 +8,13 @@ import { memoryDb } from '../../test/db.js';
 import { AccountService } from '../accounts/index.js';
 import type { MasterDatabase } from '../db/index.js';
 import { EventBus } from '../events/bus.js';
+import { FULL_GATE_STEP } from '../prompts/builder.js';
 import { effectiveHarness } from '../prompts/preview.js';
 import { SecretVault } from '../secrets/vault.js';
 import { RunService, type RunDispatcher } from './service.js';
 import { testRoleFor } from './test-gate.js';
 
-const FULL_GATE = "Run the project's full test suites (unit, integration, e2e) and its quality gate.";
+const FULL_GATE = FULL_GATE_STEP;
 
 let mdb: MasterDatabase;
 let svc: RunService;
