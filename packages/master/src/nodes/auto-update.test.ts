@@ -20,8 +20,9 @@ const master: MasterBuild = { version: '0.4.0', commit: C1, dirty: false, releas
 describe('autoUpdateState (VM-438)', () => {
   const live = { commit: C2 };
 
-  it('off by default; no target without a clean, stamped master build', () => {
-    expect(autoUpdateState({ node: node(undefined), live, master })).toEqual({
+  it('follow_master by default (VM-1593); off; no target without a clean, stamped master build', () => {
+    expect(autoUpdateState({ node: node(undefined), live, master }).channel).toBe('follow_master');
+    expect(autoUpdateState({ node: node('off'), live, master })).toEqual({
       channel: 'off',
       current: { version: '0.4.0', commit: C2 },
       target: null,

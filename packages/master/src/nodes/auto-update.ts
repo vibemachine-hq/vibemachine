@@ -1,12 +1,13 @@
 /**
  * Node auto-update, part A (task VM-438 of VM-199): what a node should run and whether it does. Channels
- * (`maintenance.auto_update`): `off`; `latest` = the master's own build (version + commit); `stable` = the same, but
+ * (`maintenance.auto_update`): `off`; `latest` and `follow_master` (VM-1593, the default) = the master's own build
+ * (version + commit); `stable` = the same, but
  * only when that build is a tagged release (`v<version>`, `build-info.json` `release`). A target exists only when the
  * master runs a published release image (VM-1333): that multi-arch ref is every node's target. A master on a local
  * build has none — VibeMachine images are never built on nodes (VM-1581). Pure: the caller passes the master's build
  * and the node's hello. Applying an update is part B (VM-439) and the trigger part C (VM-440).
  */
-import { nodeSetting, publishedImage, type Node, type NodeAutoUpdate } from '@vibem/shared';
+import { JOB_TERMINAL, nodeSetting, publishedImage, type Job, type Node, type NodeAutoUpdate } from '@vibem/shared';
 
 export interface MasterBuild {
   version: string;
@@ -64,4 +65,36 @@ export function autoUpdateState({ node, live, master }: AutoUpdateInput): NodeAu
   if (current.version === target.version && current.commit === target.commit) return at('up to date', false);
   const from = current.commit ? `${current.version} (${short(current.commit)})` : `${current.version} (build unknown)`;
   return at(`runs ${from}; ${target.version} (${short(target.commit)}) is available`, true);
+}
+
+/**
+ * The state a node view shows for `follow_master` (VM-1593), from the node's latest `node.update` job: a job in flight
+ * aimed at the target is the update in progress (since the job was queued: it may still wait for active runs); a failed
+ * or cancelled one aimed at the target blocks it (no update offered by itself, so the node counts as behind).
+ */
+export function withUpdateJob(state: NodeAutoUpdate, job: Job | null): NodeAutoUpdate {
+  if (state.channel !== 'follow_master' || !state.target || !job) return state;
+  const aimed = (job.params as { target_commit?: unknown }).target_commit === state.target.commit;
+  if (!(JOB_TERMINAL as readonly string[]).includes(job.status)) {
+    return aimed || state.update_available
+      ? {
+          ...state,
+          in_progress: state.in_progress ?? {
+            version: state.target.version,
+            commit: state.target.commit,
+            since: job.created_at,
+          },
+        }
+      : state;
+  }
+  if (aimed && job.status !== 'succeeded' && state.update_available) {
+    return {
+      ...state,
+      update_available: false,
+      reason:
+        `the automatic update to ${state.target.version} (${short(state.target.commit)}) failed (job ${job.id}): it ` +
+        'is tried again with the next master version, or update the node by hand',
+    };
+  }
+  return state;
 }

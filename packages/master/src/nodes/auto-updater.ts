@@ -10,8 +10,14 @@
  * `node.auto_update.finished`, its health item resolved. Failure — the node refused (pull, no socket, …) or it is not
  * back on the target within 10 min (the helper rolled back or the node is down) — leaves the old version running, uncordons it, records `node.auto_update.failed` and raises the
  * health item `node-auto-update:<node id>`.
+ *
+ * `follow_master` (VM-1593, the default channel) instead queues the `node.update` job as soon as the master's build
+ * differs, at any time: the job cordons the node (no new runs) and waits for its active runs, pulls the master's
+ * published images, swaps the container, smoke-tests it and restores the old container on failure; its outcome is an
+ * inbox item only when it failed. A target build whose automatic job failed is not tried again by itself: the next
+ * attempt comes with a new master build, or after someone updates the node by hand.
  */
-import { isTestNode, inWorkWindows, nodeSetting, type Node } from '@vibem/shared';
+import { JOB_TERMINAL, isTestNode, inWorkWindows, nodeSetting, type Job, type Node } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import { HealthItems } from '../inbox/health.js';
@@ -34,6 +40,26 @@ export interface NodeAutoUpdaterDeps {
   now?: () => number;
   /** The updates digest (VM-486): a finished auto-update is a line of the day's summary, not an item of its own. */
   digest?: Pick<UpdateDigest, 'applied'>;
+  /** The `node.update` jobs (VM-1593, channel `follow_master`); without them `follow_master` acts like `latest`. */
+  updateJobs?: {
+    latestJob(nodeId: string): Job | null;
+    enqueueAuto(nodeId: string, target: { version: string; commit: string }): Job;
+  };
+}
+
+/** What a node's latest `node.update` job means for an automatic update to `targetCommit` (VM-1593). */
+export interface AutoJobState {
+  /** A job of the node is queued or running. */
+  active: Job | null;
+  /** The latest job aimed at this build failed (or was cancelled): not retried by itself. */
+  failed: Job | null;
+}
+
+export function autoJobState(job: Job | null, targetCommit: string): AutoJobState {
+  if (!job) return { active: null, failed: null };
+  if (!(JOB_TERMINAL as readonly string[]).includes(job.status)) return { active: job, failed: null };
+  const aimed = (job.params as { target_commit?: unknown }).target_commit === targetCommit;
+  return { active: null, failed: aimed && job.status !== 'succeeded' ? job : null };
 }
 
 interface Pending {
@@ -125,6 +151,10 @@ export class NodeAutoUpdater {
     });
     const target = state.target;
     if (!state.update_available || !target) return;
+    if (state.channel === 'follow_master' && this.deps.updateJobs) {
+      this.follow(node, target, state.current);
+      return;
+    }
     const now = this.now();
     const last = this.attempts.get(node.id);
     if (last && last.commit === target.commit && now - last.at < AUTO_UPDATE_RETRY_MS) return;
@@ -163,6 +193,29 @@ export class NodeAutoUpdater {
     } catch (err) {
       this.uncordon(this.deps.repos.nodes.get(node.id) ?? node);
       this.fail(node, p, err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  /**
+   * `follow_master` (VM-1593): queue the `node.update` job (it drains the node itself) unless one runs or the latest one
+   * for this build failed.
+   */
+  private follow(node: Node, target: { version: string; commit: string; image: string }, from: object): void {
+    const jobs = this.deps.updateJobs!;
+    const { active, failed } = autoJobState(jobs.latestJob(node.id), target.commit);
+    if (active || failed) return;
+    try {
+      const job = jobs.enqueueAuto(node.id, target);
+      this.publish('node.auto_update.started', node, `node ${node.name} follows the master to ${label(target)}`, {
+        channel: 'follow_master',
+        from,
+        version: target.version,
+        commit: target.commit,
+        image: target.image,
+        job_id: job.id,
+      });
+    } catch {
+      // A manual update queued meanwhile, the node gone: the next tick looks again (no event per tick).
     }
   }
 

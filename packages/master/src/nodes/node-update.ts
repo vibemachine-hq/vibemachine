@@ -19,6 +19,11 @@
  *            the node back to ready on success.
  *
  * The master's in-process node runs the master's own image: a no-op.
+ *
+ * Automatic updates (VM-1593, channel `follow_master`) queue the same job ({@link NodeUpdates.enqueueAuto}, params
+ * `auto: true`): a success is a line of the updates digest instead of an inbox item; a failure is one item for the node
+ * and that build ("Automatic update of <node> to <version> failed"), which the auto-updater does not retry. Every job
+ * records the master build it aimed at (`target_commit`).
  */
 import {
   JOB_TERMINAL,
@@ -44,6 +49,7 @@ import type { EventBus } from '../events/index.js';
 import type { JobContext, JobRunner, JobService } from '../jobs/service.js';
 import type { MasterBuild } from './auto-update.js';
 import type { NodeService, ProtocolMismatch } from './service.js';
+import type { UpdateDigest } from '../updates/digest.js';
 
 export const NODE_UPDATE_JOB = 'node.update';
 /** The node must have picked up the offer / come back on the new image within this time. */
@@ -229,6 +235,8 @@ export interface NodeUpdatesDeps {
   events?: Pick<EventBus, 'publish'>;
   allowInsecure?: boolean;
   now?: () => number;
+  /** The updates digest (VM-486): a successful automatic update is a line of it (VM-1593). */
+  digest?: Pick<UpdateDigest, 'applied'>;
   /** Poll interval (tests). */
   pollMs?: number;
 }
@@ -307,7 +315,11 @@ export class NodeUpdates {
         kind: NODE_UPDATE_JOB,
         scope: 'node',
         node_id: node.id,
-        params: { node_id: node.id, force: body.force === true } as JsonObject,
+        params: {
+          node_id: node.id,
+          force: body.force === true,
+          target_commit: this.deps.build().commit,
+        } as JsonObject,
         max_attempts: 1,
         created_by: actor,
       },
@@ -316,18 +328,46 @@ export class NodeUpdates {
     return { job_id: job.id, job };
   }
 
+  /**
+   * The automatic update of a `follow_master` node (VM-1593): the same job, `auto: true`, created by `system`. Throws
+   * like {@link enqueue} (an update already running, not connected, a local build).
+   */
+  enqueueAuto(jobs: Pick<JobService, 'enqueue'>, nodeId: string, target: { version: string; commit: string }): Job {
+    const node = this.deps.nodes.load(nodeId);
+    if (!this.deps.refs()) throw HttpError.conflict(LOCAL_BUILD_MESSAGE, { reason: 'local_build' });
+    if (this.deps.nodes.inProcess(node.id)) throw HttpError.conflict('in-process node', { reason: 'in_process' });
+    const { job } = jobs.enqueue(
+      {
+        kind: NODE_UPDATE_JOB,
+        scope: 'node',
+        node_id: node.id,
+        params: {
+          node_id: node.id,
+          force: false,
+          auto: true,
+          target_version: target.version,
+          target_commit: target.commit,
+        } as JsonObject,
+        max_attempts: 1,
+        created_by: 'system',
+      },
+      { reuseActive: true },
+    );
+    return job;
+  }
+
   runner(): JobRunner {
     return async (ctx) => {
-      const p = ctx.params as { node_id: string; force?: boolean };
+      const p = ctx.params as { node_id: string; force?: boolean; auto?: boolean };
       try {
-        return (await this.run(ctx, p.node_id, p.force === true)) as unknown as JsonObject;
+        return (await this.run(ctx, p.node_id, p.force === true, p.auto === true)) as unknown as JsonObject;
       } finally {
         this.deps.nodes.withdrawOffer(p.node_id, 'the update job ended');
       }
     };
   }
 
-  private async run(ctx: JobContext, nodeId: string, force: boolean): Promise<NodeUpdateResult> {
+  private async run(ctx: JobContext, nodeId: string, force: boolean, auto = false): Promise<NodeUpdateResult> {
     const { nodes, repos } = this.deps;
     const node = nodes.load(nodeId);
     const master = this.deps.build();
@@ -465,7 +505,7 @@ export class NodeUpdates {
       ) {
         repos.nodes.setState(node.id, { status: 'ready' });
       }
-      this.report(node, result, null, null);
+      this.report(node, result, null, null, auto ? (ctx.job?.id ?? 'auto') : null);
       ctx.progress(100, 'updated');
       return result;
     } catch (err) {
@@ -482,7 +522,7 @@ export class NodeUpdates {
         ctx.log(`${failureLog.title}:`);
         for (const line of failureLog.lines) ctx.log(`  ${line}`);
       }
-      if (!ctx.signal.aborted) this.report(node, result, why, failureLog);
+      if (!ctx.signal.aborted) this.report(node, result, why, failureLog, auto ? (ctx.job?.id ?? 'auto') : null);
       throw new Error(why, { cause: err });
     }
   }
@@ -670,7 +710,15 @@ export class NodeUpdates {
     return checks;
   }
 
-  private report(node: Node, result: NodeUpdateResult, error: string | null, log: FailureLog | null): void {
+  private report(
+    node: Node,
+    result: NodeUpdateResult,
+    error: string | null,
+    log: FailureLog | null,
+    /** The job of an automatic update (VM-1593); null = by hand. */
+    autoJob: string | null = null,
+  ): void {
+    const auto = autoJob !== null;
     const fromProto = result.from.proto ?? '?';
     const summary = error
       ? `update of ${node.name} to ${buildLabel(result.to)} failed: ${error}`
@@ -687,6 +735,7 @@ export class NodeUpdates {
         to: result.to,
         images: result.images,
         result: error ? 'failed' : 'updated',
+        auto,
         ...(error ? { error: error.slice(0, 2000) } : {}),
       } as unknown as JsonObject,
     });
@@ -702,6 +751,7 @@ export class NodeUpdates {
       );
     for (const old of earlier) {
       const note = error ? 'superseded by a later update attempt' : `${node.name} has been updated since`;
+      if (error && auto && old.title === autoFailTitle(node, result)) continue; // the same build failed again
       const r = this.deps.repos.inbox.update(old.id, {
         status: 'resolved',
         context: `${old.context}\n\nResolved: ${note}.`.slice(0, 20_000),
@@ -716,12 +766,23 @@ export class NodeUpdates {
         });
       }
     }
+    // An automatic update that worked is a line of the day's digest, not an item (VM-1593).
+    if (auto && !error) {
+      this.deps.digest?.applied(node, [
+        `node agent ${buildLabel(result.from)} → ${buildLabel(result.to)} (follows the master)`,
+      ]);
+      return;
+    }
+    // One item per node and build for automatic failures: the auto-updater does not retry that build by itself.
+    if (auto && earlier.some((i) => i.title === autoFailTitle(node, result))) return;
     const item = this.deps.repos.inbox.create({
       type: 'node',
       node_id: node.id,
       dedup_key: key,
       title: (error
-        ? `Update of ${node.name} failed`
+        ? auto
+          ? autoFailTitle(node, result)
+          : `Update of ${node.name} failed`
         : `${node.name} updated ${fromProto} → ${result.to.proto}, smoke ok`
       ).slice(0, 200),
       context: [
@@ -739,6 +800,14 @@ export class NodeUpdates {
                 : []),
               '',
               'The job log on the node page has every step; `docker logs vibem-node` on the machine has the node side.',
+              ...(auto
+                ? [
+                    '',
+                    `This was an automatic update (\`maintenance.auto_update: follow_master\`, job ${autoJob}). It is not tried ` +
+                      'again for this build: the next attempt comes with a new master version, or update the node by ' +
+                      'hand (Update node / `vibem node update`) to retry now. `off` stops automatic updates.',
+                  ]
+                : []),
             ]
           : []),
       ]
@@ -801,4 +870,9 @@ export class NodeUpdates {
 
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+/** The item of a failed automatic update (VM-1593): one per node and build. */
+function autoFailTitle(node: Node, result: NodeUpdateResult): string {
+  return `Automatic update of ${node.name} to ${result.to.version} failed`.slice(0, 200);
 }

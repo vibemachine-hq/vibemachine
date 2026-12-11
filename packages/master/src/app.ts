@@ -5115,6 +5115,16 @@ export async function buildApp({
           build: () => masterBuild,
           ...(bus ? { events: bus } : {}),
           ...(updateDigest ? { digest: updateDigest } : {}),
+          // follow_master (VM-1593): the node.update job (drain, swap, smoke, rollback); the service exists below.
+          ...(jobs
+            ? {
+                updateJobs: {
+                  latestJob: (nodeId: string) => nodeUpdates.latestJob(nodeId),
+                  enqueueAuto: (nodeId: string, target: { version: string; commit: string }) =>
+                    nodeUpdates.enqueueAuto(jobs, nodeId, target),
+                },
+              }
+            : {}),
         });
         // Manual node update (task VM-448): the master's published images (VM-1581), self-replace, verify.
         const allowInsecure = env.nodeSecretsInsecure === true;
@@ -5127,6 +5137,7 @@ export async function buildApp({
           // build has nothing to update to (VM-1581).
           refs: () => publishedNodeRefs(masterBuildInfo.image, env.runImage),
           ...(bus ? { events: bus } : {}),
+          ...(updateDigest ? { digest: updateDigest } : {}),
           allowInsecure,
           now,
         });

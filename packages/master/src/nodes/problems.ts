@@ -4,6 +4,8 @@
  * Nodes list shows the first one and the node page and `vibem node show` all of them.
  */
 import {
+  FOLLOW_MASTER_WAIT_MS,
+  updatesItself,
   NODE_UNREACHABLE_AFTER_MS,
   nodeSetting,
   PROTOCOL_VERSION,
@@ -359,26 +361,32 @@ export function nodeProblems(n: Node, ctx: NodeProblemsContext): NodeProblem[] {
     });
   }
   // A node left on another version after a master update (VM-1333) that auto-update does not move: say why and how.
+  // A follow_master node about to update itself is not behind (VM-1593) — unless it waits over 2 h for its runs.
+  const following = updatesItself(n.auto_update, ctx.now);
+  const waitingLong = n.auto_update?.channel === 'follow_master' && !!n.auto_update.in_progress && !following;
   const behind =
     !!ctx.masterVersion &&
     !!n.vibem_version &&
     n.vibem_version !== ctx.masterVersion &&
     n.role !== 'master+node' &&
     n.cordon_reason !== 'protocol_mismatch' &&
-    !n.auto_update?.update_available &&
-    !n.auto_update?.in_progress;
+    !following &&
+    (waitingLong || (!n.auto_update?.update_available && !n.auto_update?.in_progress));
   if (behind) {
     add({
       code: 'behind_master',
       severity: 'warning',
       title: `Behind the master — ${n.vibem_version}`,
-      message:
-        `${n.name} runs VibeMachine ${n.vibem_version}, the master ${ctx.masterVersion}, and does not update by ` +
-        `itself: ${n.auto_update?.reason ?? 'auto-update is off'}. Update it on its page (Update node, or ` +
-        `vibem node update ${n.name}), or set its auto-update channel (maintenance.auto_update) to stable or latest.`,
+      message: waitingLong
+        ? `${n.name} runs VibeMachine ${n.vibem_version}, the master ${ctx.masterVersion}: its automatic update has ` +
+          `waited over ${FOLLOW_MASTER_WAIT_MS / 3_600_000} h for its active runs to end (no new runs are placed on ` +
+          `it). Stop them, or update it with force on its page.`
+        : `${n.name} runs VibeMachine ${n.vibem_version}, the master ${ctx.masterVersion}, and does not update by ` +
+          `itself: ${n.auto_update?.reason ?? 'auto-update is off'}. Update it on its page (Update node, or ` +
+          `vibem node update ${n.name}), or set its auto-update channel (maintenance.auto_update) to follow_master.`,
     });
   }
-  if (n.auto_update?.update_available) {
+  if (n.auto_update?.update_available && !following) {
     add({
       code: 'node_image_outdated',
       severity: 'info',
