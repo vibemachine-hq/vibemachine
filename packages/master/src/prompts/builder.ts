@@ -202,12 +202,6 @@ function devSteps(o: Builder['dev'], reviewGate = true): HarnessBlock {
           'a time in the foreground.'
       : 'Before each commit typecheck and lint the changed files.',
   );
-  parts.push(
-    'For unit tests, use the shared memoryDb template and fake clocks; buildApp() once per file unless a test moves ' +
-      'the clock or global config. Use a real master + node or scenario world only for behavior crossing the node ' +
-      'channel or real processes. Add rights checks as rows in rights.e2e / scope-matrix, never use fixed sleeps, ' +
-      'and investigate any test file taking over 20 s alone.',
-  );
   if (o.verification === 'full') parts.push('Run the full unit suite once before you finish.');
   if (o.full_gate === 'always') {
     parts.push("Run the project's full quality gate once before you finish and fix what it finds;");

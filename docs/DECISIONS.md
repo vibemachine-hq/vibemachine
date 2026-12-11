@@ -4550,3 +4550,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   must not let merge/tag/schedule triggers deploy twice; the import note names them. Links travel only for repos kept on
   the same remote, which also stops the issue intake from re-filing their open issues. Chat requests, config-sync state
   and `answered:` follow-ups stay behind as live state; SPEC §17.16 lists what stays.
+- **2026-12-11 — Project-specific test rules stay out of the generic dev harness (task VM-1547).** VM-1498 put this
+  repo's unit-test rules (memoryDb template, rights.e2e rows, …) into the dev harness every project's runs get, which
+  broke its token budget and its fingerprint list in the Nightly. They live in `CLAUDE.md` only; the VM-1498 prompt's
+  fingerprint stays upgradable. Also: a backup with nothing to back up (or an unknown built-in repo) fails at once
+  instead of retrying (`permanent`), so `vibem backup --wait` no longer polls through the retry delay.

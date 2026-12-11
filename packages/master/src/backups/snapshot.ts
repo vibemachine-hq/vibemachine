@@ -307,9 +307,9 @@ export async function createBackup(opts: CreateBackupOptions): Promise<CreateBac
     }
     if (repos) {
       const missing = repos.filter((r) => !existsSync(join(partial, 'git', 'repos', `${r}.git`)));
-      if (missing.length > 0) throw new Error(`no built-in git repo ${missing.join(', ')}`);
+      if (missing.length > 0) throw permanent(`no built-in git repo ${missing.join(', ')}`);
     }
-    if (held.size === 0) throw new Error('nothing to back up: the chosen parts are empty here');
+    if (held.size === 0) throw permanent('nothing to back up: the chosen parts are empty here');
     const vaultKey: BackupManifest['vault_key'] =
       opts.vaultKey === 'data_dir' ? (held.has('vault_key') ? 'included' : 'excluded') : opts.vaultKey;
     const manifest: BackupManifest = {
@@ -726,4 +726,9 @@ async function sha256(file: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest('hex');
+}
+
+/** A failure a retry cannot fix (the job service fails the job at once, VM-1547). */
+function permanent(message: string): Error {
+  return Object.assign(new Error(message), { permanent: true });
 }

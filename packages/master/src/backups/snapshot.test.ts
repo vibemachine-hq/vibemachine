@@ -228,6 +228,8 @@ describe('backup parts (VM-1530)', () => {
     // Unknown repos and empty selections fail and leave nothing behind.
     await expect(createBackup(base({ parts: ['git'], repos: ['nope'] }))).rejects.toThrow(/no built-in git repo nope/);
     await expect(createBackup(base({ parts: ['registry'] }))).rejects.toThrow(/nothing to back up/);
+    // A retry cannot help: the job fails at once (VM-1547: `--wait` polled through the retry delay into the rate limit).
+    await expect(createBackup(base({ parts: ['registry'] }))).rejects.toMatchObject({ permanent: true });
     expect(readdirSync(join(data, 'backups'))).toEqual([info!.name]);
     // With the key in, it is sensitive.
     const full = await createBackup(base());
