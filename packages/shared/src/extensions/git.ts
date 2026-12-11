@@ -369,6 +369,15 @@ export interface CiRunInfo {
   sha: string;
   /** What started it: push, schedule, workflow_dispatch, … */
   event: string;
+  /** The repo the run's code came from (`owner/name`), when the host says. */
+  head_repo?: string;
+  /**
+   * The code came from another repo than the one the run belongs to: a pull request from a fork (VM-1538: its output is
+   * untrusted). Absent when the host does not say.
+   */
+  fork?: boolean;
+  /** Who started it (the host's login), when the host says. */
+  actor?: string;
   /** queued, in_progress, waiting, requested, pending or completed (the host's word). */
   status: string;
   /** success, failure, cancelled, skipped, timed_out, … once completed, else null. */

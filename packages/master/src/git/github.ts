@@ -1198,6 +1198,10 @@ interface GhWorkflowRun {
   status?: string | null;
   event?: string | null;
   path?: string | null;
+  head_repository?: { full_name?: string | null } | null;
+  repository?: { full_name?: string | null } | null;
+  actor?: { login?: string | null } | null;
+  triggering_actor?: { login?: string | null } | null;
   run_attempt?: number | null;
 }
 
@@ -1225,6 +1229,18 @@ interface GhJob {
   steps?: { name?: string; conclusion?: string | null }[] | null;
 }
 
+/** Where a run's code came from and who started it (VM-1538: a fork's output is untrusted). */
+function ciOrigin(r: GhWorkflowRun): Pick<CiRunInfo, 'head_repo' | 'fork' | 'actor'> {
+  const head = r.head_repository?.full_name ?? '';
+  const own = r.repository?.full_name ?? '';
+  const actor = r.triggering_actor?.login ?? r.actor?.login ?? '';
+  return {
+    ...(head ? { head_repo: head } : {}),
+    ...(head && own ? { fork: head.toLowerCase() !== own.toLowerCase() } : {}),
+    ...(actor ? { actor } : {}),
+  };
+}
+
 /** A GitHub run as {@link CiRunInfo} (VM-1470). */
 function ciRunOf(r: GhWorkflowRun, failedJobs: string[] = []): CiRunInfo {
   const status = r.status ?? 'unknown';
@@ -1241,6 +1257,7 @@ function ciRunOf(r: GhWorkflowRun, failedJobs: string[] = []): CiRunInfo {
     branch: r.head_branch ?? '',
     sha: r.head_sha ?? '',
     event: r.event ?? '',
+    ...ciOrigin(r),
     status,
     conclusion: done ? (r.conclusion ?? null) : null,
     url: r.html_url ?? '',

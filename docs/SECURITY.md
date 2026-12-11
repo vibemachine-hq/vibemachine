@@ -62,7 +62,9 @@ Supported versions: security fixes go into the newest release (`0.5.x` at the mo
 - **B4 session ⇄ internet / MCP / dependencies.** The agent reads untrusted text (web pages, issues, dependency
   READMEs, MCP tool output) and runs untrusted code (package install scripts, MCP servers). Today the session has full
   bridge networking by default; the run network policy (task 178: `full | allowlist | none`, internal network + egress-proxy sidecar, `planRunNetwork`) exists in the runtime and is wired into run start with task 42. Its VibeMachine API access is limited by its run token
-  (project-confined, dies at run end) and runaway guards.
+  (project-confined, dies at run end) and runaway guards. Untrusted integration results hold the run's merge for the
+  owner (VM-856); CI output counts as the project's own only for runs started by push, schedule or workflow_dispatch of
+  the repo itself on a protected ref — never a fork pull request's (VM-1538, `git/ci-trust.ts`).
 
 ## 3. Threats and controls
 

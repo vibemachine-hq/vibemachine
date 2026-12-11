@@ -799,6 +799,39 @@ describe('held merges of runs that worked on untrusted input (VM-856)', () => {
     expect(cards[0]!.context).toContain('- integration hub issue.show on acme/shop');
   });
 
+  it('CI logs (VM-1538): our own Nightly on develop merges normally, a fork PR run is held with the reason per source', async () => {
+    const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Fix the Nightly' } as never);
+    const ciLogs = (runId: string, untrusted: boolean, reason: string) =>
+      events.publish({
+        type: 'integration.called',
+        actor: `run:${runId}`,
+        project_id: projectId,
+        run_id: runId,
+        summary: 'integration github-hq ci.logs on workspace: ok',
+        data: {
+          integration: 'github-hq',
+          op: 'ci.logs',
+          target: 'workspace',
+          status: 'ok',
+          untrusted,
+          trust_reason: reason,
+        },
+      });
+    const own = endedRun('succeeded', ['lib'], 'dev', [task.id]);
+    ciLogs(own.id, false, 'CI run 1: schedule on develop');
+    git.mergeOutcomes.set(`p-lib:vibem/run-${own.id}`, { status: 'fast_forward', sha: 'f1' });
+    expect((await held.afterRun(own)).map((r) => r.result.status)).toEqual(['fast_forward']);
+    expect(cards).toEqual([]);
+
+    const fork = endedRun('succeeded', ['lib'], 'dev', [task.id]);
+    ciLogs(fork.id, true, 'CI run 2: pull_request from fork mallory/vm');
+    const [m] = await held.afterRun(fork);
+    expect(m!.result.status).toBe('held');
+    expect(cards[0]!.context).toContain(
+      '- integration github-hq ci.logs on workspace — CI run 2: pull_request from fork mallory/vm',
+    );
+  });
+
   it('a run that called an untrusted MCP tool is held, even when the tool answered with an error (VM-1306)', async () => {
     const task = mdb.repos.tasks.create({ project_id: projectId, title: 'Look up the docs' } as never);
     const run = endedRun('succeeded', ['lib'], 'dev', [task.id]);

@@ -2198,7 +2198,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   diff summary (commits per repo and `git diff --stat` from the merge-scan cache), the run summary and each task's
   handoff (its test and gate results). **Merge** completes the hold task and merges the held repos (the secret scan
   still runs); **Decline** cancels it and rejects the run's tasks in review/verified with the owner's note. Pull
-  requests and workspace terminals are not held; trusted runs merge as before.
+  requests and workspace terminals are not held; trusted runs merge as before. Each untrusted source on the card says
+  why (VM-1538): an op's own verdict (`trust_reason` of `integration.called`), else "text from outside the project" or
+  "answers of an MCP server not marked trusted".
+- **Trusted CI output (task VM-1538):** the CI ops `ci.runs`, `ci.run` and `ci.logs` judge each answer instead of
+  being untrusted as a whole (`git/ci-trust.ts`). A CI run is trusted when it was started by `push`, `schedule` or
+  `workflow_dispatch` (only the repo's writers or its own schedule start these), its code came from the repo itself
+  (`CiRunInfo.fork` false or unknown) and its ref is protected: the repo's `default_branch` or `merge_to`, `main`,
+  `master`, or a release tag (`v1.2.3`, `v1.2.3-nightly.20261210`). An answer is trusted when every run in it is; a
+  fork pull request's run, any `pull_request*`/`issue_comment`/`workflow_run` run and runs on other branches stay
+  untrusted (their output can carry attacker text). `integration.called` carries the verdict's `trust_reason` either
+  way (`CI run 9: schedule on develop by octo`, `CI run 12: pull_request from fork mallory/vm`). So a run that reads
+  the Nightly's logs on develop merges normally. The CI-failure intake applies the same rule (§17.13).
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
@@ -4285,7 +4296,13 @@ flaky tests, the e2e-select and gate summaries, vitest's FAIL lines, `##[error]`
 failed read is tried again on the next report). The section also lists the job's check-run annotations (VM-1469, at
 most 30: the steps' `::error`/`::warning`s — the gate emits one per failed or flaky e2e test), which need only Checks:
 Read, so a task names the failing tests even while the App lacks Actions: Read (the section then says why the log is
-missing). `vibem ci logs` reads any run's logs the same way (§17.44.6).
+missing). `vibem ci logs` reads any run's logs the same way (§17.44.6). A failed `workflow_job`/`workflow_run` delivery
+is judged like CI output agents read (VM-1538, §6.5 "Trusted CI output"): its run (the payload's `workflow_run`, else
+read with `ciRun`) must be a trusted one — on the head branch of a pull request VibeMachine opened only a fork's run is
+refused — else the delivery is ignored (`untrusted CI run: <reason>`), so a fork's pull request from a branch named
+`develop` files no task and attaches no log; when the run cannot be read (no Actions: Read, Gitea), only a failure at
+the branch's current head counts. The provider sync's polling reads the checks of the branch head itself and is
+unchanged.
 Branch pushes (Gitea/GitHub `push`, GitLab `object_kind` `push`; tags ignored; an all-zero sha or GitHub's
 `created`/`deleted` = no commit on that side) publish `repo.pushed {repo_id, repo, branch, before, after}` like the
 generic-remote poller (§17.33): run branches are answered `accepted: false` at once; the rest is checked about 5 s

@@ -4526,3 +4526,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   test plus the tests the change affects (each once); when the affected tests cannot be told it runs `@smoke` only.
   The full suite (`VIBEM_GATE_E2E=all`) runs in the GitHub Nightly gate, whose failures the CI-failure intake
   (VM-1382/VM-1402) files as tasks; its JSON reports are kept as a workflow artifact.
+- **2026-12-11 — CI output of our own workflows on protected refs is trusted (task VM-1538).** Since `vibem ci logs`
+  (VM-1382) every run that read CI logs had its merge held as untrusted input (VM-856), although the logs were output of
+  the project's own code on develop/main (controller review of the held runs of 2026-12-10). Now the CI ops judge each
+  answer: a CI run started by `push`, `schedule` or `workflow_dispatch` of the repo itself (not a fork) on its default
+  or merge branch, `main`, `master` or a release tag `v…` is trusted; everything else — fork pull requests, other
+  `pull_request*` events, other branches — stays untrusted and holds the merge. Only writers of the repo (or its own
+  schedule) can start trusted runs, which is the same trust their pushes already have. No actor allow-list: the host
+  does not tell the project's App/owner apart reliably, and a writer can push code anyway. The untrusted-merge card says
+  why each source is untrusted. The CI-failure intake follows the same rule: a fork's failed workflow job, even on a
+  branch named `develop`, files no task (when its run cannot be read, only a failure at the branch head counts).

@@ -12,6 +12,8 @@
  * - **Audit**: every call, refused ones included, publishes `integration.called {integration, op, target, status, ms}`
  *   (never args or bodies); runs are rate-limited per minute.
  * - **Untrusted**: results carry text from outside (issue bodies, comments): marked `untrusted` (VM-844), redacted.
+ *   An op with a `trust` verdict judges its answer instead (VM-1538: CI output of the project's own workflows on
+ *   protected refs is trusted, a fork pull request's is not); the audit event carries the verdict's reason.
  */
 import {
   INTEGRATION_ROLE_NAMES,
@@ -25,6 +27,7 @@ import {
   type IntegrationOpResult,
   type IntegrationOpTarget,
   type JsonObject,
+  type Repo,
 } from '@vibem/shared';
 import type { PermissionService } from '../auth/permissions.js';
 import { AskRequired, permissionDenied } from '../auth/permissions.js';
@@ -35,6 +38,7 @@ import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
 import type { EventBus } from '../events/index.js';
 import { CI_TAIL_DEFAULT, CI_TAIL_MAX, readCiLogs } from '../git/ci-logs.js';
+import { ciResultTrust, protectedRefs, type CiTrust } from '../git/ci-trust.js';
 import { remoteName } from '../git/provider-sync.js';
 import type { IntegrationService } from './service.js';
 
@@ -78,8 +82,23 @@ const numberArg = (what: string): IntegrationOpArg => ({
   description: `${what} number`,
 });
 
+/** Where a `target: repo` op acted, for its trust verdict: the repo's name at the provider and its record. */
+export interface OpTrustContext {
+  repo: string;
+  record: Pick<Repo, 'default_branch' | 'merge_to'> | undefined;
+}
+
+/**
+ * An op as the master runs it: `trust` (VM-1538) judges one answer — trusted or not, and why — instead of the op's
+ * fixed `untrusted` flag.
+ */
+export type OpDef = IntegrationOpDef & { trust?: (result: unknown, ctx: OpTrustContext) => CiTrust };
+
 /** A generic git op and whether a provider implements it. */
-export type GitOpDef = IntegrationOpDef & { has: (g: GitProvider) => boolean };
+export type GitOpDef = OpDef & { has: (g: GitProvider) => boolean };
+
+/** CI answers (`ci.runs`, `ci.run`, `ci.logs`): trusted for the project's own workflows on protected refs. */
+const ciTrust = (result: unknown, ctx: OpTrustContext) => ciResultTrust(result, protectedRefs(ctx.record));
 
 /** The generic git ops over a {@link GitProvider} (whatever of them the provider implements). */
 export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[] {
@@ -167,6 +186,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
     {
       name: 'ci.runs',
       kind: 'git',
+      trust: ciTrust,
       summary: 'CI workflow runs of a repo in any state, newest first (GitHub Actions)',
       write: false,
       target: 'repo',
@@ -187,6 +207,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
     {
       name: 'ci.run',
       kind: 'git',
+      trust: ciTrust,
       summary: 'One CI workflow run: status, conclusion, duration, failed jobs',
       write: false,
       target: 'repo',
@@ -197,6 +218,7 @@ export function gitOps(git: (cfg: IntegrationConfig) => GitProvider): GitOpDef[]
     {
       name: 'ci.logs',
       kind: 'git',
+      trust: ciTrust,
       summary:
         "A CI run's job logs: the last lines and the highlights (failed tests, summaries, errors) of its failed jobs " +
         '(or the named one)',
@@ -415,9 +437,9 @@ export class IntegrationOpsService {
   }
 
   /** Every op of an integration with how to run it. */
-  private catalog(row: IntegrationRow): IntegrationOpDef[] {
+  private catalog(row: IntegrationRow): OpDef[] {
     const adapter = this.deps.integrations.adapter(row.provider);
-    const out = new Map<string, IntegrationOpDef>();
+    const out = new Map<string, OpDef>();
     for (const op of adapter?.ops ?? []) if (row.kinds.includes(op.kind)) out.set(op.name, op);
     if (row.kinds.includes('git')) {
       const facet = adapter?.facets?.git;
@@ -511,6 +533,8 @@ export class IntegrationOpsService {
       target: string | null;
       /** The result carries text from outside (VM-844); a run that read it has its merge held (VM-856). */
       untrusted?: boolean;
+      /** Why the result was (not) trusted, when the op judged it (VM-1538). */
+      trust_reason?: string | null;
     },
     projectId: string | null,
     status: string,
@@ -524,6 +548,7 @@ export class IntegrationOpsService {
       status,
       ms,
       untrusted: entry.untrusted ?? false,
+      ...(entry.trust_reason ? { trust_reason: entry.trust_reason } : {}),
       run_id: caller.grant.kind === 'run' ? caller.grant.run : null,
     };
     this.deps.events?.publish({
@@ -572,7 +597,7 @@ export class IntegrationOpsService {
 
   /** `target: repo`: the project's repo (by name or id) hosted on this integration → its name at the provider. */
   private target(row: IntegrationRow, op: IntegrationOpDef, args: Record<string, unknown>, projectId: string | null) {
-    if (op.target !== 'repo') return { target: {}, label: null };
+    if (op.target !== 'repo') return { target: {}, label: null, record: undefined };
     if (!projectId) {
       throw HttpError.badRequest(`${op.name} acts on a project's repo: give the project`, { field: 'project' });
     }
@@ -607,7 +632,7 @@ export class IntegrationOpsService {
       });
     }
     delete args.repo;
-    return { target: { repo: name }, label: repo.name };
+    return { target: { repo: name }, label: repo.name, record: repo };
   }
 
   /**
@@ -670,6 +695,7 @@ export class IntegrationOpsService {
       op: opName,
       target: null as string | null,
       untrusted: false,
+      trust_reason: null as string | null,
     };
     let cfg: IntegrationConfig | undefined;
     try {
@@ -685,7 +711,7 @@ export class IntegrationOpsService {
       entry.untrusted = op.untrusted ?? true;
       this.allowed(caller, op.write, projectId, { throws: true });
       const args = this.args(op, body.args ?? {});
-      const { target, label } = this.target(row, op, args, projectId);
+      const { target, label, record } = this.target(row, op, args, projectId);
       entry.target = label;
       try {
         await this.deps.integrations.prepare(row); // external secret refs (VM-852)
@@ -711,9 +737,15 @@ export class IntegrationOpsService {
           reason: 'result_too_large',
         });
       }
+      if (op.trust) {
+        // VM-1538: the op judges this answer (CI output of the project's own workflows on protected refs is trusted).
+        const verdict = op.trust(raw ?? null, { repo: target.repo ?? '', record });
+        entry.untrusted = !verdict.trusted;
+        entry.trust_reason = verdict.reason;
+      }
       const ms = this.now() - started;
       this.audit(caller, actor, entry, projectId, 'ok', ms);
-      return { integration: row.name, op: op.name, untrusted: op.untrusted ?? true, result: JSON.parse(text), ms };
+      return { integration: row.name, op: op.name, untrusted: entry.untrusted, result: JSON.parse(text), ms };
     } catch (err) {
       const status = err instanceof HttpError ? `${err.statusCode} ${err.code}` : 'error';
       this.audit(caller, actor, entry, projectId, status, this.now() - started);
