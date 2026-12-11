@@ -454,7 +454,7 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
         ? {
             smokeRun: async () => ({
               ok: false,
-              runtime: 'docker' as const,
+              runtime: 'replay',
               image: null,
               exit_code: 1,
               output: [],
