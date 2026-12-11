@@ -576,7 +576,7 @@ export function Tokens({ creating, onCreating }: { creating: boolean; onCreating
   const scopeLabel = (s: string) => {
     if (!s.startsWith('controller:')) return s;
     const subject = s.slice('controller:'.length);
-    if (subject === 'global') return 'global controller';
+    if (subject === 'global') return 'Controller';
     return `controller · ${(projects.data ?? []).find((p) => p.id === subject)?.slug ?? subject.slice(-6)}`;
   };
   return (
@@ -819,7 +819,7 @@ function CreateTokenDialog({ onClose, onCreated }: { onClose: () => void; onCrea
             <span className="text-[12px] text-tx3">Scope</span>
             <select aria-label="Token scope" value={scope} onChange={(e) => setScope(e.target.value)} className={field}>
               <option value="owner">owner</option>
-              <option value="controller:global">global controller</option>
+              <option value="controller:global">Controller</option>
               {(projects.data ?? []).map((p) => (
                 <option key={p.id} value={`controller:${p.id}`}>{`controller · ${p.slug}`}</option>
               ))}

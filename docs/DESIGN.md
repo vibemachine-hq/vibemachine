@@ -49,7 +49,11 @@ mono 12, label 11/600 uppercase tracking .06em, micro 10/700 (provenance badge, 
 **Sizes** — control height 32 (desktop) / 44–48 (phone, touch), nav item 34, rail item 40, top bar 58.
 
 ## 3. Layout and navigation
-- **Shell**: left sidebar 232 px (logo, nav, pinned project list, "Global controller" button at the bottom) + main.
+- **Shell**: left sidebar 232 px (logo, nav with **Controller** as its first entry, pinned project list) + main.
+  Naming (VM-1599): the global controller reads **Controller** everywhere in the UI (menu, page, chat, inbox,
+  notifications, settings); "Project controller" keeps its name; ids (`global_controller`, `controller:global`, the
+  `global-controller` project) do not change. It is the first menu entry on desktop and the first row of the phone's
+  More page.
   Projects (task 539): "Pinned" group (owner's order, drag or Alt+↑/↓ to reorder, dashed accent slot while dragging,
   context menu Pin/Unpin · Move up/down · Open board · Project settings), then "Recent" + "All projects (N)"; rows =
   status dot, name, open-inbox badge, run mode, and a 28 px pin/unpin button over the right end on hover or keyboard
@@ -277,7 +281,7 @@ No emoji in UI.
   buttons, type scale.
 
 Navigation added with the second batch (applies to all screens; the first batch's mockups predate it): the global
-rail/sidebar is Dashboard · Inbox · Activity · Projects · Global controller · Nodes · Accounts · Jobs · Settings;
+rail/sidebar is Controller · Dashboard · Inbox · Projects · Nodes · Integrations · Pipelines · Usage · Settings (VM-1599);
 project tabs gain **Workbench** and **Automations** (`ProjectTabs`). The 56 px rail is the user's choice (task 369).
 Since task VM-1006 Activity, Jobs and History & undo are one entry, **Activity · Jobs · History**, at the bottom of the
 sidebar (above About; in More on phones), opening one page with the three as tabs: `/activity`, `/activity/jobs`,
@@ -385,7 +389,7 @@ palette still jumps to Activity, Jobs and History by name.
   pagination).
 - **Search + palette** (`Search`): large query field with count + latency, type tabs with counts, `SearchResult`
   list with highlighted snippets, filter card (projects, date). `CommandPalette` overlay (Tweak `palette`).
-- **Global controller** (`GlobalController`): Controller layout with scope `controller:global`; example
+- **Controller** (the global controller, `GlobalController`; VM-1599): Controller layout with scope `controller:global`; example
   `ProposalCard` for a new project (goal, template, milestones, placement incl. a not-yet-exposed USB device, cost
   vs weekly window, questions with defaults); right panel: projects with mode/status pills, counters (inbox, runs,
   jobs, week), node memory bars, scope note.

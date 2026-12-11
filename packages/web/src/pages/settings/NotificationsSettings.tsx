@@ -538,13 +538,12 @@ function TelegramCard({ rows, editing }: { rows: readonly ConfigRow[]; editing: 
             checked={chat}
             onChange={() => stageValue(rows, editing, `${TG}.controller_chat`, !chat)}
           />
-          Chat with the global controller
+          Chat with the Controller
         </label>
         {chat ? (
           <p className="max-w-[72ch] text-tx3">
-            Messages that answer no item go to the global controller; its replies come back here. Approvals and
-            confirmations it asks for are answered in VibeMachine only. Messages from other chats are ignored and logged
-            in Activity.
+            Messages that answer no item go to the Controller; its replies come back here. Approvals and confirmations
+            it asks for are answered in VibeMachine only. Messages from other chats are ignored and logged in Activity.
           </p>
         ) : null}
         <p className="max-w-[72ch] text-tx3">

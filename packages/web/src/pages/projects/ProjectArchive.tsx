@@ -194,7 +194,7 @@ const REPO_ACTION: Record<ProjectImportResult['repos'][number]['action'], string
   provisioned: 'new empty repo on this master’s git provider',
   kept: 'connected to its remote again',
   remote: 'linked to the given remote',
-  internal: 'the global controller’s workspace on this master',
+  internal: 'the Controller’s workspace on this master',
   skipped: 'not imported (the project keeps its own)',
 };
 
@@ -245,7 +245,7 @@ export function ImportPlan({ result }: { result: ProjectImportResult }) {
               <Pill tone="tx3">{r.role}</Pill>
               <span className="text-tx2">
                 {r.action === 'internal' && r.history
-                  ? 'the global controller’s workspace on this master, its branches replaced by the archived history'
+                  ? 'the Controller’s workspace on this master, its branches replaced by the archived history'
                   : r.history
                     ? 'new repo on this master’s git provider with its history'
                     : REPO_ACTION[r.action]}
@@ -284,7 +284,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
   const [into, setInto] = useState('');
   const [settings, setSettings] = useState<'merge' | 'replace'>('merge');
   const projects = useProjects();
-  // The global controller's workspace (VM-1542) goes into this master's internal project: no name, no prefix.
+  // The Controller's workspace (VM-1542) goes into this master's internal project: no name, no prefix.
   const internal = Boolean(file?.archive.source.internal);
   const body = (dry: boolean) => ({
     archive: file!.archive,
@@ -341,7 +341,7 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
               {run.isPending
                 ? 'Importing…'
                 : internal
-                  ? 'Import into the global controller'
+                  ? 'Import into the Controller'
                   : into
                     ? `Import into ${into}`
                     : 'Import project'}
@@ -382,8 +382,8 @@ export function ImportProjectDialog({ onClose }: { onClose: () => void }) {
         ) : null}
         {internal ? (
           <p className="text-[12px] text-tx2">
-            The global controller’s workspace: it goes into the global controller here (its tasks, memory and prompts
-            are added, its workspace history replaces the one here).
+            The Controller’s workspace: it goes into the Controller here (its tasks, memory and prompts are added, its
+            workspace history replaces the one here).
           </p>
         ) : null}
         {file && !internal ? (

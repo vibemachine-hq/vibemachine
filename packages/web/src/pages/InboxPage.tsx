@@ -346,7 +346,7 @@ export function answerDestination(
   if (item.run_id) return 'Your answer goes back to the run that asked.';
   return item.project_id
     ? "Your answer goes to the project's controller and the linked tasks."
-    : 'Your answer goes to the global controller.';
+    : 'Your answer goes to the Controller.';
 }
 
 // ── Data ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -442,7 +442,7 @@ function useInboxMutations() {
       void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'projects' && q.queryKey[2] === 'controller' });
     },
   });
-  // "Take this check" (task VM-460): an owner check to the global controller's danger session.
+  // "Take this check" (task VM-460): an owner check to the Controller's danger session.
   const take = useMutation({
     mutationFn: (id: string) => api.ops.takeInboxItem({ params: { id } }),
     onSuccess: () => {
@@ -2069,7 +2069,7 @@ function ReloginAction({ accountId, nodeId }: { accountId: string; nodeId: strin
 
 /** A provisioning plan's approval (task VM-205): the session link and the agent message box, when it is one. */
 /**
- * The owner-only value of an item (task VM-437): a join token or bootstrap line the global controller created. Fetched
+ * The owner-only value of an item (task VM-437): a join token or bootstrap line the Controller created. Fetched
  * only when the owner asks for it, never part of the item; gone once the item is closed.
  */
 function SecretSection({ itemId }: { itemId: string }) {
@@ -2146,7 +2146,7 @@ function DetailCard({
   const reviewing = item.status === 'expired' && item.options.length > 0 && item.type !== 'approval';
   const answerable = open || reviewing;
   const { answer, message, resolve, discuss, take } = mutations;
-  // Danger mode (task VM-460): the global controller can take an owner check and run it on the host.
+  // Danger mode (task VM-460): the Controller can take an owner check and run it on the host.
   const dangerMode = danger.data?.active.some((a) => a.switch === 'danger_mode') ?? false;
   const busy = answer.isPending || resolve.isPending;
   const canAnswer = (option !== null || text.trim() !== '') && !(needsText(item, option) && !text.trim());
@@ -2376,7 +2376,7 @@ function DetailCard({
                 type="button"
                 disabled={take.isPending}
                 onClick={() => take.mutate(item.id, { onSuccess: () => void navigate('/controller') })}
-                title="Danger mode: the global controller runs the steps on the host and answers with evidence"
+                title="Danger mode: the Controller runs the steps on the host and answers with evidence"
                 className="inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-[13px] font-semibold hover:bg-s2 max-md:h-12 max-md:w-full max-md:justify-center"
                 style={{ color: 'var(--red)', borderColor: 'color-mix(in srgb, var(--red) 60%, transparent)' }}
               >

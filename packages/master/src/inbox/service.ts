@@ -98,7 +98,7 @@ export interface InboxServiceOptions {
 }
 
 /** Thread note of a taken owner check (task VM-460); the controller's answer must carry evidence. */
-export const TAKEN_NOTE = 'Taken by the global controller (danger mode): it runs the steps and answers with evidence.';
+export const TAKEN_NOTE = 'Taken by the Controller (danger mode): it runs the steps and answers with evidence.';
 
 /** Shortest evidence a controller's answer to an owner check carries (task VM-460): a sentence, not "ok". */
 export const OWNER_CHECK_EVIDENCE_MIN = 40;
@@ -1577,7 +1577,7 @@ export class InboxService {
   private async discussMany(items: InboxItem[], actor: string): Promise<string | null> {
     const first = items[0]!;
     if (items.length === 1) return (await this.discuss(first, actor)).run_id;
-    const target = first.project_id ? 'the project controller' : 'the global controller';
+    const target = first.project_id ? 'the project controller' : 'the Controller';
     const record = (text: string, announce: boolean) =>
       this.atomic(() => {
         for (const item of items) {
@@ -1690,7 +1690,7 @@ export class InboxService {
    * answers it only on the owner's instruction. Returns the controller session's run id when one got the item.
    */
   async discuss(item: InboxItem, actor: string): Promise<{ run_id: string | null }> {
-    const target = item.project_id ? 'the project controller' : 'the global controller';
+    const target = item.project_id ? 'the project controller' : 'the Controller';
     const record = (text: string, announce: boolean) =>
       this.atomic(() => {
         const msg = { by: actor, text, at: this.iso() };
@@ -1739,10 +1739,10 @@ export class InboxService {
       throw new HttpError(
         409,
         'conflict',
-        'the global controller takes owner checks only in danger mode (turn it on: vibem danger on --for 2h)',
+        'the Controller takes owner checks only in danger mode (turn it on: vibem danger on --for 2h)',
       );
     }
-    if (!this.opts.takeWith) throw new HttpError(503, 'unavailable', 'the global controller is not available');
+    if (!this.opts.takeWith) throw new HttpError(503, 'unavailable', 'the Controller is not available');
     const note = (text: string) =>
       this.atomic(() => {
         const current = this.repos.inbox.get(item.id) ?? item;

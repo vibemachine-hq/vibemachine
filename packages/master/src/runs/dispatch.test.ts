@@ -1080,8 +1080,8 @@ describe('NodeRunDispatcher', () => {
       return mdb.repos.runs.get(run.id)!.reason;
     };
     expect(await byWhom('owner')).toBe('stopped by owner');
-    expect(await byWhom(`controller:${project.id}`)).toBe('stopped by controller');
-    expect(await byWhom('controller:global')).toBe('stopped by global controller');
+    expect(await byWhom(`controller:${project.id}`)).toBe('stopped by project controller');
+    expect(await byWhom('controller:global')).toBe('stopped by Controller');
   });
 
   it('a pending stop survives a master restart; a stop without request or node reason is named (VM-1456)', async () => {

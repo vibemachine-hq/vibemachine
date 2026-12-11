@@ -839,9 +839,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       related: ['limits.account_order', 'limits.reserved_accounts'],
     },
     'limits.accounts.global_controller': {
-      label: 'Accounts (global controller)',
+      label: 'Accounts (Controller)',
       description:
-        'The accounts the global controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
+        'The accounts the Controller’s sessions use, in this order (accounts of controller.provider). Empty = ' +
         'the common account order, without reserved accounts.',
       control: { kind: 'account', multiple: true, empty: 'the common account order' },
       effect: 'immediate',
@@ -1077,9 +1077,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'controllers.danger_mode': {
       label: 'Danger mode',
       description:
-        'Danger switch: the global controller acts as you on a host — owner-equivalent rights, its session on the ' +
+        'Danger switch: the Controller acts as you on a host — owner-equivalent rights, its session on the ' +
         'host runtime with full machine access. Only turned on with your password (vibem danger on), for at most ' +
-        '24 hours; it implies "Controllers may do everything" for the global controller.',
+        '24 hours; it implies "Controllers may do everything" for the Controller.',
       control: sw,
       risk: 'dangerous',
       effect: 'immediate',
@@ -1875,9 +1875,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       nullLabel: 'not set',
     },
     'notifications.telegram.controller_chat': {
-      label: 'Chat with the global controller',
+      label: 'Chat with the Controller',
       description:
-        'Messages you write to the bot that answer no item go to the global controller, and its replies come back ' +
+        'Messages you write to the bot that answer no item go to the Controller, and its replies come back ' +
         'to the chat. Approvals and confirmations it asks for are answered in VibeMachine only, never from Telegram.',
       control: sw,
       effect: 'immediate',

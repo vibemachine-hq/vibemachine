@@ -1,5 +1,5 @@
 /**
- * Chat with a controller (task 406: the project's pinned controller; task 418: the global controller): the session's
+ * Chat with a controller (task 406: the project's pinned controller; task 418: the Controller): the session's
  * state, its transcript as a chat (the owner's messages from `run.input` events merged in by time, tool calls
  * collapsed — the run transcript components) and a message box. A message starts a session, goes into the running
  * one or resumes an idle one (`POST …/controller`). Refresh (task 78) ends the session after a summary; the next message
@@ -195,7 +195,7 @@ export function ControllerChat({
   const run = session.data ?? null;
   // Background tasks and the wake-up of the session (task VM-242).
   const activity = useRunActivity(run?.id, run?.status).data;
-  // The project of the history: given (it may arrive after the first render, task VM-613: the global controller's
+  // The project of the history: given (it may arrive after the first render, task VM-613: the Controller's
   // internal project), else the session's (kept after a fresh context leaves no session).
   const [sessionProject, setSessionProject] = useState<string | null>(null);
   useEffect(() => {
@@ -538,7 +538,7 @@ export function ControllerChat({
           style={fill.minHeight ? { minHeight: fill.minHeight } : undefined}
           className="flex min-w-0 flex-col rounded-lg border border-bd bg-s1"
         >
-          {/* Danger mode (task VM-471): only the global controller has it. */}
+          {/* Danger mode (task VM-471): only the Controller has it. */}
           {scope === 'controller:global' ? <DangerModeStrip /> : null}
           {/* The query container is this sticky block, not the card: a container contains its fixed descendants, and the
           card's dialogs (Fresh context, End chat) must cover the page. */}

@@ -124,7 +124,7 @@ function groupName(group: SpendGroup, row: Row, projects: ProjectMap): ReactNode
   if (group === 'mode') return <ModePill mode={row.key} />;
   if (group === 'project') {
     const p = projects.get(row.key);
-    return p ? (p.internal ? 'Global controller' : p.name) : row.label;
+    return p ? (p.internal ? 'Controller' : p.name) : row.label;
   }
   return <span className="font-mono text-[12px]">{row.label}</span>;
 }
@@ -499,7 +499,7 @@ function TopRuns({ win, slug, project }: PeriodProps) {
                         const p = c?.project_id ? projects.get(c.project_id) : undefined;
                         return [
                           g.key,
-                          p ? (p.internal ? 'Global controller' : p.name) : null,
+                          p ? (p.internal ? 'Controller' : p.name) : null,
                           c?.mode ?? null,
                           c?.status ?? null,
                           c?.task?.key ?? null,
@@ -530,7 +530,7 @@ function TopRuns({ win, slug, project }: PeriodProps) {
             const p = c?.project_id ? projects.get(c.project_id) : undefined;
             const href = groupHref('run', g, projects);
             const base = p ? `/projects/${encodeURIComponent(p.slug)}` : null;
-            const name = p ? (p.internal ? 'Global controller' : p.name) : 'Deleted run';
+            const name = p ? (p.internal ? 'Controller' : p.name) : 'Deleted run';
             return (
               <li key={g.key} className="flex min-h-11 items-center justify-between gap-3 px-4 py-2 text-[13px]">
                 <span className="flex min-w-0 flex-1 flex-col gap-0.5">

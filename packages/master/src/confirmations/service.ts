@@ -398,7 +398,7 @@ export class ConfirmationService {
     const who = actor.startsWith('run:')
       ? `${ask ? `A run (${ROLE_LABELS[ask.role]})` : 'A run'} of ${projectName ?? 'the project'}`
       : actor === 'controller:global'
-        ? 'The global controller'
+        ? 'The Controller'
         : `The controller of ${projectName ?? 'the project'}`;
     const lines = [
       `${who} (\`${actor}\`) wants to: **${route.summary}**.`,

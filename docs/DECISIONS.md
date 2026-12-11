@@ -4692,3 +4692,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   "Agent decisions" lines. The item is kept rather than dropped so Change and the task's answered-assumption line work
   as before. The default dev prompt is unchanged (its token budget); the `vibem-protocol` skill and the CLI help name
   `--risky`.
+
+- **2026-12-11 (owner) — The global controller is called "Controller" in the UI and comes first in the menu (task
+  VM-1599).** Owner: "Let's call it just Controller, and keep Project controller as it is"; it should be easier to
+  reach, especially on a phone, without a new button or floating chat. Every text a person reads (menu, page, chat,
+  inbox and notification texts, settings labels, the permission role label) says Controller; internal ids
+  (`global_controller`, `controller:global`, the `global-controller` project), agent prompts and API docs keep their
+  names. It is the first sidebar entry and the first row of the phone's More page. A run another controller stopped
+  now reads "stopped by project controller" next to "stopped by Controller".

@@ -42,7 +42,7 @@ const item: InboxItem = {
 describe('discuss panel data (VM-932)', () => {
   it('names the controller, reads the thread as a conversation, knows when a reply is due', () => {
     expect(controllerName('Shop')).toBe('Shop controller');
-    expect(controllerName(null)).toBe('Global controller');
+    expect(controllerName(null)).toBe('Controller');
     expect(isDiscussed(item)).toBe(true);
     expect(threadView(item.thread, 'Shop controller').map((e) => e.kind)).toEqual([
       'sent',

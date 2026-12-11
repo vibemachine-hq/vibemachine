@@ -1481,7 +1481,7 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
                 project_id: null,
                 project_name: null,
                 until: new Date(Date.now() + 90 * 60_000).toISOString(),
-                banner: 'Danger mode: the global controller acts as you on the host',
+                banner: 'Danger mode: the Controller acts as you on the host',
                 node: null,
               },
             ],

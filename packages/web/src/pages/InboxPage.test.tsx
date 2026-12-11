@@ -355,7 +355,7 @@ describe('inbox helpers (task 67)', () => {
       false,
     );
     expect(answerDestination({ ...question, blocking: false })).toContain('Revisit assumption');
-    expect(answerDestination(proposal)).toBe('Your answer goes to the global controller.');
+    expect(answerDestination(proposal)).toBe('Your answer goes to the Controller.');
     // A design review (VM-218) runs no gate action: Approve lets the implementation start.
     expect(answerDestination({ ...approval, gate: 'design' })).toMatch(/^Approve marks the design done/);
     expect(answerDestination({ ...approval, gate: 'design' })).toContain('Request changes sends it back');
@@ -427,7 +427,7 @@ describe('re-login items (task 555)', () => {
       project_id: null,
       type: 'node',
       title: 'Node join token "deck" for you',
-      context: 'The global controller created a single-use node join token.',
+      context: 'The Controller created a single-use node join token.',
       options: [{ key: 'done', label: 'Done' }],
       default_option: 'done',
       has_owner_value: true,

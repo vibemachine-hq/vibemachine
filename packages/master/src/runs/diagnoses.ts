@@ -262,7 +262,7 @@ export class DiagnosisService {
       cfg.auto_diagnose === 'notify'
         ? null
         : selfFailure
-          ? 'the global controller itself failed'
+          ? 'the Controller itself failed'
           : !controller
             ? 'no controller to diagnose it'
             : sentLastHour >= cfg.diagnoses_per_hour

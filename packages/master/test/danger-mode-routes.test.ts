@@ -165,7 +165,7 @@ describe('danger mode: owner-equivalent global controller (VM-472)', () => {
       ],
       [expect.objectContaining({ danger: true, operation: 'approveProvision', status: 404 }), 'controller:global'],
     ]);
-    expect(events[0]?.summary).toMatch(/\(global controller under danger mode\)$/);
+    expect(events[0]?.summary).toMatch(/\(Controller under danger mode\)$/);
     expect(events[2]?.summary).toMatch(/failed/);
     // Under danger mode the allow_all trail is not written twice.
     expect(mdb.repos.events.list({ type: 'controller.allow_all' } as never)).toEqual([]);

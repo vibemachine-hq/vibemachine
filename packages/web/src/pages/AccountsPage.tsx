@@ -68,7 +68,7 @@ const ROLE_LABEL: Record<string, string> = {
   research: 'research',
   design: 'design',
   controller: 'controller',
-  global_controller: 'global controller',
+  global_controller: 'Controller',
   chat: 'chat',
 };
 

@@ -23,11 +23,15 @@ export interface NavItem {
   badge?: 'inbox';
 }
 
+/**
+ * The Controller (role `global_controller`, VM-1599) comes first: on a phone the More page lists the entries that are not
+ * tabs in this order, so it is the menu's first row; the sidebar shows it on top too.
+ */
 export const NAV: NavItem[] = [
+  { to: '/controller', label: 'Controller', icon: Bot },
   { to: '/', label: 'Dashboard', icon: LayoutDashboard },
   { to: '/inbox', label: 'Inbox', icon: Inbox, badge: 'inbox' },
   { to: '/projects', label: 'Projects', icon: FolderKanban },
-  { to: '/controller', label: 'Global controller', icon: Bot },
   { to: '/nodes', label: 'Nodes', icon: Server },
   { to: '/integrations', label: 'Integrations', icon: Plug },
   { to: '/pipelines', label: 'Pipelines', icon: Workflow },

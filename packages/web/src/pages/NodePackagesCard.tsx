@@ -167,7 +167,7 @@ function ResultDetails({ job, result: r }: { job: Job; result: PackagesUpdateRes
         <p className="text-[12px] text-tx3">
           {`${plural(r.os.pending, 'OS update')} pending${r.os.security ? ` (${r.os.security} security)` : ''}${
             r.os.reboot_required ? ', reboot required' : ''
-          }: ask the global controller to apply them — you approve the exact commands.`}
+          }: ask the Controller to apply them — you approve the exact commands.`}
         </p>
       ) : null}
     </div>

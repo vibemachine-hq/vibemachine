@@ -207,7 +207,7 @@ export function renderDigest(
     }
     lines.push(
       '',
-      'OS updates and reboots change the machine only on your approval: ask the global controller (`vibem node ' +
+      'OS updates and reboots change the machine only on your approval: ask the Controller (`vibem node ' +
         'update <node>` proposes the commands). `maintenance.update_check: false` on a node stops its report.',
     );
   }

@@ -53,7 +53,7 @@ describe('PermissionsSettings (task VM-901)', () => {
     for (const r of ['Dev', 'Par. test', 'Global ctrl.']) expect(html).toContain(`>${r}<`);
     // One select per role × capability, named for screen readers.
     expect(html).toContain('aria-label="Dev runs: tasks.cancel"');
-    expect(html).toContain('aria-label="Global controller: system.manage"');
+    expect(html).toContain('aria-label="Controller: system.manage"');
     // The role column counts its changes; the changed cell is set here and can go back to inherit.
     expect(html).toContain('1 changed');
     expect(html).toContain('inherit (deny)');
