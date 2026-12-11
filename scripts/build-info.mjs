@@ -45,6 +45,11 @@ export function buildInfo() {
   return info;
 }
 
+/** A stamp as the release `version` (VM-1589): commit, dirty and built_at stay. */
+export function restamp(info, version) {
+  return { ...info, version, release: true };
+}
+
 /** `0.4.0+3ecb144f` (`-dirty`), `0.4.0+unknown` (task VM-533; the same rule as `buildIdent` in @vibem/shared). */
 export function buildIdent(info = buildInfo()) {
   const sha = info.commit ? info.commit.slice(0, 8) : null;
@@ -65,8 +70,19 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(buildIdent({ version: raw.version, commit, dirty: raw.dirty === true }));
     process.exit(0);
   }
+  // `--restamp <build-info.json> <version>` stamps a written stamp as the release <version> (VM-1589: a release is its
+  // main build retagged, so native-bundle.sh --release stamps the bundle's copies; version, release = true).
+  if (out === '--restamp') {
+    const [file, version] = process.argv.slice(3);
+    if (!file || !/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version ?? '')) {
+      console.error('usage: build-info.mjs --restamp <build-info.json> <X.Y.Z[-rc.N]>');
+      process.exit(64);
+    }
+    writeFileSync(file, `${JSON.stringify(restamp(JSON.parse(readFileSync(file, 'utf8')), version), null, 2)}\n`);
+    process.exit(0);
+  }
   if (!out) {
-    console.error('usage: build-info.mjs <out.json> | --ident | --ident-of <build-info.json>');
+    console.error('usage: build-info.mjs <out.json> | --ident | --ident-of <build-info.json> | --restamp <file> <v>');
     process.exit(64);
   }
   writeFileSync(out, `${JSON.stringify(buildInfo(), null, 2)}\n`);

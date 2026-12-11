@@ -34,10 +34,13 @@ The flow (owner decision 2026-12-10, task VM-1386): **develop → nightly-tested
   linking its newest run. A green gate counts while a second Nightly on the same commit still runs. Nobody pushes or merges to `main` by hand; its GitHub ruleset lets only the repo host's GitHub
   App update it. Every push to `main` runs CI (`ci.yml`) and publishes the pre-release images (`images.yml`, below).
 - A release tags `main` `vX.Y.Z` (the project pipeline **`release`**, `docs/pipelines/release.yaml`; nothing is
-  merged); the tag builds the release images (`vX.Y.Z`, `latest`) and the GitHub Release.
-  When the pipeline also pushes `main` to the tagged commit, that main run publishes no nightly: a main push whose
-  commit carries the tag `v<package.json version>` skips, and the runs of one commit are serialised, so only the tag's
-  run writes the commit's `sha-<short>` last (VM-1474).
+  merged) and is the tested main build of that commit, not rebuilt (VM-1589): the tag's Images run copies the
+  commit's `sha-<short>` images of both packages to `vX.Y.Z` (+ `latest` for a stable version) byte for byte
+  (`scripts/image-retag.mjs`: the same digest, the same SBOM and provenance attestations) and fails when the commit
+  is not on `main` or has no such build. The images keep the stamp of the nightly they were published as
+  (`X.Y.Z-nightly.YYYYMMDD+<sha>`, also their labels); a master running `…:vX.Y.Z` reports `X.Y.Z` as a release
+  (`VIBEM_IMAGE` names the tag of that nightly's version), and the release's native bundles are stamped `X.Y.Z`.
+  `latest` or a `sha-<short>` reference shows the nightly stamp. The GitHub Release follows (`release.yml`).
 
 So a release is: let the nightly flow carry `develop` to `main` (its version is set already, step 2; notes are
 optional, step 3), then start the release pipeline and approve it (step 5). The pipeline tags `main` and moves
@@ -169,8 +172,9 @@ optional, step 3), then start the release pipeline and approve it (step 5). The 
    on GitHub only.
 
 7. **Watch the workflows.**
-   - **Images** builds and smoke-tests both arches, then tags `vX.Y.Z` (+ `latest`) on GHCR.
-   - **Release** checks the tag, writes the notes, waits for that Images run (up to 120 min), then creates the GitHub
+   - **Images** copies the commit's `sha-<short>` images to `vX.Y.Z` (+ `latest`) on GHCR (job *Release …*, a
+     minute; nothing is built) and cuts the native bundles.
+   - **Release** checks the tag, writes the notes, waits for that Images run, then creates the GitHub
      Release with `install.sh`, `docker-compose.yml`, `docker-compose.release.yml`, the native bundles
      `vibemachine-<version>-linux-{amd64,arm64}.tar.gz` + `.sha256` (job *Native bundles* of that Images run, VM-1484;
      nightlies get them too) and `SHA256SUMS` over all of them. If the images

@@ -4678,3 +4678,16 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   forces a tag. The update check no longer falls back to the moving git tag `nightly`: a nightly whose pre-release has
   no notes takes its commit from its own tag. Supersedes "a second main push on one day moves that day's tag" of the
   2026-12-10 pre-release entry (VM-1476).
+
+- **2026-12-11 — A release is the tested main build, retagged (task VM-1589).** Following the release flow of
+  2026-12-10 (a release is a tag on the tested main commit, no rebuild), a `vX.Y.Z` tag builds nothing: images.yml's
+  job *retag* copies the commit's `sha-<short>` index of both images to `vX.Y.Z` (+ `latest`) byte for byte through
+  the registry API (`scripts/image-retag.mjs`), so the digests are equal and the SBOM/provenance attestations stay
+  attached; it fails when the commit is not on main or has no main build. The images keep the stamp of the nightly
+  they were published as. Choice for the version a release reports: no labels-only rebuild (that would be a new
+  digest); the master reports the release when `VIBEM_IMAGE` names `vX.Y.Z[-rc.N]` and the stamp is the nightly of
+  that `X.Y.Z` (version `X.Y.Z`, `release` true: `/version`, Settings › Updates, the update check, node auto-update
+  `stable`), and the release's native bundles are re-stamped with it (`native-bundle.sh --release`). Image labels,
+  `vibem --version` in the image and a master on `latest` or `sha-<short>` show the nightly stamp. The VM-1474 skip of
+  a main push whose commit carries the release tag is removed: the release no longer pushes main and the tag
+  together.

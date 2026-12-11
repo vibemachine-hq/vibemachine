@@ -85,6 +85,30 @@ describe('build info (task 371)', () => {
     }
   });
 
+  it('--restamp stamps a release bundle as the release; refuses anything but X.Y.Z[-rc.N] (VM-1589)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'vibem-build-info-'));
+    try {
+      const file = join(dir, 'build-info.json');
+      const stamp = {
+        version: '0.5.2-nightly.20261211',
+        commit: 'deadbeef',
+        dirty: false,
+        built_at: 't',
+        release: false,
+      };
+      writeFileSync(file, JSON.stringify(stamp));
+      const script = join(root, 'scripts/build-info.mjs');
+      execFileSync(process.execPath, [script, '--restamp', file, '0.5.2']);
+      expect(JSON.parse(readFileSync(file, 'utf8'))).toEqual({ ...stamp, version: '0.5.2', release: true });
+      expect(loadBuildInfo({}, pathToFileURL(file))).toMatchObject({ version: '0.5.2', release: true });
+      expect(() =>
+        execFileSync(process.execPath, [script, '--restamp', file, '0.5.2+deadbeef'], { stdio: 'pipe' }),
+      ).toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('loads the stamp, else falls back to the constants; the image comes from VIBEM_IMAGE', () => {
     const dir = mkdtempSync(join(tmpdir(), 'vibem-build-info-'));
     try {
@@ -107,6 +131,27 @@ describe('build info (task 371)', () => {
         image: 'vibemachine:deploy-abc',
         release: true,
       });
+      // A release is its main build retagged (VM-1589): the nightly stamp runs as the release its image tag names.
+      const nightly = (version: string) => {
+        writeFileSync(file, JSON.stringify({ version, commit: 'deadbeef', dirty: false, release: false }));
+        return (image: string) => loadBuildInfo({ VIBEM_IMAGE: image }, pathToFileURL(file));
+      };
+      const n = nightly('0.5.2-nightly.20261211');
+      expect(n('ghcr.io/vibemachine-hq/vibemachine:v0.5.2')).toMatchObject({ version: '0.5.2', release: true });
+      expect(n(`ghcr.io/vibemachine-hq/vibemachine:v0.5.2@sha256:${'a'.repeat(64)}`)).toMatchObject({
+        version: '0.5.2',
+        release: true,
+      });
+      expect(n('ghcr.io/vibemachine-hq/vibemachine:v0.6.0-rc.1')).toMatchObject({
+        version: '0.5.2-nightly.20261211',
+        release: false,
+      });
+      // Another version, a moving tag, a local image: the stamp as it is.
+      for (const image of ['ghcr.io/x/vibemachine:v0.5.3', 'ghcr.io/x/vibemachine:latest', 'vibemachine:dev'])
+        expect(n(image)).toMatchObject({ version: '0.5.2-nightly.20261211', release: false });
+      expect(nightly('0.6.0-nightly.20261211')('x.io/v:v0.6.0-rc.1')).toMatchObject({ version: '0.6.0-rc.1' });
+      // An image built as the release (before VM-1589) keeps its stamp.
+      expect(nightly('0.5.1')('ghcr.io/x/vibemachine:v0.5.1')).toMatchObject({ version: '0.5.1' });
       expect(loadBuildInfo({}, pathToFileURL(join(dir, 'missing.json')))).toEqual({
         version: VERSION,
         commit: null,

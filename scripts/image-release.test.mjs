@@ -24,7 +24,8 @@ describe('image release metadata (VM-61)', () => {
       ident: '0.5.1-nightly.20261205+01234567',
       built_at: '2026-12-05T12:00:00.000Z',
       nightly: '0.5.1-nightly.20261205',
-      skip: false,
+      retag: false,
+      source: '',
       notice: '',
     });
     // During an rc phase: the rc's core.
@@ -36,11 +37,7 @@ describe('image release metadata (VM-61)', () => {
     );
   });
 
-  it('a main push of a release commit publishes nothing: the tag run does (VM-1474)', () => {
-    const r = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
-    expect(r).toMatchObject({ tags: [], push: false, skip: true, nightly: '', release: false, version: '0.5.0' });
-    // The tag on an older commit (main moved on without a version bump): the nightly publishes as usual, as the next
-    // patch so it never sorts below v0.5.0 (VM-1479).
+  it('the tag v<version> on an older commit makes the nightly the next patch; on this commit the version (VM-1479)', () => {
     const later = imageRelease({
       ref: 'refs/heads/main',
       sha: SHA,
@@ -48,10 +45,11 @@ describe('image release metadata (VM-61)', () => {
       now,
       releaseTagCommit: 'f'.repeat(40),
     });
-    expect(later).toMatchObject({ push: true, skip: false, nightly: '0.5.1-nightly.20261205' });
-    // The tag's own run is unaffected.
-    const tag = imageRelease({ ref: 'refs/tags/v0.5.0', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
-    expect(tag).toMatchObject({ tags: ['sha-01234567', 'v0.5.0', 'latest'], push: true, skip: false });
+    expect(later).toMatchObject({ push: true, retag: false, nightly: '0.5.1-nightly.20261205' });
+    // A re-run of the released commit's main build: published as usual, its own version (no VM-1474 skip any more).
+    const same = imageRelease({ ref: 'refs/heads/main', sha: SHA, version: '0.5.0', now, releaseTagCommit: SHA });
+    expect(same).toMatchObject({ push: true, retag: false, nightly: '0.5.0-nightly.20261205' });
+    expect(same.tags).toEqual(['sha-01234567', 'main', 'nightly', '0.5.0-nightly.20261205']);
   });
 
   it("a second main push on one day leaves that day's nightly tag alone: no dated tag, no pre-release (VM-1588)", () => {
@@ -60,7 +58,7 @@ describe('image release metadata (VM-61)', () => {
     expect(r).toMatchObject({
       tags: ['sha-01234567', 'main', 'nightly'],
       push: true,
-      skip: false,
+      retag: false,
       nightly: '',
       version: '0.5.1-nightly.20261205',
       ident: '0.5.1-nightly.20261205+01234567',
@@ -106,13 +104,12 @@ describe('image release metadata (VM-61)', () => {
         const env = { ...process.env, GITHUB_REF: 'refs/heads/main', GITHUB_SHA: sha, GITHUB_OUTPUT: '' };
         return execFileSync('node', [SCRIPT, '--release-tags-from', dir], { env, encoding: 'utf8' });
       };
-      expect(run(second)).toContain('skip=false\n'); // no tag yet
+      const core = version.replace(/-.*$/, '');
+      expect(run(second)).toMatch(new RegExp(`^nightly=${core}-nightly\\.\\d{8}$`, 'm')); // no tag yet
       git('tag', '-a', '-m', 'release', `v${version}`, second);
-      const out = run(second);
-      expect(out).toContain('skip=true\n');
-      expect(out).toContain('push=false\n');
-      expect(out).toMatch(/^tags=$/m);
-      expect(run(first)).toContain('skip=false\n');
+      // The released commit itself keeps its version; an older one (develop's bump not on main) the next patch.
+      expect(run(second)).toMatch(new RegExp(`^nightly=${core}-nightly\\.\\d{8}$`, 'm'));
+      if (!version.includes('-')) expect(run(first)).not.toMatch(new RegExp(`^nightly=${core}-nightly`, 'm'));
       // Today's nightly tag on another commit (VM-1588): no pre-release; on this commit (a re-run): as usual.
       const day = /^nightly=(.+)$/m.exec(run(first))?.[1];
       expect(day).toMatch(/-nightly\.\d{8}$/);
@@ -136,9 +133,11 @@ describe('image release metadata (VM-61)', () => {
     });
   });
 
-  it('a stable tag publishes vX.Y.Z and latest as a release', () => {
+  it('a stable tag retags the main build sha-<short> as vX.Y.Z and latest, nothing built (VM-1589)', () => {
     const r = imageRelease({ ref: 'refs/tags/v0.4.0', sha: SHA, version: '0.4.0', now });
-    expect(r.tags).toEqual(['sha-01234567', 'v0.4.0', 'latest']);
+    expect(r.tags).toEqual(['v0.4.0', 'latest']);
+    expect(r.retag).toBe(true);
+    expect(r.source).toBe('sha-01234567');
     expect(r.release).toBe(true);
     expect(r.push).toBe(true);
     expect(r.nightly).toBe('');
@@ -147,7 +146,8 @@ describe('image release metadata (VM-61)', () => {
 
   it('a pre-release tag never moves latest', () => {
     const r = imageRelease({ ref: 'refs/tags/v1.0.0-rc.1', sha: SHA, version: '1.0.0-rc.1', now });
-    expect(r.tags).toEqual(['sha-01234567', 'v1.0.0-rc.1']);
+    expect(r.tags).toEqual(['v1.0.0-rc.1']);
+    expect(r.source).toBe('sha-01234567');
   });
 
   it('refuses a tag that is not the package version', () => {

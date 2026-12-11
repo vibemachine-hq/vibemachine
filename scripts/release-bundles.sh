@@ -30,7 +30,10 @@ case "$cmd" in
       docker tag "$ref" "$local_ref"
       got="$(docker image inspect -f '{{.Architecture}}' "$local_ref")"
       [ "$got" = "$arch" ] || { echo "release-bundles: $ref for linux/$arch is $got" >&2; exit 1; }
-      file="$(scripts/native-bundle.sh --image "$local_ref" --version "$version" --out "$out" | tail -n1)"
+      # A release (X.Y.Z, X.Y.Z-rc.N) is its main build retagged: the bundle is stamped with it (VM-1589).
+      stamp=()
+      [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$ ]] && stamp=(--release)
+      file="$(scripts/native-bundle.sh --image "$local_ref" --version "$version" "${stamp[@]}" --out "$out" | tail -n1)"
       docker image rm "$local_ref" >/dev/null 2>&1 || true
       echo "release-bundles: $file ($(du -h "$file" | cut -f1))"
     done

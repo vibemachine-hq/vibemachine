@@ -148,9 +148,15 @@ one project.
   are updated with the deploy scripts (VM-1581).
 - **Published images (task VM-61):** GitHub Actions (`.github/workflows/images.yml`) builds both images natively on
   amd64 and arm64 runners and publishes multi-arch manifests to `ghcr.io/vibemachine-hq/vibemachine` and
-  `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main and every release tag, `main` on main,
-  `vX.Y.Z` + `latest` on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by
-  `scripts/image-release.mjs`). Labels `org.opencontainers.image.{source,revision,version,created}` (version = the
+  `ghcr.io/vibemachine-hq/vibemachine-run`: `sha-<8 hex>` on every push to main, `main` on main, `vX.Y.Z` + `latest`
+  on a git tag `v<package.json version>` (pre-releases without `latest`; tags computed by `scripts/image-release.mjs`).
+  A release tag builds nothing (VM-1589): the job *retag* copies the tagged commit's main build `sha-<8 hex>` of both
+  images to the release tags byte for byte (`scripts/image-retag.mjs`: the same digest and attestations; refused
+  when the commit is not on main or has no such build). Its images keep their nightly stamp
+  `X.Y.Z-nightly.YYYYMMDD+<sha>`; the master reports the release (version `X.Y.Z`, `release` true; `/version`, the
+  update check, node auto-update `stable`) when `VIBEM_IMAGE` names the tag `vX.Y.Z[-rc.N]` of that nightly's
+  `X.Y.Z` (`packages/master/src/build-info.ts`), and the release's native bundles are stamped with it
+  (`scripts/native-bundle.sh --release`, `build-info.mjs --restamp`). Labels `org.opencontainers.image.{source,revision,version,created}` (version = the
   build identity `<version>+<short sha>`), SBOM + provenance attestations. Every arch is smoke-tested by digest before
   a tag moves (`scripts/image-smoke.sh vibemachine|vibemachine-run <image> [--arch] [--commit] [--version]`: labels,
   `GET /api/v1/health` and `/version` of a throwaway master container, git/docker/buildx/vibem in the image; the run
