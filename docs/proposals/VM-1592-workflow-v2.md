@@ -438,22 +438,22 @@ measures "after".
 ## 9. Phased plan (M27 dev tasks, ordered)
 
 Each step ships on its own and is sized for one dev run. Docs (SPEC, API, CONFIG via `pnpm docs:config`,
-DECISIONS) are part of the task that changes behaviour. Keys in §9 are the filed task keys (see the handoff).
+DECISIONS) are part of the task that changes behaviour. All twelve are filed in M27 (`backlog`, label `workflow-v2`) with acceptance and `depends_on` as below.
 
-| # | Task | Depends on |
-|---|---|---|
-| T1 | Cycle metrics: `GET /projects/:id/cycle/stats`, `vibem cycle stats`, baseline numbers | — |
-| T2 | Config cleanup: remove `test_every_runs`, `review_gate` (behaviour), `mode_windows`; derive the timing keys; internal constants; migration framework (read-time mapping, start sweep with notices and versions, `deprecated` answers) | — |
-| T3 | Verification levels: dev `minimal\|targeted\|full`, test `queue\|full`, e2e guard by level, migration rows | T2 |
-| T4 | Per-task merge, master: `integrate` on review, queue, `merged` record + `task.merged`, branch kept while active, test selection by merge record, 409 `merge_conflict` | T1 |
-| T5 | Per-task merge, CLI and harness: `vibem task review` sync/push/integrate loop, 3 attempts, `--no-merge`, dev prompt steps | T4 |
-| T6 | Leftovers: run-end merge only after the last per-task merge, lanes pause only on fallback merge tasks, salvage and lost runs, untrusted and pull-request paths unchanged | T5 |
-| T7 | Cycle accounting: `cycle.size`, `cycle.max_hours`, room reservation (transaction, start at dispatch), 409 `cycle_full`, mode choice v2, migration of threshold and `max_tasks`, `alternation` gone | T2, T5 |
-| T8 | Cycle record and pause after this cycle: `cycles` table + `tasks.cycle_seq`, states, `GET /projects/:id/cycle`, header pill, `pause-points` on cycles, `context_full` guard | T7 |
-| T9 | Tests beside dev: `parallel.tests` + `parallel.test_sessions`, default `beside_dev`, test passes take their cycle, migration | T7, T6 |
-| T10 | Automatic parallelism (scheduler): `parallel.dev_runs` replaces `max_lanes`, auto stream, dependency + footprint filter from lane globs, `paths` field and text paths, overlap reason in `vibem next` | T8 |
-| T11 | Learned footprints: changed paths per merged task, learned directories by parent/milestone/label, hot-file exclusion, overlap metric | T10 |
-| T12 | UI "Work cycle" section, Board merged badges and cycle filter, run page per-task merges, Insights card | T3, T8, T9, T10 |
+| # | Key | Task | Depends on |
+|---|---|---|---|
+| T1 | VM-1600 | Cycle metrics: `GET /projects/:id/cycle/stats`, `vibem cycle stats`, baseline numbers | — |
+| T2 | VM-1601 | Config cleanup: remove `test_every_runs`, `review_gate` (behaviour), `mode_windows`; derive the timing keys; internal constants; migration framework (read-time mapping, start sweep with notices and versions, `deprecated` answers) | — |
+| T3 | VM-1602 | Verification levels: dev `minimal\|targeted\|full`, test `queue\|full`, e2e guard by level, migration rows | T2 (VM-1601) |
+| T4 | VM-1603 | Per-task merge, master: `integrate` on review, queue, `merged` record + `task.merged`, branch kept while active, test selection by merge record, 409 `merge_conflict` | T1 (VM-1600) |
+| T5 | VM-1604 | Per-task merge, CLI and harness: `vibem task review` sync/push/integrate loop, 3 attempts, `--no-merge`, dev prompt steps | T4 (VM-1603) |
+| T6 | VM-1605 | Leftovers: run-end merge only after the last per-task merge, lanes pause only on fallback merge tasks, salvage and lost runs, untrusted and pull-request paths unchanged | T5 (VM-1604) |
+| T7 | VM-1606 | Cycle accounting: `cycle.size`, `cycle.max_hours`, room reservation (transaction, start at dispatch), 409 `cycle_full`, mode choice v2, migration of threshold and `max_tasks`, `alternation` gone | T2 (VM-1601), T5 (VM-1604) |
+| T8 | VM-1607 | Cycle record and pause after this cycle: `cycles` table + `tasks.cycle_seq`, states, `GET /projects/:id/cycle`, header pill, `pause-points` on cycles, `context_full` guard | T7 (VM-1606) |
+| T9 | VM-1608 | Tests beside dev: `parallel.tests` + `parallel.test_sessions`, default `beside_dev`, test passes take their cycle, migration | T7 (VM-1606), T6 (VM-1605) |
+| T10 | VM-1609 | Automatic parallelism (scheduler): `parallel.dev_runs` replaces `max_lanes`, auto stream, dependency + footprint filter from lane globs, `paths` field and text paths, overlap reason in `vibem next` | T8 (VM-1607) |
+| T11 | VM-1610 | Learned footprints: changed paths per merged task, learned directories by parent/milestone/label, hot-file exclusion, overlap metric | T10 (VM-1609) |
+| T12 | VM-1611 | UI "Work cycle" section, Board merged badges and cycle filter, run page per-task merges, Insights card | T3 (VM-1602), T8 (VM-1607), T9 (VM-1608), T10 (VM-1609) |
 
 Rollout: T1–T6 deliver decision 1 and its savings without touching cycles; T7–T9 deliver the cycle and decision 3;
 T10–T11 decision 2; T12 the UI. Each task has its own acceptance; the metrics of T1 are compared after T6, T9 and
@@ -463,11 +463,11 @@ T11.
 
 1. **Dev `full` and e2e.** Should `prompt_builder.dev.verification: full` lift the e2e guard (VM-1031) and run e2e
    per task? Recommended: yes. `full` is for projects without test runs or owners who want dev to prove everything;
-   `minimal` and `targeted` keep the guard as behaviour. (Asked with `vibem ask`, group `VM-1592-cycle`.)
+   `minimal` and `targeted` keep the guard as behaviour. (Asked: inbox 01M9JZSSKT5RVD8NNDGR1AZDFX, group `VM-1592-cycle`, default a.)
 2. **`parallel.max_lanes` → `parallel.dev_runs` for vibe-machine.** The rule maps the value as it is (8). With
    automatic parallelism that means up to 8 auto dev runs, capped today by node capacity (about 5 dev runs at 3 GB:
    steamdeck 4, master 1) and `cluster.max_parallel_runs` 8. Recommended: keep the rule for every user, and set
-   vibe-machine to 4 for the first week of T10, then raise it on the overlap metric. (Asked, same group.)
+   vibe-machine to 4 for the first week of T10, then raise it on the overlap metric. (Asked: inbox 01M9JZSSRAS5KVJ3BSP0995EMR, same group, default a.)
 3. **Pull-request projects.** Keep one pull request per run in phase 1 (recommended), or open one pull request per
    task later (a follow-up after T6)?
 
