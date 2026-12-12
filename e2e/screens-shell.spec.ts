@@ -861,7 +861,15 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     ] as const) {
       await page.goto(`${base()}${path}`);
       await settle(page);
-      if (button === 'New' && info.project.name === 'phone') {
+      if (button === 'New chat' && info.project.name === 'phone') {
+        // Phones (VM-1632): the chats and New chat live in the title's Section sheet.
+        await page.getByRole('button', { name: /Switch section or project$/ }).click();
+        await page
+          .getByRole('dialog', { name: 'Sections' })
+          .getByRole('navigation', { name: 'Conversations' })
+          .getByRole('button', { name: 'New chat' })
+          .click();
+      } else if (button === 'New' && info.project.name === 'phone') {
         // Phones (VM-1633): New sits in the memory toolbar's ⋮ sheet.
         await page.getByRole('button', { name: 'More memory actions' }).click();
         await page.getByRole('dialog', { name: 'Memory actions' }).getByRole('button', { name: 'New entry' }).click();
