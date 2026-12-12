@@ -12,7 +12,7 @@ import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
-import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { usePhoneFrame } from '../ui/media.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
@@ -40,7 +40,8 @@ import { RunbooksPage } from './workshop/RunbooksPage.js';
 import { useOpenInboxByProject } from '../shell/SidebarProjects.js';
 import { DormantPill, KindPill, WorkshopSummary } from './workshop/WorkshopSummary.js';
 import { Button, Dialog, Segmented } from './controls.js';
-import { AutomationTab, MovedToast, movedTab, NeedsYouButton, ProjectMenu, type MovedState } from './ProjectFrame.js';
+import { AutomationTab, MovedToast, movedTab, NeedsYouButton, type MovedState } from './ProjectFrame.js';
+import { ProjectMenuBody, ProjectPhoneBar } from './ProjectTopBar.js';
 import { ProjectSchedulerLine } from '../ui/scheduler.js';
 import { ProjectBlockerLine, useProjectBlocker } from './ProjectBlocker.js';
 import { SecretNeedsBanner, useSecretNeeds } from './ProjectSecretNeeds.js';
@@ -251,6 +252,8 @@ function ProjectView({
       <ProjectHeader
         project={project}
         stats={stats}
+        current={current}
+        rest={rest}
         // A run page is a full-height tool (VM-1235): the header gives its room to the transcript.
         compact={tab.path === 'runs' && !!runId}
         nav={<ProjectTabsNav project={project} current={current} stats={stats} navRef={navRef} />}
@@ -497,17 +500,22 @@ function ProjectTabsNav({
 /**
  * Header and tabs stay on screen (task VM-71): one opaque sticky block at the top of `#main` — still the page's only
  * scroll container, so the chat's pinned composer, stick-to-bottom and the Board's fill height work as before — with
- * the tab content scrolling beneath it. Phones keep one row (name, status, Pause, Run now) plus the tabs sticky; the
- * meta line, rename/pin and the scheduler line follow below the tabs and scroll away.
+ * the tab content scrolling beneath it. The phone frame (VM-1625, design VM-1598) has no header block and no tab row:
+ * the shell's 48 px top bar shows back · name with the section ▾ (the Section sheet) · Needs you · ⋮ (Run now, Pause,
+ * rename, pin…); the status line, errors and pills follow in the page and scroll away.
  */
 function ProjectHeader({
   project,
   stats,
+  current,
+  rest,
   nav,
   compact = false,
 }: {
   project: Project;
   stats: ReturnType<typeof useProjectStats>;
+  current: ProjectTabItem;
+  rest: string;
   nav: ReactNode;
   /**
    * A full-height tool below (the run page, VM-1235): on desktop the name stays on one line (cut, full name in its
@@ -518,10 +526,9 @@ function ProjectHeader({
 }) {
   const client = useQueryClient();
   const navigate = useNavigate();
-  const phone = useMediaQuery(PHONE_QUERY);
-  const head = useStickyHead<HTMLDivElement>();
-  const phoneName = useRef<HTMLHeadingElement>(null);
-  const nameCut = useTruncated(phoneName, phone, project.name);
+  // The phone frame (VM-1625): the name, section, Needs you and ⋮ sit in the shell's one top bar; no tab row.
+  const phone = usePhoneFrame();
+  const head = useStickyHead<HTMLDivElement>(phone);
   const [editing, setEditing] = useState(false);
   const workshop = project.kind === 'workshop';
   const refresh = (p: Project) => {
@@ -671,86 +678,133 @@ function ProjectHeader({
       <PendingPausePoints projectId={project.id} />
     </>
   );
-  return (
-    <>
-      <div
-        ref={head}
-        data-testid="project-head"
-        className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
-      >
-        {phone ? (
-          // One row on phones: the name, its status and the actions.
-          <header className="flex min-w-0 items-center gap-2">
-            <h1
-              ref={phoneName}
-              title={project.name}
-              className="min-w-0 flex-1 truncate text-[17px] leading-6 font-[650]"
+  if (phone) {
+    // Design VM-1426/VM-1598: the state shows only when it is not the usual "active".
+    const stateText =
+      project.dormant_since && project.status === 'active'
+        ? 'dormant'
+        : draining && project.status === 'active'
+          ? 'draining'
+          : project.status === 'active'
+            ? null
+            : project.status.replace(/_/g, ' ');
+    return (
+      <>
+        <ProjectPhoneBar
+          project={project}
+          current={current}
+          rest={rest}
+          counts={stats}
+          state={stateText}
+          draft={(t) =>
+            t.tab.path === 'controller' || t.tab.path === 'chats' ? (
+              <TabDraftDot project={project} path={t.tab.path} />
+            ) : null
+          }
+          menu={(close) => (
+            <ProjectMenuBody
+              project={project}
+              close={close}
+              onRename={() => setEditing(true)}
+              run={
+                workshop
+                  ? null
+                  : {
+                      // Paused stops only automatic starts (VM-939): Run now works.
+                      disabled:
+                        (project.status !== 'active' && project.status !== 'paused') ||
+                        run.isPending ||
+                        blocker !== null ||
+                        held !== null,
+                      reason: blocker ? `Nothing can start: ${blocker.reason}` : (held ?? undefined),
+                      modes: RUN_MODES,
+                      onRun: (m) => run.mutate({ mode: m }),
+                      onChoose: () => setChoose({ mode: '' }),
+                    }
+              }
+              pause={
+                workshop || (project.status !== 'active' && project.status !== 'paused')
+                  ? null
+                  : {
+                      paused: project.status === 'paused',
+                      disabled: pause.isPending || afterCycle.isPending,
+                      draining,
+                      onPause: () => pause.mutate(),
+                      onAfterCycle: () => afterCycle.mutate(),
+                      onResume: () => pause.mutate(),
+                    }
+              }
+              extra={workshop ? <PromoteButton project={project} onDone={refresh} /> : null}
+            />
+          )}
+        />
+        {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
+        <div className="flex min-w-0 flex-col gap-2 empty:hidden">
+          {editing ? title : null}
+          {scheduler && !editing ? (
+            <div
+              data-testid="project-status-line"
+              className={`-mx-3 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
             >
-              {project.name}
-            </h1>
-            {/* Design VM-1426: a phone shows the state only when it is not the usual "active". */}
-            {project.status === 'active' && !draining && !project.dormant_since ? null : state}
-            {actions}
-            <ProjectMenu project={project} onRename={() => setEditing(true)} />
-          </header>
-        ) : (
-          <header className="flex flex-col gap-2">
-            <div className="flex items-start gap-x-4 gap-y-2">
-              <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
-                {title}
-                {state}
-                {pills}
-              </div>
-              {actions}
+              {scheduler}
             </div>
-            {scheduler}
-          </header>
-        )}
-        {/* Phones: the one-line status sits in the sticky header too (design VM-1426: ~125 px with the tabs). */}
-        {phone && !editing ? (
-          <div
-            data-testid="project-status-line"
-            className={`-mx-3 -my-1 overflow-x-auto px-3 whitespace-nowrap [&_*]:whitespace-nowrap [&>*]:flex-nowrap ${SCROLL_FADE}`}
-          >
-            {scheduler}
+          ) : null}
+          {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+          {forceRun ? (
+            <StartAnyway
+              forceable={forceRun}
+              pending={run.isPending}
+              onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
+            />
+          ) : null}
+          <SecretNeedsBanner project={project} />
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
+            <KindPill kind={project.kind} />
+            <ProjectFullAccess projectId={project.id} />
           </div>
-        ) : null}
-        {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
-        {forceRun ? (
-          <StartAnyway
-            forceable={forceRun}
-            pending={run.isPending}
-            onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
+        </div>
+        {choose ? (
+          <StartRunDialog
+            project={project}
+            mode={choose.mode}
+            onClose={() => setChoose(null)}
+            onStarted={(r) => {
+              setChoose(null);
+              void navigate(`/projects/${encodeURIComponent(project.slug)}/runs/${r.id}`);
+            }}
           />
         ) : null}
-        <SecretNeedsBanner project={project} />
-        {nav}
-      </div>
-      {phone ? (
-        <div className="flex min-w-0 flex-col gap-2 empty:hidden">
-          {editing ? (
-            <>
-              {title}
-              {scheduler}
-            </>
-          ) : (
-            <>
-              {/* The sticky name is cut: the part that scrolls away carries it in full (VM-423; no hover on touch). */}
-              {nameCut ? (
-                <p className="text-[15px] leading-5 font-[650] break-words" data-testid="project-full-name">
-                  {project.name}
-                </p>
-              ) : null}
-              {/* Rename, pin and the slug are in the ⋮ menu (VM-1440); the kind and full-access pills stay here. */}
-              <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 empty:hidden">
-                <KindPill kind={project.kind} />
-                <ProjectFullAccess projectId={project.id} />
-              </div>
-            </>
-          )}
+      </>
+    );
+  }
+  return (
+    <div
+      ref={head}
+      data-testid="project-head"
+      className="sticky -top-5 z-20 -mx-6 -mt-5 flex flex-col gap-3 bg-bg px-6 pt-5 max-md:-mx-3 max-md:-top-3 max-md:-mt-3 max-md:gap-2 max-md:px-3 max-md:pt-3"
+    >
+      <header className="flex flex-col gap-2">
+        <div className="flex items-start gap-x-4 gap-y-2">
+          <div className={`flex min-h-9 min-w-0 flex-1 items-center gap-x-3 gap-y-1 ${compact ? '' : 'flex-wrap'}`}>
+            {title}
+            {state}
+            {pills}
+          </div>
+          {actions}
         </div>
+        {scheduler}
+      </header>
+      {error ? <p className="text-[13px] text-red">{errorMessage(error)}</p> : null}
+      {forceRun ? (
+        <StartAnyway
+          forceable={forceRun}
+          pending={run.isPending}
+          onForce={() => run.mutate({ mode: run.variables?.mode ?? '', force: true })}
+        />
       ) : null}
-    </>
+      <SecretNeedsBanner project={project} />
+      {nav}
+    </div>
   );
 }
 
@@ -770,29 +824,11 @@ function RenameAndPin({ project, onRename }: { project: Project; onRename: () =>
   );
 }
 
-/** Whether a single-line, ellipsised element is cut (re-measured when it resizes or `deps` change). */
-function useTruncated(ref: { current: HTMLElement | null }, ...deps: unknown[]): boolean {
-  const [cut, setCut] = useState(false);
-  useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) {
-      setCut(false);
-      return;
-    }
-    const measure = () => setCut(el.scrollWidth > el.clientWidth + 1);
-    measure();
-    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure);
-    ro?.observe(el);
-    return () => ro?.disconnect();
-  }, deps);
-  return cut;
-}
-
 /**
  * Publishes the sticky block's height on `#main` (task VM-71): `scroll-padding-top` so scrolled-to elements land below
  * it, and `--vm-head` for sticky elements inside the content (`top-[var(--vm-head)]`).
  */
-function useStickyHead<T extends HTMLElement>() {
+function useStickyHead<T extends HTMLElement>(phone: boolean) {
   const ref = useRef<T | null>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -811,7 +847,8 @@ function useStickyHead<T extends HTMLElement>() {
       main.style.removeProperty('--vm-head');
       main.style.scrollPaddingTop = '';
     };
-  }, []);
+    // The phone frame has no sticky block (VM-1625): re-attach when the layout switches.
+  }, [phone]);
   return ref;
 }
 

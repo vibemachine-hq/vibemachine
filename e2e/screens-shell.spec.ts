@@ -210,7 +210,7 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
 
   await step(
     page,
-    'project tabs: the active tab is fully in view after the counts load; all fit at 1280 (VM-353, VM-1258)',
+    'project tabs: the active tab is fully in view after the counts load; all fit at 1280 (VM-353, VM-1258); phones: one top bar and the Section sheet (VM-1625)',
     async () => {
       /** The active item lies inside its row (2 px tolerance for the underline). */
       const inView = async (row: ReturnType<Page['locator']>) => {
@@ -219,29 +219,108 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         const [r, a] = await Promise.all([row.boundingBox(), active.boundingBox()]);
         return !!r && !!a && a.x >= r.x - 2 && a.x + a.width <= r.x + r.width + 2;
       };
-      // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
-      for (const tab of ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings']) {
-        await page.goto(`${base()}/projects/shop/${tab}`);
+      const tabs = ['controller', 'board', 'runs', 'workbench', 'memory', 'automation', 'settings'] as const;
+      if (phone) {
+        // Design VM-1598: one 48 px bar (back · name + section ▾ · Needs you · ⋮), no tab row, no app bar above it.
+        const bar = page.getByTestId('phone-bar');
+        const title = bar.getByRole('button', { name: /Switch section or project$/ });
+        for (const tab of tabs) {
+          await page.goto(`${base()}/projects/shop/${tab}`);
+          await settle(page);
+          await expect(page.getByRole('navigation', { name: 'Project sections', exact: true })).toHaveCount(0);
+          const r = await bar.evaluate((el) => {
+            const b = el.getBoundingClientRect();
+            const small = [...el.querySelectorAll('a, button')]
+              .map((t) => t.getBoundingClientRect())
+              .filter((t) => t.width > 0 && (t.width < 44 || t.height < 44)).length;
+            return { top: b.top, height: b.height, small };
+          });
+          expect(r, `${tab}: one top bar at the top, ≤ 48 px, every target ≥ 44 px`).toEqual({
+            top: 0,
+            height: 48,
+            small: 0,
+          });
+          await expect(title).toContainText('Shop');
+          await expect(title).toContainText(tab[0]!.toUpperCase() + tab.slice(1));
+        }
+        // The Section sheet: the seven sections with counts, the current one marked; it switches sections…
+        await page.goto(`${base()}/projects/shop/board`);
         await settle(page);
-        const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
-        // The counts ("2", "1 live") arrive after the first render and widen their tabs.
-        await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
-        await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
-        await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
-        if (!phone) {
+        await title.click();
+        const sheet = page.getByRole('dialog', { name: 'Sections' });
+        const sections = sheet.getByRole('navigation', { name: 'Project sections' });
+        await expect(sections.getByRole('link')).toHaveCount(7);
+        await expect(sections.getByRole('link', { name: /^Board/ })).toHaveAttribute('aria-current', 'page');
+        await expect(sections.getByRole('link', { name: /^Runs/ })).toContainText('live');
+        await check(page, w, info, 'vm1625-section-sheet');
+        await sections.getByRole('link', { name: /^Runs/ }).click();
+        await expect(page).toHaveURL(/\/projects\/shop\/runs$/);
+        await expect(sheet).toHaveCount(0);
+        await expect(title).toContainText('Runs');
+        // …and projects: another project opens on the same section.
+        await title.click();
+        await sheet
+          .getByRole('navigation', { name: 'Other projects' })
+          .getByRole('link', { name: /^Sync Music/ })
+          .click();
+        await expect(page).toHaveURL(/\/projects\/sync-music\/runs$/);
+        await expect(title).toContainText('Sync Music');
+        // ⋮: Run now with its modes and Pause with its two ways, plus rename, pin, copy link and settings.
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        await bar.getByRole('button', { name: 'Project menu' }).click();
+        const menu = page.getByRole('dialog', { name: 'Project menu' });
+        for (const item of [
+          'Search',
+          'Rename…',
+          /^(Pin to|Unpin from) the sidebar$/,
+          'Copy link',
+          'Project settings',
+        ]) {
+          await expect(menu.getByText(item, { exact: true })).toBeVisible();
+        }
+        await check(page, w, info, 'vm1625-project-menu');
+        await menu.getByRole('button', { name: /^Run now/ }).click();
+        for (const label of ['Auto', 'Dev', 'Test', 'Merge', 'Research', 'Design', 'Choose task, node…']) {
+          await expect(menu.getByRole('menuitem', { name: new RegExp(`^${label}`) })).toBeVisible();
+        }
+        await menu.getByRole('button', { name: 'Run now' }).click();
+        await menu.getByRole('button', { name: /^Pause/ }).click();
+        await expect(menu.getByRole('menuitem', { name: /Pause now/ })).toBeVisible();
+        await expect(menu.getByRole('menuitem', { name: /Pause after cycle/ })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(menu).toHaveCount(0);
+        // A workshop lists its own sections, Board and Runs included (no More row on phones).
+        await page.goto(`${base()}/projects/tcl-tv-cleanup/board`);
+        await settle(page);
+        await title.click();
+        await expect(
+          page.getByRole('dialog', { name: 'Sections' }).getByRole('link', { name: /^Board/ }),
+        ).toHaveAttribute('aria-current', 'page');
+        await page.keyboard.press('Escape');
+      } else {
+        // Seven tabs, no More row (VM-1440): the old tabs redirect into them.
+        for (const tab of tabs) {
+          await page.goto(`${base()}/projects/shop/${tab}`);
+          await settle(page);
+          const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+          // The counts ("2", "1 live") arrive after the first render and widen their tabs.
+          await expect(row.getByRole('link', { name: /^Runs/ })).toContainText('live');
+          await expect(page.getByRole('navigation', { name: 'More project sections' })).toHaveCount(0);
+          await expect.poll(() => inView(row), `${tab}: active tab in view`).toBe(true);
           const fits = await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
           expect(fits, `${tab}: every tab label fits at 1280 px`).toBe(true);
+          if (tab === 'automation' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
         }
-        if (tab === 'automation' || tab === 'settings') await check(page, w, info, `project-tabs-${tab}`);
-      }
-      // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
-      for (const tab of ['board', 'runs']) {
-        await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
-        await settle(page);
-        const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
-        await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
-        await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
-        if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
+        // A workshop keeps Board and Runs behind More (VM-1258): the main row scrolls to the More toggle.
+        for (const tab of ['board', 'runs']) {
+          await page.goto(`${base()}/projects/tcl-tv-cleanup/${tab}`);
+          await settle(page);
+          const row = page.getByRole('navigation', { name: 'Project sections', exact: true });
+          await expect(row.locator('button[data-current-tab]')).toHaveCount(1);
+          await expect.poll(() => inView(row), `workshop ${tab}: the More toggle in view`).toBe(true);
+          if (tab === 'board') await check(page, w, info, 'project-tabs-workshop-board');
+        }
       }
       // The Settings section list keeps its active section in view too; phones get a picker of every section (VM-732).
       for (const section of ['tools', 'notifications', 'diagnostics']) {

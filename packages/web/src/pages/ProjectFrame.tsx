@@ -1,16 +1,15 @@
 /**
  * The project frame of design VM-1426 (task VM-1440): the redirect table of the tabs that moved, the one-time "moved"
- * toast, the header's Needs-you button, the phone header menu and the Automation tab.
+ * toast, the header's Needs-you button and the Automation tab (the phone bar and its menus: ProjectTopBar, VM-1625).
  *
  * Where a moved tab's new home is redesigned by its own task (Board › Lanes VM-1442, Board › Milestones VM-1443,
  * Controller chats VM-1444, Automation VM-1445, Settings › Repos VM-1446, Workbench › Containers VM-1447), the new
  * home shows today's page until then, so nothing is lost on the way.
  */
 import type { Project } from '@vibem/shared';
-import { Copy, Inbox, Info, MoreVertical, Pencil, Pin, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Inbox, Info, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link, useLocation, useSearchParams } from 'react-router';
-import { usePins } from '../ui/pins.js';
 import { AutomationsPanel, ExecutionLogLine, useRules } from './automations/AutomationsPanel.js';
 import { SchedulesSection } from './automations/SchedulesSection.js';
 import { PipelinesPage, usePipelineList } from './pipelines/PipelinesPage.js';
@@ -172,88 +171,6 @@ export function NeedsYouButton({ project, count }: { project: Project; count: nu
       <span className="max-md:sr-only">Needs you</span>
       <span className="font-mono font-semibold">{count}</span>
     </Link>
-  );
-}
-
-/** The phone header's ⋮ menu (design VM-1426): Rename, Pin/Unpin, Copy slug. */
-export function ProjectMenu({ project, onRename }: { project: Project; onRename: () => void }) {
-  const [open, setOpen] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const pins = usePins();
-  const pinnable = project.status === 'active' || project.status === 'paused' || project.status === 'done';
-  const pinned = pins.isPinned(project.id);
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: MouseEvent) => !box.current?.contains(e.target as globalThis.Node) && setOpen(false);
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false);
-    document.addEventListener('mousedown', close);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', close);
-      document.removeEventListener('keydown', esc);
-    };
-  }, [open]);
-  const item = 'flex min-h-11 w-full items-center gap-2.5 px-3 text-left text-[14px] hover:bg-s2';
-  return (
-    <div ref={box} className="relative shrink-0">
-      <button
-        type="button"
-        aria-label="Project menu"
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={() => {
-          setCopied(false);
-          setOpen((o) => !o);
-        }}
-        className="flex size-11 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx"
-      >
-        <MoreVertical size={18} aria-hidden="true" />
-      </button>
-      {open ? (
-        <div role="menu" className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
-          <button
-            type="button"
-            role="menuitem"
-            className={item}
-            onClick={() => {
-              setOpen(false);
-              onRename();
-            }}
-          >
-            <Pencil size={15} className="text-tx3" aria-hidden="true" /> Rename
-          </button>
-          {pinnable ? (
-            <button
-              type="button"
-              role="menuitem"
-              className={item}
-              onClick={() => {
-                setOpen(false);
-                pins.toggle(project.id);
-              }}
-            >
-              <Pin size={15} className="text-tx3" aria-hidden="true" /> {pinned ? 'Unpin' : 'Pin'}
-            </button>
-          ) : null}
-          <button
-            type="button"
-            role="menuitem"
-            className={item}
-            onClick={() => {
-              void navigator.clipboard?.writeText(project.slug).then(
-                () => setCopied(true),
-                () => setCopied(false),
-              );
-            }}
-          >
-            <Copy size={15} className="text-tx3" aria-hidden="true" />
-            <span className="flex-1">{copied ? 'Copied' : 'Copy slug'}</span>
-            <span className="min-w-0 truncate font-mono text-[12px] text-tx3">{project.slug}</span>
-          </button>
-        </div>
-      ) : null}
-    </div>
   );
 }
 

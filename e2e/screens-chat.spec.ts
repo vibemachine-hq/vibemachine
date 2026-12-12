@@ -187,10 +187,12 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
         const b = (await bar.boundingBox())!;
         const titleRow = page.getByTestId('chat-title');
         const stuckTop = (await titleRow.count()) ? (await titleRow.boundingBox())!.y : b.y;
+        // Phones (VM-1625): the project's bar is the shell's top bar, above #main; the bar sticks to #main's top.
         const head = page.getByTestId('project-head');
-        const top = (await head.count())
-          ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
-          : (await main.boundingBox())!.y;
+        const top =
+          !phone && (await head.count())
+            ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
+            : (await main.boundingBox())!.y;
         expect(Math.abs(stuckTop - top), `${name}: bar right below the header`).toBeLessThan(3);
         expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
         // Exactly one scroller.
@@ -968,15 +970,18 @@ test(
           buffer: Buffer.from('pending attachment'),
         });
         await expect(page.getByLabel('Attachments').getByText('notes.txt')).toBeVisible();
-        // Another tab of the project, then back: the text and the "draft" dot on the Controller tab.
-        await page
-          .getByRole('navigation', { name: 'Project sections' })
-          .getByRole('link', { name: /^Board/ })
-          .click();
+        // Another tab of the project, then back: the text and the "draft" dot on the Controller tab. Phones list
+        // the sections in the Section sheet of the top bar (VM-1625).
+        const sections = async () => {
+          if (info.project.name === 'phone') {
+            await page.getByRole('button', { name: /Switch section or project$/ }).click();
+            return page.getByRole('dialog', { name: 'Sections' }).getByRole('navigation', { name: 'Project sections' });
+          }
+          return page.getByRole('navigation', { name: 'Project sections' });
+        };
+        await (await sections()).getByRole('link', { name: /^Board/ }).click();
         await settle(page);
-        const controllerTab = page
-          .getByRole('navigation', { name: 'Project sections' })
-          .getByRole('link', { name: /^Controller/ });
+        const controllerTab = (await sections()).getByRole('link', { name: /^Controller/ });
         await expect(controllerTab.getByLabel('(unsent draft)')).toBeVisible();
         await controllerTab.click();
         await expect(composer).toHaveValue('A draft that must not be lost — чернетка');
