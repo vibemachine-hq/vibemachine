@@ -100,9 +100,44 @@ describe('setting metadata of a default (VM-1682)', () => {
     expect(settingMeta('network.default.allow')?.label).toBe('Allowed hosts (default)');
     expect(settingMeta('guards.run.default.api_calls')?.label).toBe('API calls per run');
     expect(settingMeta('limits.accounts.default')?.description).toContain(
-      'a mode listed with its own value is an exception',
+      'one listed with its own value is an exception',
     );
     expect(settingMeta('run_as.default')?.description).not.toMatch(/\{1\}|default runs/);
     expect(settingMeta('run_as.dev')?.label).toBe('Container user (dev runs)');
+  });
+});
+
+describe('inbox.auto_resolve_minutes per item kind (VM-1685)', () => {
+  it('the default fills every kind the layer does not name, urgency by urgency; assumption stays its own', () => {
+    expect(
+      expandModeDefaults({
+        inbox: { auto_resolve_minutes: { default: { low: 60 }, blocked: { low: null }, assumption: 30 } },
+      }),
+    ).toEqual({
+      inbox: {
+        auto_resolve_minutes: {
+          question: { low: 60 },
+          decision: { low: 60 },
+          proposal: { low: 60 },
+          blocked: { low: null },
+          assumption: 30,
+        },
+      },
+    });
+    const { config } = resolveConfig({
+      global: { inbox: { auto_resolve_minutes: { default: { normal: 120 } } } } as unknown as ConfigOverrides,
+    });
+    expect(config.inbox.auto_resolve_minutes.proposal).toEqual({ low: null, normal: 120, urgent: null });
+    expect(config.inbox.auto_resolve_minutes.question).toEqual({ low: 1440, normal: 120, urgent: null });
+    expect(config.inbox.auto_resolve_minutes.assumption).toBe(2880);
+    expect(configShapeAt('inbox.auto_resolve_minutes.default.urgent')).toBe(true);
+  });
+
+  it('labels the default per urgency', async () => {
+    const { settingMeta } = await import('./meta.js');
+    expect(settingMeta('inbox.auto_resolve_minutes.default.low')?.label).toBe('Auto-resolve default (low)');
+    expect(settingMeta('inbox.auto_resolve_minutes.default.low')?.description).toMatch(
+      /^How long an unanswered item of low urgency waits/,
+    );
   });
 });

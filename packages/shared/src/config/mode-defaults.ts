@@ -13,7 +13,7 @@ export const MODE_DEFAULT_KEY = 'default';
 const SCHEDULED = ['dev', 'test', 'merge', 'research', 'design'] as const;
 
 /**
- * The groups with a `default` (VM-1664): the dotted path, the modes it stands for and whether a mode's value is an
+ * The groups with a `default` (VM-1664): the dotted path, the modes (or item kinds) it stands for and whether a mode's value is an
  * object merged over the default key by key (`network.default.allow` + `network.research.policy`) or a leaf that
  * replaces it.
  */
@@ -24,6 +24,8 @@ export const MODE_DEFAULT_GROUPS: readonly { path: string; modes: readonly strin
   { path: 'placement', modes: SCHEDULED, object: true },
   { path: 'guards.run', modes: SCHEDULED, object: true },
   { path: 'limits.fallback', modes: SCHEDULED, object: false },
+  // Item kinds rather than modes (VM-1685); `assumption` is a single value of its own, not part of the group.
+  { path: 'inbox.auto_resolve_minutes', modes: ['question', 'decision', 'proposal', 'blocked'], object: true },
   {
     path: 'limits.accounts',
     modes: ['dev', 'test', 'merge', 'controller', 'chat', 'research', 'design', 'global_controller'],

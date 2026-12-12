@@ -98,3 +98,24 @@ describe('ConfigTable with folded groups (VM-1682)', () => {
     expect(html).toContain('Use the default (user)');
   });
 });
+
+describe('inbox auto-resolve per item kind (VM-1685)', () => {
+  it('shows the default per urgency and only the kinds that differ; assumption stays its own row', () => {
+    const kinds = ['question', 'decision', 'proposal', 'blocked'];
+    const rows = [
+      ...kinds.flatMap((k) => [
+        row(`inbox.auto_resolve_minutes.${k}.low`, k === 'blocked' ? null : 1440),
+        row(`inbox.auto_resolve_minutes.${k}.normal`, 2880),
+        row(`inbox.auto_resolve_minutes.${k}.urgent`, null),
+      ]),
+      row('inbox.auto_resolve_minutes.assumption', 2880),
+    ];
+    expect(foldModeRows(rows).rows.map((r) => [r.path, r.value])).toEqual([
+      ['inbox.auto_resolve_minutes.default.low', 1440],
+      ['inbox.auto_resolve_minutes.default.normal', 2880],
+      ['inbox.auto_resolve_minutes.default.urgent', null],
+      ['inbox.auto_resolve_minutes.blocked.low', null],
+      ['inbox.auto_resolve_minutes.assumption', 2880],
+    ]);
+  });
+});

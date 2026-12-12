@@ -308,7 +308,7 @@ exec <id> --step <s> --file <file>` runs it from there, so the token never enter
   e.g. `schedule.quiet_hours`, `notifications.digest`, auto-resolve minutes; `vibem config set <path> null` sends it,
   `vibem config unset` removes), arrays/scalars replace; objects left empty are dropped (label maps under `placement.*.require|prefer` keep
   an explicit `{}`). A per-mode group (`run_as`, `runtime`, `network`, `placement`, `guards.run`, `limits.fallback`,
-  `limits.accounts`) also takes a `default` that stands for the modes the same layer does not name (VM-1664): stored as
+  `limits.accounts`; per item kind `inbox.auto_resolve_minutes`, VM-1685) also takes a `default` that stands for the modes the same layer does not name (VM-1664): stored as
   written, expanded per layer before the merge (the effective config stays flat), validated through the modes it fills. The result is validated on its own and as part of the effective config → 400
   `validation_failed` with `details[].path` like `body.modes.dev.efort` ("unknown key"). `If-Match`: the global
   config row version (0 before the first write) or the project version; ETag likewise. A change writes entity

@@ -2801,13 +2801,18 @@ export function settingMeta(path: string): SettingMeta | undefined {
   if (isModeDefaultPath(path)) {
     return {
       ...meta,
-      label: meta.label
-        .replace(' per {1} run', ' per run')
-        .replace('({1} runs)', '(default)')
-        .replace(/\{1\}/g, 'every'),
+      label: fill(
+        meta.label.replace(' per {1} run', ' per run').replace('({1} runs)', '(default)').replace(/\{1\}/g, 'default'),
+        captured,
+      ),
       description:
-        `${meta.description.replace(/\{1\} runs?/g, 'runs').replace(/\{1\}/g, 'every')} ` +
-        'The default for every mode; a mode listed with its own value is an exception.',
+        fill(
+          meta.description
+            .replace(/\{1\} runs?/g, 'runs')
+            .replace(/ \{1\}/g, '')
+            .replace(/\{1\}/g, 'every'),
+          captured,
+        ) + ' The default for every mode or kind; one listed with its own value is an exception.',
       control,
       ...(meta.related ? { related: meta.related.map((r) => fill(r, captured)) } : {}),
     };

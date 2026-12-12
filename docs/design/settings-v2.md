@@ -36,8 +36,8 @@ network:
   (`run_as.dev: invalid option`).
 - **Groups** (`MODE_DEFAULT_GROUPS` in `packages/shared/src/config/mode-defaults.ts`): `run_as`, `runtime`, `network`,
   `placement`, `guards.run`, `limits.fallback` over the scheduled modes; `limits.accounts` over every session mode plus
-  `global_controller`. `inbox.auto_resolve_minutes` is keyed by item kind, not mode; it gets the same treatment in its
-  own task.
+  `global_controller`; `inbox.auto_resolve_minutes` over the item kinds `question`, `decision`, `proposal`, `blocked`
+  (an object group per urgency; `assumption` is a single value of its own and stays outside, VM-1685).
 
 ## Differences only
 
