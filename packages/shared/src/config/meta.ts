@@ -664,6 +664,46 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: sel(['product_decisions', 'always', 'never']),
       subgroup: 'review',
     },
+    'merge.pre_gate.commands': {
+      label: 'Pre-merge gate commands',
+      description:
+        'Commands a branch must pass, merged with the current merge target, before it merges when it touches a ' +
+        'shared area, too many packages or too many tasks (below): e.g. the full unit suite and the smoke e2e tier. ' +
+        'Empty (the default) = no pre-merge gate; branches merge after their own targeted tests. Not enforced yet: ' +
+        'the gate run comes with task VM-1699.',
+      control: chips(),
+      risk: 'careful',
+      related: ['merge.pre_gate.shared_paths', 'merge.pre_gate.max_packages', 'merge.pre_gate.max_tasks'],
+      subgroup: 'review',
+    },
+    'merge.pre_gate.shared_paths': {
+      label: 'Shared areas',
+      description:
+        'Paths whose change needs the pre-merge gate: a file, a directory ending in / (everything below it) or a ' +
+        'glob (* within a folder, ** across folders), e.g. packages/shared/src/config/ or e2e/*.ts.',
+      control: chips(),
+      subgroup: 'review',
+    },
+    'merge.pre_gate.max_packages': {
+      label: 'Gate a branch that changes more than',
+      description:
+        'A branch changing more packages than this (packages/<name>, apps/<name>, libs/<name>, services/<name>) ' +
+        'needs the pre-merge gate too. Empty = no limit.',
+      control: { kind: 'number', min: 1, max: 100, initial: 3 },
+      unit: 'packages',
+      nullLabel: 'no limit',
+      subgroup: 'review',
+    },
+    'merge.pre_gate.max_tasks': {
+      label: 'Gate a merge that carries more than',
+      description:
+        'A branch, or a batch of branches merged together, with more tasks than this needs the pre-merge gate too. ' +
+        'Empty = no limit.',
+      control: { kind: 'number', min: 1, max: 100, initial: 5 },
+      unit: 'tasks',
+      nullLabel: 'no limit',
+      subgroup: 'review',
+    },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',
       description:

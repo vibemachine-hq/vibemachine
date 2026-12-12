@@ -127,6 +127,14 @@ export const CONFIG_SHAPE: ConfigShape = {
     "max_hours": true
   },
   "require_test_verification": true,
+  "merge": {
+    "pre_gate": {
+      "shared_paths": true,
+      "max_packages": true,
+      "max_tasks": true,
+      "commands": true
+    }
+  },
   "retrospective": {
     "every_tasks": true
   },

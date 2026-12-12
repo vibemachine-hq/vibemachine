@@ -365,6 +365,21 @@ function build() {
     }),
     require_test_verification: z.boolean(),
     /**
+     * Pre-merge gate (task VM-1696): a branch whose changed paths touch a shared area (`shared_paths`: a file, a
+     * directory ending in `/`, or a glob with `*` within a path segment and `**` across them), more than
+     * `max_packages` packages (`packages/<name>`, `apps/<name>`, `libs/<name>`, `services/<name>`) or carries more than
+     * `max_tasks` tasks gets `commands` run on it, merged with the current `merge_to`, before it merges. No commands =
+     * off (the default). See `preGateDecision` (`merge-gate.ts`).
+     */
+    merge: obj({
+      pre_gate: obj({
+        shared_paths: z.array(z.string().trim().min(1).max(300)).max(200),
+        max_packages: z.number().int().min(1).max(100).nullable(),
+        max_tasks: z.number().int().min(1).max(100).nullable(),
+        commands: z.array(z.string().trim().min(1).max(1000)).max(20),
+      }),
+    }),
+    /**
      * Retrospectives (task VM-15): after this many tasks reached `done` since the previous retrospective, the master
      * files a research task that analyses the period's failures and files proposals. null = off (the default).
      */
@@ -1433,6 +1448,7 @@ export const DEFAULT_CONFIG: Config = {
   },
   cycle: { size: 10, max_hours: 4 },
   require_test_verification: true,
+  merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } },
   retrospective: { every_tasks: null },
   review: { stale_after_hours: 6, complete_parent_on: 'done' },
   duplicates: { enabled: true, threshold: 0.85 },

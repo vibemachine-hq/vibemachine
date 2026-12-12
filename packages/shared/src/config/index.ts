@@ -11,3 +11,4 @@ export * from './refs.js';
 export * from './full-access.js';
 export * from './reference.js';
 export * from './mode-defaults.js';
+export * from './merge-gate.js';

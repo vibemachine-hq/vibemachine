@@ -73,6 +73,11 @@ describe('Work cycle section (VM-1646)', () => {
     expect(of('time')).toContain('modes.dev.max_run_minutes');
     expect(of('time').every((p) => /^modes\.\w+\.max_run_minutes$/.test(p))).toBe(true);
     expect(of('review').sort()).toEqual([
+      // The pre-merge gate (VM-1696).
+      'merge.pre_gate.commands',
+      'merge.pre_gate.max_packages',
+      'merge.pre_gate.max_tasks',
+      'merge.pre_gate.shared_paths',
       'prompt_builder.merge.ask_owner',
       'prompt_builder.merge.max_tasks',
       'review.complete_parent_on',

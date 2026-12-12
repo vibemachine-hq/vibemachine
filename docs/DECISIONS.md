@@ -5023,3 +5023,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   enabled row of its provider named like the channel, else the migrated one. Redirecting a channel stays owner-only:
   the integrations API keeps url, settings and auth owner-only, which is what `notifications.*` being a security key
   protected before. `smtp(s)://` became a valid integration URL, without which no email integration could be added.
+- 2026-12-12 (task VM-1696): **the pre-merge gate is decided from changed paths and counts, and runs in a test run,
+  not in the dev run.** Dev runs refuse e2e (VM-1031) and the per-task merge (VM-1603) is a provider merge the master
+  does at review, so neither can run the suite before the merge itself. The gate therefore holds a matching merge
+  and lets the next test run check the held branches, merged together onto the current `merge_to`, once per batch;
+  only branches touching a configured shared area, too many packages or too many tasks wait, so most merges stay as
+  fast as today. The matching is a pure function over `merge.pre_gate` (paths, globs, thresholds) so the merge
+  service, the scheduler and the UI share one answer; the setting is off by default (no commands) and turned on per
+  project. The work is split: config and matcher (VM-1698), the held merge and the gate run (VM-1699), visibility
+  (VM-1700), turning it on for this repo and the one-week Nightly check (VM-1701).

@@ -1575,6 +1575,7 @@ context_limits:   # per session kind (VM-1679): tokens, or a share of the contex
   controller: { warn: 400000, critical: 700000 }   # chat and global_controller the same; replaces controller.refresh_after(_tokens)
 cycle: { size: 10, max_hours: 4 }   # work cycles (§6.2, VM-1606): dev room, the cycle_full gate and when a test pass starts
 require_test_verification: true
+merge: { pre_gate: { shared_paths: [], max_packages: null, max_tasks: null, commands: [] } }   # pre-merge gate (§6.5, VM-1696): no commands = off
 duplicates: { enabled: true, threshold: 0.85 }   # duplicate check on task create (VM-1021): null threshold = exact titles only
 review: { stale_after_hours: 6, complete_parent_on: done }   # stuck-in-review item after this many hours, null = off (VM-138); parent tasks complete when their subtasks are done | review (VM-108)
 stall: { limit: 3, cooldown_minutes: 60 }
@@ -2486,6 +2487,26 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
   (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
   (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
+- **Pre-merge gate (task VM-1696, owner request of 2026-12-12; config and matcher VM-1698, the gate run VM-1699,
+  visibility VM-1700):** dev runs merge after their own targeted tests, so two changes that each pass may break
+  develop together and only the Nightly finds it. `merge.pre_gate {shared_paths, max_packages, max_tasks, commands}`
+  names when a branch must pass `commands` (e.g. the full unit suite and the smoke e2e tier at both widths), merged
+  with the current `merge_to`, before it merges: when a changed path (merge base → branch head) matches a shared
+  area (a file, a directory `dir/`, a glob with `*` and `**`), when it changes more than `max_packages` packages
+  (`packages|apps|libs|services/<name>`) or carries more than `max_tasks` tasks (`preGateDecision`,
+  `packages/shared/src/config/merge-gate.ts`, gives the reasons). No commands = off (the default); a branch that needs
+  no gate merges as before. Planned flow (VM-1699): a matching per-task or run-end merge is held (the task goes to
+  review with the gate pending), the next test run runs the commands once for every held branch of the batch,
+  merged together onto the current `merge_to`; a pass merges them, a failure merges none and rejects the owning
+  task(s) with the failing tests (a fix task when none can be told). Results are cached per (`merge_to` sha, branch
+  sha). Until VM-1699 the setting is read by nothing. The values planned for this repo (VM-1701): shared paths
+  `packages/shared/src/config/`, `packages/master/src/config/`, `packages/web/src/pages/settings/` (settings and
+  config), `packages/web/src/pages/FirstRunChecklist.tsx`, `packages/web/src/auth/` (setup and first
+  run), `packages/master/src/scheduler/`,
+  `packages/master/src/runs/service.ts` (scheduler and runs), `packages/master/src/prompts/`,
+  `packages/agent-adapters/src/` (prompts and harness), `packages/web/src/shell/`, `packages/web/src/ui/` (the web
+  shell), `e2e/fixtures.ts`, `e2e/helpers.ts`, `e2e/playwright.config.ts` (e2e helpers); `max_packages` 3, `max_tasks`
+  5; commands `pnpm test` and `pnpm build && pnpm e2e` (the default smoke tier runs desktop and phone).
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
