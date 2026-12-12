@@ -103,6 +103,11 @@ describe('flaky-test registry (VM-1669)', () => {
     const third = await report({ file: `./${FILE}`, error: 'Error: again' });
     expect(third.body.action).toBe('task_noted');
     expect(third.body.test.occurrences).toBe(3);
+    // Every report's time (VM-1671: the card's trend per day), oldest first.
+    expect(third.body.test.seen).toHaveLength(3);
+    expect(third.body.test.seen[0]).toBe(first.body.test.first_seen_at);
+    expect(third.body.test.seen[2]).toBe(third.body.test.last_seen_at);
+    expect([...third.body.test.seen].sort()).toEqual(third.body.test.seen);
     expect(flakyTasks()).toHaveLength(1);
     expect(notesOf(task!).join('\n')).toContain('occurrence 3');
     expect(await list()).toHaveLength(1);

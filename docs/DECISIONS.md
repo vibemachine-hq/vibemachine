@@ -4939,3 +4939,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   columns: the card and the cycle measure read it back, and items made before it simply show none (`unknown` in
   the measure). The measure is part of the cycle stats (`owner_checks`) rather than a separate insights endpoint, so
   the Runs tab card and `vibem cycle stats` show it next to the other workflow measures.
+- 2026-12-12 (task VM-1671, part of VM-1663): **flaky-test trend from report times on the record.** The per-day
+  trend needs when each report happened; the registry kept only counts and first/last seen. Each record now keeps its
+  last 100 report times (`seen`, a JSON column like `runs`) instead of a table of occurrences or a trend endpoint: the
+  card already reads the whole list (a project has few flaky tests), 100 reports per test covers the 30-day window,
+  and no new route or rights row is needed. Existing records are backfilled with their last report.

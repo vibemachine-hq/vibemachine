@@ -17,6 +17,7 @@
  */
 import {
   FLAKY_RUNS_KEPT,
+  FLAKY_SEEN_KEPT,
   FLAKY_TASK_AT,
   type FlakyTest,
   type FlakyTestPatch,
@@ -79,6 +80,7 @@ export class FlakyTestService {
       first_seen_at: row.first_seen_at,
       last_seen_at: row.last_seen_at,
       runs: row.runs ?? [],
+      seen: row.seen ?? [],
       last_error: row.last_error,
       task_id: task ? task.id : null,
       task_key: task ? task.key : null,
@@ -128,6 +130,7 @@ export class FlakyTestService {
       occurrences: row.occurrences + 1,
       last_seen_at: at,
       runs: runs.slice(-FLAKY_RUNS_KEPT),
+      seen: [...(row.seen ?? []), at].slice(-FLAKY_SEEN_KEPT),
       last_error: error ?? row.last_error,
     })!;
     const linked = row.task_id ? tasks.get(row.task_id) : undefined;

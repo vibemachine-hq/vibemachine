@@ -10,6 +10,10 @@ import { named } from './registry.js';
 
 /** Run ids kept per test (newest last). */
 export const FLAKY_RUNS_KEPT = 20;
+/** Report times kept per test (oldest dropped first; VM-1671: the per-day trend of the last 30 days). */
+export const FLAKY_SEEN_KEPT = 100;
+/** The days the flaky-test card's trend covers (VM-1671). */
+export const FLAKY_TREND_DAYS = 30;
 /** The occurrence that files the test's task (the first one could be a real failure that got fixed). */
 export const FLAKY_TASK_AT = 2;
 
@@ -27,6 +31,10 @@ export const FlakyTest = named(
     last_seen_at: Timestamp,
     /** Runs that reported it, newest last (at most 20). */
     runs: z.array(z.string()),
+    /**
+     * When it was reported, oldest first (at most 100; VM-1671). Records from before it hold their last report only.
+     */
+    seen: z.array(Timestamp),
     /** The first attempt's error of the last report, if given. */
     last_error: z.string().nullable(),
     /** The task the registry filed or linked for it (one per test). */
