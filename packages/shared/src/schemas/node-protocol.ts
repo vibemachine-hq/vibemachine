@@ -1318,6 +1318,19 @@ export const NodeRunStartMessage = z.object({
      */
     transcript_after: z.int().min(0).optional(),
     /**
+     * Keep the session on a usage limit (VM-1677): a work run whose provider reports a limit after working at least
+     * `after_s` seconds (or that is itself a resume) keeps its worktree and provider session like an idle session and
+     * reports `run.exit` `limited` with `session_kept`; the master resumes it after the reset or on another account of
+     * the provider. Older masters send none and older nodes ignore it (the run ends limited).
+     */
+    limit_keep: z.object({ after_s: z.int().min(0).max(86_400) }).optional(),
+    /**
+     * Resume on another account (VM-1677): the account (node login) whose CLI state holds `resume_session`. The node
+     * copies the session's files (Claude: `projects/<cwd>/<id>.jsonl`; Codex: its rollout) into this run's account
+     * before the resume, so no two accounts ever write one session dir (SPEC §17.30).
+     */
+    resume_from_account: z.object({ id: Ulid, name: z.string().min(1).max(200) }).optional(),
+    /**
      * A long-lived controller/chat session (protocol 16, task 359): stdin stays open across turns, user messages come
      * as `run.input`, and after `idle_minutes` without input the CLI is let go — outcome `idle`, the session dir and
      * worktree are kept for a resume (`resume_session`).
@@ -1874,6 +1887,11 @@ export const NodeRunExitMessage = z.object({
   pids_peak: z.int().nonnegative().nullable().optional(),
   pids_limit: z.int().positive().nullable().optional(),
   pids_refused: z.int().nonnegative().optional(),
+  /**
+   * With outcome `limited` (VM-1677, `limit_keep`): the node kept the worktree and the provider session; the master
+   * resumes it (`resume_session`) instead of ending the run. Absent from older nodes.
+   */
+  session_kept: z.literal(true).optional(),
 });
 export type NodeRunExitMessage = z.infer<typeof NodeRunExitMessage>;
 

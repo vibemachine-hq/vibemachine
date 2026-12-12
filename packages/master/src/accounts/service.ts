@@ -148,6 +148,11 @@ export interface AccountQuery {
    * the mode's accounts).
    */
   names?: readonly string[];
+  /**
+   * Only accounts of this login kind (VM-1677: a kept session moves between node logins, whose CLI state the node
+   * copies, or between vault accounts, whose state lives in the kept session dir — never across kinds).
+   */
+  login?: 'node' | 'vault';
 }
 
 /** {@link modeAccounts} narrowed to a design variant's account names when any of them is in the list (VM-504). */
@@ -805,6 +810,7 @@ export class AccountService {
     if (account.provider !== q.provider) return false;
     if (account.allowed_projects.length > 0 && !account.allowed_projects.includes(q.projectId)) return false;
     if (account.enabled === false) return false; // switched off by the owner (VM-739)
+    if (q.login && (account.secret === null) !== (q.login === 'node')) return false;
     if (q.mode && !this.servesMode(account, q.mode)) return false;
     if (account.state !== 'ok' && account.state !== 'limited') return false;
     if (accountLimitedUntil(account, this.now())) return false;

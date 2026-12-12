@@ -10,6 +10,7 @@ import {
   parseRunGroupBy,
   resolveConfig,
   withFullAccess,
+  type Account,
   type ChatStart,
   type ControllerPendingList,
   type ControllerPendingMessage,
@@ -160,7 +161,13 @@ export interface RunDispatcher {
   /** A user message into a running interactive session (task 360), with attachments (task 537). */
   input?(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void>;
   /** Resumes an idle interactive session with a user message (task 360), with attachments (task 537). */
-  resume?(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void>;
+  resume?(
+    run: Run,
+    text: string,
+    attachments?: NodeAttachment[],
+    /** A kept limited session moved from this node-login account to `run.account_id` (VM-1677). */
+    fromAccount?: { id: string; name: string },
+  ): Promise<void>;
   /** Merges what an ended run pushed into `merge_to` (task 52), in the background; no-op without pushed branches. */
   mergeEnded?(run: Run): void;
   /** Takeover (task 81): interrupts the run on its node, keeping the session resumable (`idle`). */
@@ -2634,6 +2641,76 @@ export class RunService {
     this.busy.delete(run.id);
     if (this.queuedInput.has(run.id)) this.resumeQueued(updated);
     return updated;
+  }
+
+  /**
+   * Resumes a work run kept on a usage limit (VM-1677; LimitedSessions): the same provider session on its node with
+   * `text` as the next prompt — on its own account after the reset, or moved to `moveTo` (another account of the
+   * provider; a node login's session files are copied over by the node, never shared, SPEC §17.30). The run is
+   * `starting` until the node reports it running; a refused resume leaves it idle (and on its old account).
+   */
+  async resumeLimited(
+    run: Run,
+    text: string,
+    actor: string,
+    moveTo?: Pick<Account, 'id' | 'name'> | null,
+  ): Promise<Run> {
+    const dispatcher = this.dispatcher;
+    if (!dispatcher?.resume || !run.node_id) {
+      throw new HttpError(503, 'unavailable', 'this master cannot reach the session on its node');
+    }
+    const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (now.status !== 'idle') throw HttpError.conflict(`run ${run.id} is ${now.status}; only kept sessions resume`);
+    if (!now.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
+    const from = now.account_id ? this.opts.repos.accounts?.get(now.account_id) : undefined;
+    const moving = !!moveTo && moveTo.id !== now.account_id;
+    const starting = this.opts.repos.runs.update(now.id, {
+      status: 'starting',
+      reason: null,
+      ...(moving ? { account_id: moveTo!.id } : {}),
+    }) as Run;
+    try {
+      await dispatcher.resume(
+        starting,
+        text,
+        undefined,
+        moving && from && from.secret === null ? { id: from.id, name: from.name } : undefined,
+      );
+    } catch (err) {
+      if (!ALREADY_ACTIVE.test(err instanceof Error ? err.message : String(err))) {
+        this.opts.repos.runs.update(now.id, { status: 'idle', reason: now.reason, account_id: now.account_id });
+      }
+      throw err;
+    }
+    const summary = moving
+      ? `${runLabel(now)}: kept session resumed on account ${moveTo!.name} (${from?.name ?? 'its account'} still limited)`
+      : `${runLabel(now)}: kept session resumed after the usage limit`;
+    this.opts.events?.publish({
+      type: 'run.limit_resumed',
+      actor,
+      project_id: now.project_id,
+      run_id: now.id,
+      ...(now.node_id ? { node_id: now.node_id } : {}),
+      summary,
+      data: {
+        account_id: moving ? moveTo!.id : now.account_id,
+        ...(moving ? { from_account_id: now.account_id, moved: true } : { moved: false }),
+      } as unknown as JsonObject,
+    });
+    return (this.opts.repos.runs.get(now.id) as Run | undefined) ?? starting;
+  }
+
+  /**
+   * Ends a work run kept on a usage limit for good (VM-1677: no account could resume it in time): `limited` like a run
+   * whose session was not kept — its tasks go back to the queue, what it pushed is merged, its node drops the worktree.
+   */
+  async endLimitKept(run: Run, reason: string, actor: string): Promise<Run> {
+    const now = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (now.status !== 'idle') return now;
+    const ended = this.end(now, 'limited', reason, actor);
+    this.dispatcher?.mergeEnded?.(ended);
+    if (now.node_id) await this.dispatcher?.stop(now, reason).catch(() => false);
+    return ended;
   }
 
   /** Takes the messages held for a session out of its queue (they are delivered or put back by the caller). */

@@ -125,6 +125,8 @@ export interface NodeRunDispatcherOptions {
   /** The highest transcript seq stored for a run (a resumed session continues after it; task 360). */
   transcriptSeq?: (runId: string) => number;
   runs: Pick<RunService, 'end'> & Partial<Pick<RunService, 'idle' | 'stopRequested'>>;
+  /** Seconds a work run works before a usage limit keeps its session (VM-1677; default {@link LIMIT_KEEP_AFTER_S}). */
+  limitKeepAfterS?: number;
   tokens: Pick<TokenService, 'create' | 'revokeRunTokens'>;
   events?: EventBus;
   /** Run tokens handed to sessions are redacted from logs and transcripts. */
@@ -179,6 +181,24 @@ export function sleepAfterMinutes(
 }
 
 /** Controller and chat sessions, and work runs the owner took over (task 81), are interactive. */
+/** The reason of a work run kept on a usage limit (VM-1677); {@link isLimitKept} reads such runs. */
+export function limitKeptReason(run: Pick<Run, 'provider'>, why: string): string {
+  const limit = why.replace(/\s+/g, ' ').trim().slice(0, 1500);
+  return (
+    `${LIMIT_KEPT_PREFIX}${limit ? ` (${limit})` : ''} — the session is kept and resumes after the reset or on ` +
+    `another ${run.provider} account`
+  );
+}
+
+/** The reason prefix of a work run kept on a usage limit (VM-1677). */
+export const LIMIT_KEPT_PREFIX = 'usage limit';
+
+/**
+ * A work run that hit a usage limit after working this long keeps its session on its node (VM-1677): earlier ends are
+ * quick ends (VM-1655) whose new run loses little; later ones would re-read the task and redo the work.
+ */
+export const LIMIT_KEEP_AFTER_S = 300;
+
 export function isInteractive(run: Pick<Run, 'mode' | 'takeover'>): boolean {
   return INTERACTIVE_MODES.has(run.mode) || run.takeover === true;
 }
@@ -427,13 +447,20 @@ export class NodeRunDispatcher implements RunDispatcher {
    * Resumes an idle interactive run on its node (task 360): `run.start` with the provider session id, the message as
    * the prompt and the transcript seq to continue after; the node reuses the kept session dir and branch.
    */
-  async resume(run: Run, text: string, attachments?: NodeAttachment[]): Promise<void> {
+  async resume(
+    run: Run,
+    text: string,
+    attachments?: NodeAttachment[],
+    /** The node-login account whose CLI state holds the session, when it moves to `run.account_id` (VM-1677). */
+    fromAccount?: { id: string; name: string },
+  ): Promise<void> {
     if (!run.node_id) throw HttpError.conflict(`run ${run.id} has no node`);
     if (!run.session_ref) throw HttpError.conflict(`run ${run.id} has no provider session to resume`);
     const { payload } = this.payload(run);
     payload.prompt = text;
     if (attachments?.length) payload.attachments = attachments;
     payload.resume_session = run.session_ref;
+    if (fromAccount && fromAccount.id !== run.account_id) payload.resume_from_account = fromAccount;
     delete payload.context;
     const after = this.opts.transcriptSeq?.(run.id) ?? 0;
     if (after > 0) payload.transcript_after = after;
@@ -698,6 +725,12 @@ export class NodeRunDispatcher implements RunDispatcher {
     // An interactive session let go after its idle time (task 360): resumable, not ended (no merge yet).
     if (msg.outcome === 'idle' && this.opts.runs.idle) {
       this.opts.runs.idle(run, why || 'idle', `node:${nodeId}`);
+      return;
+    }
+    // A work run whose node kept its session on a usage limit (VM-1677): it waits idle, LimitedSessions resumes it
+    // after the reset or on another account of the provider (no new run re-reading the task, no merge yet).
+    if (msg.outcome === 'limited' && msg.session_kept && run.session_ref && this.opts.runs.idle) {
+      this.opts.runs.idle(run, limitKeptReason(run, why), `node:${nodeId}`);
       return;
     }
     // Side runs (VM-112) may only change their mode's write_paths: anything else is refused — no merge, run failed.
@@ -1410,6 +1443,8 @@ export class NodeRunDispatcher implements RunDispatcher {
       resume_session: null,
       // Controller and chat sessions stay open across messages and go idle after a quiet spell (tasks 359, 360).
       ...(isInteractive(run) ? { interactive: { idle_minutes: sleepAfterMinutes(run, config) } } : {}),
+      // Work runs keep their session on a usage limit after working a while (VM-1677): resumed, not restarted.
+      ...(isInteractive(run) ? {} : { limit_keep: { after_s: this.opts.limitKeepAfterS ?? LIMIT_KEEP_AFTER_S } }),
       // A workshop's chats commit the folder of files after every turn (SPEC §17.34, task 439).
       ...(run.mode === 'chat' && project.kind === 'workshop' ? { autocommit: true } : {}),
       // The project's commit identity (task VM-1337): the session's git [user] and its auto-commits.

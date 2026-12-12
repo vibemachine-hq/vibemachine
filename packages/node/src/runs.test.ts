@@ -22,6 +22,7 @@ import {
   commandRuns,
   imageCliVersion,
   OutputTail,
+  keepOnLimit,
   outcomeOf,
   stderrForReason,
   plainMasterUrl,
@@ -2849,6 +2850,127 @@ describe('RunExecutor interactive sessions (task 359)', () => {
     await until(() => exitReport() !== undefined, 2000);
     expect(exitReport()).toMatchObject({ outcome: 'stopped' });
     expect(released).toEqual([RUN]);
+  });
+});
+
+describe('work runs keep their session on a usage limit (VM-1677)', () => {
+  const SID = '3f1c2a9e-0b7d-4c55-9e1a-6d2f8b4c7a10';
+  const init = JSON.stringify({
+    type: 'system',
+    subtype: 'init',
+    session_id: SID,
+    model: 'claude-haiku-5-5',
+    tools: [],
+  });
+  const limited = JSON.stringify({
+    type: 'result',
+    subtype: 'error_during_execution',
+    is_error: true,
+    result: 'Claude AI usage limit reached|1795609800',
+    session_id: SID,
+  });
+  const make = (released: string[]) => {
+    const ex = new RunExecutor(
+      executorOptions({
+        workspace: {
+          prepare: (input) =>
+            Promise.resolve({
+              sessionId: input.sessionId,
+              dir: '/w',
+              metaDir: join(tmp, 'sessions', input.sessionId, 'meta'),
+              mounts: [],
+              user: '1000:1000',
+              repos: [],
+              env: {},
+            }),
+          release: (_slug, id) => {
+            released.push(id);
+            return Promise.resolve();
+          },
+        },
+      }),
+    );
+    ex.attach(channel);
+    return ex;
+  };
+  const claude = (extra: Partial<RunStart> = {}) =>
+    run({ provider: 'claude', model: 'claude-haiku-5-5', mode: 'dev', ...extra });
+
+  it('keepOnLimit: only asked-for, limited, unstopped, non-interactive docker runs with a session that worked', () => {
+    const keep = { limit_keep: { after_s: 300 } };
+    const ok = { stopped: false, sessionId: SID, workedMs: 300_000, host: false };
+    expect(keepOnLimit(keep, 'limited', ok)).toBe(true);
+    expect(keepOnLimit({}, 'limited', ok)).toBe(false);
+    expect(keepOnLimit(keep, 'failed', ok)).toBe(false);
+    expect(keepOnLimit(keep, 'limited', { ...ok, stopped: true })).toBe(false);
+    expect(keepOnLimit(keep, 'limited', { ...ok, host: true })).toBe(false);
+    expect(keepOnLimit(keep, 'limited', { ...ok, sessionId: undefined })).toBe(false);
+    expect(keepOnLimit({ ...keep, interactive: { idle_minutes: 5 } }, 'limited', ok)).toBe(false);
+    // A quick end (VM-1655) is not kept; a resumed session that hits the limit again is.
+    expect(keepOnLimit(keep, 'limited', { ...ok, workedMs: 299_000 })).toBe(false);
+    expect(keepOnLimit({ ...keep, resume_session: SID }, 'limited', { ...ok, workedMs: 1_000 })).toBe(true);
+  });
+
+  it('a run that worked long enough reports limited with session_kept and keeps its session dir', async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    runtime.script({ output: [init, limited], exitCode: 1 });
+    await ex.start(claude({ limit_keep: { after_s: 0 } }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'limited', session_kept: true });
+    expect(released).toEqual([]);
+    expect(ex.hasKeptSession(RUN)).toBe(true);
+    // Without a node login the conversation lives in the kept session dir, so a resume finds it (vault accounts).
+    expect(runtime.started[0]!.env.CLAUDE_CONFIG_DIR).toBe(join(tmp, 'sessions', RUN, 'claude-config'));
+  });
+
+  it('a quick limit, or a master that did not ask, ends the run and releases its workspace as before', async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    runtime.script({ output: [init, limited], exitCode: 1 });
+    await ex.start(claude({ limit_keep: { after_s: 3600 } }));
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'limited' });
+    expect(exitReport()!.session_kept).toBeUndefined();
+    expect(released).toEqual([RUN]);
+    expect(ex.hasKeptSession(RUN)).toBe(false);
+  });
+
+  it("a resume moved to another node login copies the session's files there before the CLI starts (SPEC §17.30)", async () => {
+    const released: string[] = [];
+    const ex = make(released);
+    const oldDir = join(data.accountDir('acc-a'), 'claude', 'projects', '-w');
+    mkdirSync(oldDir, { recursive: true });
+    writeFileSync(join(oldDir, `${SID}.jsonl`), 'the conversation so far\n');
+    writeFileSync(join(data.accountDir('acc-a'), 'claude', '.credentials.json'), '{}');
+    mkdirSync(join(data.accountDir('acc-b'), 'claude'), { recursive: true });
+    runtime.script({
+      output: [
+        init,
+        JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: SID }),
+      ],
+      exitCode: 0,
+    });
+    await ex.start(
+      claude({
+        account: { id: 'acc-b', name: 'acc-b', node_login: true },
+        resume_session: SID,
+        resume_from_account: { id: 'acc-a', name: 'acc-a' },
+        prompt: 'The usage limit reset; continue.',
+        limit_keep: { after_s: 300 },
+      }),
+    );
+    await until(() => exitReport() !== undefined);
+    expect(exitReport()).toMatchObject({ outcome: 'succeeded' });
+    const copied = join(data.accountDir('acc-b'), 'claude', 'projects', '-w', `${SID}.jsonl`);
+    expect(readFileSync(copied, 'utf8')).toBe('the conversation so far\n');
+    // Only the session moved: the old account's login stays where it is, and the CLI resumes with the new account.
+    expect(existsSync(join(data.accountDir('acc-b'), 'claude', '.credentials.json'))).toBe(false);
+    expect(runtime.started[0]!.argv.join(' ')).toContain(`--resume ${SID}`);
+    expect(runtime.started[0]!.mounts).toEqual(
+      expect.arrayContaining([expect.objectContaining({ source: data.accountDir('acc-b'), readonly: false })]),
+    );
+    expect(runtime.started[0]!.mounts.some((m) => m.source === data.accountDir('acc-a'))).toBe(false);
   });
 });
 

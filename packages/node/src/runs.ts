@@ -93,6 +93,7 @@ import { skillDelivery } from './skills.js';
 import { cachedCertNames, localGitVersion, masterCertNames, readProxyBase, resolveHost } from './master-tls.js';
 import type { WorktreeContext, WorktreeContextSection } from './context.js';
 import { NODE_DEFAULT_GIT_IDENTITY } from './workspace.js';
+import { copyProviderSession } from './session-copy.js';
 import type {
   CloneResult,
   GitCredentials,
@@ -2868,6 +2869,8 @@ export class RunExecutor {
     };
     // The run's system log (task VM-54): one open step at a time; a failure closes it with the error as output.
     let secretValues: string[] = [];
+    /** The session stays on this node for a resume after its usage limit (VM-1677). */
+    let limitKept = false;
     const mask = (text: string) =>
       secretValues.reduce((t, v) => (v.length >= 6 ? t.split(v).join('***') : t), text).slice(-RUN_LOG_OUTPUT_MAX);
     let open: { step: RunLogStep; at: number } | null = null;
@@ -3135,6 +3138,22 @@ export class RunExecutor {
           // Shared with this node's other sessions (task 486); a device login still waits for all of them.
           mode: 'session',
         });
+        // A limited session moved to this account (VM-1677): its CLI state is copied over from the old account's dir
+        // (only read there), so the resume finds it and no two accounts write one session dir (SPEC §17.30).
+        if (run.resume_from_account && run.resume_session && this.opts.dataDir.accountDir && cli !== 'opencode') {
+          const from = await this.accountKey(run.resume_from_account);
+          if (from !== key) {
+            const copied = await copyProviderSession(
+              join(this.opts.dataDir.accountDir(from), cli),
+              join(this.opts.dataDir.accountDir(key), cli),
+              run.resume_session,
+            );
+            this.opts.log?.(
+              `run ${run.id}: session ${run.resume_session} moved from account ${run.resume_from_account.name} to ` +
+                `${run.account.name} (${copied.length ? `${copied.length} entries copied` : 'nothing to copy'})`,
+            );
+          }
+        }
       }
       // MCP servers installed on nodes (task 257): their pinned versions go on the session PATH like pins.
       const mcpPins: Record<string, string> = {};
@@ -3196,7 +3215,9 @@ export class RunExecutor {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         session.mounts.push({ source: dir, target: dir, readonly: false });
         session.env.XDG_DATA_HOME = dir;
-      } else if (run.interactive && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
+      } else if ((run.interactive || run.limit_keep) && !session.env.CLAUDE_CONFIG_DIR && !session.env.CODEX_HOME) {
+        // A work run that may keep its session on a usage limit (VM-1677) too: its resume, on this or another vault
+        // account, finds the conversation there.
         // By the CLI: an openrouter run through Claude Code (VM-1316) keeps a Claude config dir.
         const dir = join(dirname(ws.metaDir), `${cli}-config`);
         await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -3489,7 +3510,8 @@ export class RunExecutor {
       }
       if (run.warn_before_minutes) entry.warn = { minutes: run.warn_before_minutes, sent: false };
       this.arm(entry, run.max_run_minutes);
-      let threadId: string | undefined;
+      // A resumed session keeps its id even before the CLI reports it again (VM-1677: kept again on a limit).
+      let threadId: string | undefined = run.resume_session ?? undefined;
       let ended: RuntimeExit;
       let continuations = 0;
       // The container's own clone step (VM-951): its markers become the run's workspace step, not transcript lines.
@@ -3632,6 +3654,18 @@ export class RunExecutor {
             : 'agent finished; background job(s) still running were stopped',
         };
       }
+      // A work run that hit a usage limit after working keeps its session for a resume (VM-1677).
+      if (
+        keepOnLimit(run, exit.outcome, {
+          stopped: !!entry.stopReason,
+          sessionId: threadId,
+          workedMs: entry.startedAt === undefined ? 0 : this.now() - entry.startedAt,
+          host: !!entry.host,
+        })
+      ) {
+        limitKept = true;
+        exit = { ...exit, session_kept: true };
+      }
       if (entry.interactive?.wentIdle && !entry.stopReason && exit.outcome !== 'limited') {
         const reason = entry.interactive.sleep ? 'put to sleep' : `idle for ${idleText(entry.interactive.idleMs)}`;
         exit = { ...exit, outcome: 'idle', reason };
@@ -3656,9 +3690,11 @@ export class RunExecutor {
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
+      limitKept = false;
+      const { session_kept: _kept, ...before } = exit;
       exit = entry.stopReason
-        ? { ...exit, outcome: 'stopped', reason: entry.stopReason }
-        : { ...exit, outcome: 'failed', reason: message.slice(0, 2000) };
+        ? { ...before, outcome: 'stopped', reason: entry.stopReason }
+        : { ...before, outcome: 'failed', reason: message.slice(0, 2000) };
       this.opts.log?.(`run ${run.id}: ${message}`);
     } finally {
       // A step left open ended the run: a failure (with its error) or a stop (task VM-54).
@@ -3691,7 +3727,7 @@ export class RunExecutor {
       }
       // An idle interactive session keeps its session dir: the resume continues in the same worktree (task 359).
       // Released also after a checkout that failed half-way (session dir, SSH key dir; task 403).
-      if (exit.outcome === 'idle' && ws && !entry.host) {
+      if ((exit.outcome === 'idle' || limitKept) && ws && !entry.host) {
         const kept: KeptSession = {
           projectId: run.project_id,
           projectSlug: run.project_slug,
@@ -3714,7 +3750,7 @@ export class RunExecutor {
         await this.dropKeptState(run.id);
         await this.closeSessionShells(run.id);
       }
-      if (this.opts.workspace.release && exit.outcome !== 'idle') {
+      if (this.opts.workspace.release && exit.outcome !== 'idle' && !limitKept) {
         await this.opts.workspace
           .release(run.project_slug, run.id, run.repos)
           .catch((err: Error) => this.opts.log?.(`run ${run.id}: releasing the workspace failed: ${err.message}`));
@@ -4262,6 +4298,22 @@ echo "VIBEM_AUTOCOMMIT $(g rev-parse HEAD)"`;
 
 /** Subject of a workshop chat's per-turn auto-commit (task 439), numbered per branch. */
 const WORKSHOP_TURN_SUBJECT = 'Workshop chat turn';
+
+/**
+ * Whether a run that ended `outcome` keeps its session for a resume after a usage limit (VM-1677): a work run the
+ * master asked it of (`limit_keep`), limited by the provider — not stopped, not interactive (those go idle anyway),
+ * not a host run (its worktree is the node user's) — with a provider session id, that worked at least `after_s` or is
+ * itself a resume (a session that hit the limit again keeps what it has).
+ */
+export function keepOnLimit(
+  run: Pick<RunStart, 'limit_keep' | 'interactive' | 'resume_session'>,
+  outcome: NodeRunExitMessage['outcome'],
+  state: { stopped: boolean; sessionId: string | undefined; workedMs: number; host: boolean },
+): boolean {
+  if (!run.limit_keep || run.interactive || outcome !== 'limited' || state.stopped || state.host) return false;
+  if (!state.sessionId) return false;
+  return !!run.resume_session || state.workedMs >= run.limit_keep.after_s * 1000;
+}
 
 /** "30 min" / "3 s": how long an interactive session waited before it went idle. */
 export function idleText(ms: number): string {

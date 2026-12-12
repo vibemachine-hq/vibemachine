@@ -148,7 +148,7 @@ import { DesignReviewRouter } from './inbox/design-review-router.js';
 import { OwnerCheckBuilds } from './tasks/owner-check-build.js';
 import { registerLaneRoutes } from './api/lanes.js';
 import { LaneService } from './lanes/index.js';
-import { AccountProbes, AccountService, SetupTokens } from './accounts/index.js';
+import { AccountProbes, AccountService, SetupTokens, type AccountMode } from './accounts/index.js';
 import {
   attachmentArtifacts,
   ENDED_RUN_STATUSES,
@@ -409,6 +409,7 @@ import { NodeUpdatePlans } from './nodes/update-plan.js';
 import { dockerNodeImageSource, type NodeImageSource } from './nodes/node-image.js';
 import { provisionAgentState, ProvisionSessionService } from './nodes/provision-sessions.js';
 import { SessionWakeups, WAKEUP_TICK_MS } from './runs/wakeups.js';
+import { LimitedSessions, LIMIT_RESUME_TICK_MS } from './runs/limit-resume.js';
 import { ProvisionService } from './nodes/provision.js';
 import type { NodeTls } from './tls/node-tls.js';
 import { polyglotServer, type PolyglotServer, type RequestHandler } from './tls/polyglot.js';
@@ -2884,6 +2885,10 @@ export async function buildApp({
     db && nodeService && runService && tokenService
       ? new NodeRunDispatcher({
           repos: db.repos,
+          // A test master may keep limited sessions sooner (VM-1677, cluster IT).
+          ...(limitKeepTesting(process.env).afterS !== undefined
+            ? { limitKeepAfterS: limitKeepTesting(process.env).afterS }
+            : {}),
           // The danger session's repo credentials (task VM-548).
           ...(secretVault ? { vault: secretVault } : {}),
           ...(deviceService ? { devices: deviceService } : {}),
@@ -3768,6 +3773,43 @@ export async function buildApp({
       wakeTimer.unref();
     });
     app.addHook('onClose', async () => clearInterval(wakeTimer));
+  }
+  // Work runs kept on a usage limit resume after the reset or on another account of the provider (VM-1677).
+  if (db && runService && accountService && nodeService) {
+    const runs = runService;
+    const accounts = accountService;
+    const nodes = nodeService;
+    const query = (run: Run) => ({
+      provider: run.provider,
+      projectId: run.project_id,
+      nodeId: run.node_id ?? '',
+      mode: run.mode as AccountMode,
+    });
+    const limited = new LimitedSessions({
+      idle: () => db.repos.runs.list({ status: 'idle' }) as Run[],
+      account: (id) => db.repos.accounts.get(id),
+      usable: (account, run) => accounts.usable(account, query(run)),
+      another: (run, current) =>
+        accounts.select({ ...query(run), login: current && current.secret !== null ? 'vault' : 'node' }) ?? null,
+      connected: (nodeId) => nodes.connected(nodeId),
+      resume: async (run, message, moveTo) => {
+        await runs.resumeLimited(run, message, 'system', moveTo);
+      },
+      expire: async (run, reason) => {
+        await runs.endLimitKept(run, reason, 'system');
+      },
+      now,
+      log: (msg, data) => app.log.warn(data, msg),
+    });
+    let limitTimer: NodeJS.Timeout | undefined;
+    app.addHook('onReady', async () => {
+      limitTimer = setInterval(
+        () => void limited.tick().catch((err: unknown) => app.log.warn({ err }, 'resuming limited sessions failed')),
+        limitKeepTesting(process.env).tickMs ?? LIMIT_RESUME_TICK_MS,
+      );
+      limitTimer.unref();
+    });
+    app.addHook('onClose', async () => clearInterval(limitTimer));
   }
   // The global controller (task 77): one pinned session in the master's internal project.
   const globalController =
@@ -5889,6 +5931,21 @@ function setupPollMinutes(repos: Pick<Repositories, 'config'>): number {
 
 /** `2.1 GB` (stuck-placement items, VM-948). */
 const gb = (mb: number) => `${(mb / 1024).toFixed(1)} GB`;
+
+/**
+ * Test knobs of kept limited sessions (VM-1677, cluster IT), only on a test master (`VIBEM_TESTING=1`):
+ * `VIBEM_TEST_LIMIT_KEEP_AFTER_S` (how long a run works before a limit keeps it) and `VIBEM_TEST_LIMIT_RESUME_TICK_MS`
+ * (≥ 1000; how often the master looks for kept sessions to resume).
+ */
+export function limitKeepTesting(processEnv: NodeJS.ProcessEnv): { afterS?: number; tickMs?: number } {
+  if (processEnv.VIBEM_TESTING !== '1') return {};
+  const after = Number(processEnv.VIBEM_TEST_LIMIT_KEEP_AFTER_S);
+  const tick = Number(processEnv.VIBEM_TEST_LIMIT_RESUME_TICK_MS);
+  return {
+    ...(processEnv.VIBEM_TEST_LIMIT_KEEP_AFTER_S && Number.isInteger(after) && after >= 0 ? { afterS: after } : {}),
+    ...(Number.isFinite(tick) && tick >= 1000 ? { tickMs: tick } : {}),
+  };
+}
 
 /**
  * The node auto-update tick: every minute; a test master (`VIBEM_TESTING=1`) may shorten it with
