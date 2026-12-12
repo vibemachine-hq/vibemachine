@@ -66,6 +66,8 @@ export async function registerAuth(
   setupTools?: {
     resolve(choice: string | readonly string[] | undefined): string[];
     apply(list: string[]): void;
+    /** Stores the first-run defaults after a successful setup (VM-1658): time zone, UI address, scheduler. */
+    defaults?(d: { timezone?: string; ui_url?: string; scheduler?: 'on' | 'off' }): void;
     /** `GET /auth/setup` data for the wizard (task 379). */
     info?(): AuthSetupInfo;
     /**
@@ -184,7 +186,7 @@ export async function registerAuth(
   });
 
   api.post('/auth/setup', async (request, reply): Promise<AuthMe> => {
-    const { password, setup_code, tools, git } = parseBody(request.body, AuthSetupBody);
+    const { password, setup_code, tools, git, timezone, ui_url, scheduler } = parseBody(request.body, AuthSetupBody);
     if (git) {
       if (!setupTools?.git) {
         throw new HttpError(400, 'validation_failed', 'this master cannot choose a git provider at setup', [
@@ -204,6 +206,18 @@ export async function registerAuth(
     try {
       const result = startSession(request, reply, await auth.setup(password, setup_code, client(request)));
       if (preinstall && setupTools) setupTools.apply(preinstall);
+      if ((timezone || ui_url || scheduler) && setupTools?.defaults) {
+        // Validated by the body schema; a failure here leaves the defaults to Settings (the owner is set up).
+        try {
+          setupTools.defaults({
+            ...(timezone ? { timezone } : {}),
+            ...(ui_url ? { ui_url } : {}),
+            ...(scheduler ? { scheduler } : {}),
+          });
+        } catch (err) {
+          request.log.warn({ err }, 'setup: the first-run defaults could not be stored');
+        }
+      }
       if (git && setupTools?.git) {
         // The owner is set up and signed in whatever happens here; a failure is logged and Settings › Git fixes it.
         try {

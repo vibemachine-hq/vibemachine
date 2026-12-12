@@ -390,5 +390,25 @@ else
   for u in $installed; do echo "  start it with: systemctl enable --now $u   (unit in $unitdir/$u.service)"; done
 fi
 if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
-  echo "Open http://<this machine>:$port — the one-time setup code is in the master log (journalctl -u vibemachine-master)."
+  # A new master (VM-1658): the address to open and its one-time setup code, not placeholders.
+  port="${port:-$(sed -n 's/^VIBEM_PORT=//p' "$etc/vibemachine.env" | head -n1)}"
+  port="${port:-3100}"
+  # How the other machines on the network reach this one: its first non-loopback address, else its host name.
+  addr="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [ -n "$addr" ] || addr="$(hostname 2>/dev/null || echo localhost)"
+  code=""
+  if [ "$start" = 1 ] && systemd_up; then
+    # The master logs a fresh setup code on every start until the owner password is set.
+    for _ in $(seq 10); do
+      code="$(journalctl -u vibemachine-master --no-pager -n 300 2>/dev/null | sed -n 's/.*setup code \([A-Z0-9-]*\).*/\1/p' | tail -n1)"
+      [ -n "$code" ] && break
+      sleep 1
+    done
+  fi
+  echo "Open http://$addr:$port"
+  if [ -n "$code" ]; then
+    echo "and enter the setup code $code, then choose the owner password."
+  else
+    echo "The one-time setup code is in the master log: journalctl -u vibemachine-master | grep 'setup code'"
+  fi
 fi

@@ -6,6 +6,8 @@ import { describe, expect, it } from 'vitest';
 import {
   firstProjectBody,
   presetOf,
+  setupDefaultsBody,
+  setupDefaultsProblem,
   presetTools,
   repoNameFromUrl,
   SETUP_INFO_KEY,
@@ -52,8 +54,9 @@ describe('setup wizard (task 379)', () => {
     );
     expect(html).toContain('Enter the setup code');
     // Both installs: the compose service log and the native unit's journal (VM-622).
-    expect(html).toContain('docker compose logs master | grep &quot;setup code&quot;');
-    expect(html).toContain('journalctl -u vibemachine-master | grep &quot;setup code&quot;');
+    // One command per install kind (VM-1658), as in INSTALL.md and the README.
+    expect(html).toContain('docker logs vibem-master-1 2&gt;&amp;1 | grep &#x27;setup code&#x27;');
+    expect(html).toContain('journalctl -u vibemachine-master | grep &#x27;setup code&#x27;');
     expect(html).not.toContain('break-all');
     expect(html).toContain('1 / 6');
     for (const s of [
@@ -140,5 +143,25 @@ describe('guided first run (VM-1657)', () => {
     expect(firstProjectBody(form({ source: 'existing', url: 'not a url' }))).toHaveProperty('problem');
     expect(repoNameFromUrl('https://host/me/my app.git/')).toBe('my-app');
     expect(repoNameFromUrl('')).toBe('app');
+  });
+});
+
+describe('first-run defaults (VM-1658)', () => {
+  const d = { timezone: 'Europe/Lisbon', ui_url: 'http://192.0.2.10:3100/', scheduler: 'on' as 'on' | 'off' | null };
+  it('sends the time zone, the address without a trailing slash and the scheduler; empty fields stay out', () => {
+    expect(setupDefaultsBody(d)).toEqual({
+      timezone: 'Europe/Lisbon',
+      ui_url: 'http://192.0.2.10:3100',
+      scheduler: 'on',
+    });
+    expect(setupDefaultsBody({ timezone: ' ', ui_url: '', scheduler: 'off' })).toEqual({ scheduler: 'off' });
+    // An untouched switch keeps the master's value (VIBEM_SCHEDULER may have seeded it off).
+    expect(setupDefaultsBody({ ...d, scheduler: null })).not.toHaveProperty('scheduler');
+  });
+  it('names a malformed time zone or address', () => {
+    expect(setupDefaultsProblem(d)).toBeNull();
+    expect(setupDefaultsProblem({ ...d, timezone: 'Mars/Olympus' })).toMatch(/Unknown time zone Mars\/Olympus/);
+    expect(setupDefaultsProblem({ ...d, ui_url: 'ftp://x' })).toBe('The address must be an http(s) URL.');
+    expect(setupDefaultsProblem({ ...d, timezone: '', ui_url: '' })).toBeNull();
   });
 });

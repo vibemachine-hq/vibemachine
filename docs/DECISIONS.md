@@ -4900,3 +4900,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   owner row, not an event: events are pruned, and it must be recorded exactly once per install (a conditional update);
   installs that already had a succeeded run get it from the migration, so the checklist never shows on them. The e2e
   start is answered by a stand-in run: the setup spec's fresh master has no node, and real runs never happen in e2e.
+- 2026-12-12 (task VM-1658, proposal VM-1597 §3.4): **first-run defaults.** The wizard fills the time zone and the UI
+  address from the browser but leaves them editable and sends nothing for an emptied field (the master keeps null), so
+  a wizard opened through `localhost` or a tunnel can be corrected before it is stored. The scheduler switch starts
+  from the master's current value (`VIBEM_SCHEDULER` seeds it, e.g. off in test masters) and is sent only when the
+  owner flips it: a default "on" in the browser would otherwise silently undo a deploy-time "off". The Compose
+  setup-code command is `docker logs vibem-master-1`, which works from any directory, unlike `docker compose logs`.

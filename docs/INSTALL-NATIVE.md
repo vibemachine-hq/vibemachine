@@ -68,7 +68,7 @@ and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths be
 | Commands | `/usr/local/bin/vibem`, `vibem-master` (local admin with the master's settings), `vibem-node` |
 | Services | `vibemachine-master.service`, `vibemachine-node.service` |
 
-The first master start prints the one-time setup code: `journalctl -u vibemachine-master`. Change a setting in the
+The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'setup code'`. Change a setting in the
 `.env` file, then `systemctl restart vibemachine-master` (or `vibemachine-node`).
 
 ## Upgrade

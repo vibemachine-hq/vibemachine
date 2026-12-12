@@ -56,7 +56,7 @@ curl -fsSL https://github.com/vibemachine-hq/vibemachine/releases/latest/downloa
 The script is short and commented: read it first if you like
 ([`install.sh`](https://github.com/vibemachine-hq/vibemachine/blob/main/install.sh)). It installs the latest release
 (its checksummed bundle, or its images from GHCR), starts the master on port 3100 and prints its URL and a setup code
-(standalone: in `journalctl -u vibemachine-master`). Open the URL, enter the
+(standalone: also `journalctl -u vibemachine-master | grep 'setup code'`). Open the URL, enter the
 setup code, choose the owner password and follow the setup (provider accounts, git hosting, first project).
 
 - Installing step by step, from source and every environment variable: [`docs/INSTALL.md`](docs/INSTALL.md)

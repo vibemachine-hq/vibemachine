@@ -3864,9 +3864,21 @@ export async function buildApp({
               resolve: (choice: string | readonly string[] | undefined) =>
                 preinstallList(choice ?? env.setupTools ?? 'recommended'),
               apply: (list: string[]) => configService!.patchGlobal({ tools: { preinstall: list } }, 'owner'),
+              // First-run defaults (VM-1658): the browser's time zone, the address it opened, the scheduler switch.
+              defaults: (d: { timezone?: string; ui_url?: string; scheduler?: 'on' | 'off' }) =>
+                configService!.patchGlobal(
+                  {
+                    ...(d.timezone ? { schedule: { timezone: d.timezone } } : {}),
+                    ...(d.ui_url ? { notifications: { ui_url: d.ui_url } } : {}),
+                    ...(d.scheduler ? { cluster: { scheduler: d.scheduler } } : {}),
+                  },
+                  'owner',
+                ),
               info: () => ({
                 tools: toolCatalog(db.repos).tools,
                 default_tools: preinstallList(env.setupTools ?? 'recommended'),
+                scheduler: resolveConfig({ global: (db.repos.config.get()?.data ?? {}) as ConfigOverrides }).config
+                  .cluster.scheduler,
                 git: {
                   provider: (gitProviders?.default() ?? gitProvider).name,
                   choices: gitProviders?.setupChoices() ?? [],

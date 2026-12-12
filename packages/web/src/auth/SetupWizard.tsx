@@ -68,6 +68,56 @@ function setGuided(on: boolean): void {
   }
 }
 
+/** First-run defaults (VM-1658): the browser's time zone, the address the wizard was opened at, the scheduler. */
+export interface SetupDefaults {
+  timezone: string;
+  ui_url: string;
+  /** null = untouched: the master's current switch (`AuthSetupInfo.scheduler`) stays. */
+  scheduler: 'on' | 'off' | null;
+}
+
+/** What the browser says: its IANA time zone and this page's origin (empty when unknown, e.g. server rendering). */
+export function browserDefaults(): SetupDefaults {
+  let timezone = '';
+  try {
+    timezone = Intl.DateTimeFormat().resolvedOptions().timeZone ?? '';
+  } catch {
+    // No Intl time zone: the owner types it or leaves it empty (UTC).
+  }
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  return { timezone, ui_url: origin, scheduler: null };
+}
+
+/** Why the defaults cannot be sent (a malformed URL or time zone), else null; empty fields are simply not set. */
+export function setupDefaultsProblem(d: SetupDefaults): string | null {
+  const tz = d.timezone.trim();
+  if (tz) {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: tz });
+    } catch {
+      return `Unknown time zone ${tz}: use an IANA name such as Europe/Lisbon.`;
+    }
+  }
+  const url = d.ui_url.trim();
+  if (url && !/^https?:\/\/[^\s/]+/.test(url)) return 'The address must be an http(s) URL.';
+  return null;
+}
+
+/** The setup body's defaults: empty fields are left out (the master keeps its own default). */
+export function setupDefaultsBody(d: SetupDefaults): {
+  timezone?: string;
+  ui_url?: string;
+  scheduler?: 'on' | 'off';
+} {
+  const tz = d.timezone.trim();
+  const url = d.ui_url.trim().replace(/\/+$/, '');
+  return {
+    ...(tz ? { timezone: tz } : {}),
+    ...(url ? { ui_url: url } : {}),
+    ...(d.scheduler ? { scheduler: d.scheduler } : {}),
+  };
+}
+
 /** A repo name from a remote URL (`https://host/me/app.git` → `app`), for an existing repository (VM-1657). */
 export function repoNameFromUrl(url: string): string {
   const last =
@@ -242,6 +292,8 @@ export function SetupWizard({
         ? 'builtin'
         : 'keep');
   const [gitea, setGitea] = useState<GiteaForm>({ url: '', owner: '', token: null });
+  const [defaults, setDefaults] = useState<SetupDefaults>(browserDefaults);
+  const defaultsProblem = setupDefaultsProblem(defaults);
   const gitChoice = setupGitChoice(gitPick, gitea);
   const setup = useMutation({
     mutationFn: () =>
@@ -251,6 +303,7 @@ export function SetupWizard({
           setup_code: code,
           ...(info.data ? { tools: chosen } : {}),
           ...(gitChoice && !isProblem(gitChoice) ? { git: gitChoice } : {}),
+          ...setupDefaultsBody(defaults),
         },
       }) as Promise<AuthMe>,
     onSuccess: (me) => {
@@ -270,7 +323,7 @@ export function SetupWizard({
     code.replace(/[\s-]/g, '').length > 0,
     password.length >= PASSWORD_MIN && repeat === password,
     true,
-    !setup.isPending && !isProblem(gitChoice),
+    !setup.isPending && !isProblem(gitChoice) && defaultsProblem === null,
     true,
     !createProject.isPending && !('problem' in projectBody),
   ][step]!;
@@ -356,6 +409,14 @@ export function SetupWizard({
               tools={chosen.length}
             />
           )}
+          {step === SETUP_STEP ? (
+            <DefaultsFields
+              value={defaults}
+              scheduler={defaults.scheduler ?? info.data?.scheduler ?? 'on'}
+              onChange={setDefaults}
+              problem={defaultsProblem}
+            />
+          ) : null}
           {createProject.isError ? (
             <p role="alert" className="text-red">
               {errorMessage(createProject.error)}
@@ -466,8 +527,9 @@ function Stepper({ step }: { step: number }) {
 }
 
 /** Where the master prints its setup code: the compose service log or the native unit's journal (VM-622). */
-export const COMPOSE_LOG_CMD = 'docker compose logs master | grep "setup code"';
-export const NATIVE_LOG_CMD = 'journalctl -u vibemachine-master | grep "setup code"';
+// One command per install kind (VM-1658), the same in INSTALL.md and the README.
+export const COMPOSE_LOG_CMD = "docker logs vibem-master-1 2>&1 | grep 'setup code'";
+export const NATIVE_LOG_CMD = "journalctl -u vibemachine-master | grep 'setup code'";
 
 function CodeStep({ code, setCode, error }: { code: string; setCode: (v: string) => void; error: boolean }) {
   return (
@@ -782,6 +844,67 @@ function GitStep({
         ]}
       />
     </>
+  );
+}
+
+/** The first-run defaults on the last setup step (VM-1658): shown, editable, with the scheduler note and switch. */
+function DefaultsFields({
+  value,
+  scheduler,
+  onChange,
+  problem,
+}: {
+  value: SetupDefaults;
+  /** The switch as shown: the owner's choice, else the master's current value. */
+  scheduler: 'on' | 'off';
+  onChange: (v: SetupDefaults) => void;
+  problem: string | null;
+}) {
+  const edit = (patch: Partial<SetupDefaults>) => onChange({ ...value, ...patch });
+  return (
+    <fieldset className="mt-2 flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3" aria-label="Defaults">
+      <legend className="vm-label px-1">Defaults</legend>
+      <div className="grid grid-cols-2 gap-3 max-md:grid-cols-1">
+        <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+          Time zone (quiet hours, digest)
+          <input
+            className={`${field} font-mono`}
+            value={value.timezone}
+            placeholder="UTC"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => edit({ timezone: e.target.value })}
+          />
+        </label>
+        <label className="flex min-w-0 flex-col gap-1 text-[12px] text-tx2">
+          Address of this UI (links in notifications)
+          <input
+            className={`${field} font-mono`}
+            value={value.ui_url}
+            placeholder="http://192.0.2.10:3100"
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => edit({ ui_url: e.target.value })}
+          />
+        </label>
+      </div>
+      <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
+        <input
+          type="checkbox"
+          role="switch"
+          aria-label="Scheduler"
+          className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
+          checked={scheduler === 'on'}
+          onChange={(e) => edit({ scheduler: e.target.checked ? 'on' : 'off' })}
+        />
+        <span data-testid="setup-scheduler-note">
+          {scheduler === 'on'
+            ? 'Scheduler on: runs start on their own when tasks are ready (2 at a time) and use your AI accounts.'
+            : 'Scheduler off: runs start only when you press Run now. Turn it on later on the dashboard.'}
+        </span>
+      </label>
+      {problem ? <p className="text-[12px] text-red">{problem}</p> : null}
+    </fieldset>
   );
 }
 

@@ -77,7 +77,7 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   // Both installs (VM-622): the compose log and the native unit's journal; no word of a command is split across lines.
   for (const label of ['Docker Compose log command', 'native install log command']) {
     const block = page.getByLabel(label, { exact: true });
-    await expect(block).toContainText('grep "setup code"');
+    await expect(block).toContainText("grep 'setup code'");
     const split = await block.evaluate((pre) => {
       const node = pre.firstChild!;
       const text = node.textContent ?? '';
@@ -110,6 +110,17 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await expect(page.getByRole('radio', { name: 'Minimal (agents only)' })).toHaveAttribute('aria-checked', 'true');
   await cont.click();
   await expect(page.getByRole('heading', { name: 'Git provider' })).toBeVisible();
+  // First-run defaults (VM-1658): the browser's time zone and this address, the scheduler note with its switch.
+  const defaults = page.getByRole('group', { name: 'Defaults' });
+  await expect(defaults.getByRole('textbox', { name: /Time zone/ })).not.toHaveValue('');
+  await expect(defaults.getByRole('textbox', { name: /Address of this UI/ })).toHaveValue(base);
+  // This master was started with VIBEM_SCHEDULER=0: the switch starts off, as the master has it.
+  const scheduler = defaults.getByRole('switch', { name: 'Scheduler' });
+  await expect(scheduler).not.toBeChecked();
+  await scheduler.check();
+  await expect(page.getByTestId('setup-scheduler-note')).toContainText('runs start on their own');
+  await scheduler.uncheck();
+  await expect(page.getByTestId('setup-scheduler-note')).toContainText('only when you press Run now');
   await shot('setup-4-git');
   await cont.click();
   await expect(page.getByText('Wrong setup code: copy it from the master log.')).toBeVisible();
@@ -174,6 +185,9 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   ]);
   const me = await (await page.request.get(`${base}/api/v1/auth/me`)).json();
   expect(me).toMatchObject({ setup_required: false, authenticated: true, via: 'session' });
+  const config = await (await page.request.get(`${base}/api/v1/config?effective=1`)).json();
+  expect(config.effective).toMatchObject({ notifications: { ui_url: base }, cluster: { scheduler: 'off' } });
+  expect(config.effective.schedule.timezone).toBeTruthy();
   const catalog = await (await page.request.get(`${base}/api/v1/tools/catalog`)).json();
   expect([...catalog.preinstall].sort()).toEqual(['claude', 'codex']);
   expect((await page.request.get(`${base}/api/v1/auth/setup`)).status()).toBe(409);

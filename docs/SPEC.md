@@ -3320,7 +3320,13 @@ routing stays in Settings.
   (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
   new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
   `GITEA_TOKEN_<host>`, checked before setup with `POST /auth/setup/git-test`, which needs the same setup code) or a
-  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **Guided first run** (VM-1657, owner
+  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **First-run defaults** (VM-1658): the
+  same step shows, editable, the browser's time zone (→ `schedule.timezone`: quiet hours and the digest) and the address
+  the wizard was opened at (→ `notifications.ui_url`: links in notifications), and a one-line scheduler note with an
+  on/off switch (→ `cluster.scheduler`; it starts at the master's value, which `VIBEM_SCHEDULER` seeds, and is sent only
+  when changed). The setup-code command is one per install kind everywhere: `docker logs vibem-master-1 2>&1 | grep
+  'setup code'` (Compose) and `journalctl -u vibemachine-master | grep 'setup code'` (native, whose installer prints the
+  machine's address and the code itself). **Guided first run** (VM-1657, owner
   decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
   5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
   existing repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key; a template
