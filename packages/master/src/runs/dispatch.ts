@@ -892,15 +892,15 @@ export class NodeRunDispatcher implements RunDispatcher {
         : `run:${run.id}`;
     const { secret } = this.opts.tokens.create({ scope, name: `run ${run.id}` });
     this.addOwnSecret(run.id, secret);
-    // Dev runs verify without e2e (task VM-1031): the run image's entrypoint preloads the e2e guard into every Node
-    // process, unless the owner allowed e2e in dev runs (prompt_builder.dev.allow_e2e).
+    // Dev runs below verification `full` run no e2e (tasks VM-1031, VM-1602): the run image's entrypoint preloads the
+    // e2e guard into every Node process. At `full` they run the full gate including e2e per task.
     const guardE2e =
       mode === 'dev' &&
       project !== undefined &&
-      !resolveConfig({
+      resolveConfig({
         global: (this.opts.repos.config.get()?.data ?? {}) as ConfigOverrides,
         project: project.config_overrides as ConfigOverrides,
-      }).config.prompt_builder.dev.allow_e2e;
+      }).config.prompt_builder.dev.verification !== 'full';
     return {
       ...this.gitEnv.get(run.id),
       VIBEM_TOKEN: secret,

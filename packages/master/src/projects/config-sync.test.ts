@@ -93,7 +93,7 @@ beforeEach(async () => {
     ).status,
   ).toBe(201);
   expect(
-    (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { targeted_tests: false } } })).status,
+    (await call('PATCH', '/projects/shop/config', { prompt_builder: { dev: { verification: 'minimal' } } })).status,
   ).toBe(200);
 });
 
@@ -121,7 +121,7 @@ describe('config as code', () => {
     expect(status).toMatchObject({ enabled: true, status: 'ok', action: 'committed', branch: 'main' });
     const doc = fileDoc();
     expect(doc.version).toBe(1);
-    expect(doc.config).toEqual({ prompt_builder: { dev: { targeted_tests: false } } });
+    expect(doc.config).toEqual({ prompt_builder: { dev: { verification: 'minimal' } } });
     expect(doc.automations).toEqual([
       expect.objectContaining({
         name: 'follow up',
@@ -142,13 +142,13 @@ describe('config as code', () => {
     await enable();
     const before = db.repos.projects.get(project.id)!.version;
     push((doc) => {
-      (doc.config as any).prompt_builder.dev.targeted_tests = true;
+      (doc.config as any).prompt_builder.dev.verification = 'targeted';
       (doc.config as any).prompt_builder.dev.extra = 'Keep the changelog current.';
     });
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'ok', action: 'applied' });
     const cfg = await config();
-    expect(cfg.prompt_builder.dev).toEqual({ targeted_tests: true, extra: 'Keep the changelog current.' });
+    expect(cfg.prompt_builder.dev).toEqual({ verification: 'targeted', extra: 'Keep the changelog current.' });
     expect(cfg.config_sync).toEqual({ enabled: true });
     expect(db.repos.projects.get(project.id)!.version).toBeGreaterThan(before);
     const history = await call<{ items: { actor: string }[] }>('GET', `/history?entity=project&id=shop`);
@@ -162,7 +162,7 @@ describe('config as code', () => {
       delete (doc.config as any).prompt_builder.dev.extra;
     });
     expect((await sync()).body.action).toBe('applied');
-    expect((await config()).prompt_builder.dev).toEqual({ targeted_tests: true });
+    expect((await config()).prompt_builder.dev).toEqual({ verification: 'targeted' });
   });
 
   it('commits a change made in VibeMachine to the repo', async () => {
@@ -172,7 +172,7 @@ describe('config as code', () => {
     );
     const res = await sync();
     expect(res.body).toMatchObject({ status: 'ok', action: 'committed' });
-    expect((fileDoc().config as any).prompt_builder.dev).toEqual({ targeted_tests: false, max_tasks: 4 });
+    expect((fileDoc().config as any).prompt_builder.dev).toEqual({ verification: 'minimal', max_tasks: 4 });
   });
 
   it('raises an inbox conflict item for simultaneous edits; the answer decides', async () => {

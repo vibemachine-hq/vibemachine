@@ -13,8 +13,10 @@ export { EFFORTS, REGISTRY_KINDS, type Effort, type RegistryKind } from './enums
 
 /** What happens when a run hits a usage limit (SPEC §6.4). */
 export const ON_LIMIT_POLICIES = ['wait', 'fallback', 'ask'] as const;
-/** `prompt_builder.dev.verification` (task VM-1031). */
-export const DEV_VERIFICATION = ['targeted', 'full'] as const;
+/** `prompt_builder.dev.verification` (tasks VM-1031, VM-1602): weakest first. */
+export const DEV_VERIFICATION = ['minimal', 'targeted', 'full'] as const;
+/** `prompt_builder.test.verification` (task VM-1602). */
+export const TEST_VERIFICATION = ['queue', 'full'] as const;
 /** `failures.auto_diagnose` (task VM-1022). */
 export const AUTO_DIAGNOSE_MODES = ['off', 'notify', 'act'] as const;
 /** How a run picks among its usable accounts (VM-968, SPEC §9 "Account strategy"). */
@@ -703,17 +705,14 @@ function build() {
     prompt_builder: obj({
       extra: extraText,
       dev: obj({
-        /** Run the tests covering the change before each commit. */
-        targeted_tests: z.boolean(),
         /**
-         * What a dev run verifies (task VM-1031, owner 2026-12-06): `targeted` = typecheck, the tests of the touched files
-         * and packages, lint of the changed files; `full` = also the full unit suite once before finishing. Never e2e.
+         * What a dev run verifies before each task goes to review (tasks VM-1031, VM-1602, proposal VM-1592 §4.6):
+         * `minimal` = typecheck/build of the touched packages, lint of the changed files and only the tests the task
+         * added or changed; `targeted` = also the tests covering the touched files and packages; `full` = also the
+         * project's full quality gate including e2e (skipped for docs-only changes). Below `full` the run container
+         * refuses e2e (the e2e guard); test runs run it.
          */
         verification: z.enum(DEV_VERIFICATION),
-        /** e2e/Playwright in dev runs (VM-1031): off by default, the run container refuses it; test runs run e2e. */
-        allow_e2e: z.boolean(),
-        /** The project's full quality gate before finishing (`never` by default since VM-1031: test runs run it). */
-        full_gate: z.enum(['always', 'if_code_changed', 'never']),
         /** Real-browser checks of changed pages. */
         ui_checks: z.enum(['changed_pages', 'off']),
         /** Most tasks per run (null = while there is work). */
@@ -727,9 +726,13 @@ function build() {
       test: obj({
         /** Most review tasks a test run verifies, oldest first (task 532). */
         max_tasks: z.number().int().min(1).max(100),
-        /** Full suites every test run, or only when tasks wait in review. */
-        full_suite: z.enum(['every_session', 'when_review']),
-        browser_checks: z.enum(['always', 'never']),
+        /**
+         * What one test pass runs (task VM-1602): `queue` = per task its acceptance, the tests covering its changes, the
+         * e2e specs its handoff names plus the affected tier and browser checks of the pages it changed; `full` = also
+         * the full suites and quality gate once per pass, browser checks of the app and exploration of `focus`.
+         * Projects without a web UI skip the browser checks.
+         */
+        verification: z.enum(TEST_VERIFICATION),
         /** Test runs may add or fix tests (never product code). */
         may_write_tests: z.boolean(),
         /** Areas for exploratory testing. */
@@ -1711,10 +1714,7 @@ export const DEFAULT_CONFIG: Config = {
   prompt_builder: {
     extra: null,
     dev: {
-      targeted_tests: true,
       verification: 'targeted',
-      allow_e2e: false,
-      full_gate: 'never',
       ui_checks: 'changed_pages',
       max_tasks: 10,
       subagents: null,
@@ -1723,8 +1723,7 @@ export const DEFAULT_CONFIG: Config = {
     },
     test: {
       max_tasks: 10,
-      full_suite: 'every_session',
-      browser_checks: 'always',
+      verification: 'full',
       may_write_tests: true,
       focus: [],
       forbid: [],

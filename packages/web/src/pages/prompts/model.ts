@@ -52,26 +52,18 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
     {
       title: 'Testing',
       options: [
-        { key: 'targeted_tests', label: 'Run the covering tests before each commit', kind: 'bool' },
-        // VM-1031 settings, on this page too (VM-1123).
+        // One level since VM-1602 (proposal VM-1592 §4.6); below `full` the run container refuses e2e.
         {
           key: 'verification',
-          label: 'What the run verifies',
+          label: 'What the run verifies before review',
           kind: 'enum',
+          hint:
+            'Minimal: typecheck, lint and the tests the task added. Targeted: + the tests covering the change. ' +
+            'Full: + the full quality gate with e2e. Below Full, e2e is left to test runs.',
           choices: [
-            ['targeted', 'Touched code only'],
-            ['full', 'Full unit suite too'],
-          ],
-        },
-        { key: 'allow_e2e', label: 'Allow e2e tests (off: test runs run them)', kind: 'bool' },
-        {
-          key: 'full_gate',
-          label: 'Full quality gate at session end',
-          kind: 'enum',
-          choices: [
-            ['always', 'Always'],
-            ['if_code_changed', 'If code changed'],
-            ['never', 'Never'],
+            ['minimal', 'Minimal'],
+            ['targeted', 'Targeted'],
+            ['full', 'Full (gate + e2e)'],
           ],
         },
         {
@@ -99,21 +91,15 @@ export const OPTION_GROUPS: Record<BuilderMode, OptionGroup[]> = {
       title: 'Testing',
       options: [
         {
-          key: 'full_suite',
-          label: 'Full suites',
+          key: 'verification',
+          label: 'What a test pass runs',
           kind: 'enum',
+          hint:
+            'Queue only: each task in review, its covering tests and named e2e specs, its changed pages. Full: + the ' +
+            'full suites and gate, browser checks of the app and the exploratory focus.',
           choices: [
-            ['every_session', 'Every session'],
-            ['when_review', 'When tasks wait in review'],
-          ],
-        },
-        {
-          key: 'browser_checks',
-          label: 'Browser checks',
-          kind: 'enum',
-          choices: [
-            ['always', 'Always'],
-            ['never', 'Never'],
+            ['queue', 'Queue only'],
+            ['full', 'Full'],
           ],
         },
         { key: 'may_write_tests', label: 'May add or fix tests (never product code)', kind: 'bool' },

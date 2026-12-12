@@ -354,10 +354,7 @@ export const CONFIG_SHAPE: ConfigShape = {
   "prompt_builder": {
     "extra": true,
     "dev": {
-      "targeted_tests": true,
       "verification": true,
-      "allow_e2e": true,
-      "full_gate": true,
       "ui_checks": true,
       "max_tasks": true,
       "subagents": true,
@@ -366,8 +363,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     },
     "test": {
       "max_tasks": true,
-      "full_suite": true,
-      "browser_checks": true,
+      "verification": true,
       "may_write_tests": true,
       "focus": true,
       "forbid": true,

@@ -94,7 +94,7 @@ describe('project templates', () => {
     expect(files.get('.gitignore')).toContain('.venv/');
     expect(files.get('.vibemachine/rules.md')).toContain('# Py App — agent rules');
     const cfg = await config('py-app');
-    expect(cfg.prompt_builder.dev.targeted_tests).toBe(true);
+    expect(cfg.prompt_builder.dev.verification).toBe('targeted');
     expect(cfg.prompt_builder.dev.extra).toMatch(/uv run pytest/);
     expect(db.repos.milestones.list(res.body.id).map((m) => m.title)).toEqual(['Skeleton', 'First feature']);
     const events = db.repos.events.list({ project_id: res.body.id, limit: 50 });

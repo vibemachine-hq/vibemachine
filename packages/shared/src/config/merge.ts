@@ -137,6 +137,81 @@ const DROPPED: readonly {
 /** Objects whose keys all went: removed with the key (`schedule.mode_windows` with its three modes). */
 const DROPPED_PARENTS: readonly (readonly string[])[] = [['schedule', 'mode_windows'], ['runs']];
 
+/**
+ * The verification keys workflow v2 merged into the two levels (VM-1602, proposal VM-1592 §4.6): `targeted_tests`,
+ * `full_gate` and `allow_e2e` into `prompt_builder.dev.verification` (`minimal | targeted | full`), `full_suite` and
+ * `browser_checks` into the new `prompt_builder.test.verification` (`queue | full`). Per layer the strongest setting
+ * wins: `full` when e2e, a full gate or `verification: full` was on, else `minimal` without covering tests, else
+ * `targeted`. A layer without the old keys is left as it is.
+ */
+function migrateVerification(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const pb = out.prompt_builder;
+  if (!isPlainObject(pb)) return out;
+  let next: Record<string, unknown> = pb;
+  const dev = pb.dev;
+  if (isPlainObject(dev) && ['targeted_tests', 'full_gate', 'allow_e2e'].some((k) => k in dev)) {
+    const use = 'prompt_builder.dev.verification';
+    const old = (['targeted_tests', 'full_gate', 'allow_e2e'] as const).filter((k) => k in dev);
+    // The key (old or `verification` itself) that sets the level: `full` from e2e or a full gate, `minimal` from no
+    // covering tests; the old defaults (`full_gate: never`, `allow_e2e: false`, `verification: targeted`) set nothing.
+    const sets = (k: string, v: unknown): 'minimal' | 'full' | null => {
+      if (k === 'allow_e2e') return v === true ? 'full' : null;
+      if (k === 'full_gate') return v === 'always' || v === 'if_code_changed' ? 'full' : null;
+      if (k === 'verification') return v === 'full' ? 'full' : null;
+      return v === false ? 'minimal' : null;
+    };
+    const full = [...old, 'verification'].some((k) => sets(k, dev[k]) === 'full');
+    const name = full ? 'full' : dev.targeted_tests === false ? 'minimal' : 'targeted';
+    for (const k of old) {
+      const key = `prompt_builder.dev.${k}`;
+      changes.push({
+        key,
+        value: dev[k],
+        use,
+        note:
+          sets(k, dev[k]) === name
+            ? `\`${key}\` ${shown(dev[k])} → \`${use}\` ${name}${name === 'full' ? ' (the full gate including e2e, before each task goes to review)' : ''}`
+            : `\`${key}\` ${shown(dev[k])} merged into \`${use}\` ${name}`,
+      });
+    }
+    if (dev.verification === 'full' && !old.some((k) => sets(k, dev[k]) === 'full')) {
+      changes.push({
+        key: use,
+        value: 'full',
+        use,
+        note: `\`${use}\` full now means the full gate including e2e before each task goes to review (was: the unit suite once)`,
+      });
+    }
+    const { targeted_tests: _t, full_gate: _g, allow_e2e: _e, ...rest } = dev;
+    next = { ...next, dev: { ...rest, verification: name } };
+  }
+  const test = pb.test;
+  if (isPlainObject(test) && ('full_suite' in test || 'browser_checks' in test)) {
+    const use = 'prompt_builder.test.verification';
+    // Both old keys describe a full pass; an explicit `queue` in the same layer stays.
+    const level = test.verification === 'queue' ? 'queue' : 'full';
+    for (const k of ['full_suite', 'browser_checks'] as const) {
+      if (!(k in test)) continue;
+      const key = `prompt_builder.test.${k}`;
+      const why =
+        k === 'full_suite' && test[k] === 'when_review'
+          ? ' (a test pass always has tasks to verify now, so when_review equals every_session)'
+          : k === 'browser_checks' && test[k] === 'never'
+            ? ' (browser checks run only when the project has a web UI)'
+            : '';
+      changes.push({
+        key,
+        value: test[k],
+        use,
+        note: `\`${key}\` ${shown(test[k])} merged into \`${use}\` ${level}${why}`,
+      });
+    }
+    const { full_suite: _s, browser_checks: _b, ...rest } = test;
+    next = { ...next, test: { ...rest, verification: level } };
+  }
+  return next === pb ? out : { ...out, prompt_builder: next };
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -179,6 +254,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
     }
     out = next;
   }
+  out = migrateVerification(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({

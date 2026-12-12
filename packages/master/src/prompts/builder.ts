@@ -80,6 +80,9 @@ each and look at it like a demanding user: overlapping or cut-off text, broken l
 or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
 screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.`;
 
+/** Browser checks need a web UI (VM-1602): the harness says what a project without one does. */
+const NO_UI = 'A project without a web UI skips these checks; say so in the run summary.';
+
 /** What a forbidden action means in the prompt. */
 const FORBID_TEXT: Record<Forbiddable, string> = {
   system_packages: 'install system packages (apt, apk, a Nix profile); ask for packages with `vibem tool add`',
@@ -188,36 +191,30 @@ const REVIEW_GATE =
 function devSteps(o: Builder['dev']): HarnessBlock {
   const options: string[] = [];
   const d = DEFAULT_CONFIG.prompt_builder.dev;
-  const keys = ['targeted_tests', 'verification', 'allow_e2e', 'full_gate'] as const;
-  if (keys.some((k) => o[k] !== d[k])) options.push(...keys.map((k) => `prompt_builder.dev.${k}`));
-  // What a dev run verifies (task VM-1031, owner 2026-12-06): what its change needs, never e2e; test runs run the
-  // full suites and the e2e specs the handoffs name.
+  if (o.verification !== d.verification) options.push('prompt_builder.dev.verification');
+  // What a dev run verifies before each task goes to review (tasks VM-1031, VM-1602, proposal VM-1592 §4.6). Below
+  // `full` the run container refuses e2e (the guard, dispatch.ts): test runs run the full suites and the e2e specs the
+  // handoffs name.
   const parts = ['Implement it with tests; its test strategy is its acceptance.'];
   parts.push(
-    o.targeted_tests
-      ? 'Before each commit verify only what your change needs: typecheck, the tests covering your change (the ' +
+    o.verification === 'minimal'
+      ? 'Before each commit verify the minimum: typecheck (or build) the packages you touched, lint the changed ' +
+          'files and run only the tests you added or changed, one test command at a time in the foreground.'
+      : 'Before each commit verify only what your change needs: typecheck, the tests covering your change (the ' +
           'files and packages you touched, never the whole suite) and lint of the changed files, one test command at ' +
-          'a time in the foreground.'
-      : 'Before each commit typecheck and lint the changed files.',
+          'a time in the foreground.',
   );
-  if (o.verification === 'full') parts.push('Run the full unit suite once before you finish.');
-  if (o.full_gate === 'always') {
-    parts.push("Run the project's full quality gate once before you finish and fix what it finds;");
-    parts.push('if you cannot, say so in the handoff.');
-  } else if (o.full_gate === 'if_code_changed') {
-    parts.push("If you changed code, run the project's full quality gate once before you finish and fix what it");
-    parts.push('finds; if you cannot, say so in the handoff.');
-  }
-  if (!o.allow_e2e) {
+  if (o.verification === 'full') {
     parts.push(
-      o.full_gate === 'never'
-        ? "The full quality gate and e2e/Playwright tests are the test runs' job (the run container refuses e2e)."
-        : "e2e/Playwright tests are the test runs' job (the run container refuses them).",
+      "Before you send a task to review, also run the project's full quality gate including its e2e tests and fix " +
+        'what it finds (skip it for docs-only changes); if you cannot, say so in the handoff.',
+    );
+    parts.push('In the handoff list what you ran.');
+  } else {
+    parts.push(
+      "The full quality gate and e2e/Playwright tests are the test runs' job (the run container refuses e2e).",
     );
     parts.push('In the handoff list what you ran and which e2e specs the test run should cover.');
-  } else {
-    if (o.full_gate === 'never') parts.push('Do not run the full quality gate; test runs do.');
-    parts.push('In the handoff list what you ran.');
   }
   const step3 = step(3, parts.join(' '));
   // The review-queue gate is always on (VM-1601).
@@ -272,18 +269,19 @@ function testSteps(o: Builder['test'], role?: 'gate' | 'tasks' | null): HarnessB
   // The gate's own e2e selection (VM-1437): a project with e2e tiers runs its smoke tier plus the affected tests here;
   // the whole e2e suite is the nightly's.
   let step1 = `1. ${FULL_GATE_STEP}`;
-  if (role === 'tasks') {
+  if (o.verification === 'queue') {
+    // Test verification `queue` (VM-1602): per task only, no full suites and no exploration.
+    options.push('prompt_builder.test.verification');
+    step1 = step(
+      1,
+      'Check only the tasks you verify, no full suites: for each its acceptance, the tests covering its changed files, the e2e specs its handoff names plus the e2e tests its changes affect, and its own integration tests.',
+    );
+  } else if (role === 'tasks') {
     // Another session of the pass runs the full gate (VM-657).
     options.push('parallel.max_test_sessions');
     step1 = step(
       1,
       "Run targeted checks for the tasks you verify: typecheck, the unit tests of the changed files, the e2e tests the changes affect and the tasks' own integration tests. The full suites and quality gate are the gate session's.",
-    );
-  } else if (o.full_suite === 'when_review') {
-    options.push('prompt_builder.test.full_suite');
-    step1 = step(
-      1,
-      "When tasks wait in review, run the project's full test suites (unit, integration) and its quality gate with its default e2e selection; otherwise run the fast suites only.",
     );
   }
   // One test run verifies the whole review queue (task 532), not only the first task.
@@ -395,7 +393,8 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
       options: ['prompt_builder.dev.subagents'],
     });
   }
-  if (mode === 'test' && o.test.focus.length > 0) {
+  // Exploration is part of the `full` test level only (VM-1602).
+  if (mode === 'test' && o.test.verification === 'full' && o.test.focus.length > 0) {
     out.push({
       id: 'focus',
       text: `## Focus\nExplore especially:\n${o.test.focus.map((f) => `- ${f}`).join('\n')}`,
@@ -441,7 +440,15 @@ export function renderHarness(mode: BuilderMode, input: HarnessInput): { text: s
       }
     } else if (mode === 'test') {
       blocks.push(testSteps(o.test, input.parallelTests ? input.testRole : null));
-      if (o.test.browser_checks === 'always') blocks.push({ id: 'ui_checks', text: UI_CHECKS, options: [] });
+      // Browser checks are part of both levels (VM-1602): of the app at `full`, of the changed pages at `queue`.
+      blocks.push({
+        id: 'ui_checks',
+        text:
+          o.test.verification === 'queue'
+            ? `${UI_CHECKS}\nCheck only the pages the tasks you verify changed, not the whole app.\n${NO_UI}`
+            : `${UI_CHECKS}\n${NO_UI}`,
+        options: [],
+      });
     } else if (mode === 'research' || mode === 'design') {
       // Side modes (VM-112, VM-521): their steps come from the side mode's harness with its paths and task limit.
       const paths = input.writePaths ?? DEFAULT_CONFIG.modes[mode].write_paths;

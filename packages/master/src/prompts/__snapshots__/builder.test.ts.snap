@@ -1,5 +1,151 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 1`] = `
+"## This run
+1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
+3. Implement it with tests; its test strategy is its acceptance. Before each commit verify the minimum: typecheck
+   (or build) the packages you touched, lint the changed files and run only the tests you added or changed, one test
+   command at a time in the foreground. The full quality gate and e2e/Playwright tests are the test runs' job (the
+   run container refuses e2e). In the handoff list what you ran and which e2e specs the test run should cover.
+4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
+   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
+   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
+   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
+   task in review with only "needs the owner/host" in the handoff.
+5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
+   than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
+   on its own — do not send it to review. A question to investigate, not code:
+   \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
+   Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
+   A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
+   \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
+6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
+   ready too. Finish when \`vibem next\` has nothing for you or after 10 tasks in this run — not earlier. If it
+   answers that the review queue is full, take no new task and end the run: a test run verifies the queue first."
+`;
+
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 2`] = `
+"## This run
+1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
+3. Implement it with tests; its test strategy is its acceptance. Before each commit verify only what your change
+   needs: typecheck, the tests covering your change (the files and packages you touched, never the whole suite) and
+   lint of the changed files, one test command at a time in the foreground. The full quality gate and e2e/Playwright
+   tests are the test runs' job (the run container refuses e2e). In the handoff list what you ran and which e2e
+   specs the test run should cover.
+4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
+   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
+   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
+   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
+   task in review with only "needs the owner/host" in the handoff.
+5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
+   than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
+   on its own — do not send it to review. A question to investigate, not code:
+   \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
+   Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
+   A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
+   \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
+6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
+   ready too. Finish when \`vibem next\` has nothing for you or after 10 tasks in this run — not earlier. If it
+   answers that the review queue is full, take no new task and end the run: a test run verifies the queue first."
+`;
+
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 3`] = `
+"## This run
+1. Take your task: the one in the run context below, else \`vibem next\`; \`vibem task start <KEY>\` if it is ready.
+2. Read its acceptance criteria, handoff and answers, the project rules and the code you will change.
+3. Implement it with tests; its test strategy is its acceptance. Before each commit verify only what your change
+   needs: typecheck, the tests covering your change (the files and packages you touched, never the whole suite) and
+   lint of the changed files, one test command at a time in the foreground. Before you send a task to review, also
+   run the project's full quality gate including its e2e tests and fix what it finds (skip it for docs-only
+   changes); if you cannot, say so in the handoff. In the handoff list what you ran.
+4. Write the handoff, then \`vibem task review <KEY>\`. Never verify your own tasks or mark them done.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
+   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
+   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
+   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
+   task in review with only "needs the owner/host" in the handoff.
+5. New work found on the way becomes a new task; do not widen the current one. Split a task that is clearly bigger
+   than one session into subtasks (\`vibem task add … --parent <KEY>\`); the parent then waits for them and completes
+   on its own — do not send it to review. A question to investigate, not code:
+   \`vibem task add "<question>" --type research --for <KEY>\` (findings return in its handoff).
+   Design first: \`vibem task add "<page>" --type design --for <KEY>\` (<KEY> waits).
+   A backlog/ready duplicate: \`vibem task cancel <KEY> -m "<why>" --duplicate-of <KEY>\`; your task back to ready:
+   \`vibem task release <KEY> -m "<why>"\`; other tasks: via the controller.
+6. Then take the next task with \`vibem next\` and repeat from step 2; a task whose dependencies are in review is
+   ready too. Finish when \`vibem next\` has nothing for you or after 10 tasks in this run — not earlier. If it
+   answers that the review queue is full, take no new task and end the run: a test run verifies the queue first."
+`;
+
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 4`] = `
+"## This run
+You verify the work of development runs; you do not build features.
+1. Check only the tasks you verify, no full suites: for each its acceptance, the tests covering its changed files,
+   the e2e specs its handoff names plus the e2e tests its changes affect, and its own integration tests.
+2. Verify every task in review, up to 10 in this run, in a loop: take a task with \`vibem next\`, check its acceptance
+   criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not
+   enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
+3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
+   steps to reproduce, expected vs actual>"\`.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
+   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
+   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
+   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
+   task in review with only "needs the owner/host" in the handoff.
+4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
+   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+5. You may add or fix tests; product code changes belong to development runs (file a task).
+6. End the loop only when \`vibem next\` has no task for you, 10 tasks are verified or rejected in this run, or \`vibem
+   next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the
+   three ended the run and how many tasks you verified and rejected."
+`;
+
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 5`] = `
+"## Web UI checks
+Checking an API is not testing a UI. Open each page in a real browser (Playwright MCP) in every relevant state
+(empty, loading, filled, error, dialogs, long and non-Latin text) at 1280 px and 390 px wide, take a screenshot of
+each and look at it like a demanding user: overlapping or cut-off text, broken layout, unreadable elements, raw keys
+or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
+screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.
+Check only the pages the tasks you verify changed, not the whole app.
+A project without a web UI skips these checks; say so in the run summary."
+`;
+
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 6`] = `
+"## This run
+You verify the work of development runs; you do not build features.
+1. Run the project's full test suites (unit, integration) and its quality gate with its default e2e selection.
+2. Verify every task in review, up to 10 in this run, in a loop: take a task with \`vibem next\`, check its acceptance
+   criteria yourself (run it, use it, try edge cases and failure paths — reading the diff or the tests is not
+   enough), verify or reject it (step 3), then call \`vibem next\` again. The run context lists the queue.
+3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
+   steps to reproduce, expected vs actual>"\`.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
+   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
+   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
+   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
+   task in review with only "needs the owner/host" in the handoff.
+4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
+   holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
+5. You may add or fix tests; product code changes belong to development runs (file a task).
+6. End the loop only when \`vibem next\` has no task for you, 10 tasks are verified or rejected in this run, or \`vibem
+   next\` answers \`too_late_in_run\` — never after the first task while more wait. Your run summary says which of the
+   three ended the run and how many tasks you verified and rejected."
+`;
+
+exports[`renderHarness (task 142) > each verification level renders its own steps per mode (VM-1602, snapshots) 7`] = `
+"## Web UI checks
+Checking an API is not testing a UI. Open each page in a real browser (Playwright MCP) in every relevant state
+(empty, loading, filled, error, dialogs, long and non-Latin text) at 1280 px and 390 px wide, take a screenshot of
+each and look at it like a demanding user: overlapping or cut-off text, broken layout, unreadable elements, raw keys
+or \`undefined\`, horizontal scrolling on the phone. Check the browser console for errors and failed requests. Attach
+screenshots with \`vibem artifact add\`; every problem becomes a bug task with the screenshot and steps.
+A project without a web UI skips these checks; say so in the run summary."
+`;
+
 exports[`renderHarness (task 142) > research runs (VM-112): title, protocol, the research steps with the write paths (snapshot) 1`] = `
 "# Research run
 

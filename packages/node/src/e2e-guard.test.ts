@@ -44,7 +44,7 @@ describe('e2e guard of dev runs (VM-1031)', () => {
       const r = run(cli, [...args], { VIBEM_E2E_GUARD: '1' });
       expect(r.code, `${cli} ${args.join(' ')}`).toBe(1);
       expect(r.err).toContain('e2e tests run only in test runs (VM-1031)');
-      expect(r.err).toContain('prompt_builder.dev.allow_e2e=true');
+      expect(r.err).toContain('prompt_builder.dev.verification=full');
       expect(r.out).not.toContain('ran');
     }
   });

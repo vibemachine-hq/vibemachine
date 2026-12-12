@@ -438,6 +438,7 @@ function OptionRow({
             ))}
           </select>,
         )}
+        {def.hint ? <p className="mt-1 text-[11px] text-tx3">{def.hint}</p> : null}
       </li>
     );
   }

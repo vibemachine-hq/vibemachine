@@ -19,6 +19,7 @@ import {
   ON_LIMIT_POLICIES,
   AUTO_DIAGNOSE_MODES,
   DEV_VERIFICATION,
+  TEST_VERIFICATION,
   ACCOUNT_STRATEGIES,
   PACKAGE_AGENT_POLICIES,
   PROMPT_FORBIDDABLE,
@@ -472,36 +473,16 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(PROMPT_FORBIDDABLE),
       risk: 'careful',
     },
-    'prompt_builder.dev.targeted_tests': {
-      label: 'Run targeted tests before commits',
-      description:
-        'Dev runs run the tests covering their change before each commit. Turning it off makes runs faster but ' +
-        'leaves more breakage for test runs to find.',
-      control: sw,
-    },
     'prompt_builder.dev.verification': {
-      label: 'What dev runs verify',
+      label: 'Dev verification',
       description:
-        'targeted = typecheck, the tests of the files and packages the run touched and lint of the changed files, ' +
-        'one test command at a time; full = also the full unit suite once before finishing. Dev runs never run ' +
-        'e2e tests: test runs do, including the specs the dev handoffs name.',
+        'What a dev run checks before each task goes to review. minimal = typecheck/build of the touched packages, ' +
+        'lint of the changed files and only the tests the task added or changed; targeted = also the tests covering ' +
+        'the touched files and packages, one test command at a time; full = also the project’s full quality gate ' +
+        'including e2e (skipped for docs-only changes). Below full the run container refuses e2e tests: test runs ' +
+        'run them, including the specs the dev handoffs name.',
       control: sel(DEV_VERIFICATION),
-      related: ['prompt_builder.dev.allow_e2e', 'prompt_builder.dev.full_gate'],
-    },
-    'prompt_builder.dev.allow_e2e': {
-      label: 'Allow e2e tests in dev runs',
-      description:
-        'Off: a dev run container refuses playwright test and cypress run with a message (e2e is the test runs’ ' +
-        'job, and several dev runs running it at once starve a small node). On: dev runs may run them.',
-      control: sw,
-      risk: 'careful',
-    },
-    'prompt_builder.dev.full_gate': {
-      label: 'Full quality gate in dev runs',
-      description:
-        'When a dev run runs the project’s full quality gate before finishing: always, if_code_changed (skipped ' +
-        'for docs-only work) or never (default: left to test runs).',
-      control: sel(['always', 'if_code_changed', 'never']),
+      related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
     },
     'prompt_builder.dev.ui_checks': {
       label: 'Browser checks in dev runs',
@@ -538,17 +519,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'strategy, and merges them in one pass. The rest wait for the next merge run.',
       control: { kind: 'slider', min: 1, max: 100, step: 1 },
     },
-    'prompt_builder.test.full_suite': {
-      label: 'Full test suite',
+    'prompt_builder.test.verification': {
+      label: 'Test verification',
       description:
-        'every_session = each test run runs the full suites; when_review = only when tasks wait in review, ' +
-        'otherwise the run explores.',
-      control: sel(['every_session', 'when_review']),
-    },
-    'prompt_builder.test.browser_checks': {
-      label: 'Browser checks in test runs',
-      description: 'always = test runs check the UI in a real browser; never = they skip browser checks.',
-      control: sel(['always', 'never']),
+        'What one test pass runs. queue = per task in review its acceptance, the tests covering its changes, the e2e ' +
+        'specs its handoff names plus the affected ones and browser checks of the pages it changed; full = also the ' +
+        'full suites and quality gate once per pass, browser checks of the app and exploration of the focus areas. ' +
+        'Projects without a web UI skip the browser checks.',
+      control: sel(TEST_VERIFICATION),
+      related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
     },
     'prompt_builder.test.may_write_tests': {
       label: 'Test runs may write tests',

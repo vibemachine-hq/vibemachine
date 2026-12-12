@@ -814,13 +814,13 @@ inbox item), `waiting` (on another task/project/resource; has `waiting_on`), `ca
   (e.g. a rejected subtask with `complete_parent_on: review`) — goes back to `ready` (actor `system`, event action
   `reopen_parent`, no attempt; its approval item is resolved; task VM-247), and returns through the rule above.
   Splitting a task therefore needs no `depends_on` from the parent to its subtasks.
-- **Browser check of UI tasks** (task VM-161): while the project's `prompt_builder.test.browser_checks` is `always`
-  (default), a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
+- **Browser check of UI tasks** (task VM-161): browser checks are part of every test verification level (VM-1602),
+  so a test run's `verify` of a UI task needs at least one `screenshot` artifact of that run linked to the
   task, else 409 `browser_check_missing` `{task, ui}`. A UI task is one with a label `ui`, `web`, `frontend` or
   `e2e`, or one named by a commit of a dev run of the project whose conventional-commit scope is one of these
   (`feat(web): … (KEY)`); the master keeps no file lists of run commits. `no_browser: true` with a reason in `note`
-  lets the verify through; the history note reads `no browser check: <reason>`. The owner, controllers and
-  `browser_checks: never` are not gated. A test run's summary (its own or the generated one) gets a line
+  lets the verify through; the history note reads `no browser check: <reason>`. The owner and controllers are not
+  gated; a project without a web UI has no UI tasks. A test run's summary (its own or the generated one) gets a line
   `**UI checks:** in a browser <keys> · skipped <key (reason)> · not UI <keys>.` for the tasks it verified or
   rejected.
 - **Cross-project request**: `vibem request <project> …` creates a `request` task in the target project
@@ -1695,7 +1695,10 @@ layer with one line per change (`` `runs.background_hold_minutes` 20 dropped: no
 holds no retired key, so the next start changes nothing; (3) a config patch naming old keys is applied as their
 mapping and answers `deprecated: [{key, use, note}]` (the CLI prints it) for one release; later such keys are refused.
 The older mappings (pre-212 resource keys, `updates.channel: main`, `registry.prebuild_node_images`,
-`updates.auto_apply`) go through the same path. Later workflow v2 tasks add their rows to the same table.
+`updates.auto_apply`) go through the same path. Later workflow v2 tasks add their rows to the same table: VM-1602
+merges `prompt_builder.dev.targeted_tests|full_gate|allow_e2e` into `prompt_builder.dev.verification` and
+`prompt_builder.test.full_suite|browser_checks` into `prompt_builder.test.verification` (§6.3.1 "Verification
+levels").
 
 ## 6. Runs
 
@@ -2095,11 +2098,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
 - Structured options also feed runtime guarantees where possible (e.g. "no network" → container network policy,
   "no push" → credential helper without remotes), so the prompt and the runtime agree.
 - Task 142 (implementation): the options are config `prompt_builder` (layered global → project, validated, with
-  history and provenance like every key): `extra` (all modes), `dev {targeted_tests, verification targeted|full,
-  allow_e2e, full_gate always|if_code_changed|never (default never), ui_checks changed_pages|off, max_tasks (default
-  10, null = while there is work), subagents, forbid[], extra}`,
-  `test {max_tasks (review tasks per run, default 10), full_suite every_session|
-  when_review, browser_checks always|never, may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
+  history and provenance like every key): `extra` (all modes), `dev {verification minimal|targeted|full (default
+  targeted), ui_checks changed_pages|off, max_tasks (default 10, null = while there is work), subagents, forbid[],
+  extra}`, `test {max_tasks (review tasks per run, default 10), verification queue|full (default full),
+  may_write_tests, focus[], forbid[], extra}`, `merge {ask_owner
   product_decisions|always|never, forbid[], extra}`; `forbid` takes system_packages, sudo, add_dependencies,
   ci_config, docs_spec, db_migrations, network, docker, hardware, real_provider_calls. The block library is
   `packages/master/src/prompts/builder.ts`; the default options render task 44's harness byte for byte. A mode
@@ -2114,15 +2116,33 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   `hardware` and `real_provider_calls` are prompt-only until docker-in-run and device exposure exist. Because they feed
   these runtime guarantees, removing `network`/`sudo`/`system_packages` from the effective forbid list of a mode is
   owner-only like `network`/`run_as` (a controller patch that does it → 403; adding them stays allowed; task 312).
-- **Dev runs verify only what they changed** (task VM-1031, owner decision 2026-12-06; seen the same day: four dev
-  runs running vitest and e2e at once starved a node). The default dev step 3 says: typecheck, the tests covering the
-  change (the touched files and packages, never the whole suite) and lint of the changed files, one test command at a
-  time in the foreground. The full quality gate and e2e/Playwright are the test runs' job. The handoff lists what ran
-  and which e2e specs the test run should cover. `prompt_builder.dev.verification` `targeted` (default) | `full`
-  (also the full unit suite once before finishing, still no e2e). `full_gate` defaults to `never`; the owner may
-  still set `always`/`if_code_changed`.
+- **Verification levels** (task VM-1602, owner decisions 2026-12-06 and 2026-12-11, proposal VM-1592 §4.6; seen on
+  2026-12-06: four dev runs running vitest and e2e at once starved a node). One key per mode replaces the former
+  `dev.targeted_tests`, `dev.full_gate`, `dev.allow_e2e`, `test.full_suite` and `test.browser_checks`.
+  `prompt_builder.dev.verification` says what a dev run checks before each task goes to review (dev step 3):
+
+  | Level | Dev step 3 | e2e guard |
+  |---|---|---|
+  | `minimal` | typecheck (or build) the touched packages, lint the changed files, run only the tests the task added or changed | on |
+  | `targeted` (default) | typecheck, the tests covering the change (the touched files and packages, never the whole suite) and lint of the changed files, one test command at a time in the foreground | on |
+  | `full` | `targeted` + the project's full quality gate including e2e before the task goes to review (skipped for docs-only changes) | off |
+
+  Below `full` the step adds that the full gate and e2e are the test runs' job and the handoff names the e2e specs
+  the test run should cover. `prompt_builder.dev.ui_checks` (`changed_pages | off`) stays its own key.
+  `prompt_builder.test.verification` says what one test pass runs: `queue` = per task in review its acceptance, the
+  tests covering its changed files, the e2e specs its handoff names plus the e2e tests its changes affect and its
+  integration tests (test step 1, no full suites), browser checks of the pages it changed, no `focus` exploration;
+  `full` (default) = the full suites and quality gate with its default e2e selection once per pass (the gate session
+  when the pass has several, VM-657), browser checks of the app and the `## Focus` block. Browser checks are part of
+  both levels; the harness tells a project without a web UI to skip them and say so in the run summary.
+  Old keys in a stored layer or a patch map per layer, the strongest setting winning: `allow_e2e: true`,
+  `full_gate: always|if_code_changed` or `verification: full` → `full`; else `targeted_tests: false` → `minimal`;
+  else `targeted` (the old defaults `full_gate: never`, `allow_e2e: false` set no level). `full_suite` and
+  `browser_checks` (any value) → `test.verification: full` unless the layer names `queue`. The start sweep (§5
+  "Retired settings") rewrites the layer and its notice names each old key; a layer that stored only
+  `verification: full` keeps it without a note (its meaning grew from the unit suite to the full gate with e2e).
   - **Enforced in the container**, not only in the prompt. For a `dev` run the master's session env carries
-    `VIBEM_E2E_GUARD=1`, unless `prompt_builder.dev.allow_e2e` is true (owner, per project). The run image's entrypoint
+    `VIBEM_E2E_GUARD=1` unless the effective `prompt_builder.dev.verification` (global → project) is `full`. The run image's entrypoint
     then adds `--require /usr/local/lib/vibem/e2e-guard.cjs` to `NODE_OPTIONS`. In every Node process the guard ends
     `playwright test` (the `@playwright/test`/`playwright` CLI, directly, via `npx`, a package script or
     `node_modules/.bin`) and `cypress run|open` with exit 1 and the message "e2e tests run only in test runs

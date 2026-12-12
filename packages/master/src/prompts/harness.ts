@@ -186,6 +186,7 @@ export const HARNESS_PREVIOUS: Record<HarnessName, readonly string[]> = {
     'f6c09a35438e77b2d557ddc16678925f793692862a8db8460bbc397e870ba082', // task VM-1310 (secret-scan: allow marker on fake test values)
     '8ebcd9b70d148014474875c532bbe3180a2906a40b73c42f3a0d267166053cb5', // task VM-1437 (the gate with its default e2e selection)
     '80a74ff5ff48d5bd92cef74a4cb4b8b5b6e206e53daf9c812be321209555f611', // task VM-1498 (project test rules; moved to CLAUDE.md, VM-1547)
+    'e79a6cd836091719675e552a917f5d44354bd48652b29bc7da510e5c548bb218', // task VM-1602 (verification levels; projects without a web UI skip browser checks)
   ],
   merge: [
     '6f7f41d0798cd0d223b4b3add98ce2f2c5a5200d12dabeed261f76bf83a77ae0',

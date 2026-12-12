@@ -1975,22 +1975,20 @@ test('settings: prompt builder', async ({ page }, info) => {
 
   await step(
     page,
-    'prompt builder: the dev Testing group shows and saves verification and allow e2e (VM-1123)',
+    'prompt builder: the dev Testing group shows and saves the verification level (VM-1123, VM-1602)',
     async () => {
       const w = watch(page);
-      type Doc = { data: { prompt_builder?: { dev?: { verification?: string; allow_e2e?: boolean } } } };
+      type Doc = { data: { prompt_builder?: { dev?: { verification?: string } } } };
       const project = async () =>
         (await (await page.request.get(`${base()}/api/v1/projects/shop/config`)).json()) as Doc;
       const before = (await project()).data.prompt_builder?.dev ?? {};
       await page.goto(`${base()}/projects/shop/settings?section=prompts`);
       await settle(page);
       await page.getByRole('radiogroup', { name: 'Mode' }).getByRole('radio', { name: 'dev' }).click();
-      const verification = page.getByRole('combobox', { name: 'What the run verifies' });
-      const e2e = page.getByRole('switch', { name: /^Allow e2e tests/ });
+      const verification = page.getByRole('combobox', { name: 'What the run verifies before review' });
       await expect(verification).toBeVisible();
-      await expect(e2e).toHaveAttribute('aria-checked', 'false');
+      await expect(page.getByRole('switch', { name: /^Allow e2e tests/ })).toHaveCount(0);
       await verification.selectOption('full');
-      await e2e.click();
       await verification.scrollIntoViewIfNeeded();
       await check(page, w, info, 'prompts-dev-testing');
       const versions = page.getByRole('list', { name: 'Prompt builder versions' });
@@ -1999,19 +1997,14 @@ test('settings: prompt builder', async ({ page }, info) => {
       const saved = await entries.count();
       const saveButton = page.getByRole('button', { name: 'Save new version' });
       await saveButton.click();
-      await expect
-        .poll(async () => (await project()).data.prompt_builder?.dev)
-        .toMatchObject({
-          verification: 'full',
-          allow_e2e: true,
-        });
+      await expect.poll(async () => (await project()).data.prompt_builder?.dev).toMatchObject({ verification: 'full' });
       // Back to the seeded project layer: the first Revert must be the version before this save, so wait until the
       // list shows the new version and the page has the saved document (no unsaved edits left; VM-1140).
       await expect(entries).toHaveCount(saved + 1);
       await expect(page.getByTestId('save-bar')).toBeHidden();
       await versions.getByRole('button', { name: 'Revert' }).first().click();
       await page.getByRole('dialog').getByRole('button', { name: 'Revert' }).click();
-      await expect.poll(async () => (await project()).data.prompt_builder?.dev?.allow_e2e).toBe(before.allow_e2e);
+      await expect.poll(async () => (await project()).data.prompt_builder?.dev?.verification).toBe(before.verification);
       expect(w.problems).toEqual([]);
     },
   );

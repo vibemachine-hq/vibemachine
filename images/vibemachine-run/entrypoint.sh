@@ -45,7 +45,7 @@ if [ "${VIBEM_SECRETS_STDIN:-}" = 1 ]; then
   unset vibem_secrets vibem_script
 fi
 # Dev runs verify without e2e (task VM-1031): with VIBEM_E2E_GUARD=1 (the master's session env of a dev run, unless the
-# owner set prompt_builder.dev.allow_e2e) every Node process preloads the guard, which ends `playwright test` and
+# owner set prompt_builder.dev.verification full) every Node process preloads the guard, which ends `playwright test` and
 # `cypress run|open` with a message. An image without the guard file runs as before.
 guard=${VIBEM_E2E_GUARD_FILE:-/usr/local/lib/vibem/e2e-guard.cjs}
 if [ "${VIBEM_E2E_GUARD:-}" = 1 ] && [ -r "$guard" ]; then

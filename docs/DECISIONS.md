@@ -4754,3 +4754,17 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   rather than as a one-time data migration, so layers arriving later (project import, config as code) are swept too
   and each later v2 task only adds its rows. The older silent mappings (pre-212 resource keys, `updates.channel: main`,
   `registry.prebuild_node_images`, `updates.auto_apply`) now go through the same path and get a notice too.
+- 2026-12-12 (task VM-1602, workflow v2, owner decisions of 2026-12-11, proposal VM-1592 §4.6): **one verification
+  level per mode.** `prompt_builder.dev.verification` `minimal | targeted | full` replaces `targeted_tests`,
+  `full_gate` and `allow_e2e`; the new `prompt_builder.test.verification` `queue | full` (default `full`) replaces
+  `full_suite` and `browser_checks`. Owner answer to open question 1 (inbox group VM-1592-cycle, option a): dev `full`
+  lifts the e2e guard (VM-1031) and runs the full gate including e2e before each task goes to review; `minimal` and
+  `targeted` keep the guard, which is now set from the level. The default dev prompt is byte for byte unchanged; the
+  default test prompt gains one line: a project without a web UI skips the browser checks and says so. With
+  `browser_checks: never` gone, the browser-check gate of UI tasks (VM-161) is always on; a project without a UI has
+  no UI tasks, and `--no-browser -m "<why>"` stays the way through. Mapping per layer, strongest setting wins: e2e on,
+  a full gate or `verification: full` → `full`; else `targeted_tests: false` → `minimal`; else `targeted`. The old
+  defaults (`full_gate: never`, `allow_e2e: false`) set no level, so the built-in Documents template's "no covering
+  tests, no gate" stays `minimal`. Assumption: a layer that stored only `verification: full` (no old key beside it) is
+  left without a notice. The sweep cannot tell it from a new `full`, and re-noting it at every start would break the
+  sweep's idempotence; its meaning grew from "the unit suite once" to the full gate with e2e.

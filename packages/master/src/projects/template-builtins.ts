@@ -43,7 +43,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
       config: {
         prompt_builder: {
           dev: {
-            targeted_tests: true,
+            verification: 'targeted',
             extra:
               'Node.js + TypeScript project: pnpm for packages (commit pnpm-lock.yaml), strict TypeScript, Vitest ' +
               'tests next to the code. Run `pnpm test` for the files you changed and `pnpm typecheck` before committing.',
@@ -82,7 +82,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
       config: {
         prompt_builder: {
           dev: {
-            targeted_tests: true,
+            verification: 'targeted',
             extra:
               'Python project managed with uv: `uv add <pkg>` for dependencies (commit uv.lock), `uv run pytest` for ' +
               'tests, `uv run ruff check` and `uv run ruff format` before committing. Never pip install into the system.',
@@ -127,7 +127,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
       config: {
         prompt_builder: {
           dev: {
-            targeted_tests: true,
+            verification: 'targeted',
             extra:
               'Rust project: `cargo test` for the crates you changed, `cargo clippy -- -D warnings` and `cargo fmt` ' +
               'before committing; commit Cargo.lock for binaries. Use the project cache for CARGO_HOME downloads.',
@@ -173,7 +173,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
       config: {
         prompt_builder: {
           dev: {
-            targeted_tests: true,
+            verification: 'targeted',
             ui_checks: 'off',
             extra:
               'Android app built with the Gradle wrapper: `./gradlew testDebugUnitTest` and `./gradlew lint` for your ' +
@@ -204,8 +204,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
       config: {
         prompt_builder: {
           dev: {
-            targeted_tests: false,
-            full_gate: 'never',
+            verification: 'minimal',
             ui_checks: 'off',
             extra:
               'Documents project: write Markdown under docs/, keep one topic per file, link related files and cite ' +

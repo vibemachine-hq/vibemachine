@@ -91,6 +91,42 @@ describe('sweepConfigLayers (VM-1601)', () => {
     expect(db.repos.inbox.list({ type: 'notice' })).toHaveLength(2);
     db.close();
   });
+
+  it('verification keys (VM-1602): a layer like vibe-machine’s gets the levels and one note per old key', () => {
+    const db = memoryDb();
+    const bus = new EventBus({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
+    db.repos.projects.update(vm.id, {
+      config_overrides: {
+        prompt_builder: {
+          dev: { full_gate: 'never', max_tasks: 12 },
+          test: { max_tasks: 100, full_suite: 'when_review' },
+        },
+      },
+    } as never);
+    const swept = sweepConfigLayers({
+      repos: db.repos,
+      events: bus,
+      transaction: db.transaction,
+      now: () => Date.now(),
+    });
+    expect(swept.flatMap((l) => l.changes.map((c) => c.key))).toEqual([
+      'prompt_builder.dev.full_gate',
+      'prompt_builder.test.full_suite',
+    ]);
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({
+      prompt_builder: {
+        dev: { max_tasks: 12, verification: 'targeted' },
+        test: { max_tasks: 100, verification: 'full' },
+      },
+    });
+    const [notice] = db.repos.inbox.list({ type: 'notice' });
+    expect(notice!.context).toContain(
+      '- `prompt_builder.dev.full_gate` never merged into `prompt_builder.dev.verification` targeted',
+    );
+    expect(notice!.context).toContain('when_review equals every_session');
+    db.close();
+  });
 });
 
 describe('at master start and in patches (VM-1601)', () => {

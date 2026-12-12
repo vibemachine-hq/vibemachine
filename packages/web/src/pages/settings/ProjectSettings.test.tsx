@@ -304,7 +304,7 @@ describe('project settings (task 70)', () => {
       );
     });
     expect(html).toContain('aria-label="Mode"');
-    expect(html).toContain('Full quality gate at session end');
+    expect(html).toContain('What the run verifies before review');
     expect(html).toContain('Not allowed');
     expect(html).toContain('812 tokens');
     expect(html).toContain('aria-label="Block dev.steps (changed)"');

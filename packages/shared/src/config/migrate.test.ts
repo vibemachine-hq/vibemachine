@@ -102,3 +102,86 @@ describe('migrateConfigLayer (VM-1601)', () => {
     expect(config).not.toHaveProperty('runs');
   });
 });
+
+describe('verification levels (VM-1602): the mapping table of proposal VM-1592 §4.6', () => {
+  const dev = (old: Record<string, unknown>) => migrateConfigLayer({ prompt_builder: { dev: old } });
+  const test = (old: Record<string, unknown>) => migrateConfigLayer({ prompt_builder: { test: old } });
+
+  it('dev: the strongest old setting of the layer wins', () => {
+    const level = (old: Record<string, unknown>) =>
+      (dev(old).doc as { prompt_builder: { dev: Record<string, unknown> } }).prompt_builder.dev;
+    expect(level({ allow_e2e: true })).toEqual({ verification: 'full' });
+    expect(level({ full_gate: 'always' })).toEqual({ verification: 'full' });
+    expect(level({ full_gate: 'if_code_changed', targeted_tests: false })).toEqual({ verification: 'full' });
+    expect(level({ targeted_tests: false })).toEqual({ verification: 'minimal' });
+    // The old defaults set no level: the Documents template's no covering tests + no gate stays minimal.
+    expect(level({ targeted_tests: false, full_gate: 'never', ui_checks: 'off' })).toEqual({
+      verification: 'minimal',
+      ui_checks: 'off',
+    });
+    expect(level({ targeted_tests: true, verification: 'targeted', full_gate: 'never', allow_e2e: false })).toEqual({
+      verification: 'targeted',
+    });
+    // vibe-machine (proposal §6): an explicit `full_gate: never` → targeted.
+    expect(level({ full_gate: 'never', max_tasks: 12 })).toEqual({ verification: 'targeted', max_tasks: 12 });
+    expect(level({ verification: 'full', full_gate: 'never' })).toEqual({ verification: 'full' });
+  });
+
+  it('dev: every old key gets a note; the one that set the level names it, full says it now includes e2e', () => {
+    expect(dev({ allow_e2e: true, targeted_tests: true }).changes).toEqual([
+      {
+        key: 'prompt_builder.dev.targeted_tests',
+        value: true,
+        use: 'prompt_builder.dev.verification',
+        note: '`prompt_builder.dev.targeted_tests` true merged into `prompt_builder.dev.verification` full',
+      },
+      {
+        key: 'prompt_builder.dev.allow_e2e',
+        value: true,
+        use: 'prompt_builder.dev.verification',
+        note:
+          '`prompt_builder.dev.allow_e2e` true → `prompt_builder.dev.verification` full (the full gate including e2e, ' +
+          'before each task goes to review)',
+      },
+    ]);
+    expect(dev({ verification: 'full', full_gate: 'never' }).changes.map((c) => c.note)).toEqual([
+      '`prompt_builder.dev.full_gate` never merged into `prompt_builder.dev.verification` full',
+      '`prompt_builder.dev.verification` full now means the full gate including e2e before each task goes to review ' +
+        '(was: the unit suite once)',
+    ]);
+    expect(dev({ targeted_tests: false }).changes.map((c) => c.note)).toEqual([
+      '`prompt_builder.dev.targeted_tests` false → `prompt_builder.dev.verification` minimal',
+    ]);
+  });
+
+  it('test: full_suite and browser_checks merge into test.verification full, with the notes of the table', () => {
+    const r = test({ full_suite: 'when_review', browser_checks: 'never', max_tasks: 5 });
+    expect(r.doc).toEqual({ prompt_builder: { test: { max_tasks: 5, verification: 'full' } } });
+    expect(r.changes.map((c) => c.note)).toEqual([
+      '`prompt_builder.test.full_suite` when_review merged into `prompt_builder.test.verification` full (a test pass ' +
+        'always has tasks to verify now, so when_review equals every_session)',
+      '`prompt_builder.test.browser_checks` never merged into `prompt_builder.test.verification` full (browser ' +
+        'checks run only when the project has a web UI)',
+    ]);
+    expect(test({ browser_checks: 'always' }).changes[0]!.note).toBe(
+      '`prompt_builder.test.browser_checks` always merged into `prompt_builder.test.verification` full',
+    );
+    // An explicit new level in the same layer stays.
+    expect(test({ full_suite: 'every_session', verification: 'queue' }).doc).toEqual({
+      prompt_builder: { test: { verification: 'queue' } },
+    });
+  });
+
+  it('layers without old keys are untouched; the result validates and migrating again changes nothing', () => {
+    const fresh = { prompt_builder: { dev: { verification: 'minimal' }, test: { verification: 'queue' } } };
+    expect(migrateConfigLayer(fresh)).toEqual({ doc: fresh, changes: [] });
+    const once = migrateConfigLayer({
+      prompt_builder: { dev: { allow_e2e: true }, test: { full_suite: 'every_session' } },
+    }).doc;
+    expect(validateConfigOverrides(once)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(once).changes).toEqual([]);
+    const { config } = resolveConfig({ project: { prompt_builder: { dev: { targeted_tests: false } } } } as never);
+    expect(config.prompt_builder.dev.verification).toBe('minimal');
+    expect(config.prompt_builder.test.verification).toBe('full');
+  });
+});

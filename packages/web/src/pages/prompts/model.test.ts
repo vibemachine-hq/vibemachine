@@ -1,4 +1,4 @@
-import { DEV_VERIFICATION, SCHEDULED_MODES, type HistoryEntry } from '@vibem/shared';
+import { DEV_VERIFICATION, SCHEDULED_MODES, TEST_VERIFICATION, type HistoryEntry } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import {
   BUILDER_MODES,
@@ -27,18 +27,18 @@ const entry = (seq: number, version: number, pb: object | undefined, layer: 'glo
 
 describe('prompt builder model (task 143)', () => {
   it('sets and removes draft values per mode and layer', () => {
-    let d = withValue({}, 'dev', 'full_gate', 'never');
+    let d = withValue({}, 'dev', 'max_tasks', 3);
     d = withValue(d, null, 'extra', 'Be brief.');
-    expect(d).toEqual({ dev: { full_gate: 'never' }, extra: 'Be brief.' });
-    expect(draftValue(d, 'dev', 'full_gate')).toBe('never');
-    expect(withValue(d, 'dev', 'full_gate', undefined)).toEqual({ extra: 'Be brief.' });
+    expect(d).toEqual({ dev: { max_tasks: 3 }, extra: 'Be brief.' });
+    expect(draftValue(d, 'dev', 'max_tasks')).toBe(3);
+    expect(withValue(d, 'dev', 'max_tasks', undefined)).toEqual({ extra: 'Be brief.' });
   });
 
   it('merge patch turns the saved layer into the draft (removed keys → null)', () => {
-    const saved = { dev: { full_gate: 'never', max_tasks: 2 }, extra: 'x' };
-    const draft = { dev: { full_gate: 'always' }, test: { focus: ['checkout'] } };
+    const saved = { dev: { max_tasks: 3, subagents: 2 }, extra: 'x' };
+    const draft = { dev: { max_tasks: 4 }, test: { focus: ['checkout'] } };
     expect(mergePatch(saved, draft)).toEqual({
-      dev: { full_gate: 'always', max_tasks: null },
+      dev: { max_tasks: 4, subagents: null },
       extra: null,
       test: { focus: ['checkout'] },
     });
@@ -52,9 +52,9 @@ describe('prompt builder model (task 143)', () => {
     ]);
     const versions = builderVersions(
       [
-        entry(9, 4, { dev: { full_gate: 'never' }, extra: 'y' }),
-        entry(7, 3, { dev: { full_gate: 'never' } }),
-        entry(5, 2, { dev: { full_gate: 'never' } }), // a change elsewhere in the project: not a builder version
+        entry(9, 4, { dev: { max_tasks: 3 }, extra: 'y' }),
+        entry(7, 3, { dev: { max_tasks: 3 } }),
+        entry(5, 2, { dev: { max_tasks: 3 } }), // a change elsewhere in the project: not a builder version
         entry(3, 1, undefined),
       ],
       'project',
@@ -67,9 +67,9 @@ describe('prompt builder model (task 143)', () => {
   });
 
   it('provenance: the edited layer while set in the draft, else the saved chain', () => {
-    const explain = new Map([['prompt_builder.dev.full_gate', 'global' as const]]);
-    expect(sourceOf(explain, 'dev', 'full_gate', { dev: { full_gate: 'never' } }, {}, 'project')).toBe('project');
-    expect(sourceOf(explain, 'dev', 'full_gate', {}, {}, 'project')).toBe('global');
+    const explain = new Map([['prompt_builder.dev.max_tasks', 'global' as const]]);
+    expect(sourceOf(explain, 'dev', 'max_tasks', { dev: { max_tasks: 3 } }, {}, 'project')).toBe('project');
+    expect(sourceOf(explain, 'dev', 'max_tasks', {}, {}, 'project')).toBe('global');
     expect(sourceOf(new Map(), 'dev', 'max_tasks', {}, {}, 'project')).toBe('default');
   });
 });
@@ -92,24 +92,21 @@ describe('builder modes (VM-262)', () => {
   });
 });
 
-describe('dev testing options (VM-1123)', () => {
-  it('the Testing group offers verification and allow_e2e and saves them in the dev layer', () => {
-    const testing = OPTION_GROUPS.dev.find((g) => g.title === 'Testing')!;
-    expect(testing.options.map((o) => o.key)).toEqual([
-      'targeted_tests',
-      'verification',
-      'allow_e2e',
-      'full_gate',
-      'ui_checks',
-    ]);
-    const verification = testing.options.find((o) => o.key === 'verification')!;
-    expect(verification.kind === 'enum' && verification.choices.map(([v]) => v)).toEqual([...DEV_VERIFICATION]);
-    expect(testing.options.find((o) => o.key === 'allow_e2e')?.kind).toBe('bool');
+describe('verification levels (VM-1123, VM-1602)', () => {
+  it('dev and test each offer one level and save it in their layer', () => {
+    const dev = OPTION_GROUPS.dev.find((g) => g.title === 'Testing')!;
+    expect(dev.options.map((o) => o.key)).toEqual(['verification', 'ui_checks']);
+    const devLevel = dev.options.find((o) => o.key === 'verification')!;
+    expect(devLevel.kind === 'enum' && devLevel.choices.map(([v]) => v)).toEqual([...DEV_VERIFICATION]);
+    const test = OPTION_GROUPS.test.find((g) => g.title === 'Testing')!;
+    const testLevel = test.options.find((o) => o.key === 'verification')!;
+    expect(testLevel.kind === 'enum' && testLevel.choices.map(([v]) => v)).toEqual([...TEST_VERIFICATION]);
     let d = withValue({}, 'dev', 'verification', 'full');
-    d = withValue(d, 'dev', 'allow_e2e', true);
-    expect(d).toEqual({ dev: { verification: 'full', allow_e2e: true } });
+    d = withValue(d, 'test', 'verification', 'queue');
+    expect(d).toEqual({ dev: { verification: 'full' }, test: { verification: 'queue' } });
     expect(mergePatch({ dev: { verification: 'targeted' } }, d)).toEqual({
-      dev: { verification: 'full', allow_e2e: true },
+      dev: { verification: 'full' },
+      test: { verification: 'queue' },
     });
   });
 });

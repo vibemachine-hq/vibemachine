@@ -522,15 +522,27 @@ describe('NodeRunDispatcher', () => {
     expect(sent[1]!.run.mcp_installs).toBeUndefined();
   });
 
-  it('dev runs get the e2e guard in their session env unless the owner allows e2e (VM-1031)', () => {
+  it('dev runs get the e2e guard below verification full (VM-1031, VM-1602)', () => {
     const env = (r: Run) => dispatcher.sessionEnv({ id: r.id, project_id: project.id, node_id: nodeId });
-    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    const level = (verification: string | undefined) =>
+      mdb.repos.projects.update(project.id, {
+        config_overrides: verification ? { prompt_builder: { dev: { verification } } } : {},
+      } as never);
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1'); // default: targeted
     expect(env(mkRun({ mode: 'test' } as never)).VIBEM_E2E_GUARD).toBeUndefined();
     expect(env(mkRun({ mode: 'merge' } as never)).VIBEM_E2E_GUARD).toBeUndefined();
+    level('minimal');
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    level('targeted');
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBe('1');
+    level('full');
+    expect(env(mkRun()).VIBEM_E2E_GUARD).toBeUndefined();
+    // A stored pre-v2 `allow_e2e: true` reads as `full` (the strongest setting of the layer).
     mdb.repos.projects.update(project.id, {
       config_overrides: { prompt_builder: { dev: { allow_e2e: true } } },
     } as never);
     expect(env(mkRun()).VIBEM_E2E_GUARD).toBeUndefined();
+    level(undefined);
   });
 
   it('applies run.status and run.exit from the run node only; exit revokes the run tokens', () => {

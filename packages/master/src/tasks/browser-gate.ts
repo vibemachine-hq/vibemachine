@@ -4,13 +4,13 @@
  * answers 409 `browser_check_missing`. The other way through is an explicit `no_browser` with a reason. That reason is
  * written to the task history as the verify note, so the owner sees it.
  *
- * The gate is on only when the project's effective `prompt_builder.test.browser_checks` is `always` (the default).
- * Projects without a UI set it to `never`. A task counts as a UI task when one of its labels is in `UI_MARKERS`, or a
+ * Browser checks are part of every test verification level (VM-1602: `browser_checks: never` is gone), so the gate is
+ * always on; a project without a web UI has no UI tasks and is never gated. A task counts as a UI task when one of its labels is in `UI_MARKERS`, or a
  * commit of one of the project's dev runs names the task key with a conventional-commit scope in `UI_MARKERS`
  * (`feat(web): … (VM-12)`). The master keeps no file lists of run commits, so a conventional-commit scope is the
  * signal it has.
  */
-import { resolveConfig, type ConfigOverrides, type Project, type Run, type Task } from '@vibem/shared';
+import type { Project, Run, Task } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 
@@ -54,24 +54,13 @@ export function uiReason(task: Pick<Task, 'key' | 'labels'>, devRuns: readonly P
   return null;
 }
 
-function browserChecks(repos: Partial<Pick<Repositories, 'config'>>, project: Project): 'always' | 'never' {
-  try {
-    return resolveConfig({
-      global: (repos.config?.get()?.data ?? {}) as ConfigOverrides,
-      project: project.config_overrides as ConfigOverrides,
-    }).config.prompt_builder.test.browser_checks;
-  } catch {
-    return 'never'; // an invalid config never blocks work
-  }
-}
-
 /**
  * Throws 409 `browser_check_missing` when a test run verifies a UI task without a screenshot from the run linked to
  * it. With `noBrowser` it requires a reason (400 `bad_request` otherwise) and lets the verify through. Owners, controllers and other
  * run modes are never gated.
  */
 export function checkBrowserEvidence(
-  repos: Pick<Repositories, 'runs'> & Partial<Pick<Repositories, 'config' | 'artifacts'>>,
+  repos: Pick<Repositories, 'runs'> & Partial<Pick<Repositories, 'artifacts'>>,
   project: Project,
   run: Pick<Run, 'id' | 'mode'> | undefined,
   task: Pick<Task, 'id' | 'key' | 'labels' | 'created_at'>,
@@ -84,7 +73,7 @@ export function checkBrowserEvidence(
     }
     return;
   }
-  if (!repos.artifacts || browserChecks(repos, project) !== 'always') return;
+  if (!repos.artifacts) return;
   const devRuns = repos.runs.list({ project_id: project.id, mode: 'dev', since: task.created_at });
   const why = uiReason(task, devRuns);
   if (!why) return;
