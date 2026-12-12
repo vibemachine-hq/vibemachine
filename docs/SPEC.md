@@ -6197,8 +6197,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   title gets the counter (`… (3×)`), the UI hears `inbox.updated` and nobody is notified again ("Recovered after"
   then counts from the reopen). The count and times live in a hidden marker (`<!-- vibem-episode … -->`). Only a
   failure after a quiet cool-down raises (and notifies) a new item. This makes a flapping check (the agent memory
-  check: 95 items in three days) and repeated usage-limit waits of a project (`limit-wait:<project>:<provider>`, one
-  per 5 h window) one item per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
+  check: 95 items in three days) and repeated usage-limit waits (`limit-wait:<provider>`, one per 5 h window) one item
+  per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
@@ -6209,9 +6209,12 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
   one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
   resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency
-  (not pushed) "Runs of <project> wait for <provider> usage limits" with the earliest reset
-  (`limit-wait:<project>:<provider>`), not raised while the `ask` policy's `limit` question is open, resolved by the
-  next run of that provider that is not limited. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
+  (not pushed) "Runs wait for <provider> usage limits", one item per provider and episode (`limit-wait:<provider>`,
+  VM-1672; one per project before: 22 items for a few limit episodes) listing each waiting project with the earliest
+  reset of the accounts it may use (the list in a hidden `<!-- vibem-limit-wait … -->` marker); a project is not
+  added while the `ask` policy's `limit` question is open for it. A project's next run of that provider that is not
+  limited takes it off the list (the item is updated quietly, `inbox.updated`), and the item resolves when none is
+  left; an item still open under the old per-project key is resolved the same way. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
   item: the hold asks to resume, the health item says the project is unwell.
 - **Scripted items as health** (task VM-166, part C): the older code-raised items use the helper and type `health`,
   each with a key and, where code can see the recovery, resolving themselves: a run stopped at its disk quota

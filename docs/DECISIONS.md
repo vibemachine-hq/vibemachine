@@ -4975,3 +4975,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   (buttons, dialogs, groups inside a section) are left unchecked: their labels are spread over many components, and a
   list of them kept for the check would itself go stale. A lowercase place before the `›` ("the node page › System")
   is a place in a page, not a navigation entry, and is skipped.
+- 2026-12-12 (task VM-1672, part of VM-1597 §3.1): **one usage-limit wait item per provider, not per project; the
+  resume-after-limit part split off.** A limit episode hits every project on the provider's accounts at once, and one
+  item per project (plus re-raises) made the wait the most common health item (22 in 12 days). The item is now keyed
+  by provider and lists the waiting projects; a project leaves it when its own run gets through, so a project whose
+  accounts reset later still shows. The list lives in a hidden marker of the context like the episode count, not in
+  a new column. Keeping a limited run's provider session and resuming it after the reset or on another account needs
+  the node to keep the session and worktree of an autonomous run and to move the session between accounts under the
+  one-writer rule (SPEC §17.30); that is node work verified with the cluster IT, and it goes to its own task.

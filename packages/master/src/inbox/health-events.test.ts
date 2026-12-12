@@ -52,9 +52,9 @@ describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () =
   });
 
   /** A work run of the project that ended now with `status` / `reason`, and its `run.ended` event. */
-  const ended = (status: string, reason = 'x', extra: { mode?: string; provider?: string } = {}) => {
+  const ended = (status: string, reason = 'x', extra: { mode?: string; provider?: string; project?: string } = {}) => {
     const run = db.repos.runs.create({
-      project_id: projectId,
+      project_id: extra.project ?? projectId,
       mode: extra.mode ?? 'dev',
       provider: extra.provider ?? 'claude',
       model: 'm',
@@ -108,8 +108,9 @@ describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () =
   it('a limited run raises a low-urgency wait item unless a limit question is open; a run of that provider resolves it', () => {
     const h = new HealthEvents({ repos: db.repos, events });
     const item = h.onEvent(ended('limited', 'usage limit'));
-    expect(item).toMatchObject({ dedup_key: limitWaitKey(projectId, 'claude'), urgency: 'low' });
-    expect(item!.title).toBe('Runs of Shop wait for claude usage limits');
+    expect(item).toMatchObject({ dedup_key: limitWaitKey('claude'), urgency: 'low', project_id: null });
+    expect(item!.title).toBe('Runs wait for claude usage limits');
+    expect(item!.context).toContain('- Shop: until the reset');
     // Another provider's run does not end the wait; a claude run that got through does.
     h.onEvent(ended('failed', 'x', { provider: 'codex' }));
     expect(db.repos.inbox.get(item!.id)?.status).toBe('open');
@@ -124,6 +125,42 @@ describe('HealthEvents: crash loops, OOM kills, limit waits (task VM-167)', () =
       created_by: 'system',
     });
     expect(h.onEvent(ended('limited', 'usage limit'))).toBeNull();
+  });
+
+  it('one wait item per provider and episode: projects join and leave it, the last one out resolves it (VM-1672)', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    const blog = db.repos.projects.create({ slug: 'blog', name: 'Blog' }).id;
+    const item = h.onEvent(ended('limited', 'usage limit'))!;
+    expect(h.onEvent(ended('limited', 'usage limit'))!.id).toBe(item.id); // the same project again: unchanged
+    const joined = h.onEvent(ended('limited', 'usage limit', { project: blog }))!;
+    expect(joined.id).toBe(item.id);
+    expect(joined.context).toMatch(/- Shop: .*\n- Blog: /);
+    expect(open()).toHaveLength(1);
+    expect(db.repos.events.list({ type: 'inbox.created' })).toHaveLength(1);
+    // Shop got through: it leaves the list, the item stays open for Blog.
+    h.onEvent(ended('succeeded'));
+    const left = db.repos.inbox.get(item.id)!;
+    expect(left.status).toBe('open');
+    expect(left.context).not.toContain('- Shop:');
+    expect(left.context).toContain('latest: Shop got through');
+    // A codex run of Blog changes nothing; Blog's claude run that got through resolves it.
+    h.onEvent(ended('failed', 'x', { provider: 'codex', project: blog }));
+    expect(db.repos.inbox.get(item.id)!.status).toBe('open');
+    h.onEvent(ended('failed', 'x', { project: blog }));
+    expect(db.repos.inbox.get(item.id)!.status).toBe('resolved');
+  });
+
+  it('an item still open under the per-project key of before VM-1672 is resolved by the next good run', () => {
+    const h = new HealthEvents({ repos: db.repos, events });
+    const old = db.repos.inbox.create({
+      project_id: projectId,
+      type: 'health',
+      title: 'Runs of Shop wait for claude usage limits',
+      context: 'old',
+      dedup_key: `limit-wait:${projectId}:claude`,
+      created_by: 'system',
+    });
+    expect(h.onEvent(ended('succeeded'))).toMatchObject({ id: old.id, status: 'resolved' });
   });
 
   it('three failed jobs of one kind in a row raise one item; a success of that kind resolves it', () => {
