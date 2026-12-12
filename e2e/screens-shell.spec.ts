@@ -76,7 +76,8 @@ async function sweep(page: Page, w: Watch, info: TestInfo, which: Area): Promise
   for (const [name, path] of STATIC.filter(([n]) => area(n) === which)) {
     await test.step(`screen ${name}`, async () => {
       await page.goto(`${base()}${path}`);
-      const min = SWITCHERS[name];
+      // Phones pick the board's view in the View sheet of its one toolbar row (VM-1628): no switcher on screen.
+      const min = info.project.name === 'phone' && name === 'project-board' ? undefined : SWITCHERS[name];
       await check(page, w, info, name, min === undefined ? {} : { switchers: { min } });
     });
   }
@@ -407,6 +408,60 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
         await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeInViewport();
       },
     );
+    await step(page, 'phones: the board is one grouped column under one toolbar row (VM-1628)', async () => {
+      // 25 finished tasks on top of the seed: Done folds, then shows its latest 20.
+      const shop = await api<{ id: string }>(page, '/projects/shop');
+      const url = `**/api/v1/projects/${shop.id}/tasks?*`;
+      await page.route(url, async (r) => {
+        if (r.request().method() !== 'GET') return r.fallback();
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: Record<string, unknown>[] };
+        const t0 = body.items[0]!;
+        const done = Array.from({ length: 25 }, (_, i) => ({
+          ...t0,
+          id: `01SEEDDONE${String(i).padStart(16, '0')}`,
+          key: `SHO-${900 + i}`,
+          title: `Finished task ${i + 1}`,
+          status: 'done',
+          updated_at: new Date(Date.now() - i * 60_000).toISOString(),
+          done_at: new Date(Date.now() - i * 60_000).toISOString(),
+        }));
+        await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...done] } });
+      });
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      // One 40 px toolbar row: View ▾ · search with the count · Filters · +.
+      const tops = await Promise.all(
+        [
+          page.getByRole('button', { name: /^View:/ }),
+          page.getByRole('searchbox', { name: 'Search tasks' }),
+          page.getByRole('button', { name: /^Filters/ }),
+          page.getByRole('button', { name: 'Task', exact: true }),
+        ].map(async (l) => Math.round((await l.boundingBox())!.y)),
+      );
+      expect(new Set(tops).size, `toolbar on one row: ${tops}`).toBe(1);
+      // Groups In progress → Review → To do → Done, one column; the first card starts high on the screen.
+      const groups = page.locator('section[data-column]');
+      await expect(groups.first()).toHaveAttribute('data-column', 'in_progress');
+      await expect(groups.nth(1)).toHaveAttribute('data-column', 'review');
+      const xs = await groups.evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().left)));
+      expect(new Set(xs).size, 'groups stacked in one column').toBe(1);
+      const first = await page.locator('[data-drag-item]').first().boundingBox();
+      expect(first!.y, 'first card from the top').toBeLessThanOrEqual(230);
+      // Done is folded to its header; its chip jumps there and shows the latest cards (at most 20).
+      const done = page.locator('section[data-column="done"]');
+      await expect(done.locator('[data-drag-item]')).toHaveCount(0);
+      const chips = page.getByRole('tablist', { name: 'Board columns' });
+      await chips.getByRole('tab', { name: /^Done/ }).click();
+      await expect(done.getByRole('button', { name: 'Hide' })).toHaveAttribute('aria-expanded', 'true');
+      expect(await done.locator('[data-drag-item]').count()).toBeGreaterThan(0);
+      expect(await done.locator('[data-drag-item]').count()).toBeLessThanOrEqual(20);
+      await expect(chips.getByRole('tab', { name: /^Done/ })).toHaveAttribute('aria-selected', 'true');
+      await expect(done.getByRole('heading', { name: 'Done' })).toBeInViewport();
+      await expect(done.getByRole('button', { name: 'Show all 25' })).toBeVisible();
+      await check(page, w, info, 'vm1628-board-done');
+      await page.unroute(url);
+    });
   }
 
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
@@ -604,9 +659,15 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
   await step(page, 'board settings, new task and the task drawer pause point (VM-249)', async () => {
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
-    // Board settings sit on the toolbar row at every width (VM-1441; an icon button on phones).
-    await page.getByRole('button', { name: 'Board', exact: true }).click();
-    await check(page, w, info, 'dialog-board-settings', sw(2));
+    // Board settings sit on the toolbar row on desktops (VM-1441); phones have the View sheet (view + card density,
+    // VM-1628) and the column set in the Filters sheet.
+    if (info.project.name === 'phone') {
+      await page.getByRole('button', { name: /^View:/ }).click();
+      await check(page, w, info, 'dialog-board-view', sw(2));
+    } else {
+      await page.getByRole('button', { name: 'Board', exact: true }).click();
+      await check(page, w, info, 'dialog-board-settings', sw(2));
+    }
     await page.keyboard.press('Escape');
     await page.goto(`${base()}/projects/shop/board?new=1`);
     await check(page, w, info, 'dialog-new-task', sw(1));
@@ -681,17 +742,19 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       const phone = info.project.name === 'phone';
       await page.goto(`${base()}/projects/shop/board`);
       await settle(page);
-      if (phone) await page.getByRole('button', { name: /^Filters/ }).click();
-      await page.getByRole('button', { name: 'Board', exact: true }).click();
-      const dialog = page.getByRole('dialog', { name: 'Board settings' });
+      // Phones (VM-1628): the View sheet is a modal bottom sheet over the tab bar, so only the screen bounds it.
+      const name = phone ? 'View' : 'Board settings';
+      await page.getByRole('button', phone ? { name: /^View:/ } : { name: 'Board', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name });
       await expect(dialog).toBeVisible();
       const fits = async (shot: string, whole = true) => {
-        const r = await page.evaluate(() => {
+        const r = await page.evaluate((name) => {
           const box = (el: Element | null) => el?.getBoundingClientRect() ?? null;
-          const d = box(document.querySelector('[role="dialog"][aria-label="Board settings"]'))!;
-          const head = box(document.querySelector('[data-testid="project-head"]'));
+          const d = box(document.querySelector(`[role="dialog"][aria-label="${name}"]`))!;
+          const sheet = name === 'View';
+          const head = sheet ? null : box(document.querySelector('[data-testid="project-head"]'));
           const nav = [...document.querySelectorAll('nav[aria-label="Main"]')].find(
-            (n) => getComputedStyle(n).position === 'fixed' && (n as HTMLElement).checkVisibility(),
+            (n) => !sheet && getComputedStyle(n).position === 'fixed' && (n as HTMLElement).checkVisibility(),
           );
           return {
             top: d.top,
@@ -702,7 +765,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
             navTop: nav ? nav.getBoundingClientRect().top : window.innerHeight,
             vw: window.innerWidth,
           };
-        });
+        }, name);
         expect(r.top, `${shot}: top below the sticky project head`).toBeGreaterThanOrEqual(r.headBottom);
         expect(r.bottom, `${shot}: bottom above the tab bar / screen bottom`).toBeLessThanOrEqual(r.navTop);
         expect(r.left).toBeGreaterThanOrEqual(0);
@@ -720,8 +783,7 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
       await expect(dialog).toBeVisible();
       await fits('board-settings-fit-scrolled');
       if (!phone) return;
-      // A short phone screen with the page at the top (the scheduler banner pushes the head down): the sheet is capped to
-      // the room between the head and the tab bar and scrolls inside.
+      // A short phone screen: the sheet is capped to the screen and scrolls inside.
       await page.locator('#main').evaluate((m) => m.scrollTo(0, 0));
       await page.setViewportSize({ width: 390, height: 520 });
       try {

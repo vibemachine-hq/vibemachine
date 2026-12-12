@@ -217,7 +217,7 @@ describe('task board (task 63)', () => {
     expect(html).not.toContain('data-wrapped=""');
     expect(html).toContain('style="height:calc(100dvh - 14rem)"');
     expect(html).toContain(
-      'aria-label="Task board" class="flex min-h-0 flex-1 items-stretch gap-3 overscroll-x-contain max-md:overflow-x-auto',
+      'aria-label="Task board" class="flex min-h-0 flex-1 items-stretch gap-3 max-md:flex-col max-md:gap-1',
     );
     expect(html).toContain('overflow-y-auto');
     // Drop zones never shrink inside the scrolling column (the overlapping cards of VM-73).
@@ -228,12 +228,12 @@ describe('task board (task 63)', () => {
     expect(html).toContain('role="tablist" aria-label="Board columns"');
     expect(html).toMatch(/aria-selected="true"[^>]*>To do(<!-- -->)?<span class="font-mono text-tx3">1<\/span>/);
     expect(html).toMatch(/aria-selected="false"[^>]*>In progress(<!-- -->)?<span class="font-mono text-tx3">3<\/span>/);
-    // Only the active column shows on phones (the others get max-md:hidden).
+    // Phones show every group in one column (VM-1628): none is hidden.
     const tag = (label: string) => {
       const at = html.indexOf(`aria-label="${label}"`);
       return html.slice(at, html.indexOf('>', at));
     };
-    expect(tag('In progress (3)')).toContain('max-md:hidden');
+    expect(tag('In progress (3)')).not.toContain('max-md:hidden');
     expect(tag('To do (1)')).not.toContain('max-md:hidden');
     // + Task matches the search input height (h-8; a 40 px icon button on phones, VM-1441).
     expect(html).toMatch(/inline-flex h-8 [^"]*max-md:size-10 max-md:px-0"><svg[^]*?Task<\/span><\/button>/);

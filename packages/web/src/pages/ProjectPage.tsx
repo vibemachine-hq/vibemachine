@@ -742,7 +742,7 @@ function ProjectHeader({
           )}
         />
         {/* Below the bar, scrolling away: rename in place, the status line, errors and the pills. */}
-        <div className="flex min-w-0 flex-col gap-2 empty:hidden">
+        <div className="hidden min-w-0 flex-col gap-2 has-[>:not(:empty)]:flex">
           {editing ? title : null}
           {scheduler && !editing && !inStrip ? (
             <div

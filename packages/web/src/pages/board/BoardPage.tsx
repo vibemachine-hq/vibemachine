@@ -22,6 +22,7 @@ import type {
   TaskStatus,
 } from '@vibem/shared';
 import {
+  ChevronDown,
   ChevronsLeft,
   ChevronsRight,
   Clock,
@@ -56,6 +57,7 @@ import { ago, plural } from '../../ui/format.js';
 import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
+import { SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
@@ -104,6 +106,9 @@ import {
   parseFilter,
   parsePrefs,
   phoneColumn,
+  phoneGroups,
+  PHONE_DONE_FIRST,
+  type PhoneDone,
   PREFS_KEY,
   priorityTone,
   SOURCE_KINDS,
@@ -312,6 +317,7 @@ export function BoardPage({
   };
 
   const clearFilters = () => setParams((prev) => clearedFilters(prev), { replace: true });
+  const isPhone = useMediaQuery(PHONE_QUERY);
   const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
   const liveRuns = liveRunIndex(runs.data ?? [], runNames.node, runNames.nodeDown);
 
@@ -322,8 +328,20 @@ export function BoardPage({
           <ModeNowhere.Provider value={nowhere}>
             <AttachmentCounts.Provider value={attachmentCounts}>
               <StartRunContext.Provider value={startRun}>
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-3 max-md:gap-2">
                   <Toolbar
+                    lanes={
+                      view === 'lanes' ? null : (
+                        <LanesPanel
+                          project={project}
+                          lanes={openLanes}
+                          maxLanes={maxLanes}
+                          runs={runs.data ?? []}
+                          tasks={all}
+                          milestones={ms}
+                        />
+                      )
+                    }
                     view={view}
                     filter={filter}
                     set={set}
@@ -345,6 +363,11 @@ export function BoardPage({
                         <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
                       </div>
                     </>
+                  ) : isPhone ? (
+                    // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
+                    <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
+                      <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
+                    </div>
                   ) : (
                     <LanesPanel
                       project={project}
@@ -511,6 +534,7 @@ function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElemen
  * removable chips under the row (`FilterChips`). Phones: a full-width view switch, then search with icon buttons.
  */
 function Toolbar({
+  lanes,
   view,
   filter,
   set,
@@ -537,8 +561,58 @@ function Toolbar({
   prefs: BoardPrefs;
   setPrefs: (p: BoardPrefs) => void;
   onNew: () => void;
+  /** The lanes strip: in the Filters sheet on phones (VM-1628). */
+  lanes: ReactNode;
 }) {
   const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
+  const isPhone = useMediaQuery(PHONE_QUERY);
+  if (isPhone) {
+    // One 40 px row on phones (design VM-1598 §2): View ▾ · search with the count · Filters · +.
+    return (
+      <div className="flex min-w-0 items-center gap-2" data-testid="board-toolbar">
+        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} />
+        <label className="relative flex min-w-0 flex-1 items-center">
+          <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
+          <input
+            type="search"
+            aria-label="Search tasks"
+            placeholder="Search"
+            value={filter.q}
+            onChange={(e) => set('q', e.target.value)}
+            className="h-10 w-full rounded-md border border-bd bg-s1 pr-16 pl-8 text-[13px] text-tx placeholder:text-tx3"
+          />
+          {/* The bare number fits a 390 px row next to the placeholder; the full text is for screen readers. */}
+          <span className="pointer-events-none absolute right-2.5 font-mono text-[12px] text-tx3" aria-hidden="true">
+            {count === total ? total : `${count}/${total}`}
+          </span>
+          <span className="sr-only">{countText}</span>
+        </label>
+        <FiltersButton
+          filter={filter}
+          set={set}
+          clear={clear}
+          milestones={milestones}
+          labels={labels}
+          stuck={stuck}
+          extra={
+            <>
+              {lanes ? <div className="flex min-w-0 flex-col gap-2 empty:hidden">{lanes}</div> : null}
+              {view === 'kanban' ? <ColumnSetting prefs={prefs} setPrefs={setPrefs} /> : null}
+            </>
+          }
+        />
+        <button
+          type="button"
+          onClick={onNew}
+          title="New task"
+          aria-label="Task"
+          className="inline-flex size-10 shrink-0 items-center justify-center rounded-md bg-ac text-ac-tx hover:bg-ac2"
+        >
+          <Plus size={16} aria-hidden="true" />
+        </button>
+      </div>
+    );
+  }
   return (
     <div className="flex flex-wrap items-center gap-2">
       <div className="max-md:basis-full">
@@ -591,6 +665,7 @@ function FiltersButton({
   milestones,
   labels,
   stuck,
+  extra,
 }: {
   filter: BoardFilter;
   set: (key: string, value: string | null) => void;
@@ -598,6 +673,8 @@ function FiltersButton({
   milestones: MilestoneView[];
   labels: string[];
   stuck: number;
+  /** More of the board in the sheet on phones: the lanes strip and the column set (VM-1628). */
+  extra?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY);
@@ -633,6 +710,7 @@ function FiltersButton({
           }`}
         >
           <FiltersPanel filter={filter} set={set} clear={clear} milestones={milestones} labels={labels} stuck={stuck} />
+          {extra}
         </div>
       ) : null}
     </div>
@@ -844,6 +922,94 @@ function usePhoneSheetStyle(on: boolean): CSSProperties | undefined {
 }
 
 /** Board settings popover: column set (Simple / Classic), card density, expand collapsed columns. */
+/**
+ * The phone toolbar's View ▾ (VM-1628): Kanban, List, Lanes and Milestones and the card density in a sheet, with the
+ * hint how to move cards on a touch screen.
+ */
+function ViewSheetButton({
+  view,
+  set,
+  prefs,
+  setPrefs,
+}: {
+  view: BoardView;
+  set: (key: string, value: string | null) => void;
+  prefs: BoardPrefs;
+  setPrefs: (p: BoardPrefs) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-label={`View: ${BOARD_VIEW_LABELS[view]}`}
+        onClick={() => setOpen(true)}
+        className="inline-flex h-10 shrink-0 items-center gap-1 rounded-md border border-bd px-2.5 text-[13px] font-semibold text-tx hover:bg-s2"
+      >
+        {BOARD_VIEW_LABELS[view]}
+        <ChevronDown size={14} className="text-tx3" aria-hidden="true" />
+      </button>
+      {open ? (
+        <Sheet title="View" label="View" onClose={() => setOpen(false)}>
+          <div role="radiogroup" aria-label="View">
+            {BOARD_VIEWS.map((v) => (
+              <button
+                key={v}
+                type="button"
+                role="radio"
+                aria-checked={v === view}
+                onClick={() => {
+                  setOpen(false);
+                  set('view', v === 'kanban' ? null : v);
+                }}
+                className={`${SHEET_ROW} ${v === view ? SHEET_ROW_ON : ''}`}
+              >
+                {BOARD_VIEW_LABELS[v]}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-col gap-1.5 px-4 pt-3">
+            <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
+            <Segmented<Density>
+              label="Card density"
+              value={prefs.density}
+              options={['comfortable', 'compact']}
+              labels={{ comfortable: 'Comfortable', compact: 'Compact' }}
+              onChange={(density) => setPrefs({ ...prefs, density })}
+            />
+            <p className="text-[12px] text-tx3" data-testid="board-move-hint">
+              Move a card by holding it and dragging it onto a status chip above the board, or with its ⋮ menu.
+            </p>
+          </div>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
+/** The Kanban's column set (Simple / Classic): Board settings on desktops, the Filters sheet on phones. */
+function ColumnSetting({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Columns</span>
+      <Segmented<ColumnSet>
+        label="Columns"
+        value={prefs.columns}
+        options={['simple', 'classic']}
+        labels={{ simple: 'Simple', classic: 'Classic' }}
+        onChange={(columns) => setPrefs({ ...prefs, columns })}
+      />
+      <span className="text-[12px] text-tx3">
+        {prefs.columns === 'simple'
+          ? 'To do · In progress · Review · Done.'
+          : 'One column per status (backlog, ready, …, waiting).'}
+      </span>
+    </div>
+  );
+}
+
 function BoardSettings({ prefs, setPrefs }: { prefs: BoardPrefs; setPrefs: (p: BoardPrefs) => void }) {
   const [open, setOpen] = useState(false);
   const isPhone = useMediaQuery(PHONE_QUERY);
@@ -943,9 +1109,27 @@ function Kanban({
   const waits = useContext(OwnerWaits);
   // Done keeps the last seven days (VM-1441: 1,263 cards on a real project); "Show all" lifts it.
   const [since] = useState(() => doneSince(Date.now()));
-  const views = columnViews(tasks, columns, { showAllDone, since, ownerWait: (t) => waits.has(t.id) });
+  // Phones (VM-1628): one column of groups, Done folded to its header, then its latest 20, then all.
+  const [phoneDone, setPhoneDone] = useState<PhoneDone>('folded');
+  const all = columnViews(tasks, columns, {
+    showAllDone: isPhone || showAllDone,
+    since,
+    ownerWait: (t) => waits.has(t.id),
+  });
+  const views = isPhone
+    ? phoneGroups(all).map((v) =>
+        v.column.target !== 'done'
+          ? v
+          : {
+              ...v,
+              tasks:
+                phoneDone === 'folded' ? [] : phoneDone === 'latest' ? v.tasks.slice(0, PHONE_DONE_FIRST) : v.tasks,
+            },
+      )
+    : all;
   const [chosen, setChosen] = useState<string | null>(null);
   const active = phoneColumn(views, chosen);
+  const inView = useGroupInView(isPhone, views.map((v) => v.column.id).join('|'));
   const zones = new Map(zonesOf(columns).map((z) => [z.id, z]));
   const dnd = usePointerDrag<Task>((t, hit) => {
     const z = zones.get(hit.zone);
@@ -1010,12 +1194,22 @@ function Kanban({
             key={v.column.id}
             type="button"
             role="tab"
-            aria-selected={v.column.id === active}
-            onClick={() => setChosen(v.column.id)}
+            aria-selected={v.column.id === (inView ?? active)}
+            onClick={() => {
+              setChosen(v.column.id);
+              if (v.column.target === 'done' && phoneDone === 'folded') setPhoneDone('latest');
+              // The page scrolls (VM-1628): a chip jumps to its group under the sticky chips — after the render, so
+              // an unfolded Done has its cards and the jump is not cut short at the end of the page.
+              requestAnimationFrame(() =>
+                document
+                  .querySelector(`[data-column="${v.column.id}"]`)
+                  ?.scrollIntoView({ block: 'start', behavior: 'smooth' }),
+              );
+            }}
             // Phones show one column: a card dragged onto a tab moves to that column.
             data-drop-zone={v.column.id}
             className={`inline-flex h-10 min-w-0 flex-1 shrink-0 items-center justify-center gap-1.5 rounded px-2 text-[12px] whitespace-nowrap ${
-              v.column.id === active ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
+              v.column.id === (inView ?? active) ? 'bg-s3 font-semibold text-tx' : 'text-tx2'
             } ${
               dragging && dnd.drag?.hit?.zone === v.column.id && dropFor(dragging, v.column)?.ok
                 ? 'bg-ac/15 outline-2 outline-ac'
@@ -1033,13 +1227,14 @@ function Kanban({
         // Desktop: columns share the width and wrap to a second row instead of scrolling sideways (DESIGN §5 Board
         // "Fit the screen", VM-396); wrapped rows keep a usable height and the board then scrolls down.
         data-wrapped={wrap ? '' : undefined}
-        className={`flex min-h-0 flex-1 items-stretch gap-3 overscroll-x-contain max-md:overflow-x-auto ${wrap ? 'flex-wrap' : ''}`}
+        className={`flex min-h-0 flex-1 items-stretch gap-3 max-md:flex-col max-md:gap-1 ${wrap ? 'flex-wrap' : ''}`}
       >
         {views.map((v) => (
           <Column
             key={v.column.id}
             view={v}
-            phoneHidden={v.column.id !== active}
+            phoneDone={isPhone && v.column.target === 'done' ? phoneDone : null}
+            setPhoneDone={setPhoneDone}
             collapsed={!isPhone && prefs.collapsed.includes(v.column.id)}
             onToggle={() => setPrefs(toggleCollapsed(prefs, v.column.id))}
             dragging={dragging}
@@ -1089,6 +1284,38 @@ function Kanban({
   );
 }
 
+/**
+ * Phones (VM-1628): the group whose header has passed under the sticky column chips, so the chip of the group in
+ * view is marked while #main scrolls; null before any scroll or off phones.
+ */
+function useGroupInView(on: boolean, key: string): string | null {
+  const [id, setId] = useState<string | null>(null);
+  useEffect(() => {
+    const main = document.getElementById('main');
+    if (!on || !main) return;
+    let frame = 0;
+    const check = () => {
+      frame = 0;
+      const chips = main.querySelector<HTMLElement>('[aria-label="Board columns"]');
+      const line = (chips?.getBoundingClientRect().bottom ?? main.getBoundingClientRect().top) + 8;
+      let last: string | null = null;
+      for (const el of main.querySelectorAll<HTMLElement>('section[data-column]')) {
+        if (el.getBoundingClientRect().top <= line) last = el.dataset.column ?? null;
+      }
+      setId(last);
+    };
+    const onScroll = () => {
+      if (!frame) frame = requestAnimationFrame(check);
+    };
+    main.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      main.removeEventListener('scroll', onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [on, key]);
+  return on ? id : null;
+}
+
 /** Column geometry of the desktop board (px): `md:min-w-[200px]`, the collapsed `w-11`, `gap-3`. */
 const COLUMN_MIN = 200;
 const COLLAPSED_W = 44;
@@ -1118,7 +1345,6 @@ const ARROW_DIR: Record<string, 'left' | 'right' | 'up' | 'down'> = {
 /** One column: sticky header (label, count, collapse), its own vertical scroll, drop zones with an insertion slot. */
 function Column({
   view,
-  phoneHidden,
   collapsed,
   onToggle,
   dragging,
@@ -1127,9 +1353,13 @@ function Column({
   showAllDone,
   setShowAllDone,
   renderCard,
+  phoneDone = null,
+  setPhoneDone,
 }: {
   view: ColumnView;
-  phoneHidden: boolean;
+  /** Phones: Done's fold state (VM-1628), null for the other groups. */
+  phoneDone?: PhoneDone | null;
+  setPhoneDone?: (d: PhoneDone) => void;
   collapsed: boolean;
   onToggle: () => void;
   dragging: Task | null;
@@ -1175,12 +1405,10 @@ function Column({
     <section
       aria-label={`${column.label} (${count})`}
       data-column={column.id}
-      className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${
-        phoneHidden ? 'max-md:hidden' : ''
-      } ${over ? 'border-ac' : 'border-bd'}`}
+      className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 max-md:scroll-mt-12 max-md:rounded-none max-md:border-0 max-md:bg-transparent md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${over ? 'border-ac' : 'border-bd'}`}
     >
-      {/* Phones show one column under the column switch, whose tab carries its name and count (VM-1441). */}
-      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 max-md:hidden">
+      {/* Phones (VM-1628): one column of groups, each under a plain one-line header. */}
+      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 max-md:static max-md:h-9 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1">
         {dot}
         <h3 className="min-w-0 truncate text-[13px] font-semibold">{column.label}</h3>
         <span className="font-mono text-[12px] text-tx3">{count}</span>
@@ -1199,17 +1427,39 @@ function Column({
         >
           <ChevronsLeft size={14} aria-hidden="true" />
         </button>
+        {phoneDone && count > 0 ? (
+          <button
+            type="button"
+            aria-expanded={phoneDone !== 'folded'}
+            onClick={() => setPhoneDone?.(phoneDone === 'folded' ? 'latest' : 'folded')}
+            className="-mr-1 ml-auto inline-flex h-9 shrink-0 items-center gap-1 rounded-md px-2 text-[12px] text-blue md:hidden"
+          >
+            {phoneDone === 'folded' ? `Show the last ${Math.min(count, PHONE_DONE_FIRST)}` : 'Hide'}
+            <ChevronDown size={14} aria-hidden="true" className={phoneDone === 'folded' ? '' : 'rotate-180'} />
+          </button>
+        ) : null}
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 md:overflow-y-auto md:overscroll-contain">
-        <DropZone
-          zone={column}
-          tasks={view.tasks}
-          dragging={dragging}
-          hit={hit}
-          placeholderHeight={placeholderHeight}
-          empty={column.backlog ? 'Nothing ready' : 'Empty'}
-          renderCard={(t) => renderCard(t, false)}
-        />
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 max-md:px-0 max-md:pt-0 max-md:pb-2 md:overflow-y-auto md:overscroll-contain">
+        {phoneDone === 'folded' ? null : (
+          <DropZone
+            zone={column}
+            tasks={view.tasks}
+            dragging={dragging}
+            hit={hit}
+            placeholderHeight={placeholderHeight}
+            empty={column.backlog ? 'Nothing ready' : 'Empty'}
+            renderCard={(t) => renderCard(t, false)}
+          />
+        )}
+        {phoneDone === 'latest' && count > PHONE_DONE_FIRST ? (
+          <button
+            type="button"
+            onClick={() => setPhoneDone?.('all')}
+            className="h-10 shrink-0 rounded-md text-[12px] text-blue md:hidden"
+          >
+            {`Show all ${count}`}
+          </button>
+        ) : null}
         {view.waiting.length ? (
           <>
             <div
@@ -1256,7 +1506,7 @@ function Column({
         ) : null}
         {column.target === 'done' && (view.hidden > 0 || showAllDone) ? (
           <p
-            className="flex flex-wrap items-center justify-center gap-x-1.5 text-[12px] text-tx3"
+            className="flex flex-wrap items-center justify-center gap-x-1.5 text-[12px] text-tx3 max-md:hidden"
             data-testid="done-window"
           >
             <span>
@@ -1339,7 +1589,7 @@ function DropZone({
     >
       {items}
       {tasks.length === 0 && slot < 0 ? (
-        <li className="list-none rounded-md border border-dashed border-bd px-3 py-3 text-center text-[12px] text-tx3">
+        <li className="list-none rounded-md border border-dashed border-bd px-3 py-3 text-center max-md:py-1.5 text-[12px] text-tx3">
           {allowed ? 'Drop here' : empty}
         </li>
       ) : null}

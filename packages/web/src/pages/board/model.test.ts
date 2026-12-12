@@ -22,6 +22,7 @@ import {
   ownerWaits,
   parsePrefs,
   phoneColumn,
+  phoneGroups,
   toggleCollapsed,
   waitingAge,
   zonesOf,
@@ -609,6 +610,17 @@ describe('board columns (task 535)', () => {
     expect(phoneColumn(views, 'bogus')).toBe('review');
     expect(phoneColumn(columnViews([], simple), null)).toBe('todo');
     expect(phoneColumn([], null)).toBeUndefined();
+  });
+
+  it('phone groups (VM-1628): In progress and Review first, Done and Cancelled last', () => {
+    const order = (cols: Parameters<typeof columnViews>[1]) =>
+      phoneGroups(columnViews([], cols)).map((v) => v.column.id);
+    expect(order(simple)).toEqual(['in_progress', 'review', 'todo', 'done']);
+    const full = boardColumns('classic', true);
+    const ids = order(full);
+    expect(ids.slice(0, 2)).toEqual(['in_progress', 'review']);
+    expect(ids.slice(-2)).toEqual(['done', 'cancelled']);
+    expect(ids).toHaveLength(full.length);
   });
 
   it('board settings: parsed field by field, collapsed columns toggle', () => {

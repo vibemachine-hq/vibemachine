@@ -875,3 +875,29 @@ export function assumptionText(text: string): string {
   const head = body.slice(0, m.index);
   return /^changed\b/.test(rest) ? `${head} — ${rest}` : head;
 }
+
+/** Done on phones (VM-1628): folded to its header; then the latest N; then all ("Older…"). */
+export const PHONE_DONE_FIRST = 20;
+export type PhoneDone = 'folded' | 'latest' | 'all';
+
+/**
+ * The phone Kanban's groups (design VM-1598 Q2, task VM-1628): one column grouped in the order of what moves — In
+ * progress, Review, then the other columns as they are (To do, or Classic's backlog/ready/blocked/waiting), Done and
+ * Cancelled last.
+ */
+export function phoneGroups<V extends { column: Pick<BoardColumn, 'id' | 'target'> }>(views: readonly V[]): V[] {
+  const rank = (v: V, i: number) =>
+    v.column.target === 'in_progress'
+      ? -2
+      : v.column.target === 'review'
+        ? -1
+        : v.column.target === 'done'
+          ? 1000
+          : v.column.target === 'cancelled'
+            ? 1001
+            : i;
+  return views
+    .map((v, i) => [v, rank(v, i)] as const)
+    .sort((a, b) => a[1] - b[1])
+    .map(([v]) => v);
+}
