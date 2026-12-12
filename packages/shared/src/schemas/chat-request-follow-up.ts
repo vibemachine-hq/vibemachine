@@ -61,10 +61,18 @@ export const FollowUpWhen = named(
     }),
     z.strictObject({
       on: z.literal('ci_finished'),
-      /** The CI workflow's name as the host shows it (GitHub Actions: the workflow's `name:`), matched case-insensitively. */
+      /**
+       * The CI workflow's name as the host shows it (GitHub Actions: the workflow's `name:`) or its file name
+       * (`nightly.yml`, VM-1710), matched case-insensitively.
+       */
       workflow: z.string().trim().min(1).max(200),
       /** Only runs on this branch; absent = any branch. */
       branch: z.string().trim().min(1).max(255).optional(),
+      /** Only this run (the host's run id, VM-1710): fires when it has completed, also before the follow-up was set. */
+      ci_run: z
+        .string()
+        .regex(/^\d{1,20}$/)
+        .optional(),
       /** The project whose repos run it (id or slug): the global controller names one, others their own. */
       project: z.string().trim().min(1).max(64).optional(),
       /** Set by the master: the project's id. */

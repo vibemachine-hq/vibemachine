@@ -18,6 +18,7 @@ import { memoryDb } from './db.js';
 import { startFakeHarbor, type FakeHarbor, type HarborAction } from './fake-harbor.js';
 import { contractConfig, describeIntegrationAdapterContract, type ContractScenario } from './integration-contract.js';
 import { describeRegistryFacetContract } from './registry-contract.js';
+import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const ROBOT = 'robot$vibem+ci';
 const SECRET = 'fake-robot-secret-not-real'; // secret-scan: allow (fake)
@@ -194,9 +195,13 @@ describe('harbor adapter (VM-835)', () => {
     try {
       const vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 6), redactor: new Redactor() });
       vault.put({ name: 'HARBOR', value: SECRET });
-      db.repos.config.put({
-        registry: { kind: 'external', url: h.origin, namespace: 'vibem', username: ROBOT, secret: 'HARBOR' },
-      } as never);
+      setRegistry(db, {
+        kind: 'external',
+        url: h.origin,
+        namespace: 'vibem',
+        username: ROBOT,
+        secret: 'HARBOR',
+      } as RegistryInput);
       const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
       const adapters = new ExtensionRegistry();
       adapters.registerBuiltin('adapter', new HarborRegistryAdapter({ fetch: h.fetch }));

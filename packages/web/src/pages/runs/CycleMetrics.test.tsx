@@ -25,6 +25,15 @@ const empty: CycleStats = {
   cycle_time_hours: null,
   dev_idle_minutes: null,
   owner_checks: { answered: 0, failed: 0, failed_rate: null, by_verified_in: [] },
+  pre_merge_gates: {
+    gates: 0,
+    passed: 0,
+    failed: 0,
+    overridden: 0,
+    pending: 0,
+    held_minutes_total: 0,
+    held_minutes: none,
+  },
   footprints: { hot_files: ['docs/CONFIG.md'], parallel: null },
 };
 
@@ -55,6 +64,15 @@ const full: CycleStats = {
       { verified_in: 'test_machine', answered: 6, failed: 0 },
       { verified_in: 'unknown', answered: 4, failed: 1 },
     ],
+  },
+  pre_merge_gates: {
+    gates: 3,
+    passed: 2,
+    failed: 1,
+    overridden: 1,
+    pending: 1,
+    held_minutes_total: 150,
+    held_minutes: { median: 40, p75: 50, p90: 60, max: 60 },
   },
   footprints: {
     hot_files: ['docs/CONFIG.md', 'docs/SPEC.md'],
@@ -97,6 +115,11 @@ describe('work cycle metrics (VM-1649)', () => {
     // VM-1662: owner checks answered failed, by where the run checked them first.
     expect(rows['Owner checks failed']).toBe('10 % (1 of 10) · test machine 0/6, unknown 1/4');
     expect(text).toContain('Owner checks failed: none answered');
+    // VM-1700: pre-merge gates run, passed, failed and how long they held merges.
+    expect(text).toContain('Pre-merge gates: none');
+    expect(rows['Pre-merge gates']).toBe(
+      '3 run (2 passed, 1 failed) · 1 settled by the owner · held median 40 min, 2.5 h in all · 1 pending',
+    );
   });
 
   it('renders collapsed with the summary from the cached stats', () => {

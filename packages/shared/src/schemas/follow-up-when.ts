@@ -37,17 +37,29 @@ export type FollowUpWhenInput =
       project_id?: string | null | undefined;
     }
   | {
-      /** The next completed run of a CI workflow (VM-1421: GitHub Actions), by its name, on a branch (any if absent). */
+      /**
+       * The next completed run of a CI workflow (VM-1421: GitHub Actions), by its name or file name (VM-1710), on a
+       * branch (any if absent); `ci_run` pins one run by the host's run id.
+       */
       on: 'ci_finished';
       workflow: string;
       branch?: string | undefined;
+      ci_run?: string | undefined;
       project?: string | undefined;
       project_id?: string | undefined;
     };
 
-/** `Nightly on develop` / `Nightly` (any branch). */
-function workflowText(w: { workflow: string; branch?: string | undefined; project?: string | undefined }): string {
-  return `CI workflow ${w.workflow}${w.branch ? ` on ${w.branch}` : ''}${w.project ? ` of ${w.project}` : ''}`;
+/** `CI workflow Nightly on develop` / `CI workflow Nightly` (any branch) / `… (run 123)`. */
+function workflowText(w: {
+  workflow: string;
+  branch?: string | undefined;
+  project?: string | undefined;
+  ci_run?: string | undefined;
+}): string {
+  return (
+    `CI workflow ${w.workflow}${w.branch ? ` on ${w.branch}` : ''}${w.project ? ` of ${w.project}` : ''}` +
+    (w.ci_run ? ` (run ${w.ci_run})` : '')
+  );
 }
 
 /** The condition in words: `VM-806 merged`, `at 2026-12-07 05:00 UTC`, `cron 0 9 * * *`. */
@@ -128,7 +140,8 @@ const UNIT_S: Record<string, number> = { s: 1, m: 60, min: 60, h: 3600, d: 86400
 /**
  * `vibem chat follow-up --when` (VM-1002): `in:30m` · `at:<ISO time>` · `cron:<5 fields>[@<tz>]` · `pushed:<run>` ·
  * `ended:<run>` · `review:<KEY>` · `merged:<KEY>` · `verified:<KEY>` · `done:<KEY>` · `answered:<inbox id>` ·
- * `job:<id>` · `deployed[:<pipeline>][@<project>]` · `ci:<workflow>[@<branch>][#<project>]` (VM-1421). Throws an Error
+ * `job:<id>` · `deployed[:<pipeline>][@<project>]` · `ci:<workflow>[@<branch>][#<project>][:<run id>]` (VM-1421,
+ * VM-1710). Throws an Error
  * naming the accepted forms.
  */
 export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
@@ -142,9 +155,16 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
     const pipeline = head.includes(':') ? head.slice(head.indexOf(':') + 1).trim() : '';
     return { on: 'deployed', ...(pipeline ? { pipeline } : {}), ...(project ? { project } : {}) };
   }
-  // `ci:<workflow>[@<branch>][#<project>]` (VM-1421): a workflow name may hold spaces and colons.
+  // `ci:<workflow>[@<branch>][#<project>][:<run id>]` (VM-1421): a workflow name may hold spaces and colons; a trailing
+  // `:<digits>` pins one run (VM-1710).
   if (/^ci(?::|$)/i.test(text)) {
     let rest = text.slice(3).trim();
+    let ciRun = '';
+    const pin = /:\s*(\d{1,20})$/.exec(rest);
+    if (pin) {
+      ciRun = pin[1]!;
+      rest = rest.slice(0, pin.index).trim();
+    }
     let project = '';
     const hash = rest.lastIndexOf('#');
     if (hash >= 0) {
@@ -161,9 +181,15 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
     }
     if (!rest)
       throw new Error(
-        '--when ci: needs a workflow name (ci:<workflow>[@<branch>][#<project>], e.g. ci:Nightly@develop)',
+        '--when ci: needs a workflow name (ci:<workflow>[@<branch>][#<project>][:<run id>], e.g. ci:Nightly@develop)',
       );
-    return { on: 'ci_finished', workflow: rest, ...(branch ? { branch } : {}), ...(project ? { project } : {}) };
+    return {
+      on: 'ci_finished',
+      workflow: rest,
+      ...(branch ? { branch } : {}),
+      ...(project ? { project } : {}),
+      ...(ciRun ? { ci_run: ciRun } : {}),
+    };
   }
   const i = text.indexOf(':');
   const head = (i < 0 ? text : text.slice(0, i)).toLowerCase();
@@ -206,7 +232,7 @@ export function parseFollowUpWhen(raw: string, now: number): FollowUpWhenInput {
       throw new Error(
         `--when ${text}: one of in:<45m|2h|1d>, at:<ISO time>, cron:<expr>[@<tz>], pushed:<run>, ended:<run>, ` +
           'review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, answered:<inbox id>, job:<id>, ' +
-          'deployed[:<pipeline>][@<project>], ci:<workflow>[@<branch>][#<project>]',
+          'deployed[:<pipeline>][@<project>], ci:<workflow>[@<branch>][#<project>][:<run id>]',
       );
   }
 }

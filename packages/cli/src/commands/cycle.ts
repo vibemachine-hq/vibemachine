@@ -38,8 +38,18 @@ export function cycleLines(s: CycleStats): string[] {
     `cycle time (start → done): ${s.cycle_time_hours ? spread(s.cycle_time_hours, ' h') : '-'}`,
     `dev idle on a full cycle: ${s.dev_idle_minutes === null ? LATER : `${s.dev_idle_minutes} min`}`,
     `owner checks answered failed: ${s.owner_checks.answered ? `${s.owner_checks.failed} of ${s.owner_checks.answered} (${pct(s.owner_checks.failed_rate)})${s.owner_checks.by_verified_in.length ? `; by where the run checked first: ${s.owner_checks.by_verified_in.map((v) => `${v.verified_in} ${v.failed}/${v.answered}`).join(', ')}` : ''}` : 'none answered'}`,
+    preGateLines(s.pre_merge_gates),
     ...footprintLines(s.footprints),
   ];
+}
+
+/** Pre-merge gates (VM-1700): results, owner overrides, pending holds and how long they held merges. */
+export function preGateLines(g: CycleStats['pre_merge_gates']): string {
+  const settled = g.gates + g.overridden;
+  return (
+    `pre-merge gates: ${g.gates} run (${g.passed} passed, ${g.failed} failed), ${g.overridden} settled by the owner, ` +
+    `${g.pending} pending; held merges ${settled ? `${g.held_minutes_total} min in all, ${spread(g.held_minutes, ' min')}` : '-'}`
+  );
 }
 
 /** Hot files and the footprint prediction quality (VM-1610). */

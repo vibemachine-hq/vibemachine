@@ -243,7 +243,7 @@ describe('project templates', () => {
     ).toBe(400);
     const secret = await call('POST', '/templates', {
       name: 'leaky',
-      bundle: { config: { registry: { secret: { value: SECRET_VALUE } } } },
+      bundle: { config: { gate_hooks: { deploy: { secret: { value: SECRET_VALUE } } } } },
     });
     expect(secret.status).toBe(400);
     expect(JSON.stringify(secret.body)).toContain('secret values are never synced');

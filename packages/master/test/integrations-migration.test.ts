@@ -144,13 +144,32 @@ describe('behaviour after the integrations migration is unchanged (VM-819 scenar
 
   it('merges, registry pushes, notifications and account selection read the same before and after', async () => {
     seedLegacy(db);
+    // The registry is read from the role since VM-1695: before the data migrations it is the default (builtin), so it
+    // is compared with what registry.* meant (gitea-lab without an owner has no login; docs' external registry inherits
+    // the global namespace, as config layers merged).
+    const withoutRegistry = (b: Record<string, unknown>) =>
+      Object.fromEntries(Object.entries(b).filter(([k]) => !k.endsWith('registry') && k !== 'registry_global'));
     const before = behaviour();
     await applyDataMigrations(db, DATA_MIGRATIONS, { ephemeral: true });
     expect(db.repos.integrations.list().length).toBeGreaterThan(5);
-    expect(behaviour()).toEqual(before);
+    const after = behaviour();
+    expect(withoutRegistry(after)).toEqual(withoutRegistry(before));
+    expect(after).toMatchObject({
+      registry_global: expect.stringMatching(/no username/),
+      'shop:registry': expect.stringMatching(/no username/),
+      'docs:registry': {
+        kind: 'external',
+        source: 'project',
+        registry: 'registry.example.com',
+        namespace: 'img',
+        username: 'ci',
+        secret: 'REG_TOKEN',
+        pullSecret: null,
+      },
+    });
     // A second mirror (a restart) changes nothing either.
     syncLegacyIntegrations(db);
-    expect(behaviour()).toEqual(before);
+    expect(behaviour()).toEqual(after);
     expect(before).toMatchObject({
       new_project_provider: 'builtin',
       'shop:merge_provider': 'gitea', // the added Gitea instance (the fake's name)
@@ -682,10 +701,11 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await api('DELETE', '/integrations/gitea-new')).statusCode).toBe(200);
     expect(db.repos.gitProviders.get('gitea-new')).toBeUndefined();
 
-    // A row mirrored from a setting (the registry) changes through that setting until registry.* goes (VM-1695).
+    // The registry row the data migration made from docs' registry.* is its own record since VM-1695.
     const reg = await api('PATCH', '/integrations/registry-docs', { settings: { namespace: 'other' } });
-    expect(reg.statusCode).toBe(409);
-    expect(reg.json().error.details).toMatchObject({ reason: 'legacy_setting', setting: 'registry.*' });
+    expect(reg.statusCode, reg.body).toBe(200);
+    expect((reg.json() as Integration).settings).toEqual({ namespace: 'other' });
+    expect((reg.json() as Integration).migrated_from).toBeNull();
     // A notification channel's row is its own record since VM-1693: edited like any integration.
     const ntfy = await api('PATCH', '/integrations/ntfy', { settings: { topic: 'other' } });
     expect(ntfy.statusCode, ntfy.body).toBe(200);
@@ -699,9 +719,10 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(set.statusCode, set.body).toBe(200);
     await tick();
     await tick();
-    const global = db.repos.config.get()!.data as { notifications: { channels: string[] }; registry: { kind: string } };
+    const global = db.repos.config.get()!.data as { notifications: { channels: string[] } };
     expect(global.notifications.channels).toEqual(['webpush']);
-    expect(global.registry.kind).toBe('builtin');
+    // The registry role is read as it is (VM-1695): no registry.* is written back.
+    expect(global).not.toHaveProperty('registry');
     // And the other way: the old config key moves the role.
     expect((await api('PATCH', '/config', { notifications: { channels: ['webpush', 'ntfy'] } })).statusCode).toBe(200);
     await tick();
@@ -798,7 +819,7 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect((await integration('gh-hq2'))?.allowed_projects).toEqual([]);
   });
 
-  it('a GitLab integration as the registry role writes its container registry to registry.* (VM-837)', async () => {
+  it('a GitLab integration as the registry role is its container registry (VM-837, read from the role since VM-1695)', async () => {
     const gl = await api('POST', '/integrations', {
       name: 'gitlab-team',
       provider: 'gitlab',
@@ -813,10 +834,12 @@ describe('old routes as aliases and writes through /integrations (VM-819)', () =
     expect(set.statusCode, set.body).toBe(200);
     await tick();
     await tick();
-    const global = db.repos.config.get()!.data as { registry: Record<string, unknown> };
-    expect(global.registry).toMatchObject({
+    expect(db.repos.config.get()!.data).not.toHaveProperty('registry');
+    const registry = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] } });
+    expect(registry.location()).toMatchObject({
       kind: 'external',
-      url: 'https://registry.gitlab.com',
+      source: 'global',
+      registry: 'registry.gitlab.com',
       namespace: 'team/vibemachine-images',
       username: 'vibemachine',
       secret: 'HOME_TOKEN',

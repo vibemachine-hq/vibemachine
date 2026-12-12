@@ -1,7 +1,7 @@
 /**
  * ntfy against a real ntfy server (task 289; `scripts/ntfy-it.sh` starts a throwaway one): an urgent inbox item
  * arrives with title, priority and click URL; its answer action answers the item once; quiet hours hold a normal
- * item; the test button publishes.
+ * item; the test button publishes. The channel reads its `ntfy` integration row (VM-1693).
  */
 import { randomBytes } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
@@ -12,6 +12,7 @@ import { TokenService } from '../src/auth/tokens.js';
 import type { MasterDatabase } from '../src/db/index.js';
 import { loadEnv } from '../src/env.js';
 import { memoryDb } from './db.js';
+import { putConfig } from './notify-rows.js';
 
 const url = process.env.VIBEM_IT_NTFY_URL;
 
@@ -58,7 +59,8 @@ describe.skipIf(!url)('ntfy against a real ntfy server (task 289)', () => {
 
   beforeAll(async () => {
     db = memoryDb();
-    db.repos.config.put({
+    // The channel's server and topic live on its `ntfy` integration row (VM-1693), the routing in the config.
+    putConfig(db.repos, {
       schedule: { timezone: 'UTC', quiet_hours: null },
       notifications: {
         channels: ['ntfy'],

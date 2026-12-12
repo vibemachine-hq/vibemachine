@@ -6,10 +6,10 @@
  * describing the same records.
  *
  * - `claude`/`codex` → accounts (same id); `gitea`/`github`/`gitlab` git integrations → git providers.
- * - Rows mirrored from settings (ntfy, telegram, an external registry) change through those settings until their
- *   provider milestone: patching or deleting them answers 409 `legacy_setting` naming the setting.
- * - Global roles written by the owner go back to the legacy settings: `repo_host` → the default git provider,
- *   `registry` → `registry.*` (project roles stay integration-side; projects keep their provider, decision 59). The
+ * - No row is mirrored from a setting any more: the notification channels' and the registry's settings live on their
+ *   rows (VM-1693, VM-1695).
+ * - The global `repo_host` role written by the owner goes back to the default git provider (project roles stay
+ *   integration-side; projects keep their provider, decision 59). The `registry` role is read as it is (VM-1695). The
  *   `notify` role is no legacy mapping any more: a config patch setting it sets the layer's `notifications.channels`
  *   itself, added integrations by name (VM-1354, `notify-role.ts`).
  */
@@ -27,7 +27,6 @@ import type { MasterDatabase } from '../db/index.js';
 import type { IntegrationRow } from '../db/repositories/integrations.js';
 import { HttpError } from '../errors.js';
 import type { GitProviderService } from '../git/providers.js';
-import { registryOfRow } from '../registry/of-row.js';
 import { roleMatchesLegacy, syncLegacyIntegrations } from './legacy.js';
 
 export interface LegacyBridge {
@@ -46,8 +45,6 @@ export interface LegacyBridgeDeps {
   db: MasterDatabase;
   accounts?: AccountService;
   git?: GitProviderService;
-  /** `ConfigService.patchGlobal` as the owner. */
-  patchGlobal?: (patch: JsonObject, actor: string) => void;
   now?: () => number;
 }
 
@@ -67,16 +64,6 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
   const sync = () => syncLegacyIntegrations(db, deps.now ? { now: deps.now } : {});
   const migrated = (table: string, key: string) =>
     repos.integrations.list().find((r) => r.migrated_table === table && r.migrated_key === key);
-
-  const settingConflict = (row: IntegrationRow): never => {
-    // Only the registry is still mirrored from a setting (notification channels moved onto their rows, VM-1693).
-    const setting = 'registry.*';
-    throw HttpError.conflict(
-      `integration ${row.name} mirrors the setting ${setting} until its provider gets an adapter: change it there ` +
-        `(vibem config set ${setting.replace('.*', '.<key>')} …)`,
-      { reason: 'legacy_setting', setting },
-    );
-  };
 
   return {
     create(body, actor) {
@@ -130,18 +117,10 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
 
     handles(row) {
       if (row.migrated_table === 'accounts') return !!deps.accounts;
-      if (row.migrated_table === 'git_providers') return !!deps.git;
-      return row.migrated_table === 'config';
+      return row.migrated_table === 'git_providers' && !!deps.git;
     },
 
     patch(row, body, actor) {
-      if (row.migrated_table === 'config') {
-        const touches = ['name', 'url', 'auth', 'settings', 'allowed_projects'].some(
-          (k) => (body as Record<string, unknown>)[k] !== undefined,
-        );
-        if (touches) settingConflict(row);
-        return;
-      }
       if (row.migrated_table === 'accounts' && deps.accounts) {
         const account = repos.accounts.get(row.migrated_key ?? '');
         if (!account) throw HttpError.notFound(`account of integration ${row.name} not found`);
@@ -170,7 +149,6 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
     },
 
     delete(row, actor, opts) {
-      if (row.migrated_table === 'config') return settingConflict(row);
       let result: UnusedSecrets & { ok: true } = { ok: true, unused_secrets: [] } as never;
       if (row.migrated_table === 'accounts' && deps.accounts) {
         const account = repos.accounts.get(row.migrated_key ?? '');
@@ -207,20 +185,6 @@ export function legacyBridge(deps: LegacyBridgeDeps): LegacyBridge {
         const current = repos.gitProviders.list().find((p) => p.is_default)?.name;
         if (legacy && legacy !== current && repos.gitProviders.get(legacy)) deps.git.setDefault(legacy, actor);
       }
-      if (!deps.patchGlobal) return;
-      const patch: JsonObject = {};
-      // registry → registry.*.
-      const reg = cfg.registry as unknown as Record<string, unknown>;
-      let want: Record<string, unknown> | undefined;
-      if (roleMatchesLegacy(db, 'registry', roles.registry)) want = undefined;
-      else if (roles.registry === null) want = { kind: 'none' };
-      else {
-        // The row the role names, as the setting it means (VM-1694); an unknown name or a row that is no registry: unchanged.
-        const row = rowNamed(roles.registry);
-        want = row ? registryOfRow(row) : undefined;
-      }
-      if (want && Object.entries(want).some(([k, v]) => reg[k] !== v)) patch.registry = want as JsonObject;
-      if (Object.keys(patch).length) deps.patchGlobal(patch, actor);
     },
   };
 }

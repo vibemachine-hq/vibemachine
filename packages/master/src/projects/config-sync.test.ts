@@ -349,7 +349,7 @@ describe('config as code', () => {
       CONFIG_SYNC_PATH,
       renderProjectYaml({
         version: 1,
-        config: { registry: { secret: { value: SECRET_VALUE } } },
+        config: { gate_hooks: { deploy: { secret: { value: SECRET_VALUE } } } },
         automations: [],
       }),
     );

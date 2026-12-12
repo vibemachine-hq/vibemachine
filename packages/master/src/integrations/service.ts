@@ -332,6 +332,12 @@ export function settingsFields(
   return out;
 }
 
+/** A registry namespace: lower-case path segments (`team`, `org/apps`). */
+const isNamespace = (v: unknown): v is string =>
+  typeof v === 'string' &&
+  v.length <= 128 &&
+  /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/.test(v);
+
 export class IntegrationService {
   /** Health checks in flight (one per integration). */
   private readonly checking = new Set<string>();
@@ -882,6 +888,7 @@ export class IntegrationService {
 
   patch(ref: string, body: IntegrationPatch, ifMatch: number[] | undefined, actor: string): Integration {
     const row = this.row(ref);
+    if (row.source === 'builtin' && row.provider === 'vibemachine') return this.patchBuiltin(row, body, ifMatch, actor);
     if (row.source === 'builtin' || row.source === 'env') {
       throw HttpError.conflict(
         `integration ${row.name} is ${row.source === 'env' ? "configured by the master's environment" : 'built in'} and cannot be changed here`,
@@ -974,6 +981,58 @@ export class IntegrationService {
   }
 
   /**
+   * The built-in row (Settings v2, VM-1695): only its registry's address nodes reach it by (`url`) and the namespace
+   * (`settings.namespace`) change; everything else is built in.
+   */
+  private patchBuiltin(row: IntegrationRow, body: IntegrationPatch, ifMatch: number[] | undefined, actor: string) {
+    const other = Object.entries(body).filter(([k, v]) => v !== undefined && k !== 'url' && k !== 'settings');
+    if (other.length) {
+      throw HttpError.conflict(
+        `integration ${row.name} is built in: only its registry address (url) and namespace (settings.namespace) change`,
+        { reason: 'builtin', fields: other.map(([k]) => k) },
+      );
+    }
+    checkVersion(row, ifMatch);
+    const namespace = body.settings?.namespace;
+    if (body.settings !== undefined) {
+      const keys = Object.keys(body.settings).filter(
+        (k) => body.settings![k] !== undefined && body.settings![k] !== null,
+      );
+      if (
+        keys.some((k) => k !== 'namespace') ||
+        (namespace !== undefined && namespace !== null && !isNamespace(namespace))
+      ) {
+        throw HttpError.badRequest(
+          'the built-in registry takes settings.namespace only (a lower-case registry namespace)',
+          {
+            field: 'settings',
+          },
+        );
+      }
+    }
+    let url: string | null | undefined;
+    if (body.url !== undefined) {
+      url = body.url ? body.url.replace(/\/+$/, '') : null;
+      if (url && !/^https?:\/\/[^/\s]+$/.test(url)) {
+        throw HttpError.badRequest('the built-in registry address is https://<host>[:<port>]', { field: 'url' });
+      }
+    }
+    const next = this.repo.update(row.id, {
+      ...(url !== undefined ? { url } : {}),
+      ...(body.settings !== undefined
+        ? { settings: typeof namespace === 'string' && namespace ? { namespace } : {} }
+        : {}),
+    })!;
+    const changed = Object.keys(body).filter((k) => (body as Record<string, unknown>)[k] !== undefined);
+    if (changed.length) {
+      this.publish('integration.updated', next, actor, `integration ${next.name} changed (${changed.join(', ')})`, {
+        changed,
+      });
+    }
+    return this.entry(next);
+  }
+
+  /**
    * A patch of a legacy-backed row (VM-819): the legacy part (name, url, credential, owner, allowed projects, enabled)
    * goes to the legacy record and comes back through the mirror; kinds, the settings (a git provider's replaced,
    * VM-1176) and a git provider's allowed projects (VM-1358) stay on the row.
@@ -1037,13 +1096,23 @@ export class IntegrationService {
     actor: string,
   ): IntegrationAuth | undefined {
     if (!input || row.migrated_table !== 'git_providers') return undefined;
-    if (input.method !== 'app' && row.auth.method !== 'app' && input.extra === undefined) return undefined;
-    return this.auth({ method: input.method, ...(input.extra !== undefined ? { extra: input.extra } : {}) }, row.auth, {
-      id: row.id,
-      name: row.name,
-      actor,
-      provider: row.provider,
-    });
+    // The registry login of a Gitea's Packages (VM-1695) is the row's own too: the record has no username.
+    const username = input.username !== undefined && input.username !== row.auth.username;
+    if (input.method !== 'app' && row.auth.method !== 'app' && input.extra === undefined && !username) return undefined;
+    return this.auth(
+      {
+        method: input.method,
+        ...(input.extra !== undefined ? { extra: input.extra } : {}),
+        ...(username ? { username: input.username ?? null } : {}),
+      },
+      row.auth,
+      {
+        id: row.id,
+        name: row.name,
+        actor,
+        provider: row.provider,
+      },
+    );
   }
 
   delete(ref: string, actor: string, opts: { deleteSecret?: boolean } = {}): UnusedSecrets & { ok: true } {

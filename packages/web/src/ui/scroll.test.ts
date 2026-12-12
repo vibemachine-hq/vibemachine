@@ -1,6 +1,6 @@
 // Tab rows keep their active item in view (VM-353); the project tabs' More toggle counts as one (VM-1258).
 import { describe, expect, it } from 'vitest';
-import { ACTIVE_ITEM, bringActiveIntoView, holdInView } from './scroll.js';
+import { ACTIVE_ITEM, bringActiveIntoView, holdingInView, holdInView } from './scroll.js';
 
 /** A 390 px wide row whose active item sits at `left…right` (viewport px); records the selector it was asked for. */
 function row(item: { left: number; right: number } | null) {
@@ -91,24 +91,31 @@ describe('holdInView', () => {
     expect(s.el.top).toBe(350);
     s.step(900);
     expect(s.pending()).toBe(true);
+    expect(holdingInView()).toBe(true); // the phone chrome ignores the hold's scrolls (VM-1682)
     s.step(200); // quiet for 1100 ms: done
     expect(s.pending()).toBe(false);
+    expect(holdingInView()).toBe(false);
     expect(s.listeners.size).toBe(0);
   });
 
   it('ends as soon as the owner takes over, when it is released, or at the cap', () => {
     const owner = setup();
     holdInView(owner.el, { clock: owner.clock, target: owner.target });
+    expect(holdingInView()).toBe(true);
     expect([...owner.listeners.keys()]).toEqual(['wheel', 'touchstart', 'pointerdown', 'keydown']);
     owner.listeners.get('wheel')!();
     owner.el.top = 774;
     owner.step(16);
     expect(owner.el.jumps).toBe(1);
     expect(owner.listeners.size).toBe(0);
+    expect(holdingInView()).toBe(false);
 
     const released = setup();
-    holdInView(released.el, { clock: released.clock, target: released.target })();
+    const release = holdInView(released.el, { clock: released.clock, target: released.target });
+    release();
+    release(); // a second release counts once
     expect(released.pending()).toBe(false);
+    expect(holdingInView()).toBe(false);
 
     const capped = setup();
     holdInView(capped.el, { clock: capped.clock, target: capped.target, quietMs: 1000, maxMs: 3000 });
@@ -118,5 +125,6 @@ describe('holdInView', () => {
     }
     expect(capped.el.jumps).toBe(6); // the first jump + five follow-ups within 3 s
     expect(capped.pending()).toBe(false);
+    expect(holdingInView()).toBe(false);
   });
 });

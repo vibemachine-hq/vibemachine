@@ -41,6 +41,13 @@ export interface CycleOwnerCheckRow {
   verified_in: string | null;
 }
 
+/** A pre-merge gate hold task (VM-1700) with its gate record: pending, or settled in the window. */
+export interface CyclePreGateRow {
+  state: 'pending' | 'passed' | 'failed' | 'approved' | 'declined';
+  held_at: string;
+  settled_at: string | null;
+}
+
 /** A per-task merge at review (`task.merged`, VM-1605) or its conflict (`task.merge_conflict`). */
 export interface CyclePerTaskRow {
   ts: string;
@@ -200,6 +207,21 @@ export function cycleStatsRepository({ db }: RepoContext) {
         failed: r.option === 'failed',
         verified_in: /^## Evidence\n- Verified in: ([a-z_]+)$/m.exec(r.context)?.[1] ?? null,
       }));
+    },
+
+    /**
+     * The project's pre-merge gate hold tasks (VM-1700: the task whose `pre_gate.hold` is its own key): every pending
+     * one and those settled in `[since, until)`.
+     */
+    preGates(projectId: string, since: string, until: string): CyclePreGateRow[] {
+      return db.all<CyclePreGateRow>(sql`
+        SELECT json_extract(pre_gate, '$.state') AS state, json_extract(pre_gate, '$.held_at') AS held_at,
+          json_extract(pre_gate, '$.settled_at') AS settled_at
+        FROM tasks
+        WHERE project_id = ${projectId} AND type = 'merge' AND pre_gate IS NOT NULL
+          AND json_extract(pre_gate, '$.hold') = key
+          AND (json_extract(pre_gate, '$.state') = 'pending'
+            OR (json_extract(pre_gate, '$.settled_at') >= ${since} AND json_extract(pre_gate, '$.settled_at') < ${until}))`);
     },
 
     /** When each of `taskIds` last moved into review (`task.updated` with `to: review`, VM-1606); absent = never. */

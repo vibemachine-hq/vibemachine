@@ -921,9 +921,11 @@ describe('held merges for the pre-merge gate (VM-1702)', () => {
   let gated: MergeService;
   let cfg: { shared_paths: string[]; max_packages: number | null; max_tasks: number | null; commands: string[] };
   let paths: Record<string, string[]>;
+  let logs: { run: string; state: string; detail?: string | null | undefined }[];
 
   beforeEach(() => {
     cards = [];
+    logs = [];
     cfg = { shared_paths: ['packages/shared/'], max_packages: null, max_tasks: 2, commands: ['pnpm test'] };
     paths = { workspace: ['README.md'], lib: ['packages/shared/src/config/meta.ts', 'packages/web/src/x.ts'] };
     gated = new MergeService({
@@ -935,6 +937,12 @@ describe('held merges for the pre-merge gate (VM-1702)', () => {
       hold: (c) => cards.push(c),
       branchPaths: async (repo) => paths[repo.name] ?? null,
       preGate: () => cfg,
+      runLog: {
+        record: (run, e) => {
+          logs.push({ run, state: e.state, detail: e.detail });
+          return null;
+        },
+      },
     });
   });
   const reviewTask = () => {
@@ -969,6 +977,18 @@ describe('held merges for the pre-merge gate (VM-1702)', () => {
     expect(cards[0]!.context).toContain(`Hold task: ${hold.key}\nHeld repos: workspace, lib`);
     expect(cards[0]!.context).toContain('## Why the gate applies\n- shared area packages/shared/ (1 file)');
     expect(cards[0]!.context).not.toContain('Untrusted sources');
+    // VM-1700: the hold and the run's tasks show the pending gate.
+    for (const id of [hold.id, t.id]) {
+      expect(mdb.repos.tasks.get(id)?.pre_gate).toMatchObject({
+        state: 'pending',
+        hold: hold.key,
+        run_id: run.id,
+        reasons: ['shared area packages/shared/ (1 file)'],
+        commands: ['pnpm test'],
+        tests: null,
+        settled_at: null,
+      });
+    }
     const logged = mdb.repos.events.list({ type: 'run.merge_held' }).map((e) => e.summary);
     expect(logged).toContain(
       `vibem/run-${run.id} (lib) held for the pre-merge gate (shared area packages/shared/ (1 file)): task ${hold.key}`,
@@ -988,6 +1008,47 @@ describe('held merges for the pre-merge gate (VM-1702)', () => {
       ['lib', 'fast_forward'],
     ]);
     expect(mdb.repos.tasks.get(hold.id)?.status).toBe('done');
+    // VM-1700: the owner's card settled the gate instead: on the tasks and in the run log.
+    expect(mdb.repos.tasks.get(t.id)?.pre_gate).toMatchObject({ state: 'approved', by: 'owner' });
+    expect(logs).toContainEqual({
+      run: run.id,
+      state: 'warn',
+      detail: `pre-merge gate: pnpm test — merged by the owner without the gate; hold ${hold.key}`,
+    });
+  });
+
+  it('a gate result is logged on the held run and the reporting test run and recorded on the tasks (VM-1700)', async () => {
+    cfg.commands = ['pnpm test', 'pnpm e2e --grep @smoke'];
+    const t = reviewTask();
+    const run = endedRun('succeeded', ['lib'], 'dev', [t.id]);
+    const res = await gated.afterRun(run);
+    const hold = mdb.repos.tasks.getByKey(res[0]!.task!)!;
+    const tester = 'T'.repeat(26);
+    await gated.settleGate(
+      hold,
+      { result: 'failed', tests: { passed: 410, failed: 2 }, failures: [{ test: 'x.test.ts › y' }] },
+      { kind: 'run', actor: `run:${tester}`, runId: tester, mode: 'test' },
+    );
+    const line = 'pre-merge gate: pnpm test + pnpm e2e --grep @smoke — failed (412 tests, 2 failed)';
+    const mine = logs.filter((l) => l.detail?.startsWith('pre-merge gate:'));
+    expect(mine.map((l) => [l.run, l.state])).toEqual([
+      [run.id, 'failed'],
+      [tester, 'failed'],
+    ]);
+    expect(mine[0]!.detail).toMatch(
+      new RegExp(`^${line.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}; run ${run.id}, hold ${hold.key}, held \\d+ min$`),
+    );
+    for (const id of [hold.id, t.id]) {
+      expect(mdb.repos.tasks.get(id)?.pre_gate).toMatchObject({
+        state: 'failed',
+        tests: { passed: 410, failed: 2 },
+        commands: ['pnpm test', 'pnpm e2e --grep @smoke'],
+        by: `run:${tester}`,
+      });
+      expect(mdb.repos.tasks.get(id)?.pre_gate?.settled_at).not.toBeNull();
+    }
+    const ev = mdb.repos.events.list({ type: 'run.pre_gate' }).at(-1)!;
+    expect(ev.data).toMatchObject({ result: 'failed', commands: ['pnpm test', 'pnpm e2e --grep @smoke'] });
   });
 
   it('a run outside the shared areas merges at once; more tasks than max_tasks are held', async () => {

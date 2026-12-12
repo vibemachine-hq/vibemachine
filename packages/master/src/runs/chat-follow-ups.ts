@@ -181,18 +181,20 @@ export class ChatFollowUps {
         return run ? { met: true, note: `pipeline ${run.pipeline_name} succeeded (run ${run.id})` } : null;
       }
       case 'ci_finished': {
-        // VM-1421: the next run of the workflow (on the branch) that completed after the follow-up was set.
+        // VM-1421: the next run of the workflow (on the branch) that completed after the follow-up was set, also one
+        // queued or running then (VM-1710: "trigger it, then follow it"). A pinned run (`ci_run`) counts whenever it
+        // completed: its event may be older than the follow-up.
         const since = Date.parse(createdAt);
         const hit = r.events
           .list({
             type: WORKFLOW_RUN_EVENT,
             project_id: w.project_id ?? projectId,
-            since: createdAt,
-            order: 'asc',
+            ...(w.ci_run ? {} : { since: createdAt }),
+            order: w.ci_run ? 'desc' : 'asc',
             limit: 500,
           })
           .map((e) => e.data as unknown as WorkflowRunEventData | null)
-          .find((d) => d && matchesWorkflow(d, w) && !(Date.parse(d.completed_at) < since));
+          .find((d) => d && matchesWorkflow(d, w) && (!!w.ci_run || !(Date.parse(d.completed_at) < since)));
         return hit ? { met: true, note: workflowRunNote(hit) } : null;
       }
     }
@@ -299,6 +301,7 @@ export class ChatFollowUps {
           on: 'ci_finished',
           workflow,
           ...(w.branch ? { branch: w.branch } : {}),
+          ...(w.ci_run ? { ci_run: w.ci_run } : {}),
           ...(target.id !== session.project_id ? { project: target.slug, project_id: target.id } : {}),
         };
       }

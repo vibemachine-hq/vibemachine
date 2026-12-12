@@ -95,11 +95,17 @@ export const PANEL_TABS: ReadonlySet<string> = new Set(['git', 'registry', 'noti
 
 /**
  * A mirrored row the legacy panel cannot fully edit (VM-1210): a git provider record holds name, URL, owner and token,
- * but not the further secrets of its integration (a GitHub App's private key) nor its MCP-for-agents setup. Such rows
+ * but not the further secrets of its integration (a GitHub App's private key, a Gitea registry's tokens) nor its
+ * MCP-for-agents setup. Such rows
  * keep a card on their panel tab too, so the integration dialog and the MCP form stay reachable.
  */
-export function needsIntegrationCard(i: Pick<Integration, 'provider' | 'migrated_from'>): boolean {
-  return i.migrated_from?.table === 'git_providers' && (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
+export function needsIntegrationCard(
+  i: Pick<Integration, 'provider' | 'migrated_from'> & { kinds?: readonly string[] },
+): boolean {
+  if (i.migrated_from?.table !== 'git_providers') return false;
+  // A Gitea's further secrets are its registry's (VM-1695): only a Gitea that is a registry needs its card for them.
+  if (i.provider === 'gitea' && !i.kinds?.includes('registry')) return false;
+  return (INTEGRATION_EXTRA_SECRET_FIELDS[i.provider]?.length ?? 0) > 0;
 }
 
 /**
@@ -552,18 +558,21 @@ export function healthText(i: Pick<Integration, 'health' | 'adapter' | 'enabled'
 }
 
 /**
- * Where a row is changed when not here (§17.44.8, VM-819): built-in and env rows are fixed; rows mirrored from
- * settings (an external registry, ntfy, Telegram) change in their Settings section until their adapter milestone.
+ * Where a row is changed when not here (§17.44.8, VM-819): built-in and env rows are fixed (the built-in registry's
+ * address and namespace change on the Container registry card, VM-1695).
  * null = editable here.
  */
-export function managedElsewhere(i: Pick<Integration, 'source' | 'migrated_from'>): string | null {
+export function managedElsewhere(i: Pick<Integration, 'source' | 'migrated_from' | 'provider'>): string | null {
+  // The built-in registry's address and namespace change on its Container registry card (VM-1695).
+  if (i.source === 'builtin' && i.provider === 'vibemachine') {
+    return 'Built in: only its registry address and namespace change, on the Container registry card.';
+  }
   if (i.source === 'builtin') return 'Built in: cannot be changed or removed.';
   if (i.source === 'env') return "Configured by the master's environment (VIBEM_* variables).";
   const from = i.migrated_from;
   if (from?.table === 'config') {
-    return from.key.startsWith('notifications.')
-      ? 'Mirrors Settings › Notifications: change it there for now.'
-      : 'Mirrors Settings › Registry: change it there for now.';
+    // Mirrors of the retired settings (VM-1693/VM-1695) are detached at the next master start.
+    return 'Mirrors a retired setting: it becomes editable after the next master start.';
   }
   return null;
 }

@@ -484,7 +484,8 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       for (const [name, path] of [
         ['global', '/settings?section=general'],
         ['project', '/projects/shop/settings'],
-        ['registry', '/settings?section=registry'],
+        // A custom section's card with setting rows (Registry was one until VM-1695 made it a role picker; VM-1708).
+        ['updates', '/settings?section=updates'],
       ] as const) {
         await page.goto(`${base()}/`);
         await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
@@ -1670,53 +1671,48 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
-    'settings registry: an invalid typed value stays in its box and blocks Save, naming the field (VM-282)',
+    'settings registry: the registry role picks an integration row, Save stores the role (VM-1695)',
     async () => {
       const w = watch(page);
-      const set = (registry: unknown) => page.request.patch(`${base()}/api/v1/config`, { data: { registry } });
-      const stored = async () =>
-        ((await (await page.request.get(`${base()}/api/v1/config`)).json()) as { data: { registry?: unknown } }).data
-          .registry as Record<string, unknown> | undefined;
-      expect((await set({ kind: 'external', url: 'https://ghcr.io', namespace: 'vm', username: 'pusher' })).ok()).toBe(
-        true,
-      );
+      const role = async () =>
+        (
+          (await (await page.request.get(`${base()}/api/v1/config`)).json()) as {
+            data: { integrations?: { roles?: { registry?: unknown } } };
+          }
+        ).data.integrations?.roles?.registry;
+      const created = await page.request.post(`${base()}/api/v1/integrations`, {
+        data: {
+          name: 'ghcr-e2e',
+          provider: 'oci',
+          kinds: ['registry'],
+          url: 'https://ghcr.io',
+          auth: { method: 'none' },
+          settings: { namespace: 'vm' },
+        },
+      });
+      expect(created.ok(), await created.text()).toBe(true);
+      const before = await role();
       try {
         await page.goto(`${base()}/settings?section=registry`);
         await settle(page);
-        const urlRow = page.locator('[data-setting="registry.url"]');
-        const nsRow = page.locator('[data-setting="registry.namespace"]');
-        const url = urlRow.getByRole('textbox', { name: 'Registry URL' });
-        const ns = nsRow.getByRole('textbox', { name: 'Registry namespace' });
-        await url.fill('registry.example.com');
-        await ns.fill('очень-длинное');
-        const user = page
-          .locator('[data-setting="registry.username"]')
-          .getByRole('textbox', { name: 'Registry username' });
-        await user.fill('robot');
-        await user.blur();
-        // The typed text stays in its box after the focus moves on, with the schema's message under it.
-        await expect(url).toHaveValue('registry.example.com');
-        await expect(ns).toHaveValue('очень-длинное');
-        await expect(urlRow.getByText('Invalid URL')).toBeVisible();
-        await expect(nsRow.getByText('a lower-case registry namespace')).toBeVisible();
-        // The Save bar names the field and refuses to save.
+        const pick = page.getByTestId('registry-role');
+        await expect(pick).toBeVisible();
+        await pick.selectOption('ghcr-e2e');
+        // The picked row's address and namespace, and Test waits for the save.
+        await expect(page.getByTestId('registry-row')).toContainText('https://ghcr.io');
+        await expect(page.getByText('Save first: the test uses the saved setting.').first()).toBeVisible();
         const bar = page.getByTestId('save-bar');
-        await expect(bar).toContainText('Registry URL (registry.url) is not valid: Invalid URL (+1 more)');
-        await expect(bar.getByRole('button', { name: 'Save' })).toBeDisabled();
-        // The viewport with the Save bar first: check() lets #main grow for its full-page shot.
-        await page.screenshot({ path: join(SHOTS, info.project.name, 'settings-registry-invalid-bar.png') });
-        await check(page, w, info, 'settings-registry-invalid');
-        expect((await stored())?.username).toBe('pusher');
-        // Fixed and undone: Save stores the username and the fixed URL.
-        await url.fill('https://registry.example.com');
-        await nsRow.getByRole('button', { name: 'Undo' }).click();
-        await expect(bar).toContainText('2 unsaved changes');
+        await expect(bar).toContainText('1 unsaved change');
+        await page.screenshot({ path: join(SHOTS, info.project.name, 'settings-registry-role-picked.png') });
+        await check(page, w, info, 'settings-registry-role');
         await bar.getByRole('button', { name: 'Save' }).click();
         await expect(bar).toHaveCount(0);
-        const after = await stored();
-        expect(after).toMatchObject({ url: 'https://registry.example.com', namespace: 'vm', username: 'robot' });
+        expect(await role()).toBe('ghcr-e2e');
       } finally {
-        await set(null);
+        await page.request.patch(`${base()}/api/v1/config`, {
+          data: { integrations: { roles: { registry: before === undefined ? null : before } } },
+        });
+        await page.request.delete(`${base()}/api/v1/integrations/ghcr-e2e`);
       }
     },
   );

@@ -144,6 +144,7 @@ describe('cycle stats (task VM-1600)', () => {
       cycle_time_hours: null,
       dev_idle_minutes: null,
       owner_checks: { answered: 0, failed: 0, failed_rate: null, by_verified_in: [] },
+      pre_merge_gates: { gates: 0, passed: 0, failed: 0, overridden: 0, pending: 0, held_minutes_total: 0 },
     });
   });
 
@@ -373,6 +374,44 @@ describe('owner checks in cycle stats (VM-1662)', () => {
         { verified_in: 'none', answered: 1, failed: 0 },
         { verified_in: 'unknown', answered: 1, failed: 1 },
       ],
+    });
+  });
+
+  it('pre-merge gates (VM-1700): results and owner overrides settled in the window, pending holds, hold time', () => {
+    const p = project();
+    const run = seedRun(p.id);
+    const hold = (state: string, heldAgo: number, settledAgo: number | null, own = true) => {
+      const t = db.repos.tasks.create({ project_id: p.id, title: `hold ${state}`, type: 'merge', status: 'backlog' });
+      db.repos.tasks.update(t.id, {
+        pre_gate: {
+          state: state as 'pending',
+          // A run's other tasks carry the hold's record too: counted once, on the hold task.
+          hold: own ? t.key : 'X-1',
+          run_id: run,
+          reasons: ['shared area e2e/'],
+          commands: ['pnpm test'],
+          tests: null,
+          held_at: at(heldAgo),
+          settled_at: settledAgo === null ? null : at(settledAgo),
+          by: settledAgo === null ? null : 'owner',
+        },
+      });
+    };
+    hold('passed', 3, 2); // 60 min
+    hold('passed', 5, 4.5); // 30 min
+    hold('failed', 2, 1.5); // 30 min
+    hold('approved', 2, 1); // 60 min, the owner's card
+    hold('pending', 1, null);
+    hold('passed', 9 * 24, 8 * 24); // settled before the window
+    hold('failed', 2, 1, false); // a held run's review task, not the hold
+    expect(stats(p.id).pre_merge_gates).toEqual({
+      gates: 3,
+      passed: 2,
+      failed: 1,
+      overridden: 1,
+      pending: 1,
+      held_minutes_total: 180,
+      held_minutes: { median: 30, p75: 60, p90: 60, max: 60 },
     });
   });
 });

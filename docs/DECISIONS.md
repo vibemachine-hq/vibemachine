@@ -5023,6 +5023,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   enabled row of its provider named like the channel, else the migrated one. Redirecting a channel stays owner-only:
   the integrations API keeps url, settings and auth owner-only, which is what `notifications.*` being a security key
   protected before. `smtp(s)://` became a valid integration URL, without which no email integration could be added.
+- 2026-12-12 (task VM-1695): **`registry.*` is gone; the `registry` role names the row, and the row holds the values.**
+  Reading the role while `registry.*` still existed would have raced the asynchronous legacy mirror (VM-1694), so the
+  switch, the data migration and dropping the keys are one change. The migration reads every raw stored layer once and
+  keeps what each layer meant: a project that only overrode part of the registry keeps the merged meaning on a row of
+  its own (`registry-<slug>`), a Gitea's registry login and tokens move onto its git row (the git record has no column
+  for them, so the mirror now keeps `registry_namespace`, the username and the extra secrets), and an external setting
+  that equals the row the layer's role already names (a GitLab row, VM-837) keeps that role instead of a duplicate row.
+  The role defaults to `builtin` so a master without a stored role keeps the built-in registry; a role naming the
+  built-in row before the mirror made it still means the built-in registry. The built-in row stays built in except for
+  the two values that were settings (its address and namespace), which the Container registry card edits; everything
+  else about a registry is edited on its integration. A Gitea that is a registry keeps a card on the Git tab so its
+  registry tokens stay reachable.
 - 2026-12-12 (task VM-1696): **the pre-merge gate is decided from changed paths and counts, and runs in a test run,
   not in the dev run.** Dev runs refuse e2e (VM-1031) and the per-task merge (VM-1603) is a provider merge the master
   does at review, so neither can run the suite before the merge itself. The gate therefore holds a matching merge
@@ -5045,6 +5057,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failures that name it first, then the rest, and the branch to continue from. Only the owner and test runs report
   a gate: a controller passing it would merge what no test ran on. The hold task's transitions are made as the
   system, because the reporting test run holds neither it nor the run's review tasks.
+- 2026-12-12 (task VM-1700): **the pre-merge gate's state is a record on the tasks, and its measures come from the
+  hold tasks, not from events.** The drawer and `task show` need it on every task of the held run without a join over
+  runs and events, so one `pre_gate` JSON column holds it, copied to the hold task and the run's tasks on hold and on
+  settle. The cycle stats count only the hold tasks' records (one per gate), which also gives the hold time and the
+  owner's overrides; holds made before the column existed are not counted. "Run stats" here means the cycle stats:
+  `GET /runs/stats` groups runs by stamps and a gate belongs to a hold, not to a run group.
 - 2026-12-12 (task VM-1706): **a pending pre-merge gate comes before the work cycle in the mode choice and rides
   on `tasks/next`.** The held branches block their review tasks and, through them, the next cycle; waiting for the
   cycle to fill or close would leave develop without the work for hours. So right after merges the next run is a

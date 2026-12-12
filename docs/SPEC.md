@@ -2522,6 +2522,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   merge branch together, the commands once, then `vibem task pre-gate <hold> passed|failed --and <other holds>` (one
   report per hold, the note names the batch). Results are not cached: a hold is settled once (a pass merges it, a
   failure cancels it) and a new hold always carries new commits, so no (`merge_to`, branch) pair is checked twice.
+  **Visible (VM-1700):** the hold task and every task of the held run carry `pre_gate` (state `pending`, then
+  `passed`/`failed` with the counts, or `approved`/`declined` when the owner's card settled it; reasons, commands, hold
+  and settle times), shown by `vibem task show` and the task drawer ("Pre-merge gate"); a result logs
+  `pre-merge gate: <commands> — passed|failed (N tests)` as a `merge` entry in the held run's log and the reporting
+  test run's; the cycle stats count gates run, passed, failed, overridden and pending and how long holds kept merges
+  back (`pre_merge_gates`, the Runs tab's Work cycle card, `vibem cycle stats`).
   Scenario `scenarios-pre-gate.e2e.test.ts`: a shared-path branch that breaks `test.sh` is held, the next run is a
   test run that reports the gate failed and the task goes back unmerged; a branch outside the shared areas merges
   as before. The card stays the owner's override. The values planned for this repo (VM-1701): shared paths
@@ -3145,12 +3151,13 @@ event's `data.placement`.
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
   `project_id`), else the session's, and for the global controller without one its **global** pipelines);
-  `ci:<workflow>[@<branch>][#<project>]` → `{on: ci_finished, workflow, branch?, project?}` (task VM-1421: the next
-  completed run of that GitHub Actions workflow — name case-insensitive, on that branch when given — that completed
-  after it was registered; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
+  `ci:<workflow>[@<branch>][#<project>][:<run id>]` → `{on: ci_finished, workflow, branch?, project?, ci_run?}` (task
+  VM-1421: the first run of that GitHub Actions workflow — its name or its file name like `nightly.yml` (VM-1710),
+  case-insensitive, on that branch when given — that completed after it was registered, also one that was queued or
+  running then; `:<run id>` waits for that one run only, also when it completed before; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
-  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, branch,
-  sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
+  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, workflow_file?,
+  branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
   every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
@@ -6444,8 +6451,12 @@ same. Today one preference exists: **pinned projects**.
   `vibem project unpin <project>`. Phones: pinned projects come first in the Projects list (it has no sidebar).
 
 ### 17.40 Container registry (task VM-206; decisions 2026-11-29, VM-118, and 2026-12-01, VM-292)
-Planned (§17.44): the `registry` setting becomes the project role `registry` naming a registry integration. Since
-VM-834 every registry use goes through the registry facet of the setting's provider (§17.44.3).
+Since Settings v2 (VM-1695) the registry is the project role `registry` (`integrations.roles.registry`, global default
+→ project override, default `builtin`; null = `none`) naming a registry integration row, which holds the address,
+namespace, login and vault secrets; the `registry.*` keys are gone (§17.44.8). Since VM-834 every registry use goes
+through the registry facet of the row's provider (§17.44.3). Kinds below are what a row stands for
+(`registry/of-row.ts`): the `vibemachine` row = `builtin`, a Gitea's git row (or a Gitea registry row naming a git
+provider in `settings.git_provider`) = `gitea`, any other registry row with a URL = `external`.
 Where built images live: project run images and the images pipelines build and deploy (VM-208). VibeMachine's own images
 (master, node, run) are never built into it: they come only from GHCR, published and digest-pinned (owner decision
 2026-12-11, VM-1581). No registry container: VibeMachine has its own **built-in registry served by the master
@@ -6466,12 +6477,13 @@ Packages, `external` = any OCI registry) or opt out (`none`).
   in progress. **Auth**: HTTP Basic (the username is ignored), no anonymous access — an owner API token (everything),
   a node token (pull and push of every repository, no delete) or a registry token the master signs (`vmreg_…`, HMAC with `<data dir>/registry/token.key`, named
   repositories and actions, an expiry): the registry test gets one for `vibem-registry-test` (15 min), a project one (run-image pulls and image pushes of
-  its nodes) for `<ns>/<slug>-*` and `vibemachine-run` (24 h). Nothing to configure: no vault secret; `registry.url`
+  its nodes) for `<ns>/<slug>-*` and `vibemachine-run` (24 h). Nothing to configure: no vault secret; the built-in row's URL
   optionally sets the address nodes reach it by (`https://<host>:<port>`, a name in the master's certificate), else
   the host of `VIBEM_RUN_MASTER_URL` with its port (else the master port), else the first `VIBEM_PUBLIC_HOSTS` entry;
-  a join uses the host the machine reached the master by. `registry.namespace` defaults to `vibemachine`. Available on a master with internal TLS
+  a join uses the host the machine reached the master by. Its `settings.namespace` defaults to `vibemachine` (both
+  edited on the Container registry card; the row is built in otherwise). Available on a master with internal TLS
   (every image); without it (in-memory test masters) kind `builtin` behaves like `none` (`not_configured`). The
-  master's own clients (usage, cleanup) reach it in process. Switching kinds does not migrate images.
+  master's own clients (usage, cleanup) reach it in process. Switching registries does not migrate images.
 - **Nodes trust it** (task VM-292): `welcome` carries `registry_ca_host` (the built-in registry's `host:port`, only
   while it is the platform registry; older nodes ignore it). A node that pinned the master's CA (every `https://` join,
   and the master's own local node) then writes that CA to the host Docker's `/etc/docker/certs.d/<host:port>/ca.crt`
@@ -6950,9 +6962,9 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   without an adapter of its own; auth `basic`/`token`/`none`, setting `namespace`; Test and detect follow the
   distribution API's auth flow — `/v2/` with Basic, on a Bearer challenge the realm's token — `registry.catalog` is
   probed, push is assumed from a working login and delete reported as unknown until a cleanup tries). Pulls only
-  (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. The platform's registry setting
-  stays the source of truth (§17.44.8) but every use goes through the facet of its provider: `RegistryService.facet()`
-  builds the config from `registry.*` and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
+  (`pullOnly`) use `auth.extra.pull_secret` or go anonymous, never the write secret. Every registry use goes through the
+  facet of its provider: `RegistryService.facet()` builds the config from the role's row (VM-1695; `registry.*` before)
+  and its vault secrets (`builtin` → `vibemachine`, `gitea` → `gitea`, `external`
   → the provider guessed from the host when it has an adapter, else `oci`), so run image pushes, node and join pulls,
   `POST /registry/test` and the registry cleanup answer as before. The catalog caches auth per origin, scope **and
   credential** (two integrations on one registry never share a login). Registry contract suite
@@ -7010,8 +7022,8 @@ proper auth); undecided: monitoring (Sentry), Figma (owner 2026-12-06).
   `pull_username`. The registry's `/v2/_catalog` is admin-only, so the catalog uses the REST API: repositories of the
   project (`/projects/:id/registry/repositories`), else of the group, else of the user's projects; tags of a repository;
   manifests from the registry; a delete by digest deletes every tag on it (`DELETE …/tags/:tag`, 403 = `unsupported`:
-  `api` + Maintainer); GitLab's own expiration policies are not touched. The registry role naming a GitLab row writes
-  `registry.*` as `external` with that address, namespace and the row's token; an external setting whose URL is a
+  `api` + Maintainer); GitLab's own expiration policies are not touched. The registry role naming a GitLab row is `external`
+  with that address, namespace and the row's token (read from the row, VM-1695); an external registry whose URL is a
   GitLab integration's registry (or `registry.gitlab.com`) goes through the adapter with that GitLab's API. Contract
   suites against a fake GitLab over the real built-in registry (`packages/master/test/fake-gitlab-registry.ts`:
   images project, group and user namespaces) in the gate; live with `VIBEM_IT_GITLAB_REGISTRY_TOKEN/PROJECT`
@@ -7183,7 +7195,7 @@ like `notifications.*`: a controller that could re-point a role could route code
 | Role key | Kind | Value | Replaces |
 | --- | --- | --- | --- |
 | `repo_host` | git | integration name | `Project.git_provider`, the default provider (§17.33) |
-| `registry` | registry | name or null (= none) | `registry.kind/provider/url/namespace/username/secret` (§17.40) |
+| `registry` | registry | name or null (= none); default `builtin` | the retired `registry.*` (§17.40; moved by VM-1695) |
 | `issue_sources` | tracker | list of names | `repo.issue_sync` provider (§17.13); per-repo opt-in stays |
 | `notify` | notify | list of names | `notifications.channels` (§11) |
 | `ai` | ai | list of names, in order (empty = every allowed account) | narrows the account pool; `limits.account_order` keeps the order (§9) |
@@ -7327,9 +7339,18 @@ Implemented in VM-819 (data migration `VM-819-integrations`, `packages/master/sr
 `legacy-bridge.ts`; API.md "Integrations"; agent decisions 2026-12-06 in `DECISIONS.md`). Until the provider milestones
 move the adapters, the legacy records stay what the platform runs on: the master **mirrors** them into the integration
 rows (at start and after writes through the old paths; a value is re-applied only when its legacy record changed) and
-integration writes on legacy-backed rows go **through** to the account / git provider; rows mirrored from a setting
-(ntfy, Telegram, an external registry) change through that setting (409 `legacy_setting`); global roles set by the owner
-go back to the default provider, `notifications.channels` and `registry.*`. What a git provider record has no column
+integration writes on legacy-backed rows go **through** to the account / git provider; the global `repo_host` role set
+by the owner goes back to the default provider. Settings v2 moved the notification channels' settings (VM-1693) and the
+registry setting (VM-1695) onto their rows: data migrations `VM-1693-notify-channels` and `VM-1695-registry` read the raw
+stored layers once, put the values on the rows (and the registry role on each layer that set `registry.*`), detach the
+mirrored rows (`migrated_from` cleared: the mirror derives no such rows any more) and the config sweep then drops the
+keys with one notice per layer. The registry migration: `none` → role null; `builtin` → the built-in row gets the
+global URL/namespace, a project with its own gets a `registry-<slug>` built-in row; `gitea` → the Gitea's git row gains
+kind `registry` and the global namespace (`settings.registry_namespace`), login (`auth.username`), registry token
+(`auth.extra.registry`) and pull token (`auth.extra.pull_secret`), which the mirror keeps from then on; a project with its
+own values gets a `registry-<slug>` Gitea registry row (`settings.git_provider`); `external` → the mirrored `registry` /
+`registry-<slug>` row (created when missing) with URL, login, secrets and namespace, or the row the layer's role already
+names when it means the same registry (a GitLab row). What a git provider record has no column
 for stays on the mirrored row and the mirror keeps it: settings beyond the owner (VM-1176), App auth and extra secrets
 (VM-1159/VM-1210) and the **allowed projects** (VM-1358: before, a git integration limited to projects was saved and
 re-mirrored as every project; the Git providers dialog edits them on the mirrored row, and a provider limited to
@@ -7353,7 +7374,7 @@ decision.
   token allows (registry, tracker) after the first test. `none` is not an integration: `repo_host` null = generic
   remotes. The default provider → global `integrations.roles.repo_host`; `Project.git_provider` → the project's
   `repo_host` override (pinned, as today). Webhook secrets and machine-account state move with them.
-- **Registry setting** → role `registry`: `builtin` → `builtin`; `gitea` → the Gitea integration named by
+- **Registry setting** (until VM-1695 moved it onto the rows, above) → role `registry`: `builtin` → `builtin`; `gitea` → the Gitea integration named by
   `registry.provider` (gains kind `registry`; `namespace`/`username`/`secret` that differ from the git ones become its
   registry settings/auth); `external` → a new integration `registry` (provider guessed from the host: `ghcr`,
   `dockerhub`, `harbor`, else `oci`) with url, username, secret and `pull_secret`; `none` → null. A project override of
@@ -7369,7 +7390,8 @@ decision.
 - **MCP catalog** stays `mcp_catalog` (its API is unchanged); only its UI moves. The built-in `gitea` entry becomes
   the Gitea integration's MCP toggle (on where it was enabled in any `mcp.<mode>`).
 - **Old API and CLI stay as aliases** (VM-819): `/git/provider(s)*`, `/accounts*`, `/registry/test`,
-  `/notifications/{ntfy,telegram}/test` and the `registry.*` / `notifications.channels` config keys keep working,
+  `/notifications/{ntfy,telegram}/test` and the `notifications.channels` config key keep working (`registry.*` until
+  VM-1695),
   translated to integrations; alias answers carry `Deprecation: true` and a `Link: <…/integrations…>;
   rel="successor-version"` header, and `vibem git provider …`, `vibem account add|rm|ls`, `vibem registry test` print
   a one-line deprecation hint on stderr naming the new command and are marked deprecated in help. Kind-specific

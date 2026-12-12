@@ -19,6 +19,7 @@ import { normalArch } from '../src/nodes/node-image.js';
 import { NO_IMAGE_HINT, nodeServiceScript } from '../src/nodes/provision-agent.js';
 import { NodeTls } from '../src/tls/node-tls.js';
 import { memoryDb } from './db.js';
+import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 let dir: string;
 let mdb: MasterDatabase;
@@ -92,9 +93,13 @@ describe('GET /bootstrap/node-image/<arch> (task 514)', () => {
     expect((await reg('amd64')).statusCode).toBe(401);
     // A local build (no published VIBEM_IMAGE): 404, the script goes on with the master's image — even with a
     // registry configured, which only holds project images now.
-    mdb.repos.config.put({
-      registry: { kind: 'external', url: 'https://registry.example.com', namespace: 'vm', username: 'p', secret: 'W' },
-    } as never);
+    setRegistry(mdb, {
+      kind: 'external',
+      url: 'https://registry.example.com',
+      namespace: 'vm',
+      username: 'p',
+      secret: 'W',
+    } as RegistryInput);
     expect((await reg('amd64', joinToken)).statusCode).toBe(404);
     // A master on a published release: the same multi-arch, digest-pinned ref for every architecture, no login, no CA.
     const ghcr = `ghcr.io/vibemachine-hq/vibemachine:v${VERSION}@sha256:${'f'.repeat(64)}`;

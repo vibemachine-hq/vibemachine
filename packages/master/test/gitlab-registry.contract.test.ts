@@ -29,6 +29,7 @@ import { memoryDb } from './db.js';
 import { startFakeGitlab, type FakeGitlab } from './fake-gitlab-registry.js';
 import { contractConfig } from './integration-contract.js';
 import { CONTRACT_IMAGE, describeRegistryFacetContract, pushContractImage } from './registry-contract.js';
+import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const TOKEN = 'fake-gitlab-api-token-not-real'; // secret-scan: allow (fake)
 const NO_DELETE = 'fake-gitlab-registry-only-not-real'; // secret-scan: allow (fake)
@@ -221,15 +222,13 @@ describe('one GitLab integration serves a project as git host and registry (VM-8
       // The registry setting on registry.gitlab.com (as the registry role writes it) uses the gitlab adapter.
       vault.put({ name: 'GL', value: TOKEN });
       const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
-      db.repos.config.put({
-        registry: {
-          kind: 'external',
-          url: GITLAB_COM_REGISTRY,
-          namespace: 'vibem-it/vibemachine-images',
-          username: 'vibemachine',
-          secret: 'GL',
-        },
-      } as never);
+      setRegistry(db, {
+        kind: 'external',
+        url: GITLAB_COM_REGISTRY,
+        namespace: 'vibem-it/vibemachine-images',
+        username: 'vibemachine',
+        secret: 'GL',
+      } as RegistryInput);
       const registry = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, adapters });
       expect(registry.imageAccess(project).access).toMatchObject({
         registry: 'registry.gitlab.com',
@@ -281,15 +280,13 @@ describe('one GitLab integration serves a project as git host and registry (VM-8
       );
       vault.put({ name: 'GL', value: TOKEN });
       const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
-      db.repos.config.put({
-        registry: {
-          kind: 'external',
-          url: 'https://registry.gitlab.example.com',
-          namespace: 'team/images',
-          username: 'vibemachine',
-          secret: 'GL',
-        },
-      } as never);
+      setRegistry(db, {
+        kind: 'external',
+        url: 'https://registry.gitlab.example.com',
+        namespace: 'team/images',
+        username: 'vibemachine',
+        secret: 'GL',
+      } as RegistryInput);
       const registry = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] }, vault, adapters });
       expect(await registry.facet(project).repositories('team/images/')).toEqual([]);
       expect(f.seen).toContain(

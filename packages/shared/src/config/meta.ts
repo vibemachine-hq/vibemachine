@@ -176,7 +176,7 @@ export type SettingControl =
   | { kind: 'provider'; allowNone?: boolean }
   | { kind: 'effort' }
   | { kind: 'node' }
-  /** A configured git provider by name (VM-732: `registry.provider`); `gitea` = Gitea providers only. */
+  /** A configured git provider by name (VM-732); `gitea` = Gitea providers only. */
   | { kind: 'git_provider'; gitea?: boolean }
   | { kind: 'project'; /** A list of project slugs (VM-561: controllers.danger_repos). */ multiple?: boolean }
   /** An account name; `multiple` = an ordered list. */
@@ -1198,74 +1198,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
   }),
 
   ...group('resources', {
-    'registry.kind': {
-      label: 'Registry kind',
-      description:
-        'Where images projects build live (run images, images pipeline steps build; VibeMachine itself comes from ' +
-        'GHCR). builtin = ' +
-        "the master's own registry on its port, TLS with the internal CA (default); none = each node keeps the images " +
-        'it builds; gitea = the Packages registry of a Gitea git provider; ' +
-        'external = any OCI registry (GHCR, Docker Hub, Harbor, …). Settings › Registry has a Test.',
-      control: sel(['builtin', 'none', 'gitea', 'external']),
-      effect: 'next_run',
-      risk: 'careful',
-      related: ['registry.*'],
-    },
-    'registry.provider': {
-      label: 'Registry: Gitea provider',
-      description:
-        'The git provider (a Gitea) whose Packages registry is used with kind gitea. Empty = the default provider.',
-      control: { kind: 'git_provider', gitea: true },
-      effect: 'next_run',
-      nullLabel: 'default provider',
-    },
-    'registry.url': {
-      label: 'Registry URL',
-      description:
-        'Address of the OCI registry with kind external, e.g. https://ghcr.io. With builtin: the address nodes reach ' +
-        "the master's registry by (https://<host>:<port>, a name in the master's certificate); empty = the master URL " +
-        'nodes use.',
-      control: text,
-      effect: 'next_run',
-      example: 'https://ghcr.io',
-      nullLabel: 'not set',
-    },
-    'registry.namespace': {
-      label: 'Registry namespace',
-      description:
-        "User or organisation the images go under. Empty with gitea = each project's repo owner, with builtin = " +
-        'vibemachine; required with external.',
-      control: text,
-      effect: 'next_run',
-      nullLabel: 'default of the kind',
-    },
-    'registry.username': {
-      label: 'Registry username',
-      description: 'User for the registry login. Empty with gitea = the user the token belongs to.',
-      control: text,
-      effect: 'next_run',
-      nullLabel: 'from the token',
-    },
-    'registry.secret': {
-      label: 'Registry token',
-      description:
-        'Vault secret with the registry token or password (packages read/write). Nodes get it only for a login, never ' +
-        'inside a run.',
-      control: { kind: 'secret' },
-      effect: 'next_run',
-      risk: 'careful',
-      nullLabel: 'not set',
-    },
-    'registry.pull_secret': {
-      label: 'Registry pull token',
-      description:
-        'Vault secret with a read-only token for pulls from the registry. Empty = anonymous pulls (public packages); ' +
-        'the write token never leaves the master for a pull.',
-      control: { kind: 'secret' },
-      effect: 'immediate',
-      risk: 'careful',
-      nullLabel: 'anonymous pull',
-    },
     'resources.limits.cpus': {
       label: 'CPU limit per run',
       description:
@@ -2312,10 +2244,15 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
     'integrations.roles.registry': {
       label: 'Container registry',
       description:
-        'The registry integration for run and deploy images (kind registry). Empty = none. Only enabled integrations of that kind allowed for the project. Only you can change it.',
+        'The registry integration for images projects build (run and deploy images; kind registry): builtin = the ' +
+        "master's own registry (the default), a Gitea provider's Packages, or any OCI registry row (GHCR, Docker Hub, " +
+        'Harbor, GitLab, …); its URL, namespace and credentials live on the row. Empty = none: each node keeps the ' +
+        'images it builds. Only enabled integrations of that kind allowed for the project. Settings › Registry has a ' +
+        'Test. Only you can change it.',
       control: text,
-      effect: 'immediate',
-      nullLabel: 'not set',
+      effect: 'next_run',
+      risk: 'careful',
+      nullLabel: 'none (each node keeps its images)',
     },
     'integrations.roles.issue_sources': {
       label: 'Issue sources',

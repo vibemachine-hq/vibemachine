@@ -108,6 +108,7 @@ const webhook = (run: WorkflowRunInfo, action = 'completed') => ({
     head_sha: run.sha,
     html_url: run.url,
     updated_at: run.completed_at,
+    ...(run.file ? { path: `.github/workflows/${run.file}` } : {}),
   },
 });
 
@@ -126,7 +127,24 @@ describe('--when ci: (VM-1421)', () => {
       branch: 'main',
       project: 'shop',
     });
+    // VM-1710: a file name, and a pinned run after the last colon.
+    expect(parseFollowUpWhen('ci:images.yml@main#vibe-machine:49022164072', now)).toEqual({
+      on: 'ci_finished',
+      workflow: 'images.yml',
+      branch: 'main',
+      project: 'vibe-machine',
+      ci_run: '49022164072',
+    });
+    expect(parseFollowUpWhen('ci:Deploy: prod:7', now)).toEqual({
+      on: 'ci_finished',
+      workflow: 'Deploy: prod',
+      ci_run: '7',
+    });
+    expect(followUpConditionText({ on: 'ci_finished', workflow: 'Nightly', ci_run: '7' })).toBe(
+      'when CI workflow Nightly (run 7) finishes',
+    );
     expect(() => parseFollowUpWhen('ci:', now)).toThrow('needs a workflow name');
+    expect(() => parseFollowUpWhen('ci::7', now)).toThrow('needs a workflow name');
     expect(() => parseFollowUpWhen('ci:Nightly@', now)).toThrow('needs a branch');
     expect(() => parseFollowUpWhen('ci:Nightly#', now)).toThrow('needs a project');
     const w = { on: 'ci_finished' as const, workflow: 'Nightly', branch: 'develop' };
@@ -231,5 +249,75 @@ describe('--when ci: (VM-1421)', () => {
     polls = [];
     await ci.poll();
     expect(polls).toEqual([]);
+  });
+
+  it('fires for a run queued when it was set, named by its file, once that run completes (VM-1710)', async () => {
+    // `vibem ci run images.yml`, then the follow-up: the run is queued (GitHub created it a second earlier).
+    const req = followUp(session(), { on: 'ci_finished', workflow: 'images.yml', branch: 'main' });
+    expect(req.state).toBe('pending');
+    // Another workflow's run (no file match) and the queued run still running: nothing yet.
+    hostRuns.push(completed('20', { name: 'CI', file: 'ci.yml', branch: 'main', completed_at: at(3) }));
+    expect(await ci.poll()).toBe(1);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    // The queued run completes, failed: it fires with its conclusion, URL and failed jobs.
+    clock = Date.parse(at(6));
+    hostRuns.push(
+      completed('9', {
+        name: 'Images',
+        file: 'images.yml',
+        branch: 'main',
+        conclusion: 'failure',
+        completed_at: at(6),
+        failed_jobs: ['gate', 'e2e (chromium)'],
+      }),
+    );
+    expect(await ci.poll()).toBe(1);
+    expect(
+      mdb.repos.events.list({ type: 'git.workflow_run', project_id: project.id }).map((e) => e.data),
+    ).toContainEqual(expect.objectContaining({ host_run_id: '9', workflow: 'Images', workflow_file: 'images.yml' }));
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: {
+        met: true,
+        note:
+          'Images on main finished: failure (https://github.com/octo/code/actions/runs/9); ' +
+          'failed jobs: gate, e2e (chromium)',
+      },
+    });
+    expect(delivered).toHaveLength(1);
+  });
+
+  it('matches the file from the webhook path too, and a full workflow path (VM-1710)', async () => {
+    const req = followUp(session(), { on: 'ci_finished', workflow: '.github/workflows/Nightly.yml' });
+    clock = Date.parse(at(5));
+    await ci.fromWebhook(repo(), webhook(completed('31', { name: 'Nightly gate run', file: 'nightly.yml' })));
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+  });
+
+  it('a pinned run fires only for that run, also when it completed before the follow-up (VM-1710)', async () => {
+    // Run 41 completed (and was recorded) before the follow-up was set.
+    await ci.fromWebhook(repo(), webhook(completed('41', { completed_at: at(-30) })));
+    clock = Date.parse(at(1));
+    const late = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', ci_run: '41' });
+    expect((late.spec as { when: unknown }).when).toEqual({ on: 'ci_finished', workflow: 'Nightly', ci_run: '41' });
+    const req = followUp(session(), { on: 'ci_finished', workflow: 'Nightly', branch: 'develop', ci_run: '42' });
+    // The poll of a pinned one looks a day further back.
+    await ci.poll();
+    expect(polls.at(-1)?.since).toBe(new Date(Date.parse(late.created_at) - 86_400_000).toISOString());
+    clock = Date.parse(at(10));
+    await ci.fromWebhook(repo(), webhook(completed('43', { completed_at: at(10) })));
+    await svc.sweepFollowUps();
+    expect(svc.get(late.id, undefined)).toMatchObject({ state: 'answered', answer: { met: true } });
+    expect(svc.get(req.id, undefined).state).toBe('pending');
+    hostRuns.push(completed('42', { completed_at: at(12) }));
+    expect(await ci.poll()).toBe(1);
+    await svc.sweepFollowUps();
+    expect(svc.get(req.id, undefined)).toMatchObject({
+      state: 'answered',
+      answer: { met: true, note: expect.stringContaining('/actions/runs/42') },
+    });
   });
 });

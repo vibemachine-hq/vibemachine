@@ -5,7 +5,7 @@ import { GPU_VENDORS } from '../schemas/device.js';
 import { SKILL_NAME } from '../schemas/skill.js';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { isValidTimeZone } from './schedule.js';
-import { BACKUP_PARTS, EFFORTS, REGISTRY_KINDS } from './enums.js';
+import { BACKUP_PARTS, EFFORTS } from './enums.js';
 import { PermissionRoleDoc, PermissionUntilDoc } from '../permissions.js';
 import { PERMISSION_ROLES } from '../permissions-catalog.js';
 
@@ -792,44 +792,6 @@ function build() {
         forbid: z.array(z.enum(PROMPT_FORBIDDABLE)),
         extra: extraText,
       }),
-    }),
-    /**
-     * Container registry for built images (task VM-206, SPEC §17.40): `builtin` (default, VM-292) = the registry the
-     * master serves itself on its port (TLS with the internal CA; `url` overrides the address nodes reach it by,
-     * `namespace` defaults to `vibemachine`, credentials are minted by the master); `none` = each node keeps its own
-     * images; `gitea` = Gitea Packages of a git provider (`provider`, null = the default provider); `external` = any OCI
-     * registry at `url`. `namespace` = owner/org the images go under (null with gitea = each project's repo owner),
-     * `username` for the registry login (gitea: null = the provider token's user), `secret` = the vault secret with
-     * the token or password (packages read/write). Credentials never go in config, only the secret's name.
-     */
-    registry: obj({
-      kind: z.enum(REGISTRY_KINDS),
-      provider: z
-        .string()
-        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/, 'a git provider name')
-        .nullable(),
-      url: z
-        .url()
-        .refine((u) => /^https?:\/\//.test(u), 'an http(s) URL')
-        .nullable(),
-      namespace: z
-        .string()
-        .regex(/^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*)*$/, 'a lower-case registry namespace')
-        .max(128)
-        .nullable(),
-      username: z.string().min(1).max(128).regex(/^\S+$/, 'no spaces').nullable(),
-      secret: z
-        .string()
-        .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-        .nullable(),
-      /**
-       * A read-only token (vault secret) for pulls from the registry (task VM-268); null = anonymous pulls (public
-       * packages).
-       */
-      pull_secret: z
-        .string()
-        .regex(/^[A-Z][A-Z0-9_]{0,99}$/, 'a vault secret name')
-        .nullable(),
     }),
     /** Owner UI preferences (task 529). */
     ui: obj({
@@ -1661,15 +1623,7 @@ export const DEFAULT_CONFIG: Config = {
     research: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
     design: { forbid: ['add_dependencies', 'db_migrations', 'docker', 'real_provider_calls'], extra: null },
   },
-  registry: {
-    kind: 'builtin',
-    provider: null,
-    url: null,
-    namespace: null,
-    username: null,
-    secret: null,
-    pull_secret: null,
-  },
+
   ui: { send_with: 'enter' },
   attachments: {
     max_files: 10,
@@ -1752,7 +1706,7 @@ export const DEFAULT_CONFIG: Config = {
     poll_seconds: 300,
     secret_cache_seconds: 60,
     smoke_spend_cap_usd: { gemini: 1, openrouter: 1 },
-    roles: { repo_host: null, registry: null, issue_sources: [], notify: [], ai: [], deploy: null },
+    roles: { repo_host: null, registry: 'builtin', issue_sources: [], notify: [], ai: [], deploy: null },
     issue_intake: {
       // Owner decision in VM-843: the owner and collaborators get a backlog task, everyone else an inbox card first.
       rules: [

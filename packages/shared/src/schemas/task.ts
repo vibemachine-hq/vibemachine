@@ -127,6 +127,31 @@ export const TaskMerge = z.object({
 });
 export type TaskMerge = z.infer<typeof TaskMerge>;
 
+/** States of a task's pre-merge gate (VM-1700): held, the gate's result, or the owner's card instead of the gate. */
+export const PRE_GATE_STATES = ['pending', 'passed', 'failed', 'approved', 'declined'] as const;
+
+/**
+ * The pre-merge gate of the run that holds a task's work (task VM-1700, `merge.pre_gate`): written on the hold task and
+ * the run's tasks when the merge is held (`pending`), then on the result (`passed`/`failed`, with the counts) or the
+ * owner's card (`approved` = merged without the gate, `declined`).
+ */
+export const TaskPreGate = z.object({
+  state: z.enum(PRE_GATE_STATES),
+  /** The hold task's key. */
+  hold: z.string(),
+  run_id: Ulid,
+  /** Why the gate applies (shared paths, too many packages or tasks). */
+  reasons: z.array(z.string()),
+  /** The gate commands as configured when it was held, then as reported. */
+  commands: z.array(z.string()),
+  tests: z.object({ passed: z.int().min(0), failed: z.int().min(0) }).nullable(),
+  held_at: Timestamp,
+  settled_at: Timestamp.nullable(),
+  /** Who settled it (`owner`, `run:<id>`); null while pending. */
+  by: z.string().nullable(),
+});
+export type TaskPreGate = z.infer<typeof TaskPreGate>;
+
 export const Task = named(
   'Task',
   z.object({
@@ -187,6 +212,8 @@ export const Task = named(
      * run's `review` merged them. Null = not merged per task (the run-end merge carries it).
      */
     merged: z.record(z.string(), TaskMerge).nullable().optional(),
+    /** The pre-merge gate holding the task's work, or its result (VM-1700); null = never held for it. */
+    pre_gate: TaskPreGate.nullable().optional(),
     /** The work cycle the task belongs to (task VM-1607): set when a dev run starts it; null = in none. */
     cycle_seq: z.int().nullable().optional(),
     /**

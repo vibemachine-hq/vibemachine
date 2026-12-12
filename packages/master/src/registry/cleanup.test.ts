@@ -11,6 +11,7 @@ import { memoryDb } from '../../test/db.js';
 import { CatalogError, type CatalogTarget, type ManifestInfo, type RegistryCatalog } from './catalog.js';
 import { cleanupDue, nodeImagePlan, RegistryCleanup, REGISTRY_CLEANUP_JOB, sortVersions } from './cleanup.js';
 import { RegistryService } from './service.js';
+import { setRegistry, type RegistryInput } from '../../test/registry-setting.js';
 
 /** repository → tag → manifest; deletes remove every tag of a digest. */
 class FakeRegistry implements RegistryCatalog {
@@ -54,15 +55,13 @@ beforeEach(() => {
   db = memoryDb();
   vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 5), redactor: new Redactor() });
   vault.put({ name: 'REG', value: 'reg-pass' });
-  db.repos.config.put({
-    registry: {
-      kind: 'external',
-      url: 'https://registry.example.com',
-      namespace: 'team',
-      username: 'ci',
-      secret: 'REG',
-    },
-  } as never);
+  setRegistry(db, {
+    kind: 'external',
+    url: 'https://registry.example.com',
+    namespace: 'team',
+    username: 'ci',
+    secret: 'REG',
+  } as RegistryInput);
   shop = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
   shopApi = db.repos.projects.create({ slug: 'shop-api', name: 'Магазин API' });
   fake = new FakeRegistry();
@@ -195,7 +194,7 @@ describe('registry cleanup (task VM-317)', () => {
       expect.objectContaining({ slug: 'shop-api', name: 'Магазин API', images: 1, versions: 3, beyond_policy: 1 }),
     ]);
     expect(u.total_bytes).toBe(1000);
-    db.repos.config.put({ registry: { kind: 'none' } } as never);
+    setRegistry(db, { kind: 'none' } as RegistryInput);
     const none = await service().usage(true);
     expect(none).toMatchObject({ configured: false, reason: 'not_configured', projects: [], total_bytes: 0 });
   });
@@ -203,7 +202,7 @@ describe('registry cleanup (task VM-317)', () => {
   it('the usage cache holds for one setting: another registry measures again (VM-292)', async () => {
     const svc = service();
     expect((await svc.usage()).configured).toBe(true);
-    db.repos.config.put({ registry: { kind: 'none' } } as never);
+    setRegistry(db, { kind: 'none' } as RegistryInput);
     expect(await svc.usage()).toMatchObject({ configured: false, reason: 'not_configured' });
   });
 
@@ -216,7 +215,7 @@ describe('registry cleanup (task VM-317)', () => {
     fake.repositories = (t, prefix) => new Promise((r) => (release = () => r(slow(t, prefix))));
     const old = svc.usage();
     await Promise.resolve();
-    db.repos.config.put({ registry: { kind: 'none' } } as never);
+    setRegistry(db, { kind: 'none' } as RegistryInput);
     expect(await svc.usage()).toMatchObject({ configured: false, reason: 'not_configured' });
     release();
     expect((await old).configured).toBe(true);

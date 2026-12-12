@@ -139,24 +139,24 @@ describe('config editing model (task 70)', () => {
 
 describe('invalid staged edits (task VM-282)', () => {
   const pending = new Map<string, PendingEdit>([
-    ['registry.username', { kind: 'set', value: 'robot' }],
-    ['registry.url', { kind: 'set', value: 'registry.example.com', invalid: 'Invalid URL' }],
-    ['registry.namespace', { kind: 'set', value: 'очень-длинное', invalid: 'a lower-case registry namespace' }],
-    ['registry.provider', { kind: 'reset' }],
+    ['notifications.digest_inbox', { kind: 'set', value: true }],
+    ['notifications.ui_url', { kind: 'set', value: 'vm.example.com', invalid: 'Invalid URL' }],
+    ['notifications.digest', { kind: 'set', value: 'утро', invalid: 'expected HH:MM' }],
+    ['notifications.quiet_hours', { kind: 'reset' }],
   ]);
   it('lists the edits the schema refused', () => {
     expect(invalidEdits(pending)).toEqual([
-      ['registry.url', 'Invalid URL'],
-      ['registry.namespace', 'a lower-case registry namespace'],
+      ['notifications.ui_url', 'Invalid URL'],
+      ['notifications.digest', 'expected HH:MM'],
     ]);
-    expect(invalidEdits(new Map([['registry.username', { kind: 'set', value: 'robot' }]]))).toEqual([]);
+    expect(invalidEdits(new Map([['notifications.digest_inbox', { kind: 'set', value: true }]]))).toEqual([]);
   });
   it('names the first invalid field by its label and counts the rest', () => {
     expect(invalidEditsMessage(invalidEdits(pending))).toBe(
-      'Registry URL (registry.url) is not valid: Invalid URL (+1 more). Fix it or undo it to save.',
+      'VibeMachine address (notifications.ui_url) is not valid: Invalid URL (+1 more). Fix it or undo it to save.',
     );
-    expect(invalidEditsMessage([['registry.namespace', 'a lower-case registry namespace']])).toBe(
-      'Registry namespace (registry.namespace) is not valid: a lower-case registry namespace. Fix it or undo it to save.',
+    expect(invalidEditsMessage([['notifications.digest', 'expected HH:MM']])).toBe(
+      'Morning digest (notifications.digest) is not valid: expected HH:MM. Fix it or undo it to save.',
     );
     expect(invalidEditsMessage([])).toBeNull();
   });

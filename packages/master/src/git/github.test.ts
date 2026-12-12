@@ -666,6 +666,7 @@ describe('GitHubProvider (VM-16)', () => {
             {
               id: 9,
               name: 'Nightly',
+              path: '.github/workflows/nightly.yml',
               head_branch: 'develop',
               head_sha: 'b'.repeat(40),
               conclusion: 'failure',
@@ -700,6 +701,7 @@ describe('GitHubProvider (VM-16)', () => {
       {
         id: '9',
         name: 'Nightly',
+        file: 'nightly.yml',
         branch: 'develop',
         sha: 'b'.repeat(40),
         conclusion: 'failure',

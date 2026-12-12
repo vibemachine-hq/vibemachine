@@ -213,13 +213,7 @@ export function ProjectSettings({ project }: { project: Project }) {
             ) : !doc.data ? (
               <Note>Loading…</Note>
             ) : (
-              <RegistrySettings
-                rows={rows}
-                editing={editing}
-                layer="project"
-                project={project.id}
-                inheritHref={(path) => `/integrations/registry?setting=${encodeURIComponent(path)}`}
-              />
+              <RegistrySettings rows={rows} editing={editing} layer="project" project={project.id} />
             )
           ) : section === 'repos' ? (
             // Repos & Git (VM-1446, design VM-1426 artboard 08): the former Repos tab as rows, then the commit identity.

@@ -1707,8 +1707,15 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
         '/projects/sync-music/board?view=lanes&lane=D',
       );
       await check(page, w, info, 'vm481-lanes-details');
-      await details.getByRole('button', { name: 'Close lane…' }).click();
-      await expect(page.getByRole('dialog', { name: 'Close lane D?' })).toBeVisible();
+      // VM-1709: the click once timed out after the full-page screenshot (desktop, passed on the retry). Retry it in
+      // short attempts, re-opening the details should they have folded meanwhile, so one lost click is not a flake.
+      const closeDialog = page.getByRole('dialog', { name: 'Close lane D?' });
+      await expect(async () => {
+        if (await closeDialog.isVisible()) return; // an earlier attempt's click opened it late
+        if (!(await details.isVisible())) await items.filter({ hasText: 'Registry' }).getByRole('button').click();
+        await details.getByRole('button', { name: 'Close lane…' }).click({ timeout: loadMs(2000) });
+        await expect(closeDialog).toBeVisible({ timeout: loadMs(1000) });
+      }).toPass({ timeout: loadMs(10_000) });
       await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
       await items.filter({ hasText: 'Registry' }).getByRole('button').click();
       await expect(details).toHaveCount(0);

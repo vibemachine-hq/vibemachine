@@ -91,3 +91,43 @@ export function preGateDecision(cfg: PreGateConfig, input: PreGateInput): PreGat
     reasons.push(`${input.tasks} tasks (more than ${cfg.max_tasks})`);
   return { needed: reasons.length > 0, reasons, shared: [...shared].sort(), packages };
 }
+
+/** The gate commands in one short phrase (VM-1700): `pnpm test + pnpm e2e --grep @smoke`; `gate commands` when none. */
+export function preGateCommandsSummary(commands: readonly string[]): string {
+  const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
+  const parts = commands.map((c) => clip(c.trim().replace(/\s+/g, ' '), 60)).filter(Boolean);
+  return parts.length ? clip(parts.join(' + '), 160) : 'gate commands';
+}
+
+/** What a pre-merge gate line needs (a task's `pre_gate`, VM-1700). */
+export interface PreGateLineInput {
+  state: 'pending' | 'passed' | 'failed' | 'approved' | 'declined';
+  hold?: string;
+  commands: readonly string[];
+  tests?: { passed: number; failed: number } | null;
+}
+
+/**
+ * The one-line gate state for run logs, `vibem task show` and the task drawer (VM-1700):
+ * `pre-merge gate: pnpm test + pnpm e2e — passed (412 tests)`, `… — failed (412 tests, 2 failed)`,
+ * `… — pending (hold VM-12)`, `… — merged by the owner without the gate`, `… — declined by the owner`.
+ */
+export function preGateLine(g: PreGateLineInput): string {
+  const head = `pre-merge gate: ${preGateCommandsSummary(g.commands)} — `;
+  const n = g.tests ? g.tests.passed + g.tests.failed : null;
+  const counts =
+    n === null || !g.tests
+      ? ''
+      : ` (${n} test${n === 1 ? '' : 's'}${g.tests.failed ? `, ${g.tests.failed} failed` : ''})`;
+  switch (g.state) {
+    case 'pending':
+      return `${head}pending${g.hold ? ` (hold ${g.hold})` : ''}`;
+    case 'passed':
+    case 'failed':
+      return `${head}${g.state}${counts}`;
+    case 'approved':
+      return `${head}merged by the owner without the gate`;
+    case 'declined':
+      return `${head}declined by the owner`;
+  }
+}

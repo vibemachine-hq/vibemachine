@@ -155,15 +155,15 @@ describe('SettingField', () => {
     const html = wrap(
       <ul>
         <SettingField
-          row={row({ path: 'registry.url', value: null })}
+          row={row({ path: 'notifications.ui_url', value: null })}
           layer="global"
-          edit={{ kind: 'set', value: 'registry.example.com', invalid: 'Invalid URL' }}
+          edit={{ kind: 'set', value: 'vm.example.com', invalid: 'Invalid URL' }}
           onEdit={() => undefined}
           onUndo={() => undefined}
         />
       </ul>,
     );
-    expect(html).toMatch(/<input[^>]*aria-label="Registry URL"[^>]*value="registry.example.com"/);
+    expect(html).toMatch(/<input[^>]*aria-label="VibeMachine address"[^>]*value="vm.example.com"/);
     expect(html).toContain('Invalid URL');
     expect(html).toContain('>Undo<');
   });

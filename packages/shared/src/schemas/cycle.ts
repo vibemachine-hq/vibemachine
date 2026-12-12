@@ -121,6 +121,21 @@ export const CycleStats = named(
       ),
     }),
     /**
+     * Pre-merge gates (VM-1700, `merge.pre_gate`): results reported in the window (`gates` = passed + failed), holds
+     * the owner's card settled instead (`overridden`: merged or declined without a result), holds still pending, and
+     * how long the settled holds kept their merges back (hold → settled, minutes). Holds made before VM-1700 carry no
+     * record and are not counted.
+     */
+    pre_merge_gates: z.object({
+      gates: z.int(),
+      passed: z.int(),
+      failed: z.int(),
+      overridden: z.int(),
+      pending: z.int(),
+      held_minutes_total: z.number(),
+      held_minutes: Spread,
+    }),
+    /**
      * Task footprints of automatic parallelism (VM-1610, proposal VM-1592 §4.2): the hot files as of the window's end
      * and how well footprints predicted the overlap of tasks worked on in parallel.
      */

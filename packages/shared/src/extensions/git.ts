@@ -347,6 +347,8 @@ export interface WorkflowRunInfo {
   id: string;
   /** The workflow's name. */
   name: string;
+  /** The workflow's file name (GitHub: `nightly.yml` of `.github/workflows/nightly.yml`; VM-1710), when the host says. */
+  file?: string | undefined;
   branch: string;
   sha: string;
   /** success, failure, cancelled, skipped, timed_out, … (the host's word). */

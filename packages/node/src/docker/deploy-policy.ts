@@ -289,7 +289,9 @@ export function inRegistryPrefix(ref: string, prefix: string | undefined): boole
 /** A push only to the project's registry images (task VM-208); anything else stays the node's. */
 export function checkImagePush(name: string, prefix: string | undefined): void {
   if (!prefix) {
-    throw new ProxyDenied(`image push: ${name}: no container registry is configured for this project (registry.kind)`);
+    throw new ProxyDenied(
+      `image push: ${name}: no container registry is configured for this project (Settings › Registry)`,
+    );
   }
   if (!inRegistryPrefix(name, prefix)) {
     throw new ProxyDenied(`image push: ${name} is not one of the project's registry images (${prefix}<image>:<tag>)`);

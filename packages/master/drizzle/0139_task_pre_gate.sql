@@ -1,0 +1,1 @@
+ALTER TABLE `tasks` ADD `pre_gate` text;

@@ -2087,7 +2087,6 @@ export async function buildApp({
       db,
       ...(accountService ? { accounts: accountService } : {}),
       ...(gitProviders ? { git: gitProviders } : {}),
-      ...(configService ? { patchGlobal: (patch, actor) => void configService.patchGlobal(patch, actor) } : {}),
       now,
     });
     integrationService.setLegacyBridge(legacyBridgeRef);

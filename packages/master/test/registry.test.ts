@@ -18,6 +18,7 @@ import { SecretVault } from '../src/secrets/index.js';
 import { RegistryTokens } from '../src/registry/builtin/auth.js';
 import { BUILTIN_REGISTRY_ORIGIN } from '../src/registry/builtin/http.js';
 import { memoryDb } from './db.js';
+import { setRegistry, type RegistryInput } from './registry-setting.js';
 
 const TOKEN = 'ghp_registry-pasted-token-0123456789';
 
@@ -66,50 +67,43 @@ describe('registry setting over the API (task VM-206)', () => {
       ...(payload !== undefined ? { payload: payload as never } : {}),
     });
 
-  it('defaults to builtin (VM-292); without the built-in registry (no internal TLS) the test says not configured', async () => {
+  it('defaults to the builtin role (VM-292, VM-1695); without the built-in registry the test says not configured', async () => {
     const cfg = (await api('GET', '/config?effective=1')).json();
-    expect(cfg.effective.registry).toEqual({
-      kind: 'builtin',
-      provider: null,
-      url: null,
-      namespace: null,
-      username: null,
-      secret: null,
-      pull_secret: null,
-    });
+    expect(cfg.effective).not.toHaveProperty('registry');
+    expect(cfg.effective.integrations.roles.registry).toBe('builtin');
     const res = await api('POST', '/registry/test', {});
     expect(res.statusCode).toBe(409);
     expect(res.json().error.details).toMatchObject({ reason: 'not_configured' });
   });
 
-  it('external with a pasted token: only the secret name is kept; never in config, events, logs; project override', async () => {
+  it('registry.* is gone (VM-1695): a patch with it is dropped with a notice; the role picks a registry row', async () => {
     const patch = await api('PATCH', '/config', {
-      registry: {
-        kind: 'external',
-        url: 'https://ghcr.io',
-        namespace: 'vibemachine-hq',
-        username: 'vibem-bot',
-        secret: { value: TOKEN },
-      },
+      registry: { kind: 'external', url: 'https://ghcr.io', secret: { value: TOKEN } },
     });
     expect(patch.statusCode, patch.body).toBe(200);
-    expect(patch.json().data.registry.secret).toBe('REGISTRY_TOKEN');
-    expect(vault.reveal('REGISTRY_TOKEN')).toBe(TOKEN);
+    expect(patch.json().data).not.toHaveProperty('registry');
+    expect(vault.list().map((s) => s.name)).not.toContain('REGISTRY_TOKEN');
 
-    // A project overrides the kind only; the rest stays inherited.
-    const proj = await api('PATCH', '/projects/shop/config', { registry: { namespace: 'shop' } });
+    // An OCI registry row with a pasted token, then the role (the project's own over the global one).
+    const created = await api('POST', '/integrations', {
+      name: 'ghcr',
+      provider: 'oci',
+      kinds: ['registry'],
+      url: 'https://ghcr.io',
+      auth: { method: 'basic', username: 'vibem-bot', secret: { value: TOKEN } },
+      settings: { namespace: 'vibemachine-hq' },
+    });
+    expect(created.statusCode, created.body).toBe(201);
+    const proj = await api('PATCH', '/projects/shop/config', { integrations: { roles: { registry: 'ghcr' } } });
     expect(proj.statusCode, proj.body).toBe(200);
-    const eff = (await api('GET', '/projects/shop/config?effective=1&explain=1')).json();
-    expect(eff.effective.registry).toMatchObject({ kind: 'external', namespace: 'shop', secret: 'REGISTRY_TOKEN' });
-
     // No node is connected: the test refuses before anything leaves the master.
     const test = await api('POST', '/registry/test', { project: 'shop' });
     expect(test.statusCode).toBe(409);
     expect(test.json().error.details).toMatchObject({ reason: 'node_unavailable' });
 
     const dumps = [
+      patch.body,
       (await api('GET', '/config')).body,
-      (await api('GET', '/config?effective=1&explain=1')).body,
       (await api('GET', '/projects/shop/config?effective=1&explain=1')).body,
       JSON.stringify(db.repos.events.list({ limit: 1000 })),
       logs,
@@ -118,15 +112,12 @@ describe('registry setting over the API (task VM-206)', () => {
     for (const d of dumps) expect(d).not.toContain(TOKEN);
   });
 
-  it('refuses an invalid setting (bad URL, upper-case namespace, raw secret name)', async () => {
-    for (const registry of [
-      { kind: 'external', url: 'ftp://x' },
-      { namespace: 'Upper/Case' },
-      { secret: 'not a secret name' },
-      { kind: 'docker-hub' },
-    ]) {
-      expect((await api('PATCH', '/config', { registry })).statusCode, JSON.stringify(registry)).toBe(400);
-    }
+  it('a role naming a row that is gone or no registry is refused when used (409 with the reason)', async () => {
+    db.repos.config.put({ integrations: { roles: { registry: 'gone' } } } as never);
+    const gone = await api('POST', '/registry/test', {});
+    expect(gone.statusCode).toBe(409);
+    expect(gone.json().error.details).toMatchObject({ reason: 'not_configured' });
+    expect(gone.json().error.message).toMatch(/gone, which does not exist/);
   });
 });
 
@@ -168,13 +159,21 @@ describe('registry test through a node (task VM-206)', () => {
   }
   const service = (nodes: RegistryNodes, providers: GitProviderEntry[] = [gitea], allowInsecure = false) =>
     new RegistryService({ repos: db.repos, gitProviders: { list: () => providers }, vault, nodes, allowInsecure });
-  const setGlobal = (registry: object) => db.repos.config.put({ registry } as never);
+  const setGlobal = (registry: object) => setRegistry(db, registry as RegistryInput);
 
   beforeEach(() => {
     db = memoryDb();
     vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 3), redactor: new Redactor() });
     vault.put({ name: 'GITEA_TOKEN_HOME', value: 'gitea-admin-token-xyz' });
     project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    // The Gitea's git row is its registry (VM-1695).
+    db.repos.gitProviders.create({
+      name: gitea.name,
+      kind: 'gitea',
+      url: gitea.url,
+      owner: gitea.owner,
+      token_secret: gitea.token_secret,
+    });
   });
   afterEach(() => db.close());
 
@@ -232,17 +231,11 @@ describe('registry test through a node (task VM-206)', () => {
   it('a project override wins and is reported as its source', async () => {
     setGlobal({ kind: 'gitea' });
     vault.put({ name: 'SHOP_REG', value: 'shop-registry-pass' });
-    db.repos.projects.update(project.id, {
-      config_overrides: {
-        registry: {
-          kind: 'external',
-          url: 'https://registry.example.com',
-          namespace: 'shop',
-          username: 'ci',
-          secret: 'SHOP_REG',
-        },
-      },
-    } as never);
+    setRegistry(
+      db,
+      { kind: 'external', url: 'https://registry.example.com', namespace: 'shop', username: 'ci', secret: 'SHOP_REG' },
+      project.id,
+    );
     const { nodes, sent } = fakeNodes();
     const r = await service(nodes).test({ project: 'shop' });
     expect(r).toMatchObject({ source: 'project', kind: 'external', registry: 'registry.example.com' });
@@ -289,15 +282,13 @@ describe('registry access of a project for its images (task VM-208)', () => {
 
   it('names <registry>/<namespace>/<project>-… in lower case, the base pinned to the version, the write token', () => {
     vault.put({ name: 'REG', value: 'reg-pass' });
-    db.repos.config.put({
-      registry: {
-        kind: 'external',
-        url: 'https://Registry.Example.com:5000',
-        namespace: 'team',
-        username: 'ci',
-        secret: 'REG',
-      },
-    } as never);
+    setRegistry(db, {
+      kind: 'external',
+      url: 'https://Registry.Example.com:5000',
+      namespace: 'team',
+      username: 'ci',
+      secret: 'REG',
+    } as RegistryInput);
     const project = db.repos.projects.create({ slug: 'Shop', name: 'Shop' });
     const { access } = service().imageAccess(project);
     expect(access).toEqual({
@@ -311,12 +302,16 @@ describe('registry access of a project for its images (task VM-208)', () => {
   });
 
   it('a missing secret or an incomplete setting is no access with the reason', () => {
-    db.repos.config.put({
-      registry: { kind: 'external', url: 'https://ghcr.io', namespace: 'team', username: 'ci', secret: 'GONE' },
-    } as never);
+    setRegistry(db, {
+      kind: 'external',
+      url: 'https://ghcr.io',
+      namespace: 'team',
+      username: 'ci',
+      secret: 'GONE',
+    } as RegistryInput);
     const project = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'credentials_missing' });
-    db.repos.config.put({ registry: { kind: 'external', url: 'https://ghcr.io' } } as never);
+    setRegistry(db, { kind: 'external', url: 'https://ghcr.io' } as RegistryInput);
     expect(service().imageAccess(project)).toEqual({ access: null, reason: 'incomplete' });
   });
 });
@@ -351,13 +346,11 @@ describe('built-in registry kind (task VM-292)', () => {
     expect(svc.target()).toMatchObject({ kind: 'builtin', secret: '' });
   });
 
-  it('registry.url overrides the address; without any address it is incomplete; without the store not configured', () => {
-    db.repos.config.put({
-      registry: { kind: 'builtin', url: 'https://vm.example.com:3100', namespace: 'home' },
-    } as never);
+  it('the built-in row URL overrides the address; without any address it is incomplete; without the store not configured', () => {
+    setRegistry(db, { kind: 'builtin', url: 'https://vm.example.com:3100', namespace: 'home' } as RegistryInput);
     expect(service(null).locate()).toMatchObject({ registry: 'vm.example.com:3100', namespace: 'home' });
-    db.repos.config.put({ registry: { kind: 'builtin' } } as never);
-    expect(() => service(null).locate()).toThrow(/registry.url/);
+    setRegistry(db, { kind: 'builtin' } as RegistryInput);
+    expect(() => service(null).locate()).toThrow(/URL of its integration/);
     const none = new RegistryService({ repos: db.repos, gitProviders: { list: () => [] } });
     expect(none.imageAccess(db.repos.projects.create({ slug: 'p', name: 'P' }))).toEqual({
       access: null,
@@ -458,15 +451,13 @@ describe('registry usage and cleanup over the API (task VM-317)', () => {
     const redactor = new Redactor();
     const vault = new SecretVault({ repos: db.repos, key: Buffer.alloc(32, 9), redactor });
     vault.put({ name: 'REG', value: 'reg-pass' });
-    db.repos.config.put({
-      registry: {
-        kind: 'external',
-        url: 'https://registry.example.com',
-        namespace: 'team',
-        username: 'ci',
-        secret: 'REG',
-      },
-    } as never);
+    setRegistry(db, {
+      kind: 'external',
+      url: 'https://registry.example.com',
+      namespace: 'team',
+      username: 'ci',
+      secret: 'REG',
+    } as RegistryInput);
     db.repos.projects.create({ slug: 'shop', name: 'Shop' });
     app = await buildApp({
       env: loadEnv({ VIBEM_ROLE: 'master' }),
