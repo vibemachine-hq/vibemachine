@@ -585,6 +585,8 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
         repo_id: Ulid,
         repo: z.string(),
         workflow: z.string(),
+        /** The workflow's file name (`nightly.yml`, VM-1710), when the host said. */
+        workflow_file: z.string().optional(),
         branch: z.string(),
         sha: z.string(),
         conclusion: z.string(),

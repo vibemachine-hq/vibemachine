@@ -296,8 +296,10 @@ export const chatRequestCommands: Command[] = [
       '(next match, once), pushed:<run>, ended:<run>, review:<KEY>, merged:<KEY>, verified:<KEY>, done:<KEY>, ' +
       'answered:<inbox id>, job:<id>, deployed[:<pipeline>][@<project>] (a succeeded pipeline run of the ' +
       'project; the global controller names any project, without one its global pipelines), ' +
-      'ci:<workflow>[@<branch>][#<project>] (the next completed GitHub Actions run of that workflow, with its ' +
-      'conclusion, URL and failed jobs; needs a GitHub repo). A condition that can no longer hold (task cancelled) fires ' +
+      'ci:<workflow>[@<branch>][#<project>][:<run id>] (a GitHub Actions workflow by its name or file, e.g. Nightly ' +
+      'or nightly.yml: the first run of it on the branch that completes after the follow-up is set, also one ' +
+      'already queued or running then, so trigger first and follow after; :<run id> waits for that run only, even ' +
+      'one already finished; fires with the conclusion, URL and failed jobs; needs a GitHub repo). A condition that can no longer hold (task cancelled) fires ' +
       'as "cannot happen"; unfired it expires after 7 days (or an hour after its time). Report what you did with ' +
       'vibem chat follow-up result <id> "<one line>". List your pending ones with vibem chat follow-up ls [--all], ' +
       'withdraw one with vibem chat follow-up rm <id> -m "<why>"',

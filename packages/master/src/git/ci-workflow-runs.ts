@@ -8,6 +8,7 @@ import type { ChatRequestFollowUpSpec, Repo, WorkflowRunInfo } from '@vibem/shar
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/bus.js';
 import type { ProjectGit } from './providers.js';
+import { workflowFileOf } from './github.js';
 import { remoteName } from './provider-sync.js';
 
 export const WORKFLOW_RUN_EVENT = 'git.workflow_run';
@@ -26,6 +27,8 @@ export interface WorkflowRunEventData {
   repo_id: string;
   repo: string;
   workflow: string;
+  /** The workflow's file name (`nightly.yml`), when the host said (VM-1710; absent on runs recorded before). */
+  workflow_file?: string;
   branch: string;
   sha: string;
   conclusion: string;
@@ -36,14 +39,24 @@ export interface WorkflowRunEventData {
   source: 'webhook' | 'poll';
 }
 
-/** Whether a stored workflow run is the one a follow-up waits for (name case-insensitive; any branch when unset). */
+/**
+ * Whether a stored workflow run is the one a follow-up waits for: the workflow by its name (`Nightly`) or its file
+ * (`nightly.yml`, also `.github/workflows/nightly.yml`; VM-1710: `vibem ci` names workflows by file), case-insensitive;
+ * any branch when unset; only the pinned run when `ci_run` is set.
+ */
 export function matchesWorkflow(
-  data: Pick<WorkflowRunEventData, 'workflow' | 'branch'>,
-  want: { workflow: string; branch?: string | undefined },
+  data: Pick<WorkflowRunEventData, 'workflow' | 'branch'> &
+    Partial<Pick<WorkflowRunEventData, 'workflow_file' | 'host_run_id'>>,
+  want: { workflow: string; branch?: string | undefined; ci_run?: string | undefined },
 ): boolean {
+  const name = want.workflow.trim().toLowerCase();
+  const file = name.split('/').pop() ?? name;
+  const byName = data.workflow.trim().toLowerCase() === name;
+  const byFile = !!data.workflow_file && data.workflow_file.toLowerCase() === file;
   return (
-    data.workflow.trim().toLowerCase() === want.workflow.trim().toLowerCase() &&
-    (!want.branch || data.branch === want.branch)
+    (byName || byFile) &&
+    (!want.branch || data.branch === want.branch) &&
+    (!want.ci_run || data.host_run_id === want.ci_run)
   );
 }
 
@@ -60,9 +73,11 @@ export function workflowRunOf(payload: Record<string, unknown>): Omit<WorkflowRu
   const run = (payload.workflow_run ?? {}) as Record<string, unknown>;
   const id = typeof run.id === 'number' || typeof run.id === 'string' ? String(run.id) : '';
   if (!id || !str(run.conclusion)) return null;
+  const file = workflowFileOf(str(run.path));
   return {
     id,
     name: str(run.name) || str(run.display_title) || 'workflow',
+    ...(file ? { file } : {}),
     branch: str(run.head_branch),
     sha: str(run.head_sha),
     conclusion: str(run.conclusion),
@@ -99,6 +114,7 @@ export class CiWorkflowRuns {
       repo_id: repo.id,
       repo: repo.name,
       workflow: run.name,
+      ...(run.file ? { workflow_file: run.file } : {}),
       branch: run.branch,
       sha: run.sha,
       conclusion: run.conclusion,
@@ -135,7 +151,9 @@ export class CiWorkflowRuns {
 
   /**
    * Polls the host for every waiting `ci:` follow-up (once per project, repo and branch): completed runs since the
-   * follow-up was set are recorded; the follow-ups' own check then fires them. Returns how many runs were recorded.
+   * follow-up was set are recorded — also ones queued or running when it was set (VM-1710) — and, for a follow-up
+   * pinned to one run, since a day earlier; the follow-ups' own check then fires them. Returns how many runs were
+   * recorded.
    */
   async poll(): Promise<number> {
     if (this.polling) return 0;
@@ -150,8 +168,8 @@ export class CiWorkflowRuns {
         if (!projectId) continue;
         const key = `${projectId} ${w.branch ?? ''}`;
         const prev = wanted.get(key);
-        if (!prev || req.created_at < prev.since)
-          wanted.set(key, { projectId, branch: w.branch, since: req.created_at });
+        const since = w.ci_run ? new Date(Date.parse(req.created_at) - 86_400_000).toISOString() : req.created_at;
+        if (!prev || since < prev.since) wanted.set(key, { projectId, branch: w.branch, since });
       }
       for (const { projectId, branch, since } of wanted.values()) {
         const git = this.deps.gitFor.forProject(projectId);

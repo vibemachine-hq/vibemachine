@@ -3151,12 +3151,13 @@ event's `data.placement`.
   run of that pipeline, else of any pipeline of the project, succeeded after it was registered; VM-991; the project is
   `project` (id or slug, VM-1112: the global controller names any, a project session only its own; stored as
   `project_id`), else the session's, and for the global controller without one its **global** pipelines);
-  `ci:<workflow>[@<branch>][#<project>]` → `{on: ci_finished, workflow, branch?, project?}` (task VM-1421: the next
-  completed run of that GitHub Actions workflow — name case-insensitive, on that branch when given — that completed
-  after it was registered; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
+  `ci:<workflow>[@<branch>][#<project>][:<run id>]` → `{on: ci_finished, workflow, branch?, project?, ci_run?}` (task
+  VM-1421: the first run of that GitHub Actions workflow — its name or its file name like `nightly.yml` (VM-1710),
+  case-insensitive, on that branch when given — that completed after it was registered, also one that was queued or
+  running then; `:<run id>` waits for that one run only, also when it completed before; the note carries the conclusion, the run's URL and the failed jobs' names). It needs a repo
   of the project on a provider that reports workflow runs (GitHub), else 400 `invalid_spec` with the reason; the global
-  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, branch,
-  sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
+  controller must name the project. Completed runs become `git.workflow_run` events `{repo_id, repo, workflow, workflow_file?,
+  branch, sha, conclusion, url, completed_at, failed_jobs, host_run_id, source webhook|poll}`, once per host run: from the
   `workflow_run` webhook (GitHub hooks subscribe to it) and, while a `ci:` follow-up waits, from polling the Actions API
   every 2.5 min (no webhook needed; the token needs Actions read). What it refers to must
   be of the session's project (the global controller: any), a time at most 30 days ahead (400 `invalid_spec`). The
