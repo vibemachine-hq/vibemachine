@@ -167,8 +167,13 @@ export function RunsPage({ project }: { project: Project }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      {/* Work cycle measures (VM-1649); a workshop has no work cycle. */}
-      {project.kind === 'workshop' ? null : <CycleMetricsCard projectId={project.id} />}
+      {/* Work cycle measures (VM-1649); a workshop has no work cycle. Phones show it below the list (VM-1652): the
+          first run stays high on the screen; CSS order, so the card keeps its state across the breakpoint. */}
+      {project.kind === 'workshop' ? null : (
+        <div className="min-w-0 max-md:order-last">
+          <CycleMetricsCard projectId={project.id} />
+        </div>
+      )}
       {phone ? (
         <RunsPhoneBar group={filter.group} mode={filter.mode} set={set} onFilters={() => setSheet(true)} />
       ) : null}

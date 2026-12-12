@@ -100,6 +100,10 @@ test(
         // Phones (VM-1633): one row per milestone, none expanded; View ▾ · search · ⋮ · + in one toolbar row, the
         // first row high on the screen, and the acceptance opens in place.
         await expect(rows.first().getByTestId('milestone-expanded')).toHaveCount(0);
+        // The one-time "moved" toast of the old URL sits above the toolbar: dismissed, the page as it stays (VM-1652).
+        const movedToast = page.getByRole('status').filter({ hasText: 'Milestones moved to Board' });
+        await movedToast.getByRole('button', { name: 'Dismiss' }).click();
+        await expect(movedToast).toHaveCount(0);
         const tops = await Promise.all(
           [
             page.getByRole('button', { name: 'View: Milestones' }),

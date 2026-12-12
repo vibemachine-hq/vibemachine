@@ -217,6 +217,11 @@ test(
 
     // The stranger's task is marked untrusted in the drawer, with its source and no approval yet (VM-844).
     await page.goto(`${base}/projects/${project.slug}/board?task=${created.key}`);
+    if (info.project.name === 'phone') {
+      // Phones fold the fields into 'All fields' (VM-1630): a closed fold hides the source link (VM-1652).
+      const drawer = page.getByRole('complementary', { name: 'Task details' });
+      await drawer.locator('details[data-fold="All fields"] > summary').click();
+    }
     const trust = page.getByTestId('task-untrusted');
     await expect(trust).toContainText('untrusted');
     await expect(trust).toContainText('needs approval');
