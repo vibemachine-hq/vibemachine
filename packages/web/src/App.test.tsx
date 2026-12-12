@@ -198,7 +198,9 @@ describe('auth screens (task 60, 225, 239)', () => {
     expect(login).toContain('48 h after your last visit');
     const setup = wrap(<SetupPage />);
     expect(setup).toContain('Setup code');
-    expect(setup).toContain('docker compose logs master');
+    // One log command per install kind (VM-1658): Docker Compose and native.
+    expect(setup).toContain('docker logs vibem-master-1');
+    expect(setup).toContain('journalctl -u vibemachine-master');
   });
 
   it('login errors say how many attempts are left and how long a lock-out lasts (task 387)', () => {

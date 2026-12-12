@@ -264,6 +264,9 @@ export function SetupWizard({
   const projectBody = firstProjectBody(project);
   const finish = () => {
     setGuided(false);
+    // The setup answer seeded `/auth/me` without `first_run` (VM-1678): fetch it again, so the dashboard's first-run
+    // checklist shows right away instead of after the cache's minute.
+    void client.invalidateQueries({ queryKey: ME_KEY });
     onDone?.();
   };
   const createProject = useMutation({
