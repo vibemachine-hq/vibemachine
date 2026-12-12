@@ -59,7 +59,7 @@ import { SortCell, statusRank, useTableSort } from '../../ui/sort.js';
 import { Card, Chip, EmptyState, Note, Pill, StatusPill, statusTone, toneVar } from '../../ui/kit.js';
 import { useFillHeight } from '../../ui/fill.js';
 import { SHEET_LABEL, SHEET_ROW, SHEET_ROW_ON, Sheet } from '../../ui/Sheet.js';
-import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { LANDSCAPE_QUERY, PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
 import { TAB_BAR_PX } from '../../ui/phoneBars.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -319,6 +319,9 @@ export function BoardPage({
 
   const clearFilters = () => setParams((prev) => clearedFilters(prev), { replace: true });
   const isPhone = useMediaQuery(PHONE_QUERY);
+  // Phones in landscape (VM-1634): the phone's toolbar rules, the columns side by side.
+  const landscape = useMediaQuery(LANDSCAPE_QUERY);
+  const short = isPhone || landscape;
   const startRun = { project, held: heldIndex(runs.data), start: (t: Task) => setStartFor(t) };
   const liveRuns = liveRunIndex(runs.data ?? [], runNames.node, runNames.nodeDown);
 
@@ -329,7 +332,7 @@ export function BoardPage({
           <ModeNowhere.Provider value={nowhere}>
             <AttachmentCounts.Provider value={attachmentCounts}>
               <StartRunContext.Provider value={startRun}>
-                <div className="flex flex-col gap-3 max-md:gap-2">
+                <div className="flex flex-col gap-3 land:gap-2 max-md:gap-2">
                   <Toolbar
                     lanes={
                       view === 'lanes' ? null : (
@@ -361,12 +364,12 @@ export function BoardPage({
                     // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
                     <>
                       {/* Phones keep the lane controls in the View sheet (VM-1633). */}
-                      {isPhone ? null : lanesBar}
+                      {short ? null : lanesBar}
                       <div className="flex flex-wrap items-center gap-2 empty:hidden">
                         <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
                       </div>
                     </>
-                  ) : isPhone ? (
+                  ) : short ? (
                     // Phones (VM-1628): the lanes strip is in the Filters sheet; filters that are on stay as chips.
                     <div className="flex flex-wrap items-center gap-2 empty:hidden" data-testid="board-filter-chips">
                       <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
@@ -572,7 +575,9 @@ function Toolbar({
 }) {
   const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   const isPhone = useMediaQuery(PHONE_QUERY);
-  if (isPhone) {
+  // Phones in landscape (VM-1634) get the same one row: the height is what is short there.
+  const landscape = useMediaQuery(LANDSCAPE_QUERY);
+  if (isPhone || landscape) {
     // One 40 px row on phones (design VM-1598 §2): View ▾ · search with the count · Filters · +.
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="board-toolbar">
@@ -1118,6 +1123,7 @@ function Kanban({
   onDrop: (t: Task, zone: Zone) => void;
 }) {
   const isPhone = useMediaQuery(PHONE_QUERY);
+  const landscape = useMediaQuery(LANDSCAPE_QUERY);
   const columns = boardColumns(prefs.columns, filter.showCancelled);
   const [showAllDone, setShowAllDone] = useState(false);
   const waits = useContext(OwnerWaits);
@@ -1152,7 +1158,7 @@ function Kanban({
       const z = zones.get(hit.zone);
       if (z) onDrop(t, z);
     },
-    isPhone ? setMenuFor : undefined,
+    isPhone || landscape ? setMenuFor : undefined,
   );
   const move = (t: Task, to: TaskStatus) => {
     keepFocus(t.id);
@@ -1279,8 +1285,8 @@ function Kanban({
                 }}
                 onKeyMove={(e) => keyMove(t, e)}
                 onMove={(to) => move(t, to)}
-                phone={isPhone}
-                onMenu={isPhone ? () => setMenuFor(t) : undefined}
+                phone={isPhone || landscape}
+                onMenu={isPhone || landscape ? () => setMenuFor(t) : undefined}
               />
             )}
           />
@@ -1444,7 +1450,7 @@ function Column({
       className={`flex min-h-0 min-w-0 flex-col rounded-lg border bg-s2/60 max-md:w-full max-md:shrink-0 max-md:scroll-mt-12 max-md:rounded-none max-md:border-0 max-md:bg-transparent md:min-w-[200px] [[data-wrapped]>&]:h-[min(560px,70vh)] md:flex-[1_1_200px] ${over ? 'border-ac' : 'border-bd'}`}
     >
       {/* Phones (VM-1628): one column of groups, each under a plain one-line header. */}
-      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 max-md:static max-md:h-8 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1">
+      <header className="sticky top-0 z-[1] flex h-10 shrink-0 items-center gap-2 rounded-t-lg border-b border-bd bg-s2 px-3 land:h-8 max-md:static max-md:h-8 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:px-1">
         {dot}
         <h3 className="min-w-0 truncate text-[13px] font-semibold">{column.label}</h3>
         <span className="font-mono text-[12px] text-tx3">{count}</span>
@@ -1475,7 +1481,7 @@ function Column({
           </button>
         ) : null}
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 max-md:px-0 max-md:pt-0 max-md:pb-2 md:overflow-y-auto md:overscroll-contain">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 land:gap-1.5 land:p-1.5 max-md:px-0 max-md:pt-0 max-md:pb-2 md:overflow-y-auto md:overscroll-contain">
         {phoneDone === 'folded' ? null : (
           <DropZone
             zone={column}

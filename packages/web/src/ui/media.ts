@@ -26,6 +26,12 @@ export function useMediaQuery(query: string): boolean {
  */
 export const FRAME_QUERY = '(max-width: 767px), (pointer: coarse) and (max-height: 499px)';
 
+/**
+ * A phone in landscape (task VM-1634): the phone frame on a wide but short touch screen. The board keeps its columns
+ * side by side there, with the phone's compact cards and one toolbar row.
+ */
+export const LANDSCAPE_QUERY = '(min-width: 768px) and (pointer: coarse) and (max-height: 499px)';
+
 /** Whether the phone frame applies (see {@link FRAME_QUERY}). */
 export function usePhoneFrame(): boolean {
   return useMediaQuery(FRAME_QUERY);

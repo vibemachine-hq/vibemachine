@@ -575,6 +575,55 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await expect(page.getByRole('menuitem', { name: 'Lane settings' })).toHaveAttribute('href', /lane_settings=A/);
       await check(page, w, info, 'vm1633-lanes');
     });
+    await step(page, 'phones in landscape: rail, one bar, the board columns side by side (VM-1634)', async () => {
+      // Four tasks in each column on top of the seed.
+      const shop = await api<{ id: string }>(page, '/projects/shop');
+      const url = `**/api/v1/projects/${shop.id}/tasks?*`;
+      await page.route(url, async (r) => {
+        if (r.request().method() !== 'GET') return r.fallback();
+        const res = await r.fetch();
+        const body = (await res.json()) as { items: Record<string, unknown>[] };
+        const t0 = body.items[0]!;
+        const extra = ['ready', 'in_progress', 'review', 'done'].flatMap((status, c) =>
+          Array.from({ length: 4 }, (_, i) => ({
+            ...t0,
+            id: `01SEEDLAND${String(c * 10 + i).padStart(16, '0')}`,
+            key: `SHO-${950 + c * 10 + i}`,
+            title: `Landscape ${status} task ${i + 1}`,
+            status,
+            updated_at: new Date(Date.now() - i * 60_000).toISOString(),
+          })),
+        );
+        await r.fulfill({ response: res, json: { ...body, items: [...body.items, ...extra] } });
+      });
+      await page.setViewportSize({ width: 998, height: 448 });
+      try {
+        await page.goto(`${base()}/projects/shop/board`);
+        await settle(page);
+        // The phone frame: one top bar (the project and its section), no bottom tabs; the toolbar is one row.
+        await expect(page.getByRole('button', { name: /Switch section or project$/ })).toBeVisible();
+        await expect(page.getByRole('button', { name: /^View:/ })).toBeVisible();
+        // Four columns side by side, each with at least three whole compact cards; no sideways page scroll.
+        const columns = page.locator('section[data-column]');
+        await expect(columns).toHaveCount(4);
+        const whole = await columns.evaluateAll((cols) =>
+          cols.map((c) => {
+            const box = (c.querySelector(':scope > div') ?? c).getBoundingClientRect();
+            return [...c.querySelectorAll('[data-drag-item]')].filter((e) => {
+              const r = e.getBoundingClientRect();
+              return r.top >= box.top - 0.5 && r.bottom <= Math.min(box.bottom, innerHeight) + 0.5;
+            }).length;
+          }),
+        );
+        for (const n of whole) expect(n, `whole cards per column: ${whole}`).toBeGreaterThanOrEqual(3);
+        const tops = await columns.evaluateAll((cols) => cols.map((c) => Math.round(c.getBoundingClientRect().top)));
+        expect(new Set(tops).size, 'columns side by side').toBe(1);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+        await check(page, w, info, 'vm1634-landscape-board');
+      } finally {
+        await page.setViewportSize(PHONE);
+      }
+    });
   }
 
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {

@@ -227,7 +227,7 @@ export function Shell({ children }: { children: ReactNode }) {
         <main
           id="main"
           data-chrome={chromeHidden ? 'hidden' : undefined}
-          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
+          className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-6 py-5 land:px-3 land:py-2 max-md:px-3 max-md:pt-3 max-md:pb-[calc(76px+env(safe-area-inset-bottom))]"
         >
           <PhoneBarSlot.Provider value={projectBar ? barSlot : null}>
             <StatusRegistry.Provider value={frame ? statusRegistry : null}>
