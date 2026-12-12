@@ -12,7 +12,8 @@ import { ApiError, api, errorMessage } from '../lib/api.js';
 import { DRAFT_DOT_CLASS, useHasDraft } from '../ui/drafts.js';
 import { EmptyState, FullAccessPill, Note, Pill, SCROLL_FADE, StatusPill } from '../ui/kit.js';
 import { useActiveInView } from '../ui/scroll.js';
-import { usePhoneFrame } from '../ui/media.js';
+import { PHONE_QUERY, useMediaQuery, usePhoneFrame } from '../ui/media.js';
+import { Sheet, SHEET_ROW, SHEET_ROW_ON } from '../ui/Sheet.js';
 import { PROJECTS_KEY, projectKey, projectRefQuery, useProjectByRef } from '../ui/projects.js';
 import { recordRecentProject, usePins } from '../ui/pins.js';
 import { useDocumentTitle } from '../shell/Shell.js';
@@ -303,6 +304,54 @@ function ProjectView({
 /** The view switch above the Lanes and Milestones views; the Board's own toolbar carries the same one. */
 function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: boolean }) {
   const [, setParams] = useLiveSearchParams();
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [sheet, setSheet] = useState(false);
+  const pick = (v: BoardTabView) => {
+    setParams((prev) => {
+      const next = new URLSearchParams(prev);
+      if (v === 'kanban') next.delete('view');
+      else next.set('view', v);
+      return next;
+    });
+  };
+  if (phone) {
+    // Phones (VM-1633): the view is a button with a sheet, as in the board's toolbar (VM-1628).
+    return (
+      <>
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label={`View: ${BOARD_VIEW_LABELS[view]}`}
+          onClick={() => setSheet(true)}
+          className="inline-flex h-11 shrink-0 items-center gap-1 rounded-md border border-bd px-2.5 text-[13px] font-semibold text-tx hover:bg-s2"
+        >
+          {BOARD_VIEW_LABELS[view]}
+          <ChevronDown size={14} className="text-tx3" aria-hidden="true" />
+        </button>
+        {sheet ? (
+          <Sheet title="View" label="View" onClose={() => setSheet(false)}>
+            <div role="radiogroup" aria-label="View">
+              {BOARD_VIEWS.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  role="radio"
+                  aria-checked={v === view}
+                  onClick={() => {
+                    setSheet(false);
+                    pick(v);
+                  }}
+                  className={`${SHEET_ROW} ${v === view ? SHEET_ROW_ON : ''}`}
+                >
+                  {BOARD_VIEW_LABELS[v]}
+                </button>
+              ))}
+            </div>
+          </Sheet>
+        ) : null}
+      </>
+    );
+  }
   return (
     <Segmented<BoardTabView>
       label="View"
@@ -310,14 +359,7 @@ function BoardViewSwitch({ view, fill = false }: { view: BoardTabView; fill?: bo
       value={view}
       options={BOARD_VIEWS}
       labels={BOARD_VIEW_LABELS}
-      onChange={(v) => {
-        setParams((prev) => {
-          const next = new URLSearchParams(prev);
-          if (v === 'kanban') next.delete('view');
-          else next.set('view', v);
-          return next;
-        });
-      }}
+      onChange={pick}
     />
   );
 }

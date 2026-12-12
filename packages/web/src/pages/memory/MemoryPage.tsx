@@ -10,7 +10,7 @@
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { Memory, MemoryExportResult, Project, ProjectState } from '@vibem/shared';
-import { ChevronLeft, Download, Pencil, Plus, Search, Trash2 } from 'lucide-react';
+import { Check, ChevronLeft, Download, EllipsisVertical, Pencil, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { ApiError, api, errorMessage } from '../../lib/api.js';
@@ -22,6 +22,8 @@ import { Button, Dialog, Segmented } from '../controls.js';
 import { TaskChip } from '../runs/RunPage.js';
 import { shortRun } from '../runs/model.js';
 import { useLiveSearchParams } from '../../ui/searchParams.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { Sheet, SHEET_LABEL, SHEET_ROW } from '../../ui/Sheet.js';
 import {
   ALL_KINDS,
   allKinds,
@@ -44,6 +46,8 @@ import {
   type EntryForm,
   type MemoryFilter,
   type MemoryKindKey,
+  kindSelectValue,
+  kindsOfSelect,
 } from './model.js';
 
 type MemoryPageData = { items: Memory[]; next_cursor?: string | null };
@@ -126,22 +130,109 @@ export function MemoryPage({ project }: { project: Project }) {
   const showState = !filter.q.trim() && filter.kinds.includes('state');
   const hidden = hiddenKinds(filter);
   const detailOpen = entryId !== null;
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [more, setMore] = useState(false);
+  const exp = useMemoryExport(project);
+  const kindValue = kindSelectValue(filter);
+  const sort =
+    loaded.length > 1 ? <SortBar fields={memorySortFields(filter.q)} sort={table.sort} onSort={table.toggle} /> : null;
 
   return (
     <div className="grid min-w-0 grid-cols-[minmax(320px,440px)_minmax(0,1fr)] items-start gap-4 max-lg:grid-cols-1">
       <section className={`flex min-w-0 flex-col gap-2 ${detailOpen ? 'max-lg:hidden' : ''}`} aria-label="Entries">
-        <label className="relative">
-          <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
-          <input
-            aria-label="Search memory"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            placeholder="Search titles, tags and text"
-            className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11"
-          />
-        </label>
+        {/* Phones (VM-1633): search, a kind select and ⋮ (Superseded, Stale, sort, Export, New) in one row. */}
+        <div className="flex min-w-0 items-center gap-2">
+          <label className="relative min-w-0 flex-1">
+            <Search size={14} className="absolute top-1/2 left-2.5 -translate-y-1/2 text-tx3" aria-hidden="true" />
+            <input
+              aria-label="Search memory"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder={phone ? 'Search' : 'Search titles, tags and text'}
+              className="h-9 w-full rounded-md border border-bd bg-s1 pr-2.5 pl-8 text-[13px] text-tx placeholder:text-tx3 max-md:h-11 max-md:text-[16px]"
+            />
+          </label>
+          {phone ? (
+            <>
+              <select
+                aria-label="Kinds"
+                value={kindValue}
+                onChange={(e) => setKinds(kindsOfSelect(e.target.value))}
+                className="h-11 max-w-[40%] min-w-0 shrink-0 rounded-md border border-bd bg-s1 px-2 text-[14px] text-tx"
+              >
+                <option value="default">Decisions, facts</option>
+                <option value="all">All kinds</option>
+                {KIND_CHIPS.map((c) => (
+                  <option key={c.kind} value={c.kind}>
+                    {c.label}
+                  </option>
+                ))}
+                {kindValue === 'custom' ? <option value="custom">{`${filter.kinds.length} kinds`}</option> : null}
+              </select>
+              <button
+                type="button"
+                aria-label="More memory actions"
+                aria-haspopup="dialog"
+                onClick={() => setMore(true)}
+                className={`inline-flex size-11 shrink-0 items-center justify-center rounded-md border bg-s1 text-tx2 ${
+                  filter.superseded || filter.stale ? 'border-ac' : 'border-bd'
+                }`}
+              >
+                <EllipsisVertical size={18} aria-hidden="true" />
+              </button>
+            </>
+          ) : null}
+        </div>
+        {phone && more ? (
+          <Sheet title="Memory" label="Memory actions" onClose={() => setMore(false)}>
+            <button
+              type="button"
+              className={SHEET_ROW}
+              onClick={() => {
+                setMore(false);
+                setCreating({ supersedes: null });
+              }}
+            >
+              <Plus size={18} aria-hidden="true" className="shrink-0 text-tx2" />
+              New entry
+            </button>
+            <button
+              type="button"
+              className={SHEET_ROW}
+              disabled={exp.pending}
+              title="Write docs/vibemachine/*.md into the workspace repo"
+              onClick={() => {
+                setMore(false);
+                exp.run();
+              }}
+            >
+              <Download size={18} aria-hidden="true" className="shrink-0 text-tx2" />
+              {exp.pending ? 'Exporting…' : 'Export now'}
+            </button>
+            <p className={SHEET_LABEL}>Show</p>
+            {(
+              [
+                ['superseded', 'Superseded entries', filter.superseded],
+                ['stale', 'Stale entries', filter.stale],
+              ] as const
+            ).map(([k, label, on]) => (
+              <button
+                key={k}
+                type="button"
+                aria-pressed={on}
+                className={SHEET_ROW}
+                onClick={() => set(k, on ? null : '1')}
+              >
+                <span className="min-w-0 flex-1">{label}</span>
+                {on ? <Check size={18} aria-hidden="true" className="shrink-0 text-ac" /> : null}
+              </button>
+            ))}
+            {sort ? <div className="px-4 pt-2">{sort}</div> : null}
+          </Sheet>
+        ) : null}
+        {phone ? exp.dialog : null}
         {/* The kind chips wrap on phones too (VM-428): a sideways row hid 'Notes' off-screen with no cue. */}
-        <div className="flex flex-wrap gap-1.5 pb-0.5">
+        <div className={`flex flex-wrap gap-1.5 pb-0.5 ${phone ? 'hidden' : ''}`}>
           <Chip active={filter.kinds.length === ALL_KINDS.length} onClick={() => setKinds(allKinds(filter))}>
             All
           </Chip>
@@ -155,13 +246,13 @@ export function MemoryPage({ project }: { project: Project }) {
             </Chip>
           ))}
         </div>
-        {!filter.chosen && !filter.q.trim() && hidden.length ? (
+        {!phone && !filter.chosen && !filter.q.trim() && hidden.length ? (
           <p className="text-[12px] text-tx3" data-testid="memory-hidden-kinds">
             {`${hidden.map((k) => KIND_PLURAL[k]).join(' and ')} are hidden: turn on their chip to see them.`}
           </p>
         ) : null}
         {/* Superseded is a separate toggle, kept off the kind row so that row fits the column at 1280 (task 347). */}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={`flex flex-wrap items-center gap-2 ${phone ? 'hidden' : ''}`}>
           <Chip active={filter.superseded} onClick={() => set('superseded', filter.superseded ? null : '1')}>
             Superseded
           </Chip>
@@ -175,9 +266,7 @@ export function MemoryPage({ project }: { project: Project }) {
             New
           </Button>
         </div>
-        {loaded.length > 1 ? (
-          <SortBar fields={memorySortFields(filter.q)} sort={table.sort} onSort={table.toggle} />
-        ) : null}
+        {phone ? null : sort}
         <ul className="flex flex-col gap-1.5">
           {showState ? (
             <li>
@@ -185,7 +274,7 @@ export function MemoryPage({ project }: { project: Project }) {
                 type="button"
                 onClick={() => set('entry', 'state')}
                 aria-current={entryId === 'state' ? 'true' : undefined}
-                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left ${
+                className={`flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 py-2 text-left max-md:min-h-11 ${
                   entryId === 'state' ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
                 }`}
               >
@@ -279,7 +368,7 @@ function EntryRow({ memory: m, active, onOpen }: { memory: Memory; active: boole
       type="button"
       onClick={onOpen}
       aria-current={active ? 'true' : undefined}
-      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-left ${
+      className={`flex w-full min-w-0 flex-col gap-1 rounded-lg border px-3 py-2 text-left max-md:gap-0.5 ${
         active ? 'border-ac bg-s2' : 'border-bd bg-s1 hover:bg-s2'
       } ${superseded || stale ? 'opacity-60' : ''}`}
     >
@@ -694,39 +783,35 @@ function StateView({ project }: { project: Project }) {
 }
 
 function ExportButton({ project }: { project: Project }) {
+  const exp = useMemoryExport(project);
+  return (
+    <>
+      <Button onClick={exp.run} disabled={exp.pending} title="Write docs/vibemachine/*.md into the workspace repo">
+        <Download size={14} aria-hidden="true" />
+        {exp.pending ? 'Exporting…' : 'Export now'}
+      </Button>
+      {exp.dialog}
+    </>
+  );
+}
+
+/** "Export now" and its result dialog; phones start it from the ⋮ sheet (VM-1633). */
+function useMemoryExport(project: Project): { run: () => void; pending: boolean; dialog: ReactNode } {
   const [result, setResult] = useState<MemoryExportResult | null>(null);
   const exp = useMutation({
     mutationFn: () => api.ops.exportMemory({ params: { id: project.id } }) as Promise<MemoryExportResult>,
     onSuccess: setResult,
   });
-  return (
-    <>
-      <Button
-        onClick={() => exp.mutate()}
-        disabled={exp.isPending}
-        title="Write docs/vibemachine/*.md into the workspace repo"
-      >
-        <Download size={14} aria-hidden="true" />
-        {exp.isPending ? 'Exporting…' : 'Export now'}
-      </Button>
-      {result || exp.error ? (
-        <Dialog
-          title="Memory export"
-          onClose={() => {
-            setResult(null);
-            exp.reset();
-          }}
-          actions={
-            <Button
-              onClick={() => {
-                setResult(null);
-                exp.reset();
-              }}
-            >
-              Close
-            </Button>
-          }
-        >
+  const close = () => {
+    setResult(null);
+    exp.reset();
+  };
+  return {
+    run: () => exp.mutate(),
+    pending: exp.isPending,
+    dialog:
+      result || exp.error ? (
+        <Dialog title="Memory export" onClose={close} actions={<Button onClick={close}>Close</Button>}>
           {exp.error ? (
             <p className="text-red">{errorMessage(exp.error)}</p>
           ) : result ? (
@@ -742,7 +827,6 @@ function ExportButton({ project }: { project: Project }) {
             </>
           ) : null}
         </Dialog>
-      ) : null}
-    </>
-  );
+      ) : null,
+  };
 }

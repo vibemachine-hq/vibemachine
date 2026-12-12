@@ -1006,7 +1006,7 @@ function Swimlane({
       className="min-w-0 overflow-hidden rounded-lg border border-bd bg-s1"
     >
       <header
-        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-md:flex-wrap max-md:py-1"
+        className="flex min-w-0 items-center gap-x-2.5 gap-y-1 border-b border-bd py-1.5 pr-1.5 pl-3 max-md:flex-wrap max-md:gap-y-0 max-md:py-0 max-md:pr-0"
         style={{ borderLeft: `3px solid ${color}` }}
       >
         <LaneBadge lane={lane} />
@@ -1032,7 +1032,9 @@ function Swimlane({
                 title={`${lane.progress.done} of ${lane.progress.total} tasks done`}
               >{`${lane.progress.done}/${lane.progress.total} done`}</span>
               {tag ? (
-                <span className="rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2">{tag}</span>
+                <span className="rounded bg-s3 px-1.5 font-mono text-[11px] leading-[18px] text-tx2 max-md:hidden">
+                  {tag}
+                </span>
               ) : null}
             </>
           ) : (
@@ -1044,13 +1046,13 @@ function Swimlane({
           <Link
             to={settingsHref}
             aria-label={`Settings of lane ${lane.key}`}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:size-11 max-md:justify-center max-md:px-0"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-bd bg-s2 px-2 text-[12px] text-tx hover:bg-s3 max-md:hidden"
           >
             <Settings size={13} aria-hidden="true" />
             <span className="max-md:sr-only">Settings</span>
           </Link>
         ) : null}
-        {lane ? <LaneMenu project={project} lane={lane} /> : null}
+        {lane ? <LaneMenu project={project} lane={lane} settingsHref={settingsHref} /> : null}
       </header>
       {lane?.paused ? (
         <BlockerLine>
@@ -1090,7 +1092,16 @@ function BlockerLine({ children }: { children: ReactNode }) {
 }
 
 /** A lane's ⋮ menu: Run in this order (or back to by priority) and Close lane…. */
-function LaneMenu({ project, lane }: { project: Project; lane: LaneView }) {
+function LaneMenu({
+  project,
+  lane,
+  settingsHref,
+}: {
+  project: Project;
+  lane: LaneView;
+  /** Phones (VM-1633): the lane's Settings move from the header into this menu. */
+  settingsHref?: string | undefined;
+}) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [closing, setClosing] = useState(false);
@@ -1127,6 +1138,11 @@ function LaneMenu({ project, lane }: { project: Project; lane: LaneView }) {
       </button>
       {open ? (
         <div role="menu" className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-bd bg-s1 py-1 shadow-xl">
+          {settingsHref ? (
+            <Link to={settingsHref} role="menuitem" className={`${item} md:hidden`} onClick={() => setOpen(false)}>
+              Lane settings
+            </Link>
+          ) : null}
           <button
             type="button"
             role="menuitem"

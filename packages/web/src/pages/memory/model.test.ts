@@ -2,6 +2,8 @@ import type { Memory } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import { sortRows } from '../../ui/sort.js';
 import {
+  kindSelectValue,
+  kindsOfSelect,
   ALL_KINDS,
   allKinds,
   DEFAULT_KINDS,
@@ -115,5 +117,23 @@ describe('memory sort (VM-1129)', () => {
     expect(ids({ key: 'kind', dir: 'asc' })).toEqual(['b', 'a', 'c']);
     expect(ids({ key: 'match', dir: 'asc' }, 'x')).toEqual(['a', 'b', 'c']);
     expect(ids({ key: 'match', dir: 'desc' }, 'x')).toEqual(['c', 'b', 'a']);
+  });
+});
+
+describe('phone kind select (VM-1633)', () => {
+  const f = (q: string) => parseMemoryFilter(new URLSearchParams(q));
+  it('names the current pick', () => {
+    expect(kindSelectValue(f(''))).toBe('default');
+    expect(kindSelectValue(f('q=wal'))).toBe('all');
+    expect(kindSelectValue(f('kinds=state,decision,fact,run_summary,note'))).toBe('all');
+    expect(kindSelectValue(f('kinds=note'))).toBe('note');
+    expect(kindSelectValue(f('kind=fact'))).toBe('fact');
+    expect(kindSelectValue(f('kinds=decision,note'))).toBe('custom');
+  });
+  it('turns a pick into the kinds parameter', () => {
+    expect(kindsOfSelect('default')).toBeNull();
+    expect(kindsOfSelect('all')).toBe('state,decision,fact,run_summary,note');
+    expect(kindsOfSelect('run_summary')).toBe('run_summary');
+    expect(kindsOfSelect('custom')).toBeNull();
   });
 });

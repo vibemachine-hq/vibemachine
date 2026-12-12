@@ -74,6 +74,21 @@ export function allKinds(f: MemoryFilter): string | null {
   return f.kinds.length === ALL_KINDS.length ? null : ALL_KINDS.join(',');
 }
 
+/** The phone kind select's value (VM-1633): the defaults, every kind, one kind, or a chip mix made on a desktop. */
+export function kindSelectValue(f: MemoryFilter): 'default' | 'all' | 'custom' | MemoryKindKey {
+  if (!f.chosen) return f.q.trim() ? 'all' : 'default';
+  if (f.kinds.length === ALL_KINDS.length) return 'all';
+  if (f.kinds.length === 1) return f.kinds[0]!;
+  if (f.kinds.join(',') === DEFAULT_KINDS.join(',')) return 'default';
+  return 'custom';
+}
+
+/** The `kinds` URL value for a pick in the phone kind select (null = back to the defaults). */
+export function kindsOfSelect(value: string): string | null {
+  if (value === 'all') return ALL_KINDS.join(',');
+  return (ALL_KINDS as readonly string[]).includes(value) ? value : null;
+}
+
 /**
  * The kinds the entry list holds: the current state is the pinned "Project state" row, so `state` entries (its
  * history) are listed only when State is the one kind chosen.

@@ -34,6 +34,13 @@ test(
     const problems: string[] = [];
     page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
     const tag = info.project.name;
+    const phone = tag === 'phone';
+    // Phones keep sort and the graph in the toolbar's ⋮ sheet (VM-1633).
+    const sortAndGraph = async () => {
+      if (!phone) return;
+      await page.getByRole('button', { name: 'Sort and graph' }).click();
+      await expect(page.getByRole('dialog', { name: 'Sort and graph' })).toBeVisible();
+    };
     const post = async <T>(path: string, data: unknown, headers: Record<string, string> = {}): Promise<T> => {
       const r = await page.request.post(`${base()}/api/v1${path}`, { data, headers });
       expect(r.ok(), `POST ${path}: ${r.status()} ${await r.text()}`).toBe(true);
@@ -89,6 +96,24 @@ test(
       const rows = table.locator('article');
       await expect(rows.first()).toHaveAttribute('data-milestone', 'M4');
       await expect(rows.first()).toHaveAttribute('data-current', 'true');
+      if (phone) {
+        // Phones (VM-1633): one row per milestone, none expanded; View ▾ · search · ⋮ · + in one toolbar row, the
+        // first row high on the screen, and the acceptance opens in place.
+        await expect(rows.first().getByTestId('milestone-expanded')).toHaveCount(0);
+        const tops = await Promise.all(
+          [
+            page.getByRole('button', { name: 'View: Milestones' }),
+            page.getByLabel('Search milestones'),
+            page.getByRole('button', { name: 'Sort and graph' }),
+            page.getByRole('button', { name: 'New milestone' }),
+          ].map(async (l) => Math.round((await l.boundingBox())!.y)),
+        );
+        expect(new Set(tops).size, `toolbar on one row: ${tops}`).toBe(1);
+        const first = (await rows.first().boundingBox())!;
+        expect(first.y, 'first milestone from the top').toBeLessThanOrEqual(160);
+        expect(first.height, 'one 64 px row').toBeLessThanOrEqual(66);
+        await rows.first().getByRole('button', { name: 'Expand M4' }).click();
+      }
       await expect(rows.first().getByTestId('milestone-expanded')).toContainText('Step 4 works end to end');
       // Current 1 + open 15 + nothing left 2; Done (M1) is collapsed.
       await expect(rows).toHaveCount(18);
@@ -131,9 +156,11 @@ test(
       await page.getByLabel('Search milestones').fill('checkout');
       await expect(table.locator('article')).toHaveCount(1);
       await page.getByLabel('Search milestones').fill('');
+      await sortAndGraph();
       await page.getByRole('radio', { name: 'Progress' }).click();
       await expect(page).toHaveURL(/[?&]msort=progress/);
       await expect(table).not.toContainText('drag to reorder');
+      await sortAndGraph();
       await page.getByRole('radio', { name: 'Plan order' }).click();
       await expect(table).toContainText('drag to reorder');
     });
@@ -167,6 +194,7 @@ test(
       await expect(row.getByTestId('milestone-eta')).toHaveText(/^≈ \w{3} \d{1,2}/);
       await shot(page, info, 'milestones1023-forecast');
 
+      await sortAndGraph();
       await page.getByRole('button', { name: 'Dependency graph' }).click();
       await expect(page).toHaveURL(/[?&]graph=1/);
       const graph = page.getByRole('region', { name: 'Dependency graph' });

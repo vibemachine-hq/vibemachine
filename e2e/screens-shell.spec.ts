@@ -4,7 +4,7 @@
  * as wide as their options, VM-249), and the shell's flows — projects list, command palette and search, activity /
  * jobs / history, pins, self-update and sortable lists — one test per flow with the old per-task checks as steps.
  */
-import { expect, loadMs, test, type Page, type TestInfo } from './fixtures.js';
+import { expect, loadMs, test, type Locator, type Page, type TestInfo } from './fixtures.js';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
@@ -524,6 +524,57 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await drawer.getByRole('button', { name: 'Close task' }).click();
       await expect(drawer).toHaveCount(0);
     });
+    await step(page, 'phones: Runs, Memory and Lanes toolbars are one row with a sheet (VM-1633)', async () => {
+      const oneRow = async (locators: Locator[]) => {
+        const tops = await Promise.all(locators.map(async (l) => Math.round((await l.boundingBox())!.y)));
+        expect(new Set(tops).size, `one toolbar row: ${tops}`).toBe(1);
+      };
+      // Runs: All · Live · Failed + Filters (status, mode); the first run high on the screen.
+      await page.goto(`${base()}/projects/shop/runs`);
+      await settle(page);
+      const filters = page.getByRole('button', { name: /^Filters/ });
+      await oneRow([page.getByRole('radio', { name: 'All' }), page.getByRole('radio', { name: 'Failed' }), filters]);
+      expect((await page.locator('#main ul > li').first().boundingBox())!.y, 'first run').toBeLessThanOrEqual(160);
+      await filters.click();
+      const runSheet = page.getByRole('dialog', { name: 'Run filters' });
+      await runSheet.getByRole('button', { name: 'chat', exact: true }).click();
+      await expect(page).toHaveURL(/[?&]mode=chat/);
+      await page.keyboard.press('Escape');
+      await expect(runSheet).toHaveCount(0);
+      await expect(filters).toContainText('1');
+      await check(page, w, info, 'vm1633-runs');
+      // Memory: search · kinds · ⋮ (New, Export, Superseded, Stale, sort).
+      await page.goto(`${base()}/projects/shop/memory`);
+      await settle(page);
+      const kinds = page.getByRole('combobox', { name: 'Kinds' });
+      const more = page.getByRole('button', { name: 'More memory actions' });
+      await oneRow([page.getByLabel('Search memory'), kinds, more]);
+      expect((await page.locator('#main ul > li').first().boundingBox())!.y, 'first entry').toBeLessThanOrEqual(160);
+      await kinds.selectOption('all');
+      await expect(page).toHaveURL(/[?&]kinds=state%2Cdecision%2Cfact%2Crun_summary%2Cnote/);
+      await more.click();
+      const memSheet = page.getByRole('dialog', { name: 'Memory actions' });
+      await memSheet.getByRole('button', { name: 'Superseded entries' }).click();
+      await expect(page).toHaveURL(/[?&]superseded=1/);
+      await expect(memSheet.getByRole('button', { name: 'Superseded entries' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      await page.keyboard.press('Escape');
+      await check(page, w, info, 'vm1633-memory');
+      // Lanes: the lane controls sit in the View sheet, a lane's settings in its ⋮; the first lane card starts high.
+      await page.goto(`${base()}/projects/sync-music/board?view=lanes`);
+      await settle(page);
+      await expect(page.getByRole('region', { name: 'Lane controls' })).toHaveCount(0);
+      expect((await page.locator('section[aria-label^="Lane "]').first().boundingBox())!.y).toBeLessThanOrEqual(160);
+      await page.getByRole('button', { name: /^View:/ }).click();
+      const view = page.getByRole('dialog', { name: 'View' });
+      await expect(view.getByRole('region', { name: 'Lane controls' }).getByTestId('lanes-limit')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: 'Lane A menu' }).click();
+      await expect(page.getByRole('menuitem', { name: 'Lane settings' })).toHaveAttribute('href', /lane_settings=A/);
+      await check(page, w, info, 'vm1633-lanes');
+    });
   }
 
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
@@ -760,10 +811,16 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     ] as const) {
       await page.goto(`${base()}${path}`);
       await settle(page);
-      await page
-        .getByRole('button', { name: button, exact: button === 'New' })
-        .first()
-        .click();
+      if (button === 'New' && info.project.name === 'phone') {
+        // Phones (VM-1633): New sits in the memory toolbar's ⋮ sheet.
+        await page.getByRole('button', { name: 'More memory actions' }).click();
+        await page.getByRole('dialog', { name: 'Memory actions' }).getByRole('button', { name: 'New entry' }).click();
+      } else {
+        await page
+          .getByRole('button', { name: button, exact: button === 'New' })
+          .first()
+          .click();
+      }
       await check(page, w, info, name, sw(1));
     }
   });

@@ -343,6 +343,7 @@ export function BoardPage({
                         />
                       )
                     }
+                    viewExtra={view === 'lanes' ? lanesBar : null}
                     view={view}
                     filter={filter}
                     set={set}
@@ -359,7 +360,8 @@ export function BoardPage({
                   {view === 'lanes' ? (
                     // Board › Lanes has its lane controls on top (VM-1442), then the filter chips.
                     <>
-                      {lanesBar}
+                      {/* Phones keep the lane controls in the View sheet (VM-1633). */}
+                      {isPhone ? null : lanesBar}
                       <div className="flex flex-wrap items-center gap-2 empty:hidden">
                         <FilterChips filter={filter} msKey={msKey} set={set} clear={clearFilters} />
                       </div>
@@ -536,6 +538,7 @@ function useDismiss(open: boolean, close: () => void, root: RefObject<HTMLElemen
  */
 function Toolbar({
   lanes,
+  viewExtra,
   view,
   filter,
   set,
@@ -564,6 +567,8 @@ function Toolbar({
   onNew: () => void;
   /** The lanes strip: in the Filters sheet on phones (VM-1628). */
   lanes: ReactNode;
+  /** Board › Lanes' lane controls: in the View sheet on phones (VM-1633). */
+  viewExtra?: ReactNode;
 }) {
   const countText = count === total ? `${total} task${total === 1 ? '' : 's'}` : `${count} of ${total}`;
   const isPhone = useMediaQuery(PHONE_QUERY);
@@ -571,7 +576,7 @@ function Toolbar({
     // One 40 px row on phones (design VM-1598 §2): View ▾ · search with the count · Filters · +.
     return (
       <div className="flex min-w-0 items-center gap-2" data-testid="board-toolbar">
-        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} />
+        <ViewSheetButton view={view} set={set} prefs={prefs} setPrefs={setPrefs} extra={viewExtra} />
         <label className="relative flex min-w-0 flex-1 items-center">
           <Search size={14} className="pointer-events-none absolute left-2.5 text-tx3" aria-hidden="true" />
           <input
@@ -932,11 +937,13 @@ function ViewSheetButton({
   set,
   prefs,
   setPrefs,
+  extra,
 }: {
   view: BoardView;
   set: (key: string, value: string | null) => void;
   prefs: BoardPrefs;
   setPrefs: (p: BoardPrefs) => void;
+  extra?: ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -971,6 +978,12 @@ function ViewSheetButton({
               </button>
             ))}
           </div>
+          {extra ? (
+            <div className="flex flex-col gap-1.5 px-4 pt-3">
+              <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Lanes</span>
+              {extra}
+            </div>
+          ) : null}
           <div className="flex flex-col gap-1.5 px-4 pt-3">
             <span className="text-[11px] font-semibold tracking-wide text-tx3 uppercase">Cards</span>
             <Segmented<Density>
