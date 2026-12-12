@@ -1481,7 +1481,10 @@ function Column({
           </button>
         ) : null}
       </header>
-      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 land:gap-1.5 land:p-1.5 max-md:px-0 max-md:pt-0 max-md:pb-2 md:overflow-y-auto md:overscroll-contain">
+      <div
+        data-testid="column-scroll"
+        className="flex min-h-0 flex-1 flex-col gap-2 p-2 land:gap-1.5 land:p-1.5 max-md:px-0 max-md:pt-0 max-md:pb-2 md:overflow-y-auto md:overscroll-contain"
+      >
         {phoneDone === 'folded' ? null : (
           <DropZone
             zone={column}

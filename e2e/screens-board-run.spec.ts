@@ -1310,7 +1310,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     const scroll = () =>
       page.evaluate(() => {
         const main = document.getElementById('main')!;
-        const list = document.querySelector('section[data-column="todo"] .overflow-y-auto')!;
+        const list = document.querySelector('section[data-column="todo"] [data-testid="column-scroll"]')!;
         return {
           page: main.scrollHeight - main.clientHeight,
           doc: document.documentElement.scrollHeight - document.documentElement.clientHeight,
@@ -1324,7 +1324,7 @@ test('board: lanes, columns and the research side mode', async ({ page }, info) 
     await check(page, w, info, 'board-long-column');
     // Scrolled half-way and to the end: still no overlap.
     for (const at of [0.5, 1]) {
-      await todo.locator('.overflow-y-auto').evaluate((el, f) => (el.scrollTop = el.scrollHeight * f), at);
+      await todo.getByTestId('column-scroll').evaluate((el, f) => (el.scrollTop = el.scrollHeight * f), at);
       await page.waitForTimeout(100);
       expect((await overlaps()).bad).toBe(0);
     }
@@ -2245,7 +2245,7 @@ test('board: task drawer, task page and pause points', { tag: '@smoke' }, async 
       await expect(working).toHaveCount(3);
       await expect(working.and(page.locator('[data-owner-wait]'))).toHaveCount(0);
       const toBottom = async () => {
-        await col.locator('.overflow-y-auto').evaluate((el) => (el.scrollTop = el.scrollHeight));
+        await col.getByTestId('column-scroll').evaluate((el) => (el.scrollTop = el.scrollHeight));
         await page.waitForTimeout(100);
       };
       const note = waiting.getByTestId('owner-wait-note').first();
