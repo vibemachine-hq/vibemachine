@@ -1382,6 +1382,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         'VIBEM_TEST_FAKE_SELF_UPDATE=1',
         'VIBEM_NODE_DATA=/data/node',
         'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=40000',
+        // Runs the node does not re-adopt (like host runs, VM-1661): an update waits for them.
+        'VIBEM_TEST_FAKE_RUNTIME_ADOPT=0',
       ];
       interface FollowRow extends NodeRow {
         build: string | null;

@@ -255,7 +255,11 @@ export async function nodeMain(argv: readonly string[], io: NodeMainIO): Promise
       );
       replay = {
         // Sessions on disk (VM-1661): a restarted node re-adopts them like run containers.
-        runtime: new ReplayRuntime(mode, join(nodeDataDirPath(io.env), 'replay')),
+        // `VIBEM_TEST_FAKE_RUNTIME_ADOPT=0` keeps them in memory: runs that are not adopted, like host runs.
+        runtime: new ReplayRuntime(
+          mode,
+          io.env.VIBEM_TEST_FAKE_RUNTIME_ADOPT === '0' ? undefined : join(nodeDataDirPath(io.env), 'replay'),
+        ),
         workspace: replayWorkspace(join(nodeDataDirPath(io.env), 'workspaces')),
         toolRegistry: replayTools.registry,
         toolInstaller: replayTools.installer,

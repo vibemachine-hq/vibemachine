@@ -58,7 +58,7 @@ describe('SessionSecrets.forRun adopt (VM-1661)', () => {
       sources: [
         (r) => {
           seen.push(r);
-          return r.adopt ? {} : { VIBEM_TOKEN: 'fresh' };
+          return r.adopt ? ({} as Record<string, string>) : { VIBEM_TOKEN: 'fresh' };
         },
       ],
     });

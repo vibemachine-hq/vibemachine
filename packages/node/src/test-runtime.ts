@@ -6,7 +6,8 @@
  * stamp. Refused unless `VIBEM_TESTING=1` is set too: a production node never fakes its runs by a stray variable.
  * `VIBEM_TEST_FAKE_RUNTIME_DELAY_MS` holds each session that long before its output (placement tests need busy nodes).
  * `VIBEM_TEST_FAKE_RUNTIME_LINE_MS` spaces its lines (VM-1661: the cluster test restarts the node in the middle; the
- * sessions live in the data dir, so the restarted node re-adopts them like run containers).
+ * sessions live in the data dir, so the restarted node re-adopts them like run containers; `VIBEM_TEST_FAKE_RUNTIME_ADOPT=0`
+ * keeps them in memory: they end with the process, like host runs).
  *
  * `VIBEM_TEST_FAKE_RUNTIME=scripted` (task VM-1546) is the scripted variant: sessions are node child processes
  * ({@link ProcessRuntime}) of the mock provider CLIs (`@vibem/agent-adapters/testkit`, installed as tool version
@@ -91,12 +92,16 @@ export class ReplayRuntime implements Runtime {
   readonly started: RuntimeSpec[] = [];
   private readonly lines: string[];
 
+  /** Re-adopts a session of a previous process; only with a state dir (without one the sessions end with the process). */
+  readonly adopt?: (id: string, opts?: { skipLines?: number }) => Promise<RuntimeHandle & { running: boolean }>;
+
   constructor(
     private readonly mode: FakeRunMode,
     private readonly stateDir?: string,
     private readonly now: () => number = Date.now,
   ) {
     this.lines = mode.transcript.split('\n').filter((l) => l.trim());
+    if (stateDir) this.adopt = (id, opts) => this.adoptSession(id, opts);
   }
 
   async start(spec: RuntimeSpec): Promise<RuntimeHandle> {
@@ -117,7 +122,10 @@ export class ReplayRuntime implements Runtime {
     };
   }
 
-  async adopt(id: string, opts: { skipLines?: number } = {}): Promise<RuntimeHandle & { running: boolean }> {
+  private async adoptSession(
+    id: string,
+    opts: { skipLines?: number } = {},
+  ): Promise<RuntimeHandle & { running: boolean }> {
     const session = this.live.get(id) ?? (await this.load(id));
     if (!session) throw new Error(`no replay session ${id}`);
     this.live.set(id, session);

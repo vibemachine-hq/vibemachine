@@ -71,13 +71,15 @@ describe('replay mode (VM-266)', () => {
       // The node process dies; a new one finds the session, due lines by the clock.
       const second = new ReplayRuntime(mode, root, () => now);
       expect((await second.list()).map((i) => [i.id, i.runId, i.state])).toEqual([['replay-01R1', '01R1', 'running']]);
-      const adopted = await second.adopt('replay-01R1', { skipLines: 1 });
+      const adopted = await second.adopt!('replay-01R1', { skipLines: 1 });
       expect(adopted.running).toBe(true);
       now = 1_200; // all lines due (100 + 2 × 50)
       expect(await collect(adopted)).toEqual(['l2', 'l3']);
       expect(await adopted.wait()).toEqual({ exitCode: 0, killed: false });
       expect(await second.list()).toEqual([]);
-      await expect(new ReplayRuntime(mode, root).adopt('replay-01R1')).rejects.toThrow(/no replay session/);
+      await expect(new ReplayRuntime(mode, root).adopt!('replay-01R1')).rejects.toThrow(/no replay session/);
+      // Without a state dir the sessions end with the process: nothing to re-adopt (like host runs).
+      expect(new ReplayRuntime(mode).adopt).toBeUndefined();
     } finally {
       await rm(root, { recursive: true, force: true });
     }
