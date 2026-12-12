@@ -2352,6 +2352,18 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   task goes to review unmerged and its work merges when the run ends. Outside runs, in other run modes and without a
   clone plan the command is the plain review as before. The dev harness's hand-over step teaches the loop. The MCP
   `review_task` tool exposes `integrate` but runs no git: agents on MCP only use the CLI for this step.
+- **After per-task merges (task VM-1605, proposal VM-1592 §4.1 "What stays"):** the run-end merge of a dev run still
+  runs and carries only the leftovers (commits after the last per-task merge: handoff edits, a stopped or limited run's
+  partial work); when nothing is left it answers `up_to_date` and the run branch is deleted (providers that keep an
+  unmerged head get `deleteMergedBranch`). A failed run still does not merge, but loses at most its current task. Only
+  a run-end conflict files the fallback merge task, whose description names the tasks merged on review already, and
+  only it pauses lanes (§17.35); a per-task 409 publishes `task.merge_conflict {task_id, key, run_id, repo, base,
+  files}` and nothing else. A lost run's salvage (VM-528) files a merge task only for the commits after the newest
+  one its reviews merged (the node lists them newest first; all of them when none is listed), and its tasks merged on
+  review neither wait for that task nor for the salvage: they are test work at once. Merge runs therefore see only
+  leftovers. Test, merge, research and design runs keep the run-end merge. The cycle measures count per-task merges
+  (`task.merged` repos + `task.merge_conflict`, `waited_ms` request → result) and, beside them, fallback merge tasks
+  (run-end conflicts of dev runs); both stay `null` in a window without per-task merges.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request
@@ -2432,9 +2444,11 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   any review → ready (reject, release after a lost run, a reopened parent). A gate session (`test_role = gate`) fails
   when it ends `failed` or `lost`; tasks released after a failure are the `released` moves of a run that ended
   `failed` or `lost`. Also merge runs (count, per week, minutes, tasks each), tasks per dev run and the context share
-  at the end of dev runs (`context_tokens / context_window`). Percentiles are nearest rank. The workflow v2 measures
-  (per-task merge attempts and latency, fallback merge tasks, cycle time, minutes dev idled on a full cycle) are
-  present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
+  at the end of dev runs (`context_tokens / context_window`). Percentiles are nearest rank. Per-task merges (VM-1605):
+  `merges` = merged repos (`task.merged`) + conflicts (`task.merge_conflict`), `attempts_over_one` = tasks with a
+  conflict, `latency_minutes` = the review's request → result (`waited_ms`, queue wait included); fallback merge tasks =
+  run-end conflicts of dev runs; both `null` in a window without per-task merges. The other workflow v2 measures
+  (cycle time, minutes dev idled on a full cycle) are present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
   reproduces the proposal's baseline: 65 merge runs, 66 conflicts in 348 run-end merges (19 %), review → verified
   median 1.0 h, p90 2.5 h.
 
@@ -5681,7 +5695,8 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   (lanes go on beside it; the main stream's next dev run waits for it). A due
   test session starts only once no other run of the project is active, and nothing starts beside it. Manual starts
   may name a lane (`POST /projects/:id/runs {lane}`, dev only); a task of an open lane implies it. A lane's `node` is
-  the run's default node, its `model` applies like a task `model_override` (which still wins). A merge conflict
+  the run's default node, its `model` applies like a task `model_override` (which still wins). A run-end merge
+  conflict (the fallback merge task; never a per-task 409 at review, which the run resolves itself, VM-1605)
   pauses the run's lane and every open lane owning a conflicting file (`lane.paused`) until the branch of the run that
   worked on the merge task lands in its merge branch — every repo merged, no conflict or error — (`lane.resumed`
   "<KEY> merged into main", VM-480; the merge task keeps its review and test verification), or, as a fallback (branch

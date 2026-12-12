@@ -270,7 +270,8 @@ export class MergeService {
    * (`up_to_date`).
    */
   integrateTask(run: Run, task: Task, items: readonly IntegrateItem[]): Promise<TaskIntegration[]> {
-    return this.enqueue(run.project_id, () => this.integrate(run, task, items));
+    const asked = this.opts.now?.() ?? Date.now();
+    return this.enqueue(run.project_id, () => this.integrate(run, task, items, asked));
   }
 
   /** Runs `job` after the project's queued merges (one project at a time). */
@@ -379,6 +380,17 @@ export class MergeService {
         result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
       }
       const merge: RepoMerge = { repo: repo.name, branch, base: repo.merge_to, result };
+      // Nothing left after the per-task merges (VM-1605): providers keep a head they did not merge, so the run branch
+      // is dropped here (once `merge_to` contains it; builtin and node merges dropped it already).
+      if (result.status === 'up_to_date' && remote && git.deleteMergedBranch && !this.terminals.has(run.id)) {
+        await git.deleteMergedBranch({ repo: remote, branch, base: repo.merge_to }).catch((err: unknown) =>
+          this.opts.log?.('run branch cleanup failed', {
+            run_id: run.id,
+            branch,
+            error: err instanceof Error ? err.message : String(err),
+          }),
+        );
+      }
       if (result.status === 'conflict') {
         merge.task = this.conflictTask(fresh, repo, branch, result.files, keys);
         try {
@@ -641,7 +653,12 @@ export class MergeService {
    * run resolves it and reviews again. Untrusted runs, `pull_request` repos and repos VibeMachine cannot merge itself
    * are not merged now; their work merges when the run ends, as before.
    */
-  private async integrate(run: Run, task: Task, items: readonly IntegrateItem[]): Promise<TaskIntegration[]> {
+  private async integrate(
+    run: Run,
+    task: Task,
+    items: readonly IntegrateItem[],
+    asked: number,
+  ): Promise<TaskIntegration[]> {
     const { repos } = this.opts;
     const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
     const fresh = (repos.runs.get(run.id) as Run | undefined) ?? run;
@@ -742,6 +759,23 @@ export class MergeService {
           `conflicts with ${repo.merge_to} (${result.files.length} files): the run resolves it`,
         );
         out.push({ repo: repo.name, status: 'conflict', files: result.files });
+        // Counted by the cycle stats (VM-1605): per-task conflicts the run resolves itself, never a merge task.
+        this.opts.events?.publish({
+          type: 'task.merge_conflict',
+          actor: `run:${run.id}`,
+          project_id: run.project_id,
+          run_id: run.id,
+          task_id: task.id,
+          summary: `${task.key}: ${branch} (${repo.name}) conflicts with ${repo.merge_to}; the run resolves it`,
+          data: {
+            task_id: task.id,
+            key: task.key,
+            run_id: run.id,
+            repo: repo.name,
+            base: repo.merge_to,
+            files: result.files.slice(0, 200),
+          },
+        });
         continue;
       }
       if (result.status === 'missing' || result.status === 'error') {
@@ -779,6 +813,7 @@ export class MergeService {
           key: task.key,
           run_id: run.id,
           repos: landed.map((m) => ({ repo: m.repo, base: m.base, status: m.status, sha: m.sha, paths: m.paths })),
+          waited_ms: Math.max(0, (this.opts.now?.() ?? Date.now()) - asked),
         },
       });
     }
@@ -808,6 +843,7 @@ export class MergeService {
             ? `Workspace terminal ${run.id} pushed \`${branch}\` to repo `
             : `Run ${run.id} (${run.mode}${keys.length ? `, ${keys.join(', ')}` : ''}) pushed \`${branch}\` to repo `) +
           `\`${repo.name}\`, which does not merge cleanly into \`${repo.merge_to}\`; \`${repo.merge_to}\` is unchanged.\n\n` +
+          this.mergedNote(run, repo.name) +
           `Files the branch changes (the conflicts are among them):\n` +
           files
             .slice(0, 50)
@@ -831,6 +867,21 @@ export class MergeService {
   }
 
   /**
+   * Which of the run's tasks merged into `repo` on review already (VM-1605): the merge task carries only the commits
+   * after them (the leftovers); empty when none did.
+   */
+  private mergedNote(run: Run, repo: string): string {
+    if (this.terminals.has(run.id)) return '';
+    const keys = run.task_ids
+      .map((id) => this.opts.repos.tasks.get(id))
+      .filter((t) => t?.merged?.[repo]?.run_id === run.id)
+      .map((t) => t!.key);
+    return keys.length
+      ? `${keys.join(', ')} merged into it on review already: only the commits after them are left to merge.\n\n`
+      : '';
+  }
+
+  /**
    * The run's tasks in `review` wait for the merge task of its conflicting branch (VM-529): their work is not on
    * `merge_to` until it is merged, so a test run must not verify them before (a dependency in review/done unblocks).
    */
@@ -841,7 +892,7 @@ export class MergeService {
       const t = repos.tasks.get(id);
       if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
       // Its work in this repo is on the merge branch already (merged on review, VM-1603): nothing to wait for.
-      if (repo && t.merged?.[repo]) continue;
+      if (repo && t.merged?.[repo]?.run_id === run.id) continue;
       repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] });
     }
   }

@@ -10,7 +10,7 @@ import { SessionSecrets } from '../secrets/session.js';
 import { SecretVault } from '../secrets/vault.js';
 import { reopenUnmergedReview } from '../tasks/release.js';
 import { TaskService } from '../tasks/service.js';
-import { RunSalvage, SALVAGE_WINDOW_MS, salvageTokenName } from './salvage.js';
+import { leftoverCommits, RunSalvage, SALVAGE_WINDOW_MS, salvageTokenName } from './salvage.js';
 
 let mdb: MasterDatabase;
 let events: EventBus;
@@ -207,6 +207,55 @@ describe('RunSalvage (VM-155)', () => {
     mdb.repos.runs.update(lost.id, { status: 'lost' } as never);
     salvage.onSalvaged(node.id, msg);
     expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toHaveLength(1);
+  });
+
+  it('per-task merges (VM-1605): only commits after the last merged one become a merge task; merged tasks need none', () => {
+    const { node, project, task, mk } = setup();
+    salvage = new RunSalvage({
+      repos: mdb.repos,
+      events,
+      now: () => clock,
+      tasks: new TaskService({ db: mdb, events }),
+    });
+    const tasks = new TaskService({ db: mdb, events });
+    const lost = mk('lost');
+    const merged = mdb.repos.tasks.create({ project_id: project.id, title: 'Merged on review' } as never);
+    const [c1, c2, c3] = ['1', '2', '3'].map((d) => d.repeat(40));
+    mdb.repos.tasks.update(merged.id, {
+      status: 'review',
+      merged: { workspace: { sha: c2!, at: new Date(T0).toISOString(), run_id: lost.id, base: 'main', paths: [] } },
+    } as never);
+    mdb.repos.runs.update(lost.id, { task_ids: [merged.id, task.id] } as never);
+    const branch = `vibem/run-${lost.id}`;
+    // A merged review task of a lost run is test work at once (before and after the salvage).
+    expect(tasks.next(project.id, 'test').task?.id).toBe(merged.id);
+    const report = (commits: string[]) => ({
+      type: 'run.salvaged' as const,
+      run_id: lost.id,
+      at: new Date(T0).toISOString(),
+      pushed: [{ repo: 'workspace', branch, commits: commits.map((sha) => ({ sha, message: `c ${sha[0]}` })) }],
+      errors: [],
+    });
+    // Nothing after the merged commit (newest first): no merge task.
+    salvage.onSalvaged(node.id, report([c2!, c1!]));
+    expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toEqual([]);
+    expect((mdb.repos.inbox.list({} as never) as InboxItem[])[0]!.context).toContain('nothing is left to merge');
+    // A leftover commit: a merge task for it alone; the merged task does not wait for it.
+    mdb.repos.runs.update(lost.id, { status: 'lost' } as never);
+    salvage.onSalvaged(node.id, report([c3!, c2!, c1!]));
+    const merge = mdb.repos.tasks.list(project.id).find((t) => t.type === 'merge')!;
+    expect(merge.description).toContain('1 commit,');
+    expect(merge.description).toContain('c 3');
+    expect(merge.description).not.toContain('c 1');
+    expect(mdb.repos.tasks.get(merged.id)!.depends_on).toEqual([]);
+    expect(tasks.next(project.id, 'test').task?.id).toBe(merged.id);
+  });
+
+  it('leftoverCommits keeps the commits newer than the newest merged one, all when none is listed', () => {
+    const c = (sha: string) => ({ sha });
+    expect(leftoverCommits([c('d'), c('c'), c('b'), c('a')], ['a', 'c'])).toEqual([c('d')]);
+    expect(leftoverCommits([c('b'), c('a')], ['x'])).toEqual([c('b'), c('a')]);
+    expect(leftoverCommits([c('b')], ['b'])).toEqual([]);
   });
 
   it('a dev task put back to ready when its run was lost returns to review behind the salvage merge task (VM-632)', () => {

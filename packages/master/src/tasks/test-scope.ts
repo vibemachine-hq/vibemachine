@@ -151,6 +151,8 @@ export function unmergedReview(
       continue;
     }
     if (r.status !== 'lost') continue;
+    // Merged on review before the run was lost (VM-1605): its work is on the merge branch, salvage or not.
+    if (mergedByRun(task, r)) continue;
     const ended = Date.parse(r.ended_at ?? r.created_at);
     if (!Number.isFinite(ended) || now - ended > LOST_SALVAGE_GRACE_MS) continue;
     const salvaged = task.depends_on.some((id) => {

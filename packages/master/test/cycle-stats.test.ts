@@ -274,6 +274,43 @@ describe('cycle stats (task VM-1600)', () => {
     expect(s.gate_sessions).toEqual({ sessions: 3, failed: 2, failed_per_week: 2 });
     expect(s.released_after_failure).toEqual({ failed_runs: 4, tasks: 3, per_failed_run: 0.75 });
   });
+
+  it('per-task merges vs fallback merge tasks (VM-1605)', () => {
+    const p = project();
+    const dev = seedRun(p.id, { minutes: 50 });
+    const merged = (task: string, hoursAgo: number, repos: number, waited?: number) =>
+      seedEvent(
+        p.id,
+        'task.merged',
+        hoursAgo,
+        { run_id: dev, task_id: task },
+        {
+          repos: Array.from({ length: repos }, (_, i) => ({ repo: `r${i}` })),
+          ...(waited === undefined ? {} : { waited_ms: waited }),
+        },
+      );
+    const conflict = (task: string, hoursAgo: number) =>
+      seedEvent(p.id, 'task.merge_conflict', hoursAgo, { run_id: dev, task_id: task }, { repo: 'r0', files: ['a'] });
+    merged('A', 5, 1, 30_000);
+    conflict('B', 4);
+    conflict('B', 3.5);
+    merged('B', 3, 2, 90_000);
+    merged('C', 2, 1); // an older record without waited_ms
+    merged('D', 9 * 24, 1, 60_000); // outside the window
+    // Run-end merges: a dev conflict is a fallback merge task, a test run's is not.
+    merge(p.id, dev, 1, true);
+    merge(p.id, dev, 1);
+    merge(p.id, seedRun(p.id, { mode: 'test' }), 1, true);
+    const s = stats(p.id);
+    expect(s.per_task_merges).toEqual({
+      merges: 6,
+      conflicts: 2,
+      rate: 0.333,
+      attempts_over_one: 1,
+      latency_minutes: { median: 0.5, p75: 1.5, p90: 1.5, max: 1.5 },
+    });
+    expect(s.fallback_merge_tasks).toEqual({ count: 1, per_week: 1 });
+  });
 });
 
 describe('GET /projects/:id/cycle/stats (task VM-1600)', () => {

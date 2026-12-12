@@ -178,7 +178,9 @@ export class RunSalvage {
         : 'The run had no tasks.',
       merges.length
         ? `Merge task${merges.length === 1 ? '' : 's'} ${merges.map((m) => m.key).join(', ')} merge${merges.length === 1 ? 's' : ''} the salvaged branch (a merge run, like a conflict); the run's tasks in review wait for ${merges.length === 1 ? 'it' : 'them'} before a test run verifies them.${run.mode === 'merge' ? " The branch holds the lost merge run's resolution: the next merge run merges it instead of resolving the conflicts again." : ''}`
-        : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.',
+        : msg.pushed.every((p) => this.unmerged(run, p).commits.length === 0)
+          ? "Its tasks' reviews merged this work already (per-task merge): nothing is left to merge."
+          : 'The branch is not merged automatically (a lost run was not finished): the next run on the task merges it, or merge it by hand.',
       ...(msg.errors.length ? ['Not saved:', ...msg.errors.map((e) => `- ${e}`)] : []),
     ];
     const title = `Work of lost ${runLabel(run)} saved on ${msg.pushed.map((p) => p.branch)[0]}`.slice(0, 200);
@@ -217,6 +219,23 @@ export class RunSalvage {
     return (['queued', 'starting', 'running', 'idle'] as const).some((status) =>
       this.opts.repos.runs.list({ project_id: projectId, status }).some((r) => r.task_ids.includes(taskId)),
     );
+  }
+
+  /** The salvaged commits of `pushed` the run's reviews did not merge per task, and the tasks that merged (VM-1605). */
+  private unmerged(
+    run: Run,
+    pushed: NodeRunSalvagedMessage['pushed'][number],
+  ): { commits: NodeRunSalvagedMessage['pushed'][number]['commits']; mergedIds: Set<string> } {
+    const merged = run.task_ids
+      .map((id) => this.opts.repos.tasks.get(id))
+      .filter((t): t is NonNullable<typeof t> => t?.merged?.[pushed.repo]?.run_id === run.id);
+    return {
+      commits: leftoverCommits(
+        pushed.commits,
+        merged.map((t) => t.merged![pushed.repo]!.sha),
+      ),
+      mergedIds: new Set(merged.map((t) => t.id)),
+    };
   }
 
   /**
@@ -258,9 +277,13 @@ export class RunSalvage {
     }
     const create = this.opts.tasks?.create.bind(this.opts.tasks);
     if (!create) return [];
-    for (const p of msg.pushed) {
-      const repo = repos.repos.list(run.project_id).find((r) => r.name === p.repo);
-      if (!repo || repo.readonly || repo.role === 'reference' || p.commits.length === 0) continue;
+    for (const pushed of msg.pushed) {
+      const repo = repos.repos.list(run.project_id).find((r) => r.name === pushed.repo);
+      if (!repo || repo.readonly || repo.role === 'reference') continue;
+      // Only what the run's reviews did not merge (VM-1605): its tasks merged on review are test work at once.
+      const { commits, mergedIds } = this.unmerged(run, pushed);
+      const p = { ...pushed, commits };
+      if (p.commits.length === 0) continue;
       const title = mergeTaskTitle(p.branch, repo.merge_to, repo.name);
       try {
         const open = repos.tasks
@@ -304,7 +327,7 @@ export class RunSalvage {
         // the merge. Not when a run picked one up meanwhile.
         for (const id of run.task_ids) {
           const t = repos.tasks.get(id);
-          if (!t || t.depends_on.includes(task.id)) continue;
+          if (!t || t.depends_on.includes(task.id) || mergedIds.has(t.id)) continue;
           if (t.status === 'review') {
             repos.tasks.update(t.id, { depends_on: [...t.depends_on, task.id] });
           } else if (reopened.has(t.id) && t.status === 'ready' && !this.heldByActiveRun(t.project_id, t.id)) {
@@ -337,4 +360,14 @@ export class RunSalvage {
     }
     return out;
   }
+}
+
+/**
+ * The salvaged commits (newest first, as the node lists them) after the newest one a review merged per task
+ * (VM-1605): those before it are in `merge_to` already. All of them when no merged sha is among them.
+ */
+export function leftoverCommits<C extends { sha: string }>(commits: readonly C[], mergedShas: readonly string[]): C[] {
+  const merged = new Set(mergedShas);
+  const at = commits.findIndex((c) => merged.has(c.sha));
+  return at === -1 ? [...commits] : commits.slice(0, at);
 }

@@ -143,6 +143,22 @@ export const EVENT_PAYLOADS = new EventPayloadRegistry()
             paths: z.array(z.string()),
           }),
         ),
+        /** Milliseconds from the review's merge request to its result, queue wait included (VM-1605). */
+        waited_ms: z.int().optional(),
+      }),
+    ),
+  )
+  // A dev run's per-task merge conflicted with `merge_to` (task VM-1605): the run resolves it and reviews again.
+  .define(
+    v1(
+      'task.merge_conflict',
+      loose({
+        task_id: Ulid,
+        key: z.string(),
+        run_id: Ulid,
+        repo: z.string(),
+        base: z.string(),
+        files: z.array(z.string()),
       }),
     ),
   )

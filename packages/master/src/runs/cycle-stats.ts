@@ -11,6 +11,7 @@ import type { CYCLE_LENGTH_BUCKETS } from '@vibem/shared';
 import { type CycleStats, type RunMode } from '@vibem/shared';
 import type {
   CycleMergeRow,
+  CyclePerTaskRow,
   CycleRunRow,
   CycleTaskMoveRow,
   CycleStatsRepository,
@@ -137,6 +138,37 @@ function devRunStats(runs: readonly CycleRunRow[]): CycleStats['dev_runs'] {
   };
 }
 
+/**
+ * Per-task merges at review (VM-1605) and the fallback merge tasks beside them: both null while the window holds no
+ * per-task merge (workflow v1 windows stay comparable). A merge counts per merged repo; a conflict is one 409 the run
+ * resolved itself; `attempts_over_one` = tasks that conflicted at least once; latency = request to result, queue wait
+ * included. Fallback merge tasks = run-end conflicts of dev runs (each files or reuses a merge task).
+ */
+function perTaskStats(
+  rows: readonly CyclePerTaskRow[],
+  merges: readonly CycleMergeRow[],
+  perWeek: (n: number) => number,
+): Pick<CycleStats, 'per_task_merges' | 'fallback_merge_tasks'> {
+  if (!rows.length) return { per_task_merges: null, fallback_merge_tasks: null };
+  const landed = rows.filter((r) => !r.conflict).reduce((n, r) => n + r.repos, 0);
+  const conflicts = rows.filter((r) => r.conflict).length;
+  const total = landed + conflicts;
+  const fallback = merges.filter((m) => m.conflict && m.mode === 'dev').length;
+  return {
+    per_task_merges: {
+      merges: total,
+      conflicts,
+      rate: ratio(conflicts, total),
+      attempts_over_one: new Set(rows.filter((r) => r.conflict).map((r) => r.task_id)).size,
+      latency_minutes: spread(
+        rows.filter((r) => !r.conflict && r.waited_ms !== null).map((r) => r.waited_ms! / 60_000),
+        2,
+      ),
+    },
+    fallback_merge_tasks: { count: fallback, per_week: perWeek(fallback) },
+  };
+}
+
 export interface CycleWindow {
   since: string;
   until: string;
@@ -152,7 +184,12 @@ export function cycleWindow(days: number, until: string | undefined, now: number
 /** The measures from the rows of one window (`moves` may start up to {@link REVIEW_LOOKBACK_DAYS} before it). */
 export function cycleStats(
   window: CycleWindow,
-  rows: { runs: readonly CycleRunRow[]; merges: readonly CycleMergeRow[]; moves: readonly CycleTaskMoveRow[] },
+  rows: {
+    runs: readonly CycleRunRow[];
+    merges: readonly CycleMergeRow[];
+    moves: readonly CycleTaskMoveRow[];
+    perTask?: readonly CyclePerTaskRow[];
+  },
 ): CycleStats {
   const { runs, merges, moves } = rows;
   const perWeek = (n: number) => round((n * 7) / window.days, 1);
@@ -185,9 +222,8 @@ export function cycleStats(
     dev_runs: devRunStats(runs),
     gate_sessions: { sessions: gate.length, failed: gateFailed, failed_per_week: perWeek(gateFailed) },
     released_after_failure: { failed_runs: failedRuns, tasks: released, per_failed_run: ratio(released, failedRuns) },
-    // Workflow v2 measures (per-task merges, fallback merge tasks, cycle time, dev idle): null until recorded.
-    per_task_merges: null,
-    fallback_merge_tasks: null,
+    ...perTaskStats(rows.perTask ?? [], merges, perWeek),
+    // Workflow v2 measures recorded by later tasks (cycle time, dev idle): null until then.
     cycle_time_hours: null,
     dev_idle_minutes: null,
   };
@@ -205,5 +241,6 @@ export function projectCycleStats(
     runs: repo.endedRuns(projectId, window.since, window.until),
     merges: repo.runMerges(projectId, window.since, window.until),
     moves: repo.taskMoves(projectId, lookback, window.until),
+    perTask: repo.perTaskMerges(projectId, window.since, window.until),
   });
 }

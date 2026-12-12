@@ -4794,3 +4794,15 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   runs outside the workspace's git); the harness teaches the CLI. The acceptance's scripted cluster IT with two merged
   tasks was not run in the dev run (the cluster IT runs only for node work and needs Docker); the scripted `replay-dev`
   scenario already calls `vibem task review`, so it exercises the new path with one task.
+- 2026-12-12 (task VM-1605, workflow v2, proposal VM-1592 §4.1 "What stays"): **the run-end merge carries only the
+  leftovers.** No new mechanism was needed for the merge itself: the run branch already contains what merged on
+  review, so the provider merges only the newer commits or answers `up_to_date`. Choices made here: on `up_to_date`
+  the master deletes the run branch through `deleteMergedBranch` (Gitea, GitHub, GitLab and Bitbucket keep a head they
+  did not merge; builtin and node merges dropped it already). A per-task 409 publishes `task.merge_conflict` for the
+  measures but never calls the lane-pause hook. A salvaged branch's leftovers are the commits the node lists before
+  the newest sha a review of that run merged (the node's `git log` order, newest first) — no git call on the master;
+  when no merged sha is listed all commits count, as before. A lost run's review task with a `merged` record of that
+  run is test work at once. Cycle measures: `merges` counts attempts (merged repos + conflicts) so `rate` is the
+  per-task conflict rate; `fallback_merge_tasks` = run-end conflicts of dev runs; both null while a window has no
+  per-task merge, so pre-v2 windows stay comparable to the baseline. `waited_ms` on `task.merged` gives the latency.
+

@@ -34,6 +34,16 @@ export interface CycleMergeRow {
   ended_at: string | null;
 }
 
+/** A per-task merge at review (`task.merged`, VM-1605) or its conflict (`task.merge_conflict`). */
+export interface CyclePerTaskRow {
+  ts: string;
+  task_id: string;
+  conflict: boolean;
+  /** Repos merged (`task.merged`); 0 for a conflict. */
+  repos: number;
+  waited_ms: number | null;
+}
+
 /** A `task.updated` that moved a task into review, back to ready or verified it. */
 export interface CycleTaskMoveRow {
   ts: string;
@@ -67,6 +77,19 @@ export function cycleStatsRepository({ db }: RepoContext) {
           AND e.ts >= ${since} AND e.ts < ${until}
           AND coalesce(json_extract(e.data, '$.result.status'), '') <> 'branch_deleted'`);
       return rows.map(({ type, ...r }) => ({ ...r, conflict: type === 'run.merge_conflict' }));
+    },
+
+    /** Per-task merges and their conflicts in `[since, until)` (workflow v2, VM-1605), oldest first. */
+    perTaskMerges(projectId: string, since: string, until: string): CyclePerTaskRow[] {
+      const rows = db.all<Omit<CyclePerTaskRow, 'conflict'> & { type: string }>(sql`
+        SELECT ts, type, task_id,
+          coalesce(json_array_length(data, '$.repos'), 0) AS repos,
+          json_extract(data, '$.waited_ms') AS waited_ms
+        FROM events
+        WHERE project_id = ${projectId} AND type IN ('task.merged', 'task.merge_conflict')
+          AND ts >= ${since} AND ts < ${until} AND task_id IS NOT NULL
+        ORDER BY seq`);
+      return rows.map(({ type, ...r }) => ({ ...r, conflict: type === 'task.merge_conflict' }));
     },
 
     /** Task moves into review, to ready and verifications in `[since, until)`, oldest first. */

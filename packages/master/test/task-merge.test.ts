@@ -208,6 +208,8 @@ describe('MergeService.integrateTask (VM-1603)', () => {
     git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'up_to_date' });
     const res = await merges.afterRun(ended);
     expect(res.map((m) => [m.repo, m.result.status])).toEqual([['workspace', 'up_to_date']]);
+    // Nothing left: the run branch is dropped although the provider kept the head it did not merge (VM-1605).
+    expect(git.deleted).toEqual([{ repo: 'p-workspace', branch: `vibem/run-${run.id}`, base: 'main' }]);
     const integrated = mdb.repos.events.list({ type: 'run.integrated' });
     expect(integrated).toHaveLength(1);
     // The repo merged on review counts as landed by this run (deploy after merges fires once per run).
@@ -228,6 +230,59 @@ describe('MergeService.integrateTask (VM-1603)', () => {
     const mergeTask = mdb.repos.tasks.list(project.id).find((t) => t.key === m!.task)!;
     expect(mdb.repos.tasks.get(merged.id)!.depends_on).toEqual([]);
     expect(mdb.repos.tasks.get(late.id)!.depends_on).toEqual([mergeTask.id]);
+  });
+});
+
+describe('run-end merge after per-task merges (VM-1605)', () => {
+  let events: EventBus;
+  let paused: string[];
+  let merges: MergeService;
+  let clock: number;
+  beforeEach(async () => {
+    await setup();
+    events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    paused = [];
+    clock = Date.parse('2026-12-12T08:00:00Z');
+    merges = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      events,
+      now: () => (clock += 1_500),
+      onConflict: (_run, key) => paused.push(key),
+    });
+  });
+  afterEach(() => mdb.close());
+
+  it('a per-task conflict pauses no lane and files no merge task; it is published for the cycle stats', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['a.ts'] });
+    await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    expect(paused).toEqual([]);
+    expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toEqual([]);
+    expect(mdb.repos.events.list({ type: 'task.merge_conflict' })[0]).toMatchObject({
+      task_id: task.id,
+      run_id: run.id,
+      data: { key: task.key, repo: 'workspace', base: 'main', files: ['a.ts'] },
+    });
+    git.mergeOutcomes.delete(`p-workspace:vibem/run-${run.id}`);
+    await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    // Request to result, queue wait included (the fake clock ticks 1.5 s per read: request, record, result).
+    expect(mdb.repos.events.list({ type: 'task.merged' })[0]!.data).toMatchObject({ waited_ms: 3_000 });
+  });
+
+  it('leftovers that conflict at the run end file the fallback merge task (lane pause as before), naming what merged', async () => {
+    const merged = startedTask('Merged on review');
+    const run = devRun([merged.id]);
+    await merges.integrateTask(run, merged, [{ repo: 'workspace', sha: SHA }]);
+    const ended = mdb.repos.runs.update(run.id, { status: 'stopped' } as never) as Run;
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['b.ts'] });
+    const [m] = await merges.afterRun(ended);
+    expect(paused).toEqual([m!.task]);
+    const task = mdb.repos.tasks.list(project.id).find((t) => t.key === m!.task)!;
+    expect(task.description).toContain(`${merged.key} merged into it on review already`);
+    expect(git.deleted).toEqual([]);
   });
 });
 
