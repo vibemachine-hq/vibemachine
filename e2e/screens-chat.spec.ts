@@ -186,16 +186,27 @@ test('chat: controller chat status bar and composer', { tag: ['@both'] }, async 
         }
         // Stuck right below the project header (or the top of main), no gap; one row (≤ 46 px desktop; phones keep 44 px touch targets).
         // A chat's title rides in the same sticky block, right above the bar (VM-399).
-        const b = (await bar.boundingBox())!;
         const titleRow = page.getByTestId('chat-title');
-        const stuckTop = (await titleRow.count()) ? (await titleRow.boundingBox())!.y : b.y;
         // Phones (VM-1625): the project's bar is the shell's top bar, above #main; the bar sticks to #main's top.
         const head = page.getByTestId('project-head');
-        const top =
-          !phone && (await head.count())
-            ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
-            : (await main.boundingBox())!.y;
-        expect(Math.abs(stuckTop - top), `${name}: bar right below the header`).toBeLessThan(3);
+        // Polled: on phones the scroll above collapses the chrome with a transition (VM-1627), which moves #main's
+        // top for a moment; one measurement during it was the Nightly flake (VM-1668).
+        await expect
+          .poll(
+            async () => {
+              const stuckTop = (await titleRow.count())
+                ? (await titleRow.boundingBox())!.y
+                : (await bar.boundingBox())!.y;
+              const top =
+                !phone && (await head.count())
+                  ? (await head.boundingBox())!.y + (await head.boundingBox())!.height
+                  : (await main.boundingBox())!.y;
+              return Math.abs(stuckTop - top);
+            },
+            { message: `${name}: bar right below the header`, timeout: loadMs(5_000) },
+          )
+          .toBeLessThan(3);
+        const b = (await bar.boundingBox())!;
         expect(b.height, `${name}: one line`).toBeLessThanOrEqual(phone ? 58 : 46);
         // Exactly one scroller.
         expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true);
