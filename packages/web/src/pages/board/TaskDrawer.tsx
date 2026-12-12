@@ -7,6 +7,7 @@
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  preGateLine,
   SCHEDULED_MODES,
   type InboxItem,
   type MilestoneView,
@@ -35,7 +36,7 @@ import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
 import { api, errorMessage, isNotFound } from '../../lib/api.js';
 import { ago, fullTime } from '../../ui/format.js';
-import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill } from '../../ui/kit.js';
+import { EmptyState, ModePill, Note, Pill, RunStatusPill, StatusPill, type Tone } from '../../ui/kit.js';
 import { ModelPicker } from '../../ui/ModelPicker.js';
 import { useProjectMap } from '../../ui/projects.js';
 import { Button, Dialog, Tag } from '../controls.js';
@@ -520,6 +521,53 @@ function PhoneActionBar({
  * One drawer field: label and value side by side at every width (VM-424, DESIGN §4 `TaskDrawer` fields grid) — the
  * shared `Field` stacks them on phones, which pushed the description ~520 px down.
  */
+const PRE_GATE_TONE: Record<NonNullable<Task['pre_gate']>['state'], Tone> = {
+  pending: 'yellow',
+  passed: 'green',
+  failed: 'red',
+  approved: 'tx2',
+  declined: 'tx2',
+};
+
+/** The pre-merge gate holding the task's work, or its result (VM-1700): state, commands and counts, hold and time. */
+function PreGateField({
+  gate,
+  hold,
+  onOpen,
+}: {
+  gate: NonNullable<Task['pre_gate']>;
+  /** The hold task when the board has it. */
+  hold: Task | undefined;
+  onOpen: (key: string) => void;
+}) {
+  const line = preGateLine(gate).replace(/^pre-merge gate: /, '');
+  const [what, result] = [line.slice(0, line.lastIndexOf(' — ')), line.slice(line.lastIndexOf(' — ') + 3)];
+  const minutes =
+    gate.settled_at !== null
+      ? Math.max(0, Math.round((Date.parse(gate.settled_at) - Date.parse(gate.held_at)) / 60_000))
+      : null;
+  return (
+    <DrawerField label="Pre-merge gate">
+      <span className="flex flex-col gap-0.5" data-testid="task-pre-gate">
+        <span className="flex flex-wrap items-center gap-1.5">
+          <Pill tone={PRE_GATE_TONE[gate.state]}>{gate.state}</Pill>
+          <span>{result === gate.state ? '' : result}</span>
+        </span>
+        <span className="font-mono text-[12px] break-words text-tx2">{what}</span>
+        <span className="text-[12px] text-tx3">
+          {'hold '}
+          {hold ? <TaskLink t={hold} onOpen={onOpen} /> : <span className="font-mono">{gate.hold}</span>}
+          <span title={fullTime(gate.held_at)}>{` · held ${ago(gate.held_at)}`}</span>
+          {minutes !== null ? ` · settled after ${minutes} min by ${gate.by ?? '?'}` : ''}
+        </span>
+        {gate.reasons.length ? (
+          <span className="text-[12px] break-words text-tx3">{`why: ${gate.reasons.join('; ')}`}</span>
+        ) : null}
+      </span>
+    </DrawerField>
+  );
+}
+
 function DrawerField({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[104px_minmax(0,1fr)] items-start gap-2 py-0.5 text-[13px] leading-6">
@@ -738,6 +786,9 @@ export function DrawerBody({
                 </span>
               )}
             </DrawerField>
+          ) : null}
+          {task.pre_gate ? (
+            <PreGateField gate={task.pre_gate} hold={all.find((t) => t.key === task.pre_gate?.hold)} onOpen={onOpen} />
           ) : null}
           <TaskGitLinks task={task} />
           <DrawerField label="Created">

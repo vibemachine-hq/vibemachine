@@ -31,6 +31,20 @@ export function cycleSummary(s: CycleStats): string {
   return [conflicts, review, cycle].filter(Boolean).join(' · ');
 }
 
+/** `3 run (2 passed, 1 failed) · held median 40 min, 2 h in all · 1 pending`; `none` without gates. */
+export function preGateValue(g: CycleStats['pre_merge_gates']): string {
+  const parts: string[] = [];
+  if (g.gates) parts.push(`${g.gates} run (${g.passed} passed, ${g.failed} failed)`);
+  if (g.overridden) parts.push(`${g.overridden} settled by the owner`);
+  if (g.held_minutes.median !== null) {
+    const total =
+      g.held_minutes_total >= 120 ? `${Math.round(g.held_minutes_total / 6) / 10} h` : `${g.held_minutes_total} min`;
+    parts.push(`held median ${g.held_minutes.median} min, ${total} in all`);
+  }
+  if (g.pending) parts.push(`${g.pending} pending`);
+  return parts.join(' · ') || 'none';
+}
+
 /** Every measure as label / value rows (§8 order). */
 export function cycleRows(s: CycleStats): { label: string; value: string }[] {
   const p = s.footprints.parallel;
@@ -58,6 +72,11 @@ export function cycleRows(s: CycleStats): { label: string; value: string }[] {
     {
       label: 'Gate sessions',
       value: s.gate_sessions.sessions ? `${s.gate_sessions.sessions}, ${s.gate_sessions.failed} failed` : 'none',
+    },
+    {
+      // VM-1700: pre-merge gate results and how long their holds kept merges back.
+      label: 'Pre-merge gates',
+      value: preGateValue(s.pre_merge_gates),
     },
     {
       label: 'Owner checks failed',

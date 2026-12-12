@@ -28,6 +28,15 @@ const empty: CycleStats = {
   cycle_time_hours: null,
   dev_idle_minutes: null,
   owner_checks: { answered: 0, failed: 0, failed_rate: null, by_verified_in: [] },
+  pre_merge_gates: {
+    gates: 0,
+    passed: 0,
+    failed: 0,
+    overridden: 0,
+    pending: 0,
+    held_minutes_total: 0,
+    held_minutes: none,
+  },
   footprints: { hot_files: ['docs/CONFIG.md'], parallel: null },
 };
 
@@ -50,6 +59,26 @@ describe('vibem cycle stats (task VM-1600)', () => {
     }).join('\n');
     expect(checks).toContain('owner checks answered failed: 1 of 4 (25 %); by where the run checked first: docker 1/4');
     expect(out).not.toMatch(/undefined|null|NaN/);
+    // VM-1700: the pre-merge gate line.
+    expect(out).toContain(
+      'pre-merge gates: 0 run (0 passed, 0 failed), 0 settled by the owner, 0 pending; held merges -',
+    );
+    const gates = cycleLines({
+      ...empty,
+      pre_merge_gates: {
+        gates: 2,
+        passed: 1,
+        failed: 1,
+        overridden: 0,
+        pending: 1,
+        held_minutes_total: 70,
+        held_minutes: { median: 30, p75: 40, p90: 40, max: 40 },
+      },
+    }).join('\n');
+    expect(gates).toContain(
+      'pre-merge gates: 2 run (1 passed, 1 failed), 0 settled by the owner, 1 pending; held merges 70 min in all, ' +
+        'median 30 min, p75 40 min, p90 40 min, max 40 min',
+    );
   });
 
   it('prints rates as percent, the per-group split and the spreads', () => {

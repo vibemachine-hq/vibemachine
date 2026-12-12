@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CONFIG } from './schema.js';
-import { changedPackages, preGateDecision, sharedPathMatch, type PreGateConfig } from './merge-gate.js';
+import {
+  changedPackages,
+  preGateCommandsSummary,
+  preGateDecision,
+  preGateLine,
+  sharedPathMatch,
+  type PreGateConfig,
+} from './merge-gate.js';
 
 const cfg = (over: Partial<PreGateConfig> = {}): PreGateConfig => ({
   shared_paths: ['packages/shared/src/config/', 'packages/master/src/runs/service.ts', 'e2e/*.ts', 'docs/**/*.md'],
@@ -89,5 +96,32 @@ describe('preGateDecision', () => {
     expect(preGateDecision(cfg({ max_packages: null, max_tasks: null }), { paths: three, tasks: 99 }).needed).toBe(
       false,
     );
+  });
+});
+
+describe('preGateLine (VM-1700)', () => {
+  const commands = ['pnpm test', 'pnpm e2e --grep @smoke'];
+  it('names the commands and the result with the test count', () => {
+    expect(preGateLine({ state: 'passed', commands, tests: { passed: 412, failed: 0 } })).toBe(
+      'pre-merge gate: pnpm test + pnpm e2e --grep @smoke — passed (412 tests)',
+    );
+    expect(preGateLine({ state: 'failed', commands, tests: { passed: 410, failed: 2 } })).toBe(
+      'pre-merge gate: pnpm test + pnpm e2e --grep @smoke — failed (412 tests, 2 failed)',
+    );
+    expect(preGateLine({ state: 'failed', commands, tests: null })).toBe(
+      'pre-merge gate: pnpm test + pnpm e2e --grep @smoke — failed',
+    );
+  });
+  it('says pending with the hold, and the owner card outcomes', () => {
+    expect(preGateLine({ state: 'pending', hold: 'VM-9', commands: [] })).toBe(
+      'pre-merge gate: gate commands — pending (hold VM-9)',
+    );
+    expect(preGateLine({ state: 'approved', commands })).toMatch(/— merged by the owner without the gate$/);
+    expect(preGateLine({ state: 'declined', commands })).toMatch(/— declined by the owner$/);
+  });
+  it('keeps the commands summary short', () => {
+    const s = preGateCommandsSummary(['x'.repeat(100), 'y'.repeat(100), 'z'.repeat(100)]);
+    expect(s.length).toBeLessThanOrEqual(160);
+    expect(s.endsWith('…')).toBe(true);
   });
 });

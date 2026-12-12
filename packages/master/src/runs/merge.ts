@@ -37,8 +37,9 @@ import type {
   Task,
   TaskIntegration,
   TaskMerge,
+  TaskPreGate,
 } from '@vibem/shared';
-import { preGateDecision, type PreGateConfig } from '@vibem/shared';
+import { preGateDecision, preGateLine, type PreGateConfig } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -553,6 +554,19 @@ export class MergeService {
       { kind: 'controller', actor: 'system' },
     );
     this.waitForMerge(run, hold);
+    if (gated) {
+      this.markGate(run, hold, {
+        state: 'pending',
+        hold: hold.key,
+        run_id: run.id,
+        reasons: [...gate],
+        commands: [...(this.preGateOf(run.project_id)?.commands ?? [])],
+        tests: null,
+        held_at: hold.created_at,
+        settled_at: null,
+        by: null,
+      });
+    }
     const context = await this.holdContext(run, held, sources, tasks, hold, gated ? gate : []);
     try {
       this.opts.hold?.({
@@ -599,6 +613,39 @@ export class MergeService {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * Writes the gate state (VM-1700) on the hold task and the run's tasks: `patch` over what the hold task has (a
+   * pending gate's record), so the result keeps the reasons and the hold time. Returns the record written.
+   */
+  private markGate(run: Run, hold: Task, patch: Partial<TaskPreGate>): TaskPreGate | null {
+    const { repos } = this.opts;
+    const base = repos.tasks.get(hold.id)?.pre_gate ?? null;
+    const gate: TaskPreGate = {
+      state: 'pending',
+      hold: hold.key,
+      run_id: run.id,
+      reasons: [],
+      commands: [],
+      tests: null,
+      held_at: hold.created_at,
+      settled_at: null,
+      by: null,
+      ...base,
+      ...patch,
+    };
+    for (const id of [hold.id, ...run.task_ids]) {
+      try {
+        if (repos.tasks.get(id)) repos.tasks.update(id, { pre_gate: gate });
+      } catch (err) {
+        this.opts.log?.('pre-merge gate: could not record the gate on a task', {
+          task_id: id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return gate;
   }
 
   /**
@@ -697,6 +744,22 @@ export class MergeService {
     const failures = report.failures ?? [];
     const counts = report.tests ? ` (${report.tests.passed} passed, ${report.tests.failed} failed)` : '';
     const summary = `pre-merge gate of run ${run.id}: ${report.result}${counts}`;
+    const at = new Date(this.opts.now?.() ?? Date.now()).toISOString();
+    const gate = this.markGate(run, hold, {
+      state: report.result,
+      tests: report.tests ?? null,
+      settled_at: at,
+      by: by.actor,
+    });
+    // The merge step's line (VM-1700) in the held run's log, and in the reporting test run's.
+    const line = gate ? preGateLine(gate) : summary;
+    const held = gate ? Date.parse(at) - Date.parse(gate.held_at) : NaN;
+    const detail = `${line}; run ${run.id}, hold ${hold.key}${Number.isFinite(held) ? `, held ${Math.max(0, Math.round(held / 60_000))} min` : ''}`;
+    const state = report.result === 'passed' ? 'ok' : 'failed';
+    this.opts.runLog?.record(run.id, { step: 'merge', state, detail });
+    if (by.kind === 'run' && by.runId !== run.id) {
+      this.opts.runLog?.record(by.runId, { step: 'merge', state, detail });
+    }
     this.opts.events?.publish({
       type: 'run.pre_gate',
       actor: by.kind === 'owner' ? 'owner' : by.actor,
@@ -710,6 +773,7 @@ export class MergeService {
         ...(report.tests ? { tests: report.tests } : {}),
         failures: failures.slice(0, 100),
         by: by.actor,
+        ...(gate ? { commands: gate.commands, held_at: gate.held_at } : {}),
       } as unknown as JsonObject,
     });
     const act = (task: Task, action: 'done' | 'cancel' | 'reject', text: string) => {
@@ -737,7 +801,7 @@ export class MergeService {
       });
       return { merges: await next, rejected: [] };
     }
-    const line = (f: (typeof failures)[number]) => `- ${f.test}${f.message ? `: ${f.message.split('\n')[0]}` : ''}`;
+    const failLine = (f: (typeof failures)[number]) => `- ${f.test}${f.message ? `: ${f.message.split('\n')[0]}` : ''}`;
     const branches = heldRepos.map((r) => `\`${run.branches![r]}\` (${r})`).join(', ');
     act(hold, 'cancel', `The ${summary}: nothing merged.`);
     const rejected: string[] = [];
@@ -749,9 +813,9 @@ export class MergeService {
       const text =
         `The ${summary}, so the work of run ${run.id} was not merged. It is still on ${branches || 'the run branch'}: ` +
         'fetch and merge it to continue from it, fix what the gate found and review again.' +
-        (own.length ? `\n\nFailures of this task:\n${own.map(line).join('\n')}` : '') +
+        (own.length ? `\n\nFailures of this task:\n${own.map(failLine).join('\n')}` : '') +
         (rest.length
-          ? `\n\n${own.length ? 'Other failures' : 'Failures'}:\n${rest.slice(0, 30).map(line).join('\n')}`
+          ? `\n\n${own.length ? 'Other failures' : 'Failures'}:\n${rest.slice(0, 30).map(failLine).join('\n')}`
           : '') +
         (report.note ? `\n\n${report.note}` : '');
       act(t, 'reject', text);
@@ -791,6 +855,19 @@ export class MergeService {
         });
       }
     };
+    // A pending pre-merge gate the owner's card settles instead (VM-1700): recorded on the tasks and in the run log.
+    if (hold && gateHoldRun(hold) === run.id && (option === MERGE_HOLD_DECLINE || option === MERGE_HOLD_APPROVE)) {
+      const at = new Date(this.opts.now?.() ?? Date.now()).toISOString();
+      const state = option === MERGE_HOLD_APPROVE ? 'approved' : 'declined';
+      const gate = this.markGate(run, hold, { state, settled_at: at, by: 'owner' });
+      if (gate) {
+        this.opts.runLog?.record(run.id, {
+          step: 'merge',
+          state: 'warn',
+          detail: `${preGateLine(gate)}; hold ${hold.key}`,
+        });
+      }
+    }
     if (option === MERGE_HOLD_DECLINE) {
       const why = `The owner declined the merge of run ${run.id}${note ? `: ${note}` : '.'}`;
       if (hold && hold.status !== 'done' && hold.status !== 'cancelled') act(hold, 'cancel', why);

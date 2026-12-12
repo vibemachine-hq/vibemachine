@@ -5057,6 +5057,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failures that name it first, then the rest, and the branch to continue from. Only the owner and test runs report
   a gate: a controller passing it would merge what no test ran on. The hold task's transitions are made as the
   system, because the reporting test run holds neither it nor the run's review tasks.
+- 2026-12-12 (task VM-1700): **the pre-merge gate's state is a record on the tasks, and its measures come from the
+  hold tasks, not from events.** The drawer and `task show` need it on every task of the held run without a join over
+  runs and events, so one `pre_gate` JSON column holds it, copied to the hold task and the run's tasks on hold and on
+  settle. The cycle stats count only the hold tasks' records (one per gate), which also gives the hold time and the
+  owner's overrides; holds made before the column existed are not counted. "Run stats" here means the cycle stats:
+  `GET /runs/stats` groups runs by stamps and a gate belongs to a hold, not to a run group.
 - 2026-12-12 (task VM-1706): **a pending pre-merge gate comes before the work cycle in the mode choice and rides
   on `tasks/next`.** The held branches block their review tasks and, through them, the next cycle; waiting for the
   cycle to fill or close would leave develop without the work for hours. So right after merges the next run is a

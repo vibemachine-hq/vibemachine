@@ -2522,6 +2522,12 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   merge branch together, the commands once, then `vibem task pre-gate <hold> passed|failed --and <other holds>` (one
   report per hold, the note names the batch). Results are not cached: a hold is settled once (a pass merges it, a
   failure cancels it) and a new hold always carries new commits, so no (`merge_to`, branch) pair is checked twice.
+  **Visible (VM-1700):** the hold task and every task of the held run carry `pre_gate` (state `pending`, then
+  `passed`/`failed` with the counts, or `approved`/`declined` when the owner's card settled it; reasons, commands, hold
+  and settle times), shown by `vibem task show` and the task drawer ("Pre-merge gate"); a result logs
+  `pre-merge gate: <commands> — passed|failed (N tests)` as a `merge` entry in the held run's log and the reporting
+  test run's; the cycle stats count gates run, passed, failed, overridden and pending and how long holds kept merges
+  back (`pre_merge_gates`, the Runs tab's Work cycle card, `vibem cycle stats`).
   Scenario `scenarios-pre-gate.e2e.test.ts`: a shared-path branch that breaks `test.sh` is held, the next run is a
   test run that reports the gate failed and the task goes back unmerged; a branch outside the shared areas merges
   as before. The card stays the owner's override. The values planned for this repo (VM-1701): shared paths

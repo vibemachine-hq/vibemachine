@@ -25,6 +25,7 @@ import type {
   CycleMergeRow,
   CycleOwnerCheckRow,
   CyclePerTaskRow,
+  CyclePreGateRow,
   CycleRunRow,
   CycleTaskMoveRow,
   CycleStatsRepository,
@@ -278,6 +279,8 @@ export function cycleStats(
     mergedTasks?: readonly CycleMergedTaskRow[];
     /** Owner checks answered in the window (VM-1662). */
     ownerChecks?: readonly CycleOwnerCheckRow[];
+    /** Pre-merge gate holds pending or settled in the window (VM-1700). */
+    preGates?: readonly CyclePreGateRow[];
   },
 ): CycleStats {
   const { runs, merges, moves } = rows;
@@ -322,7 +325,32 @@ export function cycleStats(
     // Recorded by a later workflow v2 task: null until then.
     dev_idle_minutes: null,
     owner_checks: ownerCheckStats(rows.ownerChecks ?? []),
+    pre_merge_gates: preGateStats(rows.preGates ?? [], window),
     footprints: footprintStats(window, rows.mergedTasks ?? []),
+  };
+}
+
+/**
+ * Pre-merge gates (VM-1700): results reported in the window (`gates` = passed + failed), the holds the owner's card
+ * settled instead (`overridden`), the holds pending at the window's end, and how long the settled ones held their
+ * merges (hold → result, minutes; total and spread).
+ */
+export function preGateStats(rows: readonly CyclePreGateRow[], window: CycleWindow): CycleStats['pre_merge_gates'] {
+  const settled = rows.filter((r) => r.state !== 'pending' && r.settled_at !== null);
+  const passed = settled.filter((r) => r.state === 'passed').length;
+  const failed = settled.filter((r) => r.state === 'failed').length;
+  const held = settled.map((r) => Math.max(0, minutesOf(r.held_at, r.settled_at!)));
+  return {
+    gates: passed + failed,
+    passed,
+    failed,
+    overridden: settled.length - passed - failed,
+    pending: rows.filter((r) => r.state === 'pending' && r.held_at < window.until).length,
+    held_minutes_total: round(
+      held.reduce((a, b) => a + b, 0),
+      1,
+    ),
+    held_minutes: spread(held, 1),
   };
 }
 
@@ -366,5 +394,6 @@ export function projectCycleStats(
     done: repo.doneTasks(projectId, window.since, window.until),
     mergedTasks: repo.mergedTasks(projectId),
     ownerChecks: repo.ownerChecks(projectId, window.since, window.until),
+    preGates: repo.preGates(projectId, window.since, window.until),
   });
 }

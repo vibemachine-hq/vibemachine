@@ -19,6 +19,7 @@ import {
   formatTaskNote,
   OWNER_CHECK_VERIFIED_IN,
   type OwnerCheckVerifiedIn,
+  preGateLine,
   quoteUntrusted,
   TASK_ACTIONS,
   taskRoute,
@@ -141,6 +142,19 @@ async function refKeys(ctx: Context, t: Task): Promise<RefKeys> {
   return keys;
 }
 
+/** `pre-merge gate: <commands> — passed (N tests)` without the prefix, with the run, the hold and when (VM-1700). */
+export const preGateTaskText = (g: NonNullable<Task['pre_gate']>): string => {
+  const at = (ts: string) => ts.slice(0, 16).replace('T', ' ');
+  const held =
+    g.settled_at !== null ? Math.max(0, Math.round((Date.parse(g.settled_at) - Date.parse(g.held_at)) / 60_000)) : null;
+  return (
+    preGateLine(g).replace(/^pre-merge gate: /, '') +
+    `\nrun ${g.run_id}, hold ${g.hold}, held ${at(g.held_at)}` +
+    (g.settled_at !== null ? `, settled ${at(g.settled_at)} by ${g.by ?? '?'} (held ${held} min)` : '') +
+    (g.reasons.length ? `\nwhy: ${g.reasons.join('; ')}` : '')
+  );
+};
+
 const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
   const k = (id: string | null | undefined) => (id ? (keys.get(id) ?? id) : id);
   return detail([
@@ -169,6 +183,8 @@ const taskDetail = (t: Task, keys: RefKeys = new Map()) => {
     ['allows tasks', t.allow_tasks ? 'yes (ready follow-ups)' : ''],
     ['depends on', t.depends_on?.map(k)],
     ['waiting on', k(t.waiting_on)],
+    // VM-1700: the pre-merge gate holding the task's work, or its result.
+    ['pre-merge gate', t.pre_gate ? preGateTaskText(t.pre_gate) : undefined],
     ['owner review', t.owner_review ? 'yes' : ''],
     ['attempts', `${t.attempts} of ${t.max_attempts}`],
     ['requirements', Object.keys(t.requirements ?? {}).length ? t.requirements : undefined],

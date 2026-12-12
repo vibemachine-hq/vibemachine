@@ -23,6 +23,7 @@ import {
 } from 'drizzle-orm/sqlite-core';
 import type {
   TaskMerge,
+  TaskPreGate,
   MasterBuildRef,
   MasterUpdateSmoke,
   MasterUpdateTask,
@@ -360,6 +361,8 @@ export const tasks = sqliteTable(
     done_at: text('done_at'),
     /** Repos merged per task on review (task VM-1603): repo name → {sha, at, run_id, base, paths}. */
     merged: json<Record<string, TaskMerge>>('merged'),
+    /** The pre-merge gate holding the task's work, or its result (VM-1700); null = never held for it. */
+    pre_gate: json<TaskPreGate>('pre_gate'),
     /** The work cycle the task belongs to (task VM-1607): `cycles.seq` of its project; null = in none. */
     cycle_seq: integer('cycle_seq'),
     /** Repo-relative globs the task will change (VM-1643, its footprint for automatic parallelism); [] = not given. */
