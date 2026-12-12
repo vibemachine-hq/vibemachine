@@ -289,7 +289,7 @@ describe('danger switches (task 319)', () => {
   });
 
   it('allow_all opens parallel.* and the security keys, audited with the switch named; never controllers.*, host_root_setup or runs (VM-264)', async () => {
-    const lanes = { parallel: { max_lanes: 1 } };
+    const lanes = { parallel: { dev_runs: 1 } };
     // Off: parallel.* is the owner's (decision 57), and so are the approval keys (the rest is the global
     // controller's standing right, VM-346).
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
@@ -305,7 +305,7 @@ describe('danger switches (task 319)', () => {
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
     expect((await call('PATCH', '/config', SECURITY_PATCH.gates, globalCtl)).status).toBe(200);
     // The global switch reaches the project layer too (it is part of the project's effective config).
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(200);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { dev_runs: 2 } }, ctl)).status).toBe(200);
     const changed = mdb.repos.events.list({ type: 'config.changed' }).filter((e) => e.actor !== 'owner');
     expect(changed.length).toBeGreaterThanOrEqual(3);
     for (const e of changed) {
@@ -320,7 +320,7 @@ describe('danger switches (task 319)', () => {
 
     // Expired: closed again.
     nowMs += 61 * 60_000;
-    expect((await call('PATCH', '/config', { parallel: { max_lanes: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } }, globalCtl)).status).toBe(403);
     expect((await call<DangerState>('GET', '/config/danger')).body.active).toEqual([]);
   });
 
@@ -420,21 +420,21 @@ describe('danger mode (task VM-471)', () => {
   });
 
   it("implies allow_all for the global controller only, for the same window; the sweep ends it ('expired')", async () => {
-    const lanes = { parallel: { max_lanes: 1 } };
+    const lanes = { parallel: { dev_runs: 1 } };
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(403);
     const on = await danger({ switch: 'danger_mode', on: true, password: PASSWORD, revert_after_minutes: 60 });
     expect(on.body.active[0]?.node).toBeNull();
     expect(on.body.active[0]?.banner).toMatch(/\(the master's host\)$/);
     expect((await call('PATCH', '/config', lanes, globalCtl)).status).toBe(200);
     // A project controller gets nothing from it.
-    expect((await call('PATCH', '/projects/shop/config', { parallel: { max_lanes: 2 } }, ctl)).status).toBe(403);
+    expect((await call('PATCH', '/projects/shop/config', { parallel: { dev_runs: 2 } }, ctl)).status).toBe(403);
     nowMs += 61 * 60_000;
-    expect((await call('PATCH', '/config', { parallel: { max_lanes: 3 } }, globalCtl)).status).toBe(403);
+    expect((await call('PATCH', '/config', { parallel: { dev_runs: 3 } }, globalCtl)).status).toBe(403);
     const svc = new ConfigService({ db: mdb, now: () => nowMs, events: new EventBus({ repos: mdb.repos }) });
     expect(svc.revertExpiredDanger()).toBe(1);
     const ended = mdb.repos.events.list({ type: 'danger.ended' } as never) as unknown as ActivityEvent[];
     expect(ended.map((e) => e.data)).toEqual([expect.objectContaining({ switch: 'danger_mode', reason: 'expired' })]);
-    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ parallel: { max_lanes: 1 } });
+    expect((await call<{ data: object }>('GET', '/config')).body.data).toEqual({ parallel: { dev_runs: 1 } });
   });
 });
 
@@ -464,7 +464,7 @@ describe('global controller standing rights on the global layer (task VM-346)', 
     // Strict: switches, lanes (decision 57), the host root setup and full access.
     for (const patch of [
       { controllers: { allow_all: false } },
-      { parallel: { max_lanes: 2 } },
+      { parallel: { dev_runs: 2 } },
       { host_root_setup: 'id' },
     ]) {
       expect([JSON.stringify(patch), (await call('PATCH', '/config', patch, globalCtl)).status]).toEqual([

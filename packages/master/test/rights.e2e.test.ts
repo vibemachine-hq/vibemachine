@@ -469,7 +469,7 @@ describe('rights matrix of run types and controllers (today; VM-803 tasks flip t
     await check([
       { row: 'lanes.read: list', expect: ALL_OK, call: (f) => ['GET', `/projects/${pid(f)}/lanes`] },
       {
-        // Controllers pass the rights check and meet the fixture: parallel lanes are off (parallel.max_lanes = 1).
+        // Controllers pass the rights check and meet the fixture: parallel lanes are off (parallel.dev_runs = 1).
         row: 'lanes.edit: open a lane',
         expect: '403 403 403 403 403 403 403 409 409',
         call: (f, r) => [

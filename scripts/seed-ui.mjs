@@ -1309,7 +1309,7 @@ await shots(musicTest.id, [252, 228, 214], 3);
 
 // Parallel lanes (task 476): Sync Music allows 3, all open; lane A has a live dev run, lane B paused by a conflict,
 // lane C idle: its task waits for an owner check (VM-505 idle reason).
-r.projects.update(music.id, { config_overrides: { parallel: { max_lanes: 3 } } });
+r.projects.update(music.id, { config_overrides: { parallel: { dev_runs: 3 } } });
 const laneTask = (title, status = 'ready', priority = 2) =>
   r.tasks.create({ project_id: music.id, title, status, priority });
 const la1 = laneTask('Playlist sync: resume after network loss', 'in_progress', 1);

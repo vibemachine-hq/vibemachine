@@ -4841,3 +4841,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   a cycle (before VM-1607, owner starts) stay in scope. The prompt block ids (`concurrent_test`, `parallel_tests`)
   were kept so stored previews and tests that name them still match; their text names the new keys. The merge
   service now gets the app's clock (`merged.at` and run times on one clock).
+- 2026-12-12 (task VM-1642, workflow v2, proposal VM-1592 §4.2, owner decision 2; part 1 of VM-1609):
+  **`parallel.dev_runs` (1–8, default 1, owner-only) replaces `parallel.max_lanes`** as the total dev runs of a
+  project, lanes included; decision 57 holds for the new key (only the owner raises it). Layers migrate through the
+  start sweep with the value as it is (8 stays 8, open question 2's rule for every user) and its per-layer notice;
+  no extra SQL notice, since the default does not change. Lanes still open up to the value, and the 409s
+  `lanes_disabled` / `lane_limit` carry `details.dev_runs` instead of `details.max_lanes`. Until the auto stream
+  (VM-1644) lands the scheduler behaves as before: open lanes plus one main-stream dev run, together at most
+  `dev_runs`.

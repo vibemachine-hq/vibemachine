@@ -576,7 +576,7 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
       ofTask: (t: never) => lanes.laneOfTask(t),
     };
     p = project('lanes', { work: false });
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     for (const name of ['web', 'node', 'docs']) {
       tasks[name] = mdb.repos.tasks.create({ project_id: p.id, title: `${name} work`, status: 'ready' } as never).id;
@@ -658,8 +658,8 @@ describe('Scheduler with parallel lanes (SPEC §17.35, task 475)', () => {
     expect(active().map(laneKeyOf)).toEqual(['B']);
   });
 
-  it('parallel.max_lanes caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 2 } } } as never);
+  it('parallel.dev_runs caps the dev runs of the project; paused lanes and lanes without work do not start', async () => {
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 2 } } } as never);
     expect((await laneScheduler().tick()).started).toHaveLength(2);
     expect(active().map(laneKeyOf).sort()).toEqual(['A', 'B']);
     for (const r of active()) runs.end(r, 'succeeded', 'done', 'test');
@@ -1727,7 +1727,7 @@ describe('test sessions beside dev (parallel.tests, VM-183, VM-1608)', () => {
 
   it('on, with lanes: lane and main-stream dev runs start beside a running test session', async () => {
     concurrent(true);
-    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { max_lanes: 3 } } } as never);
+    mdb.repos.projects.update(p.id, { config_overrides: { parallel: { dev_runs: 3 } } } as never);
     p = mdb.repos.projects.get(p.id)!;
     const events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
     const lanes = new LaneService({

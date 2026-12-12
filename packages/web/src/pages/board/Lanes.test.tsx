@@ -96,7 +96,7 @@ function renderBoard(path: string, opts: { lanes?: LaneView[]; max?: number; run
   c.setQueryData(boardKey(P), tasks);
   c.setQueryData(milestonesKey(P), []);
   c.setQueryData(lanesKey(P), opts.lanes ?? []);
-  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { max_lanes: opts.max ?? 1 } });
+  c.setQueryData(['config', 'project', P, 'effective'], { parallel: { dev_runs: opts.max ?? 1 } });
   c.setQueryData(['runs', 'project', P, 'lanes'], opts.runs ?? []);
   return renderToString(
     <QueryClientProvider client={c}>
@@ -137,12 +137,12 @@ describe('lanes on the board (task 476)', () => {
     expect(html).toContain('href="/projects/shop/settings?section=models"');
   });
 
-  it('lanes off with a lane still open (max_lanes lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
+  it('lanes off with a lane still open (dev_runs lowered to 1, VM-1259): no + Lane, the chip says lanes off', () => {
     const html = render('/projects/shop/board', { lanes: [lanes[0]!], max: 1, open: true });
     expect(html).toContain('1 open · lanes off');
     expect(html).not.toContain('1 of 1');
     expect(html).not.toContain('+ Lane');
-    expect(html).toContain('Change max lanes…');
+    expect(html).toContain('Change parallel dev runs…');
   });
 
   it('open lanes: one compact item each (badge, name, state, progress), no details until one is clicked (VM-481)', () => {

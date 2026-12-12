@@ -225,8 +225,8 @@ describe('verification levels (VM-1602): the mapping table of proposal VM-1592 �
 
 describe('tests beside dev (VM-1608, proposal VM-1592 §4.3)', () => {
   it('concurrent_test false → exclusive, true → beside_dev; max_test_sessions → test_sessions, with notes', () => {
-    const off = migrateConfigLayer({ parallel: { max_lanes: 2, concurrent_test: false, max_test_sessions: 3 } });
-    expect(off.doc).toEqual({ parallel: { max_lanes: 2, tests: 'exclusive', test_sessions: 3 } });
+    const off = migrateConfigLayer({ parallel: { dev_runs: 2, concurrent_test: false, max_test_sessions: 3 } });
+    expect(off.doc).toEqual({ parallel: { dev_runs: 2, tests: 'exclusive', test_sessions: 3 } });
     expect(off.changes.map((c) => [c.key, c.use, c.note])).toEqual([
       [
         'parallel.concurrent_test',
@@ -257,8 +257,30 @@ describe('tests beside dev (VM-1608, proposal VM-1592 §4.3)', () => {
     expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
     expect(migrateConfigLayer(r.doc).changes).toEqual([]);
     // A layer that never set it gets the new default.
-    expect(resolveConfig({ project: { parallel: { max_lanes: 2 } } } as never).config.parallel.tests).toBe(
-      'beside_dev',
-    );
+    expect(resolveConfig({ project: { parallel: { dev_runs: 2 } } } as never).config.parallel.tests).toBe('beside_dev');
+  });
+});
+
+describe('automatic parallelism (VM-1642, proposal VM-1592 §4.2)', () => {
+  it('parallel.max_lanes → parallel.dev_runs, the value as it is, with a note; dev_runs in the same layer wins', () => {
+    const r = migrateConfigLayer({ parallel: { max_lanes: 8, tests: 'exclusive' } });
+    expect(r.doc).toEqual({ parallel: { dev_runs: 8, tests: 'exclusive' } });
+    expect(r.changes.map((c) => [c.key, c.use, c.note])).toEqual([
+      [
+        'parallel.max_lanes',
+        'parallel.dev_runs',
+        '`parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
+      ],
+    ]);
+    expect(validateConfigOverrides(r.doc)).toMatchObject({ ok: true });
+    expect(migrateConfigLayer(r.doc).changes).toEqual([]);
+    const both = migrateConfigLayer({ parallel: { max_lanes: 3, dev_runs: 4 } });
+    expect(both.doc).toEqual({ parallel: { dev_runs: 4 } });
+    expect(both.changes.map((c) => c.note)).toEqual([
+      '`parallel.max_lanes` 3 dropped: `parallel.dev_runs` is set in the same layer',
+    ]);
+    // Read through the layers: an old project layer still sets the effective value.
+    expect(resolveConfig({ project: { parallel: { max_lanes: 5 } } } as never).config.parallel.dev_runs).toBe(5);
+    expect(resolveConfig({} as never).config.parallel.dev_runs).toBe(1);
   });
 });

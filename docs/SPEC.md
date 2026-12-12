@@ -1616,7 +1616,7 @@ workshop: { sleep_after_days: 14, archive_after_days: null }   # workshop sleep 
 cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: on }   # scheduler: off = manual starts only (task 48)
 terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = commit leftovers + merge the branch on close; manual = push only
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
-parallel: { max_lanes: 1, tests: beside_dev, test_sessions: 1 }   # §17.35 parallel lanes per project; 1 = one stream; tests = beside_dev | exclusive (VM-1608, was concurrent_test, VM-183); test_sessions = parallel test sessions splitting a work cycle (VM-1608, was max_test_sessions, VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
+parallel: { dev_runs: 1, tests: beside_dev, test_sessions: 1 }   # §17.35 dev runs per project at once, lanes included (VM-1642, was max_lanes); 1 = one stream; tests = beside_dev | exclusive (VM-1608, was concurrent_test, VM-183); test_sessions = parallel test sessions splitting a work cycle (VM-1608, was max_test_sessions, VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100, self_raise_max: null },
          research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50, self_raise_max: 50 } },
@@ -5657,8 +5657,10 @@ adb, tweaking a tablet), chat-first, no autonomous loop.
 
 ### 17.35 Parallel lanes within a project (owner 2026-11-26)
 Default: **one stream** per project (one dev run at a time). The **project controller may split work into lanes**
-when parts are independent, and then up to `parallel.max_lanes` dev runs of the project run at once.
-- `parallel.max_lanes` (config, global/project; **default 1** = no parallelism). **Only the owner** raises it (Settings
+when parts are independent, and then up to `parallel.dev_runs` dev runs of the project run at once.
+- `parallel.dev_runs` (config, global/project; **default 1** = no parallelism; VM-1642, proposal VM-1592 §4.2: it
+  replaces `parallel.dev_runs`, and stored layers migrate with the value as it is and a notice) = the total dev runs
+  of the project at once, lanes included. **Only the owner** raises it (Settings
   or CLI/UI by hand; it is an owner-only key like the security keys, controllers cannot change it). Once the owner
   allows more than 1, the controller (or owner) may open lanes up to that number; without lanes everything stays in
   one stream.
@@ -5669,7 +5671,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   a lane run touching paths outside its lane gets a warning in its summary, a conflict → merge task (priority 0) that
   pauses the lanes involved until resolved.
 - **`parallel.tests`** (config, global/project, `beside_dev` | `exclusive`, **default `beside_dev`**, owner-only like
-  `parallel.max_lanes`; task VM-1608, proposal VM-1592 §4.3; it replaces `parallel.concurrent_test` of VM-183):
+  `parallel.dev_runs`; task VM-1608, proposal VM-1592 §4.3; it replaces `parallel.concurrent_test` of VM-183):
   `beside_dev` = the next work cycle (§6.2) fills while the previous one is tested — test sessions run beside dev, see
   "Test sessions beside dev" below; per-task merges (VM-1603) put every review task on `merge_to` already, so a pass
   never waits for a dev run to end. `exclusive` = a test pass runs alone: no dev run starts while it runs, so the next
@@ -5721,12 +5723,12 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   be taken. A run's own unfinished task still comes first. Order edits (`PATCH`): `tasks` replaces the list (in order),
   `add_tasks {tasks, before?|after?}` inserts (at the end without a position; a task already in the list moves),
   `remove_tasks` drops, `move {task, before|after}` moves one task; positions name tasks of the list. Ordered lanes
-  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.max_lanes`). UI: the
+  keep the independence rules and run in parallel like any lane (one dev run each, up to `parallel.dev_runs`). UI: the
   lane details list the tasks in order with the next one marked, drag (or ↑/↓, Alt+↑/↓) to reorder, add and remove,
   and switch the order, its policy and wait-for-merge; the open-lane dialog takes the tasks in the order ticked.
 - Scheduler as built (task 475): runs carry `lane_id` (null = main stream). A project with open lanes gets, per pass,
   a dev run for every unpaused lane without an active run that has a dev task, then one for the main stream (tasks
-  of no open lane), together at most `parallel.max_lanes` dev runs; a lane run's `vibem next` only offers its lane's
+  of no open lane), together at most `parallel.dev_runs` dev runs; a lane run's `vibem next` only offers its lane's
   tasks, a main-stream run skips the lanes' tasks. A merge run starts beside the project's dev runs — the lanes' and a
   main-stream one alike (VM-506: it works on its own branch) — and waits only for an active test session or merge run
   (lanes go on beside it; the main stream's next dev run waits for it). A due
@@ -5750,7 +5752,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   outside the lane's globs become a `run.lane_warning` event and a warning line in the run's summary.
 - Test sessions beside dev (tasks VM-183, VM-1608, `parallel.tests: beside_dev`; `exclusive` = everything above unchanged): a test
   session is a stream of its own. Dev runs (lanes and the main stream, or the one stream of a project without lanes)
-  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.max_lanes` and resource fit;
+  keep starting while it runs, within `cluster.max_parallel_runs`, node caps, `parallel.dev_runs` and resource fit;
   a due test (the mode choice of §6.2 says `test`, so `dev_runs_since_test` and the review threshold still decide)
   starts beside active dev runs instead of waiting for an empty project. At most one test session per project; it
   does not start beside a merge run or while a merge of an ended run is still in flight. A chosen merge starts beside
@@ -5772,7 +5774,7 @@ when parts are independent, and then up to `parallel.max_lanes` dev runs of the 
   of ended runs are in flight", "test waits: merge pending (15 tasks in review)", "test waits: merge run 7PQ2RS
   running", "test waits: dev run … running (a test session runs alone)".
 - Parallel test sessions (task VM-333, owner 2026-12-01; `parallel.test_sessions`, config global/project,
-  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.max_lanes`, controllers only
+  integer 1–8, **default 1** = one session at a time as above; owner-only like `parallel.dev_runs`, controllers only
   under `controllers.allow_all`): when a test is due, the scheduler starts up to `test_sessions` test sessions of
   the project, each one counting toward `cluster.max_parallel_runs`, node `max_runs`, resource fit and account limits
   like any run (placement picks a node per session). A session beyond the first starts only while at least

@@ -1,5 +1,5 @@
 // Lane commands (SPEC §17.35, API.md "Lanes"; task 474): parallel lanes of a project — task set, owned path globs and
-// the justification of their independence. Opening one needs `parallel.max_lanes` > 1 (owner-set).
+// the justification of their independence. Opening one needs `parallel.dev_runs` > 1 (owner-set).
 import type { LaneOrderPolicy, LanePatch, LaneView } from '@vibem/shared';
 import { UsageError, type Command, type OptionSpec } from '../command.js';
 import type { Context } from '../context.js';
@@ -122,7 +122,7 @@ export const laneCommands: Command[] = [
   {
     path: ['lane', 'open'],
     summary:
-      'open a lane: --task/--milestone/--label for its tasks, --path for owned globs, --why for the independence (needs parallel.max_lanes > 1)',
+      'open a lane: --task/--milestone/--label for its tasks, --path for owned globs, --why for the independence (needs parallel.dev_runs > 1)',
     args: [{ name: 'name', required: true }],
     options: {
       project: projectOpt,

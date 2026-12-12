@@ -79,19 +79,19 @@ export function useLanesById(projectId: string, enabled = true): ReadonlyMap<str
   return useMemo(() => new Map((q.data ?? []).map((l) => [l.id, l])), [q.data]);
 }
 
-/** The project's effective `parallel.max_lanes` (owner-set; 1 = one stream). */
+/** The project's effective `parallel.dev_runs` (owner-set; 1 = one stream). */
 export function useMaxLanes(projectId: string): number {
   const config = useQuery({
     queryKey: ['config', 'project', projectId, 'effective'],
     queryFn: async () =>
       (
         (await api.ops.getProjectConfig({ params: { id: projectId }, query: { effective: true } as never })) as {
-          effective?: { parallel?: { max_lanes?: number }; modes?: unknown };
+          effective?: { parallel?: { dev_runs?: number }; modes?: unknown };
         }
       ).effective ?? null,
     staleTime: 60_000,
   });
-  return (config.data as { parallel?: { max_lanes?: number } } | null)?.parallel?.max_lanes ?? 1;
+  return (config.data as { parallel?: { dev_runs?: number } } | null)?.parallel?.dev_runs ?? 1;
 }
 
 /** Recent runs of a project (lane grouping and live run pills). */
@@ -224,7 +224,7 @@ export function pausedTaskKey(lane: Pick<LaneView, 'paused'>, tasks: readonly Pi
 
 /**
  * The lane counter chip (VM-1259): `N of M parallel lanes` in the accent while lanes are allowed; with
- * `parallel.max_lanes` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
+ * `parallel.dev_runs` ≤ 1 the master opens no lane at all (`lanes_disabled`), so it reads "lanes off" in a neutral
  * style instead of suggesting one lane is free.
  */
 export function LanesChip({ open, maxLanes }: { open: number; maxLanes: number }) {
@@ -250,12 +250,12 @@ export function lanesChipStyle(maxLanes: number): { className: string; style?: {
     : { className: 'border-ac', style: { background: 'color-mix(in srgb, var(--ac) 10%, transparent)' } };
 }
 
-/** Where the owner raises `parallel.max_lanes`: the project's Models settings. */
+/** Where the owner raises `parallel.dev_runs`: the project's Models settings. */
 export const maxLanesHref = (project: Pick<Project, 'slug'>) => `/projects/${project.slug}/settings?section=models`;
 
 /**
  * The board's chip row (VM-1441): the lanes as one "Lanes: N open ▾" chip that opens the panel (one compact item per
- * open lane, details of one lane on click, Change max lanes…, + Lane and the dialogs), the board's active filter
+ * open lane, details of one lane on click, Change parallel dev runs…, + Lane and the dialogs), the board's active filter
  * `chips`, then the limit ("3 of 4 parallel lanes") linked to Board › Lanes. Without lanes (off and none open) only
  * the chips. It was a strip of its own above the toolbar (VM-481).
  */
@@ -358,9 +358,9 @@ export function LanesPanel({
               to={maxLanesHref(project)}
               className="inline-flex h-8 items-center rounded-md border border-bd bg-s2 px-3 text-[12px] text-tx hover:bg-s3 max-md:h-11"
             >
-              Change max lanes…
+              Change parallel dev runs…
             </Link>
-            {/* Lanes off (max_lanes ≤ 1, VM-1259): the master opens none, so no + Lane; Change max lanes… is the way. */}
+            {/* Lanes off (dev_runs ≤ 1, VM-1259): the master opens none, so no + Lane; Change parallel dev runs… is the way. */}
             {maxLanes > 1 ? (
               <Button onClick={() => setOpening(true)} disabled={full}>
                 {full ? '+ Lane (limit reached)' : '+ Lane'}

@@ -263,12 +263,29 @@ function migrateCycle(out: Record<string, unknown>, changes: ConfigLayerChange[]
 /**
  * Tests beside dev as one setting (VM-1608, proposal VM-1592 §4.3): `parallel.concurrent_test` true → `parallel.tests`
  * beside_dev, false → exclusive (the old default, kept where a layer set it); `parallel.max_test_sessions` →
- * `parallel.test_sessions`. A new key set in the same layer wins.
+ * `parallel.test_sessions`. Automatic parallelism (VM-1642, §4.2): `parallel.max_lanes` → `parallel.dev_runs`, the
+ * value as it is. A new key set in the same layer wins.
  */
 function migrateParallel(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
   const par = out.parallel;
-  if (!isPlainObject(par) || !('concurrent_test' in par || 'max_test_sessions' in par)) return out;
-  const { concurrent_test: concurrent, max_test_sessions: sessions, ...next } = par;
+  if (!isPlainObject(par) || !('concurrent_test' in par || 'max_test_sessions' in par || 'max_lanes' in par)) {
+    return out;
+  }
+  const { concurrent_test: concurrent, max_test_sessions: sessions, max_lanes: lanes, ...next } = par;
+  if ('max_lanes' in par) {
+    const key = 'parallel.max_lanes';
+    const use = 'parallel.dev_runs';
+    const kept = !('dev_runs' in next);
+    if (kept) next.dev_runs = lanes;
+    changes.push({
+      key,
+      value: lanes,
+      use,
+      note: kept
+        ? `\`${key}\` ${shown(lanes)} → \`${use}\` (the total dev runs of the project, lanes included)`
+        : `\`${key}\` ${shown(lanes)} dropped: \`${use}\` is set in the same layer`,
+    });
+  }
   if ('concurrent_test' in par) {
     const key = 'parallel.concurrent_test';
     const use = 'parallel.tests';

@@ -152,7 +152,7 @@ describe('only the owner changes permissions (VM-864 safety rule)', () => {
       },
     } as never);
     // Config-write under the switches works for other keys (the switches are on) …
-    expect((await call('PATCH', '/projects/demo/config', ctl, { parallel: { max_lanes: 2 } })).status).toBe(200);
+    expect((await call('PATCH', '/projects/demo/config', ctl, { parallel: { dev_runs: 2 } })).status).toBe(200);
     // … but never for permissions.
     for (const res of await tries()) expect(res.status, JSON.stringify(res.body)).toBe(403);
     const view = (await call('GET', '/permissions?project=demo', owner)).body;

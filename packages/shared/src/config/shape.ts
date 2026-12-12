@@ -693,7 +693,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "parallel": {
-    "max_lanes": true,
+    "dev_runs": true,
     "tests": true,
     "test_sessions": true
   },

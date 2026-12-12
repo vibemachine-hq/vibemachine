@@ -1376,11 +1376,11 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
-    'parallel.max_lanes': {
-      label: 'Parallel lanes',
+    'parallel.dev_runs': {
+      label: 'Parallel dev runs',
       description:
-        'How many dev runs of one project may work at once on separate lanes (branches merged back). 1 = one ' +
-        'stream of work; more lanes go faster but cause more merge work.',
+        'How many dev runs of one project may work at once, lanes included (each on its own branch, merged back ' +
+        'per task). 1 = one stream of work; more go faster but cause more merge work and spend limits faster.',
       control: { kind: 'slider', min: 1, max: 8, step: 1 },
       risk: 'careful',
       effect: 'immediate',

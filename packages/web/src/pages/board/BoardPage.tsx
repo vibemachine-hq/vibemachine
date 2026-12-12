@@ -235,7 +235,7 @@ export function BoardPage({
   lanesFooter,
 }: {
   project: Project;
-  /** Board › Lanes: the lane controls (+ Lane, max lanes) in place of the lanes chip (VM-1442). */
+  /** Board › Lanes: the lane controls (+ Lane, parallel dev runs) in place of the lanes chip (VM-1442). */
   lanesBar?: ReactNode;
   /** Board › Lanes: under the swimlanes, the closed lanes folded to one line (VM-1458). */
   lanesFooter?: ReactNode;

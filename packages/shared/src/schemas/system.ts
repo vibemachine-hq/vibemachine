@@ -200,7 +200,7 @@ export const SchedulerStatus = named(
         /**
          * Projects with open lanes (VM-184): per lane (`stream` = its key) and the main stream (`main`), whether its dev
          * run is running, starts on the next pass, has no dev task (and why) or why it waits — the last pass's refusal
-         * (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)"), a pause, `parallel.max_lanes`, a test session
+         * (e.g. "cannot start: pi: at its run limit (capacity.max_runs 1)"), a pause, `parallel.dev_runs`, a test session
          * or merge going first. Also while the project has an active run.
          */
         streams: z

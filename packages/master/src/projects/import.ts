@@ -1050,7 +1050,7 @@ export function deepMerge(base: Record<string, unknown>, over: Record<string, un
 export function configChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
   const out: string[] = [];
   const walk = (a: unknown, b: unknown, path: string) => {
-    // An unset side of an object is walked as empty: one line per leaf key (`parallel.max_lanes: (unset) → 3`).
+    // An unset side of an object is walked as empty: one line per leaf key (`parallel.dev_runs: (unset) → 3`).
     const ao = a === undefined && isPlain(b) ? {} : a;
     const bo = b === undefined && isPlain(a) ? {} : b;
     if (isPlain(ao) && isPlain(bo)) {

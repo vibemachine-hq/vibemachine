@@ -136,6 +136,25 @@ describe('sweepConfigLayers (VM-1601)', () => {
   });
 });
 
+describe('parallel.max_lanes → parallel.dev_runs (VM-1642)', () => {
+  it('a project layer with max_lanes keeps its value as dev_runs and its notice names the change', () => {
+    const db = memoryDb();
+    const vm = db.repos.projects.create({ slug: 'vm', name: 'VM' });
+    db.repos.projects.update(vm.id, { config_overrides: { parallel: { max_lanes: 8, tests: 'beside_dev' } } } as never);
+    const sweep = () => sweepConfigLayers({ repos: db.repos, transaction: db.transaction, now: () => Date.now() });
+    expect(sweep().flatMap((l) => l.changes.map((c) => [c.key, c.use]))).toEqual([
+      ['parallel.max_lanes', 'parallel.dev_runs'],
+    ]);
+    expect(db.repos.projects.get(vm.id)!.config_overrides).toEqual({ parallel: { dev_runs: 8, tests: 'beside_dev' } });
+    const [notice] = db.repos.inbox.list({ type: 'notice' });
+    expect(notice!.context).toContain(
+      '- `parallel.max_lanes` 8 → `parallel.dev_runs` (the total dev runs of the project, lanes included)',
+    );
+    expect(sweep()).toEqual([]);
+    db.close();
+  });
+});
+
 describe('at master start and in patches (VM-1601)', () => {
   let db: MasterDatabase;
   let app: FastifyInstance;
@@ -231,7 +250,7 @@ describe('parallel.tests default change (VM-1608, migration 0132)', () => {
   });
 
   it('an installation with runs whose global layer never chose gets one notice, once', () => {
-    const db = setup({ parallel: { max_lanes: 2 } }, true);
+    const db = setup({ parallel: { dev_runs: 2 } }, true);
     db.sqlite.exec(SQL);
     db.sqlite.exec(SQL);
     const [item, ...more] = notices(db);

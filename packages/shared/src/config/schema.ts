@@ -1353,7 +1353,11 @@ function build() {
       >,
     ),
     parallel: obj({
-      max_lanes: z.number().int().min(1).max(8),
+      /**
+       * Dev runs of the project at once, lanes included (VM-1642, was `dev_runs`, decision 57; proposal VM-1592 §4.2):
+       * 1 (default) = one stream of work; more = open lanes and automatic parallel runs up to this many. Owner-only.
+       */
+      dev_runs: z.number().int().min(1).max(8),
       /**
        * Test passes beside dev (VM-1608, was `concurrent_test`, VM-183): `beside_dev` (default) = the next work cycle
        * fills while the previous one is tested; `exclusive` = a test pass runs alone, dev waits until it ends.
@@ -1899,7 +1903,7 @@ export const DEFAULT_CONFIG: Config = {
     project_controller: {},
     global_controller: {},
   },
-  parallel: { max_lanes: 1, tests: 'beside_dev', test_sessions: 1 },
+  parallel: { dev_runs: 1, tests: 'beside_dev', test_sessions: 1 },
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {

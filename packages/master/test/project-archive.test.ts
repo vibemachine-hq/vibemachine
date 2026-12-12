@@ -597,16 +597,16 @@ describe('remap', () => {
 describe('config merge and its preview (VM-1487)', () => {
   it('merges objects key by key, replaces values and arrays; lists leaf changes', () => {
     const before = { modes: { dev: { effort: 'high' } }, labels: ['a'] };
-    const merged = deepMerge(before, { modes: { dev: { model: 'm' } }, labels: ['b'], parallel: { max_lanes: 3 } });
+    const merged = deepMerge(before, { modes: { dev: { model: 'm' } }, labels: ['b'], parallel: { dev_runs: 3 } });
     expect(merged).toEqual({
       modes: { dev: { effort: 'high', model: 'm' } },
       labels: ['b'],
-      parallel: { max_lanes: 3 },
+      parallel: { dev_runs: 3 },
     });
     expect(configChanges(before, merged)).toEqual([
       'labels: ["a"] → ["b"]',
       'modes.dev.model: (unset) → "m"',
-      'parallel.max_lanes: (unset) → 3',
+      'parallel.dev_runs: (unset) → 3',
     ]);
     expect(configChanges(before, before)).toEqual([]);
   });

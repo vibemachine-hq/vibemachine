@@ -266,7 +266,7 @@ describe('ControllerRequests routing (task VM-244)', () => {
 
 describe('lane placement requests (VM-1046)', () => {
   it('a request to place tasks already in the named lane is refused without an inbox item; others go through', async () => {
-    await call('PATCH', '/projects/req/config', { parallel: { max_lanes: 2 } }, owner);
+    await call('PATCH', '/projects/req/config', { parallel: { dev_runs: 2 } }, owner);
     const a = (await call<Task>('POST', '/projects/req/tasks', { title: 'a' }, owner)).body;
     const b = (await call<Task>('POST', '/projects/req/tasks', { title: 'b' }, owner)).body;
     const c = (await call<Task>('POST', '/projects/req/tasks', { title: 'c' }, owner)).body;

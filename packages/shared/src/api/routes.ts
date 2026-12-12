@@ -1764,7 +1764,7 @@ const coreRoutes = defineRoutes({
   openLane: {
     method: 'POST',
     path: '/projects/:id/lanes',
-    summary: 'Open a parallel lane (needs parallel.max_lanes > 1; disjoint tasks and paths)',
+    summary: 'Open a parallel lane (needs parallel.dev_runs > 1; disjoint tasks and paths)',
     tags: ['lanes'],
     scopes: [O, C],
     params: ProjectParams,
