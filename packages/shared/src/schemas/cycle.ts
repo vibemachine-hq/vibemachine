@@ -6,6 +6,7 @@
  */
 import { z } from 'zod';
 import { Timestamp } from './common.js';
+import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
 import { named } from './registry.js';
 
 /** Merges and how many of them conflicted. */
@@ -100,6 +101,25 @@ export const CycleStats = named(
     cycle_time_hours: Spread.nullable(),
     /** Minutes dev work waited on a full cycle with no test pass running (workflow v2). Null until recorded. */
     dev_idle_minutes: z.number().nullable(),
+    /**
+     * Owner checks (`owner_task` items of `vibem task wait-owner`) answered in the window (VM-1662): how many the owner
+     * answered `failed` — the measure of "verify it in the run first" (proposal VM-1597 §3.8: under 5 %) — overall
+     * and by where the run checked them first (`unknown` = made before the evidence was required). Other answers
+     * (expired, other options) are not counted.
+     */
+    owner_checks: z.object({
+      answered: z.int(),
+      failed: z.int(),
+      /** failed / answered; null without answers. */
+      failed_rate: z.number().nullable(),
+      by_verified_in: z.array(
+        z.object({
+          verified_in: z.enum([...OWNER_CHECK_VERIFIED_IN, 'unknown']),
+          answered: z.int(),
+          failed: z.int(),
+        }),
+      ),
+    }),
     /**
      * Task footprints of automatic parallelism (VM-1610, proposal VM-1592 §4.2): the hot files as of the window's end
      * and how well footprints predicted the overlap of tasks worked on in parallel.

@@ -284,7 +284,7 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
             ...item,
             type: 'owner_task',
             title: 'Owner check needed: SH-14 Gitea integration on the host',
-            context: `## Steps for the owner\n${steps}\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\n${build}\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
+            context: `## Steps for the owner\n${steps}\n\n## Evidence\n- Verified in: test_machine\n- Reference: artifact 01JDEMOARTIFACT (IT log)\n- Left for the owner: real Pi\n\n## Already verified by run:01JDEMO\nUnit tests and the fixtures e2e.\n\n${build}\n\nAnswer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
             options: [
               { key: 'done', label: 'Done — it works' },
               { key: 'failed', label: 'Failed' },
@@ -306,6 +306,9 @@ test('inbox: one-click answers', { tag: ['@smoke', '@both'] }, async ({ page }, 
       await list.getByRole('checkbox').first().check();
       await expect(page.getByText('1 of 3 checked')).toBeVisible();
       await expect(page.getByText('Already verified by')).toBeVisible();
+      // Run evidence first (VM-1662): where the run checked it and what is left for the owner.
+      await expect(page.getByLabel('Run evidence')).toContainText('Verified in a test machine; left: real Pi');
+      await expect(page.getByLabel('Run evidence')).toContainText('01JDEMOARTIFACT');
       await expect(page.getByText('Answer **Done**')).toHaveCount(0);
       const buildBlock = page.getByTestId('owner-check-build');
       await expect(buildBlock).toContainText('Not merged yet: the work is on the run branch');

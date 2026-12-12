@@ -60,6 +60,18 @@ export function cycleRows(s: CycleStats): { label: string; value: string }[] {
       value: s.gate_sessions.sessions ? `${s.gate_sessions.sessions}, ${s.gate_sessions.failed} failed` : 'none',
     },
     {
+      label: 'Owner checks failed',
+      value: s.owner_checks.answered
+        ? `${pct(s.owner_checks.failed_rate)} (${s.owner_checks.failed} of ${s.owner_checks.answered})${
+            s.owner_checks.by_verified_in.length
+              ? ` · ${s.owner_checks.by_verified_in
+                  .map((v) => `${v.verified_in.replace('_', ' ')} ${v.failed}/${v.answered}`)
+                  .join(', ')}`
+              : ''
+          }`
+        : 'none answered',
+    },
+    {
       label: 'Hot files',
       value: `${s.footprints.hot_files.join(', ') || '—'} and lockfiles`,
     },

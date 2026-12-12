@@ -13,6 +13,11 @@ export * from './wait.js';
 export { ROUTE_MANIFEST, type RouteMeta } from './api/manifest.js';
 export { PROJECT_ARCHIVE_PARTS, SETTINGS_ARCHIVE_FORMAT, parseArchiveParts } from './schemas/archive-parts.js';
 export { TASK_ACTIONS } from './schemas/task-actions.js';
+export {
+  OWNER_CHECK_VERIFIED_IN,
+  OWNER_CHECK_VERIFIED_IN_LABELS,
+  type OwnerCheckVerifiedIn,
+} from './schemas/owner-check.js';
 export { TEMPLATE_WORKSPACE_FILES } from './schemas/template-files.js';
 export { formatTaskNext, formatTaskNote } from './format/next.js';
 export { codeChangeHint, taskRoute, taskRouteText, type SideModeRouting, type TaskRoute } from './format/task-route.js';

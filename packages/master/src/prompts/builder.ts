@@ -246,11 +246,12 @@ ${step6}`;
  * When an acceptance criterion cannot be checked in the run (task VM-113): try what the run has first, then hand the
  * check to the owner through an inbox item the task waits on — never leave it in review with a handoff only.
  */
-const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.`;
+const OWNER_CHECK = `   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.`;
 
 /** What a test run's gate step runs (VM-1437: the gate's default e2e selection, not a forced whole e2e suite). */
 export const FULL_GATE_STEP =

@@ -27,6 +27,7 @@ const empty: CycleStats = {
   fallback_merge_tasks: null,
   cycle_time_hours: null,
   dev_idle_minutes: null,
+  owner_checks: { answered: 0, failed: 0, failed_rate: null, by_verified_in: [] },
   footprints: { hot_files: ['docs/CONFIG.md'], parallel: null },
 };
 
@@ -37,6 +38,17 @@ describe('vibem cycle stats (task VM-1600)', () => {
     expect(out).toContain('review → verified: 0 verified, 0 rejected (-); hours -');
     expect(out).toContain('per-task merges: not recorded yet (workflow v2)');
     expect(out).toContain('dev idle on a full cycle: not recorded yet (workflow v2)');
+    expect(out).toContain('owner checks answered failed: none answered');
+    const checks = cycleLines({
+      ...empty,
+      owner_checks: {
+        answered: 4,
+        failed: 1,
+        failed_rate: 0.25,
+        by_verified_in: [{ verified_in: 'docker', answered: 4, failed: 1 }],
+      },
+    }).join('\n');
+    expect(checks).toContain('owner checks answered failed: 1 of 4 (25 %); by where the run checked first: docker 1/4');
     expect(out).not.toMatch(/undefined|null|NaN/);
   });
 

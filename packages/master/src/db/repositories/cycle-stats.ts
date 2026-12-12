@@ -34,6 +34,13 @@ export interface CycleMergeRow {
   ended_at: string | null;
 }
 
+/** An owner check answered in the window (VM-1662): failed or done, and where the run checked it first. */
+export interface CycleOwnerCheckRow {
+  failed: boolean;
+  /** `verified_in` of its evidence section; null = none (made before VM-1662). */
+  verified_in: string | null;
+}
+
 /** A per-task merge at review (`task.merged`, VM-1605) or its conflict (`task.merge_conflict`). */
 export interface CyclePerTaskRow {
   ts: string;
@@ -177,6 +184,22 @@ export function cycleStatsRepository({ db }: RepoContext) {
       return db.all<{ started_at: string; done_at: string }>(sql`
         SELECT started_at, done_at FROM tasks
         WHERE project_id = ${projectId} AND done_at >= ${since} AND done_at < ${until} AND started_at IS NOT NULL`);
+    },
+
+    /**
+     * Owner checks answered `done` or `failed` in `[since, until)` (VM-1662) with the place their `## Evidence` section
+     * names (`- Verified in: <place>`; null on items made before it).
+     */
+    ownerChecks(projectId: string, since: string, until: string): CycleOwnerCheckRow[] {
+      const rows = db.all<{ option: string; context: string }>(sql`
+        SELECT json_extract(answer, '$.option') AS option, context FROM inbox_items
+        WHERE project_id = ${projectId} AND type = 'owner_task' AND answer IS NOT NULL
+          AND json_extract(answer, '$.at') >= ${since} AND json_extract(answer, '$.at') < ${until}
+          AND json_extract(answer, '$.option') IN ('done', 'failed')`);
+      return rows.map((r) => ({
+        failed: r.option === 'failed',
+        verified_in: /^## Evidence\n- Verified in: ([a-z_]+)$/m.exec(r.context)?.[1] ?? null,
+      }));
     },
 
     /** When each of `taskIds` last moved into review (`task.updated` with `to: review`, VM-1606); absent = never. */

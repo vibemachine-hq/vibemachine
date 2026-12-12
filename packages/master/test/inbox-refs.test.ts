@@ -13,6 +13,9 @@ import { FakeGitProvider } from '../src/git/index.js';
 import { idsIn, refLine } from '../src/inbox/refs.js';
 import { memoryDb } from './db.js';
 
+/** Run evidence every owner check carries (task VM-1662). */
+const EV = { verified_in: 'docker', evidence: 'run log: Tests 3 passed', left_for_owner: 'real Pi' } as const;
+
 let mdb: MasterDatabase;
 let app: FastifyInstance;
 let tokens: TokenService;
@@ -176,13 +179,18 @@ describe('inbox items naming other inbox items (task VM-1074)', () => {
     expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
     mdb.repos.tasks.update(parent.id, { status: 'review' });
     const test = runToken('test');
-    const stale = await call('POST', `/tasks/${parent.key}/wait-owner`, { steps: `Please answer ${done.id}.` }, test);
+    const stale = await call(
+      'POST',
+      `/tasks/${parent.key}/wait-owner`,
+      { steps: `Please answer ${done.id}.`, ...EV },
+      test,
+    );
     expect(stale.status).toBe(409);
     expect(stale.body.error?.code).toBe('already_answered');
     const res = await call<Task>(
       'POST',
       `/tasks/${parent.key}/wait-owner`,
-      { steps: 'Open the page on the Pi.' },
+      { steps: 'Open the page on the Pi.', ...EV },
       test,
     );
     expect(res.status, JSON.stringify(res.body)).toBe(200);

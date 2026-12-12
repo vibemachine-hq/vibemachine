@@ -16,6 +16,8 @@ import {
   codeChangeHint,
   formatTaskNext,
   formatTaskNote,
+  OWNER_CHECK_VERIFIED_IN,
+  type OwnerCheckVerifiedIn,
   quoteUntrusted,
   TASK_ACTIONS,
   taskRoute,
@@ -941,15 +943,65 @@ export const taskCommands: Command[] = [
         value: '<text>',
         description: 'what the run verified already and what it tried (with the error)',
       },
+      'verified-in': {
+        type: 'string',
+        value: '<docker|test_machine|fixtures|none>',
+        description: 'required (VM-1662): where you checked it first; none needs --reason',
+      },
+      evidence: {
+        type: 'string',
+        value: '<ref>',
+        description: 'required unless --verified-in none: an artifact id or run-log reference of that check',
+      },
+      reason: {
+        type: 'string',
+        value: '<text>',
+        description: 'with --verified-in none: why Docker, a test machine and fixtures could not check it',
+      },
+      left: {
+        type: 'string',
+        value: '<text>',
+        description: 'required: what is left for the owner (real hardware, devices, credentials), e.g. "real Pi"',
+      },
     },
     write: true,
     async run(ctx) {
       const steps = await textArg(ctx, ctx.str('message'));
       if (!steps?.trim()) throw new UsageError('-m "<steps for the owner>" is required', ctx.command);
+      const where = ctx.str('verified-in');
+      if (!where || !(OWNER_CHECK_VERIFIED_IN as readonly string[]).includes(where)) {
+        throw new UsageError(
+          `--verified-in ${OWNER_CHECK_VERIFIED_IN.join('|')} is required: check it in the run first (Docker, a test machine, fixtures)`,
+          ctx.command,
+        );
+      }
+      const evidence = ctx.str('evidence')?.trim();
+      const reason = ctx.str('reason')?.trim();
+      if (where === 'none' && !reason) {
+        throw new UsageError(
+          '--verified-in none needs --reason "<why nothing in the run could check it>"',
+          ctx.command,
+        );
+      }
+      if (where !== 'none' && !evidence) {
+        throw new UsageError(
+          `--verified-in ${where} needs --evidence "<artifact id or run-log reference>"`,
+          ctx.command,
+        );
+      }
+      const left = ctx.str('left')?.trim();
+      if (!left) throw new UsageError('--left "<what only the owner can check>" is required', ctx.command);
       const verified = await textArg(ctx, ctx.str('verified'));
       const t = await ctx.call('waitOwner', {
         params: { id: ctx.arg('key') as string },
-        body: { steps, ...(verified?.trim() ? { verified } : {}) },
+        body: {
+          steps,
+          ...(verified?.trim() ? { verified } : {}),
+          verified_in: where as OwnerCheckVerifiedIn,
+          ...(evidence ? { evidence } : {}),
+          ...(reason ? { reason } : {}),
+          left_for_owner: left,
+        },
       });
       ctx.print(t, () => [`waiting for the owner's check (inbox ${t.waiting_on})  ${taskLine(t)}`]);
     },

@@ -47,10 +47,13 @@ describe('renderHarness (task 142)', () => {
   it('dev and test runs hand checks they cannot do to the owner (task VM-113)', () => {
     for (const mode of ['dev', 'test'] as const) {
       const text = render(mode, D);
-      expect(text).toContain('commit, then `vibem task wait-owner <KEY> -m "<steps on this build, not main>"');
+      expect(text).toContain('commit, then `vibem task wait-owner <KEY> -m "<steps on\n   this build, not main>"');
       expect(text).toContain('the item gets your pushed branch and how to test it');
-      expect(text).toContain('record each command with its error');
-      expect(text).toContain('Never leave a\n   task in review with only "needs the owner/host" in the handoff.');
+      // Run evidence first (task VM-1662).
+      expect(text).toContain('`vibem test-machine create`, fixtures) and keep an artifact or run-log reference');
+      expect(text).toContain('--verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left');
+      expect(text).toContain('(none: `--reason "<why>"`)');
+      expect(text).toContain('Never leave a task in review with only "needs the owner/host" in the handoff.');
     }
     expect(render('merge', D)).not.toContain('wait-owner');
   });

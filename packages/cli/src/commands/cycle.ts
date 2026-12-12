@@ -37,6 +37,7 @@ export function cycleLines(s: CycleStats): string[] {
     `fallback merge tasks: ${s.fallback_merge_tasks ? `${s.fallback_merge_tasks.count} (${s.fallback_merge_tasks.per_week} per week)` : LATER}`,
     `cycle time (start → done): ${s.cycle_time_hours ? spread(s.cycle_time_hours, ' h') : '-'}`,
     `dev idle on a full cycle: ${s.dev_idle_minutes === null ? LATER : `${s.dev_idle_minutes} min`}`,
+    `owner checks answered failed: ${s.owner_checks.answered ? `${s.owner_checks.failed} of ${s.owner_checks.answered} (${pct(s.owner_checks.failed_rate)})${s.owner_checks.by_verified_in.length ? `; by where the run checked first: ${s.owner_checks.by_verified_in.map((v) => `${v.verified_in} ${v.failed}/${v.answered}`).join(', ')}` : ''}` : 'none answered'}`,
     ...footprintLines(s.footprints),
   ];
 }

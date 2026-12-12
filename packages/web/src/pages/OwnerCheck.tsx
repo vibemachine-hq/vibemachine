@@ -6,7 +6,12 @@
  */
 import { splitInlineCode } from '../ui/CodeText.js';
 import { TaskKeyText } from '../ui/TaskRef.js';
-import type { InboxItem } from '@vibem/shared';
+import {
+  OWNER_CHECK_VERIFIED_IN,
+  OWNER_CHECK_VERIFIED_IN_LABELS,
+  type InboxItem,
+  type OwnerCheckVerifiedIn,
+} from '@vibem/shared';
 import { Check, Copy, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
@@ -18,8 +23,44 @@ export interface OwnerCheckParts {
    * that test it in a throwaway worktree.
    */
   build: { text: string; commands: string | null } | null;
+  /**
+   * `## Evidence` (task VM-1662): where the run checked it first (`verified_in`), its artifact or run-log reference (or
+   * why nothing could) and what is left for the owner. Null on items made before it.
+   */
+  evidence: OwnerCheckEvidence | null;
   /** Anything else in the context (the answer hint is dropped). */
   rest: string;
+}
+
+export interface OwnerCheckEvidence {
+  verifiedIn: OwnerCheckVerifiedIn;
+  reference: string | null;
+  why: string | null;
+  left: string | null;
+}
+
+/** The `- Key: value` lines of the `## Evidence` section `wait-owner` writes (master `ownerCheckEvidence`). */
+export function evidenceOf(body: string): OwnerCheckEvidence | null {
+  const fields = new Map<string, string>();
+  for (const line of body.split('\n')) {
+    const m = /^\s*[-*•]\s*([^:]+):\s*(.*)$/.exec(line);
+    if (m) fields.set(m[1]!.trim().toLowerCase(), m[2]!.trim());
+  }
+  const where = fields.get('verified in');
+  if (!where || !(OWNER_CHECK_VERIFIED_IN as readonly string[]).includes(where)) return null;
+  return {
+    verifiedIn: where as OwnerCheckVerifiedIn,
+    reference: fields.get('reference') || null,
+    why: fields.get('why not') || null,
+    left: fields.get('left for the owner') || null,
+  };
+}
+
+/** The card's one-line summary (task VM-1662): "Verified in a test machine; left: real Pi". */
+export function evidenceSummary(e: OwnerCheckEvidence): string {
+  const where =
+    e.verifiedIn === 'none' ? 'Not verified in a run' : `Verified in ${OWNER_CHECK_VERIFIED_IN_LABELS[e.verifiedIn]}`;
+  return e.left ? `${where}; left: ${e.left}` : where;
 }
 
 const STEP = /^\s*(?:(?:[-*•]|\d+[.)])\s+(?:\[[ xX]?\]\s+)?|\[[ xX]?\]\s+)/;
@@ -45,17 +86,19 @@ export function ownerCheckParts(context: string): OwnerCheckParts {
   let steps: string[] = [];
   let verified: OwnerCheckParts['verified'] = null;
   let build: OwnerCheckParts['build'] = null;
+  let evidence: OwnerCheckParts['evidence'] = null;
   const rest: string[] = [];
   for (const s of sections) {
     const head = /^## (.+)\n?/.exec(s);
     const body = (head ? s.slice(head[0].length) : s).replace(HINT, '').trim();
     if (head && /^Steps for the owner/i.test(head[1]!)) steps = stepsOf(body);
     else if (head && /^How to get this build/i.test(head[1]!)) build = buildOf(body);
+    else if (head && /^Evidence$/i.test(head[1]!.trim()) && evidenceOf(body)) evidence = evidenceOf(body);
     else if (head && /^Already verified by /i.test(head[1]!)) {
       verified = { by: head[1]!.replace(/^Already verified by /i, '').trim(), text: body };
     } else if (body) rest.push(head ? `${head[0].trim()}\n${body}` : body);
   }
-  return { steps, verified, build, rest: rest.join('\n\n') };
+  return { steps, verified, build, evidence, rest: rest.join('\n\n') };
 }
 
 /** The build section's text and its fenced commands (the first ``` block), if any. */
@@ -155,6 +198,29 @@ function loadTicks(id: string): number[] {
   }
 }
 
+/** Where the run checked it and what is left for the owner (task VM-1662), above the steps. */
+function EvidenceBlock({ evidence }: { evidence: OwnerCheckEvidence }) {
+  const none = evidence.verifiedIn === 'none';
+  return (
+    <div
+      className={`min-w-0 rounded-md border px-3 py-2 text-[12px] ${none ? 'border-yellow/50 text-tx1' : 'border-bd text-tx2'}`}
+      aria-label="Run evidence"
+    >
+      <p className="font-semibold text-tx1">{evidenceSummary(evidence)}</p>
+      {evidence.reference ? (
+        <p className="mt-0.5 break-words [overflow-wrap:anywhere]">
+          Evidence: <BuildText text={evidence.reference} />
+        </p>
+      ) : null}
+      {evidence.why ? (
+        <p className="mt-0.5 break-words [overflow-wrap:anywhere]">
+          Why not: <BuildText text={evidence.why} />
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 /** The steps as a checklist (read-only once the item is answered), and what the run verified. */
 export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | 'status'>; parts: OwnerCheckParts }) {
   const [ticks, setTicks] = useState<number[]>([]);
@@ -171,6 +237,7 @@ export function OwnerChecklist({ item, parts }: { item: Pick<InboxItem, 'id' | '
   };
   return (
     <div className="flex min-w-0 flex-col gap-3">
+      {parts.evidence ? <EvidenceBlock evidence={parts.evidence} /> : null}
       {parts.steps.length ? (
         <div className="flex min-w-0 flex-col gap-1.5">
           <p className="text-[12px] text-tx3">

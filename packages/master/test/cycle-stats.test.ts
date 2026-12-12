@@ -143,6 +143,7 @@ describe('cycle stats (task VM-1600)', () => {
       fallback_merge_tasks: null,
       cycle_time_hours: null,
       dev_idle_minutes: null,
+      owner_checks: { answered: 0, failed: 0, failed_rate: null, by_verified_in: [] },
     });
   });
 
@@ -323,6 +324,56 @@ describe('cycle stats (task VM-1600)', () => {
     done(30 * 24, 9 * 24); // done outside the window
     db.repos.tasks.create({ project_id: p.id, title: 'open' });
     expect(stats(p.id).cycle_time_hours).toEqual({ median: 2, p75: 6, p90: 6, max: 6 });
+  });
+});
+
+describe('owner checks in cycle stats (VM-1662)', () => {
+  it('counts owner checks answered failed in the window, by where the run checked them first', () => {
+    const p = project();
+    const check = (
+      option: string | null,
+      hoursAgo: number,
+      where?: string,
+      type: 'owner_task' | 'question' = 'owner_task',
+    ) => {
+      const item = db.repos.inbox.create({
+        project_id: p.id,
+        type,
+        title: 'Owner check needed',
+        context: `## Steps for the owner\nLook${where ? `\n\n## Evidence\n- Verified in: ${where}\n- Reference: r\n- Left for the owner: real Pi` : ''}`,
+        options: [
+          { key: 'done', label: 'Done' },
+          { key: 'failed', label: 'Failed' },
+        ],
+        created_by: 'run:x',
+      });
+      if (option) {
+        db.repos.inbox.update(item.id, {
+          status: 'resolved',
+          answer: { option, text: null, by: 'owner', at: at(hoursAgo) },
+        });
+      }
+    };
+    expect(stats(p.id).owner_checks).toEqual({ answered: 0, failed: 0, failed_rate: null, by_verified_in: [] });
+    check('done', 1, 'test_machine');
+    check('done', 2, 'test_machine');
+    check('failed', 3, 'docker');
+    check('failed', 4); // made before VM-1662: no evidence section
+    check('done', 5, 'none');
+    check('failed', 8 * 24, 'docker'); // answered before the window
+    check(null, 1, 'docker'); // still open
+    check('failed', 1, undefined, 'question'); // not an owner check
+    expect(stats(p.id).owner_checks).toEqual({
+      answered: 5,
+      failed: 2,
+      failed_rate: 0.4,
+      by_verified_in: [
+        { verified_in: 'docker', answered: 1, failed: 1 },
+        { verified_in: 'test_machine', answered: 2, failed: 0 },
+        { verified_in: 'none', answered: 1, failed: 0 },
+        { verified_in: 'unknown', answered: 1, failed: 1 },
+      ],
+    });
   });
 });
 

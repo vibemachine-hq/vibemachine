@@ -964,13 +964,22 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
   `node.packages_updated` (node activity).
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
-  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
-  (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
-  with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
+  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" --verified-in <place> (--evidence "<ref>"
+  | --reason "<why>") --left "<what is left>" [--verified "<what was checked>"]` (`POST /tasks/:id/wait-owner`, from
+  in_progress or review): an `owner_task` item "Owner check needed: <key> <title>" with the steps, options
+  `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
   (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
   `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
   An owner check is for what Docker (incl. foreign architectures under QEMU) cannot verify: physical devices/GPU, the owner's
   devices/browser/push, a real separate machine over the real network, owner-only credentials, host-only scripts.
+  *Run evidence first* (task VM-1662): the check carries where the run verified it before asking — `verified_in`
+  `docker` (containers in the run, foreign architectures under QEMU), `test_machine` (a throwaway test machine,
+  §17.43), `fixtures` (recorded fixtures or fakes) with an `evidence` reference (artifact id, run id and log lines,
+  test file), or `none` with a `reason` — and `left_for_owner` (real hardware, devices, credentials). Without them the
+  call is refused (400 with a hint). The item gets a `## Evidence` section; the card shows it above the steps as
+  "Verified in a test machine; left: real Pi" (`none`: "Not verified in a run", flagged) with the reference or reason.
+  Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
+  the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
@@ -2537,7 +2546,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   progress at the same time (first start → latest merge) in different runs, predicted overlap (footprints overlap,
   learned only from tasks merged before the task started) vs actual overlap (both changed one non-hot file of one
   repo): `missed` = actual not predicted, `false_alarms` = predicted not actual, precision and recall; `null` without
-  per-task merges in the window. The other workflow v2 measures
+  per-task merges in the window. Owner checks (VM-1662): `owner_task` items answered `done` or `failed` in the window,
+  the share answered `failed`, split by where the run checked them first (`verified_in` of their `## Evidence`
+  section; `unknown` before it). The other workflow v2 measures
   (cycle time, minutes dev idled on a full cycle) are present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
   reproduces the proposal's baseline: 65 merge runs, 66 conflicts in 348 run-end merges (19 %), review → verified
   median 1.0 h, p90 2.5 h.

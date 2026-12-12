@@ -4929,3 +4929,13 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   sessions) are not adopted yet and are still drained before an update; the node says which runs it can adopt in its heartbeat
   (`adoptable_runs`), so the master need not guess. The cluster test's replay runtime keeps its sessions on disk and
   driven by the clock, so a restarted node container re-adopts them like containers.
+- 2026-12-12 (task VM-1662, proposal VM-1597 §3.8, owner decision option a): **owner checks need run evidence.**
+  `wait-owner` requires `verified_in` (`docker`, `test_machine`, `fixtures`, `none`), an `evidence` reference unless
+  `none`, a `reason` with `none`, and `left_for_owner`, for every caller (runs, controllers, the owner): the rule is
+  about the check, not who files it, and a required field is what turns the prompt rule into a gate. The evidence is a
+  free-text reference (artifact id, run id with log lines, test file), not a validated id: what proves a check differs
+  per place, and a wrong id format would only push runs to invent one. The item keeps it as a `## Evidence` section
+  of its context (`- Verified in: <place>` lines), like the build and verified sections, instead of new inbox
+  columns: the card and the cycle measure read it back, and items made before it simply show none (`unknown` in
+  the measure). The measure is part of the cycle stats (`owner_checks`) rather than a separate insights endpoint, so
+  the Runs tab card and `vibem cycle stats` show it next to the other workflow measures.
