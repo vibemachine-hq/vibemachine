@@ -484,7 +484,8 @@ test('settings: MCP, skills and explain panel', async ({ page }, info) => {
       for (const [name, path] of [
         ['global', '/settings?section=general'],
         ['project', '/projects/shop/settings'],
-        ['registry', '/settings?section=registry'],
+        // A custom section's card with setting rows (Registry was one until VM-1695 made it a role picker; VM-1708).
+        ['updates', '/settings?section=updates'],
       ] as const) {
         await page.goto(`${base()}/`);
         await page.evaluate((t) => localStorage.setItem('vm-theme', t), theme);
