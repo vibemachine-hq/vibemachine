@@ -1138,6 +1138,9 @@ export const owner = sqliteTable(
     password_hash: text('password_hash').notNull(),
     created_at: text('created_at').notNull(),
     updated_at: text('updated_at').notNull(),
+    /** The install's first succeeded run (VM-1657): recorded once, local only (no telemetry). */
+    first_run_id: text('first_run_id'),
+    first_run_at: text('first_run_at'),
   },
   () => [check('owner_single_row_ck', sql`id = 1`)],
 );

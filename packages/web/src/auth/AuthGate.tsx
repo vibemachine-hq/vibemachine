@@ -8,7 +8,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { ApiError, api, errorMessage } from '../lib/api.js';
 import { Logo } from '../shell/Logo.js';
-import { SetupWizard } from './SetupWizard.js';
+import { guidedPending, SetupWizard } from './SetupWizard.js';
 
 export const ME_KEY = ['auth', 'me'] as const;
 
@@ -18,6 +18,7 @@ export function useMe() {
 
 export function AuthGate({ children }: { children: (me: AuthMe) => ReactNode }) {
   const me = useMe();
+  const [guided, setGuided] = useState(guidedPending);
   if (me.isPending)
     return (
       <CenterCard>
@@ -35,8 +36,10 @@ export function AuthGate({ children }: { children: (me: AuthMe) => ReactNode }) 
       </CenterCard>
     );
   }
-  if (me.data.setup_required) return <SetupPage />;
+  if (me.data.setup_required) return <SetupPage onGuided={() => setGuided(true)} />;
   if (!me.data.authenticated) return <LoginPage />;
+  // The guided first-run steps after setup (VM-1657): an AI account and the first project.
+  if (guided) return <SetupWizard resume onDone={() => setGuided(false)} />;
   return <>{children(me.data)}</>;
 }
 

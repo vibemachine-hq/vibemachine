@@ -168,7 +168,13 @@ export async function registerAuth(
       grant?.kind === 'controller' && allowAll
         ? { allow_all: allowAll.active(grant), danger_mode: allowAll.dangerMode(grant) }
         : undefined;
-    return { ...me(request.principal, request.ip), ...(opens ? { opens } : {}) };
+    // The owner's first-run timing (VM-1657, Settings › About).
+    const firstRun = grant?.kind === 'owner' ? auth.firstRun() : undefined;
+    return {
+      ...me(request.principal, request.ip),
+      ...(opens ? { opens } : {}),
+      ...(firstRun ? { first_run: firstRun } : {}),
+    };
   });
 
   // Public, but only before setup: afterwards the wizard data is nobody's business (Settings › Tools/Git show it).

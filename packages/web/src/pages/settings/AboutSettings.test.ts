@@ -1,7 +1,14 @@
 // Settings › About: a node's build against the master's (task VM-533).
 import { describe, expect, it } from 'vitest';
 import type { Node, VersionInfo } from '@vibem/shared';
-import { diagnostics, nodeBuildState, nodeConnected, nodeRuntimes, storageText } from './AboutSettings.js';
+import {
+  diagnostics,
+  firstRunText,
+  nodeBuildState,
+  nodeConnected,
+  nodeRuntimes,
+  storageText,
+} from './AboutSettings.js';
 
 const info = (build: string | undefined, version = '0.4.0') =>
   ({
@@ -87,6 +94,17 @@ describe('data dir on About (VM-26)', () => {
     expect(storageText({ ...base, truncated: true, disk: null })).toBe('≥ 18.4 GB');
     expect(storageText({ ...base, bytes: null, error: 'cannot read the data dir: EACCES' })).toBe(
       'cannot read the data dir: EACCES · 120.0 GB free of 400.0 GB',
+    );
+  });
+});
+
+describe('first run (VM-1657)', () => {
+  it('shows the time from setup to the first succeeded run, or that there is none yet', () => {
+    expect(firstRunText(undefined)).toBeNull();
+    const setup_at = '2026-12-12T10:00:00.000Z';
+    expect(firstRunText({ setup_at, run_id: null, run_at: null, seconds: null })).toBe('no succeeded run yet');
+    expect(firstRunText({ setup_at, run_id: 'R1', run_at: '2026-12-12T10:42:00.000Z', seconds: 2520 })).toBe(
+      '42 min after setup',
     );
   });
 });

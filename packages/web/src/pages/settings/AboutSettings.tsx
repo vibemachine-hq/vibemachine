@@ -5,10 +5,11 @@
  * licence and third-party notices; "Copy diagnostics" puts all of it on the clipboard as plain text.
  */
 import { useQuery } from '@tanstack/react-query';
-import type { MasterStorage, Node, VersionInfo } from '@vibem/shared';
+import type { AuthMe, MasterStorage, Node, VersionInfo } from '@vibem/shared';
 import { Copy, Download } from 'lucide-react';
 import { promptInstall, useInstallState, type InstallState } from '../../lib/pwa.js';
 import { api, errorMessage } from '../../lib/api.js';
+import { useMe } from '../../auth/AuthGate.js';
 import { useCopied } from '../../ui/clipboard.js';
 import { ago } from '../../ui/format.js';
 import { Card, CardHeader, NodeStatePill, Note, Pill } from '../../ui/kit.js';
@@ -75,6 +76,16 @@ export function uptime(s: number): string {
   if (h) return `${h} h ${m} min`;
   if (m) return `${m} min`;
   return `${s} s`;
+}
+
+/**
+ * Setup → the install's first succeeded run (VM-1657, local only): `42 min after setup` once it happened, else what is
+ * still missing.
+ */
+export function firstRunText(first: AuthMe['first_run']): string | null {
+  if (!first) return null;
+  if (first.seconds === null) return 'no succeeded run yet';
+  return `${uptime(first.seconds)} after setup`;
 }
 
 /** `2026-11-27 09:12 UTC · 09:12 local`. */
@@ -181,6 +192,8 @@ export function AboutSettings() {
   const v = useVersion();
   const nodes = useNodeList();
   const storage = useStorage();
+  const me = useMe();
+  const firstRun = firstRunText(me.data?.first_run);
   const [copied, copy] = useCopied();
   if (v.error) return <Note tone="red">{errorMessage(v.error)}</Note>;
   if (!v.data) return <Note>Loading…</Note>;
@@ -221,6 +234,13 @@ export function AboutSettings() {
           <Row label="API">{info.api}</Row>
           <Row label="Node protocol">{`${info.protocol} (accepts ${info.protocol - 1}–${info.protocol})`}</Row>
           <Row label="Master uptime">{uptime(info.uptime_s)}</Row>
+          {firstRun ? (
+            <Row label="First run">
+              <span data-testid="about-first-run" title="Recorded once on this master; never sent anywhere">
+                {firstRun}
+              </span>
+            </Row>
+          ) : null}
           {storage.data ? (
             <Row label="Data dir" copy={storage.data.data_dir}>
               {storage.data.data_dir}

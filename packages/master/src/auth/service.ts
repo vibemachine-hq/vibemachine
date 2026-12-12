@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Repositories, SessionRecord } from '../db/index.js';
+import type { AuthMe } from '@vibem/shared';
 import { HttpError } from '../errors.js';
 import { TrustedNetworks } from './network.js';
 import { argon2idHasher, type PasswordHasher } from './password.js';
@@ -107,6 +108,16 @@ export class AuthService {
 
   setupRequired(): boolean {
     return this.repos.owner.get() === undefined;
+  }
+
+  /** Setup time and the install's first succeeded run (VM-1657), for the owner's `GET /auth/me`. */
+  firstRun(): AuthMe['first_run'] {
+    const row = this.repos.owner.firstRun?.();
+    if (!row) return undefined;
+    const seconds = row.run_at
+      ? Math.max(0, Math.round((Date.parse(row.run_at) - Date.parse(row.setup_at)) / 1000))
+      : null;
+    return { setup_at: row.setup_at, run_id: row.run_id, run_at: row.run_at, seconds };
   }
 
   /** First-run setup: sets the password if none exists yet and opens a session. */

@@ -3320,7 +3320,17 @@ routing stays in Settings.
   (wrong code → 403, guesses rate limited like logins; task 239). The setup wizard also picks the **git provider for
   new projects** (task VM-44): built-in, a Gitea instance (URL, owner, admin token pasted → vault secret
   `GITEA_TOKEN_<host>`, checked before setup with `POST /auth/setup/git-test`, which needs the same setup code) or a
-  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **Login is always required** (owner
+  generic remote host (`none`); "Decide later" keeps `VIBEM_GIT_PROVIDER`. **Guided first run** (VM-1657, owner
+  decision 2026-12-12): after the setup request the owner is signed in and the wizard goes on with two skippable steps —
+  5 "AI account" (the Accounts page's add dialog with its login flows and key paste) and 6 "First project" (new, or an
+  existing repository URL as its code repo with a pasted http(s) credential; ssh remotes use the deploy key; a template
+  and its sample task, checked by default). A session flag keeps the wizard open across a reload until it is finished
+  or skipped. The dashboard then shows a checklist (owner only) — AI account → project → task → first run — with a
+  progress line ("3 of 4 done") and **Start the first run** (`POST /projects/:id/runs`) once the first three are done
+  and nothing runs; it hides once the install's first run succeeded. That run is recorded once on the owner row
+  (`first_run_id`, `first_run_at`; local, never sent anywhere; the migration records it from the runs table on
+  installs that had one), `GET /auth/me` gives the owner `first_run {setup_at, run_id, run_at, seconds}` and
+  Settings › About shows "First run: 42 min after setup". **Login is always required** (owner
   decision 40, task 225): sessions use a **48 h sliding expiry** — every request within 48 h of the last activity
   extends it and the cookie is re-issued with a Max-Age matching the new server-side expiry, so daily use never asks
   for the password; 48 h without activity → login — with an **absolute maximum of 30 days** after the login (the
@@ -4571,6 +4581,10 @@ Saving copies the project's entities except owner-only machine settings (danger 
 `test_machines`, `host_root_setup`) and `config_sync`, takes workspace files from the caller (the CLI reads a local
 checkout with `--from`) or reads the standard ones from the workspace repo, and redacts registered secret values. The
 global controller proposes a template with the project and creates it with `vibem project new … --template <name>`.
+Every built-in has a **sample task** (VM-1657, `ProjectTemplate.sample_task {title, description, acceptance}`; null
+for custom templates): "Add a README section" (generic, docs-only) or "Run the tests and fix one failure" (node-ts,
+python-uv, rust, android). `POST /projects {sample_task: true}` files it `ready` as the owner's chore (label `sample`),
+so the first run has something small and real to do; the guided first run asks for it by default.
 Web UI (task VM-776): the New project dialog's `TemplatePicker` (built-ins in their canonical order, then custom ones,
 each with title and description; `generic` preselected), Settings › Templates (every template with its bundle summary,
 Show for the whole bundle, Delete for custom ones) and Project settings › General › Save as template (name proposed from

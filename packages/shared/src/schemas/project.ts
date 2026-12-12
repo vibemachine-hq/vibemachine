@@ -98,6 +98,8 @@ export const ProjectCreate = named(
     git_provider: z.string().min(1).max(40).optional(),
     /** Default `product`; `workshop` = chat-first project without the autonomous loop (SPEC §17.34, task 328). */
     kind: ProjectKind.optional(),
+    /** Also file the template's sample task, `ready` (VM-1657, guided first run); ignored when it has none. */
+    sample_task: z.boolean().optional(),
   }),
 );
 export type ProjectCreate = z.input<typeof ProjectCreate>;

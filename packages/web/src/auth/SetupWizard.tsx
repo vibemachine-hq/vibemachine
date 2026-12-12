@@ -5,14 +5,31 @@
  * setup). The git step (task VM-44) offers the built-in server, a Gitea instance (URL, owner, admin token pasted into
  * the vault, "Test connection" with capability badges via `POST /auth/setup/git-test`) or a generic remote host; the
  * choice becomes the default for new projects; "Decide later" keeps the deploy-time one. A wrong code sends the owner
- * back to step 1. Desktop: a step row; phone: "1 / 4" with progress dashes and a pinned Continue.
+ * back to step 1. Desktop: a step row; phone: "1 / 6" with progress dashes and a pinned Continue.
+ * Guided first run (VM-1657): after the setup request the owner is signed in and the wizard goes on with steps 5–6,
+ * both skippable — an AI account (the Accounts page's add dialog and its login flows) and the first project (new, or an
+ * existing repository URL with its credential; optionally the template's sample task). A session flag keeps the wizard
+ * open across a reload until it is finished or skipped; the dashboard checklist takes over from there.
  */
-import type { AuthMe, AuthSetupInfo, GitProviderInfo, SecretInput, SetupGitChoice } from '@vibem/shared';
+import {
+  isSshRemoteUrl,
+  repoRemoteProblem,
+  type Account,
+  type AuthMe,
+  type AuthSetupInfo,
+  type GitProviderInfo,
+  type Project,
+  type SecretInput,
+  type SetupGitChoice,
+} from '@vibem/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { api, errorMessage } from '../lib/api.js';
+import { AddAccountDialog } from '../pages/AccountAdd.js';
+import { ACCOUNTS_KEYS } from '../pages/AccountsPage.js';
 import { CommandBlock } from '../pages/provisions/AddNodeDialog.js';
+import { TemplatePicker, useTemplates } from '../pages/templates/Templates.js';
 import { CAPABILITIES, providerUrlProblem } from '../pages/settings/GitSettings.js';
 import { Logo } from '../shell/Logo.js';
 import { SecretField } from '../ui/SecretField.js';
@@ -22,7 +39,81 @@ export type Preset = 'recommended' | 'minimal' | 'none' | 'custom';
 
 export const SETUP_INFO_KEY = ['auth', 'setup'] as const;
 const ME_KEY = ['auth', 'me'] as const;
-const STEPS = ['Setup code', 'Owner password', 'Tools to preinstall', 'Git provider'] as const;
+const STEPS = [
+  'Setup code',
+  'Owner password',
+  'Tools to preinstall',
+  'Git provider',
+  'AI account',
+  'First project',
+] as const;
+/** The step that sends the setup request; the steps after it run signed in (VM-1657). */
+const SETUP_STEP = 3;
+
+/** Session flag (VM-1657): setup is done, the guided steps 5–6 are still open. */
+export const GUIDED_KEY = 'vm-guided-setup';
+export function guidedPending(): boolean {
+  try {
+    return sessionStorage.getItem(GUIDED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+function setGuided(on: boolean): void {
+  try {
+    if (on) sessionStorage.setItem(GUIDED_KEY, '1');
+    else sessionStorage.removeItem(GUIDED_KEY);
+  } catch {
+    // No session storage: the guided steps end with a reload.
+  }
+}
+
+/** A repo name from a remote URL (`https://host/me/app.git` → `app`), for an existing repository (VM-1657). */
+export function repoNameFromUrl(url: string): string {
+  const last =
+    url
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/\.git$/, '')
+      .split(/[/:]/)
+      .pop() ?? '';
+  const name = last.replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 64);
+  return name || 'app';
+}
+
+export interface FirstProjectForm {
+  source: 'new' | 'existing';
+  name: string;
+  url: string;
+  credential: SecretInput | null;
+  template: string;
+  sample: boolean;
+}
+
+/** The `POST /projects` body of the first project, or why it cannot be sent yet (VM-1657). */
+export function firstProjectBody(f: FirstProjectForm): { body: Record<string, unknown> } | { problem: string } {
+  const name = f.name.trim();
+  if (!name) return { problem: 'Name the project.' };
+  const body: Record<string, unknown> = { name, ...(f.template !== 'generic' ? { template: f.template } : {}) };
+  if (f.sample) body.sample_task = true;
+  if (f.source === 'existing') {
+    const url = f.url.trim();
+    if (!url) return { problem: 'Paste the repository URL.' };
+    const problem = repoRemoteProblem(url);
+    if (problem) return { problem };
+    const value =
+      f.credential && typeof f.credential === 'object' && 'value' in f.credential ? f.credential.value.trim() : '';
+    body.repos = [
+      {
+        name: repoNameFromUrl(url),
+        role: 'code',
+        remote: url,
+        ...(value && !isSshRemoteUrl(url) ? { credential: { value } } : {}),
+      },
+    ];
+  }
+  return { body };
+}
 const PASSWORD_MIN = 8;
 
 const PRESET_LABELS: Record<Preset, string> = {
@@ -91,15 +182,48 @@ const primary =
 const secondary =
   'inline-flex h-9 items-center justify-center rounded-md border border-bd bg-s2 px-4 text-tx hover:bg-s3 disabled:opacity-60 max-md:h-[50px]';
 
-export function SetupWizard() {
+export function SetupWizard({
+  resume = false,
+  onGuided,
+  onDone,
+}: {
+  /** Setup is done: start at the guided steps (VM-1657). */
+  resume?: boolean;
+  /** The setup request succeeded: the gate keeps the wizard for steps 5–6. */
+  onGuided?: () => void;
+  /** Steps 5–6 finished or skipped. */
+  onDone?: () => void;
+} = {}) {
   const client = useQueryClient();
   const info = useQuery({
     queryKey: SETUP_INFO_KEY,
     queryFn: () => api.ops.getAuthSetup() as Promise<AuthSetupInfo>,
     staleTime: Infinity,
     retry: 1,
+    enabled: !resume,
   });
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(resume ? SETUP_STEP + 1 : 0);
+  const [project, setProject] = useState<FirstProjectForm>({
+    source: 'new',
+    name: '',
+    url: '',
+    credential: null,
+    template: 'generic',
+    sample: true,
+  });
+  const projectBody = firstProjectBody(project);
+  const finish = () => {
+    setGuided(false);
+    onDone?.();
+  };
+  const createProject = useMutation({
+    mutationFn: () =>
+      api.ops.createProject({ body: ('body' in projectBody ? projectBody.body : {}) as never }) as Promise<Project>,
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: ['projects'] });
+      finish();
+    },
+  });
   const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const [repeat, setRepeat] = useState('');
@@ -129,7 +253,13 @@ export function SetupWizard() {
           ...(gitChoice && !isProblem(gitChoice) ? { git: gitChoice } : {}),
         },
       }) as Promise<AuthMe>,
-    onSuccess: (me) => client.setQueryData(ME_KEY, me),
+    onSuccess: (me) => {
+      // Signed in: the guided steps follow (VM-1657); the gate keeps the wizard while the flag is set.
+      setGuided(true);
+      onGuided?.();
+      setStep(SETUP_STEP + 1);
+      client.setQueryData(ME_KEY, me);
+    },
     onError: (err) => {
       if (isCodeError(err)) setStep(0);
     },
@@ -141,21 +271,30 @@ export function SetupWizard() {
     password.length >= PASSWORD_MIN && repeat === password,
     true,
     !setup.isPending && !isProblem(gitChoice),
+    true,
+    !createProject.isPending && !('problem' in projectBody),
   ][step]!;
   const next = (e: FormEvent) => {
     e.preventDefault();
     if (!canContinue) return;
-    if (step < STEPS.length - 1) {
+    if (step === SETUP_STEP) setup.mutate();
+    else if (step === STEPS.length - 1) createProject.mutate();
+    else {
       setup.reset();
       setStep(step + 1);
-    } else setup.mutate();
+    }
   };
   const continueLabel =
-    step === STEPS.length - 1
+    step === SETUP_STEP
       ? setup.isPending
         ? 'Setting up…'
         : 'Finish setup and sign in'
-      : `Continue — ${STEPS[step + 1]!.toLowerCase()}`;
+      : step === STEPS.length - 1
+        ? createProject.isPending
+          ? 'Creating…'
+          : 'Create project and finish'
+        : `Continue — ${STEPS[step + 1]!.toLowerCase()}`;
+  const guided = step > SETUP_STEP;
 
   return (
     <main className="flex min-h-full flex-col items-center bg-bg px-4 py-7 max-md:px-0 max-md:py-0">
@@ -196,6 +335,14 @@ export function SetupWizard() {
                   : 'The tool catalog is not available; nodes install the recommended tools. Change it later in Settings › Tools.'}
               </p>
             )
+          ) : step === SETUP_STEP + 1 ? (
+            <AccountStep />
+          ) : step === SETUP_STEP + 2 ? (
+            <ProjectStep
+              form={project}
+              setForm={setProject}
+              problem={'problem' in projectBody ? projectBody.problem : null}
+            />
           ) : (
             <GitStep
               provider={deployed}
@@ -209,6 +356,11 @@ export function SetupWizard() {
               tools={chosen.length}
             />
           )}
+          {createProject.isError ? (
+            <p role="alert" className="text-red">
+              {errorMessage(createProject.error)}
+            </p>
+          ) : null}
           {setup.isError && !isCodeError(setup.error) ? (
             <p role="alert" className="text-red">
               {setupError(setup.error)}
@@ -216,12 +368,27 @@ export function SetupWizard() {
           ) : null}
         </section>
         <footer className="sticky bottom-0 flex items-center gap-3 border-t border-bd bg-s1 px-6 py-3 max-md:flex-col-reverse max-md:items-stretch max-md:px-4 max-md:pb-[max(12px,env(safe-area-inset-bottom))]">
-          {step > 0 ? (
-            <button type="button" className={secondary} onClick={() => setStep(step - 1)} disabled={setup.isPending}>
+          {step > 0 && step !== SETUP_STEP + 1 ? (
+            <button
+              type="button"
+              className={secondary}
+              onClick={() => setStep(step - 1)}
+              disabled={setup.isPending || createProject.isPending}
+            >
               Back
             </button>
           ) : null}
           <p className="flex-1 text-[12px] text-tx3 max-md:hidden">{FOOTNOTES[step]}</p>
+          {guided ? (
+            <button
+              type="button"
+              className={secondary}
+              disabled={createProject.isPending}
+              onClick={() => (step === STEPS.length - 1 ? finish() : setStep(step + 1))}
+            >
+              {step === STEPS.length - 1 ? 'Skip and finish' : 'Skip'}
+            </button>
+          ) : null}
           <button type="submit" className={primary} disabled={!canContinue}>
             {continueLabel}
           </button>
@@ -236,6 +403,8 @@ const FOOTNOTES = [
   'You can change it later in Settings › Security.',
   'Nodes never ask: they receive this list from the master on join.',
   'One request sets everything; you are signed in afterwards.',
+  'Optional: add more accounts later in Settings › Accounts.',
+  'Optional: the dashboard checklist picks up from here.',
 ] as const;
 
 function isCodeError(err: unknown): boolean {
@@ -612,6 +781,164 @@ function GitStep({
           ],
         ]}
       />
+    </>
+  );
+}
+
+/** Step 5 (VM-1657): the Accounts page's add dialog with its login flows; the accounts added so far. */
+function AccountStep() {
+  const client = useQueryClient();
+  const [adding, setAdding] = useState(false);
+  const accounts = useQuery({
+    queryKey: ACCOUNTS_KEYS.list,
+    queryFn: async () => (await api.ops.listAccounts({ query: { limit: 100 } })).items as Account[],
+  });
+  const list = accounts.data ?? [];
+  return (
+    <>
+      <h2 className="text-[16px] font-[650]">Add an AI account</h2>
+      <p className="text-tx2">
+        Runs work with a Claude or Codex subscription or an API key. Sign in through the provider&apos;s login or paste
+        a key; the credential stays in this master&apos;s vault and on the node that runs the session.
+      </p>
+      {list.length ? (
+        <ul className="flex flex-col gap-1.5" aria-label="AI accounts">
+          {list.map((a) => (
+            <li key={a.id} className="flex items-center gap-2 rounded-md border border-bd px-3 py-2">
+              <Check size={14} className="text-green" aria-hidden="true" />
+              <span className="font-semibold">{a.name}</span>
+              <span className="font-mono text-[12px] text-tx3">{`${a.provider} · ${a.kind}`}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="text-[13px] text-tx3">{accounts.isPending ? 'Loading…' : 'No account yet.'}</p>
+      )}
+      <div>
+        <button type="button" className={secondary} onClick={() => setAdding(true)}>
+          {list.length ? 'Add another account' : 'Add an AI account'}
+        </button>
+      </div>
+      {adding ? (
+        <AddAccountDialog
+          onClose={() => setAdding(false)}
+          onCreated={() => void client.invalidateQueries({ queryKey: ACCOUNTS_KEYS.list })}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** Step 6 (VM-1657): a new project or an existing repository, a template and its sample task. */
+function ProjectStep({
+  form,
+  setForm,
+  problem,
+}: {
+  form: FirstProjectForm;
+  setForm: (f: FirstProjectForm) => void;
+  problem: string | null;
+}) {
+  const templates = useTemplates();
+  const sample = templates.data?.find((t) => t.name === form.template)?.sample_task ?? null;
+  const edit = (patch: Partial<FirstProjectForm>) => setForm({ ...form, ...patch });
+  const url = form.url.trim();
+  const ssh = url !== '' && isSshRemoteUrl(url);
+  const urlProblem = url ? (repoRemoteProblem(url) ?? null) : null;
+  return (
+    <>
+      <h2 className="text-[16px] font-[650]">First project</h2>
+      <p className="text-tx2">A project holds the tasks, the runs and the repositories they work on.</p>
+      <fieldset className="flex flex-wrap gap-2" aria-label="Project source">
+        {(
+          [
+            ['new', 'New project', 'Repositories are created for it.'],
+            ['existing', 'Existing repository', 'Agents work on a repository you already have.'],
+          ] as const
+        ).map(([key, label, hint]) => (
+          <label
+            key={key}
+            className={`flex min-w-[220px] flex-1 cursor-pointer items-start gap-3 rounded-md border px-4 py-3 ${
+              form.source === key
+                ? 'border-2 border-[var(--ac)] bg-[color-mix(in_srgb,var(--ac)_6%,transparent)]'
+                : 'border-bd'
+            }`}
+          >
+            <input
+              type="radio"
+              name="project-source"
+              className="mt-1 size-4 shrink-0 accent-[var(--ac)]"
+              checked={form.source === key}
+              onChange={() => edit({ source: key })}
+            />
+            <span className="flex flex-col gap-0.5">
+              <span className="font-semibold">{label}</span>
+              <span className="text-[12px] text-tx2">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </fieldset>
+      <label className="flex flex-col gap-1 text-[12px] text-tx2">
+        Name
+        <input
+          className={field}
+          value={form.name}
+          maxLength={200}
+          placeholder="e.g. Sync Music"
+          autoComplete="off"
+          onChange={(e) => edit({ name: e.target.value })}
+        />
+      </label>
+      {form.source === 'existing' ? (
+        <div className="flex flex-col gap-3 rounded-md border border-bd p-4 max-md:p-3">
+          <label className="flex flex-col gap-1 text-[12px] text-tx2">
+            Repository URL
+            <input
+              className={`${field} font-mono`}
+              value={form.url}
+              placeholder="https://git.example.com/me/app.git"
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(e) => edit({ url: e.target.value })}
+              aria-invalid={urlProblem !== null}
+            />
+            {urlProblem ? <span className="text-red">{urlProblem}</span> : null}
+          </label>
+          {ssh ? (
+            <p className="text-[12px] text-tx2">
+              SSH remotes use the project&apos;s deploy key: add it to the repository from the project&apos;s Settings ›
+              Repos after creating it (write access for pushes).
+            </p>
+          ) : (
+            <SecretField
+              label="Credential"
+              value={form.credential}
+              onChange={(credential) => edit({ credential })}
+              placeholder="Paste user:password or a token"
+              hint="For private http(s) repositories; leave empty for public ones. Only the node uses it."
+              pasteOnly
+            />
+          )}
+        </div>
+      ) : null}
+      <TemplatePicker value={form.template} onChange={(template) => edit({ template })} />
+      {sample ? (
+        <label className="flex cursor-pointer items-start gap-2.5 text-[13px]">
+          <input
+            type="checkbox"
+            className="mt-0.5 size-4 shrink-0 accent-[var(--ac)]"
+            checked={form.sample}
+            onChange={(e) => edit({ sample: e.target.checked })}
+          />
+          <span className="flex flex-col gap-0.5">
+            <span>
+              Add a sample first task: <b className="font-semibold">{sample.title}</b>
+            </span>
+            <span className="text-[12px] text-tx3">{sample.description}</span>
+          </span>
+        </label>
+      ) : null}
+      {problem && (form.name.trim() || form.url.trim()) ? <p className="text-[12px] text-tx3">{problem}</p> : null}
     </>
   );
 }

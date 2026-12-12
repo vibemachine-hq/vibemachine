@@ -1466,6 +1466,17 @@ export async function buildApp({
     const off = bus.subscribe((event) => guardService.onEvent(event));
     app.addHook('onClose', async () => void off());
   }
+  if (db && bus) {
+    // The install's first succeeded work run (VM-1657): recorded once, local only; Settings › About shows the time
+    // from setup to it.
+    const off = bus.subscribe((event) => {
+      if (event.type !== 'run.ended') return;
+      const run = (event.data as { run?: Run | null } | undefined)?.run;
+      if (run?.status !== 'succeeded' || run.mode === 'controller' || run.mode === 'chat') return;
+      db.repos.owner.recordFirstRun(run.id, run.ended_at ?? new Date(now()).toISOString());
+    });
+    app.addHook('onClose', async () => void off());
+  }
   if (outbox) {
     app.addHook('onReady', async () => outbox.start());
     app.addHook('onClose', async () => outbox.stop());
@@ -5053,6 +5064,7 @@ export async function buildApp({
               automations,
               ...(skillService ? { skills: skillService } : {}),
               prompts: promptService,
+              tasks: taskService,
             });
             registerTemplateRoutes(api, { repos: db.repos }, templateService);
           }

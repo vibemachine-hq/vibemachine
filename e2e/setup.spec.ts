@@ -2,7 +2,9 @@
  * First run (VM-1433 merged the old setup and fresh-install specs into one flow test):
  * - the setup wizard (task 379) against its own fresh master (no owner password yet; one per viewport project, since
  *   setup succeeds only once): a wrong setup code returns to step 1, the right one plus a password and the "Minimal"
- *   tools preset finish setup, sign in and store `tools.preinstall`. Screenshots of every step.
+ *   tools preset finish setup, sign in and store `tools.preinstall`; the guided steps (VM-1657) add an API-key account
+ *   and a first project with its sample task, and the dashboard checklist starts the first run (answered by a stand-in
+ *   run: this master has no node). Screenshots of every step.
  * - the first self-test of a fresh install (VM-415, desktop only) against another empty master whose start-up
  *   self-test runs at once (`VIBEM_DOCTOR_DELAY_S=0`): Activity, the Dashboard and Settings › Diagnostics call it
  *   "first start" (not an upgrade), count warnings with correct plurals, say "no lag" for the outbox and show no raw
@@ -124,12 +126,52 @@ async function wizard(page: Page, info: TestInfo): Promise<void> {
   await cont.click();
   await expect(page.getByRole('heading', { name: 'Git provider' })).toBeVisible();
   await cont.click();
-  // Signed in: the app shell (its navigation) replaces the wizard. Hashing the password is slow under load: the budget
-  // is stretched like every other timeout (VM-560; an explicit timeout is not).
-  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0, {
+  // Signed in, the guided first run follows (VM-1657): step 5 adds an AI account. Hashing the password is slow under
+  // load: the budget is stretched like every other timeout (VM-560; an explicit timeout is not).
+  await expect(page.getByRole('heading', { name: 'Add an AI account' })).toBeVisible({
     timeout: Math.round(20_000 * LOAD),
   });
+  await expect(page.getByText('No account yet.')).toBeVisible();
+  await shot('setup-5-account');
+  await page.getByRole('button', { name: 'Add an AI account' }).click();
+  await page.getByRole('button', { name: /^Anthropic API key/ }).click();
+  await page.getByLabel(/^API key/).fill('sk-ant-api03-e2e-guided-first-run-key'); // secret-scan: allow (fake)
+  await page.getByRole('button', { name: 'Add account' }).click();
+  await expect(page.getByRole('dialog').getByText(/added/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('list', { name: 'AI accounts' }).getByRole('listitem')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Continue — first project' }).click();
+  // Step 6: a new project from the generic template with its sample task.
+  await expect(page.getByRole('heading', { name: 'First project' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Name' }).fill('First app');
+  await expect(page.getByRole('checkbox', { name: /Add a sample first task/ })).toBeChecked();
+  await shot('setup-6-project');
+  await page.getByRole('button', { name: 'Create project and finish' }).click();
+  // The app shell replaces the wizard; the dashboard checklist has account, project and task done.
+  await expect(page.getByRole('heading', { name: 'Set up VibeMachine' })).toHaveCount(0);
   await expect(page.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeVisible();
+  const checklist = page.getByRole('list', { name: 'First run checklist' });
+  await expect(page.getByTestId('first-run-progress')).toHaveText('3 of 4 done');
+  await expect(checklist.getByRole('listitem')).toHaveCount(4);
+  await shot('setup-7-checklist');
+  // This master has no node: the start answers with a run as the fake provider would (no provider is called).
+  const fakeRun = '01M9NFAKERUN0000000000E2E1';
+  await page.route('**/api/v1/projects/*/runs', (route) =>
+    route.request().method() === 'POST'
+      ? route.fulfill({
+          status: 201,
+          contentType: 'application/json',
+          body: JSON.stringify({ id: fakeRun, status: 'queued' }),
+        })
+      : route.fallback(),
+  );
+  await page.getByRole('button', { name: 'Start the first run' }).click();
+  await expect(page).toHaveURL(new RegExp(`/projects/first-app/runs/${fakeRun}$`));
+  await page.unroute('**/api/v1/projects/*/runs');
+  const tasks = await (await page.request.get(`${base}/api/v1/projects/first-app/tasks`)).json();
+  expect(tasks.items.map((t: { title: string; status: string }) => [t.title, t.status])).toEqual([
+    ['Add a README section', 'ready'],
+  ]);
   const me = await (await page.request.get(`${base}/api/v1/auth/me`)).json();
   expect(me).toMatchObject({ setup_required: false, authenticated: true, via: 'session' });
   const catalog = await (await page.request.get(`${base}/api/v1/tools/catalog`)).json();

@@ -105,6 +105,18 @@ export const AuthMe = named(
      * right now — the stdio vibem-mcp lists the tools they open, as the HTTP endpoint does. Absent for other callers.
      */
     opens: z.object({ allow_all: z.boolean(), danger_mode: z.boolean() }).optional(),
+    /**
+     * The owner only (VM-1657, guided first run): when setup finished and the install's first succeeded run, recorded
+     * once and kept local (no telemetry); `seconds` = setup → that run's end. Null fields until it happened.
+     */
+    first_run: z
+      .object({
+        setup_at: Timestamp,
+        run_id: z.string().nullable(),
+        run_at: Timestamp.nullable(),
+        seconds: z.int().nullable(),
+      })
+      .optional(),
   }),
   'Current caller (SPEC §12)',
 );

@@ -46,6 +46,10 @@
       "grep": "inbox|owner check"
     },
     {
+      "paths": ["packages/web/src/pages/FirstRunChecklist.tsx"],
+      "grep": "first-run wizard"
+    },
+    {
       "paths": [
         "packages/web/src/pages/AccountsPage.tsx",
         "packages/web/src/pages/AccountAdd.tsx",

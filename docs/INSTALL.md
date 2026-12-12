@@ -176,9 +176,11 @@ Open `http://<this machine>:3100` in a browser (a phone on the same network work
 2. Choose the tools every node preinstalls (`recommended`: Claude Code, Codex, Playwright with Chromium).
 3. Choose the git hosting for projects: the master's built-in git server (default), an existing Gitea, or plain
    remotes.
-4. Add a provider account (Accounts): sign in with a Claude or Codex subscription in the browser, or paste an API key.
-5. Create the first project (Projects › New project), add its repos and a few tasks, then start a run from the project
-   page — or let the scheduler start runs when tasks are ready.
+4. Add a provider account: sign in with a Claude or Codex subscription in the browser, or paste an API key (the
+   wizard's step 5; skippable, later in Accounts).
+5. Create the first project: new, or an existing repository URL with its credential, optionally with the template's
+   sample task (the wizard's step 6; skippable, later in Projects › New project). The dashboard's checklist then
+   leads to the first run with **Start the first run** — or the scheduler starts runs when tasks are ready.
 
 The `vibem` CLI is in the image: `docker exec -it vibem-master-1 vibem login` (reads the owner password), then for
 example `docker exec vibem-master-1 vibem node ls`. On another machine, install the CLI from a checkout

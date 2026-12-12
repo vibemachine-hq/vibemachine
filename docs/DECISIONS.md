@@ -4892,3 +4892,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   merged; sessions that take no live input (Codex, scripted) are stopped at once that way, without a window, because
   a message they cannot read buys nothing. After an `api_calls` trip 30 plain calls still pass, or the run could not
   write its handoff; creating calls stay refused. The time limit keeps its own node-side warning and grace.
+- 2026-12-12 (task VM-1657, proposal VM-1597 §3.3, owner decision option a): **guided first run.** Steps 5–6 run after
+  the setup request, signed in, because adding an account or a project needs the owner's session; the setup request
+  itself stays one call. A session flag (not the server) keeps the wizard open across a reload: the server has nothing
+  to remember, and skipping simply clears it. The sample task is opt-in per project create (`sample_task`), checked by
+  default only in the wizard, so templates never file tasks on their own. "Time to first run" is a field pair on the
+  owner row, not an event: events are pruned, and it must be recorded exactly once per install (a conditional update);
+  installs that already had a succeeded run get it from the migration, so the checklist never shows on them. The e2e
+  start is answered by a stand-in run: the setup spec's fresh master has no node, and real runs never happen in e2e.

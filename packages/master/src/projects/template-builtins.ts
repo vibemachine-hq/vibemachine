@@ -4,14 +4,25 @@
  * Dockerfiles extend `vibemachine-run` (Node 22 with pnpm/yarn, Python 3 with uv, build tools and git are already
  * there); `setup.sh` runs once per node and version on host runs (SPEC §3.1, task VM-35).
  */
-import type { ProjectTemplateBundleInput } from '@vibem/shared';
+import type { ProjectTemplateBundleInput, TemplateSampleTask } from '@vibem/shared';
 
 export interface BuiltinTemplate {
   name: string;
   title: string;
   description: string;
   bundle: ProjectTemplateBundleInput;
+  /** A small first task a new project may start with (VM-1657). */
+  sample_task?: TemplateSampleTask;
 }
+
+/** The sample task of templates with tests (VM-1657). */
+const testsSample: TemplateSampleTask = {
+  title: 'Run the tests and fix one failure',
+  description:
+    'A first task to see a run end to end: run the test suite, pick one failing test (or, if all pass, one ' +
+    'missing test for an untested function), fix it, and describe what you did in the handoff.',
+  acceptance: ['the test suite runs', 'one failing test is fixed or one missing test is added, and it passes'],
+};
 
 const dockerfile = (comment: string, body = '') =>
   `# Project run image (SPEC §3.1): ${comment}\nFROM vibemachine-run:latest\n${body}`;
@@ -21,12 +32,20 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
     name: 'generic',
     title: 'Generic',
     description: 'A workspace repo with agent rules and the run image; nothing language-specific.',
+    sample_task: {
+      title: 'Add a README section',
+      description:
+        'A first task to see a run end to end: add a "Getting started" section to README.md that says what this ' +
+        'project is for and how to run or read it, from what the repository holds today.',
+      acceptance: ['README.md has a "Getting started" section', 'it matches what the repository holds'],
+    },
     bundle: {},
   },
   {
     name: 'node-ts',
     title: 'Node.js + TypeScript',
     description: 'Node 22 with pnpm, TypeScript, Vitest; targeted tests before each commit.',
+    sample_task: testsSample,
     bundle: {
       files: [
         {
@@ -66,6 +85,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
     name: 'python-uv',
     title: 'Python (uv)',
     description: 'Python with uv for environments and dependencies, pytest and ruff.',
+    sample_task: testsSample,
     bundle: {
       files: [
         {
@@ -105,6 +125,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
     name: 'rust',
     title: 'Rust',
     description: 'Rust stable via rustup with clippy and rustfmt; cargo test before each commit.',
+    sample_task: testsSample,
     bundle: {
       files: [
         {
@@ -144,6 +165,7 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
     name: 'android',
     title: 'Android (Gradle)',
     description: 'Android app with the Gradle wrapper, JDK 17 and the Android SDK command-line tools.',
+    sample_task: testsSample,
     bundle: {
       files: [
         {
@@ -194,6 +216,13 @@ export const BUILTIN_TEMPLATE_LIST: readonly BuiltinTemplate[] = [
     name: 'docs-only',
     title: 'Documents only',
     description: 'Writing and research in Markdown: no build, no browser checks, no full test gate.',
+    sample_task: {
+      title: 'Add a README section',
+      description:
+        'A first task to see a run end to end: add a "Getting started" section to README.md that says what this ' +
+        'project is for and how to run or read it, from what the repository holds today.',
+      acceptance: ['README.md has a "Getting started" section', 'it matches what the repository holds'],
+    },
     bundle: {
       files: [
         {

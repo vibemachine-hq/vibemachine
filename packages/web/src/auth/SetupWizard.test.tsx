@@ -3,7 +3,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AuthSetupInfo } from '@vibem/shared';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { presetOf, presetTools, SETUP_INFO_KEY, setupGitChoice, SetupWizard, sizeLabel } from './SetupWizard.js';
+import {
+  firstProjectBody,
+  presetOf,
+  presetTools,
+  repoNameFromUrl,
+  SETUP_INFO_KEY,
+  setupGitChoice,
+  SetupWizard,
+  sizeLabel,
+  type FirstProjectForm,
+} from './SetupWizard.js';
 
 const tool = (name: string, category: string, recommended: boolean, size_mb: number) =>
   ({ name, category, recommended, size_mb, description: name, source: 'tool' }) as AuthSetupInfo['tools'][number];
@@ -28,7 +38,7 @@ describe('setup wizard (task 379)', () => {
     expect(sizeLabel(['ripgrep'], tools)).toBe('≈ 6 MB');
   });
 
-  it('starts at the setup code with the log command and the four steps', () => {
+  it('starts at the setup code with the log command and the six steps', () => {
     const c = new QueryClient();
     c.setQueryData(SETUP_INFO_KEY, {
       tools,
@@ -45,8 +55,16 @@ describe('setup wizard (task 379)', () => {
     expect(html).toContain('docker compose logs master | grep &quot;setup code&quot;');
     expect(html).toContain('journalctl -u vibemachine-master | grep &quot;setup code&quot;');
     expect(html).not.toContain('break-all');
-    expect(html).toContain('1 / 4');
-    for (const s of ['Setup code', 'Owner password', 'Tools to preinstall', 'Git provider']) expect(html).toContain(s);
+    expect(html).toContain('1 / 6');
+    for (const s of [
+      'Setup code',
+      'Owner password',
+      'Tools to preinstall',
+      'Git provider',
+      'AI account',
+      'First project',
+    ])
+      expect(html).toContain(s);
     expect(html).toContain('aria-current="step"');
     expect(html).toContain('Continue — owner password');
   });
@@ -67,5 +85,60 @@ describe('setup wizard (task 379)', () => {
     expect(setupGitChoice('gitea', { url: 'http://g', owner: '', token: { secret: 'X' } })).toEqual({
       problem: 'Paste the admin token.',
     });
+  });
+});
+
+describe('guided first run (VM-1657)', () => {
+  const form = (patch: Partial<FirstProjectForm>): FirstProjectForm => ({
+    source: 'new',
+    name: 'Sync Music',
+    url: '',
+    credential: null,
+    template: 'generic',
+    sample: true,
+    ...patch,
+  });
+  it('resumes at the AI account step, skippable, without the setup info', () => {
+    const html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <SetupWizard resume />
+      </QueryClientProvider>,
+    );
+    expect(html).toContain('5 / 6');
+    expect(html).toContain('Add an AI account');
+    expect(html).toContain('Continue — first project');
+    expect(html).toContain('>Skip<');
+    expect(html).not.toContain('>Back<');
+  });
+  it('a new project: name, template and the sample task', () => {
+    expect(firstProjectBody(form({}))).toEqual({ body: { name: 'Sync Music', sample_task: true } });
+    expect(firstProjectBody(form({ template: 'node-ts', sample: false }))).toEqual({
+      body: { name: 'Sync Music', template: 'node-ts' },
+    });
+    expect(firstProjectBody(form({ name: '  ' }))).toEqual({ problem: 'Name the project.' });
+  });
+  it('an existing repository: its URL as the code repo, the pasted credential for http(s) only', () => {
+    expect(
+      firstProjectBody(
+        form({ source: 'existing', url: 'https://git.example.com/me/app.git', credential: { value: 'tok' } }),
+      ),
+    ).toEqual({
+      body: {
+        name: 'Sync Music',
+        sample_task: true,
+        repos: [
+          { name: 'app', role: 'code', remote: 'https://git.example.com/me/app.git', credential: { value: 'tok' } },
+        ],
+      },
+    });
+    const ssh = firstProjectBody(
+      form({ source: 'existing', url: 'git@git.example.com:me/app.git', credential: { value: 'tok' } }),
+    );
+    expect(ssh).toMatchObject({ body: { repos: [{ name: 'app', remote: 'git@git.example.com:me/app.git' }] } });
+    expect(JSON.stringify(ssh)).not.toContain('credential');
+    expect(firstProjectBody(form({ source: 'existing' }))).toEqual({ problem: 'Paste the repository URL.' });
+    expect(firstProjectBody(form({ source: 'existing', url: 'not a url' }))).toHaveProperty('problem');
+    expect(repoNameFromUrl('https://host/me/my app.git/')).toBe('my-app');
+    expect(repoNameFromUrl('')).toBe('app');
   });
 });
