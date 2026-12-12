@@ -137,6 +137,20 @@ describe('run guards', () => {
     );
   });
 
+  it('guards.level strict: the inbox-item limit no layer set is halved (VM-1684)', async () => {
+    // dev inbox_items: 10 built in, 5 under strict; tasks_created stays at the project's own 3.
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { guards: { level: 'strict', run: { dev: { tasks_created: 3 } } } },
+    });
+    const { secret } = devRun();
+    const ask = (n: number) =>
+      call('POST', '/inbox', secret, { type: 'question', urgency: 'low', title: `q${n}`, context: 'x' });
+    for (let i = 0; i < 5; i++) expect((await ask(i)).status, `item ${i}`).toBe(201);
+    const over = await ask(5);
+    expect(over.status).toBe(429);
+    expect(over.body.error?.details).toMatchObject({ guard: 'inbox_items', limit: 5 });
+  });
+
   it('guards.stop_after_refusals: that many refused creating calls in a row stop the run as a loop (VM-1309)', async () => {
     mdb.repos.projects.update(project.id, {
       config_overrides: { guards: { run: { dev: { tasks_created: 1 } }, stop_after_refusals: 3 } },

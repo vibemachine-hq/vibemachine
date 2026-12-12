@@ -93,6 +93,8 @@ export const NIXPKGS_REVISION = /^[0-9a-f]{40}$/;
 export const DEFAULT_NIXPKGS_REVISION = '0dc498bfe49baeb18b0f9891e800b53bb2603193';
 /** `run_as` values (task 139). */
 export const RUN_AS = ['user', 'root'] as const;
+/** Guard levels (VM-1684): the built-in run guards, or the strict table. */
+export const GUARD_LEVELS = ['normal', 'strict'] as const;
 /** Run runtimes (SPEC §3.4, task 467): a container per run, or a systemd unit on the node itself. */
 export const RUN_RUNTIMES = ['docker', 'host'] as const;
 /** What happens to a run above its GPU request's `vram_mb` (SPEC §4.8, task VM-191). */
@@ -1407,6 +1409,11 @@ function build() {
       agent: obj({ max_token_cap: z.number().int().min(1000).max(10_000_000) }),
     }),
     guards: obj({
+      /**
+       * Guard level (VM-1684, Settings v2): `strict` takes {@link STRICT_RUN_GUARDS} for every run guard no layer sets
+       * (about half the creations and calls, no own raise); `normal` the built-in numbers. A value a layer sets wins.
+       */
+      level: z.enum(GUARD_LEVELS),
       /** Work runs by mode. */
       run: byMode(runGuardLimits),
       /** Controller and chat runs (higher limits). */
@@ -1928,6 +1935,7 @@ export const DEFAULT_CONFIG: Config = {
   cluster: { max_parallel_runs: 2, slice_hours: 4, scheduler: 'on', placement_wait_minutes: 15 },
   pipelines: { max_parallel: 2, agent: { max_token_cap: 2_000_000 } },
   guards: {
+    level: 'normal',
     run: {
       dev: {
         api_calls: 3000,
@@ -2012,3 +2020,21 @@ export function contextThresholds(
   const critical = t.critical === null ? null : Math.max(warn, at(t.critical, CONTEXT_CAP.critical));
   return { warn, critical };
 }
+
+/**
+ * The run guards of `guards.level: strict` (VM-1684): half the built-in limits of each mode (at least 1) and no own
+ * task-limit raise.
+ */
+export const STRICT_RUN_GUARDS: Config['guards']['run'] = Object.fromEntries(
+  Object.entries(DEFAULT_CONFIG.guards.run).map(([mode, g]) => [
+    mode,
+    {
+      api_calls: Math.max(1, Math.floor(g.api_calls / 2)),
+      tasks_created: Math.max(1, Math.floor(g.tasks_created / 2)),
+      inbox_items: Math.max(1, Math.floor(g.inbox_items / 2)),
+      prompt_edits: Math.max(1, Math.floor(g.prompt_edits / 2)),
+      memory_entries: Math.max(1, Math.floor(g.memory_entries / 2)),
+      self_raise_max: null,
+    },
+  ]),
+) as Config['guards']['run'];

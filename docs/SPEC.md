@@ -1641,6 +1641,7 @@ terminal: { merge: auto }    # §14.1 workspace terminals (task 495): auto = com
                              # network: full (default, owner terminals ignore the project's network policy) | project (task 513, owner-only)
 parallel: { dev_runs: 1, tests: beside_dev, test_sessions: 1 }   # §17.35 dev runs per project at once, lanes included (VM-1642, was max_lanes); 1 = one stream; tests = beside_dev | exclusive (VM-1608, was concurrent_test, VM-183); test_sessions = parallel test sessions splitting a work cycle (VM-1608, was max_test_sessions, VM-333); owner-only (decision 57) unless the owner turns on controllers.allow_all (VM-264)
 guards: {                                     # §17.19 runaway guards (per run) and rate limits (per credential)
+  level: normal                               # VM-1684: strict = half of each run guard no layer sets (min 1), no own raise
   run: { dev|test|merge: { api_calls: 3000, tasks_created: 50, inbox_items: 10, prompt_edits: 10, memory_entries: 100, self_raise_max: null },
          research: { api_calls: 2000, tasks_created: 10, inbox_items: 5, prompt_edits: 1, memory_entries: 50, self_raise_max: 50 } },
   controller: { api_calls: 20000, tasks_created: 500, inbox_items: 50, prompt_edits: 50, memory_entries: 500 },

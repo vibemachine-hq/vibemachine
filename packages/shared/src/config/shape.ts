@@ -751,6 +751,7 @@ export const CONFIG_SHAPE: ConfigShape = {
     }
   },
   "guards": {
+    "level": true,
     "run": {
       "dev": {
         "api_calls": true,

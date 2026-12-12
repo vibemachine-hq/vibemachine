@@ -1109,6 +1109,17 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: text,
       effect: 'next_run',
     },
+    'guards.level': {
+      label: 'Guard level',
+      description:
+        'How tight the runaway guards of work runs are. Normal = the built-in limits; strict = about half the API ' +
+        'calls, tasks, inbox items, prompt edits and memory entries per run, and no run may raise its own task ' +
+        'limit. A limit you set below for a mode wins over the level.',
+      control: sel(['normal', 'strict']),
+      basic: true,
+      risk: 'careful',
+      effect: 'next_run',
+    },
     ...guardEntries(),
     'guards.run.*.self_raise_max': {
       label: 'Own task-limit raise ({1} runs)',

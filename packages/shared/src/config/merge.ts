@@ -8,7 +8,14 @@ import {
 } from '../constants.js';
 import { expandModeDefaults } from './mode-defaults.js';
 import { isExplicitNull } from './path.js';
-import { ConfigOverridesSchema, ConfigSchema, DEFAULT_CONFIG, type Config, type ConfigOverrides } from './schema.js';
+import {
+  ConfigOverridesSchema,
+  ConfigSchema,
+  DEFAULT_CONFIG,
+  STRICT_RUN_GUARDS,
+  type Config,
+  type ConfigOverrides,
+} from './schema.js';
 
 /** Config layers in merge order (later wins). `default` is the built-in SPEC §5 defaults. */
 export const CONFIG_LAYERS = ['default', 'global', 'project', 'mode', 'task'] as const;
@@ -582,6 +589,23 @@ export class ConfigValidationError extends Error {
 }
 
 /**
+ * The guard level (VM-1684): under `strict` every `guards.run.<mode>.<key>` no layer set takes
+ * {@link STRICT_RUN_GUARDS}; a value any layer set wins. `normal` changes nothing.
+ */
+function withGuardLevel(merged: unknown, sources: Map<string, { source: ConfigLayer; value: unknown }[]>): unknown {
+  const c = merged as Config;
+  if (c.guards?.level !== 'strict') return merged;
+  const run: Record<string, Record<string, unknown>> = structuredClone(c.guards.run) as never;
+  for (const [mode, strict] of Object.entries(STRICT_RUN_GUARDS)) {
+    for (const [key, value] of Object.entries(strict)) {
+      const set = (sources.get(`guards.run.${mode}.${key}`) ?? []).some((e) => e.source !== 'default');
+      if (!set && run[mode]) run[mode][key] = value;
+    }
+  }
+  return { ...c, guards: { ...c.guards, run } };
+}
+
+/**
  * Computes the effective config: defaults → global → project → mode → task, with provenance for every leaf.
  * Each layer is validated first; throws `ConfigValidationError` with paths on invalid input.
  */
@@ -598,6 +622,7 @@ export function resolveConfig(layers: ConfigLayers = {}): EffectiveConfig {
     collectLeaves(v.value, layer, sources);
     merged = mergeConfig(merged, v.value);
   }
+  merged = withGuardLevel(merged, sources);
   const final = validateConfig(merged);
   if (!final.ok) throw new ConfigValidationError('effective', final.errors);
 

@@ -5010,3 +5010,8 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   version). In a JSON Merge Patch they differ: five modes overwrite what the layer stores for each, a `default` keeps
   the modes the layer names as exceptions — compacting a patch would change what the owner asked for. `?form=flat` is
   the one-release bridge for clients that read stored layers per mode; the effective config never changed form.
+- 2026-12-12 (task VM-1684): **the guard level replaces only the built-in numbers.** `strict` could have been a
+  multiplier over whatever the layers set, but then an owner who set `tasks_created: 20` for research would get 10
+  without asking. The level instead swaps the built-in table (half, at least 1, no own raise) for every run guard no
+  layer set; anything set by hand stays as set. Controller guards and rate limits keep one table: they are not
+  per-mode copies and protect the master, not the project.

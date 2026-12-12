@@ -1460,6 +1460,21 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
     },
   );
 
+  await step(page, 'settings: guard level and the run guards as a default with exceptions (VM-1684)', async () => {
+    const w = watch(page);
+    await page.goto(`${base()}/settings?setting=guards.level`);
+    await settle(page);
+    const level = page.locator('[data-setting="guards.level"]');
+    await expect(level).toContainText('Guard level');
+    await expect(
+      level.getByRole('radio', { name: 'strict' }).or(level.getByRole('option', { name: 'strict' })),
+    ).toHaveCount(1);
+    // The run guards fold into a default per key; the modes with other built-in limits stay as exceptions.
+    await expect(page.locator('[data-setting="guards.run.default.api_calls"]')).toContainText('API calls per run');
+    await expect(page.locator('[data-setting="guards.run.merge.api_calls"]')).toHaveCount(1);
+    await check(page, w, info, 'vm1684-guard-level');
+  });
+
   await step(
     page,
     'settings: Work cycle section — subgroups, live cycle line, derived run length, change the cycle size (VM-1646)',

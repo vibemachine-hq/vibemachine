@@ -59,6 +59,11 @@ names as exceptions).
 `default` + exceptions for the owner who does tune them. The table of levels lives in the schema defaults; a stored
 `guards.run` keeps working as exceptions over the level.
 
+Implemented in VM-1684: `guards.level` (Settings › General, Safety, Basic); `STRICT_RUN_GUARDS` = half of each mode's
+built-in limit (at least 1) and `self_raise_max: null`. `resolveConfig` applies it after the merge to every
+`guards.run.<mode>.<key>` that only the built-in layer set, so a value any layer sets (directly or through
+`guards.run.default`) wins, and a project may set `level: normal` under a strict global layer.
+
 ## UI
 
 Each group shows one row for the default and one row per mode that differs, with "+ exception for <mode>" to add one
