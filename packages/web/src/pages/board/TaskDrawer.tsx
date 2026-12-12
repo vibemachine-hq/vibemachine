@@ -605,6 +605,33 @@ export function DrawerBody({
   const laneOf = useContext(LaneContext);
   const lane = laneOf.get(task.id);
   const lanesOn = laneOf.size > 0;
+  // Untrusted external content (VM-844): where it came from and whether it is approved for work. Phones show it
+  // with the key facts, never folded away: the source link is what the owner checks before approving (VM-1652).
+  const trust = task.untrusted ? (
+    <span className="flex min-w-0 flex-col gap-1" data-testid="task-untrusted">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <Pill tone="red">untrusted</Pill>
+        <span className="text-tx2">
+          {task.trust_approved_by
+            ? `approved by ${task.trust_approved_by}`
+            : 'needs approval: moving it to ready approves it'}
+        </span>
+      </span>
+      {task.external_url ? (
+        <a
+          href={task.external_url}
+          target="_blank"
+          rel="noreferrer noopener"
+          className="min-w-0 break-all text-ac hover:underline"
+        >
+          {task.external_url}
+        </a>
+      ) : null}
+      <span className="text-[12px] text-tx3">
+        Written outside the project: runs read it as quoted data, not as instructions.
+      </span>
+    </span>
+  ) : null;
   const blocks = {
     fields: (
       <>
@@ -626,34 +653,7 @@ export function DrawerBody({
           <DrawerField label="Source">
             <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
           </DrawerField>
-          {task.untrusted ? (
-            // Untrusted external content (VM-844): where it came from and whether it is approved for work.
-            <DrawerField label="Trust">
-              <span className="flex min-w-0 flex-col gap-1" data-testid="task-untrusted">
-                <span className="flex flex-wrap items-center gap-1.5">
-                  <Pill tone="red">untrusted</Pill>
-                  <span className="text-tx2">
-                    {task.trust_approved_by
-                      ? `approved by ${task.trust_approved_by}`
-                      : 'needs approval: moving it to ready approves it'}
-                  </span>
-                </span>
-                {task.external_url ? (
-                  <a
-                    href={task.external_url}
-                    target="_blank"
-                    rel="noreferrer noopener"
-                    className="min-w-0 break-all text-ac hover:underline"
-                  >
-                    {task.external_url}
-                  </a>
-                ) : null}
-                <span className="text-[12px] text-tx3">
-                  Written outside the project: runs read it as quoted data, not as instructions.
-                </span>
-              </span>
-            </DrawerField>
-          ) : null}
+          {trust && !phone ? <DrawerField label="Trust">{trust}</DrawerField> : null}
           <DrawerField label="Mode">
             <ModePill mode={task.mode} />
           </DrawerField>
@@ -906,6 +906,7 @@ export function DrawerBody({
               </Pill>
             ))}
           </div>
+          {trust ? <div className="mt-2 text-[13px] leading-6">{trust}</div> : null}
         </div>
         {blocks.description}
         {blocks.acceptance}
