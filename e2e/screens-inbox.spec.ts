@@ -8,6 +8,25 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { watch, settle, check, api, base, type Item } from './helpers.js';
 
+/**
+ * Where the inbox's project, status and sort selects, the type chips and Select are: the page on desktops, the Filter
+ * and sort sheet on phones (VM-1631), opened when it is not.
+ */
+async function filtersOf(page: Page, info: TestInfo): Promise<Page | ReturnType<Page['getByRole']>> {
+  if (info.project.name !== 'phone') return page;
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' });
+  if (!(await sheet.isVisible())) await page.getByRole('button', { name: /^Filter and sort/ }).click();
+  await expect(sheet).toBeVisible();
+  return sheet;
+}
+
+/** Phones: closes the Filter and sort sheet (its scrim covers the page). */
+async function closeFilters(page: Page): Promise<void> {
+  const sheet = page.getByRole('dialog', { name: 'Filter and sort' });
+  if (await sheet.isVisible()) await page.keyboard.press('Escape');
+  await expect(sheet).toHaveCount(0);
+}
+
 /** One part of a flow test: its routes, viewport and theme are reset when it ends. */
 async function part(page: Page, title: string, body: () => Promise<void>): Promise<void> {
   const size = page.viewportSize();
@@ -960,29 +979,34 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect(page).toHaveURL(/[?&]view=fyi/);
       await expect(shopGroup).toHaveCount(0);
       await expect(replay.locator('article')).toHaveCount(3);
-      await page
+      await (
+        await filtersOf(page, info)
+      )
         .getByRole('group', { name: 'Types' })
         .getByRole('button', { name: /^Agent decisions/ })
         .click();
       await expect(page).toHaveURL(/[?&]type=assumption/);
-      await page.getByRole('combobox', { name: 'Project' }).selectOption('shop');
+      await (await filtersOf(page, info)).getByRole('combobox', { name: 'Project' }).selectOption('shop');
       await expect(page).toHaveURL(/[?&]project=shop(&|$)/);
       // The project joins the type filter, it does not replace it (VM-1410: built on the URL before the type chip).
       await expect(page).toHaveURL(/[?&]type=assumption(&|$)/);
       await expect(page.getByTestId('inbox-project')).toHaveCount(1);
       await expect(replay.locator('article')).toHaveCount(3);
+      await closeFilters(page);
       const line = page.getByRole('group', { name: 'Active filters' });
       await expect(line).toContainText('FYI');
       await expect(line).toContainText('Agent decisions');
       await shot(page, info, 'vm929-inbox-fyi-filtered');
       await page.reload();
       await expect(page.getByRole('radio', { name: /^FYI/ })).toHaveAttribute('aria-checked', 'true');
+      const filters = await filtersOf(page, info);
       await expect(
-        page.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^Agent decisions/ }),
+        filters.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^Agent decisions/ }),
       ).toHaveAttribute('aria-pressed', 'true');
-      await expect(page.getByRole('combobox', { name: 'Project' })).toHaveValue('shop');
+      await expect(filters.getByRole('combobox', { name: 'Project' })).toHaveValue('shop');
       await expect(replay.locator('article')).toHaveCount(3);
-      await page.getByRole('combobox', { name: 'Project' }).selectOption(shop.slug);
+      await filters.getByRole('combobox', { name: 'Project' }).selectOption(shop.slug);
+      await closeFilters(page);
       await page.getByRole('radio', { name: /^Needs me/ }).click();
       await expect(page).toHaveURL(/[?&]view=needs/);
       await expect(page).not.toHaveURL(/type=assumption/);
@@ -1017,6 +1041,38 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       expect(problems).toEqual([]);
     },
   );
+  await part(page, 'phones: one toolbar row, a Filter and sort sheet, one-line group heads (VM-1631)', async () => {
+    if (info.project.name !== 'phone') return;
+    const w = watch(page);
+    await page.setViewportSize({ width: 448, height: 998 });
+    await page.goto(`${base()}/inbox`);
+    await settle(page);
+    // One row: Needs me · FYI · All with counts and the Filter and sort button; no selects or chip row on the page.
+    const bar = page.getByRole('group', { name: 'Inbox filters' });
+    for (const name of [/^Needs me/, /^FYI/, /^All/]) await expect(bar.getByRole('radio', { name })).toBeVisible();
+    await expect(page.getByRole('combobox', { name: 'Project' })).toHaveCount(0);
+    expect((await page.locator('[id^="inbox-item-"]').first().boundingBox())!.y).toBeLessThanOrEqual(200);
+    // Group heads are one line: "project · KEY title".
+    const head = page.getByTestId('inbox-task').first().getByRole('button').first();
+    expect((await head.boundingBox())!.height).toBeLessThanOrEqual(44);
+    // Every filter of the page is in the sheet, Select too.
+    const sheet = await filtersOf(page, info);
+    for (const name of ['Project', 'Status', 'Sort']) await expect(sheet.getByRole('combobox', { name })).toBeVisible();
+    await expect(sheet.getByRole('group', { name: 'Types' })).toBeVisible();
+    await expect(sheet.getByRole('button', { name: 'Select items…' })).toBeVisible();
+    await check(page, w, info, 'vm1631-inbox-filters', { keepLayout: true });
+    await closeFilters(page);
+    // A project's Needs you: the project filter is a removable chip and the top bar keeps the project.
+    await page.goto(`${base()}/projects/shop/board`);
+    await settle(page);
+    await page.getByRole('link', { name: /^Needs you/ }).click();
+    await expect(page).toHaveURL(/\/inbox\?project=shop$/);
+    await expect(
+      page.getByRole('group', { name: 'Active filters' }).getByRole('button', { name: 'Clear the project filter' }),
+    ).toBeVisible();
+    await page.getByRole('link', { name: 'Back to Shop' }).click();
+    await expect(page).toHaveURL(/\/projects\/shop\/board$/);
+  });
   await part(page, 'inbox: a question group shows together, each question answered on its own (VM-927)', async () => {
     // Task VM-927: one question per card, related questions in a group. Three questions of one group show under one
     // collapsible head ("3 questions · <group>", "0 of 3 answered"); each card is answered on its own (the head counts
@@ -1215,15 +1271,21 @@ test('inbox: grouping, filters, deep links', { tag: ['@smoke', '@both'] }, async
       await expect.poll(async () => (await get(page, q.id)).answer?.option, { timeout: loadMs(20_000) }).toBe('b');
 
       // Resolved history of the project: the Answered status lists it, still without other projects.
-      await page.getByRole('combobox', { name: 'Status' }).selectOption('answered');
+      await (await filtersOf(page, info)).getByRole('combobox', { name: 'Status' }).selectOption('answered');
+      await closeFilters(page);
       await expect(card(`Card or invoice first? (${tag})`)).toBeVisible();
       await expect(page.getByText(`Other project question (${tag})`)).toHaveCount(0);
       await shot(page, info, 'vm1027-project-inbox-answered');
 
-      // The main inbox links the project's group to the project inbox.
+      // The main inbox links the project's group to the project inbox (phones, VM-1631: the sheet's Project select).
       await page.goto(`${base()}/inbox`);
-      const group = page.getByRole('region', { name: `Project ${mine.name}` });
-      await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
+      if (info.project.name === 'phone') {
+        await (await filtersOf(page, info)).getByRole('combobox', { name: 'Project' }).selectOption(mine.slug);
+        await closeFilters(page);
+      } else {
+        const group = page.getByRole('region', { name: `Project ${mine.name}` });
+        await group.getByRole('link', { name: `Open the ${mine.name} inbox` }).click();
+      }
       await expect(page).toHaveURL(new RegExp(`/inbox\\?project=${mine.slug}$`));
       await expect(card(`Ship the receipts page? (${tag})`)).toBeVisible();
       expect(problems).toEqual([]);
@@ -1303,9 +1365,12 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       }
       expect(decisions).toBeGreaterThan(0);
       // The Agent decisions type chip (VM-929: one chip row at every width).
-      const chip = page.getByRole('group', { name: 'Types' }).getByRole('button', { name: /^agent decisions/i });
+      const chip = (await filtersOf(page, info))
+        .getByRole('group', { name: 'Types' })
+        .getByRole('button', { name: /^agent decisions/i });
       await chip.click();
       await expect(page).toHaveURL(/type=assumption/);
+      await closeFilters(page);
       await check(page, w, info, 'inbox-agent-decisions');
       const items = await api<{ items: { id: string; title: string }[] }>(page, '/inbox?status=open&type=assumption');
       const target = items.items[0]!;
@@ -1586,7 +1651,11 @@ test('inbox: agent decisions, bulk acknowledge and discuss', { tag: ['@smoke', '
       });
 
       await page.goto(`${base()}/inbox?project=${slug}`);
-      await page.getByRole('button', { name: 'Select', exact: true }).click();
+      if (info.project.name === 'phone') {
+        await (await filtersOf(page, info)).getByRole('button', { name: 'Select items…' }).click();
+      } else {
+        await page.getByRole('button', { name: 'Select', exact: true }).click();
+      }
       const bar = page.getByTestId('bulk-bar');
       await expect(bar.getByTestId('bulk-count')).toHaveText('0 selected');
       await bar.getByRole('button', { name: 'Select', exact: true }).click();

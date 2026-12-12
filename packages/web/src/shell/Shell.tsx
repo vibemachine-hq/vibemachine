@@ -8,6 +8,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DangerSwitch } from '@vibem/shared';
 import {
+  ArrowLeft,
   Download,
   HeartPulse,
   Info,
@@ -131,7 +132,7 @@ export function useDocumentTitle(title: string | null): void {
 }
 
 export function Shell({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   // Read synchronously in the initializer, so the stored state is there on the first paint (task 369).
   const [railPref, setRailPref] = useState<boolean | null>(readRail);
   const rail = railPref ?? defaultRail();
@@ -165,6 +166,9 @@ export function Shell({ children }: { children: ReactNode }) {
     localStorage.setItem(RAIL_KEY, next ? '1' : '0');
   };
 
+  // A project's Needs you opens its inbox (VM-1631): the top bar keeps the project, back returns to its board.
+  const inboxSlug = frame && pathname === '/inbox' ? new URLSearchParams(search).get('project') : null;
+  const inboxOf = useProjectByRef(inboxSlug && inboxSlug !== 'global' ? inboxSlug : '').data;
   const topBar = projectBar ? (
     <header ref={setBarSlot} data-testid="phone-bar" className="h-12 shrink-0 border-b border-bd bg-bg" />
   ) : (
@@ -173,6 +177,15 @@ export function Shell({ children }: { children: ReactNode }) {
       title={pathname.startsWith('/projects/') && pageTitle ? (pageTitle.split(' · ')[0] ?? title) : title}
       live={live}
       frame={frame}
+      back={
+        inboxOf
+          ? {
+              to: `/projects/${encodeURIComponent(inboxOf.slug)}/board`,
+              label: `Back to ${inboxOf.name}`,
+              name: inboxOf.name,
+            }
+          : null
+      }
     />
   );
 
@@ -439,7 +452,18 @@ export function SignOutButton({ rail = false, row = false }: { rail?: boolean; r
   );
 }
 
-function TopBar({ title, live, frame }: { title: string; live: LiveState; frame: boolean }) {
+function TopBar({
+  title,
+  live,
+  frame,
+  back = null,
+}: {
+  title: string;
+  live: LiveState;
+  frame: boolean;
+  /** Phones: a project page's sub-view on a global page (its inbox, VM-1631) — back to the project, its name above. */
+  back?: { to: string; label: string; name: string } | null;
+}) {
   const navigate = useNavigate();
   const [q, setQ] = useState('');
   const [palette, setPalette] = useState(false);
@@ -463,7 +487,23 @@ function TopBar({ title, live, frame }: { title: string; live: LiveState; frame:
     return (
       <header className="h-12 shrink-0 border-b border-bd bg-bg">
         <div className={PHONE_BAR_ROW}>
-          <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">{title}</h1>
+          {back ? (
+            <>
+              <Link
+                to={back.to}
+                aria-label={back.label}
+                className="flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"
+              >
+                <ArrowLeft size={18} aria-hidden="true" />
+              </Link>
+              <h1 className="flex min-w-0 flex-1 flex-col leading-tight">
+                <span className="truncate text-[15px] font-[650]">{back.name}</span>
+                <span className="truncate text-[12px] text-tx2">{title}</span>
+              </h1>
+            </>
+          ) : (
+            <h1 className="min-w-0 flex-1 truncate pl-2 text-[16px] font-[650]">{title}</h1>
+          )}
           <Link
             to="/search"
             className="flex size-11 shrink-0 items-center justify-center rounded-md text-tx2"

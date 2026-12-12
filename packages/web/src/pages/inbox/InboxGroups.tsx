@@ -80,9 +80,12 @@ export function ProjectGroupView({
   check = null,
   inboxHref = null,
   bare = false,
+  flat = false,
   children,
 }: {
   group: ProjectGroup<InboxItem>;
+  /** Phones (VM-1631): no project head or card; each task group names the project on its one line. */
+  flat?: boolean;
   /**
    * A project's own inbox (VM-1260): the page already names the project and counts its items, so no head — just the
    * card with its task groups, always open (the page header carries OK all).
@@ -102,6 +105,55 @@ export function ProjectGroupView({
   const bodyId = `inbox-project-${group.key}`;
   const platform = group.projectId === null;
   const soon = group.autoAt !== null && Date.parse(group.autoAt) - Date.now() < 3_600_000;
+  const counts = (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="group-counts">
+      {group.needs ? (
+        <span className="text-[12px] whitespace-nowrap text-tx2">
+          <span className="font-mono font-semibold" style={{ color: toneVar('ac') }}>
+            {group.needs}
+          </span>
+          {' need you'}
+        </span>
+      ) : null}
+      {group.fyi ? (
+        <span className="text-[12px] whitespace-nowrap text-tx2">
+          <span className="font-mono font-semibold text-tx">{group.fyi}</span>
+          {' FYI'}
+        </span>
+      ) : null}
+      {group.urgent ? (
+        <UrgencyBadge tone="red" icon={<AlertTriangle size={11} aria-hidden />}>
+          {`${group.urgent} urgent`}
+        </UrgencyBadge>
+      ) : null}
+      {group.blocking ? (
+        <UrgencyBadge tone="ac" icon={<AlertTriangle size={11} aria-hidden />}>
+          {`${group.blocking} blocking`}
+        </UrgencyBadge>
+      ) : null}
+      {group.autoAt ? (
+        <span className={soon ? 'font-bold' : ''} title={new Date(group.autoAt).toLocaleString()}>
+          <UrgencyBadge tone="yellow" icon={<Clock size={11} aria-hidden />}>
+            {`auto-answer in ${inText(group.autoAt)}`}
+          </UrgencyBadge>
+        </span>
+      ) : null}
+    </span>
+  );
+  if (flat) {
+    return (
+      <section
+        aria-label={`Project ${name}`}
+        data-testid="inbox-project"
+        data-group={group.key}
+        className="flex min-w-0 flex-col gap-1"
+      >
+        {/* The head's counts for screen readers: each task line names the project. */}
+        <span className="sr-only">{counts}</span>
+        {children}
+      </section>
+    );
+  }
   if (bare) {
     return (
       <section
@@ -142,39 +194,7 @@ export function ProjectGroupView({
             <span className="max-w-full min-w-0 truncate text-[14px] font-semibold" title={name}>
               {name}
             </span>
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="group-counts">
-              {group.needs ? (
-                <span className="text-[12px] whitespace-nowrap text-tx2">
-                  <span className="font-mono font-semibold" style={{ color: toneVar('ac') }}>
-                    {group.needs}
-                  </span>
-                  {' need you'}
-                </span>
-              ) : null}
-              {group.fyi ? (
-                <span className="text-[12px] whitespace-nowrap text-tx2">
-                  <span className="font-mono font-semibold text-tx">{group.fyi}</span>
-                  {' FYI'}
-                </span>
-              ) : null}
-              {group.urgent ? (
-                <UrgencyBadge tone="red" icon={<AlertTriangle size={11} aria-hidden />}>
-                  {`${group.urgent} urgent`}
-                </UrgencyBadge>
-              ) : null}
-              {group.blocking ? (
-                <UrgencyBadge tone="ac" icon={<AlertTriangle size={11} aria-hidden />}>
-                  {`${group.blocking} blocking`}
-                </UrgencyBadge>
-              ) : null}
-              {group.autoAt ? (
-                <span className={soon ? 'font-bold' : ''} title={new Date(group.autoAt).toLocaleString()}>
-                  <UrgencyBadge tone="yellow" icon={<Clock size={11} aria-hidden />}>
-                    {`auto-answer in ${inText(group.autoAt)}`}
-                  </UrgencyBadge>
-                </span>
-              ) : null}
-            </span>
+            {counts}
           </span>
         </button>
         <span className="shrink-0 max-md:hidden">{okAll}</span>
@@ -205,10 +225,13 @@ export function TaskGroupView({
   open,
   onToggle,
   check = null,
+  line = null,
   children,
 }: {
   group: TaskGroup<InboxItem>;
   platform: boolean;
+  /** Phones (VM-1631): the project's name — the head is one line "project · KEY title", the cards follow bare. */
+  line?: string | null;
   open: boolean;
   onToggle: () => void;
   /** Selection mode (task VM-933): the head's checkbox. */
@@ -218,6 +241,51 @@ export function TaskGroupView({
   const count = group.needs.length + group.fyi.length;
   const bodyId = `inbox-task-${group.key}`;
   const task = group.task;
+  if (line !== null) {
+    return (
+      <section
+        aria-label={task ? `Task ${task.key}` : platform ? 'Not tied to a project' : 'Not tied to a task'}
+        data-testid="inbox-task"
+        data-group={group.key}
+        className="min-w-0"
+      >
+        <div className="flex min-w-0 items-center">
+          {check ? <span className="pl-1">{check}</span> : null}
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            onClick={onToggle}
+            className="flex min-h-11 w-full min-w-0 items-center gap-1.5 px-1 text-left text-[12px] text-tx2"
+          >
+            <span className="min-w-0 flex-1 truncate">
+              <span className="font-semibold text-tx">{line}</span>
+              {' · '}
+              {task ? (
+                <>
+                  <span className="font-mono">{task.key}</span> {task.title}
+                </>
+              ) : platform ? (
+                'Not tied to a project'
+              ) : (
+                'Not tied to a task'
+              )}
+            </span>
+            <span className="sr-only" data-testid="task-counts">
+              {`${count} ${count === 1 ? 'item' : 'items'} · oldest ${ago(group.oldest).replace(/ ago$/, '')}`}
+            </span>
+            {open ? null : <span className="shrink-0 font-mono text-tx3">{count}</span>}
+            <Chevron open={open} />
+          </button>
+        </div>
+        {open ? (
+          <div id={bodyId} className="flex min-w-0 flex-col gap-2 pb-2">
+            {children}
+          </div>
+        ) : null}
+      </section>
+    );
+  }
   return (
     <section
       aria-label={task ? `Task ${task.key}` : platform ? 'Not tied to a project' : 'Not tied to a task'}

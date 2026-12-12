@@ -38,8 +38,11 @@ import {
   ShieldAlert,
   ChevronUp,
   Filter,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
+import { PHONE_QUERY, useMediaQuery } from '../ui/media.js';
+import { SHEET_LABEL, SHEET_ROW, Sheet } from '../ui/Sheet.js';
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router';
 import { useLiveSearchParams } from '../ui/searchParams.js';
@@ -828,6 +831,28 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
   const filtered =
     type !== null || projectFilter !== null || focus !== null || group !== null || cause !== null || show !== 'all';
   const bundling = show === 'all' && view === 'open';
+  // Phones (VM-1631, design VM-1598 §4): one toolbar row (Needs me · FYI · All + Filters); the rest in a sheet.
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterCount = [
+    type,
+    projectFilter,
+    view !== 'open' ? view : null,
+    sort !== 'urgent' ? sort : null,
+    focus,
+    group,
+    cause,
+  ].filter((x) => x !== null).length;
+  const clearFilters = () =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams();
+        const sorted = prev.get('sort');
+        if (sorted) next.set('sort', sorted);
+        return next;
+      },
+      { replace: true },
+    );
 
   // The linked card scrolls into view once its group is drawn.
   const scrolled = useRef<string | null>(null);
@@ -948,12 +973,87 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
       );
     });
 
+  const showLabels = {
+    all: <ShowLabel text="All" count={view === 'open' ? counts.all : undefined} />,
+    needs: <ShowLabel text="Needs me" count={view === 'open' ? counts.needs : undefined} />,
+    fyi: <ShowLabel text="FYI" count={view === 'open' ? counts.fyi : undefined} />,
+  };
+  const projectSelect = (
+    <select
+      aria-label="Project"
+      value={project ?? ''}
+      onChange={(e) => set('project', e.target.value || null)}
+      className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:w-48"
+    >
+      <option value="">All projects</option>
+      <option value="global">Platform</option>
+      {(projects.data ?? []).map((p) => (
+        <option key={p.id} value={p.slug}>
+          {p.name}
+        </option>
+      ))}
+      {/* An old link by id, or a project not in the list: keep it selectable. */}
+      {project && project !== 'global' && !(projects.data ?? []).some((p) => p.slug === project) ? (
+        <option value={project}>{projectMap.get(project)?.name ?? project}</option>
+      ) : null}
+    </select>
+  );
+  const sortSelect = (
+    <select
+      aria-label="Sort"
+      value={sort}
+      onChange={(e) => set('sort', e.target.value === 'urgent' ? null : e.target.value)}
+      className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+    >
+      {(Object.keys(INBOX_SORTS) as InboxSort[]).map((s) => (
+        <option key={s} value={s}>
+          {INBOX_SORTS[s]}
+        </option>
+      ))}
+    </select>
+  );
+  const statusSelect = (
+    <select
+      aria-label="Status"
+      value={view}
+      onChange={(e) => set('status', e.target.value === 'open' ? null : e.target.value)}
+      className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:col-span-2 max-md:h-11"
+    >
+      {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
+        <option key={v} value={v}>
+          {INBOX_VIEWS[v].label}
+        </option>
+      ))}
+    </select>
+  );
+  const typeChips = (
+    <>
+      {typesOf(show).map((set_, i) => (
+        <Fragment key={i}>
+          {i > 0 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden /> : null}
+          {set_.map((t) => (
+            <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)} count={typeCount(t)}>
+              {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
+              {t === 'update' ? (
+                <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
+              ) : null}
+              {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
+              <span className="whitespace-nowrap">{typeChipLabel(t)}</span>
+            </Chip>
+          ))}
+        </Fragment>
+      ))}
+    </>
+  );
+
   return (
     // `w-full`: inside the project page's flex column (task VM-1027) an auto-margin item would shrink to its content
     // (up to 1240 px, wider than a phone) instead of filling the column.
     <div data-inbox-page className="mx-auto flex w-full max-w-[1240px] min-w-0 flex-col gap-3">
-      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-        <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2" aria-live="polite">
+      {/* Phones: the counts live in the toolbar and Select in the Filters sheet; the head stays only for what it alone
+          carries (the stale pill, the project inbox's OK all). */}
+      <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:hidden max-md:has-[[data-keep]]:flex">
+        <p className="flex flex-wrap items-baseline gap-x-3 text-[13px] text-tx2 max-md:hidden" aria-live="polite">
           {view === 'open' ? (
             <>
               <span data-testid="count-needs">
@@ -984,106 +1084,138 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
           )}
         </p>
         <span className="flex flex-wrap items-center gap-2">
-          {stale > 0 ? <StalePill count={stale} project={project} mutations={mutations} /> : null}
-          {selectable.length && !selection.selecting ? (
-            <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
-              <ListChecks size={14} aria-hidden /> Select
-            </Button>
+          {stale > 0 ? (
+            <span data-keep>
+              <StalePill count={stale} project={project} mutations={mutations} />
+            </span>
           ) : null}
-          {single
-            ? okAllButton(
+          {selectable.length && !selection.selecting ? (
+            <span className="max-md:hidden">
+              <Button onClick={selection.start} title="Select cards for a bulk action (x on a focused card)">
+                <ListChecks size={14} aria-hidden /> Select
+              </Button>
+            </span>
+          ) : null}
+          {single ? (
+            <OkAllKeep>
+              {okAllButton(
                 single.tasks.flatMap((t) => t.fyi),
                 (n) => `OK all ${n} FYI`,
-              )
-            : null}
+              )}
+            </OkAllKeep>
+          ) : null}
         </span>
       </header>
 
       {/* Toolbar (design VM-928 `InboxToolbar`): view, project, sort, status, then the type chips of the view. */}
-      <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Inbox filters">
-        <div className="min-w-0 max-md:w-full">
-          <Segmented
-            label="Show"
-            value={show}
-            options={['all', 'needs', 'fyi'] as const}
-            onChange={(v) => set('view', v === 'all' ? null : v)}
-            fill
-            nowrap
-            labels={{
-              all: <ShowLabel text="All" count={view === 'open' ? counts.all : undefined} />,
-              needs: <ShowLabel text="Needs me" count={view === 'open' ? counts.needs : undefined} />,
-              fyi: <ShowLabel text="FYI" count={view === 'open' ? counts.fyi : undefined} />,
-            }}
-          />
-        </div>
-        <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 max-md:ml-0 max-md:grid max-md:w-full max-md:grid-cols-2">
-          {scope ? null : (
-            <select
-              aria-label="Project"
-              value={project ?? ''}
-              onChange={(e) => set('project', e.target.value || null)}
-              className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11 md:w-48"
-            >
-              <option value="">All projects</option>
-              <option value="global">Platform</option>
-              {(projects.data ?? []).map((p) => (
-                <option key={p.id} value={p.slug}>
-                  {p.name}
-                </option>
-              ))}
-              {/* An old link by id, or a project not in the list: keep it selectable. */}
-              {project && project !== 'global' && !(projects.data ?? []).some((p) => p.slug === project) ? (
-                <option value={project}>{projectMap.get(project)?.name ?? project}</option>
-              ) : null}
-            </select>
-          )}
-          <select
-            aria-label="Sort"
-            value={sort}
-            onChange={(e) => set('sort', e.target.value === 'urgent' ? null : e.target.value)}
-            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:h-11"
+      {phone ? (
+        <div className="flex min-w-0 items-center gap-2" role="group" aria-label="Inbox filters">
+          <div className="min-w-0 flex-1">
+            <Segmented
+              label="Show"
+              value={show}
+              options={['needs', 'fyi', 'all'] as const}
+              onChange={(v) => set('view', v === 'all' ? null : v)}
+              fill
+              nowrap
+              labels={showLabels}
+            />
+          </div>
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={filterCount ? `Filter and sort (${filterCount} on)` : 'Filter and sort'}
+            onClick={() => setFiltersOpen(true)}
+            className="relative inline-flex size-11 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2"
           >
-            {(Object.keys(INBOX_SORTS) as InboxSort[]).map((s) => (
-              <option key={s} value={s}>
-                {INBOX_SORTS[s]}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Status"
-            value={view}
-            onChange={(e) => set('status', e.target.value === 'open' ? null : e.target.value)}
-            className="h-8 min-w-0 rounded-md border border-bd bg-s1 px-2 text-[12px] text-tx max-md:col-span-2 max-md:h-11"
-          >
-            {(Object.keys(INBOX_VIEWS) as InboxView[]).map((v) => (
-              <option key={v} value={v}>
-                {INBOX_VIEWS[v].label}
-              </option>
-            ))}
-          </select>
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            {filterCount ? (
+              <span className="absolute -top-1 -right-1 min-w-4 rounded-full bg-ac px-1 text-center font-mono text-[10px] leading-4 font-semibold text-ac-tx">
+                {filterCount}
+              </span>
+            ) : null}
+          </button>
         </div>
-      </div>
-      <div
-        className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
-        role="group"
-        aria-label="Types"
-      >
-        {typesOf(show).map((set_, i) => (
-          <Fragment key={i}>
-            {i > 0 ? <span className="mx-1 h-5 w-px shrink-0 bg-bd" aria-hidden /> : null}
-            {set_.map((t) => (
-              <Chip key={t} active={type === t} onClick={() => set('type', type === t ? null : t)} count={typeCount(t)}>
-                {t === 'health' ? <HeartPulse size={13} aria-hidden="true" style={{ color: toneVar('red') }} /> : null}
-                {t === 'update' ? (
-                  <CircleArrowUp size={13} aria-hidden="true" style={{ color: toneVar('blue') }} />
-                ) : null}
-                {t === 'digest' ? <Newspaper size={13} aria-hidden="true" style={{ color: toneVar('blue') }} /> : null}
-                <span className="whitespace-nowrap">{typeChipLabel(t)}</span>
-              </Chip>
-            ))}
-          </Fragment>
-        ))}
-      </div>
+      ) : (
+        <>
+          <div className="flex min-w-0 flex-wrap items-center gap-2" role="group" aria-label="Inbox filters">
+            <div className="min-w-0 max-md:w-full">
+              <Segmented
+                label="Show"
+                value={show}
+                options={['all', 'needs', 'fyi'] as const}
+                onChange={(v) => set('view', v === 'all' ? null : v)}
+                fill
+                nowrap
+                labels={showLabels}
+              />
+            </div>
+            <div className="ml-auto flex min-w-0 flex-wrap items-center gap-2 max-md:ml-0 max-md:grid max-md:w-full max-md:grid-cols-2">
+              {scope ? null : projectSelect}
+              {sortSelect}
+              {statusSelect}
+            </div>
+          </div>
+          <div
+            className={`flex min-w-0 items-center gap-1.5 md:flex-wrap max-md:overflow-x-auto max-md:pb-1 ${SCROLL_FADE}`}
+            role="group"
+            aria-label="Types"
+          >
+            {typeChips}
+          </div>
+        </>
+      )}
+      {filtersOpen ? (
+        <Sheet
+          title="Filter and sort"
+          label="Filter and sort"
+          aside={
+            <button type="button" onClick={clearFilters} className="h-11 px-2 text-[13px] text-blue">
+              Reset
+            </button>
+          }
+          onClose={() => setFiltersOpen(false)}
+        >
+          <div className="flex flex-col gap-3 px-4 pb-3">
+            {scope ? null : (
+              <div className="flex flex-col gap-1">
+                <span className={SHEET_FIELD}>Project</span>
+                {projectSelect}
+              </div>
+            )}
+            <div className="flex flex-col gap-1">
+              <span className={SHEET_FIELD}>Status</span>
+              {statusSelect}
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className={SHEET_FIELD}>Type</span>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5" role="group" aria-label="Types">
+                {typeChips}
+              </div>
+            </div>
+            <div className="flex flex-col gap-1">
+              <span className={SHEET_FIELD}>Sort</span>
+              {sortSelect}
+            </div>
+          </div>
+          {selectable.length && !selection.selecting ? (
+            <>
+              <p className={SHEET_LABEL}>Selection</p>
+              <button
+                type="button"
+                className={SHEET_ROW}
+                onClick={() => {
+                  setFiltersOpen(false);
+                  selection.start();
+                }}
+              >
+                <ListChecks size={16} aria-hidden="true" className="shrink-0 text-tx3" />
+                Select items…
+              </button>
+            </>
+          ) : null}
+        </Sheet>
+      ) : null}
 
       {/* The filter line (design VM-928 artboard 02): what is filtered, each removable, and Clear filters. */}
       {filtered || view !== 'open' ? (
@@ -1132,21 +1264,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
               {`cause ${CONTROLLER_REQUEST_CAUSE_LABELS[cause]}`}
             </FilterTag>
           ) : null}
-          <button
-            type="button"
-            className="ml-1 text-blue hover:underline max-md:min-h-11"
-            onClick={() =>
-              setParams(
-                (prev) => {
-                  const next = new URLSearchParams();
-                  const sorted = prev.get('sort');
-                  if (sorted) next.set('sort', sorted);
-                  return next;
-                },
-                { replace: true },
-              )
-            }
-          >
+          <button type="button" className="ml-1 text-blue hover:underline max-md:min-h-11" onClick={clearFilters}>
             Clear filters
           </button>
         </div>
@@ -1271,7 +1389,8 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                       // Only this project's items (task VM-1027; the project inbox tab is this filter since VM-1440).
                       inboxHref={!scope && slug ? `/inbox?project=${encodeURIComponent(slug)}` : null}
                       bare={pg === single}
-                      open={pg === single || open}
+                      flat={phone}
+                      open={phone || pg === single || open}
                       onToggle={() => flip(pg.key, open)}
                       check={
                         selection.selecting ? (
@@ -1301,6 +1420,7 @@ export function InboxPage({ scope }: { scope?: Pick<Project, 'id' | 'slug' | 'na
                             key={tg.key}
                             group={tg}
                             platform={pg.projectId === null}
+                            line={phone ? name : null}
                             open={tOpen}
                             onToggle={() => flip(tg.key, tOpen)}
                             check={
@@ -1489,13 +1609,21 @@ function useInboxKeys(answers: HeldAnswers) {
 }
 
 /** A removable filter tag of the filter line. */
+/** A field label inside the Filters sheet's padded body (the sheet's group label without its own padding). */
+const SHEET_FIELD = 'text-[11px] font-semibold tracking-[0.06em] text-tx3 uppercase';
+
+/** The project inbox's OK all in the head; marked so the head stays on phones (`data-keep`) only when it shows. */
+function OkAllKeep({ children }: { children: ReactNode }) {
+  return children ? <span data-keep>{children}</span> : null;
+}
+
 function FilterTag({ label, onClick, children }: { label: string; onClick: () => void; children: ReactNode }) {
   return (
     <button
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded border border-bd bg-s2 px-1.5 font-mono text-[11px] text-tx2 hover:text-tx max-md:h-9"
+      className="inline-flex h-6 max-w-full min-w-0 items-center gap-1 rounded border border-bd bg-s2 px-1.5 font-mono text-[11px] text-tx2 hover:text-tx max-md:relative max-md:h-9 max-md:min-w-11 max-md:after:absolute max-md:after:inset-x-0 max-md:after:-inset-y-1 max-md:after:content-['']"
     >
       <span className="min-w-0 truncate">{children}</span>
       <X size={11} aria-hidden className="shrink-0" />
