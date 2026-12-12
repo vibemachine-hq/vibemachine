@@ -66,14 +66,17 @@ export function formatPreGates(gates: NonNullable<TaskNext['pre_gates']>): strin
     for (const r of g.repos) lines.push(`- repo ${r.repo}: branch ${r.branch} onto ${r.base}`);
   }
   const commands = gates[0]!.commands;
+  const keys = gates.map((g) => g.hold);
   lines.push(
     '',
-    'For each: in the repo, `git fetch origin <base> <branch>`, `git checkout -B vibem-gate origin/<base>`, ' +
-      '`git merge --no-edit origin/<branch>` (a conflict: report failed with the conflicting files), then run in order:',
+    'Check them as one batch: per repo `git fetch origin <base> <branches…>`, `git checkout -B vibem-gate ' +
+      'origin/<base>` and `git merge --no-edit origin/<branch>` for every branch listed (a conflict: report failed ' +
+      'with the conflicting files), then run once, in order:',
     ...commands.map((c) => `  ${c}`),
-    'Report: `vibem task pre-gate <hold> passed --passed N --failed 0`, or `vibem task pre-gate <hold> failed ' +
-      "--failure '<test> :: <task key if you can tell> :: <first error line>'` (repeatable). Never fix the branch " +
-      'yourself: a failure sends its tasks back to dev.',
+    `Report: \`vibem task pre-gate ${keys[0]} passed --passed N --failed 0${keys.length > 1 ? ` --and ${keys.slice(1).join(',')}` : ''}\`, ` +
+      `or \`vibem task pre-gate ${keys[0]} failed --failure '<test> :: <task key if you can tell> :: <first error ` +
+      `line>'\` (repeatable${keys.length > 1 ? `; --and ${keys.slice(1).join(',')}` : ''}). Never fix the branch yourself: a ` +
+      'failure sends its tasks back to dev.',
   );
   return lines.join('\n');
 }

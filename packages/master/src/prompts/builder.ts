@@ -145,10 +145,11 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
 /** The block of a test run in a project with a pre-merge gate (task VM-1706, SPEC §6.5). */
 export const PRE_GATE_BLOCK = `## Pre-merge gates come first
 Branches that touch what \`merge.pre_gate\` covers are held before they merge; their review tasks wait for you.
-- When \`vibem next\` lists "Pre-merge gates waiting", settle each one before any review task: merge its branches
-  onto the current merge branch in a scratch branch (never push it), run the listed commands in order, then
-  \`vibem task pre-gate <hold> passed|failed\` with the counts and one \`--failure\` per failing test (name the task
-  key when you can tell whose change broke it). A merge conflict is a failure with the conflicting files.
+- When \`vibem next\` lists "Pre-merge gates waiting", settle them before any review task, as one batch: merge every
+  listed branch onto the current merge branch in a scratch branch (never push it), run the listed commands once, in
+  order, then \`vibem task pre-gate <hold> passed|failed --and <the other holds>\` with the counts and one
+  \`--failure\` per failing test (name the task key when you can tell whose change broke it). A merge conflict is a
+  failure with the conflicting files.
 - Do not fix a failing branch: the report sends its tasks back to dev with your failures. Passed merges them.
 `;
 

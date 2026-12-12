@@ -1,6 +1,7 @@
 // Task, next, handoff/assume, milestone, request and history commands (task 195, API.md "Tasks and milestones",
 // "Global" → history).
 import type {
+  TaskPreGateAnswer,
   Artifact,
   HistoryEntity,
   HistoryEntry,
@@ -1024,6 +1025,13 @@ export const taskCommands: Command[] = [
       passed: { type: 'string', value: '<n>', description: 'tests passed' },
       failed: { type: 'string', value: '<n>', description: 'tests failed' },
       message: { type: 'string', short: 'm', value: '<note|-|@file>', description: 'note (the commands run, logs)' },
+      and: {
+        type: 'string',
+        multiple: true,
+        value: '<KEY,…>',
+        description:
+          'more holds checked in the same batch (merged together, the commands once): the same report for each (VM-1707)',
+      },
     },
     write: true,
     async run(ctx) {
@@ -1044,20 +1052,31 @@ export const taskCommands: Command[] = [
         throw new UsageError('--passed and --failed go together', ctx.command);
       }
       const note = await textArg(ctx, ctx.str('message'));
-      const r = await ctx.call('reportPreGate', {
-        params: { id: ctx.arg('key') as string },
-        body: {
-          result,
-          ...(passed !== undefined && failed !== undefined ? { tests: { passed, failed } } : {}),
-          ...(failures.length ? { failures } : {}),
-          ...(note?.trim() ? { note } : {}),
-        },
-      });
-      ctx.print(r, () => [
-        `pre-merge gate ${result}: ${taskLine(r.task)}`,
-        ...r.merges.map((m) => `  ${m.repo} → ${m.base}: ${m.status}${m.message ? ` (${m.message})` : ''}`),
-        ...(r.rejected.length ? [`  sent back: ${r.rejected.join(', ')}`] : []),
-      ]);
+      const keys = [ctx.arg('key') as string, ...listOpt(ctx, 'and')];
+      const batch = keys.length > 1 ? `Checked together with ${keys.join(', ')} (one batch).` : '';
+      const text = [note?.trim(), batch].filter(Boolean).join('\n\n');
+      const out: TaskPreGateAnswer[] = [];
+      // One report per hold, in order; a refused one stops the batch (the earlier ones stay settled).
+      for (const key of keys) {
+        out.push(
+          await ctx.call('reportPreGate', {
+            params: { id: key },
+            body: {
+              result,
+              ...(passed !== undefined && failed !== undefined ? { tests: { passed, failed } } : {}),
+              ...(failures.length ? { failures } : {}),
+              ...(text ? { note: text } : {}),
+            },
+          }),
+        );
+      }
+      ctx.print(out.length === 1 ? out[0]! : out, () =>
+        out.flatMap((r) => [
+          `pre-merge gate ${result}: ${taskLine(r.task)}`,
+          ...r.merges.map((m) => `  ${m.repo} → ${m.base}: ${m.status}${m.message ? ` (${m.message})` : ''}`),
+          ...(r.rejected.length ? [`  sent back: ${r.rejected.join(', ')}`] : []),
+        ]),
+      );
     },
   },
   {

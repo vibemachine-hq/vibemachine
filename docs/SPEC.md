@@ -2518,8 +2518,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   test run carries `pre_gates [{hold, run_id, reasons, repos [{repo, branch, base}], commands}]` and `vibem next`
   prints them first with the steps (a scratch branch from `origin/<base>`, merge each held branch, the commands in
   order, report; never fix the branch). Test runs of a project with gate commands get the harness block "Pre-merge
-  gates come first". **Planned (VM-1707):** several holds checked together in one batch, results cached per
-  (`merge_to` sha, branch shas), the scenario test. The card stays the owner's override. The values planned for this repo (VM-1701): shared paths
+  gates come first". **Batch (VM-1707):** several pending gates are one batch: every held branch merged onto the
+  merge branch together, the commands once, then `vibem task pre-gate <hold> passed|failed --and <other holds>` (one
+  report per hold, the note names the batch). Results are not cached: a hold is settled once (a pass merges it, a
+  failure cancels it) and a new hold always carries new commits, so no (`merge_to`, branch) pair is checked twice.
+  Scenario `scenarios-pre-gate.e2e.test.ts`: a shared-path branch that breaks `test.sh` is held, the next run is a
+  test run that reports the gate failed and the task goes back unmerged; a branch outside the shared areas merges
+  as before. The card stays the owner's override. The values planned for this repo (VM-1701): shared paths
   `packages/shared/src/config/`, `packages/master/src/config/`, `packages/web/src/pages/settings/` (settings and
   config), `packages/web/src/pages/FirstRunChecklist.tsx`, `packages/web/src/auth/` (setup and first
   run), `packages/master/src/scheduler/`,
@@ -7912,3 +7917,8 @@ Removed without aliases once pipelines run (after VM-987, VM-988, VM-989):
   with a message (400), never dropped silently. A stored permission override of the retired `environments` group is
   ignored. `deployed:<KEY>[@<pipeline>]` follow-ups (§4.3) and controller `deployed` requests wait for a succeeded
   pipeline run. The browser pane's quick links (environment URLs) left too.
+- 2026-12-12 (task VM-1707): **pre-merge gate results are not cached.** The task asked for a cache per (`merge_to`
+  sha, branch shas). In the hold design (VM-1702/1704) a hold is settled once: a pass merges its branches and a
+  failure cancels it, and the next hold comes from a new run with new commits. So the same pair is never checked
+  twice, and a cache would only add state to keep consistent. A batch (`--and`) gives the saving the cache was meant
+  for: several held branches pay for one run of the commands.

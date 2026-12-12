@@ -692,3 +692,34 @@ describe('vibem task pre-gate (VM-1704)', () => {
     expect(back.handoff).toContain('Other failures:\n- b.test.ts › renders: Error: boom');
   });
 });
+
+describe('vibem task pre-gate --and (VM-1707)', () => {
+  it('one batch passed for two holds: one report each, both settled, the note names the batch', async () => {
+    const p = await project('Batch Gate');
+    const holds = [0, 1].map(() => {
+      const run = m.db.repos.runs.create({
+        project_id: p.id,
+        mode: 'dev',
+        provider: 'claude',
+        model: 'm',
+        effort: 'low',
+      } as never);
+      m.db.repos.runs.update(run.id, { status: 'succeeded' } as never);
+      return m.db.repos.tasks.create({
+        project_id: p.id,
+        title: `Pre-merge gate before merging run ${run.id}`,
+        type: 'merge',
+        status: 'backlog',
+        untrusted: true,
+        labels: ['merge', 'pre-gate'],
+      } as never);
+    });
+    const env = { VIBEM_TOKEN: runToken(p, 'test') };
+    const res = await vibem(['task', 'pre-gate', holds[0]!.key, 'passed', '--and', holds[1]!.key], { env });
+    expect(res.code, res.err.join('\n')).toBe(0);
+    expect(res.out.filter((l) => l.startsWith('pre-merge gate passed: '))).toHaveLength(2);
+    for (const h of holds) expect(m.db.repos.tasks.get(h.id)!.status).toBe('done');
+    const reports = m.db.repos.events.list({ type: 'run.pre_gate', project_id: p.id });
+    expect(reports.map((e) => e.data?.hold).sort()).toEqual(holds.map((h) => h.key).sort());
+  });
+});
