@@ -1570,11 +1570,6 @@ export const DEFAULT_CONFIG: Config = {
         reason: 'architecture task: more effort',
       },
       {
-        when: { modes: ['dev'], types: ['chore'], providers: ['claude'] },
-        set: { model: 'claude-sonnet-5-5', effort: 'low' },
-        reason: 'chore: cheaper model',
-      },
-      {
         // Size S (VM-1659; replaces the `small` label rule, whose tasks the migration made size S).
         when: { modes: ['dev'], sizes: ['S'], providers: ['claude'] },
         set: { model: 'claude-sonnet-5-5' },
@@ -1584,11 +1579,6 @@ export const DEFAULT_CONFIG: Config = {
         when: { modes: ['dev'], sizes: ['L'] },
         set: { effort: 'high' },
         reason: 'size L: more effort',
-      },
-      {
-        when: { min_budget_pct: 80, providers: ['claude'] },
-        set: { model: 'claude-sonnet-5-5', effort: 'low' },
-        reason: '80 % of the daily budget spent: cheaper model',
       },
     ],
     providers: {

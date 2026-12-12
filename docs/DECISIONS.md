@@ -4944,3 +4944,12 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   last 100 report times (`seen`, a JSON column like `runs`) instead of a table of occurrences or a trend endpoint: the
   card already reads the whole list (a project has few flaky tests), 100 reports per test covers the 30-day window,
   and no new route or rights row is needed. Existing records are backfilled with their last report.
+- 2026-12-12 (task VM-1674, part of VM-1660, proposal VM-1597 §3.6): **retired built-in model rules, and VM-1660
+  split.** The chore and 80 %-budget rules are removed rather than rewritten: size S already picks the cheaper model,
+  and a budget rule only matters where the owner set a budget, so it is theirs to add. A stored copy is dropped only
+  when it equals the old built-in exactly (condition, change and reason): an edited rule is the owner's. Configs
+  inheriting the defaults get one notice from a SQL migration (like VM-1608's 0132), not from the start sweep, so a
+  fresh install is not told about a change it never saw. The run stamps the deciding rule as text
+  (`model_rule`) instead of its index alone: rules are edited and reordered later, the stamp must stay readable.
+  VM-1660's profile schema (VM-1675) and its settings UI (VM-1676) are separate tasks: replacing
+  `modes.<mode>.provider/model/effort` touches about 50 test files and every config reader and needs its own run.

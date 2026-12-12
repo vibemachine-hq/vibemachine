@@ -1584,9 +1584,9 @@ limits:
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
-  rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
-    - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / size S → sonnet; size L → high;
-        set: { model: claude-sonnet-5-5, effort: low }, reason: "chore: cheaper model" }  # ≥ 80 % daily budget → sonnet/low
+  rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
+    - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
+        set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
   providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
                                 # a layer may set one provider or one field of it (VM-100: merged key by key)
 placement:
@@ -4862,7 +4862,13 @@ providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, mo
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
 be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
 `limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
-`Run.stamps.model_reason`. A model that evidently belongs to another provider than the chosen one (Claude names
+`Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
+(VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
+VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)
+and "≥ 80 % of the daily budget → sonnet low" (inert while `budget.daily_usd` is null, the default). The config
+migration sweep drops stored copies of them (exact match) with a notice; an installation with runs on the built-in
+rules gets one notice (migration 0138). A budget rule is still a condition a project can use (`min_budget_pct`).
+A model that evidently belongs to another provider than the chosen one (Claude names
 `claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
 by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
 project runs `gpt-6-luna`, not the Claude default (task 317).

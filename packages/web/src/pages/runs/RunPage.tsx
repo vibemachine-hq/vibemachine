@@ -925,7 +925,7 @@ export function softStopText(run: Pick<Run, 'status'> & Partial<Pick<Run, 'stamp
   const soft = run.stamps?.soft_stop;
   if (!soft) return null;
   if (run.status === 'running' || run.status === 'starting') {
-    const at = new Date(soft.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const at = new Date(soft.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
     return `stopping (${soft.kind}) at ${at}: asked to commit and hand off — ${soft.reason}`;
   }
   const n = run.commits?.length ?? 0;
@@ -1077,7 +1077,17 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
         <Card>
           <CardHeader title="Setup" />
           <dl className="py-2">
-            {s?.model_reason ? <Row label="Model choice">{s.model_reason}</Row> : null}
+            {s?.model_reason ? (
+              <Row label="Why this model">
+                <span className="block break-words">{s.model_reason}</span>
+                {/* The deciding rule (VM-1674): its conditions and change, as the settings list it. */}
+                {s.model_rule ? (
+                  <span className="block font-mono text-[11px] break-words text-tx3" data-testid="model-rule">
+                    {s.model_rule}
+                  </span>
+                ) : null}
+              </Row>
+            ) : null}
             {s?.account_reason ? (
               <Row label="Account choice">
                 {/* One candidate per line (VM-968): `<chosen> by <strategy>: <a> … · <b> …; run ≈ $x`. */}
