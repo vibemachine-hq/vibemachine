@@ -61,6 +61,7 @@ export function effectiveHarness(
     fullAccess: resolved.config.full_access,
     concurrentTest: resolved.config.parallel.tests === 'beside_dev',
     parallelTests: resolved.config.parallel.test_sessions > 1,
+    preGate: resolved.config.merge.pre_gate.commands.length > 0,
     ...(test?.role ? { testRole: test.role, gateRunId: test.gateRunId ?? null } : {}),
     extra: { global: layerValue('global'), project: layerValue('project') },
     custom: edited?.body ?? null,

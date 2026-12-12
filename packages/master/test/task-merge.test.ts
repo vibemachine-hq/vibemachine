@@ -592,6 +592,41 @@ describe('POST /tasks/:id/pre-gate (VM-1704)', () => {
     expect(mdb.repos.tasks.get(b.id)!.handoff).toContain('Failures:\n- e2e/screens-settings.spec.ts › guard level');
   });
 
+  it('tasks/next offers a test run the pending gates with the project commands (VM-1706)', async () => {
+    const { run, hold } = heldRun();
+    mdb.repos.tasks.update(hold.id, {
+      description: 'Run … did not merge.\n\nWhy the gate applies:\n- shared area e2e/ (2 files)',
+    });
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { merge: { pre_gate: { commands: ['pnpm test', 'pnpm e2e'] } } },
+    } as never);
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/p/tasks/next',
+      headers: { authorization: `Bearer ${runToken('test')}` },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { task: Task | null; pre_gates?: unknown[] };
+    // Its review tasks wait for the hold; the gate is the work.
+    expect(body.task).toBeNull();
+    expect(body.pre_gates).toEqual([
+      {
+        hold: hold.key,
+        run_id: run.id,
+        reasons: ['shared area e2e/ (2 files)'],
+        repos: [{ repo: 'workspace', branch: `vibem/run-${run.id}`, base: 'main' }],
+        commands: ['pnpm test', 'pnpm e2e'],
+      },
+    ]);
+    // Dev runs are not offered gates.
+    const dev = await app.inject({
+      method: 'GET',
+      url: '/api/v1/projects/p/tasks/next',
+      headers: { authorization: `Bearer ${runToken('dev')}` },
+    });
+    expect(dev.json()).not.toHaveProperty('pre_gates');
+  });
+
   it('only the owner or an active test run of the project; only on a pending gate hold', async () => {
     const { hold } = heldRun();
     for (const bearer of [

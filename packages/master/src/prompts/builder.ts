@@ -121,6 +121,8 @@ export interface HarnessInput {
   concurrentTest?: boolean;
   /** Parallel test sessions (`parallel.test_sessions` > 1, task VM-333): a test run's block says so. */
   parallelTests?: boolean;
+  /** The project has a pre-merge gate (`merge.pre_gate.commands`, task VM-1706): a test run's block says how to run it. */
+  preGate?: boolean;
   /**
    * The test run's role in its pass of parallel test sessions (task VM-657): `gate` keeps the full suites and gate,
    * `tasks` gets targeted checks instead. Unset (previews, single sessions): the full gate step as before.
@@ -139,6 +141,16 @@ export const CONCURRENT_TEST_BLOCK = `## Dev runs work beside this test run
   merged like every other run's (a conflict becomes a merge task).
 - A failure in code that changed after this run started may come from a newer merge: check \`git log\` before you
   reject a task for it.`;
+
+/** The block of a test run in a project with a pre-merge gate (task VM-1706, SPEC §6.5). */
+export const PRE_GATE_BLOCK = `## Pre-merge gates come first
+Branches that touch what \`merge.pre_gate\` covers are held before they merge; their review tasks wait for you.
+- When \`vibem next\` lists "Pre-merge gates waiting", settle each one before any review task: merge its branches
+  onto the current merge branch in a scratch branch (never push it), run the listed commands in order, then
+  \`vibem task pre-gate <hold> passed|failed\` with the counts and one \`--failure\` per failing test (name the task
+  key when you can tell whose change broke it). A merge conflict is a failure with the conflicting files.
+- Do not fix a failing branch: the report sends its tasks back to dev with your failures. Passed merges them.
+`;
 
 /** The block of a test run that may share the review queue with other test runs (task VM-333). */
 export const PARALLEL_TESTS_BLOCK = `## Other test runs share the review queue
@@ -357,6 +369,9 @@ function addedBlocks(mode: BuilderMode, input: HarnessInput): HarnessBlock[] {
   if (input.fullAccess) out.push({ id: 'full_access', text: FULL_ACCESS_BLOCK, options: ['full_access'] });
   if (mode === 'test' && input.concurrentTest) {
     out.push({ id: 'concurrent_test', text: CONCURRENT_TEST_BLOCK, options: ['parallel.tests'] });
+  }
+  if (mode === 'test' && input.preGate) {
+    out.push({ id: 'pre_gate', text: PRE_GATE_BLOCK, options: ['merge.pre_gate.commands'] });
   }
   if (mode === 'test' && input.parallelTests) {
     out.push({ id: 'parallel_tests', text: PARALLEL_TESTS_BLOCK, options: ['parallel.test_sessions'] });

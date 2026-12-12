@@ -5045,3 +5045,9 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   failures that name it first, then the rest, and the branch to continue from. Only the owner and test runs report
   a gate: a controller passing it would merge what no test ran on. The hold task's transitions are made as the
   system, because the reporting test run holds neither it nor the run's review tasks.
+- 2026-12-12 (task VM-1706): **a pending pre-merge gate comes before the work cycle in the mode choice and rides
+  on `tasks/next`.** The held branches block their review tasks and, through them, the next cycle; waiting for the
+  cycle to fill or close would leave develop without the work for hours. So right after merges the next run is a
+  test run. The gates come as a list on the test run's `tasks/next` answer, not as tasks to start: a hold task is
+  settled by a report, never claimed or verified, and a separate route for the list would be one more call for the
+  harness to forget.

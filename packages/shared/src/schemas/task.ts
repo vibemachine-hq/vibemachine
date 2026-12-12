@@ -673,6 +673,19 @@ export const ApprovedDesign = named(
 export type ApprovedDesign = z.infer<typeof ApprovedDesign>;
 
 /** `GET /projects/:id/tasks/next` — the task (with acceptance + handoff) and answered inbox items linked to it. */
+/**
+ * A pending pre-merge gate a test run is offered (task VM-1706, SPEC §6.5): the hold task, the held run, why the gate
+ * applies, the held branches with their merge branch and the commands to run on them merged together.
+ */
+export const PreGateOffer = z.object({
+  hold: TaskKey,
+  run_id: z.string(),
+  reasons: z.array(z.string()),
+  repos: z.array(z.object({ repo: z.string(), branch: z.string(), base: z.string() })),
+  commands: z.array(z.string()),
+});
+export type PreGateOffer = z.infer<typeof PreGateOffer>;
+
 export const TaskNext = named(
   'TaskNext',
   z.object({
@@ -690,6 +703,8 @@ export const TaskNext = named(
     notes: z.array(TaskNote).optional(),
     /** How many notes the task has in all (more than `notes` shows: `vibem task show`). */
     notes_total: z.int().min(0).optional(),
+    /** Test work (VM-1706): pending pre-merge gates, settled before the review tasks; absent when none. */
+    pre_gates: z.array(PreGateOffer).optional(),
   }),
 );
 /** Notes `GET /projects/:id/tasks/next` carries (VM-879). */

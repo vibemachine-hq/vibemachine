@@ -52,7 +52,38 @@ export function formatTaskNote(n: TaskNote, max?: number): string {
   return `- ${who} ${n.created_at.slice(0, 16).replace('T', ' ')}: ${text}`;
 }
 
+/**
+ * The pending pre-merge gates a test run settles first (VM-1706, SPEC §6.5): per hold the branches and the steps —
+ * merge them onto the merge branch in a scratch branch, run the commands in order, report.
+ */
+export function formatPreGates(gates: NonNullable<TaskNext['pre_gates']>): string {
+  const lines = [
+    `Pre-merge gates waiting (${gates.length}): settle them before the review tasks. Their branches are not merged; ` +
+      'their review tasks wait for the result.',
+  ];
+  for (const g of gates) {
+    lines.push('', `${g.hold} (run ${g.run_id}): ${g.reasons.map((r) => cut(oneLine(r), 160)).join('; ')}`);
+    for (const r of g.repos) lines.push(`- repo ${r.repo}: branch ${r.branch} onto ${r.base}`);
+  }
+  const commands = gates[0]!.commands;
+  lines.push(
+    '',
+    'For each: in the repo, `git fetch origin <base> <branch>`, `git checkout -B vibem-gate origin/<base>`, ' +
+      '`git merge --no-edit origin/<branch>` (a conflict: report failed with the conflicting files), then run in order:',
+    ...commands.map((c) => `  ${c}`),
+    'Report: `vibem task pre-gate <hold> passed --passed N --failed 0`, or `vibem task pre-gate <hold> failed ' +
+      "--failure '<test> :: <task key if you can tell> :: <first error line>'` (repeatable). Never fix the branch " +
+      'yourself: a failure sends its tasks back to dev.',
+  );
+  return lines.join('\n');
+}
+
 export function formatTaskNext(next: TaskNext, opts: { mode?: string } = {}): string {
+  const gates = next.pre_gates?.length ? `${formatPreGates(next.pre_gates)}\n\n` : '';
+  return gates + formatTask(next, opts);
+}
+
+function formatTask(next: TaskNext, opts: { mode?: string }): string {
   const t = next.task;
   if (!t) return `No actionable task${opts.mode ? ` for ${opts.mode}` : ''}.${next.reason ? `\n${next.reason}` : ''}`;
   const lines: string[] = [];

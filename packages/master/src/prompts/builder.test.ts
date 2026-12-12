@@ -267,6 +267,18 @@ describe('effectiveHarness (task 142)', () => {
     expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Other test runs share the review queue');
   });
 
+  it('a pre-merge gate (VM-1706): test runs are told to settle offered gates first; only with gate commands', () => {
+    const project = mdb.repos.projects.create({ slug: 'gated', name: 'Gated' });
+    expect(effectiveHarness(mdb.repos, project, 'test').text).not.toContain('## Pre-merge gates come first');
+    mdb.repos.projects.update(project.id, {
+      config_overrides: { merge: { pre_gate: { commands: ['pnpm test'] } } },
+    } as never);
+    const p = mdb.repos.projects.get(project.id)!;
+    expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('## Pre-merge gates come first');
+    expect(effectiveHarness(mdb.repos, p, 'test').text).toContain('vibem task pre-gate <hold> passed|failed');
+    expect(effectiveHarness(mdb.repos, p, 'dev').text).not.toContain('Pre-merge gates come first');
+  });
+
   it('dev and test prompts have no deploy block any more (VM-991: pipelines replace environments)', () => {
     const project = mdb.repos.projects.create({ slug: 'deploys', name: 'Deploys' });
     for (const mode of ['dev', 'test'] as const) {

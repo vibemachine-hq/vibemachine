@@ -30,6 +30,7 @@ import type {
   JsonObject,
   MergeBranchInput,
   MergeBranchResult,
+  PreGateOffer,
   PullRequestInfo,
   Repo,
   Run,
@@ -93,6 +94,40 @@ const GATE_HOLD_TASK = /^Pre-merge gate before merging run ([0-9A-HJKMNP-TV-Z]{2
 export function gateHoldRun(task: Pick<Task, 'title' | 'type' | 'labels' | 'status'>): string | undefined {
   if (task.type !== 'merge' || !task.labels.includes('pre-gate') || task.status !== 'backlog') return undefined;
   return GATE_HOLD_TASK.exec(task.title)?.[1];
+}
+
+/**
+ * The project's pending pre-merge gates as test work (task VM-1706): each pending gate hold task with its run, the
+ * reasons from its description, the held branches (the run's writable repos with commits) and the gate commands.
+ */
+export function pendingPreGates(
+  repos: Pick<Repositories, 'tasks' | 'runs' | 'repos'>,
+  projectId: string,
+  commands: readonly string[],
+): PreGateOffer[] {
+  const out: PreGateOffer[] = [];
+  const projectRepos = repos.repos.list(projectId);
+  for (const t of repos.tasks.list(projectId, { status: 'backlog' })) {
+    const runId = gateHoldRun(t);
+    const run = runId ? (repos.runs.get(runId) as Run | undefined) : undefined;
+    if (!run) continue;
+    const reasons = (t.description.split('Why the gate applies:\n')[1] ?? '')
+      .split('\n')
+      .filter((l) => l.startsWith('- '))
+      .map((l) => l.slice(2).trim())
+      .slice(0, 20);
+    out.push({
+      hold: t.key,
+      run_id: run.id,
+      reasons,
+      repos: projectRepos
+        .filter((r) => !r.readonly && r.role !== 'reference')
+        .filter((r) => run.branches?.[r.name] && (run.commits ?? []).some((c) => c.repo === r.name))
+        .map((r) => ({ repo: r.name, branch: run.branches![r.name]!, base: r.merge_to })),
+      commands: [...commands],
+    });
+  }
+  return out;
 }
 
 /** A gate result reported on a hold task (VM-1704, `POST /tasks/:id/pre-gate`). */

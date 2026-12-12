@@ -5,7 +5,8 @@
  * review task waited `cycle.max_hours`, or no dev work left → `dev` while the cycle has room and a dev task is
  * actionable → nothing. The cycle is computed from task states (`tasks/review-gate.ts`); nothing extra is stored.
  * Tasks in review that no test run can take (VM-1540: behind a merge held for the owner's review, unmerged, waiting
- * for a dependency) make no test due: the choice says why test waits instead.
+ * for a dependency) make no test due: the choice says why test waits instead. A pending pre-merge gate (VM-1706, a
+ * hold task of `merge.pre_gate`) makes a test due right after merges: its branches and review tasks wait for it.
  */
 import { type Config, type NextModeView, type ScheduledMode, type WorkMode } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
@@ -13,6 +14,7 @@ import type { TaskService } from '../tasks/service.js';
 import { reviewCount } from '../tasks/design-review.js';
 import { cycleState, isMergeHold, type CycleState } from '../tasks/review-gate.js';
 import { projectCycles } from '../tasks/cycles.js';
+import { gateHoldRun } from './merge.js';
 
 export interface ModeInput {
   /** Explicit mode of this start (the owner's one-time force); null = choose. */
@@ -23,6 +25,8 @@ export interface ModeInput {
   test: boolean;
   /** Tasks in `review`. */
   review: number;
+  /** Pending pre-merge gates (VM-1706): hold tasks a test run settles; absent = none. */
+  preGates?: number;
   /**
    * Why no task in review can be verified now although some are (VM-1540: a held merge, an unmerged branch, a pending
    * dependency); set only then. Test is not due on the counters while it is set.
@@ -57,6 +61,10 @@ export function chooseMode(i: ModeInput): ModeChoice {
     return { mode: 'merge', reason: 'a merge task is waiting' };
   }
   if (i.forced) return { mode: i.forced, reason: `forced ${i.forced}` };
+  if (!i.merge && (i.preGates ?? 0) > 0) {
+    const n = i.preGates!;
+    return { mode: 'test', reason: `${n} pre-merge gate${n === 1 ? '' : 's'} waiting (held merges)` };
+  }
   return chooseOpen(i);
 }
 
@@ -146,7 +154,9 @@ export function selectMode(
     now,
     cycle: cycleState(deps.repos, projectId, config.cycle),
   };
-  if (input.review > 0 && !input.test) input.testHeld = heldReview(deps, projectId);
+  const preGates = deps.repos.tasks.list(projectId, { status: 'backlog' }).filter((t) => gateHoldRun(t)).length;
+  if (preGates) input.preGates = preGates;
+  if (input.review > 0 && !input.test && !preGates) input.testHeld = heldReview(deps, projectId);
   const choice = chooseMode(input);
   // No work: say what the ready dev tasks wait for (a device, a GPU, a dependency — VM-398), else it reads like an
   // empty backlog. Only then: the explanation costs a pass over the project's tasks.
@@ -165,6 +175,7 @@ export function selectMode(
       test_work: input.test,
       review: input.review,
       ...(input.testHeld ? { test_held: input.testHeld } : {}),
+      ...(preGates ? { pre_gates: preGates } : {}),
       dev_runs_since_test: input.devRunsSinceTest,
       last_test_at: input.lastTestAt,
       untested_since: input.untestedSince,

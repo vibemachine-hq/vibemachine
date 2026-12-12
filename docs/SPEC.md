@@ -1925,6 +1925,9 @@ with Remove under the project header. `GET /scheduler` (per project) and `vibem 
 scheduler's reason then reads "the project is paused — pause point reached: <label>: automatic runs stopped; …". Project controllers get
 `list_pause_points` / `create_pause_point` / `delete_pause_point` in their default vibem-mcp allowlist (the global
 controller has the `projects` group).
+**Pre-merge gates (task VM-1706):** after `merge`, a pending pre-merge gate hold (§6.5) chooses `test` (`N pre-merge
+gates waiting (held merges)`) before the cycle rules below: its branches are unmerged and its review tasks wait for
+it, so the VM-1540 "test waits" note does not apply to them; a forced mode still wins.
 **Mode choice v2 with work cycles (task VM-1606, proposal VM-1592 §4.5):** `merge` if a merge task exists (a due test
 then waits for the merge run, which starts beside dev runs — §17.35, VM-506) → `test` if forced, or when a **work cycle**
 is ready to test: full (`cycle.size` dev tasks in progress or in review, default 10) with nothing in progress, closed
@@ -2510,10 +2513,13 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   of the held run back to `ready` with the failures (the ones naming the task first) and the unmerged branch to
   continue from; both publish `run.pre_gate`. Every review task goes back, not only those a failure names, because
   none of the run's work is on the merge branch and a review task without its work would be verified against code
-  that is not there; the failures say whose test broke, so no extra fix task is filed. **Planned (VM-1705):** the
-  hold task becomes test work: the next test run merges every held branch of the batch onto the current
-  `merge_to`, runs the commands once and reports; results are cached per (`merge_to` sha, branch sha); the card
-  stays the owner's override. The values planned for this repo (VM-1701): shared paths
+  that is not there; the failures say whose test broke, so no extra fix task is filed. **Test work (VM-1706):** a
+  pending gate hold makes a test due right after merges (mode choice below, `inputs.pre_gates`); `tasks/next` of a
+  test run carries `pre_gates [{hold, run_id, reasons, repos [{repo, branch, base}], commands}]` and `vibem next`
+  prints them first with the steps (a scratch branch from `origin/<base>`, merge each held branch, the commands in
+  order, report; never fix the branch). Test runs of a project with gate commands get the harness block "Pre-merge
+  gates come first". **Planned (VM-1707):** several holds checked together in one batch, results cached per
+  (`merge_to` sha, branch shas), the scenario test. The card stays the owner's override. The values planned for this repo (VM-1701): shared paths
   `packages/shared/src/config/`, `packages/master/src/config/`, `packages/web/src/pages/settings/` (settings and
   config), `packages/web/src/pages/FirstRunChecklist.tsx`, `packages/web/src/auth/` (setup and first
   run), `packages/master/src/scheduler/`,

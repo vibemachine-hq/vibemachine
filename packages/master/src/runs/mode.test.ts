@@ -267,3 +267,47 @@ describe('tasks in review no test run can take (VM-1540)', () => {
     db.close();
   });
 });
+
+describe('pending pre-merge gates make a test due (VM-1706)', () => {
+  it('chooseMode: test right after a merge, before the cycle rules; a forced mode still wins', () => {
+    expect(chooseMode({ ...base, preGates: 2, dev: true })).toEqual({
+      mode: 'test',
+      reason: '2 pre-merge gates waiting (held merges)',
+    });
+    expect(chooseMode({ ...base, preGates: 1, merge: true }).mode).toBe('merge');
+    expect(chooseMode({ ...base, preGates: 1, forced: 'dev' }).mode).toBe('dev');
+  });
+
+  it('selectMode counts the gate holds; their review tasks are not reported as held for the owner', () => {
+    const db = memoryDb();
+    const project = db.repos.projects.create({ slug: 'p', name: 'P' });
+    const r = db.repos.runs.create({
+      project_id: project.id,
+      mode: 'dev',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+    } as never);
+    const hold = db.repos.tasks.create({
+      project_id: project.id,
+      title: `Pre-merge gate before merging run ${r.id}`,
+      type: 'merge',
+      status: 'backlog',
+      untrusted: true,
+      labels: ['merge', 'pre-gate'],
+    } as never);
+    db.repos.tasks.create({ project_id: project.id, title: 'A', status: 'review', depends_on: [hold.id] } as never);
+    db.repos.tasks.create({ project_id: project.id, title: 'Build', status: 'ready' } as never);
+    const tasks = new TaskService({ db });
+    const pick = () =>
+      selectMode({ repos: db.repos, tasks }, project.id, { cycle: { size: 10, max_hours: 4 } }, null, NOW);
+    const choice = pick();
+    expect(choice).toMatchObject({ mode: 'test', reason: '1 pre-merge gate waiting (held merges)' });
+    expect(choice.inputs).toMatchObject({ pre_gates: 1 });
+    expect(choice.inputs).not.toHaveProperty('test_held');
+    // Settled: the gate is gone and dev goes on.
+    db.repos.tasks.update(hold.id, { status: 'done' });
+    expect(pick().inputs).not.toHaveProperty('pre_gates');
+    db.close();
+  });
+});

@@ -13,11 +13,12 @@ import type { Repositories } from '../db/index.js';
 import { HttpError } from '../errors.js';
 import type { InboxService } from '../inbox/service.js';
 import type { LaneService } from '../lanes/service.js';
-import { gateHoldRun, type IntegrateItem, type MergeService } from '../runs/merge.js';
+import { gateHoldRun, pendingPreGates, type IntegrateItem, type MergeService } from '../runs/merge.js';
 import type { TaskService } from '../tasks/index.js';
 import type { FollowupService } from '../tasks/followups.js';
 import type { OwnerCheckBuilds } from '../tasks/owner-check-build.js';
 import { checkRunDeadline } from '../tasks/deadline.js';
+import { projectConfigOf } from '../runs/side-modes.js';
 import { checkBrowserEvidence, NO_BROWSER_PREFIX } from '../tasks/browser-gate.js';
 import { checkContextGuard, checkReviewGate } from '../tasks/review-gate.js';
 import { approvedDesigns } from '../tasks/design-review.js';
@@ -71,7 +72,7 @@ type ActionRoute = (typeof routes)[
 export function registerTaskRoutes(
   api: FastifyInstance,
   deps: Omit<RegisterDeps, 'repos'> & {
-    repos: RegisterDeps['repos'] & Partial<Pick<Repositories, 'lanes'>>;
+    repos: RegisterDeps['repos'] & Partial<Pick<Repositories, 'lanes' | 'repos' | 'config'>>;
     now?: () => number;
     /** The task's open lane and place in it (VM-1046, `LaneService`); without it tasks carry no `lane`. */
     lanes?: Pick<LaneService, 'placement' | 'taskIdsOf'>;
@@ -191,6 +192,13 @@ export function registerTaskRoutes(
     // The task's notes (VM-879), newest first and capped: evidence other runs left on it.
     const notes = next.task ? service.notes(next.task, NEXT_NOTES_MAX) : { items: [], total: 0 };
     const withNotes = notes.total ? { ...next, notes: notes.items, notes_total: notes.total } : next;
+    // Test work (VM-1706): pending pre-merge gates come with the answer, settled before the review tasks.
+    const { repos: repoRows, config } = deps.repos;
+    if (mode === 'test' && repoRows && config) {
+      const all = { ...deps.repos, repos: repoRows, config };
+      const gates = pendingPreGates(all, p.id, projectConfigOf(all, p.id).merge.pre_gate.commands);
+      if (gates.length) return { ...withNotes, pre_gates: gates };
+    }
     // The approved designs the task depends on (VM-218): a dev run matches them.
     if (mode === 'dev' && next.task) {
       const designs = approvedDesigns(deps.repos, next.task);
