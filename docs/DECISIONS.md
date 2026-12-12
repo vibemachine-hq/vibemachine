@@ -4884,3 +4884,11 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   is a rough relative guess) and a cost history; when every account lacks room, the run waits like at a limit rather
   than starting on the account with the most room. The transaction re-check covers limits reported between the
   account choice and the run's row; placement and the write already run without an await in between.
+- 2026-12-12 (task VM-1656, proposal VM-1597 §3.2, owner decision option a): **soft stops.** Every stop that is not
+  the owner's gets a 2-minute window after a steer message; the owner's stop (not only the kill) stays immediate: the
+  owner asks for it while looking at the run, and the six lost research proposals were all guard stops. A guard trip
+  no longer ends the run in the database: that is what lost the commits, since the node's later exit report (with the
+  pushed branches) was ignored for an ended run. Now every stop goes through the node, so committed work is pushed and
+  merged; sessions that take no live input (Codex, scripted) are stopped at once that way, without a window, because
+  a message they cannot read buys nothing. After an `api_calls` trip 30 plain calls still pass, or the run could not
+  write its handoff; creating calls stay refused. The time limit keeps its own node-side warning and grace.

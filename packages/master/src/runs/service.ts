@@ -53,6 +53,8 @@ import {
   type ServiceReservation,
   accountLimitedUntil,
   providerNearLimit,
+  SOFT_STOP_MS,
+  type SoftStopKind,
 } from '@vibem/shared';
 import { isOomFailure, planOomRetry, type OomRetryPlan } from './oom-retry.js';
 import { ClaudeCodeAdapter, CodexAdapter, contextWindowOf } from '@vibem/agent-adapters';
@@ -1119,6 +1121,78 @@ export class RunService {
     // Stored on the run (VM-1456): a master restart before the exit keeps who stopped it.
     this.opts.repos.runs.setStopRequest(run.id, reason);
     return this.opts.repos.runs.update(run.id, { reason }) as Run;
+  }
+
+  /**
+   * A soft stop (VM-1656, SPEC §17.19): every stop that is not the owner's (guards, budgets, controllers, the system)
+   * first steers "stop now: commit, write the handoff, end" into the running session and stamps `stamps.soft_stop`;
+   * {@link finishSoftStops} stops it hard {@link SOFT_STOP_MS} later unless it ended before. The hard stop goes through
+   * the node, which pushes what was committed and reports the exit (merged as usual). A run that is not running, cannot
+   * be steered or refuses the steer is stopped at once; a second soft stop while one is pending changes nothing.
+   */
+  async softStop(run: Run, kind: SoftStopKind, actor: string, why: string): Promise<Run> {
+    const fresh = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? run;
+    if (ENDED_RUN_STATUSES.has(fresh.status)) return fresh;
+    if (fresh.stamps?.soft_stop) return fresh;
+    if (fresh.status !== 'running' || !fresh.node_id || !this.dispatcher?.steer) {
+      return this.stop(fresh, actor, why);
+    }
+    try {
+      await this.dispatcher.steer(fresh, softStopMessage(why), 'system');
+    } catch (err) {
+      this.opts.log?.('soft stop: the steer message failed, stopping at once', {
+        run_id: fresh.id,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return this.stop(fresh, actor, why);
+    }
+    const at = this.now();
+    const latest = (this.opts.repos.runs.get(run.id) as Run | undefined) ?? fresh;
+    if (ENDED_RUN_STATUSES.has(latest.status)) return latest;
+    const updated = this.opts.repos.runs.update(run.id, {
+      stamps: {
+        ...latest.stamps,
+        soft_stop: {
+          kind,
+          reason: why,
+          actor,
+          at: new Date(at).toISOString(),
+          until: new Date(at + SOFT_STOP_MS).toISOString(),
+        },
+      },
+    }) as Run;
+    this.opts.events?.publish({
+      type: 'run.steer',
+      actor,
+      project_id: run.project_id,
+      run_id: run.id,
+      ...(run.node_id ? { node_id: run.node_id } : {}),
+      summary: `${runLabel(run)}: stopping in ${SOFT_STOP_MS / 60_000} min (${why}); asked to commit and hand off`,
+      data: { text: softStopMessage(why), soft_stop: { kind, reason: why } } as unknown as JsonObject,
+    });
+    return updated;
+  }
+
+  /**
+   * Hard-stops the soft-stopped runs whose window is over (VM-1656); called every wake-up tick (30 s), so a master
+   * restart keeps the deadline. Returns the runs it stopped.
+   */
+  async finishSoftStops(): Promise<Run[]> {
+    const now = this.now();
+    const out: Run[] = [];
+    for (const run of this.opts.repos.runs.list({ status: 'running' }) as Run[]) {
+      const soft = run.stamps?.soft_stop;
+      if (!soft || Date.parse(soft.until) > now || this.opts.repos.runs.stopRequest(run.id)) continue;
+      try {
+        out.push(await this.stop(run, soft.actor, soft.reason));
+      } catch (err) {
+        this.opts.log?.('finishing a soft stop failed', {
+          run_id: run.id,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      }
+    }
+    return out;
   }
 
   /**
@@ -3216,4 +3290,12 @@ function describeControl(a: RunControlAction): string {
     case 'sleep':
       return 'put to sleep';
   }
+}
+
+/** The steer message of a soft stop (VM-1656). */
+export function softStopMessage(why: string): string {
+  return (
+    `[VibeMachine] Stop now (${why}): commit your work, write the handoffs of your tasks and the run summary, then ` +
+    `end. The run is stopped hard in ${SOFT_STOP_MS / 60_000} minutes; what is committed by then is pushed.`
+  );
 }

@@ -2050,7 +2050,8 @@ export async function buildApp({
         ...(bus ? { events: bus } : {}),
         stopRun: async (run, reason) => {
           if (!runService) return;
-          await runService.stop(run, 'system', reason);
+          // A soft stop (VM-1656): the run gets 2 minutes to commit and hand off.
+          await runService.softStop(run, 'budget', 'system', reason);
         },
         now,
         log: (msg, data) => app.log.warn(data ?? {}, msg),
@@ -2726,6 +2727,9 @@ export async function buildApp({
         ...(secretNeeds ? { secretsHold: (project: Project) => secretNeeds.holdMessage(project) } : {}),
       })
     : undefined;
+  // A run guard's trip is a soft stop (VM-1656): 2 minutes to commit and hand off, then the node stops it.
+  if (guardService && runService)
+    guardService.setStopper((run, why) => runService.softStop(run, 'guard', 'system', why));
   // Runs a previous master process left `queued` (VM-1277): it died between creating the run and sending it to its
   // node, so it runs nowhere, yet it held its project's stream, a max_parallel_runs slot and its tasks for ever. Every
   // queued run in the database now is such a run (this process has created none yet): it ends `lost` (tasks released
@@ -3697,7 +3701,7 @@ export async function buildApp({
   if (db && runService && projectService) {
     const sleep = new WorkshopSleep({
       repos: db.repos,
-      stopRun: (run, actor, why) => runService.stop(run, actor, why),
+      stopRun: (run, actor, why) => runService.softStop(run, 'system', actor, why),
       archive: (project, actor) => projectService.act(project, 'archive', actor),
       ...(bus ? { events: bus } : {}),
       now,
@@ -3745,6 +3749,10 @@ export async function buildApp({
         void runService
           ?.expireSleeping()
           .catch((err: unknown) => app.log.warn({ err }, 'expiring sleeping sessions failed'));
+        // Soft stops whose 2 minutes are over end hard (VM-1656).
+        void runService
+          ?.finishSoftStops()
+          .catch((err: unknown) => app.log.warn({ err }, 'finishing soft stops failed'));
       }, WAKEUP_TICK_MS);
       wakeTimer.unref();
     });
@@ -4604,7 +4612,7 @@ export async function buildApp({
                 get: (id) => db.repos.runs.get(id),
                 stop: async (id, why) => {
                   const run = db.repos.runs.get(id);
-                  if (run) await runService.stop(run, 'pipeline', why);
+                  if (run) await runService.softStop(run, 'system', 'pipeline', why);
                 },
                 summary: (run) => runSummaries?.find(run)?.body ?? null,
                 maxTokenCap: (projectId) =>

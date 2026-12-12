@@ -21,6 +21,7 @@ import { controllerUnderAllowAll, ownerOrAllowAll } from '../auth/allow-all.js';
 import { projectRestriction } from '../auth/authorize.js';
 import type { Grant } from '../auth/index.js';
 import type { GlobalController, RunService, RunSummaries } from '../runs/index.js';
+import { stopActorText } from '../runs/service.js';
 import { actorOf } from './actor.js';
 import { pageList } from './list.js';
 import { registerRoute, type RegisterDeps } from './register.js';
@@ -223,9 +224,18 @@ export function registerRunRoutes(
       const pause = pauseState(deps.repos, project);
       return { ...runs.nextMode(project), ...(pause ? { pause } : {}) };
     });
-    registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) =>
-      runs.stop(runs.load(params.id), actorOf(principal), undefined, body.kill === true),
-    );
+    registerRoute(api, routes.stopRun, deps, ({ params, body, principal }) => {
+      const run = runs.load(params.id);
+      const actor = actorOf(principal);
+      // A controller's or another run's stop is a soft stop (VM-1656): the run gets 2 minutes to commit and hand off.
+      // The owner's (and a person's) stop and kill, and a run stopping itself, act at once.
+      const soft = actor.startsWith('controller:') || (actor.startsWith('run:') && actor !== `run:${run.id}`);
+      if (soft && run.status === 'running') {
+        const kind = actor.startsWith('controller:') ? 'controller' : 'system';
+        return runs.softStop(run, kind, actor, `stopped by ${stopActorText(actor)}`);
+      }
+      return runs.stop(run, actor, undefined, body.kill === true);
+    });
     registerRoute(api, routes.takeoverRun, deps, ({ params, principal }) =>
       runs.takeover(runs.load(params.id), actorOf(principal)),
     );

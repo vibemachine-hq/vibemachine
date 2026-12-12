@@ -4714,6 +4714,19 @@ times in a row (an accepted creating call resets the streak) as a loop, like `ap
 `guard_exceeded` stop filing and go on with the report. Controllers have higher limits; the
 owner token is only rate-limited against floods. An idempotent replay (`Idempotency-Key`, §17.2) creates nothing: it counts as an API
 call and against the rate, never against the content guards (tasks, inbox items, prompt edits, memory).
+**Soft stops (VM-1656, owner decision 2026-12-12):** every stop that is not the owner's — a guard trip, a budget stop
+(task 55), a controller's or another run's `POST /runs/:id/stop`, a pipeline step, a dormant workshop — first
+steers "stop now: commit, write the handoff and the run summary, end" into the running session and stamps the run
+(`stamps.soft_stop {kind: guard|budget|controller|system, reason, actor, at, until}`, event `run.steer`); 2 minutes
+later (`SOFT_STOP_MS`, checked every 30 s, so a master restart keeps the deadline) the master stops it through its
+node like any stop: the node interrupts it, pushes what was committed and reports the exit, and the run merges as
+usual with the stop's reason. A run that ends by itself in the window is not stopped again. Guards keep refusing during
+the window: creating calls stay refused, and after an `api_calls` trip only 30 plain calls pass (`WIND_DOWN_CALLS`,
+enough for handoffs, reviews and the summary). A run that is not running on a node, or whose session takes no live
+input (Codex, scripted sessions), is stopped at once — still through its node, so its commits are pushed. The owner's
+stop and kill, a run stopping itself, and the time limit (§6.1 step 7, which has its own warning and grace) are not
+soft. The run page shows `stopping (<kind>) at HH:MM` during the window and `stopped (<kind>): N commits saved`
+afterwards. The research harness tells runs to commit the proposal before they file its follow-ups.
 **Own raise (VM-445, owner decision 2026-12-02):** a run whose mode has `guards.run.<mode>.self_raise_max` (research:
 50; the other modes: null = off) may raise its own `tasks_created` limit once, to more than its current limit and at
 most that value, with a reason (`POST /runs/:id/guards/raise`, `vibem guard raise tasks_created <n> -m "<why>"`, MCP

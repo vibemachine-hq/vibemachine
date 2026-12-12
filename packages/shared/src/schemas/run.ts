@@ -108,6 +108,11 @@ export type RunMcpStamp = z.infer<typeof RunMcpStamp>;
  * The master stamps what it decides at creation/dispatch; the node adds the image digest and the provider CLI version
  * when the session starts (`run.status`). `null` = not known (yet).
  */
+/** How long a soft stop waits for the run to commit and hand off before the hard stop (VM-1656). */
+export const SOFT_STOP_MS = 2 * 60_000;
+/** Who asked for a soft stop (VM-1656). */
+export type SoftStopKind = 'guard' | 'budget' | 'controller' | 'system';
+
 export const RunStamps = named(
   'RunStamps',
   z.object({
@@ -170,6 +175,20 @@ export const RunStamps = named(
      */
     guard_raise: z
       .object({ key: z.literal('tasks_created'), from: z.int(), to: z.int(), reason: z.string(), at: z.string() })
+      .optional(),
+    /**
+     * A soft stop (VM-1656, SPEC §17.19): a stop that is not the owner's was steered into the session ("stop now:
+     * commit, write the handoff, end") at `at`; the hard stop follows at `until` unless the run ended before. `kind`
+     * says who asked (`guard`, `budget`, `controller`, `system`). Absent when the run had none.
+     */
+    soft_stop: z
+      .object({
+        kind: z.enum(['guard', 'budget', 'controller', 'system']),
+        reason: z.string(),
+        actor: z.string(),
+        at: z.string(),
+        until: z.string(),
+      })
       .optional(),
     /**
      * The run's time limit at start (task VM-171): `modes.<mode>.max_run_minutes` when it was dispatched; null = none

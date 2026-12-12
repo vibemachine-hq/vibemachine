@@ -232,7 +232,11 @@ export function RunPage({ project, runId }: { project: Project; runId: string })
             {`${nodeDownText(down)}: nothing new arrives from the agent until the node reports again`}
           </p>
         ) : null}
-        {run.reason ? <p className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">{runReasonText(run)}</p> : null}
+        {run.reason || run.stamps?.soft_stop ? (
+          <p data-testid="run-reason" className="pl-10 text-[12px] break-words text-tx2 max-md:pl-0">
+            {run.reason ? runReasonText(run) : softStopText(run)}
+          </p>
+        ) : null}
         <RunActivityBlock run={run} />
       </header>
       {/* Phones (VM-1632): 40 px tabs that stay on screen while the page scrolls. */}
@@ -913,7 +917,28 @@ export function FailedEmpty({ run, hasLog }: { run: Run; hasLog: boolean }) {
   );
 }
 
-export function runReasonText(run: Pick<Run, 'reason' | 'mode'>): string {
+/**
+ * A soft stop (VM-1656): while it runs, when the hard stop comes; once ended, how many commits the run saved —
+ * `stopped (guard): 2 commits saved`. Null without one.
+ */
+export function softStopText(run: Pick<Run, 'status'> & Partial<Pick<Run, 'stamps' | 'commits'>>): string | null {
+  const soft = run.stamps?.soft_stop;
+  if (!soft) return null;
+  if (run.status === 'running' || run.status === 'starting') {
+    const at = new Date(soft.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return `stopping (${soft.kind}) at ${at}: asked to commit and hand off — ${soft.reason}`;
+  }
+  const n = run.commits?.length ?? 0;
+  const saved = `${n} ${n === 1 ? 'commit' : 'commits'} saved`;
+  return run.status === 'stopped' ? `stopped (${soft.kind}): ${saved}` : `ended during a ${soft.kind} stop: ${saved}`;
+}
+
+export function runReasonText(
+  run: Pick<Run, 'reason' | 'mode'> & Partial<Pick<Run, 'status' | 'stamps' | 'commits'>>,
+): string {
+  // An ended soft stop (VM-1656): `stopped (guard): 2 commits saved — <reason>`.
+  const soft = run.status ? softStopText({ ...run, status: run.status }) : null;
+  if (soft && run.status !== 'running' && run.status !== 'starting') return `${soft} — ${run.reason ?? ''}`;
   const reason = run.reason ?? '';
   const m = /^refreshed \((.*)\)$/.exec(reason);
   if (!m) return reason;

@@ -7,7 +7,16 @@ import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
 import { taskKey } from '../board/model.js';
-import { emptyFailedText, factsLine, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
+import {
+  emptyFailedText,
+  factsLine,
+  FailedEmpty,
+  RunDetails,
+  runGpusText,
+  runKey,
+  runReasonText,
+  softStopText,
+} from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
 
@@ -227,6 +236,33 @@ describe('run reason (VM-623)', () => {
       'Ended by Fresh context (owner) — the chat continues in a new session',
     );
     expect(runReasonText({ mode: 'dev', reason: 'stopped by owner' })).toBe('stopped by owner');
+  });
+});
+
+describe('soft stops (VM-1656)', () => {
+  const soft = {
+    kind: 'guard' as const,
+    reason: 'api_calls guard exceeded (limit 500)',
+    actor: 'system',
+    at: '2026-12-12T10:00:00.000Z',
+    until: '2026-12-12T10:02:00.000Z',
+  };
+  const stamps = { soft_stop: soft } as unknown as Run['stamps'];
+  const commit = { repo: 'app', sha: 'a'.repeat(40), message: 'wip' } as unknown as Run['commits'][number];
+  it('an ended soft stop says how many commits it saved', () => {
+    expect(
+      runReasonText({ mode: 'research', status: 'stopped', reason: soft.reason, stamps, commits: [commit, commit] }),
+    ).toBe('stopped (guard): 2 commits saved — api_calls guard exceeded (limit 500)');
+    expect(softStopText({ status: 'stopped', stamps, commits: [] })).toBe('stopped (guard): 0 commits saved');
+    expect(softStopText({ status: 'succeeded', stamps, commits: [commit] })).toBe(
+      'ended during a guard stop: 1 commit saved',
+    );
+  });
+  it('a running soft stop says when the hard stop comes; none without a stamp', () => {
+    expect(softStopText({ status: 'running', stamps })).toMatch(
+      /^stopping \(guard\) at .+: asked to commit and hand off — api_calls guard exceeded/,
+    );
+    expect(softStopText({ status: 'stopped', stamps: {} as Run['stamps'] })).toBeNull();
   });
 });
 
