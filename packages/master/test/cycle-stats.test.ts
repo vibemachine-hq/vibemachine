@@ -1,0 +1,316 @@
+// Work cycle measures (task VM-1600): GET /projects/:id/cycle/stats over seeded runs and events — every measure, an
+// empty window, the per-mode/lane split, the run length buckets, the review lookback and the token scopes.
+import type { CycleStats, RunMode, RunStatus } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { projectCycleStats } from '../src/runs/cycle-stats.js';
+import { memoryDb } from './db.js';
+
+/** End of every window here: no test depends on the wall clock. */
+const UNTIL = '2026-12-10T12:00:00.000Z';
+const at = (hoursBefore: number) => new Date(Date.parse(UNTIL) - hoursBefore * 3_600_000).toISOString();
+
+let db: MasterDatabase;
+let app: FastifyInstance;
+let tokens: TokenService;
+let owner: string;
+let projectSeq = 0;
+beforeAll(async () => {
+  db = memoryDb();
+  tokens = new TokenService({ repos: db.repos });
+  owner = tokens.create({ scope: 'owner' }).secret;
+  app = await buildApp({ env: loadEnv({ VIBEM_ROLE: 'master' }), logger: pino({ level: 'silent' }), db, tokens });
+});
+afterAll(async () => {
+  await app.close();
+  db.close();
+});
+
+const project = () => db.repos.projects.create({ slug: `p${++projectSeq}`, name: `P${projectSeq}` });
+
+interface RunSeed {
+  mode?: RunMode;
+  status?: RunStatus;
+  /** Hours before UNTIL the run ended. */
+  endedAgo?: number;
+  minutes?: number;
+  started?: boolean;
+  lane?: string;
+  role?: 'gate' | 'tasks';
+  tasks?: number;
+  context?: [number, number];
+}
+
+function seedRun(projectId: string, s: RunSeed = {}) {
+  const run = db.repos.runs.create({
+    project_id: projectId,
+    mode: s.mode ?? 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    status: s.status ?? 'succeeded',
+  });
+  const ended = at(s.endedAgo ?? 1);
+  db.repos.runs.update(run.id, {
+    ended_at: ended,
+    started_at: s.started === false ? null : new Date(Date.parse(ended) - (s.minutes ?? 30) * 60_000).toISOString(),
+    lane_id: s.lane ?? null,
+    test_role: s.role ?? null,
+    task_ids: Array.from({ length: s.tasks ?? 0 }, (_, i) => `t${i}`),
+    context_tokens: s.context?.[0] ?? null,
+    context_window: s.context?.[1] ?? null,
+  });
+  return run.id;
+}
+
+let eventSeq = 0;
+function seedEvent(
+  projectId: string,
+  type: string,
+  hoursAgo: number,
+  ids: { run_id?: string; task_id?: string },
+  data: Record<string, unknown>,
+) {
+  db.sqlite
+    .prepare(
+      'INSERT INTO events (id, ts, type, project_id, actor, data, task_id, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    )
+    .run(
+      `ev${++eventSeq}`,
+      at(hoursAgo),
+      type,
+      projectId,
+      'system',
+      JSON.stringify(data),
+      ids.task_id ?? null,
+      ids.run_id ?? null,
+    );
+}
+
+const merge = (projectId: string, runId: string, hoursAgo: number, conflict = false, status?: string) =>
+  seedEvent(
+    projectId,
+    conflict ? 'run.merge_conflict' : 'run.merged',
+    hoursAgo,
+    { run_id: runId },
+    {
+      repo: 'workspace',
+      result: { status: status ?? (conflict ? 'conflict' : 'fast_forward') },
+    },
+  );
+
+const move = (projectId: string, task: string, hoursAgo: number, data: Record<string, unknown>) =>
+  seedEvent(projectId, 'task.updated', hoursAgo, { task_id: task }, { task: { big: 'x'.repeat(100) }, ...data });
+
+const stats = (projectId: string, days = 7) =>
+  projectCycleStats(db.repos.cycleStats, projectId, { days, until: UNTIL, now: 0 });
+
+describe('cycle stats (task VM-1600)', () => {
+  it('an empty window: zero counts, null rates and spreads, later measures null', () => {
+    const p = project();
+    // Outside the window: ended 8 days before, and another project's run.
+    merge(p.id, seedRun(p.id, { endedAgo: 8 * 24 }), 8 * 24, true);
+    seedRun(project().id);
+    const s = stats(p.id);
+    expect(s.window).toEqual({ since: '2026-12-03T12:00:00.000Z', until: UNTIL, days: 7 });
+    expect(s.runs).toEqual({ dev: 0, dev_lane: 0, test: 0, merge: 0 });
+    expect(s.run_merges).toMatchObject({ merges: 0, conflicts: 0, rate: null, by_group: [] });
+    expect(s.run_merges.by_dev_length.map((b) => [b.bucket, b.merges, b.rate])).toEqual([
+      ['<20', 0, null],
+      ['20-40', 0, null],
+      ['40-80', 0, null],
+      ['>80', 0, null],
+    ]);
+    expect(s.merge_runs).toEqual({
+      count: 0,
+      per_week: 0,
+      minutes: { median: null, p75: null, p90: null, max: null },
+      tasks_per_run: null,
+    });
+    expect(s.review).toMatchObject({ verified: 0, rejected: 0, rejection_rate: null });
+    expect(s.review.hours_to_verified.median).toBeNull();
+    expect(s.dev_runs.tasks_per_run).toEqual({ mean: null, median: null, max: null });
+    expect(s.dev_runs.context_share).toMatchObject({ runs: 0, median: null, median_8_plus_tasks: null });
+    expect(s.gate_sessions).toEqual({ sessions: 0, failed: 0, failed_per_week: 0 });
+    expect(s.released_after_failure).toEqual({ failed_runs: 0, tasks: 0, per_failed_run: null });
+    expect(s).toMatchObject({
+      per_task_merges: null,
+      fallback_merge_tasks: null,
+      cycle_time_hours: null,
+      dev_idle_minutes: null,
+    });
+  });
+
+  it('run-end merges and conflicts per merge, split by mode and main stream vs lane', () => {
+    const p = project();
+    const main = seedRun(p.id, { minutes: 10 });
+    const lane = seedRun(p.id, { lane: 'L1', minutes: 50 });
+    const test = seedRun(p.id, { mode: 'test' });
+    const mergeRun = seedRun(p.id, { mode: 'merge' });
+    // The main-stream dev run merges two repos, one conflicts; the lane run conflicts once of two.
+    merge(p.id, main, 2);
+    merge(p.id, main, 2, true);
+    merge(p.id, lane, 3, true);
+    merge(p.id, lane, 4, false, 'merged');
+    merge(p.id, test, 5);
+    merge(p.id, mergeRun, 6);
+    // Not counted: a branch cleanup, a merge of a run that is gone, one before the window.
+    merge(p.id, mergeRun, 6, false, 'branch_deleted');
+    seedEvent(p.id, 'run.merged', 2, { run_id: 'gone' }, { result: { status: 'fast_forward' } });
+    merge(p.id, main, 8 * 24);
+    const s = stats(p.id).run_merges;
+    expect(s).toMatchObject({ merges: 6, conflicts: 2, rate: 0.333 });
+    expect(s.by_group).toEqual([
+      { group: 'dev', merges: 4, conflicts: 2, rate: 0.5 },
+      { group: 'dev_main', merges: 2, conflicts: 1, rate: 0.5 },
+      { group: 'dev_lane', merges: 2, conflicts: 1, rate: 0.5 },
+      { group: 'test', merges: 1, conflicts: 0, rate: 0 },
+      { group: 'merge', merges: 1, conflicts: 0, rate: 0 },
+    ]);
+  });
+
+  it('conflict rate by dev run length: <20, 20-40, 40-80, >80 minutes (bounds go up)', () => {
+    const p = project();
+    for (const [minutes, conflict] of [
+      [5, false],
+      [19.9, true],
+      [20, true],
+      [39, false],
+      [40, true],
+      [80, true],
+      [200, false],
+    ] as const) {
+      merge(p.id, seedRun(p.id, { minutes }), 1, conflict);
+    }
+    // A test run's merge is no dev length.
+    merge(p.id, seedRun(p.id, { mode: 'test', minutes: 5 }), 1, true);
+    expect(stats(p.id).run_merges.by_dev_length).toEqual([
+      { bucket: '<20', min_minutes: 0, max_minutes: 20, merges: 2, conflicts: 1, rate: 0.5 },
+      { bucket: '20-40', min_minutes: 20, max_minutes: 40, merges: 2, conflicts: 1, rate: 0.5 },
+      { bucket: '40-80', min_minutes: 40, max_minutes: 80, merges: 1, conflicts: 1, rate: 1 },
+      { bucket: '>80', min_minutes: 80, max_minutes: null, merges: 2, conflicts: 1, rate: 0.5 },
+    ]);
+  });
+
+  it('review → verified from the last move into review, also one before the window; rejections are review → ready', () => {
+    const p = project();
+    // A: into review 10 days ago (lookback), verified 1 h ago → 239 h.
+    move(p.id, 'A', 240, { action: 'review', from: 'in_progress', to: 'review' });
+    move(p.id, 'A', 1, { action: 'verify', from: 'review', to: 'done' });
+    // B: rejected, back in review, verified 2 h after its last review move.
+    move(p.id, 'B', 10, { action: 'review', from: 'in_progress', to: 'review' });
+    move(p.id, 'B', 9, { action: 'reject', from: 'review', to: 'ready' });
+    move(p.id, 'B', 5, { action: 'review', from: 'in_progress', to: 'review' });
+    move(p.id, 'B', 3, { action: 'verify', from: 'review', to: 'done' });
+    // C: 1 h; D: released from review after a lost run (a rejection too).
+    move(p.id, 'C', 4, { action: 'review', from: 'in_progress', to: 'review' });
+    move(p.id, 'C', 3, { action: 'verify', from: 'review', to: 'verified' });
+    move(p.id, 'D', 6, { action: 'review', from: 'in_progress', to: 'review' });
+    move(p.id, 'D', 5, { action: 'released', from: 'review', to: 'ready', run_status: 'lost' });
+    // Before the window: neither a verification nor a rejection of this window.
+    move(p.id, 'E', 300, { action: 'review', from: 'in_progress', to: 'review' });
+    move(p.id, 'E', 299, { action: 'verify', from: 'review', to: 'done' });
+    move(p.id, 'F', 299, { action: 'reject', from: 'review', to: 'ready' });
+    // Another project's verification.
+    move(project().id, 'G', 1, { action: 'verify', from: 'review', to: 'done' });
+    const s = stats(p.id).review;
+    expect(s).toMatchObject({ verified: 3, rejected: 2, rejection_rate: 0.4 });
+    expect(s.hours_to_verified).toEqual({ median: 2, p75: 239, p90: 239, max: 239 });
+  });
+
+  it('dev runs: length, tasks per run and the context share at the end; merge runs per week', () => {
+    const p = project();
+    seedRun(p.id, { minutes: 10, tasks: 1, context: [100_000, 1_000_000] });
+    seedRun(p.id, { minutes: 30, tasks: 2, context: [200_000, 1_000_000] });
+    seedRun(p.id, { minutes: 60, tasks: 9, context: [370_000, 1_000_000], lane: 'L1' });
+    seedRun(p.id, { tasks: 8, context: [300_000, 1_000_000], started: false, status: 'failed' });
+    seedRun(p.id, { tasks: 0 });
+    // Merge runs: 3 in 14 days = 1.5 a week.
+    seedRun(p.id, { mode: 'merge', minutes: 6, tasks: 1 });
+    seedRun(p.id, { mode: 'merge', minutes: 4, tasks: 2, endedAgo: 9 * 24 });
+    seedRun(p.id, { mode: 'merge', minutes: 8, tasks: 1, endedAgo: 12 * 24 });
+    const week = stats(p.id);
+    expect(week.runs).toEqual({ dev: 5, dev_lane: 1, test: 0, merge: 1 });
+    expect(week.dev_runs.runs).toBe(5);
+    expect(week.dev_runs.minutes).toEqual({ median: 30, p75: 30, p90: 60, max: 60 });
+    expect(week.dev_runs.tasks_per_run).toEqual({ mean: 4, median: 2, max: 9 });
+    expect(week.dev_runs.context_share).toEqual({
+      runs: 4,
+      median: 0.2,
+      p75: 0.3,
+      p90: 0.37,
+      max: 0.37,
+      median_8_plus_tasks: 0.3,
+    });
+    const two = stats(p.id, 14).merge_runs;
+    expect(two).toEqual({
+      count: 3,
+      per_week: 1.5,
+      minutes: { median: 6, p75: 8, p90: 8, max: 8 },
+      tasks_per_run: 1.33,
+    });
+  });
+
+  it('gate-session failures and tasks released after failed or lost runs', () => {
+    const p = project();
+    seedRun(p.id, { mode: 'test', role: 'gate' });
+    seedRun(p.id, { mode: 'test', role: 'gate', status: 'failed' });
+    seedRun(p.id, { mode: 'test', role: 'gate', status: 'lost' });
+    seedRun(p.id, { mode: 'test', role: 'tasks', status: 'failed' });
+    seedRun(p.id, { mode: 'dev', status: 'lost' });
+    seedRun(p.id, { mode: 'research', status: 'failed' });
+    move(p.id, 'A', 2, { action: 'released', from: 'in_progress', to: 'ready', run_status: 'lost' });
+    move(p.id, 'B', 2, { action: 'released', from: 'review', to: 'ready', run_status: 'lost' });
+    move(p.id, 'C', 2, { action: 'released', from: 'in_progress', to: 'ready', run_status: 'failed' });
+    // Not after a failure: a run that hit its limit, a hand release.
+    move(p.id, 'D', 2, { action: 'released', from: 'in_progress', to: 'ready', run_status: 'limited' });
+    move(p.id, 'E', 2, { action: 'release', from: 'in_progress', to: 'ready' });
+    const s = stats(p.id);
+    expect(s.gate_sessions).toEqual({ sessions: 3, failed: 2, failed_per_week: 2 });
+    expect(s.released_after_failure).toEqual({ failed_runs: 4, tasks: 3, per_failed_run: 0.75 });
+  });
+});
+
+describe('GET /projects/:id/cycle/stats (task VM-1600)', () => {
+  const get = async <T>(url: string, token = owner) => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${token}` },
+    });
+    return { status: res.statusCode, body: res.json() as T };
+  };
+
+  it('answers the measures for a window; the default is the last 7 days up to now', async () => {
+    const p = project();
+    merge(p.id, seedRun(p.id, { minutes: 10 }), 1, true);
+    const res = await get<CycleStats>(`/projects/${p.slug}/cycle/stats?days=3&until=${UNTIL}`);
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.window).toEqual({ since: '2026-12-07T12:00:00.000Z', until: UNTIL, days: 3 });
+    expect(res.body.run_merges).toMatchObject({ merges: 1, conflicts: 1, rate: 1 });
+    expect(res.body.per_task_merges).toBeNull();
+    const now = await get<CycleStats>(`/projects/${p.slug}/cycle/stats`);
+    expect(now.status).toBe(200);
+    expect(now.body.window.days).toBe(7);
+    expect(Math.abs(Date.parse(now.body.window.until) - Date.now())).toBeLessThan(60_000);
+  });
+
+  it('refuses bad windows, unknown projects and another project’s tokens; reads its own', async () => {
+    const p = project();
+    const other = project();
+    expect((await get(`/projects/${p.id}/cycle/stats?days=0`)).status).toBe(400);
+    expect((await get(`/projects/${p.id}/cycle/stats?days=91`)).status).toBe(400);
+    expect((await get(`/projects/${p.id}/cycle/stats?until=yesterday`)).status).toBe(400);
+    expect((await get('/projects/nope/cycle/stats')).status).toBe(404);
+    const ctl = tokens.create({ scope: `controller:${p.id}` }).secret;
+    expect((await get(`/projects/${p.id}/cycle/stats`, ctl)).status).toBe(200);
+    expect((await get(`/projects/${other.id}/cycle/stats`, ctl)).status).toBe(403);
+    const run = tokens.create({ scope: `run:${seedRun(p.id, { status: 'running' })}` }).secret;
+    expect((await get(`/projects/${p.id}/cycle/stats`, run)).status).toBe(200);
+  });
+});

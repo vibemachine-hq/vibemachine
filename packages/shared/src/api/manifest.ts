@@ -199,6 +199,7 @@ export const ROUTE_MANIFEST: Readonly<Record<OperationId, RouteMeta>> = {
   listRuns: { operationId: 'listRuns', method: 'GET', path: '/runs', body: false },
   getRunStats: { operationId: 'getRunStats', method: 'GET', path: '/runs/stats', body: false },
   getProjectMemoryStats: { operationId: 'getProjectMemoryStats', method: 'GET', path: '/projects/:id/memory-stats', body: false },
+  getCycleStats: { operationId: 'getCycleStats', method: 'GET', path: '/projects/:id/cycle/stats', body: false },
   getRun: { operationId: 'getRun', method: 'GET', path: '/runs/:id', body: false },
   getRunGit: { operationId: 'getRunGit', method: 'GET', path: '/runs/:id/git', body: false },
   getRunTranscript: { operationId: 'getRunTranscript', method: 'GET', path: '/runs/:id/transcript', body: false },

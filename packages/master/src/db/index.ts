@@ -47,6 +47,7 @@ import { controllerPendingRepository } from './repositories/controller-pending.j
 import { chatRequestsRepository } from './repositories/chat-requests.js';
 import { usageRepository } from './repositories/usage.js';
 import { usageInsightsRepository } from './repositories/usage-insights.js';
+import { cycleStatsRepository } from './repositories/cycle-stats.js';
 import { artifactRepository } from './repositories/artifacts.js';
 import {
   apiTokenRepository,
@@ -166,6 +167,7 @@ export function createRepositories(base: RepoContext) {
     jobs: jobRepository(ctx),
     usage: usageRepository(ctx),
     usageInsights: usageInsightsRepository(ctx),
+    cycleStats: cycleStatsRepository(ctx),
     artifacts: artifactRepository(ctx),
     runbooks: runbookRepository(ctx),
   };

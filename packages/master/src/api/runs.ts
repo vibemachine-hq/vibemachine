@@ -27,6 +27,7 @@ import { runLogText, type RunLogService } from '../runs/run-log.js';
 import { assertReadsRun, auditTranscriptRead, inRunScope, runReadScope } from '../runs/read-scope.js';
 import { pauseState } from '../projects/pause-points.js';
 import { projectMemoryStats } from '../runs/memory-stats.js';
+import { projectCycleStats } from '../runs/cycle-stats.js';
 
 const ACTIVE = new Set(['starting', 'running']);
 
@@ -96,7 +97,10 @@ export async function runMonitor(
 export function registerRunRoutes(
   api: FastifyInstance,
   deps: RegisterDeps & {
-    repos: Pick<Repositories, 'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events'>;
+    repos: Pick<
+      Repositories,
+      'runs' | 'projects' | 'config' | 'nodes' | 'pausePoints' | 'inbox' | 'events' | 'cycleStats'
+    >;
   },
   transcripts: TranscriptService,
   nodes?: NodeService,
@@ -155,6 +159,18 @@ export function registerRunRoutes(
       const restrict = principal ? projectRestriction(principal.grant) : null;
       if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
       return projectMemoryStats(deps.repos.runs.list({ project_id: project.id }) as Run[], query.last);
+    });
+    // Work cycle measures over a window (task VM-1600); project tokens: their own project only.
+    registerRoute(api, routes.getCycleStats, deps, ({ params, query, principal }) => {
+      const project = deps.repos.projects.resolve(params.id);
+      if (!project) throw HttpError.notFound('project not found');
+      const restrict = principal ? projectRestriction(principal.grant) : null;
+      if (restrict && restrict !== project.id) throw new HttpError(403, 'forbidden', 'another project');
+      return projectCycleStats(deps.repos.cycleStats, project.id, {
+        days: query.days,
+        until: query.until,
+        now: Date.now(),
+      });
     });
     registerRoute(api, routes.getRun, deps, ({ params, principal }) => {
       // A run token reads its own run and the runs its role may read (VM-883: related runs for dev/test/merge, the

@@ -94,6 +94,7 @@ export const ROUTE_CAPABILITIES: Partial<Record<keyof typeof routes, string>> = 
   getAccountUsage: 'activity.history',
   getNodeUsage: 'nodes.inspect',
   getProjectMemoryStats: 'activity.history',
+  getCycleStats: 'activity.read',
   // Lanes and milestones
   listLanes: 'lanes.read',
   getLane: 'lanes.read',

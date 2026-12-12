@@ -1,0 +1,106 @@
+/**
+ * Work cycle measures (task VM-1600, proposal VM-1592 §2.1/§8): `GET /projects/:id/cycle/stats` and
+ * `vibem cycle stats`. Computed from stored runs and events over a window; rates are fractions 0–1 (null when
+ * nothing was counted), durations in minutes or hours as named. Measures of later workflow v2 tasks are present
+ * and null until those tasks record what they need.
+ */
+import { z } from 'zod';
+import { Timestamp } from './common.js';
+import { named } from './registry.js';
+
+/** Merges and how many of them conflicted. */
+const MergeCount = z.object({
+  merges: z.int(),
+  conflicts: z.int(),
+  /** conflicts / merges; null without merges. */
+  rate: z.number().nullable(),
+});
+
+/** Nearest-rank percentiles of a set of values; null fields when the set is empty. */
+const Spread = z.object({
+  median: z.number().nullable(),
+  p75: z.number().nullable(),
+  p90: z.number().nullable(),
+  max: z.number().nullable(),
+});
+
+export const CYCLE_MERGE_GROUPS = ['dev', 'dev_main', 'dev_lane', 'test', 'merge', 'research', 'design'] as const;
+export const CYCLE_LENGTH_BUCKETS = ['<20', '20-40', '40-80', '>80'] as const;
+
+export const CycleStats = named(
+  'CycleStats',
+  z.object({
+    /** The window `[since, until)`: runs by their end, events by their time. */
+    window: z.object({ since: Timestamp, until: Timestamp, days: z.number() }),
+    /** Work runs that ended in the window, by mode; `dev_lane` = dev runs of a parallel lane (part of `dev`). */
+    runs: z.object({ dev: z.int(), dev_lane: z.int(), test: z.int(), merge: z.int() }),
+    /** Merge runs (mode `merge`) that ended in the window. */
+    merge_runs: z.object({
+      count: z.int(),
+      /** count × 7 / days. */
+      per_week: z.number(),
+      /** Start to end. */
+      minutes: Spread,
+      /** Mean tasks a merge run held. */
+      tasks_per_run: z.number().nullable(),
+    }),
+    /**
+     * Run-end merges of a run branch (`run.merged`, `run.merge_conflict` of a known run; branch cleanups excluded):
+     * overall, per run group (`dev_main` = dev runs of the main stream, `dev_lane` = of a lane; groups without
+     * merges left out) and, for dev runs, per run length bucket in minutes (start to end).
+     */
+    run_merges: MergeCount.extend({
+      by_group: z.array(MergeCount.extend({ group: z.enum(CYCLE_MERGE_GROUPS) })),
+      by_dev_length: z.array(
+        MergeCount.extend({
+          bucket: z.enum(CYCLE_LENGTH_BUCKETS),
+          /** Inclusive lower and exclusive upper bound in minutes; null = open. */
+          min_minutes: z.int(),
+          max_minutes: z.int().nullable(),
+        }),
+      ),
+    }),
+    /** Test verdicts in the window: review → verified (`verify`) and back to ready (rejections, any reason). */
+    review: z.object({
+      verified: z.int(),
+      rejected: z.int(),
+      /** rejected / (verified + rejected). */
+      rejection_rate: z.number().nullable(),
+      /** From the task's last move into review to its verification. */
+      hours_to_verified: Spread,
+    }),
+    /** Dev runs that ended in the window. */
+    dev_runs: z.object({
+      runs: z.int(),
+      /** Start to end; runs that never started are left out. */
+      minutes: Spread,
+      tasks_per_run: z.object({ mean: z.number().nullable(), median: z.number().nullable(), max: z.int().nullable() }),
+      /** context_tokens / context_window at the end, of the runs that reported both. */
+      context_share: Spread.extend({
+        runs: z.int(),
+        /** Median of the runs that held 8 tasks or more. */
+        median_8_plus_tasks: z.number().nullable(),
+      }),
+    }),
+    /** Gate sessions of test passes (`test_role = gate`) that ended in the window; failed = ended failed or lost. */
+    gate_sessions: z.object({ sessions: z.int(), failed: z.int(), failed_per_week: z.number() }),
+    /** Tasks sent back to ready because their run ended failed or lost (in progress or unmerged review). */
+    released_after_failure: z.object({
+      /** Work runs (dev, test, merge) that ended failed or lost in the window. */
+      failed_runs: z.int(),
+      tasks: z.int(),
+      /** tasks / failed_runs. */
+      per_failed_run: z.number().nullable(),
+    }),
+    /** Per-task merges at review handoff (workflow v2): attempts and latency. Null until recorded. */
+    per_task_merges: MergeCount.extend({ attempts_over_one: z.int(), latency_minutes: Spread }).nullable(),
+    /** Merge tasks filed when a per-task merge could not be resolved (workflow v2). Null until recorded. */
+    fallback_merge_tasks: z.object({ count: z.int(), per_week: z.number() }).nullable(),
+    /** First start → done of tasks done in the window (workflow v2). Null until recorded. */
+    cycle_time_hours: Spread.nullable(),
+    /** Minutes dev work waited on a full cycle with no test pass running (workflow v2). Null until recorded. */
+    dev_idle_minutes: z.number().nullable(),
+  }),
+  'Work cycle measures of a project over a window (task VM-1600)',
+);
+export type CycleStats = z.infer<typeof CycleStats>;

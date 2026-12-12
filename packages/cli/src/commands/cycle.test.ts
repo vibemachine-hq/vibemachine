@@ -1,0 +1,80 @@
+import type { CycleStats } from '@vibem/shared';
+import { describe, expect, it } from 'vitest';
+import { cycleLines } from './cycle.js';
+
+const none = { median: null, p75: null, p90: null, max: null };
+const empty: CycleStats = {
+  window: { since: '2026-12-04T16:30:00.000Z', until: '2026-12-11T16:30:00.000Z', days: 7 },
+  runs: { dev: 0, dev_lane: 0, test: 0, merge: 0 },
+  merge_runs: { count: 0, per_week: 0, minutes: none, tasks_per_run: null },
+  run_merges: {
+    merges: 0,
+    conflicts: 0,
+    rate: null,
+    by_group: [],
+    by_dev_length: [{ bucket: '<20', min_minutes: 0, max_minutes: 20, merges: 0, conflicts: 0, rate: null }],
+  },
+  review: { verified: 0, rejected: 0, rejection_rate: null, hours_to_verified: none },
+  dev_runs: {
+    runs: 0,
+    minutes: none,
+    tasks_per_run: { mean: null, median: null, max: null },
+    context_share: { runs: 0, ...none, median_8_plus_tasks: null },
+  },
+  gate_sessions: { sessions: 0, failed: 0, failed_per_week: 0 },
+  released_after_failure: { failed_runs: 0, tasks: 0, per_failed_run: null },
+  per_task_merges: null,
+  fallback_merge_tasks: null,
+  cycle_time_hours: null,
+  dev_idle_minutes: null,
+};
+
+describe('vibem cycle stats (task VM-1600)', () => {
+  it('prints dashes for an empty window and names the workflow v2 measures not recorded yet', () => {
+    const out = cycleLines(empty).join('\n');
+    expect(out).toContain('run-end merges: 0 merges, 0 conflicts (-)');
+    expect(out).toContain('review → verified: 0 verified, 0 rejected (-); hours -');
+    expect(out).toContain('per-task merges: not recorded yet (workflow v2)');
+    expect(out).toContain('dev idle on a full cycle: not recorded yet (workflow v2)');
+    expect(out).not.toMatch(/undefined|null|NaN/);
+  });
+
+  it('prints rates as percent, the per-group split and the spreads', () => {
+    const s: CycleStats = {
+      ...empty,
+      runs: { dev: 232, dev_lane: 140, test: 154, merge: 65 },
+      merge_runs: {
+        count: 65,
+        per_week: 65,
+        minutes: { median: 6.2, p75: 10.9, p90: 14.4, max: 23.6 },
+        tasks_per_run: 1.14,
+      },
+      run_merges: {
+        merges: 348,
+        conflicts: 66,
+        rate: 0.19,
+        by_group: [{ group: 'dev_lane', merges: 137, conflicts: 46, rate: 0.336 }],
+        by_dev_length: [{ bucket: '>80', min_minutes: 80, max_minutes: null, merges: 15, conflicts: 8, rate: 0.533 }],
+      },
+      review: {
+        verified: 755,
+        rejected: 41,
+        rejection_rate: 0.052,
+        hours_to_verified: { median: 1.02, p75: 1.6, p90: 2.47, max: 18.12 },
+      },
+      dev_runs: {
+        ...empty.dev_runs,
+        context_share: { runs: 228, median: 0.169, p75: 0.247, p90: 0.309, max: 0.366, median_8_plus_tasks: 0.241 },
+      },
+      fallback_merge_tasks: { count: 3, per_week: 3 },
+    };
+    const out = cycleLines(s);
+    expect(out).toContain('work runs: 232 dev (140 in lanes), 154 test, 65 merge');
+    expect(out.join('\n')).toContain('run-end merges: 348 merges, 66 conflicts (19 %)');
+    expect(out.find((l) => l.includes('dev_lane'))).toMatch(/137 merges, 46 conflicts \(34 %\)/);
+    expect(out.find((l) => l.includes('>80 min'))).toMatch(/15 merges, 8 conflicts \(53 %\)/);
+    expect(out.join('\n')).toContain('hours median 1.02 h, p75 1.6 h, p90 2.47 h, max 18.12 h');
+    expect(out.join('\n')).toContain('median 17 %, p90 31 %, max 37 %, median at 8+ tasks 24 %');
+    expect(out).toContain('fallback merge tasks: 3 (3 per week)');
+  });
+});

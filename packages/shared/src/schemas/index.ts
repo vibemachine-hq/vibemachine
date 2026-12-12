@@ -13,6 +13,7 @@ export * from './lane.js';
 export * from './inbox.js';
 export * from './confirmation.js';
 export * from './run.js';
+export * from './cycle.js';
 export * from './node.js';
 export * from './node-protocol.js';
 export * from './node-exec.js';

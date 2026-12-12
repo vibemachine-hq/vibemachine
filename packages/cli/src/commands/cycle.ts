@@ -1,0 +1,65 @@
+// Work cycle measures (task VM-1600, proposal VM-1592 §8): `vibem cycle stats` over GET /projects/:id/cycle/stats.
+import type { CycleStats } from '@vibem/shared';
+import type { Command } from '../command.js';
+import { line } from '../output.js';
+
+const pct = (rate: number | null) => (rate === null ? '-' : `${Math.round(rate * 100)} %`);
+const num = (n: number | null, unit = '') => (n === null ? '-' : `${n}${unit}`);
+const spread = (
+  s: { median: number | null; p75: number | null; p90: number | null; max: number | null },
+  unit: string,
+) =>
+  s.median === null
+    ? '-'
+    : `median ${num(s.median, unit)}, p75 ${num(s.p75, unit)}, p90 ${num(s.p90, unit)}, max ${num(s.max, unit)}`;
+const merges = (m: { merges: number; conflicts: number; rate: number | null }) =>
+  `${m.merges} merges, ${m.conflicts} conflicts (${pct(m.rate)})`;
+const LATER = 'not recorded yet (workflow v2)';
+
+/** The text output of `vibem cycle stats`. */
+export function cycleLines(s: CycleStats): string[] {
+  const share = s.dev_runs.context_share;
+  return [
+    `window: ${s.window.since} → ${s.window.until} (${s.window.days} days)`,
+    `work runs: ${s.runs.dev} dev (${s.runs.dev_lane} in lanes), ${s.runs.test} test, ${s.runs.merge} merge`,
+    `merge runs: ${s.merge_runs.count} (${s.merge_runs.per_week} per week), ${num(s.merge_runs.tasks_per_run)} tasks each; minutes ${spread(s.merge_runs.minutes, '')}`,
+    `run-end merges: ${merges(s.run_merges)}`,
+    ...s.run_merges.by_group.map((g) => line(`  ${g.group}`, merges(g))),
+    'conflicts by dev run length:',
+    ...s.run_merges.by_dev_length.map((b) => line(`  ${b.bucket} min`, merges(b))),
+    `review → verified: ${s.review.verified} verified, ${s.review.rejected} rejected (${pct(s.review.rejection_rate)}); hours ${spread(s.review.hours_to_verified, ' h')}`,
+    `dev runs: ${s.dev_runs.runs}; minutes ${spread(s.dev_runs.minutes, '')}`,
+    `tasks per dev run: mean ${num(s.dev_runs.tasks_per_run.mean)}, median ${num(s.dev_runs.tasks_per_run.median)}, max ${num(s.dev_runs.tasks_per_run.max)}`,
+    `context at the end of dev runs (${share.runs} runs): ${share.median === null ? '-' : `median ${pct(share.median)}, p90 ${pct(share.p90)}, max ${pct(share.max)}, median at 8+ tasks ${pct(share.median_8_plus_tasks)}`}`,
+    `gate sessions: ${s.gate_sessions.sessions}, ${s.gate_sessions.failed} failed (${s.gate_sessions.failed_per_week} per week)`,
+    `released after failed/lost runs: ${s.released_after_failure.tasks} tasks from ${s.released_after_failure.failed_runs} runs (${num(s.released_after_failure.per_failed_run)} per run)`,
+    `per-task merges: ${s.per_task_merges ? `${merges(s.per_task_merges)}, ${s.per_task_merges.attempts_over_one} with more than one attempt; latency ${spread(s.per_task_merges.latency_minutes, ' min')}` : LATER}`,
+    `fallback merge tasks: ${s.fallback_merge_tasks ? `${s.fallback_merge_tasks.count} (${s.fallback_merge_tasks.per_week} per week)` : LATER}`,
+    `cycle time: ${s.cycle_time_hours ? spread(s.cycle_time_hours, ' h') : LATER}`,
+    `dev idle on a full cycle: ${s.dev_idle_minutes === null ? LATER : `${s.dev_idle_minutes} min`}`,
+  ];
+}
+
+export const cycleCommands: readonly Command[] = [
+  {
+    path: ['cycle', 'stats'],
+    summary:
+      'work cycle measures of a project over the last days: merge runs, run-end merge conflicts by mode, lane and dev run length, review → verified, tasks and context per dev run, gate-session failures, tasks released after failed runs',
+    options: {
+      project: { type: 'string', short: 'p', value: '<slug>', description: 'the project (default $VIBEM_PROJECT)' },
+      days: { type: 'string', value: '<n>', description: 'days back (default 7, max 90)' },
+      until: { type: 'string', value: '<iso-time>', description: 'end of the window (default now)' },
+    },
+    async run(ctx) {
+      const project = ctx.str('project') ?? ctx.project();
+      const days = ctx.int('days', { min: 1, max: 90 });
+      const until = ctx.str('until');
+      const query = { ...(days ? { days } : {}), ...(until ? { until } : {}) };
+      const s = await ctx.call('getCycleStats', {
+        params: { id: project },
+        ...(Object.keys(query).length ? { query: query as never } : {}),
+      });
+      ctx.print(s, () => cycleLines(s));
+    },
+  },
+];

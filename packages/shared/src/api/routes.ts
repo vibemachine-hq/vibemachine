@@ -46,7 +46,7 @@ import {
   AuthSetupGitTest,
   AuthSetupInfo,
 } from '../schemas/auth.js';
-import { listOf, NonEmptyString, OkResponse, QueryFlag, Ulid } from '../schemas/common.js';
+import { listOf, NonEmptyString, OkResponse, QueryFlag, Timestamp, Ulid } from '../schemas/common.js';
 import {
   ChatRequest,
   ChatRequestAnswerBody,
@@ -305,6 +305,7 @@ import {
   RepoPushToken,
   RepoPushTokenDelete,
 } from '../schemas/repo.js';
+import { CycleStats } from '../schemas/cycle.js';
 import {
   Run,
   RunListQuery,
@@ -2472,6 +2473,23 @@ const coreRoutes = defineRoutes({
     params: ProjectParams,
     query: z.object({ last: z.coerce.number().int().min(1).max(500).default(50) }),
     response: ProjectMemoryStats,
+  },
+  getCycleStats: {
+    method: 'GET',
+    path: '/projects/:id/cycle/stats',
+    summary:
+      'Work cycle measures over the last `days` (default 7) up to `until` (default now; task VM-1600, proposal ' +
+      'VM-1592 §8): merge runs, run-end merges and conflicts by run group and dev run length, review → verified, ' +
+      'tasks and context per dev run, gate-session failures, tasks released after failed runs; workflow v2 ' +
+      'measures not recorded yet are null',
+    tags: ['runs'],
+    scopes: [O, C, R],
+    params: ProjectParams,
+    query: z.object({
+      days: z.coerce.number().min(1).max(90).default(7),
+      until: Timestamp.optional(),
+    }),
+    response: CycleStats,
   },
   getRun: {
     method: 'GET',

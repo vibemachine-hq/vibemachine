@@ -2363,6 +2363,21 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   config `gates`) waits for the answer — exit 0 only when approved; the agent performs gates without a hook itself
   after approval, and gates with `gate_hooks.<gate>` are performed by the `gate_action` master job (signed webhook,
   result in the item thread). Rejections end the wait with exit 1 and run nothing.
+- **Cycle measures (task VM-1600, proposal VM-1592 §2.1/§8):** `GET /projects/:id/cycle/stats?days=7[&until=]`
+  (`vibem cycle stats [-p] [--days n] [--until t] [--json]`) measures the work cycle of a window from what is stored
+  — no table of its own: runs by their `ended_at`, events by their time. Run-end merges count per `run.merged` /
+  `run.merge_conflict` of a run that still exists (a run with two repos merges twice; the `branch_deleted` cleanup is
+  not a merge), split by run group (`dev`, `dev_main`, `dev_lane`, `test`, `merge`, `research`, `design`) and, for dev
+  runs, by run length start → end (`<20`, `20-40`, `40-80`, `>80` minutes, lower bound inclusive). Review → verified
+  runs from a task's last move into review (looked up to 30 days before the window) to its `verify`; a rejection is
+  any review → ready (reject, release after a lost run, a reopened parent). A gate session (`test_role = gate`) fails
+  when it ends `failed` or `lost`; tasks released after a failure are the `released` moves of a run that ended
+  `failed` or `lost`. Also merge runs (count, per week, minutes, tasks each), tasks per dev run and the context share
+  at the end of dev runs (`context_tokens / context_window`). Percentiles are nearest rank. The workflow v2 measures
+  (per-task merge attempts and latency, fallback merge tasks, cycle time, minutes dev idled on a full cycle) are
+  present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
+  reproduces the proposal's baseline: 65 merge runs, 66 conflicts in 348 run-end merges (19 %), review → verified
+  median 1.0 h, p90 2.5 h.
 
 ### 6.6 Takeover
 `Take over` on a running run: interrupts it, pauses the project loop, opens the same provider session (resume) as an

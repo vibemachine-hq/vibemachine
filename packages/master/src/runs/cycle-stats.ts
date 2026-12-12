@@ -1,0 +1,209 @@
+/**
+ * Work cycle measures (task VM-1600, proposal VM-1592 §2.1/§8): the baseline workflow v2 is judged against, computed
+ * from stored runs and events over a window — no tables of its own. The definitions reproduce the proposal's §2.1:
+ * - run-end merges count per merge event (a run with two repos merges twice), grouped by the run's mode and, for dev
+ *   runs, main stream vs lane and the run's length (start to end) in buckets;
+ * - review → verified runs from a task's last move into review to its `verify`; a rejection is any review → ready;
+ * - a gate session fails when it ends `failed` or `lost`;
+ * - tasks released after a failure are the `released` moves of a run that ended `failed` or `lost`.
+ */
+import type { CYCLE_LENGTH_BUCKETS } from '@vibem/shared';
+import { type CycleStats, type RunMode } from '@vibem/shared';
+import type {
+  CycleMergeRow,
+  CycleRunRow,
+  CycleTaskMoveRow,
+  CycleStatsRepository,
+} from '../db/repositories/cycle-stats.js';
+import { percentile } from './memory-stats.js';
+
+const DAY_MS = 86_400_000;
+/** How far before the window a task's move into review is looked for (its verification falls in the window). */
+export const REVIEW_LOOKBACK_DAYS = 30;
+const FAILED = new Set(['failed', 'lost']);
+const WORK_MODES: ReadonlySet<RunMode> = new Set(['dev', 'test', 'merge']);
+const BUCKETS: readonly { bucket: (typeof CYCLE_LENGTH_BUCKETS)[number]; min: number; max: number | null }[] = [
+  { bucket: '<20', min: 0, max: 20 },
+  { bucket: '20-40', min: 20, max: 40 },
+  { bucket: '40-80', min: 40, max: 80 },
+  { bucket: '>80', min: 80, max: null },
+];
+
+const round = (n: number, digits = 3) => Math.round(n * 10 ** digits) / 10 ** digits;
+const ratio = (part: number, whole: number) => (whole ? round(part / whole) : null);
+const minutesOf = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 60_000;
+
+/** Median, p75, p90 and max (nearest rank) of `values`, rounded; all null when empty. */
+function spread(values: number[], digits = 2): CycleStats['merge_runs']['minutes'] {
+  if (!values.length) return { median: null, p75: null, p90: null, max: null };
+  const sorted = [...values].sort((a, b) => a - b);
+  return {
+    median: round(percentile(sorted, 50), digits),
+    p75: round(percentile(sorted, 75), digits),
+    p90: round(percentile(sorted, 90), digits),
+    max: round(sorted.at(-1)!, digits),
+  };
+}
+
+const runMinutes = (r: { started_at: string | null; ended_at: string | null }) =>
+  r.started_at && r.ended_at ? minutesOf(r.started_at, r.ended_at) : null;
+
+function mergeCount(rows: readonly CycleMergeRow[]) {
+  const conflicts = rows.filter((r) => r.conflict).length;
+  return { merges: rows.length, conflicts, rate: ratio(conflicts, rows.length) };
+}
+
+function runMergeStats(merges: readonly CycleMergeRow[]): CycleStats['run_merges'] {
+  const groups = new Map<CycleStats['run_merges']['by_group'][number]['group'], CycleMergeRow[]>();
+  const add = (g: CycleStats['run_merges']['by_group'][number]['group'], m: CycleMergeRow) =>
+    groups.set(g, [...(groups.get(g) ?? []), m]);
+  for (const m of merges) {
+    if (m.mode === 'dev') {
+      add('dev', m);
+      add(m.lane_id ? 'dev_lane' : 'dev_main', m);
+    } else if (m.mode === 'test' || m.mode === 'merge' || m.mode === 'research' || m.mode === 'design') {
+      add(m.mode, m);
+    }
+  }
+  const order = ['dev', 'dev_main', 'dev_lane', 'test', 'merge', 'research', 'design'] as const;
+  const dev = merges.filter((m) => m.mode === 'dev');
+  return {
+    ...mergeCount(merges),
+    by_group: order.filter((g) => groups.has(g)).map((group) => ({ group, ...mergeCount(groups.get(group)!) })),
+    by_dev_length: BUCKETS.map(({ bucket, min, max }) => ({
+      bucket,
+      min_minutes: min,
+      max_minutes: max,
+      ...mergeCount(
+        dev.filter((m) => {
+          const len = runMinutes(m);
+          return len !== null && len >= min && (max === null || len < max);
+        }),
+      ),
+    })),
+  };
+}
+
+function reviewStats(moves: readonly CycleTaskMoveRow[], since: string): CycleStats['review'] {
+  const enteredReview = new Map<string, string>();
+  const hours: number[] = [];
+  let verified = 0;
+  let rejected = 0;
+  for (const m of moves) {
+    const inWindow = m.ts >= since;
+    if (m.action === 'verify') {
+      if (!inWindow) continue;
+      verified++;
+      const at = enteredReview.get(m.task_id);
+      if (at) hours.push(minutesOf(at, m.ts) / 60);
+    } else if (m.to === 'review') {
+      enteredReview.set(m.task_id, m.ts);
+    } else if (m.from === 'review' && m.to === 'ready' && inWindow) {
+      rejected++;
+    }
+  }
+  return { verified, rejected, rejection_rate: ratio(rejected, verified + rejected), hours_to_verified: spread(hours) };
+}
+
+function devRunStats(runs: readonly CycleRunRow[]): CycleStats['dev_runs'] {
+  const dev = runs.filter((r) => r.mode === 'dev');
+  const tasks = dev.map((r) => r.tasks).sort((a, b) => a - b);
+  const withContext = dev.filter((r) => r.context_tokens !== null && r.context_window);
+  const share = (r: CycleRunRow) => r.context_tokens! / r.context_window!;
+  const big = withContext.filter((r) => r.tasks >= 8).map(share);
+  return {
+    runs: dev.length,
+    minutes: spread(
+      dev.map(runMinutes).filter((m): m is number => m !== null),
+      1,
+    ),
+    tasks_per_run: {
+      mean: tasks.length ? round(tasks.reduce((a, b) => a + b, 0) / tasks.length, 2) : null,
+      median: tasks.length ? percentile(tasks, 50) : null,
+      max: tasks.length ? tasks.at(-1)! : null,
+    },
+    context_share: {
+      runs: withContext.length,
+      ...spread(withContext.map(share), 3),
+      median_8_plus_tasks: big.length
+        ? round(
+            percentile(
+              [...big].sort((a, b) => a - b),
+              50,
+            ),
+          )
+        : null,
+    },
+  };
+}
+
+export interface CycleWindow {
+  since: string;
+  until: string;
+  days: number;
+}
+
+/** The window of `days` up to `until` (default: now). */
+export function cycleWindow(days: number, until: string | undefined, now: number): CycleWindow {
+  const end = until ? Date.parse(until) : now;
+  return { since: new Date(end - days * DAY_MS).toISOString(), until: new Date(end).toISOString(), days };
+}
+
+/** The measures from the rows of one window (`moves` may start up to {@link REVIEW_LOOKBACK_DAYS} before it). */
+export function cycleStats(
+  window: CycleWindow,
+  rows: { runs: readonly CycleRunRow[]; merges: readonly CycleMergeRow[]; moves: readonly CycleTaskMoveRow[] },
+): CycleStats {
+  const { runs, merges, moves } = rows;
+  const perWeek = (n: number) => round((n * 7) / window.days, 1);
+  const merge = runs.filter((r) => r.mode === 'merge');
+  const gate = runs.filter((r) => r.mode === 'test' && r.test_role === 'gate');
+  const gateFailed = gate.filter((r) => FAILED.has(r.status)).length;
+  const failedRuns = runs.filter((r) => WORK_MODES.has(r.mode) && FAILED.has(r.status)).length;
+  const released = moves.filter(
+    (m) => m.ts >= window.since && m.action === 'released' && m.run_status !== null && FAILED.has(m.run_status),
+  ).length;
+  return {
+    window: { since: window.since, until: window.until, days: window.days },
+    runs: {
+      dev: runs.filter((r) => r.mode === 'dev').length,
+      dev_lane: runs.filter((r) => r.mode === 'dev' && r.lane_id).length,
+      test: runs.filter((r) => r.mode === 'test').length,
+      merge: merge.length,
+    },
+    merge_runs: {
+      count: merge.length,
+      per_week: perWeek(merge.length),
+      minutes: spread(
+        merge.map(runMinutes).filter((m): m is number => m !== null),
+        1,
+      ),
+      tasks_per_run: merge.length ? round(merge.reduce((a, r) => a + r.tasks, 0) / merge.length, 2) : null,
+    },
+    run_merges: runMergeStats(merges),
+    review: reviewStats(moves, window.since),
+    dev_runs: devRunStats(runs),
+    gate_sessions: { sessions: gate.length, failed: gateFailed, failed_per_week: perWeek(gateFailed) },
+    released_after_failure: { failed_runs: failedRuns, tasks: released, per_failed_run: ratio(released, failedRuns) },
+    // Workflow v2 measures (per-task merges, fallback merge tasks, cycle time, dev idle): null until recorded.
+    per_task_merges: null,
+    fallback_merge_tasks: null,
+    cycle_time_hours: null,
+    dev_idle_minutes: null,
+  };
+}
+
+/** `GET /projects/:id/cycle/stats`: reads the window's rows and computes the measures. */
+export function projectCycleStats(
+  repo: CycleStatsRepository,
+  projectId: string,
+  opts: { days: number; until?: string | undefined; now: number },
+): CycleStats {
+  const window = cycleWindow(opts.days, opts.until, opts.now);
+  const lookback = new Date(Date.parse(window.since) - REVIEW_LOOKBACK_DAYS * DAY_MS).toISOString();
+  return cycleStats(window, {
+    runs: repo.endedRuns(projectId, window.since, window.until),
+    merges: repo.runMerges(projectId, window.since, window.until),
+    moves: repo.taskMoves(projectId, lookback, window.until),
+  });
+}

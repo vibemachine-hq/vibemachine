@@ -1,0 +1,91 @@
+/**
+ * Read side of the work cycle measures (task VM-1600): ended runs, run-end merges and task moves of a project in a
+ * window, read as light rows (`json_extract` on the event payloads, never the full task copy they carry). Aggregation
+ * happens in `runs/cycle-stats.ts`.
+ */
+import type { RunMode, RunStatus } from '@vibem/shared';
+import { sql } from 'drizzle-orm';
+import type { RepoContext } from './context.js';
+
+/** A run that ended in the window. */
+export interface CycleRunRow {
+  id: string;
+  mode: RunMode;
+  status: RunStatus;
+  lane_id: string | null;
+  test_role: 'gate' | 'tasks' | null;
+  tasks: number;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string;
+  context_tokens: number | null;
+  context_window: number | null;
+}
+
+/** A run-end merge of a run branch (`run.merged` / `run.merge_conflict`) with the run it belongs to. */
+export interface CycleMergeRow {
+  ts: string;
+  conflict: boolean;
+  run_id: string;
+  mode: RunMode;
+  lane_id: string | null;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+/** A `task.updated` that moved a task into review, back to ready or verified it. */
+export interface CycleTaskMoveRow {
+  ts: string;
+  task_id: string;
+  action: string | null;
+  from: string | null;
+  to: string | null;
+  run_status: string | null;
+}
+
+export function cycleStatsRepository({ db }: RepoContext) {
+  return {
+    /** Runs of the project that ended in `[since, until)`. */
+    endedRuns(projectId: string, since: string, until: string): CycleRunRow[] {
+      return db.all<CycleRunRow>(sql`
+        SELECT id, mode, status, lane_id, test_role, json_array_length(task_ids) AS tasks, created_at, started_at,
+          ended_at, context_tokens, context_window
+        FROM runs
+        WHERE project_id = ${projectId} AND ended_at >= ${since} AND ended_at < ${until}`);
+    },
+
+    /**
+     * Run-end merges in `[since, until)` attributed to a run that still exists. `branch_deleted` (the cleanup of a merge
+     * task's branch another merge brought in) is not a merge of the run's own branch and is left out.
+     */
+    runMerges(projectId: string, since: string, until: string): CycleMergeRow[] {
+      const rows = db.all<Omit<CycleMergeRow, 'conflict'> & { type: string }>(sql`
+        SELECT e.ts, e.type, r.id AS run_id, r.mode, r.lane_id, r.created_at, r.started_at, r.ended_at
+        FROM events e JOIN runs r ON r.id = e.run_id
+        WHERE e.project_id = ${projectId} AND e.type IN ('run.merged', 'run.merge_conflict')
+          AND e.ts >= ${since} AND e.ts < ${until}
+          AND coalesce(json_extract(e.data, '$.result.status'), '') <> 'branch_deleted'`);
+      return rows.map(({ type, ...r }) => ({ ...r, conflict: type === 'run.merge_conflict' }));
+    },
+
+    /** Task moves into review, to ready and verifications in `[since, until)`, oldest first. */
+    taskMoves(projectId: string, since: string, until: string): CycleTaskMoveRow[] {
+      return db.all<CycleTaskMoveRow>(sql`
+        SELECT ts, task_id, action, "from", "to", run_status FROM (
+          SELECT seq, ts, task_id,
+            json_extract(data, '$.action') AS action,
+            json_extract(data, '$.from') AS "from",
+            json_extract(data, '$.to') AS "to",
+            json_extract(data, '$.run_status') AS run_status
+          FROM events
+          WHERE type = 'task.updated' AND project_id = ${projectId} AND ts >= ${since} AND ts < ${until}
+            AND task_id IS NOT NULL
+        )
+        WHERE "to" IN ('review', 'ready', 'verified') OR action = 'verify'
+        ORDER BY seq`);
+    },
+  };
+}
+
+export type CycleStatsRepository = ReturnType<typeof cycleStatsRepository>;
