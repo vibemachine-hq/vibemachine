@@ -2,7 +2,7 @@
  * Runs of a project (task 66): list filters as URL params, the list query, and small run helpers shared by the runs
  * list and the run page (short label, duration, which actions a run allows).
  */
-import type { Run, RunGitStatus, RunMonitor } from '@vibem/shared';
+import type { Run, RunGitStatus, RunMonitor, Task } from '@vibem/shared';
 import { usd } from '../../ui/format.js';
 
 /**
@@ -306,4 +306,26 @@ export function branchLines(status: Pick<RunGitStatus, 'repos'>): BranchLine[] {
     }
     return { repo: r.repo, branch: r.branch, parts, error: r.error };
   });
+}
+
+/** One per-task merge of a run (VM-1648, workflow v2): a task's repo merged on review by this run. */
+export interface TaskMergeLine {
+  key: string;
+  repo: string;
+  sha: string;
+  base: string;
+  at: string;
+  /** Paths the merge changed (from the merge base); 0 = unknown. */
+  paths: number;
+}
+
+/** The per-task merges this run made (`task.merged` records with its `run_id`), oldest first. */
+export function taskMergeLines(runId: string, tasks: readonly Pick<Task, 'key' | 'merged'>[]): TaskMergeLine[] {
+  return tasks
+    .flatMap((t) =>
+      Object.entries(t.merged ?? {})
+        .filter(([, m]) => m.run_id === runId)
+        .map(([repo, m]) => ({ key: t.key, repo, sha: m.sha, base: m.base, at: m.at, paths: m.paths.length })),
+    )
+    .sort((a, b) => (a.at === b.at ? a.key.localeCompare(b.key) : a.at < b.at ? -1 : 1));
 }

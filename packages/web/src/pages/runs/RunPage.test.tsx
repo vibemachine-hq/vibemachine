@@ -6,6 +6,7 @@ import { Route, Routes, StaticRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import { projectKey, ProjectPage } from '../ProjectPage.js';
 import { runsListKey } from './model.js';
+import { taskKey } from '../board/model.js';
 import { emptyFailedText, factsLine, FailedEmpty, RunDetails, runGpusText, runKey, runReasonText } from './RunPage.js';
 import { runLogKey } from './RunLog.js';
 import { NODES_KEYS } from '../NodesPage.js';
@@ -389,5 +390,34 @@ describe('factsLine (VM-1632)', () => {
     const run = { model: 'm', started_at: start, ended_at: '2026-12-01T10:05:00Z', status: 'succeeded' } as const;
     expect(factsLine(run, 'pi5', 60, now)).toBe('pi5 · m · 5 min');
     expect(factsLine({ ...run, started_at: null }, 'pi5', 60, now)).toBe('pi5 · m');
+  });
+});
+
+describe('per-task merges on the run page (VM-1648)', () => {
+  it('the Branches card lists the tasks this run merged on review; other runs’ merges are left out', () => {
+    const T = '01JTASK0000000000000000001';
+    const T2 = '01JTASK0000000000000000002';
+    const rec = (runId: string, sha: string, paths: string[]) => ({
+      sha,
+      at: new Date().toISOString(),
+      run_id: runId,
+      base: 'develop',
+      paths,
+    });
+    const html = render(`/projects/shop/runs/${R}`, (c) => {
+      c.setQueryData(runKey(R), { ...run, task_ids: [T, T2] });
+      c.setQueryData(taskKey(T), {
+        id: T,
+        key: 'SHO-7',
+        title: 'Cart',
+        status: 'review',
+        merged: { workspace: rec(R, 'abc1234def', ['a.ts', 'b.ts']), internal: rec('other', 'fff0000', []) },
+      });
+      c.setQueryData(taskKey(T2), { id: T2, key: 'SHO-8', title: 'Not merged', status: 'in_progress', merged: null });
+    });
+    expect(html).toContain('data-testid="run-task-merges"');
+    expect(html).toContain('Merged per task');
+    expect(html).toMatch(/SHO-7.*workspace.*develop.*abc1234.*2 files/s);
+    expect(html).not.toContain('fff0000');
   });
 });

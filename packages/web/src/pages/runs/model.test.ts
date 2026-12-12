@@ -12,6 +12,7 @@ import {
   runDuration,
   runListQuery,
   shortRun,
+  taskMergeLines,
 } from './model.js';
 
 describe('runs list model (task 66)', () => {
@@ -175,5 +176,44 @@ describe('branchLines (VM-944)', () => {
     expect(line!.parts.map((p) => p.text)).toEqual(['pushed aaaaaaa']);
     expect(line!.error).toBe('session repo rejected');
     expect(text(repo({ error: 'x', unpushed: null }))).toBe('local commits unknown');
+  });
+});
+
+describe('taskMergeLines (VM-1648)', () => {
+  it('lists this run’s per-task merges oldest first with the changed path count', () => {
+    const m = (run_id: string | null, at: string, paths: string[] = []) => ({
+      sha: `sha-${at}`,
+      at,
+      run_id,
+      base: 'develop',
+      paths,
+    });
+    expect(
+      taskMergeLines('R', [
+        { key: 'VM-2', merged: { workspace: m('R', '2026-12-12T09:00:00Z', ['a']) } },
+        {
+          key: 'VM-1',
+          merged: { workspace: m('R', '2026-12-12T08:00:00Z'), internal: m('X', '2026-12-12T08:30:00Z') },
+        },
+        { key: 'VM-3', merged: null },
+      ]),
+    ).toEqual([
+      {
+        key: 'VM-1',
+        repo: 'workspace',
+        sha: 'sha-2026-12-12T08:00:00Z',
+        base: 'develop',
+        at: '2026-12-12T08:00:00Z',
+        paths: 0,
+      },
+      {
+        key: 'VM-2',
+        repo: 'workspace',
+        sha: 'sha-2026-12-12T09:00:00Z',
+        base: 'develop',
+        at: '2026-12-12T09:00:00Z',
+        paths: 1,
+      },
+    ]);
   });
 });

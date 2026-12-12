@@ -5,7 +5,7 @@
  * active runs: control bar, processes, ports, child containers; tab Log (VM-55, `RunLog.tsx`: the system log, default
  * for failed runs); tab Artifacts (task 377, `RunArtifacts.tsx`).
  */
-import { useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery } from '@tanstack/react-query';
 import type { MessageAttachment, Node, PermissionsView, Project, Run, RunGitStatus, Task } from '@vibem/shared';
 import { useComposerAttachments } from '../../ui/Attachments.js';
 import { useDraft } from '../../ui/drafts.js';
@@ -44,6 +44,7 @@ import {
   startFact,
   costText,
   liveTitle,
+  taskMergeLines,
 } from './model.js';
 import { LaneBadge, useLanesById } from '../board/Lanes.js';
 import { OomRetryPills } from './OomRetry.js';
@@ -764,7 +765,48 @@ function RunBranches({ run }: { run: Run }) {
           {`Read from the session ${ago(q.data.at)}`}
         </p>
       ) : null}
+      <TaskMerges run={run} />
     </Card>
+  );
+}
+
+/**
+ * Per-task merges of the run (VM-1648, workflow v2): each task's repo merged into its merge branch on review, with
+ * the short sha, the changed path count and when. Nothing for a run that merged no task on review.
+ */
+function TaskMerges({ run }: { run: Run }) {
+  const tasks = useQueries({
+    queries: run.task_ids.map((id) => ({
+      queryKey: taskKey(id),
+      queryFn: () => api.ops.getTask({ params: { id } }) as Promise<Task>,
+      staleTime: 60_000,
+    })),
+  });
+  const lines = taskMergeLines(
+    run.id,
+    tasks.flatMap((q) => (q.data ? [q.data] : [])),
+  );
+  if (lines.length === 0) return null;
+  return (
+    <div className="border-t border-bd px-4 py-2.5" data-testid="run-task-merges">
+      <p className="mb-1 text-[11px] font-semibold tracking-wide text-tx3 uppercase">Merged per task</p>
+      <ul className="flex flex-col gap-1 text-[12px]">
+        {lines.map((l) => (
+          <li key={`${l.key}:${l.repo}`} className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+            <span className="font-mono text-tx2">{l.key}</span>
+            <span className="text-tx3">{l.repo}</span>
+            <span className="text-tx3">→</span>
+            <span className="min-w-0 truncate text-tx2">{l.base}</span>
+            <span className="font-mono text-green" title={l.sha}>
+              {l.sha.slice(0, 7)}
+            </span>
+            <span className="text-[11.5px] text-tx3" title={fullTime(l.at)}>
+              {`${l.paths ? `${l.paths} file${l.paths === 1 ? '' : 's'} · ` : ''}${ago(l.at)}`}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -900,6 +942,8 @@ export function RunDetails({ run, project }: { run: Run; project: Project }) {
             ))}
           </ul>
         )}
+        {/* Also here (VM-1648): phones show no Branches card. */}
+        <TaskMerges run={run} />
       </Card>
       <Card>
         <CardHeader title="Commits" right={<span className="font-mono">{run.commits.length || ''}</span>} />
