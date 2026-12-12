@@ -550,6 +550,11 @@ test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ p
       const block = page.getByRole('region', { name: 'Queued messages' });
       await expect(block).toBeVisible();
       await expect(block.getByText('queued', { exact: true })).toHaveCount(2);
+      // Phones show the composer's chips once it is in use (VM-1632: one line until then); the block lists them anyway.
+      const useComposer = async () => {
+        if (info.project.name === 'phone') await page.getByRole('textbox', { name: 'Message' }).click();
+      };
+      await useComposer();
       await expect(page.getByText('2 queued', { exact: true })).toBeVisible();
       await check(page, w, info, 'controller-queued');
       await block.screenshot({ path: join(SHOTS, info.project.name, 'controller-queued-block.png') });
@@ -561,6 +566,7 @@ test('chat: controller send and queue', { tag: ['@smoke', '@both'] }, async ({ p
       expect(edits).toEqual(['Also check the README.']);
       await block.getByRole('button', { name: 'Remove queued message' }).nth(1).click();
       await expect(block.getByText('queued', { exact: true })).toHaveCount(1);
+      await useComposer();
       await expect(page.getByText('1 queued', { exact: true })).toBeVisible();
       await block.screenshot({ path: join(SHOTS, info.project.name, 'controller-queued-edited.png') });
       expect(w.problems, 'controller-queued: errors').toEqual([]);
