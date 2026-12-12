@@ -1434,6 +1434,48 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
+    'settings: Work cycle section — subgroups, live cycle line, derived run length, change the cycle size (VM-1646)',
+    async () => {
+      const w = watch(page);
+      await page.goto(`${base()}/projects/shop/settings?advanced=1`);
+      await settle(page);
+      const section = page.getByRole('region', { name: 'Work cycle' });
+      for (const title of ['Cycle', 'Tests', 'Dev', 'Parallelism', 'Time', 'Review and merge']) {
+        await expect(section.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      }
+      await expect(section.getByTestId('cycle-live-line')).toHaveText(/^(Cycle \d+|No cycle yet)/);
+      await expect(section.locator('[data-setting="parallel.dev_runs"]')).toHaveCount(1);
+      await expect(section.locator('[data-setting="modes.dev.max_run_minutes"]')).toContainText(
+        /No new task in the last \d+ min, time warning \d+ min before the end/,
+      );
+      await expect(section.getByRole('link', { name: 'Board › Lanes' })).toBeVisible();
+      await check(page, w, info, 'settings-work-cycle');
+      // The platform's cycle size: change, save, put back.
+      await page.goto(`${base()}/settings`);
+      await settle(page);
+      const size = page.getByRole('spinbutton', { name: 'Cycle size' });
+      const before = await size.inputValue();
+      const saved = (v: number) =>
+        expect
+          .poll(async () =>
+            page.evaluate(async () => {
+              const c = (await (await fetch('/api/v1/config')).json()) as { data: { cycle?: { size?: unknown } } };
+              return c.data.cycle?.size ?? null;
+            }),
+          )
+          .toBe(v);
+      await size.fill('12');
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await saved(12);
+      await expect(page.getByRole('button', { name: /^Sav(e|ing)/ })).toHaveCount(0);
+      await size.fill(before);
+      await page.getByRole('button', { name: 'Save', exact: true }).click();
+      await saved(Number(before));
+    },
+  );
+
+  await step(
+    page,
     'settings: the Daily budget switch turns on with a USD amount, saves, and off saves null (task 558)',
     async () => {
       const w = watch(page);
@@ -1494,7 +1536,7 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
       await page.goto(`${base()}/projects/shop/settings?section=secrets`);
       await settle(page);
       await page.getByLabel('Search settings').fill('close a cycle');
-      await expect(results).toContainText('Testing and merging cadence');
+      await expect(results).toContainText('Work cycle');
       // Only this project's settings (VM-1020): each key says where its value comes from, one Open link, no Platform.
       await expect(results.getByTestId('settings-search-source').first()).toHaveText(/^(inherited|set here)$/);
       await expect(results.getByRole('link', { name: 'Platform' })).toHaveCount(0);

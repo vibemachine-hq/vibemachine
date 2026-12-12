@@ -591,7 +591,7 @@ to node updates. On General, Tools and Preview DNS, edits share the one
 sticky Save bar ("Save · N changes").
 
 *Task 548 (owner feedback 531):* **General** is now every platform setting in the metadata's intent groups (How agents
-work, Testing and merging cadence, Limits accounts and budget, Safety and isolation, Resources and parallelism, Tools,
+work, Work cycle, Limits accounts and budget, Safety and isolation, Resources and parallelism, Tools,
 Schedule, Notifications, Interface, History and cleanup, Advanced), each a card with title, one-line description and
 `SettingField` rows. A **Basic / Advanced** segmented control on top (`?advanced=1`): Basic shows the ~20 keys most
 owners change, each group's header says how many more Advanced holds, and groups without Basic keys collapse to a
@@ -602,6 +602,19 @@ Prompt builder keys are not repeated — the group description links their secti
 sub-nav: `?section=advanced|models|limits|other` open General with Advanced on. Dangerous keys carry a red left edge
 and a `dangerous` pill (red switch), careful ones a `careful` pill. In a container ≥ 42rem a row is label | control |
 badges, narrower it stacks (label + badges, the control below).
+
+*Task VM-1646 (proposal VM-1592 §7):* the cadence group is the **Work cycle** section (global and project; it
+replaces "Testing and merging cadence"). Inside its card the rows are split into **subgroups**, each a small uppercase
+title on the `s1` band with an optional note line under it, then its rows: **Cycle** (cycle size, close after; on a
+project the live line "Cycle 14 · filling 6/10 (3 in progress, 3 in review) · cycle 13 testing" from `GET
+/projects/:id/cycle`), **Tests** (tasks need a test run, test verification, may write tests, focus, tests beside dev,
+test sessions), **Dev** (dev verification, browser checks, subagents), **Parallelism** (dev runs, research/design runs
+at once; the note links Board › Lanes and shows the cluster cap read-only with a link to its row), **Time** (run length
+per mode; under each the derived "No new task in the last 30 min, time warning 15 min before the end"), **Review and
+merge** (complete parent on, stuck in review, merge tasks per merge run, ask about merge conflicts) and **Stalls and
+housekeeping** (retrospective, duplicates, stalls, diagnose failures). The prompt builder keys of Tests, Dev and Review
+show here as well as in Prompt builder; controller session sleep moved to Resources. Subgroups with no row shown
+(Basic) are left out. Owner-only keys stay disabled for controllers as everywhere.
 
 *Task 550:* **Project · Settings** uses the same groups: the sub-nav is General · MCP · Skills · Prompts · Packages ·
 Secrets · Danger zone; General = the Project facts card (with "Overridden here": each project override as a link to

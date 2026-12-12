@@ -386,7 +386,7 @@ describe('global settings (task 326)', () => {
     expect(html).toContain('aria-label="Settings shown"');
     expect(html).toMatch(/role="radio" aria-checked="true"[^>]*>Basic</);
     expect(html).toContain('How agents work');
-    expect(html).toContain('Testing and merging cadence');
+    expect(html).toContain('Work cycle');
     expect(html).toContain('Your timezone');
     expect(html).toContain('schedule.timezone');
     expect(html).toContain('notifications.digest');

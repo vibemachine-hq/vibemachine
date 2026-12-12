@@ -12,6 +12,7 @@ import { Link } from 'react-router';
 import { api } from '../../lib/api.js';
 import type { ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
+import { ParallelismNote } from './WorkCycle.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { Card, CardHeader, Pill } from '../../ui/kit.js';
 import { useSchedulerStatus } from '../../ui/scheduler.js';
@@ -104,6 +105,9 @@ export function GeneralSettings({
         editing={editing}
         advancedByDefault={advancedByDefault}
         hints={{ 'cluster.scheduler': <SchedulerHint /> }}
+        subgroupNotes={{
+          parallelism: <ParallelismNote clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')} />,
+        }}
         extras={{ limits: <AccountOrder rows={rows} editing={editing} /> }}
         // The Account order card is the one editor of limits.account_order (VM-361).
         replaced={['limits.account_order']}

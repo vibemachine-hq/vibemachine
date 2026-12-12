@@ -2,7 +2,9 @@
 import { DEFAULT_CONFIG, settingsIndex, validateSetting, valueAtPath } from '@vibem/shared';
 import { describe, expect, it } from 'vitest';
 import type { ConfigRow } from '../../ui/config.js';
-import { activePreset, CADENCE_PRESETS, groupRows } from './SettingsGroups.js';
+import { activePreset, CADENCE_PRESETS, groupRows, splitBySubgroup } from './SettingsGroups.js';
+import { cycleLiveLine, runLengthHint } from './WorkCycle.js';
+import { SETTING_SUBGROUPS } from '@vibem/shared';
 
 const rows: ConfigRow[] = settingsIndex().map((e) => ({
   path: e.path,
@@ -21,8 +23,104 @@ describe('groupRows', () => {
     expect(count(adv)).toBe(count(basic) + basic.reduce((n, x) => n + x.hidden, 0));
     const all = adv.flatMap((g) => g.shown.map((r) => r.path));
     expect(all).toContain('stall.cooldown_minutes');
-    expect(all.some((p) => /^(mcp|skills|prompt_builder|vibem_mcp)\./.test(p))).toBe(false);
+    // Dedicated keys are left out, except those a Work cycle subgroup lists (VM-1646).
+    expect(all.some((p) => /^(mcp|skills|vibem_mcp)\./.test(p))).toBe(false);
+    expect(all.filter((p) => p.startsWith('prompt_builder.')).sort()).toEqual([
+      'prompt_builder.dev.subagents',
+      'prompt_builder.dev.ui_checks',
+      'prompt_builder.dev.verification',
+      'prompt_builder.merge.ask_owner',
+      'prompt_builder.merge.max_tasks',
+      'prompt_builder.test.focus',
+      'prompt_builder.test.may_write_tests',
+      'prompt_builder.test.verification',
+    ]);
     expect(basic.find((g) => g.group === 'cadence')!.shown.map((r) => r.path)).toEqual(['cycle.size']);
+  });
+});
+
+describe('Work cycle section (VM-1646)', () => {
+  const cycle = groupRows(rows, true).find((g) => g.group === 'cadence')!;
+  const meta = new Map(settingsIndex().map((e) => [e.path, e.meta]));
+  const parts = splitBySubgroup(SETTING_SUBGROUPS.cadence!, cycle.shown, (p) => meta.get(p)?.subgroup);
+  const of = (id: string) => parts.find((p) => p.id === id)!.rows.map((r) => r.path);
+
+  it('holds the keys of the proposal §7 table in its subgroups (subgroups in order, keys in schema order)', () => {
+    expect(parts.map((p) => p.title)).toEqual([
+      'Cycle',
+      'Tests',
+      'Dev',
+      'Parallelism',
+      'Time',
+      'Review and merge',
+      'Stalls and housekeeping',
+    ]);
+    expect(of('cycle')).toEqual(['cycle.size', 'cycle.max_hours']);
+    expect(of('tests')).toEqual([
+      'require_test_verification',
+      'prompt_builder.test.verification',
+      'prompt_builder.test.may_write_tests',
+      'prompt_builder.test.focus',
+      'parallel.tests',
+      'parallel.test_sessions',
+    ]);
+    expect(of('dev')).toEqual([
+      'prompt_builder.dev.verification',
+      'prompt_builder.dev.ui_checks',
+      'prompt_builder.dev.subagents',
+    ]);
+    expect(of('parallelism')).toEqual(['modes.research.concurrency', 'modes.design.concurrency', 'parallel.dev_runs']);
+    expect(of('time')).toContain('modes.dev.max_run_minutes');
+    expect(of('time').every((p) => /^modes\.\w+\.max_run_minutes$/.test(p))).toBe(true);
+    expect(of('review').sort()).toEqual([
+      'prompt_builder.merge.ask_owner',
+      'prompt_builder.merge.max_tasks',
+      'review.complete_parent_on',
+      'review.stale_after_hours',
+    ]);
+  });
+
+  it('the old sections no longer show the cycle keys', () => {
+    const elsewhere = groupRows(rows, true)
+      .filter((g) => g.group !== 'cadence')
+      .flatMap((g) => g.shown.map((r) => r.path));
+    for (const k of [
+      'parallel.dev_runs',
+      'parallel.tests',
+      'modes.dev.max_run_minutes',
+      'modes.research.concurrency',
+    ]) {
+      expect(elsewhere).not.toContain(k);
+    }
+    // The cluster cap stays under Resources (the Parallelism note links it, read-only).
+    expect(elsewhere).toContain('cluster.max_parallel_runs');
+    expect(elsewhere).toContain('sessions.auto_sleep_minutes.chat');
+  });
+
+  it('derives the run-length line and the live cycle line', () => {
+    expect(runLengthHint(120)).toBe('No new task in the last 30 min, time warning 15 min before the end.');
+    expect(runLengthHint(30)).toBe('No new task in the last 7 min, time warning 7 min before the end.');
+    expect(runLengthHint(null)).toBeNull();
+    const view = (seq: number, state: 'filling' | 'full' | 'testing', total: number, ip: number, rv: number) => ({
+      id: `c${seq}`,
+      project_id: 'p',
+      seq,
+      state,
+      size: 10,
+      opened_at: '2026-12-12T00:00:00Z',
+      full_at: null,
+      test_started_at: null,
+      done_at: null,
+      closed_by: null,
+      tasks: { in_progress: ip, review: rv, verified: total - ip - rv, total },
+    });
+    expect(cycleLiveLine({ filling: view(14, 'filling', 6, 3, 3), testing: view(13, 'testing', 10, 0, 10) })).toBe(
+      'Cycle 14 · filling 6/10 (3 in progress, 3 in review) · cycle 13 testing',
+    );
+    expect(cycleLiveLine({ filling: null, testing: view(2, 'full', 4, 0, 4) })).toBe(
+      'Cycle 2 waits for a test pass (4/10 tasks)',
+    );
+    expect(cycleLiveLine({ filling: null, testing: null })).toBeNull();
   });
 });
 

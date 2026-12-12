@@ -66,7 +66,12 @@ const DEDICATED_SECTION: readonly [prefix: string, section: string][] = [
   ['prompt_builder', 'prompts'],
 ];
 
+/** Keys of a dedicated section that a settings group shows too (VM-1646: the Work cycle subgroups). */
+let inGroups: Set<string> | null = null;
+
 function sectionOf(path: string): string | null {
+  inGroups ??= new Set(settingsIndex().flatMap((e) => (e.meta.subgroup ? [e.path] : [])));
+  if (inGroups.has(path)) return null;
   const hit = DEDICATED_SECTION.find(([p]) => path === p || path.startsWith(`${p}.`));
   return hit ? hit[1] : null;
 }

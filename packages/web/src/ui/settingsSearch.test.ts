@@ -16,7 +16,7 @@ describe('searchSettings', () => {
 
   it('matches keys, descriptions, values and sections; marks Advanced keys', () => {
     expect(searchSettings('stall.cooldown').map((h) => h.id)).toContain('stall.cooldown_minutes');
-    expect(searchSettings('stall.cooldown')[0]).toMatchObject({ advanced: true, where: 'Testing and merging cadence' });
+    expect(searchSettings('stall.cooldown')[0]).toMatchObject({ advanced: true, where: 'Work cycle' });
     expect(searchSettings('burning limits').map((h) => h.id)).toContain('stall.limit'); // description
     expect(searchSettings('claude-opus-5-5').map((h) => h.id)).toContain('modes.dev.model'); // value
     const tg = searchSettings('telegram');

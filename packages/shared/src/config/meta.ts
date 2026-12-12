@@ -59,8 +59,10 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
   },
   {
     id: 'cadence',
-    title: 'Testing and merging cadence',
-    description: 'When test runs happen, whether tasks need a test run to be done, and how stalls are handled.',
+    title: 'Work cycle',
+    description:
+      'How work flows: cycle size, how tasks are tested and verified, what dev runs check, how many runs go at once, ' +
+      'how long runs take, and review and merge.',
   },
   {
     id: 'limits',
@@ -108,6 +110,22 @@ export const SETTING_GROUPS: readonly SettingGroupInfo[] = [
     description: 'Prompt context budgets, previews, git polling and other rarely changed internals.',
   },
 ];
+
+/**
+ * Subgroups of a group, in display order (VM-1646, proposal VM-1592 §7: the Work cycle section). A key names its
+ * subgroup in {@link SettingMeta.subgroup}; keys of a group without subgroups render as one list.
+ */
+export const SETTING_SUBGROUPS: Partial<Record<SettingGroup, readonly { id: string; title: string }[]>> = {
+  cadence: [
+    { id: 'cycle', title: 'Cycle' },
+    { id: 'tests', title: 'Tests' },
+    { id: 'dev', title: 'Dev' },
+    { id: 'parallelism', title: 'Parallelism' },
+    { id: 'time', title: 'Time' },
+    { id: 'review', title: 'Review and merge' },
+    { id: 'housekeeping', title: 'Stalls and housekeeping' },
+  ],
+};
 
 /** Control hint for a setting (the UI picks the widget; e.g. a select with ≤ 4 options may render segmented). */
 export type SettingControl =
@@ -173,6 +191,8 @@ export interface SettingMeta {
   label: string;
   description: string;
   group: SettingGroup;
+  /** Subgroup within the group ({@link SETTING_SUBGROUPS}); keys edited in a section of their own show here too. */
+  subgroup?: string;
   /** Shown on the Basic page (the handful most owners change). */
   basic: boolean;
   /** When a change takes effect. */
@@ -315,17 +335,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       basic: true,
       related: ['modes.{1}.model'],
     },
-    'modes.*.max_run_minutes': {
-      label: 'Run length ({1} runs)',
-      description:
-        'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
-        'minutes) and the run counts as completed; the next run picks up where it left off. Controller and chat ' +
-        'sessions have no time limit: they go idle and resume instead. Derived from it: in its last ' +
-        'min(30, a quarter) minutes the run takes no new task and hands over the ones it has; min(15, a quarter) ' +
-        'minutes before the end the agent is told how much time is left (120 → 30/15, 60 → 15/15, 30 → 7/7).',
-      control: minutes,
-      unit: 'min',
-    },
     'modes.*.enabled': {
       label: 'Run {1} beside the work',
       description:
@@ -333,11 +342,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'slot and never start without such tasks. Off = dev runs take those tasks as before.',
       control: sw,
       related: ['modes.{1}.concurrency', 'modes.{1}.task_types'],
-    },
-    'modes.*.concurrency': {
-      label: 'Parallel {1} runs',
-      description: 'How many {1} runs of one project may work at the same time.',
-      control: num(1, 8),
     },
     'modes.*.max_tasks': {
       label: 'Tasks per {1} run',
@@ -474,71 +478,6 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: chips(PROMPT_FORBIDDABLE),
       risk: 'careful',
     },
-    'prompt_builder.dev.verification': {
-      label: 'Dev verification',
-      description:
-        'What a dev run checks before each task goes to review. minimal = typecheck/build of the touched packages, ' +
-        'lint of the changed files and only the tests the task added or changed; targeted = also the tests covering ' +
-        'the touched files and packages, one test command at a time; full = also the project’s full quality gate ' +
-        'including e2e (skipped for docs-only changes). Below full the run container refuses e2e tests: test runs ' +
-        'run them, including the specs the dev handoffs name.',
-      control: sel(DEV_VERIFICATION),
-      related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
-    },
-    'prompt_builder.dev.ui_checks': {
-      label: 'Browser checks in dev runs',
-      description:
-        'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
-        'checks in dev runs (test runs may still do them).',
-      control: sel(['changed_pages', 'off']),
-    },
-    'prompt_builder.dev.subagents': {
-      label: 'Subagents in dev runs',
-      description:
-        'How many parallel subagents a dev run may use; 0 forbids them. Empty = the prompt does not mention ' +
-        'subagents and the agent decides.',
-      control: { kind: 'slider', min: 0, max: 8, step: 1 },
-      nullLabel: 'not mentioned',
-    },
-    'prompt_builder.merge.max_tasks': {
-      label: 'Merge tasks per merge run',
-      description:
-        'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
-        'strategy, and merges them in one pass. The rest wait for the next merge run.',
-      control: { kind: 'slider', min: 1, max: 100, step: 1 },
-    },
-    'prompt_builder.test.verification': {
-      label: 'Test verification',
-      description:
-        'What one test pass runs. queue = per task in review its acceptance, the tests covering its changes, the e2e ' +
-        'specs its handoff names plus the affected ones and browser checks of the pages it changed; full = also the ' +
-        'full suites and quality gate once per pass, browser checks of the app and exploration of the focus areas. ' +
-        'Projects without a web UI skip the browser checks.',
-      control: sel(TEST_VERIFICATION),
-      related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
-    },
-    'prompt_builder.test.may_write_tests': {
-      label: 'Test runs may write tests',
-      description:
-        'Test runs may add or fix tests (never product code). Off = they only run and report, and fixes go to dev ' +
-        'runs as tasks.',
-      control: sw,
-    },
-    'prompt_builder.test.focus': {
-      label: 'Exploratory testing focus',
-      description:
-        'Areas test runs should explore beyond the review queue, e.g. "checkout flow" or "mobile layout". Empty = ' +
-        'the agent chooses.',
-      control: chips(),
-      example: 'checkout flow',
-    },
-    'prompt_builder.merge.ask_owner': {
-      label: 'Ask you about merge conflicts',
-      description:
-        'When a merge run hands a conflict to you: product_decisions = only when the right result is a product ' +
-        'choice, always = every non-trivial conflict, never = the agent always resolves it itself.',
-      control: sel(['product_decisions', 'always', 'never']),
-    },
   }),
 
   ...group('cadence', {
@@ -551,6 +490,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'slider', min: 1, max: 100, step: 1 },
       basic: true,
       unit: 'tasks',
+      subgroup: 'cycle',
     },
     'cycle.max_hours': {
       label: 'Close a cycle after',
@@ -559,6 +499,165 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'unverified for long; its tasks still in progress move to the next cycle.',
       control: hours,
       unit: 'h',
+      subgroup: 'cycle',
+    },
+    require_test_verification: {
+      label: 'Tasks need a test run to be done',
+      description:
+        'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
+        'mark tasks done themselves (faster, less verified).',
+      control: sw,
+      risk: 'careful',
+      subgroup: 'tests',
+    },
+    'prompt_builder.test.verification': {
+      label: 'Test verification',
+      description:
+        'What one test pass runs. queue = per task in review its acceptance, the tests covering its changes, the e2e ' +
+        'specs its handoff names plus the affected ones and browser checks of the pages it changed; full = also the ' +
+        'full suites and quality gate once per pass, browser checks of the app and exploration of the focus areas. ' +
+        'Projects without a web UI skip the browser checks.',
+      control: sel(TEST_VERIFICATION),
+      related: ['prompt_builder.dev.verification', 'prompt_builder.test.focus'],
+      subgroup: 'tests',
+    },
+    'parallel.tests': {
+      label: 'Tests beside dev',
+      description:
+        'beside_dev = the next work cycle fills while the previous one is tested: dev runs keep starting while a ' +
+        'test pass runs (it verifies the tasks merged before it started). exclusive = a test pass runs alone and ' +
+        'dev runs wait until it ends — for small single nodes where both do not fit.',
+      control: sel(PARALLEL_TESTS),
+      risk: 'careful',
+      effect: 'immediate',
+      related: ['parallel.test_sessions', 'cycle.size'],
+      subgroup: 'tests',
+    },
+    'parallel.test_sessions': {
+      label: 'Parallel test sessions',
+      description:
+        'How many test sessions of one project may verify a work cycle at once. 1 = one session takes the whole ' +
+        'cycle; more split it (each review task goes to one session) and start only when at least 2 unclaimed ' +
+        'review tasks wait per session. Each session takes a run slot, node resources and an account.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'tests',
+    },
+    'prompt_builder.test.may_write_tests': {
+      label: 'Test runs may write tests',
+      description:
+        'Test runs may add or fix tests (never product code). Off = they only run and report, and fixes go to dev ' +
+        'runs as tasks.',
+      control: sw,
+      subgroup: 'tests',
+    },
+    'prompt_builder.test.focus': {
+      label: 'Exploratory testing focus',
+      description:
+        'Areas test runs should explore beyond the review queue, e.g. "checkout flow" or "mobile layout". Empty = ' +
+        'the agent chooses.',
+      control: chips(),
+      example: 'checkout flow',
+      subgroup: 'tests',
+    },
+    'prompt_builder.dev.verification': {
+      label: 'Dev verification',
+      description:
+        'What a dev run checks before each task goes to review. minimal = typecheck/build of the touched packages, ' +
+        'lint of the changed files and only the tests the task added or changed; targeted = also the tests covering ' +
+        'the touched files and packages, one test command at a time; full = also the project’s full quality gate ' +
+        'including e2e (skipped for docs-only changes). Below full the run container refuses e2e tests: test runs ' +
+        'run them, including the specs the dev handoffs name.',
+      control: sel(DEV_VERIFICATION),
+      related: ['prompt_builder.test.verification', 'prompt_builder.dev.ui_checks'],
+      subgroup: 'dev',
+    },
+    'prompt_builder.dev.ui_checks': {
+      label: 'Browser checks in dev runs',
+      description:
+        'changed_pages = dev runs open the pages they changed in a real browser and check them; off = no browser ' +
+        'checks in dev runs (test runs may still do them).',
+      control: sel(['changed_pages', 'off']),
+      subgroup: 'dev',
+    },
+    'prompt_builder.dev.subagents': {
+      label: 'Subagents in dev runs',
+      description:
+        'How many parallel subagents a dev run may use; 0 forbids them. Empty = the prompt does not mention ' +
+        'subagents and the agent decides.',
+      control: { kind: 'slider', min: 0, max: 8, step: 1 },
+      nullLabel: 'not mentioned',
+      subgroup: 'dev',
+    },
+    'parallel.dev_runs': {
+      label: 'Parallel dev runs',
+      description:
+        'How many dev runs of one project may work at once, lanes included (each on its own branch, merged back ' +
+        'per task). 1 = one stream of work; more go faster but cause more merge work and spend limits faster.',
+      control: { kind: 'slider', min: 1, max: 8, step: 1 },
+      risk: 'careful',
+      effect: 'immediate',
+      subgroup: 'parallelism',
+    },
+    'modes.research.concurrency': {
+      label: 'Parallel research runs',
+      description: 'How many research runs of one project may work at the same time, beside the dev runs.',
+      control: num(1, 8),
+      subgroup: 'parallelism',
+    },
+    'modes.design.concurrency': {
+      label: 'Parallel design runs',
+      description: 'How many design runs of one project may work at the same time, beside the dev runs.',
+      control: num(1, 8),
+      subgroup: 'parallelism',
+    },
+    'modes.*.max_run_minutes': {
+      label: 'Run length ({1} runs)',
+      description:
+        'Longest a {1} run may take. When it is reached the agent is interrupted gracefully (then stopped after two ' +
+        'minutes) and the run counts as completed; the next run picks up where it left off. Controller and chat ' +
+        'sessions have no time limit: they go idle and resume instead. Derived from it: in its last ' +
+        'min(30, a quarter) minutes the run takes no new task and hands over the ones it has; min(15, a quarter) ' +
+        'minutes before the end the agent is told how much time is left (120 → 30/15, 60 → 15/15, 30 → 7/7).',
+      control: minutes,
+      unit: 'min',
+      subgroup: 'time',
+    },
+    'review.complete_parent_on': {
+      label: 'Complete a parent task when its subtasks are',
+      description:
+        'A task split into subtasks is a container: runs work on the subtasks and skip it. done = it completes once ' +
+        'every subtask is done (or goes to review when it has acceptance criteria of its own); review = it goes to ' +
+        'review as soon as every subtask waits in review, so one test run verifies them together.',
+      control: sel(['done', 'review']),
+      subgroup: 'review',
+    },
+    'review.stale_after_hours': {
+      label: 'Tell me when a task is stuck in review',
+      description:
+        'A task that waits in review longer than this, or that two test runs looked at without verifying or ' +
+        'rejecting it, raises one low-urgency inbox item "Stuck in review" with its last handoff. Empty = off.',
+      control: hours,
+      unit: 'h',
+      nullLabel: 'off',
+      subgroup: 'review',
+    },
+    'prompt_builder.merge.max_tasks': {
+      label: 'Merge tasks per merge run',
+      description:
+        'Most merge tasks one merge run takes: it reviews their branches together, plans the order and the conflict ' +
+        'strategy, and merges them in one pass. The rest wait for the next merge run.',
+      control: { kind: 'slider', min: 1, max: 100, step: 1 },
+      subgroup: 'review',
+    },
+    'prompt_builder.merge.ask_owner': {
+      label: 'Ask you about merge conflicts',
+      description:
+        'When a merge run hands a conflict to you: product_decisions = only when the right result is a product ' +
+        'choice, always = every non-trivial conflict, never = the agent always resolves it itself.',
+      control: sel(['product_decisions', 'always', 'never']),
+      subgroup: 'review',
     },
     'retrospective.every_tasks': {
       label: 'Retrospective every N done tasks',
@@ -570,23 +669,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'number', min: 5, max: 1000, initial: 25 },
       nullLabel: 'off',
       unit: 'tasks',
-    },
-    require_test_verification: {
-      label: 'Tasks need a test run to be done',
-      description:
-        'On = a dev run moves a finished task to review and only a passing test run marks it done. Off = dev runs ' +
-        'mark tasks done themselves (faster, less verified).',
-      control: sw,
-      risk: 'careful',
-    },
-    'review.stale_after_hours': {
-      label: 'Tell me when a task is stuck in review',
-      description:
-        'A task that waits in review longer than this, or that two test runs looked at without verifying or ' +
-        'rejecting it, raises one low-urgency inbox item "Stuck in review" with its last handoff. Empty = off.',
-      control: hours,
-      unit: 'h',
-      nullLabel: 'off',
+      subgroup: 'housekeeping',
     },
     'duplicates.enabled': {
       label: 'Catch duplicate tasks',
@@ -596,6 +679,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'and no new task; you and controllers get the candidates and confirm with --allow-duplicate.',
       control: sw,
       related: ['duplicates.threshold'],
+      subgroup: 'housekeeping',
     },
     'duplicates.threshold': {
       label: 'Similarity that counts as a duplicate',
@@ -606,34 +690,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       control: { kind: 'slider', min: 0.5, max: 1, step: 0.05 },
       nullLabel: 'exact title only',
       related: ['duplicates.enabled'],
-    },
-    'review.complete_parent_on': {
-      label: 'Complete a parent task when its subtasks are',
-      description:
-        'A task split into subtasks is a container: runs work on the subtasks and skip it. done = it completes once ' +
-        'every subtask is done (or goes to review when it has acceptance criteria of its own); review = it goes to ' +
-        'review as soon as every subtask waits in review, so one test run verifies them together.',
-      control: sel(['done', 'review']),
-    },
-    'sessions.auto_sleep_minutes.controller': {
-      label: 'Controller sleeps after',
-      description:
-        'Minutes after the last answered message before a controller session sleeps: its container goes and frees the ' +
-        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
-        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
-    },
-    'sessions.auto_sleep_minutes.chat': {
-      label: 'Chat sleeps after',
-      description:
-        'Minutes after the last answered message before a chat session sleeps: its container goes and frees the ' +
-        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
-        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
-      control: minutes,
-      unit: 'min',
-      effect: 'next_run',
+      subgroup: 'housekeeping',
     },
     'stall.limit': {
       label: 'Stall after runs without progress',
@@ -642,6 +699,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'and a blocked inbox item explains why, so it stops burning limits.',
       control: { kind: 'slider', min: 1, max: 10, step: 1 },
       unit: 'runs',
+      subgroup: 'housekeeping',
     },
     'stall.cooldown_minutes': {
       label: 'Stall cooldown',
@@ -650,6 +708,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'first. 0 = retry right away.',
       control: minutes,
       unit: 'min',
+      subgroup: 'housekeeping',
     },
     'failures.auto_diagnose': {
       label: 'Diagnose failures',
@@ -660,6 +719,7 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
         'them). Repeats of the same cause within a day are grouped.',
       control: sel(AUTO_DIAGNOSE_MODES),
       effect: 'immediate',
+      subgroup: 'housekeeping',
     },
   }),
 
@@ -1376,35 +1436,25 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       effect: 'immediate',
       unit: 'min',
     },
-    'parallel.dev_runs': {
-      label: 'Parallel dev runs',
+    'sessions.auto_sleep_minutes.controller': {
+      label: 'Controller sleeps after',
       description:
-        'How many dev runs of one project may work at once, lanes included (each on its own branch, merged back ' +
-        'per task). 1 = one stream of work; more go faster but cause more merge work and spend limits faster.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      risk: 'careful',
-      effect: 'immediate',
+        'Minutes after the last answered message before a controller session sleeps: its container goes and frees the ' +
+        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
+        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
     },
-    'parallel.tests': {
-      label: 'Tests beside dev',
+    'sessions.auto_sleep_minutes.chat': {
+      label: 'Chat sleeps after',
       description:
-        'beside_dev = the next work cycle fills while the previous one is tested: dev runs keep starting while a ' +
-        'test pass runs (it verifies the tasks merged before it started). exclusive = a test pass runs alone and ' +
-        'dev runs wait until it ends — for small single nodes where both do not fit.',
-      control: sel(PARALLEL_TESTS),
-      risk: 'careful',
-      effect: 'immediate',
-      related: ['parallel.test_sessions', 'cycle.size'],
-    },
-    'parallel.test_sessions': {
-      label: 'Parallel test sessions',
-      description:
-        'How many test sessions of one project may verify a work cycle at once. 1 = one session takes the whole ' +
-        'cycle; more split it (each review task goes to one session) and start only when at least 2 unclaimed ' +
-        'review tasks wait per session. Each session takes a run slot, node resources and an account.',
-      control: { kind: 'slider', min: 1, max: 8, step: 1 },
-      risk: 'careful',
-      effect: 'immediate',
+        'Minutes after the last answered message before a chat session sleeps: its container goes and frees the ' +
+        "node, the session is kept and the next message wakes it with its context. The provider's prompt cache is cold " +
+        'after a long sleep, so the first turn costs more. 0 = never; at least 5.',
+      control: minutes,
+      unit: 'min',
+      effect: 'next_run',
     },
   }),
 

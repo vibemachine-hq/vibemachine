@@ -1648,8 +1648,10 @@ a list became empty or a setting was cleared gets one low-urgency `health` item
 (`config-ref-cleared:<kind>:<name>:<layer>`). The Settings UI flagging dangling names: VM-235.
 
 **Setting metadata (task 546).** Every key's label, plain-English description, intent group (`SETTING_GROUPS`:
-agents, cadence, limits, safety, resources, tools, schedule, notifications, interface, retention, advanced), Basic vs
-Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,
+agents, cadence — titled "Work cycle", VM-1646 —, limits, safety, resources, tools, schedule, notifications, interface,
+retention, advanced), an optional subgroup (`SETTING_SUBGROUPS`; the Work cycle section's Cycle, Tests, Dev,
+Parallelism, Time, Review and merge, Stalls and housekeeping, proposal VM-1592 §7 — prompt builder keys with a
+subgroup show there as well as in Prompt builder), Basic vs Advanced flag, effect (immediate / next run / restart), risk (normal / careful / dangerous) and control hint (switch,
 select, slider, duration, chips, model, secret, json, …) live in `packages/shared/src/config/meta.ts`
 (`SETTINGS_META`, keyed by path patterns where `*` matches one segment; `settingMeta(path)`, `settingsIndex()`).
 It is the single source for the settings UI, its search and CLI help. `meta.test.ts` enforces it: every leaf of

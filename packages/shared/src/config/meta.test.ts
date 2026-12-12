@@ -180,7 +180,11 @@ describe('setting metadata (task 546)', () => {
   it('shows parallel.tests (VM-183, VM-1608): a select, default beside_dev', () => {
     const entry = settingsIndex().find((e) => e.path === 'parallel.tests');
     expect(entry).toMatchObject({ default: 'beside_dev' });
-    expect(settingMeta('parallel.tests')).toMatchObject({ group: 'resources', control: { kind: 'select' } });
+    expect(settingMeta('parallel.tests')).toMatchObject({
+      group: 'cadence',
+      subgroup: 'tests',
+      control: { kind: 'select' },
+    });
     expect(DEFAULT_CONFIG.parallel.tests).toBe('beside_dev');
     expect(settingsIndex().some((e) => e.path === 'parallel.concurrent_test')).toBe(false);
   });
@@ -189,7 +193,7 @@ describe('setting metadata (task 546)', () => {
     const entry = settingsIndex().find((e) => e.path === 'parallel.test_sessions');
     expect(entry).toMatchObject({ default: 1 });
     expect(settingMeta('parallel.test_sessions')).toMatchObject({
-      group: 'resources',
+      group: 'cadence',
       control: { kind: 'slider', min: 1, max: 8 },
     });
     expect(DEFAULT_CONFIG.parallel.test_sessions).toBe(1);

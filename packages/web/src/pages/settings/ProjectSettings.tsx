@@ -19,6 +19,7 @@ import { displayValue, PROJECT_CONFIG_SECTIONS, rowsOf, showValue } from '../../
 import { ConfigSaveBar, SettingsSubNav, useConfigEditing, type ConfigEditing } from '../../ui/ConfigEditor.js';
 import { SettingsGroups } from './SettingsGroups.js';
 import { configValue } from './GeneralSettings.js';
+import { CycleLiveLine, ParallelismNote } from './WorkCycle.js';
 import type { ConfigRow } from '../../ui/config.js';
 import { SettingsSearch } from '../../ui/SettingsSearch.js';
 import { DangerSwitches } from '../../ui/DangerSwitches.js';
@@ -335,6 +336,15 @@ function General({
           sectionHref={(s) => `${base}?section=${s}`}
           dangerHref={`${base}?section=danger`}
           inheritHref={(path) => `/settings?setting=${encodeURIComponent(path)}`}
+          subgroupNotes={{
+            cycle: <CycleLiveLine projectId={project.id} />,
+            parallelism: (
+              <ParallelismNote
+                lanesHref={`/projects/${encodeURIComponent(project.slug)}/board?view=lanes`}
+                clusterCap={configValue(rows, editing, 'cluster.max_parallel_runs')}
+              />
+            ),
+          }}
           hints={{
             'config_sync.enabled': (
               <ConfigSyncPanel
