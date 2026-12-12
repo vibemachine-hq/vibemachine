@@ -9,6 +9,7 @@
  */
 import type { CYCLE_LENGTH_BUCKETS } from '@vibem/shared';
 import {
+  OWNER_CHECK_VERIFIED_IN,
   type CycleStats,
   footprintOverlap,
   hotFiles,
@@ -22,6 +23,7 @@ import {
 import type {
   CycleMergedTaskRow,
   CycleMergeRow,
+  CycleOwnerCheckRow,
   CyclePerTaskRow,
   CycleRunRow,
   CycleTaskMoveRow,
@@ -274,6 +276,8 @@ export function cycleStats(
     done?: readonly { started_at: string; done_at: string }[];
     /** Tasks with per-task merge records (VM-1610). */
     mergedTasks?: readonly CycleMergedTaskRow[];
+    /** Owner checks answered in the window (VM-1662). */
+    ownerChecks?: readonly CycleOwnerCheckRow[];
   },
 ): CycleStats {
   const { runs, merges, moves } = rows;
@@ -317,7 +321,32 @@ export function cycleStats(
       : null,
     // Recorded by a later workflow v2 task: null until then.
     dev_idle_minutes: null,
+    owner_checks: ownerCheckStats(rows.ownerChecks ?? []),
     footprints: footprintStats(window, rows.mergedTasks ?? []),
+  };
+}
+
+/** Owner checks answered failed, overall and by where the run checked them first (VM-1662). */
+export function ownerCheckStats(rows: readonly CycleOwnerCheckRow[]): CycleStats['owner_checks'] {
+  type Place = CycleStats['owner_checks']['by_verified_in'][number]['verified_in'];
+  const places = new Map<Place, { answered: number; failed: number }>();
+  for (const r of rows) {
+    const place: Place = (OWNER_CHECK_VERIFIED_IN as readonly string[]).includes(r.verified_in ?? '')
+      ? (r.verified_in as Place)
+      : 'unknown';
+    const p = places.get(place) ?? { answered: 0, failed: 0 };
+    p.answered += 1;
+    if (r.failed) p.failed += 1;
+    places.set(place, p);
+  }
+  const failed = rows.filter((r) => r.failed).length;
+  return {
+    answered: rows.length,
+    failed,
+    failed_rate: ratio(failed, rows.length),
+    by_verified_in: [...OWNER_CHECK_VERIFIED_IN, 'unknown' as const]
+      .filter((v) => places.has(v))
+      .map((v) => ({ verified_in: v, ...places.get(v)! })),
   };
 }
 
@@ -336,5 +365,6 @@ export function projectCycleStats(
     perTask: repo.perTaskMerges(projectId, window.since, window.until),
     done: repo.doneTasks(projectId, window.since, window.until),
     mergedTasks: repo.mergedTasks(projectId),
+    ownerChecks: repo.ownerChecks(projectId, window.since, window.until),
   });
 }

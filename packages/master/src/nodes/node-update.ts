@@ -589,7 +589,16 @@ export class NodeUpdates {
     const current = repos.nodes.get(node.id);
     if (current?.status === 'ready')
       repos.nodes.setState(node.id, { status: 'cordoned', cordon_reason: 'image_update' });
-    const active = () => ACTIVE.flatMap((status) => repos.runs.list({ node_id: node.id, status }));
+    // Docker runs the node re-adopts after its restart (VM-1661, reported in its heartbeat) go on across the update;
+    // the others (host runs, interactive sessions, Docker-in-run, older nodes) are waited for.
+    const adoptable = () => new Set(repos.nodes.get(node.id)?.last_heartbeat?.adoptable_runs ?? []);
+    const all = () => ACTIVE.flatMap((status) => repos.runs.list({ node_id: node.id, status }));
+    const active = () => {
+      const keep = adoptable();
+      return all().filter((r) => !keep.has(r.id));
+    };
+    const across = all().length - active().length;
+    if (across > 0) ctx.log(`${across} run(s) go on across the update: the restarted node re-adopts their containers`);
     if (force) {
       const n = active().length;
       if (n) ctx.log(`force: not waiting for ${n} active run(s); they end with the node container`);

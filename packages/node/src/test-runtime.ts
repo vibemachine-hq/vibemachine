@@ -5,6 +5,9 @@
  * limits can take runs. The workspace is an empty directory (no clone) and provider CLIs are "installed" as a version
  * stamp. Refused unless `VIBEM_TESTING=1` is set too: a production node never fakes its runs by a stray variable.
  * `VIBEM_TEST_FAKE_RUNTIME_DELAY_MS` holds each session that long before its output (placement tests need busy nodes).
+ * `VIBEM_TEST_FAKE_RUNTIME_LINE_MS` spaces its lines (VM-1661: the cluster test restarts the node in the middle; the
+ * sessions live in the data dir, so the restarted node re-adopts them like run containers; `VIBEM_TEST_FAKE_RUNTIME_ADOPT=0`
+ * keeps them in memory: they end with the process, like host runs).
  *
  * `VIBEM_TEST_FAKE_RUNTIME=scripted` (task VM-1546) is the scripted variant: sessions are node child processes
  * ({@link ProcessRuntime}) of the mock provider CLIs (`@vibem/agent-adapters/testkit`, installed as tool version
@@ -14,7 +17,7 @@
  * `VIBEM_TEST_SCRIPTED_<MODE>=<scenario name|path>` replaces a mode's scenario (other modes: `happy`).
  */
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   Runtime,
@@ -32,6 +35,8 @@ export interface FakeRunMode {
   /** The transcript replayed by every session (JSONL lines of the provider's stream). */
   transcript: string;
   delayMs: number;
+  /** Time between the transcript's lines (VM-1661: a session long enough to restart its node in the middle). */
+  lineMs?: number;
 }
 
 /**
@@ -40,7 +45,7 @@ export interface FakeRunMode {
  */
 export function fakeRunMode(
   env: Readonly<Record<string, string | undefined>>,
-): { file: string; delayMs: number } | { scripted: true } | null | Error {
+): { file: string; delayMs: number; lineMs?: number } | { scripted: true } | null | Error {
   const file = env.VIBEM_TEST_FAKE_RUNTIME?.trim();
   if (!file) return null;
   if (env.VIBEM_TESTING !== '1') {
@@ -51,10 +56,27 @@ export function fakeRunMode(
   }
   if (file === SCRIPTED) return { scripted: true };
   const delayMs = Math.max(0, Number(env.VIBEM_TEST_FAKE_RUNTIME_DELAY_MS) || 0);
-  return { file, delayMs };
+  const lineMs = Math.max(0, Number(env.VIBEM_TEST_FAKE_RUNTIME_LINE_MS) || 0);
+  return { file, delayMs, ...(lineMs ? { lineMs } : {}) };
 }
 
-/** A runtime whose sessions print the transcript and exit 0; `stop` ends them early (exit 130). */
+/** A replayed session on disk (VM-1661): its timing, so a restarted node re-adopts it like a run container. */
+interface ReplaySession {
+  id: string;
+  runId: string;
+  labels: Record<string, string>;
+  startedAt: number;
+  delayMs: number;
+  lineMs: number;
+  stopped?: boolean;
+}
+
+/**
+ * A runtime whose sessions print the transcript and exit 0; `stop` ends them early (exit 130). A session is driven by
+ * the clock — line `i` is due `delayMs + i × lineMs` after its start, the exit with the last line — and, with a state
+ * dir, kept on disk until its exit is collected: like a run container it outlives the node process, and the next one
+ * re-adopts it (VM-1661).
+ */
 export class ReplayRuntime implements Runtime {
   readonly name = 'replay';
   readonly capabilities: RuntimeCapabilities = {
@@ -64,48 +86,142 @@ export class ReplayRuntime implements Runtime {
     gpu: false,
     inspect: false,
   };
-  private readonly live = new Map<string, RuntimeInstance>();
+  private readonly live = new Map<string, ReplaySession>();
+  private readonly wakers = new Map<string, Set<() => void>>();
   /** Specs of the sessions started (tests). */
   readonly started: RuntimeSpec[] = [];
+  private readonly lines: string[];
 
-  constructor(private readonly mode: FakeRunMode) {}
+  /** Re-adopts a session of a previous process; only with a state dir (without one the sessions end with the process). */
+  readonly adopt?: (id: string, opts?: { skipLines?: number }) => Promise<RuntimeHandle & { running: boolean }>;
+
+  constructor(
+    private readonly mode: FakeRunMode,
+    private readonly stateDir?: string,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.lines = mode.transcript.split('\n').filter((l) => l.trim());
+    if (stateDir) this.adopt = (id, opts) => this.adoptSession(id, opts);
+  }
 
   async start(spec: RuntimeSpec): Promise<RuntimeHandle> {
     this.started.push(spec);
-    const id = `replay-${spec.runId}`;
-    const instance: RuntimeInstance = { id, runId: spec.runId, state: 'running', labels: { ...spec.labels } };
-    this.live.set(id, instance);
-    let stopped = false;
-    let wake: () => void = () => undefined;
-    const lines = this.mode.transcript.split('\n').filter((l) => l.trim());
-    const delay = this.mode.delayMs;
-    const done = (async (): Promise<RuntimeExit> => {
-      await new Promise<void>((r) => {
-        wake = r;
-        if (delay > 0) setTimeout(r, delay).unref();
-        else r();
-      });
-      return stopped ? { exitCode: 130, killed: true, signal: 'SIGINT' } : { exitCode: 0, killed: false };
-    })();
-    void done.then(() => (instance.state = 'exited'));
+    const session: ReplaySession = {
+      id: `replay-${spec.runId}`,
+      runId: spec.runId,
+      labels: { ...spec.labels },
+      startedAt: this.now(),
+      delayMs: this.mode.delayMs,
+      lineMs: this.mode.lineMs ?? 0,
+    };
+    this.live.set(session.id, session);
+    await this.save(session);
     return {
-      id,
-      async *output() {
-        const exit = await done;
-        if (exit.exitCode === 0) for (const l of lines) yield l;
-      },
-      wait: () => done,
-      async stop() {
-        stopped = true;
-        wake();
-        return done;
-      },
+      ...this.handle(session, 0),
       ...(spec.stdinOpen ? { write: () => true, endInput: () => undefined } : {}),
     };
   }
 
+  private async adoptSession(
+    id: string,
+    opts: { skipLines?: number } = {},
+  ): Promise<RuntimeHandle & { running: boolean }> {
+    const session = this.live.get(id) ?? (await this.load(id));
+    if (!session) throw new Error(`no replay session ${id}`);
+    this.live.set(id, session);
+    return { ...this.handle(session, opts.skipLines ?? 0), running: !this.over(session) };
+  }
+
   async list(): Promise<RuntimeInstance[]> {
-    return [...this.live.values()].filter((i) => i.state === 'running');
+    if (this.stateDir) {
+      for (const name of await readdir(this.stateDir).catch(() => [] as string[])) {
+        const id = name.replace(/\.json$/, '');
+        if (!this.live.has(id)) {
+          const s = await this.load(id);
+          if (s) this.live.set(id, s);
+        }
+      }
+    }
+    return [...this.live.values()]
+      .filter((s) => !this.over(s))
+      .map((s) => ({ id: s.id, runId: s.runId, state: 'running' as const, labels: s.labels }));
+  }
+
+  private end(s: ReplaySession): number {
+    return s.startedAt + s.delayMs + Math.max(0, this.lines.length - 1) * s.lineMs;
+  }
+
+  private over(s: ReplaySession): boolean {
+    return s.stopped === true || this.now() >= this.end(s);
+  }
+
+  /** Waits until `at` or a stop of the session; true when it was not stopped. */
+  private async until(s: ReplaySession, at: number): Promise<boolean> {
+    while (!s.stopped && this.now() < at) {
+      await new Promise<void>((resolve) => {
+        const set = this.wakers.get(s.id) ?? new Set();
+        this.wakers.set(s.id, set);
+        const timer = setTimeout(
+          () => {
+            set.delete(wake);
+            resolve();
+          },
+          Math.min(at - this.now(), 60_000),
+        );
+        timer.unref?.();
+        const wake = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        set.add(wake);
+      });
+    }
+    return !s.stopped;
+  }
+
+  private handle(s: ReplaySession, skip: number): RuntimeHandle {
+    const lines = this.lines;
+    let exited: Promise<RuntimeExit> | undefined;
+    const done = (): Promise<RuntimeExit> =>
+      (exited ??= (async () => {
+        const ok = await this.until(s, this.end(s));
+        this.live.delete(s.id);
+        if (this.stateDir) await rm(join(this.stateDir, `${s.id}.json`), { force: true });
+        return ok ? { exitCode: 0, killed: false } : { exitCode: 130, killed: true, signal: 'SIGINT' };
+      })());
+    const until = this.until.bind(this);
+    return {
+      id: s.id,
+      async *output() {
+        for (let i = skip; i < lines.length; i++) {
+          if (!(await until(s, s.startedAt + s.delayMs + i * s.lineMs))) return;
+          yield lines[i]!;
+        }
+      },
+      wait: done,
+      stop: async () => {
+        s.stopped = true;
+        await this.save(s);
+        for (const wake of this.wakers.get(s.id) ?? []) wake();
+        this.wakers.delete(s.id);
+        return done();
+      },
+    };
+  }
+
+  private async save(s: ReplaySession): Promise<void> {
+    if (!this.stateDir) return;
+    await mkdir(this.stateDir, { recursive: true });
+    await writeFile(join(this.stateDir, `${s.id}.json`), JSON.stringify(s));
+  }
+
+  private async load(id: string): Promise<ReplaySession | undefined> {
+    if (!this.stateDir || !/^replay-[0-9A-Z]+$/.test(id)) return undefined;
+    try {
+      return JSON.parse(await readFile(join(this.stateDir, `${id}.json`), 'utf8')) as ReplaySession;
+    } catch {
+      return undefined;
+    }
   }
 }
 
@@ -146,8 +262,12 @@ export const replayTools: { registry: ToolRegistry; installer: ToolInstaller } =
 };
 
 /** Reads the transcript of the replay mode. */
-export async function loadFakeRunMode(mode: { file: string; delayMs: number }): Promise<FakeRunMode> {
-  return { transcript: await readFile(mode.file, 'utf8'), delayMs: mode.delayMs };
+export async function loadFakeRunMode(mode: { file: string; delayMs: number; lineMs?: number }): Promise<FakeRunMode> {
+  return {
+    transcript: await readFile(mode.file, 'utf8'),
+    delayMs: mode.delayMs,
+    ...(mode.lineMs ? { lineMs: mode.lineMs } : {}),
+  };
 }
 
 /** `VIBEM_TEST_FAKE_RUNTIME=scripted`: the scripted replay mode (task VM-1546). */

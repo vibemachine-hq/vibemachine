@@ -1017,6 +1017,8 @@ export const flakyTests = sqliteTable(
     last_seen_at: text('last_seen_at').notNull(),
     /** Runs that reported it, newest last (at most `FLAKY_RUNS_KEPT`). */
     runs: json<string[]>('runs').notNull(),
+    /** When it was reported, oldest first (at most `FLAKY_SEEN_KEPT`; VM-1671: the trend per day). */
+    seen: json<string[]>('seen').notNull().default([]),
     last_error: text('last_error'),
     /** The one task of this test; a closed one is replaced by a fresh task at the next occurrence. */
     task_id: text('task_id').references(() => tasks.id, { onDelete: 'set null' }),

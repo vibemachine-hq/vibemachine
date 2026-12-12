@@ -430,8 +430,9 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'Model policy rules',
       description:
         'Ordered rules that adjust provider, model or effort for one run; the first rule whose conditions all hold ' +
-        'wins (modes, providers, task types, labels, attempts, share of the daily budget spent). Defaults raise effort ' +
-        'for retries and architecture work and pick a cheaper model for chores and small tasks.',
+        'wins (modes, providers, task types, labels, sizes, attempts, share of the daily budget spent). Defaults raise ' +
+        'effort for retries, architecture work and size L, pick a stronger model for research and design tasks and a ' +
+        'cheaper one for size S.',
       control: { kind: 'policy_rules' },
       effect: 'next_run',
       related: ['model_policy.providers', 'budget.daily_usd'],
@@ -1619,7 +1620,8 @@ export const SETTINGS_META: Readonly<Record<string, SettingMeta>> = {
       label: 'MCP servers ({1})',
       description:
         'MCP servers from the catalog that {1} sessions get, e.g. context7, gitea or playwright; vibem is the ' +
-        'built-in VibeMachine server. Fewer servers keep prompts smaller.',
+        'built-in VibeMachine server. Fewer servers keep prompts smaller. While a list is the default one, its gitea ' +
+        'server follows the repo host: kept for a Gitea host, left out otherwise.',
       control: chips(),
     },
     'skills.*': {

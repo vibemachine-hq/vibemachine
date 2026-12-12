@@ -33,12 +33,14 @@ export function flakyTestRepository({ db, newId, now }: RepoContext) {
       return db.select().from(flakyTests).where(eq(flakyTests.task_id, taskId)).all();
     },
 
-    insert(row: Omit<FlakyTestRow, 'id' | 'first_seen_at' | 'last_seen_at'> & { at?: string }): FlakyTestRow {
+    insert(
+      row: Omit<FlakyTestRow, 'id' | 'first_seen_at' | 'last_seen_at' | 'seen'> & { at?: string; seen?: string[] },
+    ): FlakyTestRow {
       const at = row.at ?? now();
       const { at: _at, ...rest } = row;
       return db
         .insert(flakyTests)
-        .values({ ...rest, id: newId(), first_seen_at: at, last_seen_at: at })
+        .values({ seen: [], ...rest, id: newId(), first_seen_at: at, last_seen_at: at })
         .returning()
         .get();
     },

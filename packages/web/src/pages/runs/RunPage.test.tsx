@@ -457,3 +457,36 @@ describe('per-task merges on the run page (VM-1648)', () => {
     expect(html).not.toContain('fff0000');
   });
 });
+
+describe('Details › Setup: why this model (VM-1674)', () => {
+  const details = (r: Run) =>
+    renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <StaticRouter location="/">
+          <RunDetails run={r} project={project} />
+        </StaticRouter>
+      </QueryClientProvider>,
+    );
+  const withStamps = (stamps: Record<string, unknown>) =>
+    ({ ...ended, stamps: { ...(ended as Run).stamps, ...stamps } }) as unknown as Run;
+
+  it('shows the reason and the deciding rule with its conditions and change', () => {
+    const html = details(
+      withStamps({
+        model_reason: 'size S: cheaper model',
+        model_rule: 'rule 5: modes dev · sizes S · providers claude → model claude-sonnet-5-5',
+      }),
+    );
+    expect(html).toContain('Why this model');
+    expect(html).toContain('size S: cheaper model');
+    expect(html).toMatch(
+      /data-testid="model-rule">rule 5: modes dev · sizes S · providers claude → model claude-sonnet-5-5</,
+    );
+  });
+
+  it('the mode profile alone: the reason without a rule line', () => {
+    const html = details(withStamps({ model_reason: 'mode profile', model_rule: null }));
+    expect(html).toContain('Why this model');
+    expect(html).not.toContain('data-testid="model-rule"');
+  });
+});

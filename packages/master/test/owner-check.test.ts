@@ -13,6 +13,9 @@ import { FakeGitProvider } from '../src/git/index.js';
 import { TAKEN_NOTE, takeMessage } from '../src/inbox/service.js';
 import { memoryDb } from './db.js';
 
+/** Run evidence every owner check carries (task VM-1662). */
+const EV = { verified_in: 'docker', evidence: 'run log: Tests 3 passed', left_for_owner: 'real Pi' } as const;
+
 let mdb: MasterDatabase;
 let app: FastifyInstance;
 let tokens: TokenService;
@@ -74,6 +77,9 @@ describe('owner checks (task VM-113)', () => {
       {
         steps: 'Run `scripts/gitea-it.sh` on the host; it must end with "1 passed".',
         verified: 'Unit tests pass; docker is not available in the run (`docker ps`: command not found).',
+        verified_in: 'test_machine',
+        evidence: 'artifact 01M9TESTARTIFACT (the IT log of the test machine)',
+        left_for_owner: 'the real Gitea on the host',
       },
       test,
     );
@@ -89,6 +95,14 @@ describe('owner checks (task VM-113)', () => {
     expect(item.options.map((o) => o.key)).toEqual(['done', 'failed']);
     expect(item.context).toContain('scripts/gitea-it.sh');
     expect(item.context).toContain('docker is not available in the run');
+    // Run evidence (task VM-1662): its own section, read by the inbox card; the event carries the place.
+    expect(item.context).toContain(
+      '## Evidence\n- Verified in: test_machine\n- Reference: artifact 01M9TESTARTIFACT (the IT log of the test machine)\n- Left for the owner: the real Gitea on the host',
+    );
+    const moved = mdb.repos.events
+      .list({ type: 'task.updated', task_id: t.id, limit: 10 })
+      .find((e) => (e.data as { action?: string }).action === 'wait_owner');
+    expect(moved?.data).toMatchObject({ verified_in: 'test_machine', left_for_owner: 'the real Gitea on the host' });
     // From a running run the master tried to push its branch (task VM-276): no node here, so the item says so.
     expect(item.context).toMatch(/## How to get this build\nThe run's work could not be pushed: /);
     expect(item.context.trimEnd()).toMatch(/Answer \*\*Done\*\*[^\n]*$/);
@@ -107,7 +121,12 @@ describe('owner checks (task VM-113)', () => {
   it('Failed sends the task back to ready with the note (attempts + 1); only in_progress/review tasks can wait', async () => {
     const t = await inReview('flash the board');
     const waiting = (
-      await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Flash it and watch the LED' }, runToken('dev'))
+      await call<Task>(
+        'POST',
+        `/tasks/${t.key}/wait-owner`,
+        { steps: 'Flash it and watch the LED', ...EV },
+        runToken('dev'),
+      )
     ).body;
     await call('POST', `/inbox/${waiting.waiting_on}/answer`, { option: 'failed', text: 'LED stays dark' });
     const back = mdb.repos.tasks.get(t.id)!;
@@ -115,16 +134,50 @@ describe('owner checks (task VM-113)', () => {
     expect(back.handoff).toContain('Owner check failed: LED stays dark');
 
     const ready = (await call<Task>('POST', '/projects/sync-music/tasks', { title: 'not started' })).body;
-    const refused = await call('POST', `/tasks/${ready.key}/wait-owner`, { steps: 'x' });
+    const refused = await call('POST', `/tasks/${ready.key}/wait-owner`, { steps: 'x', ...EV });
     expect([refused.status, refused.body.error?.code]).toEqual([409, 'invalid_transition']);
-    expect((await call('POST', `/tasks/${t.key}/wait-owner`, { steps: '  ' })).status).toBe(400);
+    expect((await call('POST', `/tasks/${t.key}/wait-owner`, { steps: '  ', ...EV })).status).toBe(400);
+  });
+});
+
+describe('owner checks need run evidence (task VM-1662)', () => {
+  it('refuses a check without verified_in, its evidence or reason, or left_for_owner (400 with a hint)', async () => {
+    const t = await inReview('evidence first');
+    const dev = runToken('dev');
+    const refuse = async (body: Record<string, unknown>, hint: RegExp) => {
+      const res = await call('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Plug in the Pi', ...body }, dev);
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(res.body.error?.code).toBe('validation_failed');
+      expect(JSON.stringify(res.body)).toMatch(hint);
+    };
+    await refuse({ left_for_owner: 'real Pi' }, /verified_in is required: where the run checked it first/);
+    await refuse({ verified_in: 'vibes', left_for_owner: 'real Pi' }, /docker, test_machine, fixtures or none/);
+    await refuse({ verified_in: 'docker', left_for_owner: 'real Pi' }, /needs evidence: an artifact or run-log/);
+    await refuse({ verified_in: 'none', left_for_owner: 'real Pi' }, /none needs a reason/);
+    await refuse({ verified_in: 'fixtures', evidence: 'fixtures/x.json' }, /left_for_owner is required/);
+    await refuse({ verified_in: 'fixtures', evidence: 'fixtures/x.json', left_for_owner: ' ' }, /left_for_owner/);
+    expect(mdb.repos.tasks.get(t.id)!.status).toBe('review');
+
+    // none with a reason is a check the card flags as not verified in a run.
+    const ok = await call<Task>(
+      'POST',
+      `/tasks/${t.key}/wait-owner`,
+      { steps: 'Plug in the Pi', verified_in: 'none', reason: 'needs the USB camera', left_for_owner: 'the camera' },
+      dev,
+    );
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(mdb.repos.inbox.get(ok.body.waiting_on!)!.context).toContain(
+      '## Evidence\n- Verified in: none\n- Why not: needs the USB camera\n- Left for the owner: the camera',
+    );
   });
 });
 
 describe('owner checks answered by controllers (task VM-460)', () => {
   it('a controller answers an owner check only with evidence; the owner may answer without', async () => {
     const t = await inReview('host check');
-    const waiting = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it' }, runToken('dev'))).body;
+    const waiting = (
+      await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it', ...EV }, runToken('dev'))
+    ).body;
     const ctl = tokens.create({ scope: `controller:${project.id}` }).secret;
     const bare = await call('POST', `/inbox/${waiting.waiting_on}/answer`, { option: 'done' }, ctl);
     expect(bare.status).toBe(400);
@@ -144,13 +197,15 @@ describe('owner checks answered by controllers (task VM-460)', () => {
 
     // The owner's own answer needs no text (unchanged).
     const t2 = await inReview('second');
-    const w2 = (await call<Task>('POST', `/tasks/${t2.key}/wait-owner`, { steps: 'Look' }, runToken('dev'))).body;
+    const w2 = (await call<Task>('POST', `/tasks/${t2.key}/wait-owner`, { steps: 'Look', ...EV }, runToken('dev')))
+      .body;
     expect((await call('POST', `/inbox/${w2.waiting_on}/answer`, { option: 'done' })).status).toBe(200);
   });
 
   it('take: only in danger mode, only owner checks, owner scope', async () => {
     const t = await inReview('take me');
-    const w = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it' }, runToken('dev'))).body;
+    const w = (await call<Task>('POST', `/tasks/${t.key}/wait-owner`, { steps: 'Run it', ...EV }, runToken('dev')))
+      .body;
     const off = await call('POST', `/inbox/${w.waiting_on}/take`);
     expect(off.status).toBe(409);
     expect(off.body.error?.code).toBe('conflict');

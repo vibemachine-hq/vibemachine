@@ -24,6 +24,7 @@ const empty: CycleStats = {
   fallback_merge_tasks: null,
   cycle_time_hours: null,
   dev_idle_minutes: null,
+  owner_checks: { answered: 0, failed: 0, failed_rate: null, by_verified_in: [] },
   footprints: { hot_files: ['docs/CONFIG.md'], parallel: null },
 };
 
@@ -46,6 +47,15 @@ const full: CycleStats = {
   per_task_merges: { merges: 25, conflicts: 3, rate: 0.12, attempts_over_one: 2, latency_minutes: none },
   fallback_merge_tasks: { count: 1, per_week: 1 },
   cycle_time_hours: { median: 3.5, p75: 5, p90: 8, max: 12 },
+  owner_checks: {
+    answered: 10,
+    failed: 1,
+    failed_rate: 0.1,
+    by_verified_in: [
+      { verified_in: 'test_machine', answered: 6, failed: 0 },
+      { verified_in: 'unknown', answered: 4, failed: 1 },
+    ],
+  },
   footprints: {
     hot_files: ['docs/CONFIG.md', 'docs/SPEC.md'],
     parallel: {
@@ -84,6 +94,9 @@ describe('work cycle metrics (VM-1649)', () => {
     expect(rows['Review → verified']).toBe('median 1.2 h, p90 2.6 h · 30 verified, 2 rejected');
     expect(rows['Dev runs']).toBe('12 · median 31 min · 3.5 tasks each');
     expect(rows['Footprint predictions']).toBe('precision 50 %, recall 67 % over 9 parallel pairs');
+    // VM-1662: owner checks answered failed, by where the run checked them first.
+    expect(rows['Owner checks failed']).toBe('10 % (1 of 10) · test machine 0/6, unknown 1/4');
+    expect(text).toContain('Owner checks failed: none answered');
   });
 
   it('renders collapsed with the summary from the cached stats', () => {

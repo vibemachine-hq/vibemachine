@@ -47,6 +47,36 @@ const code = (fn: () => unknown): string => {
   return 'ok';
 };
 
+describe('SessionSecrets.forRun adopt (VM-1661)', () => {
+  it('a restarted node re-adopting a running run: sources hear it; only for an active run of that node', () => {
+    const t = fixture();
+    const seen: unknown[] = [];
+    const sessions = new SessionSecrets({
+      repos: t.db.repos,
+      vault: t.vault,
+      events: { publish: t.publish } as unknown as EventBus,
+      sources: [
+        (r) => {
+          seen.push(r);
+          return r.adopt ? ({} as Record<string, string>) : { VIBEM_TOKEN: 'fresh' };
+        },
+      ],
+    });
+    t.db.repos.runs.update(t.run.id, { status: 'running' } as never);
+    const env = sessions.forRun(t.node.id, t.run.id, { secure: true }, { adopt: true });
+    expect(env).toEqual({ API_KEY: 'demo-api-key-value' });
+    expect(seen).toEqual([{ id: t.run.id, project_id: t.project.id, node_id: t.node.id, adopt: true }]);
+    const event = t.publish.mock.calls.at(-1)![0] as { summary: string; data: { adopt?: boolean } };
+    expect(event.data.adopt).toBe(true);
+    expect(event.summary).toMatch(/re-adopted after a node restart/);
+    // Another node, an ended run (the master gave it up meanwhile), an unknown id: refused.
+    expect(code(() => sessions.forRun(t.other.id, t.run.id, { secure: true }, { adopt: true }))).toBe('404 not_found');
+    expect(code(() => sessions.forRun(t.node.id, 'NOPE', { secure: true }, { adopt: true }))).toBe('404 not_found');
+    t.db.repos.runs.update(t.run.id, { status: 'lost' } as never);
+    expect(code(() => sessions.forRun(t.node.id, t.run.id, { secure: true }, { adopt: true }))).toBe('403 forbidden');
+  });
+});
+
 describe('SessionSecrets.forRun (task 214)', () => {
   it('delivers the project-scoped secrets plus source env to the run on its node; global and other projects stay', () => {
     const t = fixture();
@@ -93,7 +123,7 @@ describe('SessionSecrets.forRun (task 214)', () => {
     expect(code(() => t.sessions.forRun(t.node.id, '01J00000000000000000000000', { secure: true }))).toBe(
       '404 not_found',
     );
-    t.db.repos.runs.update(t.run.id, { status: 'running' });
+    t.db.repos.runs.update(t.run.id, { status: 'running' } as never);
     expect(code(() => t.sessions.forRun(t.node.id, t.run.id, { secure: true }))).toBe('ok');
     for (const status of ['queued', 'succeeded', 'failed', 'stopped', 'lost'] as const) {
       t.db.repos.runs.update(t.run.id, { status });

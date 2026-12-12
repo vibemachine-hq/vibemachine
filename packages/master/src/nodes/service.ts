@@ -186,6 +186,8 @@ export interface NodeServiceOptions {
     nodeId: string,
     runId: string,
     channel: NodeChannelInfo,
+    /** A restarted node re-adopts the running run (VM-1661): no new run token. */
+    opts?: { adopt?: boolean },
   ) => Record<string, string> | Promise<Record<string, string>>;
   /** Stores `run.event` transcripts (task 39); without it run events are acknowledged and dropped. */
   transcripts?: Pick<TranscriptService, 'ingest'>;
@@ -2653,7 +2655,7 @@ export class NodeService {
       return;
     }
     if (msg.type === 'secrets.request') {
-      this.onSecretsRequest(nodeId, conn, msg.request_id, msg.run_id);
+      this.onSecretsRequest(nodeId, conn, msg.request_id, msg.run_id, msg.adopt === true);
       return;
     }
     if (msg.type === 'command.progress') {
@@ -2718,7 +2720,7 @@ export class NodeService {
   }
 
   /** Answers `secrets.request`: the run's session env, or an error code — never a partial env. */
-  private onSecretsRequest(nodeId: string, conn: Connection, requestId: string, runId: string): void {
+  private onSecretsRequest(nodeId: string, conn: Connection, requestId: string, runId: string, adopt = false): void {
     const fail = (err: unknown) => {
       const code = err instanceof HttpError ? err.code : 'failed';
       const message = err instanceof HttpError ? err.message : 'secrets could not be read';
@@ -2730,7 +2732,9 @@ export class NodeService {
     let env: Record<string, string> | Promise<Record<string, string>>;
     try {
       if (!this.opts.sessionSecrets) throw new HttpError(403, 'forbidden', 'this master does not deliver secrets');
-      env = this.opts.sessionSecrets(nodeId, runId, conn.channel);
+      env = adopt
+        ? this.opts.sessionSecrets(nodeId, runId, conn.channel, { adopt: true })
+        : this.opts.sessionSecrets(nodeId, runId, conn.channel);
     } catch (err) {
       fail(err);
       return;

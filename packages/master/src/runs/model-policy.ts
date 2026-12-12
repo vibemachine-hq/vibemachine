@@ -16,6 +16,30 @@ export interface ModelChoice {
   model: string;
   effort: Effort;
   reason: string;
+  /**
+   * The `model_policy.rules` entry that decided the choice (VM-1674), as its position, conditions and change:
+   * `rule 4: modes dev · sizes S · providers claude → model claude-sonnet-5-5`. Absent when no rule decided it (the
+   * mode profile, or a lane model, task override or limit fallback replaced the rule's choice).
+   */
+  rule?: string;
+}
+
+/** A rule as one line for the run page (VM-1674): `rule <n>: <conditions> → <change>`. */
+export function ruleText(rule: Rule, index: number): string {
+  const w = rule.when as Record<string, unknown>;
+  const when = Object.entries(w)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) =>
+      k === 'min_budget_pct'
+        ? `≥ ${String(v)} % of the daily budget`
+        : k === 'min_attempts'
+          ? `attempts ≥ ${String(v)}`
+          : `${k} ${Array.isArray(v) ? v.join(', ') : String(v)}`,
+    );
+  const set = Object.entries(rule.set as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .map(([k, v]) => `${k} ${String(v)}`);
+  return `rule ${index + 1}: ${when.join(' · ') || 'always'} → ${set.join(', ') || 'no change'}`;
 }
 
 export interface ModelPolicyInput {
@@ -47,7 +71,8 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
     effort: profile.effort,
     reason: 'mode profile',
   };
-  const rule = policy.rules.find((r) => matches(r, i, c.provider));
+  const index = policy.rules.findIndex((r) => matches(r, i, c.provider));
+  const rule = index >= 0 ? policy.rules[index] : undefined;
   if (rule) {
     if (rule.set.provider && rule.set.provider !== c.provider) {
       const p = policy.providers[rule.set.provider];
@@ -58,11 +83,13 @@ export function chooseModel(i: ModelPolicyInput): ModelChoice {
       ...(rule.set.model ? { model: rule.set.model } : {}),
       ...(rule.set.effort ? { effort: rule.set.effort } : {}),
       reason: rule.reason,
+      rule: ruleText(rule, index),
     };
   }
-  if (i.laneModel) c = { ...c, model: i.laneModel.model, reason: `lane ${i.laneModel.lane} model` };
+  const { rule: _rule, ...unruled } = c;
+  if (i.laneModel) c = { ...unruled, model: i.laneModel.model, reason: `lane ${i.laneModel.lane} model` };
   const override = i.task?.model_override?.[i.mode];
-  if (override) c = { ...c, model: override, reason: `task model_override (${override})` };
+  if (override) c = { ...unruled, model: override, reason: `task model_override (${override})` };
   c = fitModel(c, policy);
   const byPolicy = i.config.limits.on_limit === 'fallback';
   if (i.usable && !i.usable(c.provider) && (byPolicy || i.fallbackAllowed?.(c.provider))) {

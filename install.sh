@@ -27,8 +27,10 @@
 #                     (vibemachine-<version>-linux-<arch>.tar.gz), checks its .sha256 and runs its own installer;
 #                     --role master installs the master with its node (master+node), node a node. Runs go into Docker
 #                     containers: Docker Engine is installed for that (apt docker.io) unless it is there or --no-docker
-#                     (then runs use the host runtime, systemd units: weaker isolation). --memory-max <size> and
-#                     --user <user> go to the bundle's installer; --uninstall [--purge] removes a native install
+#                     (then runs need the host runtime: systemd units started by root services, weaker isolation,
+#                     only with --user root --allow-root-runs). The services run as the system user vibemachine
+#                     (VM-1665); --memory-max <size>, --user <user> and --allow-root-runs go to the bundle's installer;
+#                     --uninstall [--purge] removes a native install
 #   --update          update the install on this machine in place (VM-1485), Docker or native, master or node: found
 #                     from what is installed (--dir or --native pick one). To --version, else the newest release of
 #                     --channel stable (default) or prerelease (nightlies and release candidates too). Docker: the
@@ -79,6 +81,7 @@ native=0
 no_docker=0
 memory_max=""
 svc_user=""
+allow_root_runs=0
 update=0
 channel=""
 force=0
@@ -107,6 +110,7 @@ while [ $# -gt 0 ]; do
     --no-docker) no_docker=1; shift ;;
     --memory-max) need_value "$@"; memory_max="$2"; shift 2 ;;
     --user) need_value "$@"; svc_user="$2"; shift 2 ;;
+    --allow-root-runs) allow_root_runs=1; shift ;;
     --no-start) no_start=1; shift ;;
     --uninstall) uninstall=1; shift ;;
     --purge) purge=1; shift ;;
@@ -345,7 +349,7 @@ if [ "$native" = 1 ]; then
   if command -v docker >/dev/null 2>&1; then
     say "Docker found: runs go into containers."
   elif [ "$no_docker" = 1 ]; then
-    say "No Docker (--no-docker): runs use the host runtime (systemd units, weaker isolation than containers)."
+    say "No Docker (--no-docker): runs need the host runtime (--user root --allow-root-runs; weaker isolation)."
   elif command -v apt-get >/dev/null 2>&1; then
     step "Installing Docker Engine for the runs (apt docker.io; --no-docker skips it)"
     if DEBIAN_FRONTEND=noninteractive apt-get update -q >/dev/null &&
@@ -353,11 +357,11 @@ if [ "$native" = 1 ]; then
       [ "$no_start" = 1 ] || systemctl enable --now docker >/dev/null 2>&1 || true
       say "Docker $(docker --version 2>/dev/null | sed 's/^Docker version //; s/,.*//'): runs go into containers."
     else
-      say "warning: installing docker.io failed: runs use the host runtime (systemd units, weaker isolation)."
+      say "warning: installing docker.io failed: runs need Docker, or the host runtime (--user root --allow-root-runs)."
     fi
   else
-    say "No Docker and no apt-get: runs use the host runtime (systemd units, weaker isolation)."
-    say "For containers install Docker Engine (https://docs.docker.com/engine/install/) and restart vibemachine-node."
+    say "No Docker and no apt-get: runs need Docker, or the host runtime (--user root --allow-root-runs)."
+    say "For containers install Docker Engine (https://docs.docker.com/engine/install/) and run this installer again (it adds the service user to the docker group)."
   fi
 
   get_bundle "$prefix"
@@ -367,6 +371,7 @@ if [ "$native" = 1 ]; then
   set -- --role "$nrole"
   [ "$nrole" = node ] || set -- "$@" --port "$port"
   [ -z "$svc_user" ] || set -- "$@" --user "$svc_user"
+  [ "$allow_root_runs" = 0 ] || set -- "$@" --allow-root-runs
   [ -z "$memory_max" ] || set -- "$@" --memory-max "$memory_max"
   [ -z "$master_url" ] || set -- "$@" --master "$master_url"
   [ -z "$join_token" ] || set -- "$@" --token "$join_token"

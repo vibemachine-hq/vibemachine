@@ -200,6 +200,24 @@ export class HealthItems {
   }
 
   /**
+   * Replaces the open item's context with the latest facts, its episode kept (VM-1672: a grouped item that gains or
+   * loses a member). Quiet like a reopen: the UI hears `inbox.updated`, nobody is notified. Null when none is open.
+   */
+  refresh(key: string, context: string): InboxItem | null {
+    const open = this.open(key);
+    if (!open) return null;
+    const item = this.opts.repos.inbox.update(open.id, { context: withEpisode(context, readEpisode(open)) }) ?? open;
+    this.opts.events?.publish({
+      type: 'inbox.updated',
+      actor: 'system',
+      ...(item.project_id ? { project_id: item.project_id } : {}),
+      summary: item.title,
+      data: item as unknown as JsonObject,
+    });
+    return item;
+  }
+
+  /**
    * Ends the episode: the open item is resolved with "recovered after <duration>" (null when none was open).
    * `openedBefore` (ms, task VM-352): resolve only an item opened before then — a check whose facts were read at that
    * time says nothing about an outage that started later (the item stays open, null is returned).

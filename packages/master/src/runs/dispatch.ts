@@ -71,7 +71,7 @@ import { GLOBAL_CONTROLLER_HARNESS } from './global-controller.js';
 import { HARNESS_DEFAULTS } from '../prompts/harness.js';
 import { outsideWritePaths, projectConfigOf } from './side-modes.js';
 import { sessionMcpEnv } from '../mcp/catalog.js';
-import { nodeInstallable, usableWithGit } from '../mcp/service.js';
+import { nodeInstallable, repoHostMcp, usableWithGit } from '../mcp/service.js';
 import { entryRunInstalls } from '../tools/preinstall.js';
 import type { SkillService } from '../skills/service.js';
 import type { ProjectGit } from '../git/providers.js';
@@ -924,7 +924,19 @@ export class NodeRunDispatcher implements RunDispatcher {
    * Session env added by the master for a run (a `SessionSecretSource`): a fresh run-scoped API token (older tokens of
    * the run are revoked, so a re-request does not pile them up) and the run's identity.
    */
-  sessionEnv(run: { id: string; project_id: string; node_id: string }): Record<string, string> {
+  sessionEnv(run: { id: string; project_id: string; node_id: string; adopt?: boolean }): Record<string, string> {
+    // A restarted node re-adopts the running session (VM-1661): it keeps the token it holds; the node gets the rest
+    // (git credentials, identity) for post-run git and redaction.
+    if (run.adopt) {
+      const project = this.opts.repos.projects.get(run.project_id);
+      const global = this.opts.repos.runs.get(run.id)?.mode === 'controller' && project?.internal === true;
+      return {
+        ...this.gitEnv.get(run.id),
+        VIBEM_RUN_ID: run.id,
+        VIBEM_NODE: run.node_id,
+        ...(project && !global ? { VIBEM_PROJECT: project.slug } : {}),
+      };
+    }
     this.opts.tokens.revokeRunTokens(run.id);
     // A project controller acts with the controller scope of its project (SPEC §10, task 76), the global controller
     // (the internal project's controller, task 77) with `controller:global`; other runs are run-scoped.
@@ -1567,8 +1579,10 @@ export class NodeRunDispatcher implements RunDispatcher {
 
   /** Enabled MCP entries of the run's mode it may use (provider, project scope). */
   private mcpServers(run: Run, projectId: string, mcp: readonly string[]): McpServer[] {
+    // The default list's repo host server follows the project's repo host (VM-1666).
+    const names = repoHostMcp(run.mode, mcp, this.git(projectId)?.name).names;
     return (
-      [...new Set(mcp)]
+      [...new Set(names)]
         .map((name) => this.opts.repos.mcpCatalog?.get(name))
         .filter((e): e is McpServer => !!e && e.enabled && mcpServesProvider(e.providers, run.provider))
         .filter((e) => e.scope !== 'project' || e.project_id === projectId)

@@ -33,8 +33,8 @@ describe('vibem mcp', () => {
     const dev = await vibem(['mcp', 'ls', '--mode', 'dev'], { VIBEM_PROJECT: 'demo' });
     expect(dev.out.map((l) => l.split('  ')[0])).toEqual([
       'context7',
-      'gitea',
-      'context: ~0 tokens of tool schemas per session (not checked yet: context7, gitea)',
+      'context: ~0 tokens of tool schemas per session (not checked yet: context7)',
+      "gitea left out of the default list: the repo host is fake; its integration's MCP toggle adds its own server",
     ]);
     // Task 137: checks need a connected node.
     const check = await vibem(['mcp', 'check', 'gitea']);

@@ -100,7 +100,7 @@ jobs:
         run: scripts/gate.sh
         env:
           VIBEM_GATE_CI: '1'
-          VIBEM_GATE_STEPS: install,files,format,lint,typecheck,licence,secrets,public-tree,migrations,audit
+          VIBEM_GATE_STEPS: install,files,format,lint,typecheck,licence,secrets,public-tree,migrations,docs-paths,audit
 
   test:
     name: Nightly unit tests

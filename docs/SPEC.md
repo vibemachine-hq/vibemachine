@@ -200,10 +200,13 @@ one project.
   `previous` links (two releases kept), writes the settings files once (`vibemachine.env` with `VIBEM_DATA_DIR=
   /var/lib/vibemachine/master`, `VIBEM_NODE_DATA`, `VIBEM_WEB_DIR`, `VIBEM_PROBE_DIR`, `VIBEM_CLI_BUNDLE`;
   `vibemachine-node.env` with `VIBEM_NODE_CONFIG`, `VIBEM_NODE_DATA`, `VIBEM_NODE_SPOOL_DIR`), wrappers `vibem`,
-  `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` root or `--user`, created as a
-  system user; `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
+  `vibem-master` (with the master's settings), `vibem-node`, and the units (`User=` the system user `vibemachine` by
+  default, VM-1665, or `--user`, created as a system user — `useradd`, BusyBox `adduser` on Alpine — and put in the
+  `docker` group when there is one; `--user root` writes `VIBEM_HOST_RUNTIME=off` unless `--allow-root-runs`, so root
+  services start no host-runtime runs by accident; `Restart=on-failure`; `MemoryMax` = `--memory-max`, default 1G master / 512M node, VM-672). Role
   `node` joins on the first install (as the service user). Re-running a
-  newer bundle's `install.sh` upgrades (role and user from the installed settings/units) and restarts the units;
+  newer bundle's `install.sh` upgrades (role and user from the installed settings/units; `--user` moves the install
+  to another user, its data chowned) and restarts the units;
   `--uninstall` keeps data and settings, `--purge` removes them and the `--user` system user the install created
   (`VIBEM_INSTALL_USER_CREATED=1` in `install.conf`; a user that existed before stays, VM-670). Without a running
   systemd it installs and prints
@@ -403,9 +406,10 @@ one project.
   shedding); host runs have no live limits and are skipped.
   The node daemon is `vibem-node` (`join`, `run`) from `packages/node`; its config with the node token lives in
   `~/.config/vibemachine/node.json` (0600, `$VIBEM_NODE_CONFIG`). Runs → `lost` after the grace period arrives with
-  the runtime (task 36/39). No session outlives its node process: at start a node removes its orphan run/job
-  containers, the session dirs of runs without a running container and treats spooled transcripts of earlier runs as
-  closed (replayed, then deleted once acknowledged; task 274). **Lost runs' work is salvaged first (task VM-155,
+  the runtime (task 36/39). Only Docker runs outlive their node process (re-adopted at the next start, VM-1661, §6.1
+  step 4): at start a node removes its other orphan run/job containers, the session dirs of runs without a running
+  container and treats spooled transcripts of earlier runs as closed (replayed, then deleted once acknowledged; task
+  274). **Lost runs' work is salvaged first (task VM-155,
   owner 2026-11-30):** while a run's session lives the node keeps its bookkeeping (`<data>/terminals/runs/<id>.json`:
   the run's repos and prepared checkout, never secrets). At the next start such a run's uncommitted changes become a
   `WIP from lost run <id>` commit per writable repo — in a fresh network-less run-image container on the kept checkout,
@@ -963,13 +967,22 @@ answer {option,text,by,at}, thread (messages), created_by, created_at
   page's summary card; what changed joins the day's `updates-applied` item, failures stay `health` items, event
   `node.packages_updated` (node activity).
 - **Owner checks** (task VM-113): an acceptance criterion a run cannot check (host, hardware, the owner's eyes) — after
-  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" [--verified "<what was checked>"]`
-  (`POST /tasks/:id/wait-owner`, from in_progress or review): an `owner_task` item "Owner check needed: <key> <title>"
-  with the steps, options `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
+  trying what the run has — becomes `vibem task wait-owner <KEY> -m "<steps>" --verified-in <place> (--evidence "<ref>"
+  | --reason "<why>") --left "<what is left>" [--verified "<what was checked>"]` (`POST /tasks/:id/wait-owner`, from
+  in_progress or review): an `owner_task` item "Owner check needed: <key> <title>" with the steps, options
+  `done`/`failed`, linked to the task; the task goes to `waiting` with `waiting_on` = the item
   (test runs skip it: it is not in review). Answering **done** finishes the task, anything else rejects it (back to
   `ready`, attempts + 1, the owner's note in the handoff); the item resolves. Dev and test prompts carry the rule.
   An owner check is for what Docker (incl. foreign architectures under QEMU) cannot verify: physical devices/GPU, the owner's
   devices/browser/push, a real separate machine over the real network, owner-only credentials, host-only scripts.
+  *Run evidence first* (task VM-1662): the check carries where the run verified it before asking — `verified_in`
+  `docker` (containers in the run, foreign architectures under QEMU), `test_machine` (a throwaway test machine,
+  §17.43), `fixtures` (recorded fixtures or fakes) with an `evidence` reference (artifact id, run id and log lines,
+  test file), or `none` with a `reason` — and `left_for_owner` (real hardware, devices, credentials). Without them the
+  call is refused (400 with a hint). The item gets a `## Evidence` section; the card shows it above the steps as
+  "Verified in a test machine; left: real Pi" (`none`: "Not verified in a run", flagged) with the reference or reason.
+  Measure: owner checks answered `failed` per window, by place (cycle stats `owner_checks`, "Cycle measures";
+  the Runs tab's work cycle card, `vibem cycle stats`), the target under 5 %.
   In the inbox (task VM-139) the item's steps show as a checklist (ticks kept in the browser, per item) with what the
   run already verified, and two buttons — **Done — it works** and **Failed**, which needs a note of what was seen;
   Discuss opens the controller. These items get no one-tap quick options in the list.
@@ -1153,7 +1166,8 @@ carries `in_progress {version, commit, since}` meanwhile; the node header shows 
 node set to `off`, `latest` or `stable` keeps its setting). Its target is the master's own build like `latest`, but
 the trigger is the manual update's job: as soon as the target differs, the master queues `node.update` (params `auto:
 true`, `target_commit`, created by `system`) at any time of day — no window. The job drains the node (cordoned
-`image_update`: no new runs; it waits up to 6 h for its active runs), pulls the master's published images, swaps the
+`image_update`: no new runs; it waits up to 6 h for its active runs, not for those the node re-adopts after its
+restart, VM-1661), pulls the master's published images, swaps the
 container, smoke-tests it and restores the old container on failure, exactly as by hand. A success is a line of the
 updates digest (no inbox item); a failure is one item per node and build ("Automatic update of <node> to <version>
 failed", the job and the reason). The build an automatic or manual job aimed at (`target_commit`) and failed is not
@@ -1170,7 +1184,7 @@ protocol mismatch, or when it lacks the master's run image (`VIBEM_RUN_IMAGE`, f
 anyway. The master's in-process node is never updated (`hello.capabilities.in_process`: a no-op job). Images (VM-1581):
 the published refs the master runs itself, `VIBEM_IMAGE` and `VIBEM_RUN_IMAGE` (GHCR, digest-pinned, multi-arch,
 pulled anonymously); nothing is looked up or built in a registry. A master on a local (unpublished) build answers 409
-`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h). A connected node
+`local_build` ("this master runs a local build … nodes are updated with the deploy scripts") and builds nothing. The node is cordoned and its active runs awaited (`force` does not wait; up to 6 h) — except the runs its heartbeat lists as `adoptable_runs` (VM-1661: Docker runs the restarted node re-adopts, §6.1 step 4), which go on across the update; host runs, interactive sessions and runs with Docker-in-run are still drained. A connected node
 gets `node.self_update` with the run image as well (pulled and tagged `VIBEM_RUN_IMAGE`'s name); a node refused for its
 protocol is reached through the **update offer**: the master remembers the mismatch and, while the job waits (20 min),
 puts `update {v, image, registry, username, password, run_image?, run_image_local?}` on the `protocol_mismatch` error
@@ -1573,9 +1587,9 @@ limits:
   reserved_accounts: []              # used only by the modes whose accounts list names them (VM-503)
 budget: { daily_usd: null, per_run_usd: null }
 model_policy:                   # §17.23 (task 175): first matching rule adjusts the mode profile for one run
-  rules:                        # default: dev attempts ≥ 2 → effort high; research → opus/high; label architecture →
-    - { when: { modes: [dev], types: [chore], providers: [claude] },   # effort high; chore / size S → sonnet; size L → high;
-        set: { model: claude-sonnet-5-5, effort: low }, reason: "chore: cheaper model" }  # ≥ 80 % daily budget → sonnet/low
+  rules:                        # default: dev attempts ≥ 2 → effort high; research/design → opus/high; label
+    - { when: { modes: [dev], sizes: [S], providers: [claude] },   # architecture → effort high; size S → sonnet;
+        set: { model: claude-sonnet-5-5 }, reason: "size S: cheaper model" }  # size L → effort high (VM-1674: no chore/budget rule)
   providers: { claude: { model: claude-sonnet-5-5, effort: medium }, codex: { model: gpt-6-luna, effort: medium } }
                                 # a layer may set one provider or one field of it (VM-100: merged key by key)
 placement:
@@ -1842,6 +1856,32 @@ levels"); VM-1606 renames `alternation.test_review_threshold` → `cycle.size` a
    host network; output streamed from an attach made before start; exited containers are removed; on node start
    managed run containers of runs that are no longer active are removed (orphan reaper) — only those labelled
    `vibem.node=<this node>`, as several nodes/masters may share one Docker daemon (task 232).
+   **Re-adoption (VM-1661, owner 2026-12-12):** a Docker run outlives a restart of its node agent. While its container
+   runs the node keeps an adoption state next to the run's salvage bookkeeping (`<data>/terminals/runs/<id>.json`:
+   the container id, the `run.start` message without prompt and attachments, how many output lines it already sent
+   to the transcript, what they told — result, limit, error, the provider session — the account lease, a changed
+   time limit; never secrets), written every 2 s while something changed and on a clean stop. At start, before the
+   agent connects, the node re-adopts every run whose labelled container (`vibem.node=<this node>`, running or exited
+   while no node watched it) is still there: the run is active again, so `hello` lists it and the master keeps it
+   `running`; its transcript spool stays open (the seq continues). Once connected it asks `secrets.request` with
+   `adopt: true` (protocol 47): the master answers only while it still lists the run as `starting`/`running` on that
+   node, with the run's env **without** a new run token or MCP tokens (the session keeps the ones it holds; nothing is
+   revoked). The node then reads the container's log after the lines already sent — what the session wrote while the
+   agent was down follows at once; lines of the last 2 s before a crash may repeat — re-takes the account lease, the
+   time limit (still counted from the container's start), the time-left warning, the egress sidecar and project
+   network, and finishes the run as usual (exit report, post-run git). The run log gets a `session` warning naming
+   the restart, the line the transcript continues after and the gap. Docker closed the session's stdin with the old
+   attach (`StdinOnce`: the EOF a CLI needs to end), so an adopted session takes no steer or live input; its turn's
+   result arms the exit timer as for a closed stdin (VM-966). A master that ended the run meanwhile (lost after the
+   grace, stopped) refuses: the container is stopped and its work salvaged (VM-155). A master too old for `adopt`
+   gets the run stopped and finished normally (post-run git). Docker-in-run (task 97): the proxy socket lives in a
+   directory of its own (`<session>/docker/docker.sock`, else `<data>/sock/<run>/docker.sock`) that the container
+   mounts at `/run/vibem-docker` (`DOCKER_HOST=unix:///run/vibem-docker/docker.sock`; the socket file is also mounted
+   at `/var/run/docker.sock` for tools that ignore `DOCKER_HOST`, which loses it at a restart): a re-adopting node
+   starts the run's proxy again on the same path, with the tags the run created (VM-884). Not adopted, and reaped +
+   salvaged as before: host runs (systemd units), interactive sessions (they resume from idle), runs with an attached
+   browser session, and runs whose container is gone. The heartbeat lists the
+   adoptable runs (`adoptable_runs`): a node update waits only for the others (§4.7.0).
 5. Adapter starts the CLI with the assembled prompt (§6.3); events stream to the master.
 6. On exit: push agent branches, report commits, usage, progress; master merges (§6.5), updates tasks, decides next.
 7. `MAX_RUN_MINUTES` → graceful interrupt (SIGINT, then wait 2 min, then kill), counts as completed.
@@ -2501,6 +2541,10 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   owner quarantines a test (`PATCH /projects/:id/flaky-tests/:fid`, owner only; `vibem test quarantine <file> <name>
   [-m why] [--off]`): the record keeps counting, the linked task gets a note, and the gate runs and reports it without
   failing on it. `vibem test flakes [--quarantined]` lists the records, most recently seen first.
+  The project Runs tab (VM-1671) shows a **Flaky tests · last 30 days** card below the model scorecard (phones: below
+  the run list): reports per day as bars (each record keeps its last 100 report times, `seen`), the ten tests flaky
+  most often in the window with their linked task and a `quarantined` mark, and for the owner a Quarantine / Lift
+  quarantine toggle per test (`PATCH /projects/:id/flaky-tests/:fid`).
   The gate's side (VM-1670, `scripts/flaky-registry.mjs`): inside runs (`VIBEM_RUN_ID`, or `VIBEM_FLAKY_REGISTRY=1`;
   `0` turns it off) `pnpm test` (`scripts/test-rerun.mjs`) and the e2e step (`scripts/e2e-select.mjs`) report every
   test that passed on the rerun (vitest: file + full name; Playwright: `e2e/<file>` + the title path without the
@@ -2528,7 +2572,9 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   progress at the same time (first start → latest merge) in different runs, predicted overlap (footprints overlap,
   learned only from tasks merged before the task started) vs actual overlap (both changed one non-hot file of one
   repo): `missed` = actual not predicted, `false_alarms` = predicted not actual, precision and recall; `null` without
-  per-task merges in the window. The other workflow v2 measures
+  per-task merges in the window. Owner checks (VM-1662): `owner_task` items answered `done` or `failed` in the window,
+  the share answered `failed`, split by where the run checked them first (`verified_in` of their `## Evidence`
+  section; `unknown` before it). The other workflow v2 measures
   (cycle time, minutes dev idled on a full cycle) are present and `null` until the tasks that record them land. For vibe-machine, 2026-12-04 16:30Z to 12-11 16:30Z it
   reproduces the proposal's baseline: 65 merge runs, 66 conflicts in 348 run-end merges (19 %), review → verified
   median 1.0 h, p90 2.5 h.
@@ -3686,6 +3732,11 @@ Planned (§17.44): the catalog's UI moves to Integrations › MCP; integrations 
   every node that checked them; `failing`) and sums `schema_tokens` (largest successful check per server; `unchecked`
   lists the rest). Checks are on demand (`vibem mcp check`); a server with a node install is checked against its
   installed version (task 257).
+- Implemented (task VM-1666): the default `mcp.dev` / `mcp.test` lists name `gitea`, which only fits a Gitea repo
+  host. While a mode's list is the default one, `gitea` follows the project's repo host: kept for a Gitea host, left
+  out for GitHub, GitLab, the built-in git or no host (GitHub/GitLab servers come from their integration's "MCP for
+  agents" toggle, VM-821). A list the owner set is used as it is. `GET /projects/:id/mcp` says what happened in
+  `repo_host` (shown on the project's MCP card and by `vibem mcp ls --mode`), and its cost sum follows it.
 - Implemented (task 136): catalog entries carry `scope/project_id, install, headers, enabled, tool_allowlist,
   resources, notes`; CRUD + import as in API.md. `{{secret:NAME}}` references are resolved on the master into the
   **session env** of runs whose effective `mcp.<mode>` includes the server (delivered with the other session secrets
@@ -4838,7 +4889,13 @@ providers?, types?, labels?, min_attempts?, min_budget_pct?}, set {provider?, mo
 (rules replace per layer; first match wins), then `model_override.<mode>`, then the fallback: a provider that cannot
 be placed (no usable account) switches to `limits.fallback.<mode>` with its `model_policy.providers` profile when
 `limits.on_limit` is `fallback`. Budget = the project's spend in the last 24 h against `budget.daily_usd`. The reason is
-`Run.stamps.model_reason`. A model that evidently belongs to another provider than the chosen one (Claude names
+`Run.stamps.model_reason`; when a rule decided, `Run.stamps.model_rule` names it as `rule <n>: <conditions> → <change>`
+(VM-1674) and the run page's Details › Setup shows both as **Why this model**. VM-1674 (part of VM-1660, proposal
+VM-1597 §3.6) removed two built-in rules: "type chore → sonnet low" (it also caught large chores; size S does that now)
+and "≥ 80 % of the daily budget → sonnet low" (inert while `budget.daily_usd` is null, the default). The config
+migration sweep drops stored copies of them (exact match) with a notice; an installation with runs on the built-in
+rules gets one notice (migration 0138). A budget rule is still a condition a project can use (`min_budget_pct`).
+A model that evidently belongs to another provider than the chosen one (Claude names
 `claude-*`/`opus`/`sonnet`/`haiku`/`fable`; OpenAI names `gpt-*`/`o<n>*`/`codex-*`; unknown names are kept) is replaced
 by `model_policy.providers.<provider>.model`, with the reason appended — e.g. only `modes.dev.provider: codex` set on a
 project runs `gpt-6-luna`, not the Claude default (task 317).
@@ -6159,8 +6216,8 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   title gets the counter (`… (3×)`), the UI hears `inbox.updated` and nobody is notified again ("Recovered after"
   then counts from the reopen). The count and times live in a hidden marker (`<!-- vibem-episode … -->`). Only a
   failure after a quiet cool-down raises (and notifies) a new item. This makes a flapping check (the agent memory
-  check: 95 items in three days) and repeated usage-limit waits of a project (`limit-wait:<project>:<provider>`, one
-  per 5 h window) one item per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
+  check: 95 items in three days) and repeated usage-limit waits (`limit-wait:<provider>`, one per 5 h window) one item
+  per episode. One-shot reports, items the owner closed by hand and mutes are unaffected.
 - **Event-driven health items** (task VM-165, part C): a node turning `unreachable` raises its urgent health item at
   once ("Node <name> is offline", key `doctor:node.connection@<node>` — shared with the self-test and the watch, so one
   outage is one item); any later status event of that node resolves it. Its `inbox.created` is not pushed again (the
@@ -6171,9 +6228,12 @@ default name is `tm-<machine id>`. A run token approving, retrying or cancelling
   (`oom:<project>`), both resolved by the project's next succeeded work run; a **job crash loop** — 3 failed jobs of
   one kind and project (or global) in a row within 60 min (`job-loop:<kind>@<project|global>`, streak kept in memory),
   resolved by the next succeeded job of that kind; a **usage-limit wait** — a work run ending `limited` → low-urgency
-  (not pushed) "Runs of <project> wait for <provider> usage limits" with the earliest reset
-  (`limit-wait:<project>:<provider>`), not raised while the `ask` policy's `limit` question is open, resolved by the
-  next run of that provider that is not limited. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
+  (not pushed) "Runs wait for <provider> usage limits", one item per provider and episode (`limit-wait:<provider>`,
+  VM-1672; one per project before: 22 items for a few limit episodes) listing each waiting project with the earliest
+  reset of the accounts it may use (the list in a hidden `<!-- vibem-limit-wait … -->` marker); a project is not
+  added while the `ask` policy's `limit` question is open for it. A project's next run of that provider that is not
+  limited takes it off the list (the item is updated quietly, `inbox.updated`), and the item resolves when none is
+  left; an item still open under the old per-project key is resolved the same way. A setup-failure hold (`blocked`, VM-49) may come with a crash-loop
   item: the hold asks to resume, the health item says the project is unwell.
 - **Scripted items as health** (task VM-166, part C): the older code-raised items use the helper and type `health`,
   each with a key and, where code can see the recovery, resolving themselves: a run stopped at its disk quota

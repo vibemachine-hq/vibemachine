@@ -93,14 +93,15 @@ image reach runs and two instances on one host never share one.
 
 Projects get git repos from the master's built-in git server (`http://<master>/git/…`, with a container registry); no
 separate git service is needed. Gitea, Forgejo, GitHub, GitLab and Bitbucket can be added as git integrations
-(Settings › Integrations, or `VIBEM_GITEA_URL` for an external Gitea). The bundled Gitea compose profile is gone
+(Integrations › Git, or `VIBEM_GITEA_URL` for an external Gitea). The bundled Gitea compose profile is gone
 (VM-1453); an install that ran it keeps working — see "Upgrading from the bundled Gitea" in
 [`docs/INSTALL.md`](docs/INSTALL.md).
 
 ## Backups
 
-The master backs itself up every 24 h into `/data/backups` and keeps the newest 7 (Settings › History and cleanup:
-`backups.interval_hours`, `backups.keep`, `backups.path` — mount another disk there for a copy off the data volume).
+The master backs itself up every 24 h into `/data/backups` and keeps the newest 7 (Settings › General › History and
+cleanup: `backups.interval_hours`, `backups.keep`, `backups.path` — mount another disk there for a copy off the data
+volume).
 `vibem backup --wait` takes one now, `vibem backup ls` lists them. A backup holds the database, the vault key (unless
 you supply it as `VIBEM_MASTER_KEY_FILE` — then keep that file yourself), the internal CA, the built-in git repos,
 artifacts and transcripts. To restore, stop the master and run the restore with the image's admin command:

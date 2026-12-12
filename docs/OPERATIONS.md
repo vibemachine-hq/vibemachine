@@ -34,7 +34,9 @@ docker exec vibem-master-1 vibem doctor
 ```
 
 Upgrade when no runs are active (or accept that active runs end as `lost`; their tasks go back to the queue and their
-work branches are salvaged by the node). Rebuild the run image with every upgrade: runs use the tools and helpers of the
+work branches are salvaged by the node). A restart of a node agent alone (an update, a crash) keeps its Docker runs:
+the new process re-adopts their containers and the runs finish normally, as long as the master still lists them
+(it gives a node's runs up after it was unreachable for the grace, `VIBEM_NODE_LOST_AFTER_S`). Rebuild the run image with every upgrade: runs use the tools and helpers of the
 version that built it. Nodes in containers are upgraded the same way on their machine
 (`docker compose -p vibem-node --profile node up -d --build`), or from the master: the node's page › Update node (on a master that runs published images the node pulls the
 same images and swaps its container; a master on a local build updates its nodes with the deploy scripts only). A master
@@ -43,7 +45,9 @@ updated.
 
 Nodes follow a master on published images by themselves (node setting `maintenance.auto_update: follow_master`, the
 default): after the master's version changes, each node is cordoned (no new runs), waits for its active runs, pulls the
-master's images, swaps its container and is smoke-tested; a failed smoke restores the old container and opens one
+master's images, swaps its container and is smoke-tested. Docker runs do not hold an update back: the restarted node
+re-adopts their containers and they continue (the run log marks the restart; such a session takes no steer afterwards).
+Only host runs, chat/controller sessions and runs with a browser session are waited for; a failed smoke restores the old container and opens one
 inbox item ("Automatic update of <node> to <version> failed") with the job. That build is not tried again by itself:
 update the node by hand to retry, or it tries with the next master version. A node whose update waits more than 2 h
 for its runs shows "Behind the master". Set `maintenance.auto_update` to `off` on a node to update it only by hand
@@ -73,7 +77,7 @@ by themselves (above).
 ## Backups
 
 The master backs itself up every 24 h into `/data/backups` inside its data volume and keeps the newest 7. Change that in
-Settings › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](CONFIG.md)).
+Settings › General › History and cleanup (`backups.interval_hours`, `backups.keep`, `backups.path`; [`CONFIG.md`](CONFIG.md)).
 A copy on the same volume does not survive the loss of the disk: mount another disk at the path you set in
 `backups.path`, or copy the directories off the machine regularly.
 
@@ -170,7 +174,7 @@ vibem-master doctor` checks the data volume (disk, permissions, database, TLS) w
 | A node is `unreachable` | No heartbeat for 60 s. Check the node container (`docker logs vibem-node-node-1` on the node), its network path to the master and its clock; it reconnects on its own. Its runs end as `lost` after 10 minutes offline and their tasks go back to the queue. |
 | "Node agent memory high" / heap warnings | The master or node container is near its memory limit: raise `VIBEM_MEM_LIMIT` (master) or `VIBEM_NODE_MEM_LIMIT` (node) and recreate the container when no runs are active. A live heap that keeps rising over hours on the node page is a leak: file a bug with the log. |
 | Runs wait and never start | The scheduler is off (Settings), every node is cordoned or full, or the project is paused. The project page's state line says why. |
-| Disk filling up | Settings › History and cleanup (retention of transcripts, artifacts, backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
+| Disk filling up | Settings › General › History and cleanup (retention of transcripts, artifacts, backups); the node page's Disk card shows what uses the node's disk; old images: `docker image prune`. |
 
 Logs: `docker compose -p vibem logs -f master` (the master and the in-process node), a run's transcript on its run
 page, node agent logs on the node page (Logs) or `vibem node logs <node> -f`.

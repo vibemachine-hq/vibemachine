@@ -1,7 +1,13 @@
 // Retired settings of workflow v2 (VM-1601): every layer reads them as their mapping and names each change.
 import { describe, expect, it } from 'vitest';
 import { runTimings } from '../constants.js';
-import { migrateConfigLayer, normalizeConfigLayer, resolveConfig, validateConfigOverrides } from './merge.js';
+import {
+  migrateConfigLayer,
+  normalizeConfigLayer,
+  RETIRED_MODEL_RULES,
+  resolveConfig,
+  validateConfigOverrides,
+} from './merge.js';
 
 describe('runTimings (VM-1601)', () => {
   it('derives min(30, ⌊limit/4⌋) and min(15, ⌊limit/4⌋)', () => {
@@ -282,5 +288,41 @@ describe('automatic parallelism (VM-1642, proposal VM-1592 §4.2)', () => {
     // Read through the layers: an old project layer still sets the effective value.
     expect(resolveConfig({ project: { parallel: { max_lanes: 5 } } } as never).config.parallel.dev_runs).toBe(5);
     expect(resolveConfig({} as never).config.parallel.dev_runs).toBe(1);
+  });
+});
+
+describe('retired built-in model rules (VM-1674, part of VM-1660)', () => {
+  it('drops stored copies of the chore and 80 % budget rules with a note each; own rules stay in order', () => {
+    const own = { when: { types: ['chore'] }, set: { effort: 'low' }, reason: 'my chores' };
+    const sizeS = {
+      when: { modes: ['dev'], sizes: ['S'], providers: ['claude'] },
+      set: { model: 'claude-sonnet-5-5' },
+      reason: 'size S: cheaper model',
+    };
+    const layer = {
+      model_policy: { rules: [RETIRED_MODEL_RULES[0]!.rule, own, sizeS, RETIRED_MODEL_RULES[1]!.rule] },
+    };
+    const { doc, changes } = migrateConfigLayer(layer);
+    expect(doc).toEqual({ model_policy: { rules: [own, sizeS] } });
+    expect(changes.map((c) => [c.key, c.use])).toEqual([
+      ['model_policy.rules', null],
+      ['model_policy.rules', null],
+    ]);
+    expect(changes[0]!.note).toBe(
+      'the built-in model rule "chore: cheaper model" dropped: it also caught large chores; size S tasks get the cheaper model (VM-1659) (VM-1660)',
+    );
+    expect(changes[1]!.note).toMatch(/"80 % of the daily budget spent: cheaper model" dropped: inert without/);
+    // A rule that only looks alike (another reason or change) is the owner's: kept. Idempotent.
+    const edited = { ...RETIRED_MODEL_RULES[0]!.rule, set: { model: 'claude-sonnet-5-5', effort: 'medium' } };
+    const kept = { model_policy: { rules: [edited] } };
+    expect(migrateConfigLayer(kept)).toEqual({ doc: kept, changes: [] });
+    expect(migrateConfigLayer(doc).changes).toEqual([]);
+  });
+
+  it('the defaults no longer hold them', () => {
+    const reasons = resolveConfig({}).config.model_policy.rules.map((r) => r.reason);
+    expect(reasons).not.toContain('chore: cheaper model');
+    expect(reasons).not.toContain('80 % of the daily budget spent: cheaper model');
+    expect(reasons).toContain('size S: cheaper model');
   });
 });

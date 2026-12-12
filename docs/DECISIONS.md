@@ -4913,3 +4913,73 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   credits a verdict to both the judging test run and the judged run (dev, merge, …) so both modes get a rejection
   rate from the same events, without a table of its own. Findings only state what the numbers show (≥ 30 verdicts per
   side, cheaper by at least 20 %, rejecting at most one point more); they never change a rule, the owner does.
+- 2026-12-12 (task VM-1661, proposal VM-1597 §3.7, owner decision option a): **re-adopting run containers.** Docker
+  closes a container's stdin when the attach that opened it goes (`StdinOnce`), and that EOF is how a session ends
+  once its last message is answered (and how Codex reads its prompt); keeping stdin open across attaches would need
+  another way to send EOF, which Docker does not have. So a re-adopted session continues with stdin closed: it finishes
+  its turn and takes no steer; the exit timer of a closed stdin (VM-966) ends it. The master hands a re-adopted run its
+  env again without a new run token (`secrets.request.adopt`, protocol 47), because every ordinary request revokes the
+  run's tokens and would break the session's own `vibem` calls; that answer is also the check that the master still
+  lists the run as active. The output offset is a line count of what reached the transcript spool, saved every 2 s and
+  on a clean stop, and the container's whole log is read again and skipped up to it: Docker's attach has no timestamps,
+  and following the log instead of attaching for every run would split long lines (16 KB log entries). Docker-in-run
+  is adopted too, because most of this project's own runs use it: its socket moved into a directory of its own that the
+  container mounts (`/run/vibem-docker`, `DOCKER_HOST`), since a bind-mounted socket file keeps pointing at the dead
+  listener of the old process. Runs whose session needs the node process (a browser session, host units, interactive
+  sessions) are not adopted yet and are still drained before an update; the node says which runs it can adopt in its heartbeat
+  (`adoptable_runs`), so the master need not guess. The cluster test's replay runtime keeps its sessions on disk and
+  driven by the clock, so a restarted node container re-adopts them like containers.
+- 2026-12-12 (task VM-1662, proposal VM-1597 §3.8, owner decision option a): **owner checks need run evidence.**
+  `wait-owner` requires `verified_in` (`docker`, `test_machine`, `fixtures`, `none`), an `evidence` reference unless
+  `none`, a `reason` with `none`, and `left_for_owner`, for every caller (runs, controllers, the owner): the rule is
+  about the check, not who files it, and a required field is what turns the prompt rule into a gate. The evidence is a
+  free-text reference (artifact id, run id with log lines, test file), not a validated id: what proves a check differs
+  per place, and a wrong id format would only push runs to invent one. The item keeps it as a `## Evidence` section
+  of its context (`- Verified in: <place>` lines), like the build and verified sections, instead of new inbox
+  columns: the card and the cycle measure read it back, and items made before it simply show none (`unknown` in
+  the measure). The measure is part of the cycle stats (`owner_checks`) rather than a separate insights endpoint, so
+  the Runs tab card and `vibem cycle stats` show it next to the other workflow measures.
+- 2026-12-12 (task VM-1671, part of VM-1663): **flaky-test trend from report times on the record.** The per-day
+  trend needs when each report happened; the registry kept only counts and first/last seen. Each record now keeps its
+  last 100 report times (`seen`, a JSON column like `runs`) instead of a table of occurrences or a trend endpoint: the
+  card already reads the whole list (a project has few flaky tests), 100 reports per test covers the 30-day window,
+  and no new route or rights row is needed. Existing records are backfilled with their last report.
+- 2026-12-12 (task VM-1674, part of VM-1660, proposal VM-1597 §3.6): **retired built-in model rules, and VM-1660
+  split.** The chore and 80 %-budget rules are removed rather than rewritten: size S already picks the cheaper model,
+  and a budget rule only matters where the owner set a budget, so it is theirs to add. A stored copy is dropped only
+  when it equals the old built-in exactly (condition, change and reason): an edited rule is the owner's. Configs
+  inheriting the defaults get one notice from a SQL migration (like VM-1608's 0132), not from the start sweep, so a
+  fresh install is not told about a change it never saw. The run stamps the deciding rule as text
+  (`model_rule`) instead of its index alone: rules are edited and reordered later, the stamp must stay readable.
+  VM-1660's profile schema (VM-1675) and its settings UI (VM-1676) are separate tasks: replacing
+  `modes.<mode>.provider/model/effort` touches about 50 test files and every config reader and needs its own run.
+- 2026-12-12 (task VM-1665, proposal VM-1597 §3.11, owner decision option a): **native installs as a system user.**
+  New native installs run as `vibemachine`; upgrades keep the recorded user, so an existing root install changes only
+  when the owner re-runs `install.sh --user vibemachine` (its data is chowned then): moving users under a running
+  install silently would break its host runs. "Refuse host runs under root" is a setting the installer writes
+  (`VIBEM_HOST_RUNTIME=off` for `--user root` without `--allow-root-runs`) rather than a node rule: the node's own
+  `auto` mode also serves development and test machines, and the settings file is where an owner reads and changes
+  it. A `vibemachine` install has no host runtime at all (it needs root to start units), so without Docker the
+  installer says that runs need Docker or `--user root --allow-root-runs`.
+- 2026-12-12 (task VM-1666): **the default MCP lists' `gitea` follows the repo host, resolved at read time.** The
+  defaults name `gitea` for every project, which put a server that cannot work into the cost and the project view of
+  GitHub, GitLab and built-in projects (runs already skipped it, task 327). Instead of per-host default lists in the
+  config schema (a new config shape, migrations for stored copies), the master resolves it where the list is used:
+  only while a mode's list equals the default one, so a list the owner set is never changed behind their back. A
+  GitHub or GitLab host gets no generic replacement: their servers come from the integration's MCP toggle (VM-821),
+  which already adds them per project and mode.
+- 2026-12-12 (task VM-1667): **the docs' UI paths are checked against the navigation, two levels deep.** README,
+  INSTALL* and OPERATIONS named pages and sections that had moved (Accounts, Settings › Integrations). The gate's
+  `docs-paths` step reads the labels straight from `nav.ts`, `SETTINGS_NAV` and `INTEGRATION_TABS` (no import of the
+  web sources, no build) and checks a path's page and, for Settings and Integrations, its section. Deeper segments
+  (buttons, dialogs, groups inside a section) are left unchecked: their labels are spread over many components, and a
+  list of them kept for the check would itself go stale. A lowercase place before the `›` ("the node page › System")
+  is a place in a page, not a navigation entry, and is skipped.
+- 2026-12-12 (task VM-1672, part of VM-1597 §3.1): **one usage-limit wait item per provider, not per project; the
+  resume-after-limit part split off.** A limit episode hits every project on the provider's accounts at once, and one
+  item per project (plus re-raises) made the wait the most common health item (22 in 12 days). The item is now keyed
+  by provider and lists the waiting projects; a project leaves it when its own run gets through, so a project whose
+  accounts reset later still shows. The list lives in a hidden marker of the context like the episode count, not in
+  a new column. Keeping a limited run's provider session and resuming it after the reset or on another account needs
+  the node to keep the session and worktree of an autonomous run and to move the session between accounts under the
+  one-writer rule (SPEC §17.30); that is node work verified with the cluster IT, and it goes to its own task.

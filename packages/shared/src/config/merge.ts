@@ -318,6 +318,58 @@ function migrateParallel(out: Record<string, unknown>, changes: ConfigLayerChang
   return { ...out, parallel: next };
 }
 
+/**
+ * Built-in model rules retired by VM-1660 (proposal VM-1597 §3.6): "80 % of the daily budget → sonnet low" (inert
+ * while `budget.daily_usd` is null, the default) and "type chore → sonnet low" (it also caught large chores); the size
+ * rules (VM-1659) replace them. A stored copy is recognised by its exact condition, change and reason.
+ */
+export const RETIRED_MODEL_RULES: readonly { rule: Record<string, unknown>; why: string }[] = [
+  {
+    rule: {
+      when: { modes: ['dev'], types: ['chore'], providers: ['claude'] },
+      set: { model: 'claude-sonnet-5-5', effort: 'low' },
+      reason: 'chore: cheaper model',
+    },
+    why: 'it also caught large chores; size S tasks get the cheaper model (VM-1659)',
+  },
+  {
+    rule: {
+      when: { min_budget_pct: 80, providers: ['claude'] },
+      set: { model: 'claude-sonnet-5-5', effort: 'low' },
+      reason: '80 % of the daily budget spent: cheaper model',
+    },
+    why: 'inert without `budget.daily_usd`; add your own `min_budget_pct` rule where a budget is set',
+  },
+];
+
+const sameJson = (a: unknown, b: unknown): boolean => {
+  if (isPlainObject(a) && isPlainObject(b)) {
+    const ka = Object.keys(a).sort();
+    const kb = Object.keys(b).sort();
+    return ka.length === kb.length && ka.every((k, i) => k === kb[i] && sameJson(a[k], b[k]));
+  }
+  if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => sameJson(v, b[i]));
+  return a === b;
+};
+
+/** The retired built-in model rules (VM-1660) a layer stored with its rules list, dropped with a note each. */
+function migrateModelRules(out: Record<string, unknown>, changes: ConfigLayerChange[]): Record<string, unknown> {
+  const policy = out.model_policy;
+  if (!isPlainObject(policy) || !Array.isArray(policy.rules)) return out;
+  const rules = policy.rules.filter((rule) => {
+    const retired = RETIRED_MODEL_RULES.find((r) => sameJson(rule, r.rule));
+    if (!retired) return true;
+    changes.push({
+      key: 'model_policy.rules',
+      value: rule,
+      use: null,
+      note: `the built-in model rule "${String((rule as { reason?: unknown }).reason)}" dropped: ${retired.why} (VM-1660)`,
+    });
+    return false;
+  });
+  return rules.length === policy.rules.length ? out : { ...out, model_policy: { ...policy, rules } };
+}
+
 /** `doc` without `path`; the removed value, or undefined when the path is not there. */
 function without(doc: Record<string, unknown>, path: readonly string[]): [Record<string, unknown>, unknown] {
   const [head, ...rest] = path as [string, ...string[]];
@@ -363,6 +415,7 @@ export function migrateConfigLayer(doc: unknown): { doc: unknown; changes: Confi
   out = migrateVerification(out, changes);
   out = migrateCycle(out, changes);
   out = migrateParallel(out, changes);
+  out = migrateModelRules(out, changes);
   out = withoutEmptied(out, doc);
   if (isPlainObject(out.updates) && out.updates.channel === 'main') {
     changes.push({

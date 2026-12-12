@@ -13,6 +13,7 @@
  * node as `{{secret:VIBEM_EXT_…}}` (`secretEnvName`); a backend that is down leaves it out, never a stale value.
  */
 import {
+  DEFAULT_CONFIG,
   MCP_SECRET_REF,
   parseExternalSecretRef,
   Redactor,
@@ -110,6 +111,8 @@ export interface McpServiceDeps {
     entries(projectId: string, mode: RunMode): McpServer[];
     catalogEntries(): McpServer[];
   };
+  /** The project's repo host (its git provider: `gitea`, `github`, `gitlab`, `builtin`, …; VM-1666). */
+  repoHost?: (projectId: string) => string | undefined;
 }
 
 /** Who writes an entry: the audit actor, and whether it may paste secret values (owner only, task VM-67). */
@@ -465,7 +468,8 @@ export class McpService {
       global: (this.repos.config.get()?.data ?? {}) as ConfigOverrides,
       project: project.config_overrides as ConfigOverrides,
     }).config;
-    const names = [...new Set(config.mcp[mode])];
+    const host = repoHostMcp(mode, config.mcp[mode], this.deps.repoHost?.(project.id));
+    const names = [...new Set(host.names)];
     const servers: McpServer[] = [];
     const missing: string[] = [];
     const notForProvider: string[] = [];
@@ -512,6 +516,7 @@ export class McpService {
       failing,
       schema_tokens: tokens,
       unchecked,
+      ...(host.note ? { repo_host: host.note } : {}),
     };
   }
 
@@ -873,6 +878,41 @@ export function binaryInstallProblems(i: NonNullable<McpServer['install']>): str
     problems.push('install binary needs sha256 (per arch) or a checksums URL');
   }
   return problems;
+}
+
+/** The repo host server of the default `mcp.dev` / `mcp.test` lists (VM-1666). */
+const REPO_HOST_MCP = 'gitea';
+/** Repo hosts the `gitea` server works with. */
+const GITEA_HOSTS = new Set(['gitea']);
+
+/**
+ * The default lists name the Gitea server (`mcp.dev`, `mcp.test`), which only fits a Gitea repo host (VM-1666): when a
+ * mode's list is the default one, `gitea` stays for a Gitea repo host and is dropped otherwise — a GitHub or GitLab
+ * host's server comes from its integration's "MCP for agents" toggle (VM-821), a project on the built-in git or
+ * without a host gets none. A list the owner set (global or project, anything but the default) is kept as it is.
+ * `note` says what happened, for the project's MCP view; null when nothing was resolved.
+ */
+export function repoHostMcp(
+  mode: RunMode,
+  names: readonly string[],
+  host: string | undefined,
+): { names: readonly string[]; note: string | null } {
+  const defaults = (DEFAULT_CONFIG.mcp as Record<string, readonly string[] | undefined>)[mode] ?? [];
+  const isDefault = names.length === defaults.length && names.every((n, i) => n === defaults[i]);
+  if (!isDefault || !names.includes(REPO_HOST_MCP)) return { names, note: null };
+  if (host && GITEA_HOSTS.has(host)) {
+    return { names, note: `${REPO_HOST_MCP}: the default list's repo host server (the repo host is ${host})` };
+  }
+  const why =
+    !host || host === 'none'
+      ? 'the project has no repo host'
+      : host === 'builtin'
+        ? 'the project uses the built-in git'
+        : `the repo host is ${host}; its integration's MCP toggle adds its own server`;
+  return {
+    names: names.filter((n) => n !== REPO_HOST_MCP),
+    note: `${REPO_HOST_MCP} left out of the default list: ${why}`,
+  };
 }
 
 /** Is the entry a stdio server a node installs (pinned npx/uvx/pip package or binary release with a command)? */

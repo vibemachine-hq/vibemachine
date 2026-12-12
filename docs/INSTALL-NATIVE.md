@@ -18,12 +18,13 @@ curl -fsSL …/install.sh | sudo sh -s -- --native --role node --master http://1
 `nightly` for another): it downloads the release asset `vibemachine-<version>-linux-<arch>.tar.gz` and its `.sha256`,
 refuses a bundle that does not match, and runs the bundle's `install.sh` below. `--role master` (the default) installs
 `master+node`, `--role node` a node that joins (`--master`, `--token`, `--ca-sha256`, `--name` as printed by the
-master's Nodes › Add node). `--port`, `--user`, `--memory-max` and `--no-start` are passed on;
+master's Nodes › Add node). `--port`, `--user`, `--allow-root-runs`, `--memory-max` and `--no-start` are passed on;
 `--native --uninstall [--purge]` runs the installed release's uninstall.
 
 Runs go into Docker containers when Docker is there: without it the one line installs Docker Engine (`apt-get install
-docker.io` on Debian and Ubuntu) and says so; `--no-docker` skips that and runs use the host runtime (systemd
-transient units: weaker isolation), which it says too. On other distributions install Docker Engine first.
+docker.io` on Debian and Ubuntu) and says so; `--no-docker` skips that. On other distributions install Docker Engine
+first. Without Docker runs need the host runtime (systemd transient units: weaker isolation), which starts units as
+root, so it needs `--user root --allow-root-runs` (below); the installer says so.
 
 Every GitHub release and nightly pre-release since v0.5.1 carries the bundles for amd64 and arm64 (their checksums
 also in `SHA256SUMS`); `.github/workflows/images.yml` cuts them from the published image (`scripts/release-bundles.sh`).
@@ -52,7 +53,8 @@ sudo ./vibemachine-<version>-linux-<arch>/install.sh --role node --master http:/
 ```
 
 Options: `--role master+node|master|node` (default `master+node`), `--port` (master, default 3100), `--user <user>`
-(the services' user, created as a system user when missing; default `root`), `--master/--token/--ca-sha256/--name`
+(the services' user, created as a system user when missing; default `vibemachine`, VM-1665), `--allow-root-runs`
+(see *Service user*), `--master/--token/--ca-sha256/--name`
 (role `node`: join on the first install; an `https://` master needs the CA fingerprint printed with the join token),
 `--memory-max <size>` (the unit's systemd `MemoryMax`: `1536M`, `2G`, `50%` or `infinity`; default `1G` for the
 master with its in-process node, `512M` for a node; kept on upgrades and self-updates; Node sizes its heap from it, and
@@ -67,6 +69,22 @@ and `--prefix`, `--data`, `--etc`, `--bin`, `--systemd-dir` to move the paths be
 | Settings (`VIBEM_*`, kept on upgrades) | `/etc/vibemachine/vibemachine.env`, `/etc/vibemachine/vibemachine-node.env` |
 | Commands | `/usr/local/bin/vibem`, `vibem-master` (local admin with the master's settings), `vibem-node` |
 | Services | `vibemachine-master.service`, `vibemachine-node.service` |
+
+### Service user
+
+A new install runs its services as the system user `vibemachine` (VM-1665): `useradd --system` (BusyBox `adduser -S`
+on Alpine), home `/var/lib/vibemachine`, no login shell. Root is used only by `install.sh` itself (files, units, the
+user). When Docker is installed the user joins the `docker` group, so its runs go into containers; Docker installed
+later needs `install.sh` run again (it adds the group then). The host runtime starts systemd units and needs root
+services, so a `vibemachine` install has none. `--user root` installs write `VIBEM_HOST_RUNTIME=off` into the
+settings: root services start no host-runtime runs unless `--allow-root-runs` (on a first install or an upgrade; it
+removes that line), for a machine without Docker where weaker isolation is accepted.
+
+Upgrades keep the install's user (`install.conf`): an install made as `root` before VM-1665 stays `root` with its host
+runtime as it was. To move it to the system user, run the newer bundle's `install.sh --user vibemachine` (or `--native
+--user vibemachine` through the one line): the user is created, `/var/lib/vibemachine/master` and `…/node` are
+chowned to it, the units get `User=vibemachine`. Docker runs need the `docker` group (added when Docker is there);
+host-runtime runs stop, as a service user cannot start them.
 
 The installer prints the master's address and its one-time setup code; later: `journalctl -u vibemachine-master | grep 'setup code'`. Change a setting in the
 `.env` file, then `systemctl restart vibemachine-master` (or `vibemachine-node`).

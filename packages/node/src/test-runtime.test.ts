@@ -57,6 +57,34 @@ describe('replay mode (VM-266)', () => {
     expect(await slow.list()).toEqual([]);
   });
 
+  it('sessions on disk outlive the runtime: a new one lists and adopts them, lines after the consumed ones (VM-1661)', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'vibem-replay-'));
+    try {
+      let now = 1_000;
+      const mode = { transcript: 'l1\nl2\nl3\n', delayMs: 100, lineMs: 50 };
+      expect(
+        fakeRunMode({ VIBEM_TEST_FAKE_RUNTIME: '/f', VIBEM_TESTING: '1', VIBEM_TEST_FAKE_RUNTIME_LINE_MS: '50' }),
+      ).toEqual({ file: '/f', delayMs: 0, lineMs: 50 });
+      const first = new ReplayRuntime(mode, root, () => now);
+      const h = await first.start({ ...spec, runId: '01R1' });
+      expect(h.id).toBe('replay-01R1');
+      // The node process dies; a new one finds the session, due lines by the clock.
+      const second = new ReplayRuntime(mode, root, () => now);
+      expect((await second.list()).map((i) => [i.id, i.runId, i.state])).toEqual([['replay-01R1', '01R1', 'running']]);
+      const adopted = await second.adopt!('replay-01R1', { skipLines: 1 });
+      expect(adopted.running).toBe(true);
+      now = 1_200; // all lines due (100 + 2 × 50)
+      expect(await collect(adopted)).toEqual(['l2', 'l3']);
+      expect(await adopted.wait()).toEqual({ exitCode: 0, killed: false });
+      expect(await second.list()).toEqual([]);
+      await expect(new ReplayRuntime(mode, root).adopt!('replay-01R1')).rejects.toThrow(/no replay session/);
+      // Without a state dir the sessions end with the process: nothing to re-adopt (like host runs).
+      expect(new ReplayRuntime(mode).adopt).toBeUndefined();
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('an empty workspace and a version-stamp "install"', async () => {
     const root = await mkdtemp(join(tmpdir(), 'vibem-replay-'));
     try {

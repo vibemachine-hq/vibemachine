@@ -408,6 +408,9 @@ export interface NodeAgentOptions {
 }
 
 /** Why a session env could not be fetched (`code`: `insecure`, `disconnected`, `timeout`, or the master's code). */
+/** The master protocol that answers `secrets.request.adopt` (VM-1661). */
+export const ADOPT_PROTOCOL = 47;
+
 export class SecretsError extends Error {
   constructor(
     readonly code: string,
@@ -1387,7 +1390,7 @@ export class NodeAgent {
    * Throws {@link SecretsError}: `insecure` (plain ws:// to a non-loopback master without the opt-in), `disconnected`,
    * `timeout`, or the master's refusal (`not_found`, `forbidden`).
    */
-  async requestSecrets(runId: string): Promise<Record<string, string>> {
+  async requestSecrets(runId: string, opts: { adopt?: boolean } = {}): Promise<Record<string, string>> {
     if (!this.opts.allowInsecureSecrets && !secureMasterUrl(this.opts.master)) {
       throw new SecretsError(
         'insecure',
@@ -1398,6 +1401,13 @@ export class NodeAgent {
     if (this._state !== 'connected' || !ws || ws.readyState !== OPEN) {
       throw new SecretsError('disconnected', 'the node is not connected to the master');
     }
+    // A re-adopted run (VM-1661) must keep its run token: an older master would revoke it and mint a new one.
+    if (opts.adopt && this.proto < ADOPT_PROTOCOL) {
+      throw new SecretsError(
+        'unsupported',
+        `the master (protocol ${this.proto}) cannot hand a re-adopted run its env without a new run token (protocol ${ADOPT_PROTOCOL})`,
+      );
+    }
     const requestId = `s${++this.requestSeq}-${runId}`.slice(0, 64);
     const res = await new Promise<NodeSecretsResultMessage>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -1406,7 +1416,12 @@ export class NodeAgent {
       }, this.opts.secretsTimeoutMs ?? 30_000);
       timer.unref?.();
       this.secretWaits.set(requestId, { resolve, reject, timer });
-      this.send({ type: 'secrets.request', request_id: requestId, run_id: runId });
+      this.send({
+        type: 'secrets.request',
+        request_id: requestId,
+        run_id: runId,
+        ...(opts.adopt ? { adopt: true } : {}),
+      });
     });
     if (!res.ok || !res.env) {
       throw new SecretsError(
@@ -1437,6 +1452,11 @@ export class NodeAgent {
     const spool = this.requireSpool();
     await spool.append(runId, line, events);
     this.flush(runId);
+  }
+
+  /** A run this node re-adopts after a restart (VM-1661): its transcript continues with the next seq. */
+  adoptTranscript(runId: string): void {
+    this.requireSpool().reopen(runId);
   }
 
   /** A resumed run continues its transcript after the seq the master already stores (task 360). */

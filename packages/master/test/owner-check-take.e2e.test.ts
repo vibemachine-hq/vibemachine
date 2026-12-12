@@ -32,6 +32,9 @@ async function ownerCheck(w: World, title: string, steps: string): Promise<{ tas
   const res = await w.api<Task>('POST', `/tasks/${task.key}/wait-owner`, {
     steps,
     verified: 'Unit tests pass; the run has no systemd.',
+    verified_in: 'fixtures',
+    evidence: 'packages/master/test/owner-check.test.ts',
+    left_for_owner: 'a host with systemd',
   });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return { task, item: w.db.repos.inbox.get(res.body.waiting_on!) as InboxItem };

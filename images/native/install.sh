@@ -4,7 +4,7 @@
 #
 #   tar -xzf vibemachine-<version>-linux-<arch>.tar.gz && sudo ./vibemachine-<version>-linux-<arch>/install.sh
 #
-#   install.sh [--role master+node|master|node] [--port 3100] [--user root|<user>]
+#   install.sh [--role master+node|master|node] [--port 3100] [--user vibemachine|<user>|root] [--allow-root-runs]
 #              [--master <url> --token <join token> [--ca-sha256 <fp>] [--name <node name>]]   (role node: join)
 #              [--memory-max <size>] [--no-start] [--prefix /opt/vibemachine] [--data /var/lib/vibemachine]
 #              [--etc /etc/vibemachine] [--bin /usr/local/bin] [--systemd-dir /etc/systemd/system]
@@ -18,12 +18,19 @@
 # upgrades in place (same options as the first install; the role is read from the existing settings) and restarts
 # the units. The bundle carries its own Node.js 22, so nothing else is installed. --memory-max caps each unit (systemd
 # MemoryMax: 1536M, 2G, 50%, infinity; default 1G for the master, 512M for a node; kept on upgrades).
+#
+# Service user (VM-1665): a new install runs its services as the system user vibemachine (created here, put in the
+# docker group when Docker is installed); root is needed only for this script. An upgrade keeps the install's user;
+# --user <user> on an upgrade moves it to that user (its data is chowned). --user root installs run no host-runtime
+# sessions (VIBEM_HOST_RUNTIME=off in the settings) unless --allow-root-runs: with root services and no Docker, runs
+# would be systemd units started by a root process on this machine.
 set -eu
 
 here="$(cd "$(dirname "$0")" && pwd)"
 role=""
 port=3100
 user=""
+allow_root_runs=0
 master_url=""
 join_token=""
 ca_sha=""
@@ -48,6 +55,7 @@ while [ $# -gt 0 ]; do
     --role) need "$@"; role="$2"; shift 2 ;;
     --port) need "$@"; port="$2"; shift 2 ;;
     --user) need "$@"; user="$2"; shift 2 ;;
+    --allow-root-runs) allow_root_runs=1; shift ;;
     --master) need "$@"; master_url="$2"; shift 2 ;;
     --token) need "$@"; join_token="$2"; shift 2 ;;
     --ca-sha256) need "$@"; ca_sha="$2"; shift 2 ;;
@@ -95,7 +103,12 @@ if [ "$uninstall" = 1 ]; then
   if [ "$purge" = 1 ]; then
     rm -rf "$data" "$etc"
     if [ -n "$created_user" ] && [ "$created_user" != root ] && id "$created_user" >/dev/null 2>&1; then
-      if command -v userdel >/dev/null 2>&1 && userdel "$created_user"; then
+      if { command -v userdel >/dev/null 2>&1 && userdel "$created_user"; } ||
+        { command -v deluser >/dev/null 2>&1 && deluser "$created_user" 2>/dev/null; }; then
+        # BusyBox (Alpine): the user's own group goes too.
+        if grep -q "^$created_user:" /etc/group 2>/dev/null && command -v delgroup >/dev/null 2>&1; then
+          delgroup "$created_user" 2>/dev/null || true
+        fi
         echo "removed system user $created_user"
       else
         echo "warning: could not remove the system user $created_user (userdel $created_user)" >&2
@@ -164,19 +177,39 @@ if [ -z "$user" ]; then user="$prev_user"; fi
 if [ -z "$user" ]; then
   case "$role" in node) own=vibemachine-node ;; *) own=vibemachine-master ;; esac
   if [ -f "$unitdir/$own.service" ]; then user="$(sed -n 's/^User=//p' "$unitdir/$own.service" | head -n1)"; fi
-  user="${user:-root}"
+  # A new install (VM-1665): the system user vibemachine, not root.
+  user="${user:-vibemachine}"
 fi
 if [ "$user" != root ] && ! id "$user" >/dev/null 2>&1; then
-  command -v useradd >/dev/null 2>&1 || die "no useradd to create the user $user; create it first"
-  useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin "$user"
+  if command -v useradd >/dev/null 2>&1; then
+    useradd --system --home-dir "$data" --no-create-home --shell /usr/sbin/nologin "$user"
+  elif command -v adduser >/dev/null 2>&1; then
+    # BusyBox (Alpine): a system user with a group of its own, no home directory created.
+    addgroup -S "$user" 2>/dev/null || true
+    adduser -S -D -H -h "$data" -s /sbin/nologin -G "$user" "$user"
+  else
+    die "no useradd or adduser to create the user $user; create it first or pass --user <existing user>"
+  fi
   echo "created system user $user"
   user_created=1
+fi
+# Docker runs (VM-1665): a service user that is not root reaches the Docker socket through the docker group.
+if [ "$user" != root ] && grep -q '^docker:' /etc/group 2>/dev/null && ! id -nG "$user" | tr ' ' '\n' | grep -qx docker; then
+  if command -v usermod >/dev/null 2>&1; then usermod -aG docker "$user"; else addgroup "$user" docker; fi
+  echo "added $user to the docker group (runs go into containers)"
 fi
 # Whether install.sh created the user (kept across upgrades of the same user): --uninstall --purge removes only such a
 # user (VM-670).
 user_created="${user_created:-0}"
 if [ "$user_created" = 0 ] && [ "$prev_created" = 1 ] && [ "$user" = "$prev_user" ]; then user_created=1; fi
 group="$(id -gn "$user")"
+# An upgrade to another user (VM-1665, e.g. --user vibemachine on a root install): the data moves to it.
+if [ -n "$prev_user" ] && [ "$prev_user" != "$user" ]; then
+  for d in "$data/master" "$data/node"; do
+    if [ -d "$d" ]; then chown -R "$user:$group" "$d"; fi
+  done
+  echo "moved this install from user $prev_user to $user"
+fi
 
 # ── App ─────────────────────────────────────────────────────────────────────
 mkdir -p "$prefix/releases"
@@ -216,6 +249,14 @@ app="$prefix/current"
 node_bin="$app/node/bin/node"
 
 # ── Data and settings ───────────────────────────────────────────────────────
+# Host-runtime sessions of root services only with --allow-root-runs (VM-1665); a service user that is not root has
+# none anyway (they need root to start systemd units).
+if [ "$user" = root ] && [ "$allow_root_runs" = 0 ]; then
+  host_runtime_line="# Root services start no host-runtime runs (install.sh --allow-root-runs allows them, VM-1665).
+VIBEM_HOST_RUNTIME=off"
+else
+  host_runtime_line=""
+fi
 mkdir -p "$data" "$etc"
 chmod 0755 "$data"
 master_role=0
@@ -240,6 +281,7 @@ VIBEM_WEB_DIR=$app/web
 VIBEM_PROBE_DIR=$app/probe
 VIBEM_CLI_BUNDLE=$app/cli/dist/bundle
 VIBEM_LOG_LEVEL=info
+$host_runtime_line
 EOF
     umask 022
     chown "root:$group" "$etc/vibemachine.env" 2>/dev/null || true
@@ -260,11 +302,21 @@ VIBEM_NODE_DATA=$data/node/data
 VIBEM_NODE_SPOOL_DIR=$data/node/spool
 VIBEM_CLI_BUNDLE=$app/cli/dist/bundle
 HOME=$data/node
+$host_runtime_line
 EOF
     umask 022
     chown "root:$group" "$etc/vibemachine-node.env" 2>/dev/null || true
     chmod 0640 "$etc/vibemachine-node.env"
   fi
+fi
+
+# --allow-root-runs on an upgrade lifts the line an earlier root install wrote (VM-1665).
+if [ "$allow_root_runs" = 1 ]; then
+  for f in "$etc/vibemachine.env" "$etc/vibemachine-node.env"; do
+    if [ -f "$f" ] && grep -qx 'VIBEM_HOST_RUNTIME=off' "$f"; then
+      sed -i -e '/^# Root services start no host-runtime runs/d' -e '/^VIBEM_HOST_RUNTIME=off$/d' "$f"
+    fi
+  done
 fi
 
 # Where this install lives, for `vibem self-update` (task VM-583); rewritten by every install.
@@ -278,6 +330,7 @@ VIBEM_INSTALL_UNITDIR=$unitdir
 VIBEM_INSTALL_ROLE=$role
 VIBEM_INSTALL_USER=$user
 VIBEM_INSTALL_USER_CREATED=$user_created
+VIBEM_INSTALL_ALLOW_ROOT_RUNS=$allow_root_runs
 VIBEM_INSTALL_MEMORY_MAX=$memory_max
 VIBEM_INSTALL_ARCH=$arch
 VIBEM_INSTALL_VERSION=$version
@@ -388,6 +441,16 @@ if [ "$start" = 1 ] && systemd_up; then
 else
   echo "VibeMachine $version ($role) installed. systemd is not running here (or --no-start):"
   for u in $installed; do echo "  start it with: systemctl enable --now $u   (unit in $unitdir/$u.service)"; done
+fi
+# Where runs can go (VM-1665): Docker for a service user, or host runs for root services that allow them.
+if ! command -v docker >/dev/null 2>&1; then
+  if [ "$user" != root ]; then
+    echo "note: no Docker here: runs need Docker Engine (then re-run install.sh to add $user to the docker group);" \
+      "host-runtime runs need --user root --allow-root-runs (weaker isolation)."
+  elif [ "$allow_root_runs" = 0 ] && grep -qx 'VIBEM_HOST_RUNTIME=off' "$etc/vibemachine.env" "$etc/vibemachine-node.env" 2>/dev/null; then
+    echo "note: no Docker here and host-runtime runs are off for root services: install Docker Engine, or re-run" \
+      "install.sh with --allow-root-runs."
+  fi
 fi
 if [ "$master_role" = 1 ] && [ -z "$previous" ]; then
   # A new master (VM-1658): the address to open and its one-time setup code, not placeholders.

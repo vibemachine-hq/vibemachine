@@ -279,3 +279,49 @@ describe('parallel.tests default change (VM-1608, migration 0132)', () => {
     }
   });
 });
+
+describe('built-in model rules removed (VM-1674, migration 0138)', () => {
+  const SQL = readFileSync(new URL('../drizzle/0138_model_rules_notice.sql', import.meta.url), 'utf8');
+  const notices = (db: MasterDatabase) =>
+    db.repos.inbox.list({}).filter((i) => i.dedup_key === 'config-default:model_policy.rules');
+  const setup = (global: object | null, withRun: boolean) => {
+    const db = memoryDb();
+    if (global) db.repos.config.put(global as never);
+    const p = db.repos.projects.create({ slug: 'shop', name: 'Shop' });
+    if (withRun) db.repos.runs.create({ project_id: p.id, mode: 'dev', provider: 'claude', model: 'm', effort: 'low' });
+    return db;
+  };
+
+  it('fresh databases get no notice', () => {
+    const db = memoryDb();
+    expect(notices(db)).toEqual([]);
+    db.close();
+  });
+
+  it('an installation with runs on the built-in rules gets one notice, once', () => {
+    const db = setup({ budget: { daily_usd: 5 } }, true);
+    db.sqlite.exec(SQL);
+    db.sqlite.exec(SQL);
+    const [item, ...more] = notices(db);
+    expect(more).toEqual([]);
+    expect(item).toMatchObject({
+      type: 'notice',
+      urgency: 'low',
+      status: 'open',
+      project_id: null,
+      title: 'Default changed: two built-in model rules removed',
+      options: [{ key: 'ok', label: 'OK' }],
+    });
+    expect(item!.context).toContain('"chore: cheaper model"');
+    expect(item!.context).toContain('Settings › Model policy rules');
+    db.close();
+  });
+
+  it('none when the global layer stores its own rules (the sweep notes stored copies) or there are no runs', () => {
+    for (const db of [setup({ model_policy: { rules: [] } }, true), setup(null, false)]) {
+      db.sqlite.exec(SQL);
+      expect(notices(db)).toEqual([]);
+      db.close();
+    }
+  });
+});

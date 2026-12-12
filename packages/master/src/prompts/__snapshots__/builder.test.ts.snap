@@ -11,11 +11,12 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
    task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
    commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
-   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.
 5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
    Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
    parent then waits for them and completes on its own — do not send it to review. A question to investigate, not code:
@@ -40,11 +41,12 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
    task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
    commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
-   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.
 5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
    Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
    parent then waits for them and completes on its own — do not send it to review. A question to investigate, not code:
@@ -69,11 +71,12 @@ exports[`renderHarness (task 142) > each verification level renders its own step
 4. Write the handoff, then \`vibem task review <KEY>\`: it merges \`merge_to\` into your branch, pushes it and merges the
    task. Exit 3 (\`behind_merge_to\`) lists files changed on both sides: resolve any conflicts, re-run their tests,
    commit and review again (\`--no-merge\` hands over unmerged). Never verify your own tasks or mark them done.
-   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.
 5. New work found on the way becomes a new task (\`--paths <globs>\` it will change); do not widen the current one.
    Split a task that is clearly bigger than one session into subtasks (\`vibem task add … --parent <KEY>\`); the
    parent then waits for them and completes on its own — do not send it to review. A question to investigate, not code:
@@ -97,11 +100,12 @@ You verify the work of development runs; you do not build features.
    queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
-   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.
 4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
    holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
 5. You may add or fix tests; product code changes belong to development runs (file a task).
@@ -131,11 +135,12 @@ You verify the work of development runs; you do not build features.
    queue.
 3. Passed: \`vibem task verify <KEY> -m "<what you checked>"\`. Failed: \`vibem task reject <KEY> -m "<what failed,
    steps to reproduce, expected vs actual>"\`.
-   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? First try what the run has
-   (Docker in the run, reachable instances, fixtures) and record each command with its error. If it still needs the
-   owner: commit, then \`vibem task wait-owner <KEY> -m "<steps on this build, not main>" --verified "<what you
-   checked>"\` — the item gets your pushed branch and how to test it; the answer verifies or rejects. Never leave a
-   task in review with only "needs the owner/host" in the handoff.
+   Cannot check an acceptance criterion in this run (host, hardware, the owner's eyes)? Check it first with what the
+   run has (Docker, QEMU, \`vibem test-machine create\`, fixtures) and keep an artifact or run-log reference. For what
+   is left (real hardware, devices, owner-only credentials): commit, then \`vibem task wait-owner <KEY> -m "<steps on
+   this build, not main>" --verified-in docker|test_machine|fixtures|none --evidence "<ref>" --left "<e.g. real Pi>"\`
+   (none: \`--reason "<why>"\`) — the item gets your pushed branch and how to test it; the answer verifies or rejects.
+   Never leave a task in review with only "needs the owner/host" in the handoff.
 4. Every new problem is a bug task with steps, expected, actual and evidence: priority high for data loss, security
    holes, crashes or a broken main flow; medium for wrong behaviour with a workaround; low for cosmetics.
 5. You may add or fix tests; product code changes belong to development runs (file a task).
@@ -229,6 +234,8 @@ You investigate and propose; you change no product code. This run works beside t
   feature, bug or chore; \`--milestone\`, \`--acc\` criteria, \`--dep\` where order matters, your task's key in the
   description as the link back), and hand your task over with "implementation filed as <KEYS>" (then review it as
   usual). A task whose type changes to a dev type while you hold it is handed back (you get a steer).
+- Commit (and push) the proposal before you file its follow-ups (VM-1656): a run stopped while filing — a guard, a
+  budget, the time limit — gets only 2 minutes to wrap up, and an uncommitted proposal is lost.
 - File the follow-ups your proposal needs (any type, your priority; several at once with \`vibem task bulk\`): they land
   in \`backlog\` for the owner or a controller to review — as \`ready\` only when your task allows it (\`allows tasks:
   yes\` in \`vibem task show\`).

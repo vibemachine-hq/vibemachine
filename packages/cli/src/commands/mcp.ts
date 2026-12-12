@@ -190,6 +190,7 @@ export const mcpCommands: Command[] = [
         ...res.missing.map((n) => `${n}  (enabled in config but not in the catalog)`),
         ...res.not_for_provider.map((n) => `${n}  (not for ${provider})`),
         ...res.disabled.map((n) => `${n}  (disabled, or project-only for another project)`),
+        ...(res.repo_host ? [res.repo_host] : []),
       ]);
     },
   },

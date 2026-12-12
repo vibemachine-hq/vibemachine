@@ -17,6 +17,7 @@ import {
   type RunMode,
   type ScheduledMode,
   type Task,
+  type WaitOwnerBody,
   type TaskNote,
   type TaskAction,
   type TaskBulkOp,
@@ -2727,7 +2728,7 @@ export class TaskService {
    * waits on it (`waiting`, `waiting_on` = the item) instead of sitting in review. Test runs skip it (not in review);
    * the owner's answer moves it on ({@link ownerChecked}).
    */
-  waitOwner(task: Task, input: { steps: string; verified?: string | undefined }, who: TaskActor): Task {
+  waitOwner(task: Task, input: WaitOwnerBody, who: TaskActor): Task {
     if (!OWNER_WAIT_FROM.includes(task.status)) {
       throw new HttpError(409, 'invalid_transition', `cannot wait for the owner: ${task.key} is ${task.status}`, {
         from: task.status,
@@ -2742,6 +2743,7 @@ export class TaskService {
     const dropped = this.droppedCriteria(task);
     const context = [
       `## Steps for the owner\n${input.steps.trim()}`,
+      ownerCheckEvidence(input),
       input.verified?.trim() ? `## Already verified by ${who.actor}\n${input.verified.trim()}` : '',
       dropped,
       `Answer **Done** when it works, or **Failed** with what you saw: the task is verified or goes back to ready with your note.`,
@@ -2779,6 +2781,9 @@ export class TaskService {
       from,
       to: 'waiting',
       waiting_on: item.id,
+      // Task VM-1662: where the run checked it first (owner check measures by place).
+      verified_in: input.verified_in,
+      left_for_owner: input.left_for_owner.trim().slice(0, 300),
     });
     return updated;
   }
@@ -3043,4 +3048,22 @@ export function descriptionExcerpt(text: string, max = 240): string {
   }
   const joined = lines.join('\n');
   return joined.length > max ? `${joined.slice(0, max - 1).trimEnd()}…` : joined;
+}
+
+/**
+ * The `## Evidence` section of an owner check (task VM-1662): where the run checked it first, its reference (or why
+ * nothing could), and what is left for the owner. The inbox card reads it back (`ownerCheckParts` in the web app).
+ */
+export function ownerCheckEvidence(
+  input: Pick<WaitOwnerBody, 'verified_in' | 'evidence' | 'reason' | 'left_for_owner'>,
+) {
+  const line = (t: string) => t.trim().replace(/\s+/g, ' ');
+  return [
+    '## Evidence',
+    `- Verified in: ${input.verified_in}`,
+    input.verified_in === 'none'
+      ? `- Why not: ${line(input.reason ?? '')}`
+      : `- Reference: ${line(input.evidence ?? '')}`,
+    `- Left for the owner: ${line(input.left_for_owner)}`,
+  ].join('\n');
 }

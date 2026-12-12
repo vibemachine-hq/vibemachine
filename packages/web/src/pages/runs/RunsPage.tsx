@@ -4,6 +4,7 @@
  * started, duration, tokens, cost); phones: cards. Live through the `runs` event domain.
  */
 import { CycleMetricsCard } from './CycleMetrics.js';
+import { FlakyTestsCard } from './FlakyTests.js';
 import { ModelScorecardCard } from './ModelScorecard.js';
 import { useInfiniteQuery, useQuery, type InfiniteData } from '@tanstack/react-query';
 import type { Account, LaneView, Node, Project, Run } from '@vibem/shared';
@@ -174,6 +175,7 @@ export function RunsPage({ project }: { project: Project }) {
         <div className="flex min-w-0 flex-col gap-3 max-md:order-last">
           <CycleMetricsCard projectId={project.id} />
           <ModelScorecardCard projectId={project.id} />
+          <FlakyTestsCard projectId={project.id} />
         </div>
       )}
       {phone ? (

@@ -1,7 +1,15 @@
 // Owner checks in the inbox (task VM-139): steps as a checklist, what the run verified, Done / Failed with a note.
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { BuildText, OwnerCheckAnswer, OwnerChecklist, buildBlocks, ownerCheckParts, stepsOf } from './OwnerCheck.js';
+import {
+  BuildText,
+  OwnerCheckAnswer,
+  OwnerChecklist,
+  buildBlocks,
+  evidenceSummary,
+  ownerCheckParts,
+  stepsOf,
+} from './OwnerCheck.js';
 
 // As `TaskService.waitOwner` writes it (packages/master/src/tasks/service.ts).
 const CONTEXT = [
@@ -29,6 +37,7 @@ describe('owner checks (task VM-139)', () => {
       steps: [],
       verified: null,
       build: null,
+      evidence: null,
       rest: 'Please look at the dashboard.',
     });
   });
@@ -42,6 +51,38 @@ describe('owner checks (task VM-139)', () => {
     const done = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'answered' }} parts={parts} />);
     expect(done.match(/disabled=""/g)).toHaveLength(3);
     expect(done).toContain('3 steps');
+  });
+
+  it('run evidence (VM-1662): where it was checked and what is left, above the steps', () => {
+    const evidence = [
+      '## Evidence',
+      '- Verified in: test_machine',
+      '- Reference: artifact 01M9TESTARTIFACT (journal of the join)',
+      '- Left for the owner: real Pi',
+    ].join('\n');
+    const p = ownerCheckParts(`${CONTEXT.replace('## Already', `${evidence}\n\n## Already`)}`);
+    expect(p.evidence).toEqual({
+      verifiedIn: 'test_machine',
+      reference: 'artifact 01M9TESTARTIFACT (journal of the join)',
+      why: null,
+      left: 'real Pi',
+    });
+    expect(p.rest).toBe('');
+    expect(evidenceSummary(p.evidence!)).toBe('Verified in a test machine; left: real Pi');
+    const html = renderToString(<OwnerChecklist item={{ id: 'I1', status: 'open' }} parts={p} />);
+    expect(html).toContain('Verified in a test machine; left: real Pi');
+    expect(html).toContain('01M9TESTARTIFACT');
+    expect(html.indexOf('Run evidence')).toBeLessThan(html.indexOf('type="checkbox"'));
+
+    const none = ownerCheckParts(
+      '## Evidence\n- Verified in: none\n- Why not: needs the USB camera on the host\n- Left for the owner: the camera',
+    );
+    expect(evidenceSummary(none.evidence!)).toBe('Not verified in a run; left: the camera');
+    expect(renderToString(<OwnerChecklist item={{ id: 'I2', status: 'open' }} parts={none} />)).toContain(
+      'needs the USB camera on the host',
+    );
+    // An unknown place is not evidence: the section stays as text.
+    expect(ownerCheckParts('## Evidence\n- Verified in: vibes').evidence).toBeNull();
   });
 
   it('Done and Failed buttons with the note field', () => {

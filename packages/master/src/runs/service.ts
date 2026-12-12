@@ -954,6 +954,7 @@ export class RunService {
           ...(this.opts.buildStamps?.(node) ?? { vibem_version: VERSION, node_version: node.vibem_version || null }),
           config_hash: stampHash(config),
           model_reason: profile.reason,
+          ...(profile.rule ? { model_rule: profile.rule } : {}),
           ...(accountReason ? { account_reason: accountReason.reason } : {}),
           mcp: this.opts.mcpStamps?.(project, runMode, profile.provider) ?? [],
           skills: this.opts.skillStamps?.(project, runMode) ?? [],

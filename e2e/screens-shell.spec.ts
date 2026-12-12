@@ -2104,3 +2104,53 @@ function countLoads(page: Page): { n: number } {
 }
 
 const askForUpdate = (page: Page) => page.evaluate(() => window.dispatchEvent(new Event('focus')));
+
+test(
+  'runs: the flaky-test card — trend, tests with their task, the owner quarantine toggle (VM-1671)',
+  { tag: '@both' },
+  async ({ page }, info) => {
+    const w = watch(page);
+    const shop = await api<{ id: string }>(page, '/projects/shop');
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString();
+    const flaky = {
+      id: '01SEEDFLAKY00000000000001',
+      project_id: shop.id,
+      file: 'e2e/screens-chat.spec.ts',
+      name: 'chat: controller chat status bar and composer',
+      occurrences: 4,
+      first_seen_at: day(12),
+      last_seen_at: day(0),
+      runs: [],
+      seen: [day(12), day(5), day(1), day(0)],
+      last_error: 'Error: bar right below the header',
+      task_id: null,
+      task_key: null,
+      quarantined: false,
+      quarantined_by: null,
+      quarantined_at: null,
+      quarantine_reason: null,
+    };
+    const patches: unknown[] = [];
+    // The seed has no flaky reports: the registry is mocked (GET and the owner's PATCH).
+    await page.route(`**/api/v1/projects/${shop.id}/flaky-tests?*`, (r) =>
+      r.fulfill({ json: { items: [flaky], next_cursor: null } }),
+    );
+    await page.route(`**/api/v1/projects/${shop.id}/flaky-tests/${flaky.id}`, async (r) => {
+      patches.push(r.request().postDataJSON());
+      await r.fulfill({ json: { ...flaky, quarantined: true, quarantined_by: 'owner' } });
+    });
+    await page.goto(`${base()}/projects/shop/runs`);
+    await settle(page);
+    const card = page.getByTestId('flaky-tests');
+    await expect(card).toContainText('Flaky tests · last 30 days');
+    await expect(card).toContainText('4 reports of 1 test');
+    await card.click();
+    await expect(page.getByTestId('flaky-bar')).toHaveCount(4);
+    const row = page.getByTestId('flaky-test');
+    await expect(row).toContainText('chat: controller chat status bar and composer');
+    await expect(row).toContainText('4 in 30 days · 4 in all');
+    await check(page, w, info, 'vm1671-flaky-card');
+    await row.getByRole('button', { name: 'Quarantine chat: controller chat status bar and composer' }).click();
+    await expect.poll(() => patches).toEqual([{ quarantined: true }]);
+  },
+);

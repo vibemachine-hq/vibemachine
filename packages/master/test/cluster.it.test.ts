@@ -1440,6 +1440,93 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
     },
   );
   it(
+    'node agent restart: a running run is re-adopted, its transcript continues after the restart and it ends normally (VM-1661)',
+    { timeout: 300_000 },
+    async () => {
+      // Its own node, project and account: runnable alone (VIBEM_IT_CLUSTER_FILTER=re-adopted). The replayed session
+      // prints a line every 4 s and lives in the node's data dir, like a run container beside the node process.
+      const created = await api<Created>('POST', '/nodes/tokens', { name: 'it-adopt' });
+      expect(created.status, JSON.stringify(created.body)).toBe(201);
+      const container = startNode(
+        'adopt',
+        { token: created.body.secret, ca: created.body.ca_fingerprint! },
+        undefined,
+        ['VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=2000', 'VIBEM_TEST_FAKE_RUNTIME_LINE_MS=4000'],
+      );
+      const node = await until(
+        async () =>
+          (await api<{ items: (NodeRow & { last_heartbeat: unknown })[] }>('GET', '/nodes')).body.items.find(
+            (n) => n.name === 'it-adopt' && n.status === 'ready' && n.last_heartbeat,
+          ),
+        () => logs(container),
+      );
+      await ignoreHostLoad(node.id);
+      const project = await api<{ slug: string }>('POST', '/projects', { name: 'Adopt', key_prefix: 'ADP' });
+      expect(project.status, JSON.stringify(project.body)).toBe(201);
+      const slug = project.body.slug;
+      expect(
+        (await api('PATCH', `/projects/${slug}/repos/workspace`, { remote: 'http://git.example.invalid/adopt.git' }))
+          .status,
+      ).toBe(200);
+      const cfg = await api('PATCH', `/projects/${slug}/config`, {
+        modes: { dev: { provider: 'codex', model: 'gpt-6-luna', effort: 'low', max_run_minutes: 5 } },
+        mcp: { dev: [] },
+        resources: { requests: { cpus: 0.1, memory_mb: 64 }, limits: { cpus: 1, memory_mb: 256 } },
+      });
+      expect(cfg.status, JSON.stringify(cfg.body)).toBe(200);
+      const account = await api('POST', '/accounts', {
+        provider: 'codex',
+        name: 'codex-adopt',
+        kind: 'api_key',
+        credential: 'replay-not-a-real-key',
+      });
+      expect(account.status, JSON.stringify(account.body)).toBe(201);
+      const run = await api<{ id: string; node_id: string }>('POST', `/projects/${slug}/runs`, {
+        mode: 'dev',
+        node: 'it-adopt',
+      });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      expect(run.body.node_id).toBe(node.id);
+      const raw = async () =>
+        (await api<{ items: { seq: number; line?: string }[] }>('GET', `/runs/${run.body.id}/transcript?format=raw`))
+          .body.items;
+      // Two lines in: the session is mid-way when the node agent restarts (SIGTERM, then a fresh process).
+      await until(
+        async () => ((await raw()).length >= 2 ? true : undefined),
+        () => logs(container),
+        60_000,
+      );
+      execFileSync('docker', ['restart', '-t', '5', container], { stdio: 'ignore' });
+      const ended = await until(
+        async () => {
+          const r = (await api<RunRow>('GET', `/runs/${run.body.id}`)).body;
+          return ['queued', 'starting', 'running'].includes(r.status) ? undefined : r;
+        },
+        () => logs(container),
+        120_000,
+      );
+      expect(ended.status, `${ended.reason ?? ''}\n${logs(container)}`).toBe('succeeded');
+      expect(logs(container)).toMatch(/re-adopted 1 run\(s\) of the previous node process/);
+      // The transcript has every line of the recording once, in order: the node saved where it stood on its way down.
+      const fixture = readFileSync(
+        join(import.meta.dirname, '../../agent-adapters/test/fixtures/codex/recorded-tool-call.jsonl'),
+        'utf8',
+      )
+        .split('\n')
+        .filter((l) => l.trim());
+      const items = await raw();
+      expect(items.map((i) => i.seq)).toEqual(fixture.map((_l, i) => i + 1));
+      expect(items.map((i) => i.line)).toEqual(fixture);
+      // The run log says so.
+      const log = await api<{ items: { step: string; state: string; detail: string | null }[] }>(
+        'GET',
+        `/runs/${run.body.id}/log`,
+      );
+      expect(log.body.items.some((e) => e.step === 'session' && /re-adopted/.test(e.detail ?? ''))).toBe(true);
+    },
+  );
+
+  it(
     'follow_master: an outdated idle node updates itself, a busy one waits for its run, a failing smoke rolls back with one item and no retry (VM-1593)',
     { timeout: 600_000 },
     async () => {
@@ -1452,6 +1539,8 @@ describe.skipIf(!enabled)('cluster: master + 2 nodes from this tree (VM-265)', (
         'VIBEM_TEST_FAKE_SELF_UPDATE=1',
         'VIBEM_NODE_DATA=/data/node',
         'VIBEM_TEST_FAKE_RUNTIME_DELAY_MS=40000',
+        // Runs the node does not re-adopt (like host runs, VM-1661): an update waits for them.
+        'VIBEM_TEST_FAKE_RUNTIME_ADOPT=0',
       ];
       interface FollowRow extends NodeRow {
         build: string | null;

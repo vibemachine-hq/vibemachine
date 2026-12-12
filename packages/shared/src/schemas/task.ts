@@ -19,6 +19,7 @@ import {
 import { listQuery, type FilterSpec } from '../api/list.js';
 import { GpuRequest } from './device.js';
 import { InboxItem } from './inbox.js';
+import { OWNER_CHECK_VERIFIED_IN } from './owner-check.js';
 import { LaneGlob } from './lane.js';
 import { named } from './registry.js';
 import { TASK_ACTIONS } from './task-actions.js';
@@ -399,14 +400,51 @@ export type TaskReviewAnswer = z.infer<typeof TaskReviewAnswer>;
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
 /**
  * `POST /tasks/:id/wait-owner` (task VM-113): `steps` = exact steps/commands for the owner and what to look for;
- * `verified` = what the run checked already (and what it tried, with the error).
+ * `verified` = what the run checked already (and what it tried, with the error). Task VM-1662: the run evidence is
+ * required — `verified_in` with an `evidence` reference (artifact id, run id with log lines, test file) or, for `none`,
+ * a `reason`, and `left_for_owner` = what only the owner can check (real hardware, devices, credentials).
  */
 export const WaitOwnerBody = named(
   'WaitOwnerBody',
-  z.object({
-    steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
-    verified: BodyText.optional(),
-  }),
+  z
+    .object({
+      steps: BodyText.refine((t) => t.trim().length > 0, { message: 'Must not be empty' }),
+      verified: BodyText.optional(),
+      verified_in: z.enum(OWNER_CHECK_VERIFIED_IN, {
+        error:
+          'verified_in is required: where the run checked it first — docker, test_machine, fixtures or none (with a reason)',
+      }),
+      /** An artifact or run-log reference of that check; required unless `verified_in` is `none`. */
+      evidence: z.string().max(1000).optional(),
+      /** Why nothing the run has could check it; required with `verified_in: none`. */
+      reason: z.string().max(1000).optional(),
+      /** What is left for the owner: real hardware, devices, credentials, the owner's eyes. */
+      left_for_owner: z
+        .string({
+          error: 'left_for_owner is required: what only the owner can check (real hardware, devices, credentials)',
+        })
+        .max(1000)
+        .refine((t) => t.trim().length > 0, {
+          message:
+            'left_for_owner must not be empty: what only the owner can check (real hardware, devices, credentials)',
+        }),
+    })
+    .superRefine((b, ctx) => {
+      if (b.verified_in === 'none' && !b.reason?.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['reason'],
+          message: 'verified_in none needs a reason: why Docker, a test machine and fixtures could not check it',
+        });
+      }
+      if (b.verified_in !== 'none' && !b.evidence?.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['evidence'],
+          message: `verified_in ${b.verified_in} needs evidence: an artifact or run-log reference of that check`,
+        });
+      }
+    }),
 );
 export type WaitOwnerBody = z.infer<typeof WaitOwnerBody>;
 

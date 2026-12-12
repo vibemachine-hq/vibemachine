@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Native install in clean Debian containers (task VM-582): builds the bundle (scripts/native-bundle.sh) and
-#   1. installs it as master (machine a): files, settings, commands, units; the master started with its unit's
+#   1. installs it as master (machine a, as the default system user vibemachine, VM-1665): files, settings, commands, units; the master started with its unit's
 #      ExecStart, Environment and EnvironmentFile (no systemd in a plain container) becomes healthy and finds the
 #      bundled gitleaks (VM-906);
 #   2. installs it as node on machine b through the one-liner (`install.sh --native`, VM-1484: the bundle from a release
@@ -152,7 +152,9 @@ leaks="$(inside "$a" "$(unit_env vibemachine-master); cd /opt/vibemachine/curren
     const m = await import('/opt/vibemachine/current/master/dist/git/mirror-scan.js');
     console.log(await m.hostGitleaks().version() ?? 'none');\"")" || fail "gitleaks check did not run"
 case "$leaks" in "gitleaks v"[0-9]*) ;; *) fail "the master finds no bundled gitleaks (got: $leaks)" ;; esac
-inside "$a" "tr '\\0' '\\n' </proc/\$(cat /tmp/vibemachine-master.pid)/environ | grep -qx 'VIBEM_GITLEAKS=/opt/vibemachine/current/bin/gitleaks'" ||
+# Read as the service's own user (VM-1665: vibemachine by default; root without CAP_SYS_PTRACE cannot read it).
+docker exec -u "$(inside "$a" "sed -n 's/^User=//p' /etc/systemd/system/vibemachine-master.service")" "$a" sh -c \
+  "tr '\\0' '\\n' </proc/\$(cat /tmp/vibemachine-master.pid)/environ | grep -qx 'VIBEM_GITLEAKS=/opt/vibemachine/current/bin/gitleaks'" ||
   fail "the running master has no VIBEM_GITLEAKS"
 echo "native-install-it: master runs the bundled $leaks" >&2
 token="$(inside "$a" "vibem-master token create --name native-it" 2>/dev/null | tail -n1)"

@@ -67,6 +67,22 @@ export class TranscriptSpool {
     this.budget = opts.memoryBytes ?? SPOOL_MEMORY_BYTES;
   }
 
+  /** Runs a restarted node re-adopts (VM-1661): their output goes on with the next seq. */
+  private readonly reopened = new Set<string>();
+
+  /**
+   * A run of the previous node process that this one re-adopts (VM-1661): its spool stays open — no `.closed` marker,
+   * not dropped when everything was acknowledged — so its next lines continue its seq instead of starting at 1 (the
+   * master would drop those as already stored). Call before the first {@link load}, or right after it.
+   */
+  reopen(runId: string): void {
+    this.reopened.add(runId);
+    const run = this.runs.get(runId);
+    if (!run?.closed) return;
+    run.closed = false;
+    void this.enqueue(runId, () => rm(join(this.dir, `${runId}.closed`), { force: true }));
+  }
+
   /** Reads what a previous node process left (unacknowledged entries survive a node restart). */
   load(): Promise<void> {
     this.loading ??= this.readDisk().catch((err: unknown) => {
@@ -98,9 +114,12 @@ export class TranscriptSpool {
       );
       // Never replace a run created in memory meanwhile (callers await load() first; stay defensive).
       if (this.runs.has(runId)) continue;
-      // No session outlives the node process that ran it (task 274): a run left by the previous process gets no more
-      // output — it is closed, replayed if the master misses entries, and its files go once everything is acked.
-      if (!closed) await writeFile(join(this.dir, `${runId}.closed`), '', { mode: 0o600 });
+      // A session rarely outlives the node process that ran it (task 274): a run left by the previous process gets no
+      // more output — it is closed, replayed if the master misses entries, and its files go once everything is acked.
+      // A re-adopted one (VM-1661) stays open: its output continues.
+      const adopted = this.reopened.has(runId);
+      if (adopted && closed) await rm(join(this.dir, `${runId}.closed`), { force: true });
+      if (!closed && !adopted) await writeFile(join(this.dir, `${runId}.closed`), '', { mode: 0o600 });
       const last = offsets.length ? first + offsets.length - 1 : 0;
       this.runs.set(runId, {
         last,
@@ -110,10 +129,10 @@ export class TranscriptSpool {
         fileFirst: offsets.length ? first : 1,
         offsets,
         fileBytes: bytes,
-        closed: true,
+        closed: !adopted,
         chain: Promise.resolve(),
       });
-      if (acked >= last) await this.drop(runId);
+      if (acked >= last && !adopted) await this.drop(runId);
     }
   }
 
