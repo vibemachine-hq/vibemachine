@@ -11,6 +11,7 @@ import { z } from 'zod';
 import { ATTACHMENT_IMAGE_TYPES, ATTACHMENT_MAX_FILES, ATTACHMENT_TOTAL_MAX_MB } from '../schemas/attachment.js';
 import { PROVIDERS } from '../schemas/common.js';
 import { BACKUP_PARTS } from './enums.js';
+import { MODE_DEFAULT_GROUPS, MODE_DEFAULT_KEY } from './mode-defaults.js';
 import {
   ConfigSchema,
   DEFAULT_CONFIG,
@@ -2741,6 +2742,16 @@ function moreSpecific(a: string[], b: string[]): boolean {
 
 /** Provider ids as people read them (`{p1}`, VM-734: 'switching to Claude', not 'claude'). */
 const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex' };
+/** `<group>.default[.<key>]` of a per-mode group (VM-1664). */
+function isModeDefaultPath(path: string): boolean {
+  return MODE_DEFAULT_GROUPS.some(
+    (g) =>
+      path.startsWith(`${g.path}.${MODE_DEFAULT_KEY}`) &&
+      (path.length === g.path.length + MODE_DEFAULT_KEY.length + 1 ||
+        path[g.path.length + MODE_DEFAULT_KEY.length + 1] === '.'),
+  );
+}
+
 const fill = (s: string, captured: string[]) =>
   s
     .replace(/\{p(\d+)\}/g, (m, n) => {
@@ -2775,6 +2786,21 @@ export function settingMeta(path: string): SettingMeta | undefined {
     meta.control.kind === 'model' && meta.control.providerPath
       ? { ...meta.control, providerPath: fill(meta.control.providerPath, captured) }
       : meta.control;
+  // A per-mode group's default (VM-1664/VM-1682): the mode's entry, worded for every mode.
+  if (isModeDefaultPath(path)) {
+    return {
+      ...meta,
+      label: meta.label
+        .replace(' per {1} run', ' per run')
+        .replace('({1} runs)', '(default)')
+        .replace(/\{1\}/g, 'every'),
+      description:
+        `${meta.description.replace(/\{1\} runs?/g, 'runs').replace(/\{1\}/g, 'every')} ` +
+        'The default for every mode; a mode listed with its own value is an exception.',
+      control,
+      ...(meta.related ? { related: meta.related.map((r) => fill(r, captured)) } : {}),
+    };
+  }
   return {
     ...meta,
     label: fill(meta.label, captured),

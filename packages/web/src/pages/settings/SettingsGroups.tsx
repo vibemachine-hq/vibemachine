@@ -204,6 +204,7 @@ export function SettingsGroups({
       selected={explained}
       onSelect={setExplained}
       explainInline
+      reveal={target}
       onEdit={editing.edit}
       onUndo={editing.undo}
       errors={editing.fieldErrors}

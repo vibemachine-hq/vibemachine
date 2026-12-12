@@ -1434,6 +1434,34 @@ test('settings: general edits, budget, search, approvals, registry', { tag: '@sm
 
   await step(
     page,
+    'settings: a per-mode group shows its default and only the modes that differ (VM-1682)',
+    async () => {
+      const w = watch(page);
+      for (const width of [1280, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 860 });
+        // A deep link to one mode keeps that row; the group's default row stands for the modes equal to it.
+        await page.goto(`${base()}/settings?setting=run_as.research`);
+        await settle(page);
+        const def = page.locator('[data-setting="run_as.default"]');
+        await expect(def).toContainText('Container user (default)');
+        await expect(page.locator('[data-setting="run_as.research"]')).toHaveCount(1);
+        await expect(page.locator('[data-setting="run_as.dev"]')).toHaveCount(0);
+        // "+ exception for…" stages the mode with the default's value and shows its row with "Use the default".
+        await def.getByRole('combobox', { name: 'Add an exception for a mode' }).selectOption('dev');
+        const dev = page.locator('[data-setting="run_as.dev"]');
+        await expect(dev).toHaveCount(1);
+        await expect(dev.getByRole('button', { name: /Use the default/ })).toBeVisible();
+        await expect(page.getByText('1 unsaved change')).toBeVisible();
+        await check(page, w, info, `vm1682-mode-default-${width}`);
+        await page.getByRole('button', { name: 'Discard' }).click();
+        await expect(dev).toHaveCount(0);
+      }
+      await page.setViewportSize({ width: 1280, height: 860 });
+    },
+  );
+
+  await step(
+    page,
     'settings: Work cycle section — subgroups, live cycle line, derived run length, change the cycle size (VM-1646)',
     async () => {
       const w = watch(page);

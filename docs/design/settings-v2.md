@@ -60,8 +60,17 @@ framework) comes with the UI task.
 ## UI
 
 Each group shows one row for the default and one row per mode that differs, with "+ exception for <mode>" to add one
-and a remove control that returns the mode to the default. The registry (`SETTINGS_META`) gets `<group>.default`
-entries; the existing `<group>.*` entries describe the exceptions.
+and a remove control that returns the mode to the default. Implemented in VM-1682 (`foldModeRows` in
+`packages/web/src/ui/config.ts`, used by every `ConfigTable`):
+
+- The rows are the flat effective config, so a stored layer in either form displays the same. A key folds only when
+  every mode of its group has a row in the table; the default row shows the value most modes have.
+- Editing the default stages `<group>.default` and resets the modes this layer sets to the old default, so they follow
+  it (the layer keeps only differences). "+ exception for…" stages a mode with the default's value; "Use the default"
+  on an exception resets it in this layer, or sets it to the default where a lower layer sets it.
+- A `?setting=<group>.<mode>` deep link keeps that mode's row shown.
+- Labels: `settingMeta('<group>.default…')` words the mode entry for every mode ("Container user (default)", "API calls
+  per run") instead of separate registry entries.
 
 ## API, one release of both forms
 

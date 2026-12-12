@@ -92,3 +92,17 @@ describe('compactModeCopies (VM-1664): only the differences', () => {
     expect(expandModeDefaults(doc)).toEqual(DEFAULT_CONFIG);
   });
 });
+
+describe('setting metadata of a default (VM-1682)', () => {
+  it('words the mode entry for every mode and says what the default does', async () => {
+    const { settingMeta } = await import('./meta.js');
+    expect(settingMeta('run_as.default')?.label).toBe('Container user (default)');
+    expect(settingMeta('network.default.allow')?.label).toBe('Allowed hosts (default)');
+    expect(settingMeta('guards.run.default.api_calls')?.label).toBe('API calls per run');
+    expect(settingMeta('limits.accounts.default')?.description).toContain(
+      'a mode listed with its own value is an exception',
+    );
+    expect(settingMeta('run_as.default')?.description).not.toMatch(/\{1\}|default runs/);
+    expect(settingMeta('run_as.dev')?.label).toBe('Container user (dev runs)');
+  });
+});

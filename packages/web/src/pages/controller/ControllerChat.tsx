@@ -1019,7 +1019,7 @@ export async function hasControllerSession(projectId: string): Promise<boolean> 
 
 /**
  * The controllers' context thresholds in an effective config document (VM-1679, `context_limits.controller`, or
- * `global_controller` for the global controller); undefined when the document has none.
+ * `global_controller` on the Controller page); undefined when the document has none.
  */
 export function refreshAfter(
   doc: { effective?: unknown } | undefined,

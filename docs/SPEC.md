@@ -1607,6 +1607,7 @@ gpu: { enforce_vram: warn }
 # `default` beside the modes (VM-1664, docs/design/settings-v2.md): in each layer it stands for the modes that layer does
 # not name; object groups merge a named mode over it key by key. Layers are expanded before the merge, so the
 # effective config keeps the flat per-mode keys. E.g. run_as: { default: root, research: user }.
+# Settings shows each group's default and only the modes that differ ("+ exception for…", "Use the default"; VM-1682).
 run_as: { dev: user, test: user, merge: user }      # container user per mode: user | root (task 139)
 runtime: { dev: docker, test: docker, merge: docker } # docker | host (systemd unit on the node, §3.4; task 467)
 host_setup: null                                     # host runs: script run once per node + script hash (§3.4, VM-33)
