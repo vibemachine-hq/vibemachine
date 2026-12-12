@@ -494,6 +494,36 @@ test('sweep: project screens', { tag: '@both' }, async ({ page }, info) => {
       await expect(page.locator('[data-drop-zone="todo"]').getByText('SHO-2')).toBeVisible();
       await expect(page).not.toHaveURL(/task=/);
     });
+    await step(page, 'phones: the task drawer is a full-screen sheet with an action bar (VM-1630)', async () => {
+      await page.goto(`${base()}/projects/shop/board`);
+      await settle(page);
+      await page.locator('[data-phone-card]').filter({ hasText: 'SHO-2' }).click();
+      const drawer = page.getByRole('complementary', { name: 'Task details' });
+      // Reading order: the description starts high, the facts are one wrap of chips, the long tail folds into rows.
+      const desc = drawer.getByRole('heading', { name: 'Description', level: 3 });
+      expect((await desc.boundingBox())!.y).toBeLessThanOrEqual(260);
+      await expect(drawer.getByTestId('task-facts')).toContainText('P');
+      await expect(drawer.getByRole('group', { name: 'Status actions' })).toHaveCount(0);
+      const fields = drawer.locator('details[data-fold="All fields"]');
+      await expect(fields).not.toHaveAttribute('open');
+      await fields.locator('summary').click();
+      await expect(fields.getByText('Owner review')).toBeVisible();
+      // The bar: the run button and the status's primary action, ⋯ for the rest (Cancel and Delete in red).
+      const bar = drawer.getByRole('group', { name: 'Task actions' });
+      await expect(bar.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
+      await bar.getByRole('button', { name: 'More actions' }).click();
+      const more = page.getByRole('dialog', { name: 'More actions' });
+      for (const name of ['Back to backlog', 'Block…', 'Model override…', 'Copy link', 'Cancel task', 'Delete task…']) {
+        await expect(more.getByRole('button', { name })).toBeVisible();
+      }
+      await check(page, w, info, 'vm1630-drawer-more');
+      // Escape closes the sheet only; the back arrow closes the drawer.
+      await page.keyboard.press('Escape');
+      await expect(more).toHaveCount(0);
+      await expect(drawer).toBeVisible();
+      await drawer.getByRole('button', { name: 'Close task' }).click();
+      await expect(drawer).toHaveCount(0);
+    });
   }
 
   await step(page, 'not-found states: unknown node, task, run, settings section and setting key (VM-413)', async () => {
@@ -706,7 +736,17 @@ test('sweep: dialogs at both widths', { tag: '@both' }, async ({ page }, info) =
     await page.goto(`${base()}/projects/shop/board`);
     await settle(page);
     await page.getByText('Cart badge shows stale count after login').first().click();
-    await page.locator('[aria-label="Task details"]').first().getByRole('button', { name: 'Pause after this' }).click();
+    const drawer = page.locator('[aria-label="Task details"]').first();
+    if (info.project.name === 'phone') {
+      // Phones (VM-1630): the drawer's rare actions sit in the ⋯ sheet of its action bar.
+      await drawer.getByRole('button', { name: 'More actions' }).click();
+      await page
+        .getByRole('dialog', { name: 'More actions' })
+        .getByRole('button', { name: 'Pause after this…' })
+        .click();
+    } else {
+      await drawer.getByRole('button', { name: 'Pause after this' }).click();
+    }
     await expect(page.getByRole('dialog')).toContainText('The project pauses when');
     await check(page, w, info, 'dialog-pause-point', sw(1));
   });

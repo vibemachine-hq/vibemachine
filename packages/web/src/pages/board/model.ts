@@ -73,6 +73,23 @@ export function legalActions(task: Pick<Task, 'status' | 'owner_review'>): TaskA
   return order.filter((a) => ACTION_FROM[a].includes(task.status) && (a !== 'verify' || task.owner_review));
 }
 
+/** The phone drawer's action bar picks from these first (VM-1629, design VM-1598 §3), the rest go to its ⋯ sheet. */
+const BAR_FIRST: readonly TaskAction[] = ['start', 'review', 'verify', 'done', 'reject', 'reopen'];
+
+/**
+ * Phones (VM-1630): the task drawer's sticky action bar — the run button when there is one to offer (start / refused /
+ * held), then the status's primary actions (two without a run button, one with it); every other legal action goes to
+ * the ⋯ sheet, Cancel last.
+ */
+export function barActions(
+  task: Pick<Task, 'status' | 'owner_review'>,
+  run: 'start' | 'refused' | 'held' | null,
+): { run: 'start' | 'refused' | 'held' | null; actions: TaskAction[]; rest: TaskAction[] } {
+  const legal = legalActions(task);
+  const actions = BAR_FIRST.filter((a) => legal.includes(a)).slice(0, run ? 1 : 2);
+  return { run, actions, rest: legal.filter((a) => !actions.includes(a)) };
+}
+
 export type Move = { ok: true; action: TaskAction; note: boolean } | { ok: false; reason: string };
 
 /** What dropping `task` on column `to` does: the one action that gets it there, or why it cannot go there. */

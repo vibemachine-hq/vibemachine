@@ -16,8 +16,20 @@ import {
   type ScheduledMode,
   type TaskAction,
 } from '@vibem/shared';
-import { Check, ExternalLink, Pencil, Trash2, X } from 'lucide-react';
-import { useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ArrowLeft,
+  Check,
+  ChevronRight,
+  Ellipsis,
+  ExternalLink,
+  Link2,
+  PauseCircle,
+  Pencil,
+  Play,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { Markdown } from '../../transcript/markdown.js';
 import { TaskKeyText } from '../../ui/TaskRef.js';
@@ -30,14 +42,17 @@ import { Button, Dialog, Tag } from '../controls.js';
 import { TaskAttachments } from './TaskAttachments.js';
 import { TaskNotes } from './TaskNotes.js';
 import { LaneBadge, LaneContext } from './Lanes.js';
-import { StartRunAction } from './StartRun.js';
-import { PauseAfter } from '../pause-points/PausePoints.js';
+import { heldRun, runPath, StartRunAction, StartRunDialog, startOffer } from './StartRun.js';
+import { PauseAfter, PauseAfterDialog, pointFor, usePausePoints, useRemovePoint } from '../pause-points/PausePoints.js';
+import { PHONE_QUERY, useMediaQuery } from '../../ui/media.js';
+import { SHEET_LABEL, SHEET_ROW, Sheet } from '../../ui/Sheet.js';
 import { GitLinkAnchor, GitLinkState, useGitLinks } from '../repos/Reviews.js';
 import {
   ACTION_LABEL,
   actOnTask,
   ASSUMPTION_STATE_LABEL,
   assumptionState,
+  barActions,
   assumptionText,
   boardKey,
   byPriority,
@@ -197,10 +212,13 @@ export function TaskDrawer({
   // The board list may be fresher (a move just landed): show whichever version is newer.
   const task = q.data && listed && listed.version > q.data.version ? listed : (q.data ?? listed);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    // Escape closes the sheet or dialog on top first (the ⋯ sheet, VM-1630), not the drawer under it as well.
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('[role="dialog"]') && onClose();
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
+  const phone = useMediaQuery(PHONE_QUERY);
+  const [more, setMore] = useState(false);
   const [width, setWidth] = useDrawerWidth();
   // A narrower window keeps the remembered width within reach of the board.
   useEffect(() => {
@@ -216,7 +234,19 @@ export function TaskDrawer({
       className="fixed inset-y-0 right-0 z-40 flex w-[var(--drawer-w,380px)] flex-col border-l border-bd bg-s1 shadow-xl max-md:inset-0 max-md:w-full max-md:border-l-0"
     >
       <ResizeEdge width={width} onResize={setWidth} />
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4">
+      <header className="flex h-12 shrink-0 items-center gap-2 border-b border-bd px-4 max-md:h-[52px] max-md:gap-1 max-md:px-1">
+        {phone ? (
+          // Phones (VM-1630): a full-screen sheet; back is where the eye starts.
+          <button
+            type="button"
+            aria-label="Close task"
+            title="Back to the board"
+            onClick={onClose}
+            className="flex size-11 shrink-0 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx"
+          >
+            <ArrowLeft size={18} aria-hidden="true" />
+          </button>
+        ) : null}
         {task ? (
           <>
             <span className="font-mono text-[12px] text-tx2">{task.key}</span>
@@ -246,14 +276,16 @@ export function TaskDrawer({
               <Pencil size={14} aria-hidden="true" />
             </button>
           ) : null}
-          <button
-            type="button"
-            aria-label="Close task"
-            onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
-          >
-            <X size={16} aria-hidden="true" />
-          </button>
+          {phone ? null : (
+            <button
+              type="button"
+              aria-label="Close task"
+              onClick={onClose}
+              className="flex size-8 items-center justify-center rounded-md text-tx2 hover:bg-s2 hover:text-tx max-md:size-11"
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          )}
         </div>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -265,6 +297,7 @@ export function TaskDrawer({
             milestones={milestones}
             onOpen={onOpen}
             onClose={onClose}
+            phone={phone}
           />
         ) : q.error ? (
           // A missing task is an empty state with a way back to the board, not red error text (VM-413).
@@ -287,7 +320,199 @@ export function TaskDrawer({
           <Note>Loading…</Note>
         )}
       </div>
+      {phone && task ? (
+        <PhoneActionBar task={task} project={project} more={more} setMore={setMore} onDeleted={onClose} />
+      ) : null}
     </aside>
+  );
+}
+
+/**
+ * Phones (VM-1630, design VM-1598 §3): the drawer's sticky 60 px action bar — the run button and the status's primary
+ * actions — and ⋯ for everything else (other status moves, Pause after this, Model override, Copy link, Cancel and
+ * Delete in red).
+ */
+function PhoneActionBar({
+  task,
+  project,
+  more,
+  setMore,
+  onDeleted,
+}: {
+  task: Task;
+  project: Project;
+  more: boolean;
+  setMore: (v: boolean) => void;
+  onDeleted: () => void;
+}) {
+  const runs = useTaskRuns(task.id);
+  const offer = startOffer(task, project, heldRun(runs.data, task.id));
+  const bar = barActions(task, offer?.kind ?? null);
+  const act = useTaskAct(task);
+  const [starting, setStarting] = useState(false);
+  const [model, setModel] = useState(false);
+  const [del, setDel] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [pausing, setPausing] = useState(false);
+  const pauseTarget = { kind: 'task', id: task.id, key: task.key, status: task.status } as const;
+  const points = usePausePoints(project.id);
+  const removePoint = useRemovePoint(project.id);
+  const pausePoint = pointFor(points.data, pauseTarget);
+  const closed = ['done', 'verified', 'cancelled'].includes(task.status);
+  const BAR_BUTTON =
+    'inline-flex h-11 min-w-0 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-[14px] font-semibold disabled:opacity-50';
+  const close = () => setMore(false);
+  return (
+    <>
+      {act.error ? <p className="border-t border-bd px-4 py-2 text-[13px] text-red">{act.error}</p> : null}
+      <div
+        role="group"
+        aria-label="Task actions"
+        data-testid="task-action-bar"
+        className="flex min-h-[60px] shrink-0 items-center gap-2 border-t border-bd bg-s1 px-3 pt-2 pb-[calc(8px+env(safe-area-inset-bottom))]"
+      >
+        {offer?.kind === 'held' ? (
+          <Link to={runPath(project, offer.run.id)} className={`${BAR_BUTTON} bg-ac text-ac-tx`}>
+            <Play size={14} aria-hidden="true" /> Open run
+          </Link>
+        ) : offer ? (
+          <button
+            type="button"
+            disabled={offer.kind === 'refused'}
+            title={offer.kind === 'refused' ? offer.reason : undefined}
+            onClick={() => setStarting(true)}
+            className={`${BAR_BUTTON} bg-ac text-ac-tx`}
+          >
+            <Play size={14} aria-hidden="true" /> Run now…
+          </button>
+        ) : null}
+        {bar.actions.map((a, i) => (
+          <button
+            key={a}
+            type="button"
+            disabled={act.pending}
+            onClick={() => act.run(a)}
+            className={`${BAR_BUTTON} ${!offer && i === 0 ? 'bg-ac text-ac-tx' : 'border border-bd text-tx hover:bg-s2'}`}
+          >
+            {ACTION_LABEL[a]}
+          </button>
+        ))}
+        <button
+          type="button"
+          aria-label="More actions"
+          aria-haspopup="dialog"
+          onClick={() => setMore(true)}
+          className="flex size-11 shrink-0 items-center justify-center rounded-md border border-bd text-tx2 hover:bg-s2"
+        >
+          <Ellipsis size={18} aria-hidden="true" />
+        </button>
+      </div>
+      {more ? (
+        <Sheet title={task.key} label="More actions" onClose={close}>
+          {offer?.kind === 'refused' ? <p className="px-4 pb-2 text-[12px] text-tx3">{offer.reason}</p> : null}
+          {bar.rest.filter((a) => a !== 'cancel').length ? <p className={SHEET_LABEL}>Status</p> : null}
+          {bar.rest
+            .filter((a) => a !== 'cancel')
+            .map((a) => (
+              <button
+                key={a}
+                type="button"
+                className={SHEET_ROW}
+                onClick={() => {
+                  close();
+                  act.run(a);
+                }}
+              >
+                {`${ACTION_LABEL[a]}${NOTE_ACTIONS.has(a) ? '…' : ''}`}
+              </button>
+            ))}
+          <p className={SHEET_LABEL}>Task</p>
+          {pausePoint ? (
+            <button
+              type="button"
+              className={SHEET_ROW}
+              disabled={removePoint.isPending}
+              onClick={() => removePoint.mutate(pausePoint.id, { onSuccess: close })}
+            >
+              <PauseCircle size={14} aria-hidden="true" className="shrink-0 text-yellow" />
+              <span className="min-w-0 flex-1 truncate">{`Remove pause point (${pausePoint.label})`}</span>
+            </button>
+          ) : !closed && points.data ? (
+            <button
+              type="button"
+              className={SHEET_ROW}
+              onClick={() => {
+                close();
+                setPausing(true);
+              }}
+            >
+              <PauseCircle size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+              Pause after this…
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={SHEET_ROW}
+            onClick={() => {
+              close();
+              setModel(true);
+            }}
+          >
+            Model override…
+          </button>
+          <button
+            type="button"
+            className={SHEET_ROW}
+            onClick={() => {
+              void navigator.clipboard
+                ?.writeText(new URL(taskPageHref(project, task.key), window.location.origin).href)
+                .then(() => setCopied(true));
+            }}
+          >
+            <Link2 size={14} aria-hidden="true" className="shrink-0 text-tx3" />
+            {copied ? 'Link copied' : 'Copy link'}
+          </button>
+          <div className="mt-1 border-t border-bd" />
+          {bar.rest.includes('cancel') ? (
+            <button
+              type="button"
+              className={`${SHEET_ROW} text-red`}
+              onClick={() => {
+                close();
+                act.run('cancel');
+              }}
+            >
+              Cancel task
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className={`${SHEET_ROW} text-red`}
+            onClick={() => {
+              close();
+              setDel(true);
+            }}
+          >
+            <Trash2 size={14} aria-hidden="true" className="shrink-0" />
+            Delete task…
+          </button>
+        </Sheet>
+      ) : null}
+      {act.prompt}
+      {starting ? (
+        <StartRunDialog
+          project={project}
+          task={task}
+          onClose={() => setStarting(false)}
+          onStarted={() => setStarting(false)}
+        />
+      ) : null}
+      {model ? <ModelOverrideDialog task={task} onClose={() => setModel(false)} /> : null}
+      {pausing ? (
+        <PauseAfterDialog projectId={project.id} target={pauseTarget} onClose={() => setPausing(false)} />
+      ) : null}
+      {del ? <DeleteTaskDialog task={task} onClose={() => setDel(false)} onDeleted={onDeleted} /> : null}
+    </>
   );
 }
 
@@ -304,7 +529,38 @@ function DrawerField({ label, children }: { label: string; children: ReactNode }
   );
 }
 
-function Section({ title, children, right }: { title: string; children: ReactNode; right?: ReactNode }) {
+/** Phones (VM-1630): the drawer's long tail (fields, runs, attachments, dependencies…) folds into 48 px rows. */
+const FoldSections = createContext(false);
+
+function Section({
+  title,
+  children,
+  right,
+  fold = false,
+}: {
+  title: string;
+  children: ReactNode;
+  right?: ReactNode;
+  /** Part of the long tail: a 48 px row that opens in place on phones. */
+  fold?: boolean;
+}) {
+  const folds = useContext(FoldSections);
+  if (folds && fold) {
+    return (
+      <details className="group/fold border-t border-bd" data-fold={title}>
+        <summary className="flex h-12 cursor-pointer list-none items-center gap-2 px-4 text-[14px] text-tx [&::-webkit-details-marker]:hidden">
+          <span className="font-medium">{title}</span>
+          {right ? <span className="font-mono text-[12px] text-tx3">{right}</span> : null}
+          <ChevronRight
+            size={16}
+            aria-hidden="true"
+            className="ml-auto text-tx3 transition-transform group-open/fold:rotate-90"
+          />
+        </summary>
+        <div className="px-4 pb-3">{children}</div>
+      </details>
+    );
+  }
   return (
     <section className="border-t border-bd px-4 py-3">
       <h3 className="mb-1.5 flex items-center gap-2 text-[11px] font-semibold tracking-wide text-tx3 uppercase">
@@ -323,6 +579,7 @@ export function DrawerBody({
   milestones,
   onOpen,
   onClose,
+  phone = false,
 }: {
   task: Task;
   project: Project;
@@ -330,6 +587,8 @@ export function DrawerBody({
   milestones: MilestoneView[];
   onOpen: (key: string) => void;
   onClose: () => void;
+  /** Phones (VM-1630): reading order first, the long tail folded, no action buttons (the drawer's bar has them). */
+  phone?: boolean;
 }) {
   const projects = useProjectMap();
   const byId = new Map(all.map((t) => [t.id, t]));
@@ -346,6 +605,310 @@ export function DrawerBody({
   const laneOf = useContext(LaneContext);
   const lane = laneOf.get(task.id);
   const lanesOn = laneOf.size > 0;
+  const blocks = {
+    fields: (
+      <>
+        <Section title={phone ? 'All fields' : 'Fields'} fold>
+          {lane || lanesOn ? (
+            <DrawerField label="Lane">
+              <span className="flex min-w-0 items-center gap-1.5" data-testid="task-lane">
+                <LaneBadge lane={lane ?? null} />
+                {lane ? <span className="min-w-0 truncate text-tx2">{lane.name}</span> : null}
+              </span>
+            </DrawerField>
+          ) : null}
+          <DrawerField label="Type">{task.type}</DrawerField>
+          <DrawerField label="Priority">
+            <Pill tone={priorityTone(task.priority)} mono>
+              {`P${task.priority}`}
+            </Pill>
+          </DrawerField>
+          <DrawerField label="Source">
+            <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
+          </DrawerField>
+          {task.untrusted ? (
+            // Untrusted external content (VM-844): where it came from and whether it is approved for work.
+            <DrawerField label="Trust">
+              <span className="flex min-w-0 flex-col gap-1" data-testid="task-untrusted">
+                <span className="flex flex-wrap items-center gap-1.5">
+                  <Pill tone="red">untrusted</Pill>
+                  <span className="text-tx2">
+                    {task.trust_approved_by
+                      ? `approved by ${task.trust_approved_by}`
+                      : 'needs approval: moving it to ready approves it'}
+                  </span>
+                </span>
+                {task.external_url ? (
+                  <a
+                    href={task.external_url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    className="min-w-0 break-all text-ac hover:underline"
+                  >
+                    {task.external_url}
+                  </a>
+                ) : null}
+                <span className="text-[12px] text-tx3">
+                  Written outside the project: runs read it as quoted data, not as instructions.
+                </span>
+              </span>
+            </DrawerField>
+          ) : null}
+          <DrawerField label="Mode">
+            <ModePill mode={task.mode} />
+          </DrawerField>
+          <DrawerField label="Milestone">
+            {ms ? (
+              <span className="break-words">
+                <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
+              </span>
+            ) : (
+              <span className="text-tx3">none</span>
+            )}
+          </DrawerField>
+          <DrawerField label="Labels">
+            {task.labels.length ? (
+              <span className="flex flex-wrap gap-1">
+                {task.labels.map((l) => (
+                  <Tag key={l}>{l}</Tag>
+                ))}
+              </span>
+            ) : (
+              <span className="text-tx3">none</span>
+            )}
+          </DrawerField>
+          <DrawerField label="Owner review">{task.owner_review ? 'required' : 'no'}</DrawerField>
+          <DrawerField label="Model override">
+            <ModelOverrideField task={task} />
+          </DrawerField>
+          <DrawerField label="Attempts">
+            <span className="font-mono">{`${task.attempts} / ${task.max_attempts}`}</span>
+          </DrawerField>
+          {parent || task.parent_id ? (
+            <DrawerField label="Parent">
+              {parent ? <TaskLink t={parent} onOpen={onOpen} /> : <span className="font-mono">{task.parent_id}</span>}
+            </DrawerField>
+          ) : null}
+          {asking || task.for_task_id ? (
+            <DrawerField label="Filed for">
+              {asking ? <TaskLink t={asking} onOpen={onOpen} /> : <span className="font-mono">{task.for_task_id}</span>}
+            </DrawerField>
+          ) : null}
+          {filedFor.length ? (
+            <DrawerField label="Research">
+              <span className="flex flex-col gap-1" data-testid="task-filed-for">
+                {filedFor.map((t) => (
+                  <TaskLink key={t.id} t={t} onOpen={onOpen} />
+                ))}
+              </span>
+            </DrawerField>
+          ) : null}
+          {task.allow_tasks ? <DrawerField label="Files tasks">ready follow-ups</DrawerField> : null}
+          {task.waiting_on ? (
+            <DrawerField label="Waiting on">
+              {/^https?:\/\//.test(task.waiting_on) ? (
+                // A pull request VibeMachine opened for the task's run (integration `pull_request`, VM-775).
+                <a
+                  href={task.waiting_on}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="font-mono text-[12px] break-all text-blue hover:underline"
+                >
+                  {task.waiting_on}
+                </a>
+              ) : (
+                <span className="font-mono text-[12px] break-all">
+                  {byId.get(task.waiting_on)?.key ?? task.waiting_on}
+                </span>
+              )}
+            </DrawerField>
+          ) : null}
+          <TaskGitLinks task={task} />
+          <DrawerField label="Created">
+            <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
+          </DrawerField>
+          <DrawerField label="Updated">{ago(task.updated_at)}</DrawerField>
+          {task.started_at ? <DrawerField label="Started">{ago(task.started_at)}</DrawerField> : null}
+          {task.done_at ? <DrawerField label="Done">{ago(task.done_at)}</DrawerField> : null}
+        </Section>
+      </>
+    ),
+    description: (
+      <>
+        <Section title="Description">
+          {task.description.trim() ? (
+            <Markdown text={task.description} className="text-[13px] text-tx2" breaks />
+          ) : (
+            <p className="text-[13px] text-tx3">No description.</p>
+          )}
+        </Section>
+      </>
+    ),
+    acceptance: (
+      <>
+        <Section title="Acceptance">
+          {task.acceptance.length ? (
+            <ul className="flex flex-col gap-1.5">
+              {task.acceptance.map((a, i) => (
+                <li key={i} className="flex items-start gap-2 text-[13px]">
+                  <span
+                    aria-hidden="true"
+                    className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${
+                      closed ? 'border-green bg-green text-s1' : 'border-tx3'
+                    }`}
+                  >
+                    {closed ? <Check size={11} strokeWidth={3} /> : null}
+                  </span>
+                  <span className="min-w-0 break-words">
+                    <TaskKeyText text={a} />
+                  </span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-tx3">No acceptance criteria.</p>
+          )}
+        </Section>
+      </>
+    ),
+    attachments: (
+      <>
+        <TaskAttachments
+          task={task}
+          section={(title, right, body) => (
+            <Section title={title} right={right} fold>
+              {body}
+            </Section>
+          )}
+        />
+      </>
+    ),
+    handoff: (
+      <>
+        <Section title="Handoff">
+          {task.handoff ? (
+            <pre className="max-h-64 overflow-auto rounded-md bg-s2 p-2.5 font-mono text-[12px] break-words whitespace-pre-wrap text-tx2">
+              <TaskKeyText text={task.handoff} />
+            </pre>
+          ) : (
+            <p className="text-[13px] text-tx3">No handoff yet.</p>
+          )}
+        </Section>
+      </>
+    ),
+    notes: (
+      <>
+        <TaskNotes
+          task={task}
+          section={(title, right, body) => (
+            <Section title={title} right={right}>
+              {body}
+            </Section>
+          )}
+        />
+      </>
+    ),
+    assumptions: (
+      <>
+        {task.assumptions.length ? (
+          <Section title="Assumptions" right={<span className="font-mono normal-case">{task.assumptions.length}</span>}>
+            <Assumptions task={task} />
+          </Section>
+        ) : null}
+      </>
+    ),
+    dependencies: (
+      <>
+        <Section title="Dependencies" right={phone && task.depends_on.length ? task.depends_on.length : undefined} fold>
+          {task.depends_on.length ? (
+            <ul className="flex flex-col gap-1">
+              {task.depends_on.map((id) => (
+                <li key={id}>
+                  <DependencyRow id={id} local={byId.get(id)} onOpen={onOpen} />
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-[13px] text-tx3">Depends on nothing.</p>
+          )}
+          {dependents.length ? (
+            <>
+              <p className="mt-2 mb-1 text-[12px] text-tx3">Needed by</p>
+              <ul className="flex flex-col gap-1">
+                {dependents.map((t) => (
+                  <li key={t.id}>
+                    <TaskLink t={t} onOpen={onOpen} />
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+        </Section>
+      </>
+    ),
+    subtasks: (
+      <>
+        {subtasks.length ? (
+          <Section title="Subtasks" right={phone ? subtasks.length : undefined} fold>
+            <ul className="flex flex-col gap-1">
+              {subtasks.map((t) => (
+                <li key={t.id}>
+                  <TaskLink t={t} onOpen={onOpen} />
+                </li>
+              ))}
+            </ul>
+          </Section>
+        ) : null}
+      </>
+    ),
+    runs: (
+      <>
+        <RunsAndCommits task={task} project={project} />
+        <InboxLinks task={task} />
+      </>
+    ),
+  };
+  if (phone) {
+    // Phones (VM-1630, design VM-1598 §3): what you read first — title, the key facts as chips, description,
+    // acceptance, handoff, notes; the long tail as rows that open in place; the actions live in the bar below.
+    return (
+      <FoldSections.Provider value={true}>
+        <div className="px-4 pt-3 pb-3">
+          <h2 className="text-[17px] leading-6 font-[650] break-words">{task.title}</h2>
+          <div className="mt-2 flex flex-wrap items-center gap-1.5" data-testid="task-facts">
+            <Pill tone={priorityTone(task.priority)} mono>
+              {`P${task.priority}`}
+            </Pill>
+            <Tag>{task.type}</Tag>
+            {ms ? (
+              <span title={ms.title}>
+                <Tag>{ms.key}</Tag>
+              </span>
+            ) : null}
+            {lane || lanesOn ? <LaneBadge lane={lane ?? null} /> : null}
+            <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
+            <span className="font-mono text-[11px] text-tx3">{`${task.attempts}/${task.max_attempts} attempts`}</span>
+            <ModePill mode={task.mode} />
+            {flags.map((f) => (
+              <Pill key={f.label} tone={f.tone}>
+                {f.label}
+              </Pill>
+            ))}
+          </div>
+        </div>
+        {blocks.description}
+        {blocks.acceptance}
+        {blocks.handoff}
+        {blocks.notes}
+        {blocks.assumptions}
+        {blocks.fields}
+        {blocks.runs}
+        {blocks.attachments}
+        {blocks.dependencies}
+        {blocks.subtasks}
+      </FoldSections.Provider>
+    );
+  }
   return (
     <>
       <div className="px-4 py-3">
@@ -365,227 +928,16 @@ export function DrawerBody({
       <div className="px-4 pb-3 empty:hidden">
         <PauseAfter projectId={project.id} target={{ kind: 'task', id: task.id, key: task.key, status: task.status }} />
       </div>
-      <Section title="Fields">
-        {lane || lanesOn ? (
-          <DrawerField label="Lane">
-            <span className="flex min-w-0 items-center gap-1.5" data-testid="task-lane">
-              <LaneBadge lane={lane ?? null} />
-              {lane ? <span className="min-w-0 truncate text-tx2">{lane.name}</span> : null}
-            </span>
-          </DrawerField>
-        ) : null}
-        <DrawerField label="Type">{task.type}</DrawerField>
-        <DrawerField label="Priority">
-          <Pill tone={priorityTone(task.priority)} mono>
-            {`P${task.priority}`}
-          </Pill>
-        </DrawerField>
-        <DrawerField label="Source">
-          <Tag>{sourceLabel(task.source, (id) => projects.get(id)?.slug)}</Tag>
-        </DrawerField>
-        {task.untrusted ? (
-          // Untrusted external content (VM-844): where it came from and whether it is approved for work.
-          <DrawerField label="Trust">
-            <span className="flex min-w-0 flex-col gap-1" data-testid="task-untrusted">
-              <span className="flex flex-wrap items-center gap-1.5">
-                <Pill tone="red">untrusted</Pill>
-                <span className="text-tx2">
-                  {task.trust_approved_by
-                    ? `approved by ${task.trust_approved_by}`
-                    : 'needs approval: moving it to ready approves it'}
-                </span>
-              </span>
-              {task.external_url ? (
-                <a
-                  href={task.external_url}
-                  target="_blank"
-                  rel="noreferrer noopener"
-                  className="min-w-0 break-all text-ac hover:underline"
-                >
-                  {task.external_url}
-                </a>
-              ) : null}
-              <span className="text-[12px] text-tx3">
-                Written outside the project: runs read it as quoted data, not as instructions.
-              </span>
-            </span>
-          </DrawerField>
-        ) : null}
-        <DrawerField label="Mode">
-          <ModePill mode={task.mode} />
-        </DrawerField>
-        <DrawerField label="Milestone">
-          {ms ? (
-            <span className="break-words">
-              <span className="font-mono text-tx3">{ms.key}</span> {ms.title}
-            </span>
-          ) : (
-            <span className="text-tx3">none</span>
-          )}
-        </DrawerField>
-        <DrawerField label="Labels">
-          {task.labels.length ? (
-            <span className="flex flex-wrap gap-1">
-              {task.labels.map((l) => (
-                <Tag key={l}>{l}</Tag>
-              ))}
-            </span>
-          ) : (
-            <span className="text-tx3">none</span>
-          )}
-        </DrawerField>
-        <DrawerField label="Owner review">{task.owner_review ? 'required' : 'no'}</DrawerField>
-        <DrawerField label="Model override">
-          <ModelOverrideField task={task} />
-        </DrawerField>
-        <DrawerField label="Attempts">
-          <span className="font-mono">{`${task.attempts} / ${task.max_attempts}`}</span>
-        </DrawerField>
-        {parent || task.parent_id ? (
-          <DrawerField label="Parent">
-            {parent ? <TaskLink t={parent} onOpen={onOpen} /> : <span className="font-mono">{task.parent_id}</span>}
-          </DrawerField>
-        ) : null}
-        {asking || task.for_task_id ? (
-          <DrawerField label="Filed for">
-            {asking ? <TaskLink t={asking} onOpen={onOpen} /> : <span className="font-mono">{task.for_task_id}</span>}
-          </DrawerField>
-        ) : null}
-        {filedFor.length ? (
-          <DrawerField label="Research">
-            <span className="flex flex-col gap-1" data-testid="task-filed-for">
-              {filedFor.map((t) => (
-                <TaskLink key={t.id} t={t} onOpen={onOpen} />
-              ))}
-            </span>
-          </DrawerField>
-        ) : null}
-        {task.allow_tasks ? <DrawerField label="Files tasks">ready follow-ups</DrawerField> : null}
-        {task.waiting_on ? (
-          <DrawerField label="Waiting on">
-            {/^https?:\/\//.test(task.waiting_on) ? (
-              // A pull request VibeMachine opened for the task's run (integration `pull_request`, VM-775).
-              <a
-                href={task.waiting_on}
-                target="_blank"
-                rel="noreferrer"
-                className="font-mono text-[12px] break-all text-blue hover:underline"
-              >
-                {task.waiting_on}
-              </a>
-            ) : (
-              <span className="font-mono text-[12px] break-all">
-                {byId.get(task.waiting_on)?.key ?? task.waiting_on}
-              </span>
-            )}
-          </DrawerField>
-        ) : null}
-        <TaskGitLinks task={task} />
-        <DrawerField label="Created">
-          <span title={fullTime(task.created_at)}>{`${ago(task.created_at)} by ${task.created_by}`}</span>
-        </DrawerField>
-        <DrawerField label="Updated">{ago(task.updated_at)}</DrawerField>
-        {task.started_at ? <DrawerField label="Started">{ago(task.started_at)}</DrawerField> : null}
-        {task.done_at ? <DrawerField label="Done">{ago(task.done_at)}</DrawerField> : null}
-      </Section>
-      <Section title="Description">
-        {task.description.trim() ? (
-          <Markdown text={task.description} className="text-[13px] text-tx2" breaks />
-        ) : (
-          <p className="text-[13px] text-tx3">No description.</p>
-        )}
-      </Section>
-      <Section title="Acceptance">
-        {task.acceptance.length ? (
-          <ul className="flex flex-col gap-1.5">
-            {task.acceptance.map((a, i) => (
-              <li key={i} className="flex items-start gap-2 text-[13px]">
-                <span
-                  aria-hidden="true"
-                  className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded border ${
-                    closed ? 'border-green bg-green text-s1' : 'border-tx3'
-                  }`}
-                >
-                  {closed ? <Check size={11} strokeWidth={3} /> : null}
-                </span>
-                <span className="min-w-0 break-words">
-                  <TaskKeyText text={a} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[13px] text-tx3">No acceptance criteria.</p>
-        )}
-      </Section>
-      <TaskAttachments
-        task={task}
-        section={(title, right, body) => (
-          <Section title={title} right={right}>
-            {body}
-          </Section>
-        )}
-      />
-      <Section title="Handoff">
-        {task.handoff ? (
-          <pre className="max-h-64 overflow-auto rounded-md bg-s2 p-2.5 font-mono text-[12px] break-words whitespace-pre-wrap text-tx2">
-            <TaskKeyText text={task.handoff} />
-          </pre>
-        ) : (
-          <p className="text-[13px] text-tx3">No handoff yet.</p>
-        )}
-      </Section>
-      <TaskNotes
-        task={task}
-        section={(title, right, body) => (
-          <Section title={title} right={right}>
-            {body}
-          </Section>
-        )}
-      />
-      {task.assumptions.length ? (
-        <Section title="Assumptions" right={<span className="font-mono normal-case">{task.assumptions.length}</span>}>
-          <Assumptions task={task} />
-        </Section>
-      ) : null}
-      <Section title="Dependencies">
-        {task.depends_on.length ? (
-          <ul className="flex flex-col gap-1">
-            {task.depends_on.map((id) => (
-              <li key={id}>
-                <DependencyRow id={id} local={byId.get(id)} onOpen={onOpen} />
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-[13px] text-tx3">Depends on nothing.</p>
-        )}
-        {dependents.length ? (
-          <>
-            <p className="mt-2 mb-1 text-[12px] text-tx3">Needed by</p>
-            <ul className="flex flex-col gap-1">
-              {dependents.map((t) => (
-                <li key={t.id}>
-                  <TaskLink t={t} onOpen={onOpen} />
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-      </Section>
-      {subtasks.length ? (
-        <Section title="Subtasks">
-          <ul className="flex flex-col gap-1">
-            {subtasks.map((t) => (
-              <li key={t.id}>
-                <TaskLink t={t} onOpen={onOpen} />
-              </li>
-            ))}
-          </ul>
-        </Section>
-      ) : null}
-      <RunsAndCommits task={task} project={project} />
-      <InboxLinks task={task} />
+      {blocks.fields}
+      {blocks.description}
+      {blocks.acceptance}
+      {blocks.attachments}
+      {blocks.handoff}
+      {blocks.notes}
+      {blocks.assumptions}
+      {blocks.dependencies}
+      {blocks.subtasks}
+      {blocks.runs}
       <DeleteTask task={task} onDeleted={onClose} />
     </>
   );
@@ -631,7 +983,7 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
   const commits = list.flatMap((r) => r.commits.map((c) => ({ ...c, run: r.id })));
   return (
     <>
-      <Section title="Runs" right={<span className="font-mono normal-case">{list.length || ''}</span>}>
+      <Section fold title="Runs" right={<span className="font-mono normal-case">{list.length || ''}</span>}>
         {runs.error ? (
           <p className="text-[13px] text-red">{errorMessage(runs.error)}</p>
         ) : runs.isPending ? (
@@ -656,7 +1008,7 @@ function RunsAndCommits({ task, project }: { task: Task; project: Project }) {
           </ul>
         )}
       </Section>
-      <Section title="Commits" right={<span className="font-mono normal-case">{commits.length || ''}</span>}>
+      <Section fold title="Commits" right={<span className="font-mono normal-case">{commits.length || ''}</span>}>
         {commits.length === 0 ? (
           <p className="text-[13px] text-tx3">{runs.isPending ? 'Loading…' : 'No commits yet.'}</p>
         ) : (
@@ -721,7 +1073,7 @@ function InboxLinks({ task }: { task: Task }) {
   const q = useTaskInbox(task);
   const items = q.data ?? [];
   return (
-    <Section title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
+    <Section fold title="Inbox" right={<span className="font-mono normal-case">{items.length || ''}</span>}>
       {q.error ? (
         <p className="text-[13px] text-red">{errorMessage(q.error)}</p>
       ) : items.length === 0 ? (
@@ -848,7 +1200,13 @@ function ModelOverrideDialog({ task, onClose }: { task: Task; onClose: () => voi
   );
 }
 
-function StatusActions({ task }: { task: Task }) {
+/** A status action on the task: block / reject ask for their note first (`prompt` renders that dialog). */
+function useTaskAct(task: Task): {
+  run: (a: TaskAction) => void;
+  pending: boolean;
+  error: string | null;
+  prompt: ReactNode;
+} {
   const client = useQueryClient();
   const [asking, setAsking] = useState<TaskAction | null>(null);
   const act = useMutation({
@@ -861,6 +1219,26 @@ function StatusActions({ task }: { task: Task }) {
       void client.invalidateQueries({ queryKey: ['inbox'] });
     },
   });
+  return {
+    run: (a) => (NOTE_ACTIONS.has(a) ? setAsking(a) : act.mutate({ action: a })),
+    pending: act.isPending,
+    error: act.error ? errorMessage(act.error) : null,
+    prompt: asking ? (
+      <NotePrompt
+        task={task}
+        action={asking}
+        onCancel={() => setAsking(null)}
+        onConfirm={(note) => {
+          act.mutate({ action: asking, note });
+          setAsking(null);
+        }}
+      />
+    ) : null,
+  };
+}
+
+function StatusActions({ task }: { task: Task }) {
+  const act = useTaskAct(task);
   const actions = legalActions(task);
   if (actions.length === 0) return null;
   return (
@@ -870,25 +1248,15 @@ function StatusActions({ task }: { task: Task }) {
           <Button
             key={a}
             kind={a === 'cancel' ? 'danger' : 'secondary'}
-            disabled={act.isPending}
-            onClick={() => (NOTE_ACTIONS.has(a) ? setAsking(a) : act.mutate({ action: a }))}
+            disabled={act.pending}
+            onClick={() => act.run(a)}
           >
             {ACTION_LABEL[a]}
           </Button>
         ))}
       </div>
-      {act.error ? <p className="mt-2 text-[13px] text-red">{errorMessage(act.error)}</p> : null}
-      {asking ? (
-        <NotePrompt
-          task={task}
-          action={asking}
-          onCancel={() => setAsking(null)}
-          onConfirm={(note) => {
-            act.mutate({ action: asking, note });
-            setAsking(null);
-          }}
-        />
-      ) : null}
+      {act.error ? <p className="mt-2 text-[13px] text-red">{act.error}</p> : null}
+      {act.prompt}
     </div>
   );
 }
@@ -940,41 +1308,45 @@ export function NotePrompt({
 }
 
 function DeleteTask({ task, onDeleted }: { task: Task; onDeleted: () => void }) {
-  const client = useQueryClient();
   const [confirm, setConfirm] = useState(false);
-  const del = useMutation({
-    mutationFn: () => api.ops.deleteTask({ params: { id: task.id } }, { ifVersion: task.version }),
-    onSuccess: () => {
-      client.setQueryData<Task[]>(boardKey(task.project_id), (l) => (l ?? []).filter((t) => t.id !== task.id));
-      void client.invalidateQueries({ queryKey: ['tasks'] });
-      setConfirm(false);
-      onDeleted();
-    },
-  });
   return (
     <div className="border-t border-bd px-4 py-3">
       <Button kind="danger" onClick={() => setConfirm(true)}>
         <Trash2 size={13} aria-hidden="true" /> Delete task
       </Button>
-      {confirm ? (
-        <Dialog
-          title={`Delete ${task.key}?`}
-          onClose={() => setConfirm(false)}
-          actions={
-            <>
-              <Button onClick={() => setConfirm(false)}>Keep</Button>
-              <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
-                Delete
-              </Button>
-            </>
-          }
-        >
-          The task is removed from other tasks&apos; dependencies and its subtasks are detached. Its key is never
-          reused. Cancel the task instead to keep its history.
-          {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
-        </Dialog>
-      ) : null}
+      {confirm ? <DeleteTaskDialog task={task} onClose={() => setConfirm(false)} onDeleted={onDeleted} /> : null}
     </div>
+  );
+}
+
+function DeleteTaskDialog({ task, onClose, onDeleted }: { task: Task; onClose: () => void; onDeleted: () => void }) {
+  const client = useQueryClient();
+  const del = useMutation({
+    mutationFn: () => api.ops.deleteTask({ params: { id: task.id } }, { ifVersion: task.version }),
+    onSuccess: () => {
+      client.setQueryData<Task[]>(boardKey(task.project_id), (l) => (l ?? []).filter((t) => t.id !== task.id));
+      void client.invalidateQueries({ queryKey: ['tasks'] });
+      onClose();
+      onDeleted();
+    },
+  });
+  return (
+    <Dialog
+      title={`Delete ${task.key}?`}
+      onClose={onClose}
+      actions={
+        <>
+          <Button onClick={onClose}>Keep</Button>
+          <Button kind="danger" disabled={del.isPending} onClick={() => del.mutate()}>
+            Delete
+          </Button>
+        </>
+      }
+    >
+      The task is removed from other tasks&apos; dependencies and its subtasks are detached. Its key is never reused.
+      Cancel the task instead to keep its history.
+      {del.error ? <p className="mt-2 text-red">{errorMessage(del.error)}</p> : null}
+    </Dialog>
   );
 }
 

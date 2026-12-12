@@ -23,6 +23,7 @@ import {
   parsePrefs,
   phoneColumn,
   phoneGroups,
+  barActions,
   toggleCollapsed,
   waitingAge,
   zonesOf,
@@ -610,6 +611,24 @@ describe('board columns (task 535)', () => {
     expect(phoneColumn(views, 'bogus')).toBe('review');
     expect(phoneColumn(columnViews([], simple), null)).toBe('todo');
     expect(phoneColumn([], null)).toBeUndefined();
+  });
+
+  it('phone drawer bar (VM-1630): the run button, the primary actions, the rest in ⋯ with Cancel last', () => {
+    expect(barActions(task({ status: 'ready' }), 'start')).toEqual({
+      run: 'start',
+      actions: ['start'],
+      rest: ['done', 'unready', 'block', 'cancel'],
+    });
+    const held = barActions(task({ status: 'in_progress' }), 'held');
+    expect(held.actions).toEqual(['review']);
+    expect(held.rest.at(-1)).toBe('cancel');
+    expect(barActions(task({ status: 'review', owner_review: true }), null).actions).toEqual(['verify', 'done']);
+    expect(barActions(task({ status: 'review' }), null).actions).toEqual(['done', 'reject']);
+    // Every legal action is reachable: bar + ⋯ = legalActions.
+    for (const status of ['backlog', 'ready', 'in_progress', 'review', 'blocked', 'done'] as const) {
+      const b = barActions(task({ status }), null);
+      expect([...b.actions, ...b.rest].sort()).toEqual(legalActions(task({ status })).sort());
+    }
   });
 
   it('phone groups (VM-1628): In progress and Review first, Done and Cancelled last', () => {
