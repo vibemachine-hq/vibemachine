@@ -174,6 +174,28 @@ export class MergeSecretScan {
     }
   }
 
+  /**
+   * The paths commit `sha` of `branch` changes against its merge base with the merge branch (task VM-1603, per-task
+   * merge record), from the same cache; null when they cannot be read (SSH remote, fetch failed, unknown commit).
+   */
+  async changedPaths(repo: Repo, branch: string, sha: string): Promise<string[] | null> {
+    if (!/^[0-9a-f]{7,64}$/.test(sha)) return null;
+    try {
+      const cache = await this.fetchPair(repo, branch);
+      const out = await this.exec(['-C', cache, 'diff', '--name-only', `refs/heads/${repo.merge_to}...${sha}`]);
+      return out
+        .split('\n')
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .slice(0, 500);
+    } catch (err) {
+      this.opts.log?.(
+        `${repo.name} ${branch}: changed paths failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
   /** Fetches the merge branch and `branch` into the repo's cache; returns the cache's path. */
   private async fetchPair(repo: Repo, branch: string): Promise<string> {
     if (!/^https?:\/\//i.test(repo.remote)) throw new Error('only http(s) remotes are scanned before merges');

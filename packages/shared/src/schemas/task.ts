@@ -105,6 +105,19 @@ export const TaskLane = z.object({
 });
 export type TaskLane = z.infer<typeof TaskLane>;
 
+/**
+ * One repo of a task merged on review (task VM-1603, workflow v2 per-task merge): the commit that went into
+ * `merge_to`, when, by which run and the paths it changed (from the merge base; empty when unknown).
+ */
+export const TaskMerge = z.object({
+  sha: z.string(),
+  at: Timestamp,
+  run_id: Ulid.nullable(),
+  base: z.string(),
+  paths: z.array(z.string()),
+});
+export type TaskMerge = z.infer<typeof TaskMerge>;
+
 export const Task = named(
   'Task',
   z.object({
@@ -158,6 +171,11 @@ export const Task = named(
     updated_at: Timestamp,
     started_at: Timestamp.nullable(),
     done_at: Timestamp.nullable(),
+    /**
+     * Repos whose work of this task is on their merge branch already, by repo name (task VM-1603): written when a dev
+     * run's `review` merged them. Null = not merged per task (the run-end merge carries it).
+     */
+    merged: z.record(z.string(), TaskMerge).nullable().optional(),
     /** The open lane the task is in (VM-1046): only on `GET /tasks/:id` and the create answer; absent when none. */
     lane: TaskLane.optional(),
   }),
@@ -310,6 +328,46 @@ export type TaskCancelBody = z.input<typeof TaskCancelBody>;
 export const TaskVerifyBody = named('TaskVerifyBody', TaskActionBody.extend({ no_browser: z.boolean().optional() }));
 export type TaskVerifyBody = z.input<typeof TaskVerifyBody>;
 export type TaskActionBody = z.input<typeof TaskActionBody>;
+
+/**
+ * Body of `review` (task VM-1603): a dev run names the commit of each repo to merge into its merge branch now
+ * (`integrate`, from `vibem task review`). Without it the work merges when the run ends, as before.
+ */
+export const TaskReviewBody = named(
+  'TaskReviewBody',
+  TaskActionBody.extend({
+    integrate: z
+      .array(
+        z.object({
+          repo: z.string().min(1).max(200),
+          sha: z.string().regex(/^[0-9a-f]{7,64}$/, 'a commit sha (hex)'),
+        }),
+      )
+      .max(20)
+      .optional(),
+  }),
+);
+export type TaskReviewBody = z.input<typeof TaskReviewBody>;
+
+/** What happened to one repo of a `review` with `integrate` (task VM-1603). */
+export const TaskIntegration = z.object({
+  repo: z.string(),
+  status: z.enum(['fast_forward', 'merged', 'up_to_date', 'conflict', 'skipped', 'held', 'blocked', 'error']),
+  /** The commit now on the merge branch (merged, fast_forward, up_to_date). */
+  sha: z.string().nullable().optional(),
+  /** Conflict: the files the commit changes (the conflicts are among them). */
+  files: z.array(z.string()).optional(),
+  /** Why it was not merged now (skipped, held, blocked, error). */
+  message: z.string().optional(),
+});
+export type TaskIntegration = z.infer<typeof TaskIntegration>;
+
+/** The answer of `review`: the task, plus what happened per repo when the review asked to integrate (VM-1603). */
+export const TaskReviewAnswer = named(
+  'TaskReviewAnswer',
+  Task.extend({ integration: z.array(TaskIntegration).optional() }),
+);
+export type TaskReviewAnswer = z.infer<typeof TaskReviewAnswer>;
 
 /** `POST /tasks/:id/handoff` and `POST /tasks/:id/assumptions` */
 /**

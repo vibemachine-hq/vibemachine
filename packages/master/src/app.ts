@@ -2943,6 +2943,8 @@ export async function buildApp({
                     mergeScan.check(run, repo, branch, allow),
                   // The held merge's card (VM-856) shows the diff stat from the scan's branch cache.
                   diffStat: (repo: Repo, branch: string) => mergeScan.diffStat(repo, branch),
+                  // The paths a per-task merge changes (VM-1603), from the same cache.
+                  changedPaths: (repo: Repo, branch: string, sha: string) => mergeScan.changedPaths(repo, branch, sha),
                 }
               : {}),
             // A run that worked on untrusted input waits for the owner (VM-856): an owner-only card.
@@ -4331,7 +4333,13 @@ export async function buildApp({
         app.decorate('followups', followups);
         registerTaskRoutes(
           api,
-          { repos: db.repos, now, ...(laneService ? { lanes: laneService } : {}) },
+          {
+            repos: db.repos,
+            now,
+            ...(laneService ? { lanes: laneService } : {}),
+            // Per-task merge on review (VM-1603).
+            ...(runMerges ? { merges: runMerges } : {}),
+          },
           taskService,
           inbox,
           ownerCheckBuilds,

@@ -4768,3 +4768,18 @@ Planning chat with the owner, 2026-11-24. Newest decisions at the bottom; never 
   tests, no gate" stays `minimal`. Assumption: a layer that stored only `verification: full` (no old key beside it) is
   left without a notice. The sweep cannot tell it from a new `full`, and re-noting it at every start would break the
   sweep's idempotence; its meaning grew from "the unit suite once" to the full gate with e2e.
+- 2026-12-12 (task VM-1603, workflow v2, owner decision 1 of 2026-12-11, proposal VM-1592 §4.1): **a dev run's
+  review merges the task now (master side).** `POST /tasks/:id/review {integrate: [{repo, sha}]}` merges each named
+  commit into `merge_to` through the project's merge queue (secret scan first, fast-forward else a merge commit, the
+  run branch kept) and records `tasks.merged {<repo>: {sha, at, run_id, base, paths}}` (a nullable JSON column,
+  migration 0130) plus `task.merged`. A conflict is 409 `merge_conflict` and the task stays in progress. No merge task
+  is filed: the run that wrote the change resolves it in its own context. Test selection treats a review task with a
+  `merged` record of its active run as merged. Choices made here: the record is written by the queued job itself,
+  not by the request, so a review that gave up after 2 min (503 `merge_pending`) finds it on its retry (`up_to_date`).
+  A record counts only for the run that wrote it, so newer work of another run is not taken as merged. `paths` come from
+  the merge-scan cache (`git diff --name-only merge_to...sha`) and are empty where it cannot fetch (SSH remotes).
+  `run.integrated` at the run end counts the run's per-task merges, so deploy-after-merges triggers keep firing
+  once per run, not once per task. Known gap: "Allow this once" on a secret-scan block raised by a per-task merge
+  does nothing while the run is active (`mergeAgain` merges ended runs only); the run-end merge scans again and asks
+  again (follow-up task). The CLI side (`vibem task review` sync/push loop, 3 attempts,
+  `--no-merge`) is VM-1604.

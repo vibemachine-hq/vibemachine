@@ -126,6 +126,26 @@ const TokenMeta = loose({ id: Ulid, name: z.string(), scope: z.string() });
 export const EVENT_PAYLOADS = new EventPayloadRegistry()
   .define(v1('task.created', TaskChange))
   .define(v1('task.updated', TaskChange))
+  // A dev run's review merged the task's commits into their merge branches (task VM-1603, per-task merge).
+  .define(
+    v1(
+      'task.merged',
+      loose({
+        task_id: Ulid,
+        key: z.string(),
+        run_id: Ulid,
+        repos: z.array(
+          loose({
+            repo: z.string(),
+            base: z.string(),
+            status: z.string(),
+            sha: z.string().nullable(),
+            paths: z.array(z.string()),
+          }),
+        ),
+      }),
+    ),
+  )
   .define(v1('task.deleted', loose({ id: Ulid, key: z.string() })))
   /** A note appended to a task (task VM-879): the task's id and key and the note. */
   .define(

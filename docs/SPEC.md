@@ -2322,6 +2322,24 @@ Harness prompts are not hand-written blobs: they are **assembled from blocks** c
   untrusted (their output can carry attacker text). `integration.called` carries the verdict's `trust_reason` either
   way (`CI run 9: schedule on develop by octo`, `CI run 12: pull_request from fork mallory/vm`). So a run that reads
   the Nightly's logs on develop merges normally. The CI-failure intake applies the same rule (§17.13).
+- **Per-task merge on review (task VM-1603, workflow v2, owner decision 1 of 2026-12-11, proposal VM-1592 §4.1):** a
+  dev run's `POST /tasks/:id/review` may name `integrate: [{repo, sha}]` (from `vibem task review`, which first brings
+  the run branch up to date with `merge_to` and pushes it). The master queues the merge with the project's other
+  merges (`MergeService.integrateTask`), runs the secret scan above and merges that commit into `merge_to`
+  (fast-forward, else a clean merge commit) **without deleting the run branch**. A merged repo is recorded on the task
+  as `merged {<repo>: {sha, at, run_id, base, paths[]}}` (`paths` from the merge base, kept for overlap checks) and
+  published as `task.merged`; then the task goes to `review`. A conflict (another task merged in between) changes
+  nothing, files no merge task and answers 409 `merge_conflict {repo, files}`: the task stays `in_progress` and the run
+  resolves it in its own branch and reviews again. Each repo merges on its own (repos merged already stay recorded);
+  a recorded or already contained sha answers `up_to_date`, so a repeated review is safe. The answer waits ≤ 2 min
+  (else 503 `merge_pending`; the merge goes on and is recorded). Not merged per task, the review goes on and the work
+  merges when the run ends, as before: untrusted runs (`held`, the hold below applies at the end), repos with
+  `integration: pull_request` (one pull request per run), repos VibeMachine cannot merge itself, a blocking secret scan
+  (`blocked`, with its owner card) and provider errors. Test runs see a task merged on review at once: the VM-529 rule
+  skips a review task of an active run only without a `merged` record of that run (a concurrent test session, VM-183,
+  takes it when it merged before the session started). The run-end merge below carries the leftovers and deletes the
+  branch; a run-end conflict's merge task is not added to tasks whose work in that repo merged on review, and
+  `run.integrated` counts the per-task merges, so "deploy after merges" still fires once per run.
 - After a run: for each repo, master (via a node) tries fast-forward, then a clean merge into `merge_to`.
   Conflict → `merge` task (priority 0) → next run is a merge run with the **agent-editable** prompt `merge.md`.
   Implemented (task 52): the master merges on the **git provider** (`GitProvider.mergeBranch`; Gitea: a pull request

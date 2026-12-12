@@ -22,6 +22,7 @@ import {
   type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
 import type {
+  TaskMerge,
   MasterBuildRef,
   MasterUpdateSmoke,
   MasterUpdateTask,
@@ -354,6 +355,8 @@ export const tasks = sqliteTable(
     updated_at: text('updated_at').notNull(),
     started_at: text('started_at'),
     done_at: text('done_at'),
+    /** Repos merged per task on review (task VM-1603): repo name → {sha, at, run_id, base, paths}. */
+    merged: json<Record<string, TaskMerge>>('merged'),
   },
   (t) => [
     uniqueIndex('tasks_project_seq_uq').on(t.project_id, t.seq),

@@ -61,6 +61,17 @@ export const ERROR_CODES = [
    */
   'browser_check_missing',
   /**
+   * A dev run's review with `integrate` (409, task VM-1603): a named commit does not merge cleanly into its merge
+   * branch. `details {repo, files, conflicts[{repo, files}], integration[]}`; the task stays in progress: merge the
+   * merge branch into the run branch, resolve, test, commit, push and review again (merged repos are kept).
+   */
+  'merge_conflict',
+  /**
+   * The per-task merge of a review is still queued behind the project's other merges (503, task VM-1603): review
+   * again in a minute; what merged meanwhile is kept and answers `up_to_date`.
+   */
+  'merge_pending',
+  /**
    * A run created a task that duplicates an open task of the project (409, task VM-1021): `details {duplicate_of,
    * task_id, candidates[{id, key, title, status, score, exact}]}`; work on (or hand over to) that task instead.
    */

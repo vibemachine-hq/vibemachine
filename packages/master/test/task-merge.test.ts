@@ -1,0 +1,360 @@
+// Per-task merge on review (task VM-1603, workflow v2, proposal VM-1592 §4.1): a dev run's review names the commit of
+// each repo; the master merges it into merge_to through the project's merge queue (fast-forward, else a merge commit,
+// the run branch kept), records `merged` on the task and publishes `task.merged`. Conflicts answer 409 and leave the
+// task in progress; untrusted runs and pull_request repos keep the run-end path; test runs see merged tasks at once.
+import type { Project, Run, Task, TaskIntegration } from '@vibem/shared';
+import type { FastifyInstance } from 'fastify';
+import { pino } from 'pino';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { buildApp } from '../src/app.js';
+import { TokenService } from '../src/auth/tokens.js';
+import type { MasterDatabase } from '../src/db/index.js';
+import { loadEnv } from '../src/env.js';
+import { EventBus } from '../src/events/bus.js';
+import { FakeGitProvider } from '../src/git/index.js';
+import { MergeService } from '../src/runs/merge.js';
+import { TaskService } from '../src/tasks/service.js';
+import { unmergedReview } from '../src/tasks/test-scope.js';
+import { memoryDb } from './db.js';
+
+const SHA = 'a1b2c3d4e5f6';
+const SHA2 = 'b2c3d4e5f6a1';
+
+let mdb: MasterDatabase;
+let git: FakeGitProvider;
+let project: Project;
+
+async function setup(): Promise<void> {
+  mdb = memoryDb();
+  git = new FakeGitProvider();
+  await git.createRepo({ name: 'p-workspace' });
+  await git.createRepo({ name: 'p-lib' });
+  await git.createRepo({ name: 'p-site' });
+  project = mdb.repos.projects.create({ slug: 'p', name: 'P' });
+  for (const [name, role, extra] of [
+    ['workspace', 'workspace', {}],
+    ['lib', 'code', { merge_to: 'develop' }],
+    ['site', 'code', { integration: 'pull_request' }],
+  ] as const) {
+    mdb.repos.repos.create({
+      provider_access: true,
+      project_id: project.id,
+      name,
+      role,
+      remote: `http://git.fake/vibem/p-${name}.git`,
+      ...extra,
+    } as never);
+  }
+}
+
+function devRun(taskIds: string[] = []): Run {
+  const r = mdb.repos.runs.create({
+    project_id: project.id,
+    mode: 'dev',
+    provider: 'claude',
+    model: 'm',
+    effort: 'low',
+    task_ids: taskIds,
+  } as never);
+  return mdb.repos.runs.update(r.id, {
+    status: 'running',
+    branches: { workspace: `vibem/run-${r.id}`, lib: `vibem/run-${r.id}`, site: `vibem/run-${r.id}` },
+    commits: [{ repo: 'workspace', sha: SHA, message: 'work' }],
+  } as never) as Run;
+}
+
+function startedTask(title = 'Feature'): Task {
+  const t = mdb.repos.tasks.create({ project_id: project.id, title } as never);
+  return mdb.repos.tasks.update(t.id, { status: 'in_progress' })!;
+}
+
+describe('MergeService.integrateTask (VM-1603)', () => {
+  let events: EventBus;
+  let merges: MergeService;
+  let scans: string[];
+  let block: boolean;
+  beforeEach(async () => {
+    await setup();
+    events = new EventBus({ repos: mdb.repos, transaction: mdb.transaction });
+    scans = [];
+    block = false;
+    merges = new MergeService({
+      repos: mdb.repos,
+      git,
+      tasks: new TaskService({ db: mdb, events }),
+      events,
+      now: () => Date.parse('2026-12-12T08:00:00Z'),
+      changedPaths: async (repo, _branch, sha) => [`${repo.name}/${sha.slice(0, 4)}.ts`],
+      secretScan: async (_run, repo) => {
+        scans.push(repo.name);
+        return block ? { merge: false, message: 'a secret was found', findings: 1 } : { merge: true };
+      },
+    });
+  });
+  afterEach(() => mdb.close());
+
+  it('merges the named commit into merge_to (fast-forward or merge commit), keeps the branch, records and publishes', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'fast_forward', sha: SHA2 });
+    const res = await merges.integrateTask(run, task, [
+      { repo: 'workspace', sha: SHA },
+      { repo: 'lib', sha: SHA2 },
+    ]);
+    expect(res).toEqual([
+      { repo: 'workspace', status: 'merged', sha: expect.any(String) },
+      { repo: 'lib', status: 'fast_forward', sha: SHA2 },
+    ]);
+    // The commit itself, never deleting the run branch while the run goes on; the secret scan ran first.
+    expect(git.merges.map((m) => [m.repo, m.head, m.base, m.sha, m.deleteHead])).toEqual([
+      ['p-workspace', `vibem/run-${run.id}`, 'main', SHA, false],
+      ['p-lib', `vibem/run-${run.id}`, 'develop', SHA2, false],
+    ]);
+    expect(git.merges[0]!.title).toBe(`Merge ${task.key} (vibem/run-${run.id}) into main`);
+    expect(git.deleted).toEqual([]);
+    expect(scans).toEqual(['workspace', 'lib']);
+    expect(mdb.repos.tasks.get(task.id)!.merged).toEqual({
+      workspace: {
+        sha: SHA,
+        at: '2026-12-12T08:00:00.000Z',
+        run_id: run.id,
+        base: 'main',
+        paths: ['workspace/a1b2.ts'],
+      },
+      lib: { sha: SHA2, at: '2026-12-12T08:00:00.000Z', run_id: run.id, base: 'develop', paths: ['lib/b2c3.ts'] },
+    });
+    const [ev] = mdb.repos.events.list({ type: 'task.merged' });
+    expect(ev).toMatchObject({
+      task_id: task.id,
+      run_id: run.id,
+      summary: `${task.key} merged: workspace → main, lib → develop`,
+    });
+    expect((ev!.data as { repos: unknown[] }).repos).toHaveLength(2);
+  });
+
+  it('a conflict records nothing and files no merge task; a retry merges; a recorded sha is up_to_date', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    git.mergeOutcomes.set(`p-lib:vibem/run-${run.id}`, { status: 'conflict', files: ['src/a.ts'] });
+    const first = await merges.integrateTask(run, task, [
+      { repo: 'workspace', sha: SHA },
+      { repo: 'lib', sha: SHA2 },
+    ]);
+    expect(first.map((r) => [r.repo, r.status])).toEqual([
+      ['workspace', 'merged'],
+      ['lib', 'conflict'],
+    ]);
+    expect(first[1]!.files).toEqual(['src/a.ts']);
+    // Multi-repo: the merged repo stays recorded; no merge task.
+    expect(Object.keys(mdb.repos.tasks.get(task.id)!.merged ?? {})).toEqual(['workspace']);
+    expect(mdb.repos.tasks.list(project.id).filter((t) => t.type === 'merge')).toEqual([]);
+    // The run resolved it: the retry merges lib only; workspace is up to date without a provider call.
+    git.mergeOutcomes.delete(`p-lib:vibem/run-${run.id}`);
+    const calls = git.merges.length;
+    const again = await merges.integrateTask(run, mdb.repos.tasks.get(task.id)!, [
+      { repo: 'workspace', sha: SHA },
+      { repo: 'lib', sha: SHA2 },
+    ]);
+    expect(again.map((r) => [r.repo, r.status])).toEqual([
+      ['workspace', 'up_to_date'],
+      ['lib', 'merged'],
+    ]);
+    expect(git.merges.length).toBe(calls + 1);
+    expect(Object.keys(mdb.repos.tasks.get(task.id)!.merged ?? {}).sort()).toEqual(['lib', 'workspace']);
+    // A commit merge_to already contains (the provider says so) is recorded as merged too.
+    const other = startedTask('Other');
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'up_to_date' });
+    expect(await merges.integrateTask(run, other, [{ repo: 'workspace', sha: SHA2 }])).toEqual([
+      { repo: 'workspace', status: 'up_to_date', sha: SHA2 },
+    ]);
+    expect(mdb.repos.tasks.get(other.id)!.merged?.workspace?.sha).toBe(SHA2);
+  });
+
+  it('pull_request repos, untrusted runs, a blocking secret scan and unknown repos do not merge now', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    const res = await merges.integrateTask(run, task, [
+      { repo: 'site', sha: SHA },
+      { repo: 'nope', sha: SHA },
+    ]);
+    expect(res.map((r) => [r.repo, r.status])).toEqual([
+      ['site', 'skipped'],
+      ['nope', 'error'],
+    ]);
+    expect(res[0]!.message).toContain('one pull request per run');
+    block = true;
+    const blocked = await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    expect(blocked).toEqual([{ repo: 'workspace', status: 'blocked', message: 'a secret was found' }]);
+    block = false;
+    // Untrusted input (VM-856): held for the owner, the run-end hold applies.
+    const untrusted = mdb.repos.tasks.create({
+      project_id: project.id,
+      title: 'From an issue',
+      untrusted: true,
+    } as never);
+    const held = devRun([untrusted.id]);
+    const r = await merges.integrateTask(held, task, [{ repo: 'workspace', sha: SHA }]);
+    expect(r[0]).toMatchObject({ repo: 'workspace', status: 'held' });
+    expect(r[0]!.message).toContain('held for the owner');
+    expect(git.merges).toEqual([]);
+    expect(mdb.repos.tasks.get(task.id)!.merged ?? null).toBeNull();
+  });
+
+  it('the run end merges the leftovers, deletes the branch and still publishes run.integrated once', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    await merges.integrateTask(run, task, [{ repo: 'workspace', sha: SHA }]);
+    const ended = mdb.repos.runs.update(run.id, { status: 'succeeded' } as never) as Run;
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'up_to_date' });
+    const res = await merges.afterRun(ended);
+    expect(res.map((m) => [m.repo, m.result.status])).toEqual([['workspace', 'up_to_date']]);
+    const integrated = mdb.repos.events.list({ type: 'run.integrated' });
+    expect(integrated).toHaveLength(1);
+    // The repo merged on review counts as landed by this run (deploy after merges fires once per run).
+    expect((integrated[0]!.data as { repos: unknown[] }).repos).toEqual([
+      { repo: 'workspace', base: 'main', status: 'merged', sha: SHA },
+    ]);
+  });
+
+  it('a run-end conflict makes only the tasks not merged on review wait for the merge task (VM-529)', async () => {
+    const merged = startedTask('Merged on review');
+    const late = startedTask('Reviewed without integrate');
+    const run = devRun([merged.id, late.id]);
+    await merges.integrateTask(run, merged, [{ repo: 'workspace', sha: SHA }]);
+    for (const t of [merged, late]) mdb.repos.tasks.update(t.id, { status: 'review' });
+    const ended = mdb.repos.runs.update(run.id, { status: 'succeeded' } as never) as Run;
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['x.ts'] });
+    const [m] = await merges.afterRun(ended);
+    const mergeTask = mdb.repos.tasks.list(project.id).find((t) => t.key === m!.task)!;
+    expect(mdb.repos.tasks.get(merged.id)!.depends_on).toEqual([]);
+    expect(mdb.repos.tasks.get(late.id)!.depends_on).toEqual([mergeTask.id]);
+  });
+});
+
+describe('test selection sees merged review tasks while the dev run goes on (VM-1603)', () => {
+  beforeEach(setup);
+  afterEach(() => mdb.close());
+
+  it('unmergedReview skips a task its active run merged on review', () => {
+    const a = startedTask('Merged');
+    const b = startedTask('Not merged');
+    const run = devRun([a.id, b.id]);
+    mdb.repos.tasks.update(a.id, {
+      status: 'review',
+      merged: { workspace: { sha: SHA, at: '2026-12-12T08:00:00.000Z', run_id: run.id, base: 'main', paths: [] } },
+    });
+    mdb.repos.tasks.update(b.id, { status: 'review' });
+    const now = Date.parse(run.created_at) + 60_000;
+    const unmerged = unmergedReview(mdb.repos, project.id, now);
+    expect([...unmerged.keys()]).toEqual([b.id]);
+    // A record of another (older) run does not count for this run's newer work.
+    mdb.repos.tasks.update(a.id, {
+      merged: { workspace: { sha: SHA, at: '2026-12-12T08:00:00.000Z', run_id: 'other', base: 'main', paths: [] } },
+    });
+    expect(unmergedReview(mdb.repos, project.id, now).has(a.id)).toBe(true);
+  });
+});
+
+describe('POST /tasks/:id/review with integrate (VM-1603)', () => {
+  let app: FastifyInstance;
+  let tokens: TokenService;
+  let owner: string;
+  beforeEach(async () => {
+    await setup();
+    tokens = new TokenService({ repos: mdb.repos });
+    owner = tokens.create({ scope: 'owner' }).secret;
+    app = await buildApp({
+      env: loadEnv({ VIBEM_ROLE: 'master' }),
+      logger: pino({ level: 'silent' }),
+      db: mdb,
+      tokens,
+      git,
+    });
+  });
+  afterEach(async () => {
+    await app.close();
+    mdb.close();
+  });
+
+  const post = async <T>(url: string, payload: object, bearer = owner) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/v1${url}`,
+      headers: { authorization: `Bearer ${bearer}` },
+      payload,
+    });
+    return { status: res.statusCode, body: res.json() as T };
+  };
+  type Err = { error: { code: string; message: string; details: Record<string, unknown> } };
+  type Answer = Task & { integration?: TaskIntegration[] };
+
+  it('merges, then reviews; the answer lists the integration; a test run is offered the task at once', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    const token = tokens.create({ scope: `run:${run.id}` }).secret;
+    const res = await post<Answer>(`/tasks/${task.id}/review`, { integrate: [{ repo: 'workspace', sha: SHA }] }, token);
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('review');
+    expect(res.body.integration).toEqual([{ repo: 'workspace', status: 'merged', sha: expect.any(String) }]);
+    expect(res.body.merged?.workspace).toMatchObject({ sha: SHA, run_id: run.id, base: 'main' });
+    expect(git.merges.at(-1)).toMatchObject({ head: `vibem/run-${run.id}`, sha: SHA, deleteHead: false });
+    // The dev run is still running; a test run gets the task.
+    const tester = mdb.repos.runs.create({
+      project_id: project.id,
+      mode: 'test',
+      provider: 'claude',
+      model: 'm',
+      effort: 'low',
+      status: 'running',
+    } as never);
+    const testToken = tokens.create({ scope: `run:${tester.id}` }).secret;
+    const next = await app.inject({
+      method: 'GET',
+      url: `/api/v1/projects/p/tasks/next?mode=test`,
+      headers: { authorization: `Bearer ${testToken}` },
+    });
+    expect(next.statusCode).toBe(200);
+    expect((next.json() as { task: Task | null }).task?.id).toBe(task.id);
+  });
+
+  it('a conflict answers 409 merge_conflict with the files and leaves the task in progress; the retry reviews', async () => {
+    const task = startedTask();
+    const run = devRun([task.id]);
+    const token = tokens.create({ scope: `run:${run.id}` }).secret;
+    git.mergeOutcomes.set(`p-workspace:vibem/run-${run.id}`, { status: 'conflict', files: ['src/a.ts', 'src/b.ts'] });
+    const res = await post<Err>(`/tasks/${task.id}/review`, { integrate: [{ repo: 'workspace', sha: SHA }] }, token);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('merge_conflict');
+    expect(res.body.error.details).toMatchObject({ repo: 'workspace', files: ['src/a.ts', 'src/b.ts'] });
+    expect(res.body.error.message).toContain('review again');
+    expect(mdb.repos.tasks.get(task.id)!.status).toBe('in_progress');
+    git.mergeOutcomes.delete(`p-workspace:vibem/run-${run.id}`);
+    const retry = await post<Answer>(
+      `/tasks/${task.id}/review`,
+      { integrate: [{ repo: 'workspace', sha: SHA2 }] },
+      token,
+    );
+    expect(retry.status).toBe(200);
+    expect(retry.body.status).toBe('review');
+  });
+
+  it('integrate is for active dev runs; without it review works as before; a pull_request repo reviews unmerged', async () => {
+    const task = startedTask();
+    const bad = await post<Err>(`/tasks/${task.id}/review`, { integrate: [{ repo: 'workspace', sha: SHA }] });
+    expect(bad.status).toBe(400);
+    expect(bad.body.error.message).toContain('active dev runs');
+    expect((await post<Err>(`/tasks/${task.id}/review`, { integrate: [{ repo: 'x', sha: 'not-hex' }] })).status).toBe(
+      400,
+    );
+    const run = devRun([task.id]);
+    const token = tokens.create({ scope: `run:${run.id}` }).secret;
+    const res = await post<Answer>(`/tasks/${task.id}/review`, { integrate: [{ repo: 'site', sha: SHA }] }, token);
+    expect(res.status).toBe(200);
+    expect(res.body.integration?.[0]).toMatchObject({ repo: 'site', status: 'skipped' });
+    expect(res.body.merged ?? null).toBeNull();
+    const plain = startedTask('Plain');
+    const ok = await post<Answer>(`/tasks/${plain.id}/review`, {}, token);
+    expect(ok.status).toBe(200);
+    expect(ok.body.integration).toBeUndefined();
+  });
+});

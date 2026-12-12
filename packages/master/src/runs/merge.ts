@@ -12,6 +12,11 @@
  * and an owner-only approval (gate {@link MERGE_HOLD_GATE}) shows the diff summary, the test and gate results of the
  * handoffs and the untrusted sources. **Merge** merges the held branches (the secret scan still runs); **Decline**
  * leaves them unmerged and sends the run's review tasks back with the owner's note.
+ *
+ * Per-task merge (task VM-1603, workflow v2): a dev run's `vibem task review` names the commit of each repo it brought
+ * up to date with `merge_to`; {@link MergeService.integrateTask} merges that commit in the same queue (secret scan
+ * first, fast-forward else a merge commit, the run branch kept) and records it on the task (`merged`). The run-end
+ * merge then carries only the leftovers and deletes the branch.
  */
 import type {
   GitIdentity,
@@ -24,6 +29,8 @@ import type {
   Repo,
   Run,
   Task,
+  TaskIntegration,
+  TaskMerge,
 } from '@vibem/shared';
 import type { Repositories } from '../db/index.js';
 import type { EventBus } from '../events/index.js';
@@ -182,6 +189,18 @@ export interface MergeServiceOptions {
   hold?: (input: { project_id: string; title: string; context: string; task_ids: string[] }) => void;
   /** `git diff --stat` of the branch against its merge branch for the hold card (task VM-856); null = unknown. */
   diffStat?: (repo: Repo, branch: string) => Promise<string | null>;
+  /**
+   * The paths `sha` of `branch` changes against the merge base with its merge branch (task VM-1603: kept on the
+   * task's merge record for later overlap checks); null = unknown. Read before the merge.
+   */
+  changedPaths?: (repo: Repo, branch: string, sha: string) => Promise<string[] | null>;
+  now?: () => number;
+}
+
+/** One commit a dev run's review asks to merge now (task VM-1603). */
+export interface IntegrateItem {
+  repo: string;
+  sha: string;
 }
 
 /**
@@ -241,12 +260,27 @@ export class MergeService {
 
   /** Queues the merge of an ended run (one project at a time); resolves with what happened per repo. */
   afterRun(run: Run): Promise<RepoMerge[]> {
-    const prev = this.queue.get(run.project_id) ?? Promise.resolve();
-    const next = prev.then(() => this.merge(run));
+    return this.enqueue(run.project_id, () => this.merge(run));
+  }
+
+  /**
+   * Merges the commits a dev run's review names into their merge branches now (task VM-1603), queued with the
+   * project's other merges; resolves with what happened per repo. Merged repos are recorded on the task and published
+   * as `task.merged` by the queued job itself, so a review that gave up waiting finds them on its retry
+   * (`up_to_date`).
+   */
+  integrateTask(run: Run, task: Task, items: readonly IntegrateItem[]): Promise<TaskIntegration[]> {
+    return this.enqueue(run.project_id, () => this.integrate(run, task, items));
+  }
+
+  /** Runs `job` after the project's queued merges (one project at a time). */
+  private enqueue<T>(projectId: string, job: () => Promise<T>): Promise<T> {
+    const prev = this.queue.get(projectId) ?? Promise.resolve();
+    const next = prev.then(job);
     const settled = next.catch(() => undefined);
-    this.queue.set(run.project_id, settled);
+    this.queue.set(projectId, settled);
     void settled.then(() => {
-      if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
+      if (this.queue.get(projectId) === settled) this.queue.delete(projectId);
     });
     return next;
   }
@@ -258,15 +292,8 @@ export class MergeService {
   mergeAgain(runId: string, repo: string, allow: readonly string[]): Promise<RepoMerge[]> {
     const run = this.opts.repos.runs.get(runId) as Run | undefined;
     if (!run) return Promise.resolve([]);
-    const prev = this.queue.get(run.project_id) ?? Promise.resolve();
     // Reached only after the owner saw the run (a held merge is approved before its secret scan runs).
-    const next = prev.then(() => this.merge(run, { repos: [repo], allow, approved: true }));
-    const settled = next.catch(() => undefined);
-    this.queue.set(run.project_id, settled);
-    void settled.then(() => {
-      if (this.queue.get(run.project_id) === settled) this.queue.delete(run.project_id);
-    });
-    return next;
+    return this.enqueue(run.project_id, () => this.merge(run, { repos: [repo], allow, approved: true }));
   }
 
   /** Whether merges of the project are queued or running (task VM-183: a concurrent test session waits for them). */
@@ -374,7 +401,7 @@ export class MergeService {
       }
     }
     if (held.length) out.push(...(await this.hold(fresh, held, sources)));
-    this.publishIntegrated(fresh, out);
+    this.publishIntegrated(fresh, out, again ? [] : this.mergedOnReview(fresh));
     const ok = (m: RepoMerge) => ['fast_forward', 'merged', 'up_to_date'].includes(m.result.status);
     if (out.length > 0 && out.every(ok) && !this.terminals.has(run.id)) {
       try {
@@ -561,8 +588,13 @@ export class MergeService {
    * `run.integrated` (VM-27): once per run or terminal after its merges, when at least one repo got new commits into
    * its merge branch — the trigger for "deploy after merges" (one event however many repos were merged).
    */
-  private publishIntegrated(run: Run, merges: readonly RepoMerge[]): void {
-    const landed = merges.filter((m) => m.result.status === 'fast_forward' || m.result.status === 'merged');
+  private publishIntegrated(run: Run, ended: readonly RepoMerge[], onReview: readonly RepoMerge[] = []): void {
+    // Repos the run's reviews merged already (VM-1603) landed too: "deploy after merges" still fires once per run.
+    const merges = [
+      ...ended.map((e) => (landedHere(e) ? e : (onReview.find((o) => o.repo === e.repo) ?? e))),
+      ...onReview.filter((o) => !ended.some((e) => e.repo === o.repo)),
+    ];
+    const landed = merges.filter(landedHere);
     if (!landed.length) return;
     const terminal = this.terminals.has(run.id);
     this.opts.events?.publish({
@@ -584,6 +616,175 @@ export class MergeService {
     });
   }
 
+  /** The repos the run's tasks merged on review (VM-1603), newest commit per repo, as run-end merge results. */
+  private mergedOnReview(run: Run): RepoMerge[] {
+    if (this.terminals.has(run.id)) return [];
+    const newest = new Map<string, TaskMerge & { repo: string }>();
+    for (const id of run.task_ids) {
+      for (const [repo, m] of Object.entries(this.opts.repos.tasks.get(id)?.merged ?? {})) {
+        if (m.run_id !== run.id) continue;
+        const seen = newest.get(repo);
+        if (!seen || seen.at < m.at) newest.set(repo, { ...m, repo });
+      }
+    }
+    return [...newest.values()].map((m) => ({
+      repo: m.repo,
+      branch: run.branches?.[m.repo] ?? '',
+      base: m.base,
+      result: { status: 'merged', sha: m.sha },
+    }));
+  }
+
+  /**
+   * The per-task merge of one review (task VM-1603): per named repo the secret scan, then `sha` into `merge_to`
+   * (fast-forward, else a merge commit; the run branch stays). A conflict changes nothing and files no merge task: the
+   * run resolves it and reviews again. Untrusted runs, `pull_request` repos and repos VibeMachine cannot merge itself
+   * are not merged now; their work merges when the run ends, as before.
+   */
+  private async integrate(run: Run, task: Task, items: readonly IntegrateItem[]): Promise<TaskIntegration[]> {
+    const { repos } = this.opts;
+    const git = this.opts.gitFor?.forProject(run.project_id) ?? this.opts.git;
+    const fresh = (repos.runs.get(run.id) as Run | undefined) ?? run;
+    const projectRepos = repos.repos.list(run.project_id);
+    const sources = untrustedSources(repos, fresh);
+    const mergeBranch = git.capabilities.merge ? git.mergeBranch?.bind(git) : undefined;
+    const out: TaskIntegration[] = [];
+    const landed: (TaskMerge & { repo: string; status: string })[] = [];
+    let merged: Record<string, TaskMerge> = { ...(repos.tasks.get(task.id)?.merged ?? {}) };
+    const log = (repo: string, branch: string, state: 'ok' | 'warn' | 'failed', what: string) =>
+      this.opts.runLog?.record(run.id, { step: 'merge', state, detail: `${task.key}: ${branch} (${repo}) ${what}` });
+    for (const item of items) {
+      const repo = projectRepos.find((r) => r.name === item.repo);
+      if (!repo) {
+        out.push({ repo: item.repo, status: 'error', message: `the project has no repo ${item.repo}` });
+        continue;
+      }
+      const branch = fresh.branches?.[repo.name];
+      const later = `its work merges when the run ends`;
+      if (repo.readonly || repo.role === 'reference') {
+        out.push({ repo: repo.name, status: 'skipped', message: `repo ${repo.name} is read-only for runs` });
+        continue;
+      }
+      if (!branch) {
+        out.push({
+          repo: repo.name,
+          status: 'error',
+          message: `the run pushed no branch to repo ${repo.name} yet: push the run branch first (git push)`,
+        });
+        continue;
+      }
+      if (repo.integration === 'pull_request') {
+        out.push({
+          repo: repo.name,
+          status: 'skipped',
+          message: `repo ${repo.name} integrates through one pull request per run: it opens when the run ends`,
+        });
+        continue;
+      }
+      if (sources.length) {
+        out.push({
+          repo: repo.name,
+          status: 'held',
+          message: `held for the owner: the run worked on untrusted input (${sources[0]}); ${later} after the owner's approval`,
+        });
+        continue;
+      }
+      const prev = merged[repo.name];
+      if (prev?.sha === item.sha) {
+        out.push({ repo: repo.name, status: 'up_to_date', sha: item.sha });
+        continue;
+      }
+      const generic = Boolean(repo.credential) || isSshRemote(repo.remote);
+      const remote = generic || !repo.provider_access ? null : remoteName(repo);
+      if (generic ? !this.opts.nodeMerge : !remote || !mergeBranch) {
+        out.push({
+          repo: repo.name,
+          status: 'skipped',
+          message: `VibeMachine cannot merge repo ${repo.name} now; ${later}`,
+        });
+        continue;
+      }
+      const verdict = this.opts.secretScan
+        ? await this.opts
+            .secretScan(fresh, repo, branch, [])
+            .catch((err: unknown) => ({ merge: true, note: `secret scan failed: ${String(err)}` }) as const)
+        : null;
+      if (verdict && !verdict.merge) {
+        log(repo.name, branch, 'failed', `not merged: ${verdict.message}`);
+        out.push({ repo: repo.name, status: 'blocked', message: verdict.message });
+        continue;
+      }
+      if (verdict?.note) log(repo.name, branch, 'ok', verdict.note);
+      const paths = (await this.opts.changedPaths?.(repo, branch, item.sha).catch(() => null)) ?? [];
+      let result: MergeBranchResult | { status: 'error'; message: string };
+      try {
+        const identity = this.opts.identity?.(run.project_id);
+        const input = {
+          head: branch,
+          base: repo.merge_to,
+          title: `Merge ${task.key} (${branch}) into ${repo.merge_to}`,
+          // The run goes on on its branch (VM-1603): the run-end merge deletes it.
+          deleteHead: false,
+          ...(git.capabilities.mergeCommit || generic ? { sha: item.sha } : {}),
+          ...(identity ? { identity } : {}),
+        };
+        result = generic
+          ? await this.opts.nodeMerge!(fresh, repo, input)
+          : await mergeBranch!({ repo: remote!, ...input });
+      } catch (err) {
+        result = { status: 'error', message: err instanceof Error ? err.message : String(err) };
+      }
+      if (result.status === 'conflict') {
+        log(
+          repo.name,
+          branch,
+          'warn',
+          `conflicts with ${repo.merge_to} (${result.files.length} files): the run resolves it`,
+        );
+        out.push({ repo: repo.name, status: 'conflict', files: result.files });
+        continue;
+      }
+      if (result.status === 'missing' || result.status === 'error') {
+        log(repo.name, branch, 'failed', `could not be merged into ${repo.merge_to}: ${result.message}`);
+        out.push({ repo: repo.name, status: 'error', message: `${result.message}; ${later}` });
+        continue;
+      }
+      const at = new Date(this.opts.now?.() ?? Date.now()).toISOString();
+      const record: TaskMerge = { sha: item.sha, at, run_id: run.id, base: repo.merge_to, paths: paths.slice(0, 500) };
+      merged = { ...merged, [repo.name]: record };
+      landed.push({ ...record, repo: repo.name, status: result.status });
+      const sha = result.status === 'up_to_date' ? item.sha : (result.sha ?? item.sha);
+      log(
+        repo.name,
+        branch,
+        'ok',
+        result.status === 'up_to_date'
+          ? `already in ${repo.merge_to}`
+          : `merged into ${repo.merge_to}${result.status === 'fast_forward' ? ' (fast-forward)' : ''}`,
+      );
+      out.push({ repo: repo.name, status: result.status, sha });
+    }
+    if (landed.length) {
+      const current = repos.tasks.get(task.id);
+      repos.tasks.update(task.id, { merged: { ...(current?.merged ?? {}), ...merged } });
+      this.opts.events?.publish({
+        type: 'task.merged',
+        actor: `run:${run.id}`,
+        project_id: run.project_id,
+        run_id: run.id,
+        task_id: task.id,
+        summary: `${task.key} merged: ${landed.map((m) => `${m.repo} → ${m.base}`).join(', ')}`,
+        data: {
+          task_id: task.id,
+          key: task.key,
+          run_id: run.id,
+          repos: landed.map((m) => ({ repo: m.repo, base: m.base, status: m.status, sha: m.sha, paths: m.paths })),
+        },
+      });
+    }
+    return out;
+  }
+
   /** The merge task for a conflicting branch (one per branch while open) and the project's merge rules. */
   private conflictTask(run: Run, repo: Repo, branch: string, files: string[], keys: (string | undefined)[]): string {
     const { repos } = this.opts;
@@ -592,7 +793,7 @@ export class MergeService {
       .list(run.project_id, { status: ['backlog', 'ready', 'in_progress', 'review', 'blocked'] })
       .find((t) => t.type === 'merge' && t.title === title);
     if (open) {
-      this.waitForMerge(run, open);
+      this.waitForMerge(run, open, repo.name);
       return open.key;
     }
     this.ensureRules(run.project_id);
@@ -625,7 +826,7 @@ export class MergeService {
       },
       { kind: 'controller', actor: 'system' },
     );
-    this.waitForMerge(run, task);
+    this.waitForMerge(run, task, repo.name);
     return task.key;
   }
 
@@ -633,12 +834,14 @@ export class MergeService {
    * The run's tasks in `review` wait for the merge task of its conflicting branch (VM-529): their work is not on
    * `merge_to` until it is merged, so a test run must not verify them before (a dependency in review/done unblocks).
    */
-  private waitForMerge(run: Run, merge: Task): void {
+  private waitForMerge(run: Run, merge: Task, repo?: string): void {
     if (this.terminals.has(run.id)) return;
     const { repos } = this.opts;
     for (const id of run.task_ids) {
       const t = repos.tasks.get(id);
       if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+      // Its work in this repo is on the merge branch already (merged on review, VM-1603): nothing to wait for.
+      if (repo && t.merged?.[repo]) continue;
       repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] });
     }
   }
@@ -920,6 +1123,11 @@ export class MergeService {
       data: (this.terminals.has(run.id) ? { ...m, terminal_id: run.id } : m) as unknown as JsonObject,
     });
   }
+}
+
+/** A merge that moved the merge branch. */
+function landedHere(m: RepoMerge): boolean {
+  return m.result.status === 'fast_forward' || m.result.status === 'merged';
 }
 
 /** Repo name on the git provider: the last path segment of an http(s) remote (as for run credentials). */

@@ -48,6 +48,7 @@ import {
   testRunScope,
   unmergedDependency,
   unmergedReview,
+  mergeTaskRepo,
 } from './test-scope.js';
 import {
   awaitingDesignReview,
@@ -1057,12 +1058,15 @@ export class TaskService {
    * it, once — so a test run verifies them only after the merge, whoever filed it (salvage, a run, the controller).
    */
   private waitForMerge(merge: Task, who: TaskActor): void {
+    const repo = mergeTaskRepo(merge.title);
     for (const runId of runsNamedByMerge(merge)) {
       const run = this.repos.runs.get(runId);
       if (!run || run.project_id !== merge.project_id) continue;
       for (const id of run.task_ids) {
         const t = this.repos.tasks.get(id);
         if (!t || t.id === merge.id || t.status !== 'review' || t.depends_on.includes(merge.id)) continue;
+        // Its work in that repo was merged on review by this run (VM-1603): nothing to wait for.
+        if (repo && t.merged?.[repo]?.run_id === run.id) continue;
         const updated = this.repos.tasks.update(t.id, { depends_on: [...t.depends_on, merge.id] }) ?? t;
         this.publish('task.updated', updated, who, `${t.key} waits for merge task ${merge.key}`, {
           fields: ['depends_on'],
